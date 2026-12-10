@@ -99,7 +99,6 @@ const observeMany = (
   failingReads: ReadonlySet<string> = new Set(),
 ) =>
   Effect.gen(function* () {
-    let ownerReads = 0;
     const provide = <A, E>(effect: Effect.Effect<A, E, KeepAwakeService>) =>
       effect.pipe(
         Effect.provide(
@@ -117,7 +116,6 @@ const observeMany = (
                 getShellSnapshot: () => Effect.succeed({ threads: shells } as never),
                 getThreadRecords: (id: ThreadId) =>
                   Effect.suspend(() => {
-                    ownerReads++;
                     if (failingReads.has(id)) return Effect.die(new Error(`read failed: ${id}`));
                     return Effect.succeed({
                       providerThreads: [
@@ -143,14 +141,12 @@ const observeMany = (
         return yield* (yield* KeepAwakeService).work;
       }),
     ).pipe(Effect.exit);
-    const fullReads = ownerReads;
-    ownerReads = 0;
     const any = yield* provide(
       Effect.gen(function* () {
         return yield* (yield* KeepAwakeService).anyWorking;
       }),
     ).pipe(Effect.exit);
-    return { full, fullReads, any, anyReads: ownerReads };
+    return { full, any };
   });
 
 describe("KeepAwakeService.anyWorking", () => {
@@ -179,28 +175,6 @@ describe("KeepAwakeService.anyWorking", () => {
         if (Exit.isSuccess(result.any) && Exit.isSuccess(result.full))
           assert.strictEqual(result.any.value, result.full.value.working.length > 0, name);
       }
-    }),
-  );
-
-  it.effect("stops at the first owned thread instead of reading every owner", () =>
-    Effect.gen(function* () {
-      const shells = Array.from({ length: 8 }, (_, index) => shellFor(`t${String(index)}`));
-      const result = yield* observeMany(shells, new Set(shells.map((s) => `session-${s.id}`)));
-      assert.strictEqual(result.fullReads, 8);
-      assert.deepEqual(result.any, Exit.succeed(true));
-      assert.strictEqual(result.anyReads, 1);
-    }),
-  );
-
-  it.effect("answers for a starting run without reading any owner", () =>
-    Effect.gen(function* () {
-      const shells = [
-        ...Array.from({ length: 7 }, (_, index) => shellFor(`t${String(index)}`)),
-        shellFor("new", { activityRunStartedAt: DateTime.makeUnsafe(0) }),
-      ];
-      const result = yield* observeMany(shells, new Set());
-      assert.deepEqual(result.any, Exit.succeed(true));
-      assert.strictEqual(result.anyReads, 0);
     }),
   );
 

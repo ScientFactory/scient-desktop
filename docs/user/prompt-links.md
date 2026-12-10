@@ -10,8 +10,8 @@ change your permission mode, branch, or worktree. Your own defaults apply.
 ## Make a link
 
 Open the command palette and choose **Copy prompt link**. It copies the draft in the composer.
-When the project is on GitHub, **Copy prompt link with repo and model** also adds the repository
-and the model you picked. Sent messages have a **Copy prompt link** button too.
+When the project is on a supported source control host, **Copy prompt link with repo and
+model** also adds the repository and the model you picked. Sent messages have a **Copy prompt link** button too.
 
 You can also write a link by hand:
 
@@ -21,13 +21,13 @@ scient://new?prompt=Fix%20the%20build&repo=owner/name&provider=codex&model=gpt-5
 scient://new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 ```
 
-| Parameter  | Meaning                                                                       |
-| ---------- | ----------------------------------------------------------------------------- |
-| `prompt`   | The prompt. Required, except on pull request links. At most 8,000 characters. |
-| `repo`     | A GitHub repository, as `owner/name` or its URL.                              |
-| `provider` | A provider such as `codex` or `claude`.                                       |
-| `model`    | A model of that provider, by its id or name.                                  |
-| `pr`       | A GitHub pull request, as `owner/name/123` or its URL.                        |
+| Parameter  | Meaning                                                                         |
+| ---------- | ------------------------------------------------------------------------------- |
+| `prompt`   | The prompt. Required, except on pull request links. At most 8,000 characters.   |
+| `repo`     | A repository, as `owner/name` on GitHub or its URL on any supported host.       |
+| `provider` | A provider such as `codex` or `claude`.                                         |
+| `model`    | A model of that provider, by its id or name.                                    |
+| `pr`       | A pull request, as `owner/name/123` on GitHub or its URL on any supported host. |
 
 Encode the prompt for a URL. In JavaScript, use `encodeURIComponent`.
 
@@ -52,6 +52,10 @@ Scient or continue in that connected browser.
 A thread link with a prompt, such as `scient://threads/<environment>/<thread>?prompt=…`,
 puts the prompt in that thread's composer. If you already typed a draft there, Scient asks
 before it replaces it.
+
+`repo` and `pr` URLs work on any source control host Scient supports, such as GitLab or
+Bitbucket Cloud. Links to other hosts are refused, and a repository off GitHub is always shown
+with its host.
 
 Scient removes characters you cannot see, such as zero-width and hidden tag characters, because
 they can hide instructions for the agent. When a prompt had them, Scient warns you that it may be

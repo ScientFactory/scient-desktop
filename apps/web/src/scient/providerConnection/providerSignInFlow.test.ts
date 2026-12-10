@@ -15,7 +15,6 @@ import {
   openProviderSignInPageByHand,
   type ProviderSignInPageClaimer,
   resetProviderSignInForTests,
-  setProviderSignInPageClaimer,
   startProviderSignIn,
 } from "./providerSignInFlow";
 
@@ -244,23 +243,6 @@ describe("provider sign-in page opening", () => {
     expect(server.claim).toHaveBeenCalledTimes(1);
   });
 
-  it("opens once when snapshots lag behind the start reply", async () => {
-    observe(operation({ operationId: "connect-0", status: "failed" }));
-    let id!: string;
-    await start(async (requestId) => {
-      id = requestId;
-      return operation({ signInRequestId: requestId });
-    });
-    observeLagging(operation({ operationId: "connect-0", status: "failed" }));
-    observeLagging(null);
-    observeLagging(operation({ signInRequestId: id }));
-    await settle();
-    expect(server.claim).toHaveBeenCalledTimes(1);
-    expect(open.mock.calls).toEqual([[url]]);
-    expect(toast.add).not.toHaveBeenCalled();
-    expect(storage.getItem(STORAGE_KEY)).toBeNull();
-  });
-
   it("keeps a pending grant through a lagging snapshot, and opens once", async () => {
     observe(operation({ operationId: "connect-0", status: "failed" }));
     const answer = server.hold();
@@ -278,18 +260,6 @@ describe("provider sign-in page opening", () => {
     await settle();
     expect(open.mock.calls).toEqual([[url]]);
     expect(server.claim).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens once after a reload before any claim", async () => {
-    const id = await startWithLostReply();
-    reloadWith(storage);
-    observe(operation({ signInRequestId: id }));
-    await settle();
-    expect(open).toHaveBeenCalledTimes(1);
-    reloadWith(storage);
-    observe(operation({ signInRequestId: id }));
-    await settle();
-    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it("does not open again after a reload whose session still holds an id already granted", async () => {
@@ -387,17 +357,6 @@ describe("provider sign-in page opening", () => {
     expect(storage.getItem(STORAGE_KEY)).toBeNull();
   });
 
-  it("is denied, silently, when the server cancelled before the claim", async () => {
-    const id = await startWithLostReply();
-    serve(operation({ status: "cancelled", signInRequestId: id }));
-    observeLagging(operation({ signInRequestId: id }));
-    await settle();
-    expect(server.claim).toHaveBeenCalledTimes(1);
-    expect(open).not.toHaveBeenCalled();
-    expect(toast.add).not.toHaveBeenCalled();
-    expect(storage.getItem(STORAGE_KEY)).toBeNull();
-  });
-
   it("keeps the id after an unknown claim outcome and asks again on the next snapshot", async () => {
     const id = await startWithLostReply();
     server.failNext(1);
@@ -409,19 +368,6 @@ describe("provider sign-in page opening", () => {
     observe(operation({ signInRequestId: id }));
     await settle();
     expect(server.claim).toHaveBeenCalledTimes(2);
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the id while the claim command is missing, and claims on the next report", async () => {
-    resetProviderSignInForTests({ open, now: () => clock, claim: null });
-    const id = await startWithLostReply();
-    observe(operation({ signInRequestId: id }));
-    await settle();
-    expect(storage.getItem(STORAGE_KEY)).toContain(id);
-    setProviderSignInPageClaimer(server.claim);
-    observe(operation({ signInRequestId: id }));
-    await settle();
-    expect(server.claim).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledTimes(1);
   });
 

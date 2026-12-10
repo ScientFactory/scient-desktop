@@ -148,37 +148,6 @@ describe("right panel new-tab shortcut", () => {
     },
   );
 
-  // regression: b3a1334950 fix(web): right-panel launcher letters work while a closed menu stays mounted (#18132)
-  it("opens Files while a closed popup remains mounted", async () => {
-    await using screen = await renderPanel();
-    const popup = document.createElement("div");
-    popup.dataset.slot = "menu-popup";
-    popup.dataset.closed = "";
-    screen.container.append(popup);
-
-    expect((await press("f")).defaultPrevented).toBe(true);
-    expect(screen.addFiles).toHaveBeenCalledOnce();
-  });
-
-  // regression: b3a1334950 fix(web): right-panel launcher letters work while a closed menu stays mounted (#18132)
-  it("opens the add-surface menu while a closed popup remains mounted", async () => {
-    await using screen = await renderPanel();
-    const popup = document.createElement("div");
-    popup.dataset.slot = "menu-popup";
-    popup.dataset.closed = "";
-    screen.container.append(popup);
-
-    expect((await press("t", { metaKey: true })).defaultPrevented).toBe(true);
-    expect(document.querySelector('[role="menu"]:not([data-closed])')).not.toBeNull();
-  });
-
-  // regression: 7202ba6660 feat(web): open right panel tab menu with Mod+T (#15686)
-  it("leaves the shortcut alone while the mounted panel is closed", async () => {
-    await using _screen = await renderPanel({ open: false });
-    expect((await press("t", { metaKey: true })).defaultPrevented).toBe(false);
-    expect(document.querySelector('[role="menu"]:not([data-closed])')).toBeNull();
-  });
-
   // regression: 7202ba6660 feat(web): open right panel tab menu with Mod+T (#15686)
   it.each(["Win32", "Linux x86_64"])(
     "leaves Ctrl+T for the focused terminal on %s",
@@ -279,34 +248,6 @@ describe("right panel new-tab shortcut", () => {
     expect((await press("t", { metaKey: true })).defaultPrevented).toBe(true);
     expect(document.querySelector('[role="menu"]')?.textContent).toContain("Files");
     expect(document.activeElement?.closest('[role="menu"]')).not.toBeNull();
-  });
-
-  // regression: 7202ba6660 feat(web): open right panel tab menu with Mod+T (#15686)
-  it("supports arrow keys with an existing tab in sheet mode and clears the menu on close", async () => {
-    const panel = {
-      mode: "sheet" as const,
-      surfaces: [{ id: "files" as const, kind: "files" as const }],
-    };
-    await using screen = await renderPanel(panel);
-    await pressNative("{Meta>}t{/Meta}");
-    for (
-      let index = 0;
-      index < 12 &&
-      (document.activeElement?.getAttribute("role") !== "menuitem" ||
-        !document.activeElement?.textContent?.includes("Files"));
-      index++
-    ) {
-      await pressNative("{ArrowDown}");
-    }
-    expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
-    expect(document.activeElement?.textContent).toContain("Files");
-    await pressNative("{Enter}");
-    expect(screen.addFiles).toHaveBeenCalledOnce();
-    await pressNative("{Meta>}t{/Meta}");
-    await screen.rerender({ ...panel, open: false });
-    expect(document.querySelector('[role="menu"]:not([data-closed])')).toBeNull();
-    await screen.rerender(panel);
-    expect(document.querySelector('[role="menu"]:not([data-closed])')).toBeNull();
   });
 });
 

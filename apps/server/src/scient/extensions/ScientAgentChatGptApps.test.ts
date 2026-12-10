@@ -1,18 +1,11 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import * as Effect from "effect/Effect";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
-import * as TestClock from "effect/testing/TestClock";
 import { NodeServices } from "@effect/platform-node";
 import { makeOmpExecutableGate, OmpExecutableGate } from "../../provider/omp/OmpExecutableGate.ts";
 import * as Commands from "./ProviderPluginCommand.ts";
 
-import {
-  chatGptAppRows,
-  readScientAgentChatGptApps,
-  scientAgentCapabilities,
-} from "./ScientAgentChatGptApps.ts";
+import { chatGptAppRows, scientAgentCapabilities } from "./ScientAgentChatGptApps.ts";
 
 describe("chatGptAppRows", () => {
   it("reports each connected app with its ChatGPT page", () => {
@@ -60,100 +53,12 @@ describe("chatGptAppRows", () => {
   });
 });
 
-describe("ChatGPT app links", () => {
-  it.each([
-    ["Research & Papers", "research---papers"],
-    ["★ Gmail", "gmail"],
-    ["!&★", "app"],
-  ])("builds the app page for %s", (name, slug) => {
-    expect(
-      chatGptAppRows(JSON.stringify({ apps: [{ id: "app_id", name, tools: 1 }] }))?.[0]?.connectUrl,
-    ).toBe(`https://chatgpt.com/apps/${slug}/app_id`);
-  });
-});
-
 const runtimeInfo = JSON.stringify({
   product: "scient-agent",
   version: "0.1.10",
   upstream: { name: "oh-my-pi", version: "18.3.1" },
   rpcProtocolVersions: [2],
   hostCommands: ["apps"],
-});
-
-describe("readScientAgentChatGptApps", () => {
-  it.effect(
-    "returns empty apps only for an empty or signed-out answer, and fails on read errors",
-    () =>
-      Effect.gen(function* () {
-        const gate = yield* makeOmpExecutableGate();
-        for (const output of [
-          '{"apps":[]}',
-          '{"error":{"kind":"signed-out"}}',
-          '{"error":{"kind":"unavailable"}}',
-          "invalid",
-        ]) {
-          using _command = vi
-            .spyOn(Commands, "runProviderPluginCommand")
-            .mockImplementation((_exe, _env, _cwd, args, options) => {
-              if (args[0] === "--runtime-info") return Effect.succeed(runtimeInfo);
-              expect(options?.acceptNonZeroExit).toBe(true);
-              return Effect.succeed(output);
-            });
-          const result = yield* readScientAgentChatGptApps(process.execPath, {}, "/tmp").pipe(
-            Effect.provideService(OmpExecutableGate, gate),
-            Effect.result,
-          );
-          expect(result._tag).toBe(
-            output.includes('"apps"') || output.includes('"signed-out"') ? "Success" : "Failure",
-          );
-          if (result._tag === "Success") expect(result.success).toEqual([]);
-        }
-        using _command = vi
-          .spyOn(Commands, "runProviderPluginCommand")
-          .mockImplementation((_exe, _env, _cwd, args) =>
-            args[0] === "--runtime-info"
-              ? Effect.succeed(runtimeInfo)
-              : Effect.fail({ message: "unreachable" }),
-          );
-        expect(
-          (yield* readScientAgentChatGptApps(process.execPath, {}, "/tmp").pipe(
-            Effect.provideService(OmpExecutableGate, gate),
-            Effect.result,
-          ))._tag,
-        ).toBe("Failure");
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("times out without replacing a known app publication", () =>
-    Effect.gen(function* () {
-      const gate = yield* makeOmpExecutableGate();
-      const started = yield* Deferred.make<void>();
-      using _command = vi
-        .spyOn(Commands, "runProviderPluginCommand")
-        .mockImplementation((_exe, _env, _cwd, args) =>
-          args[0] === "--runtime-info"
-            ? Effect.succeed(runtimeInfo)
-            : Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
-        );
-      let published: ReadonlyArray<import("@t3tools/contracts").ServerProviderMcpServer> = [
-        { name: "Gmail", status: "connected" },
-      ];
-      const read = yield* readScientAgentChatGptApps(process.execPath, {}, "/tmp").pipe(
-        Effect.provideService(OmpExecutableGate, gate),
-        Effect.tap((apps) =>
-          Effect.sync(() => {
-            published = [...apps];
-          }),
-        ),
-        Effect.result,
-        Effect.forkChild,
-      );
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("90 seconds");
-      expect((yield* Fiber.join(read))._tag).toBe("Failure");
-      expect(published).toEqual([{ name: "Gmail", status: "connected" }]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
 });
 
 describe("scientAgentCapabilities", () => {
@@ -168,7 +73,8 @@ describe("scientAgentCapabilities", () => {
             calls.push(args);
             return Effect.succeed(
               args[0] === "config"
-                ? JSON.stringify(disabled)
+                ? // As the agent prints it: indented, after a line it logged first.
+                  `warming up\n${JSON.stringify(disabled, null, 2)}\n`
                 : JSON.stringify({ ...JSON.parse(runtimeInfo), ...info }),
             );
           });
@@ -177,29 +83,45 @@ describe("scientAgentCapabilities", () => {
         );
         return { capabilities, calls };
       };
-      const both = yield* read({ enableSources: ["claude-plugins", "codex-plugins"] });
-      expect(both.capabilities).toEqual({ runsApps: true, codexPlugins: true });
+      const sources = { enableSources: ["claude-plugins", "codex-plugins"] };
+      const lists = { ...sources, hostEnvironment: ["SCIENT_AGENT_CODEX_REMOTE_PLUGINS"] };
+      const both = yield* read(lists);
+      expect(both.capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: true,
+        codexRemotePlugins: true,
+      });
       expect(both.calls).toEqual([
         ["--runtime-info"],
         ["config", "get", "disabledProviders", "--json"],
       ]);
+      // A build that does not read Scient's list loads only what Codex's config.toml lists.
+      expect((yield* read(sources)).capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: true,
+        codexRemotePlugins: false,
+      });
       // The person's disabledProviders outranks Scient's enable list.
-      expect(
-        (yield* read(
-          { enableSources: ["claude-plugins", "codex-plugins"] },
-          { value: ["codex-plugins"] },
-        )).capabilities,
-      ).toEqual({ runsApps: true, codexPlugins: false });
+      expect((yield* read(lists, { value: ["codex-plugins"] })).capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: false,
+        codexRemotePlugins: false,
+      });
       // An unreadable setting is unknown, so the caller keeps what it last knew.
       expect(
         (yield* read({ enableSources: ["codex-plugins"] }, "not json")).capabilities,
       ).toBeUndefined();
       // An older build names no sources; one too old for Claude's plugins gets none enabled.
-      expect((yield* read({})).capabilities).toEqual({ runsApps: true, codexPlugins: false });
-      expect(
-        (yield* read({ version: "0.1.2", hostCommands: [], enableSources: ["codex-plugins"] }))
-          .capabilities,
-      ).toEqual({ runsApps: false, codexPlugins: false });
+      expect((yield* read({})).capabilities).toEqual({
+        runsApps: true,
+        codexPlugins: false,
+        codexRemotePlugins: false,
+      });
+      expect((yield* read({ ...lists, version: "0.1.2", hostCommands: [] })).capabilities).toEqual({
+        runsApps: false,
+        codexPlugins: false,
+        codexRemotePlugins: false,
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

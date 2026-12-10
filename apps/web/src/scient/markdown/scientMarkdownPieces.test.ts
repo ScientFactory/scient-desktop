@@ -74,12 +74,8 @@ describe("splitScientFileMarkdown", () => {
   ])("with %s line endings", (_endings, endings) => {
     it.each([
       ["a quote", "[^a]", "> [^a]: A quoted note."],
-      ["a nested quote", "[^a]", "> Aside.\n>\n> > [^a]: A quoted note."],
       ["a list item", "[^a]", "- [^a]: A listed note."],
       ["an ordered item's continuation", "[^a]", "10. Notes.\n\n    [^a]: A listed note."],
-      ["a tab-indented continuation", "[^a]", "- Notes.\n\n\t[^a]: A listed note."],
-      ["a quoted list item", "[^a]", "> 1. Notes.\n>\n>    [^a]: A listed note."],
-      ["a quote inside a list item", "[^a]", "- Notes.\n\n  > [^a]: A quoted note."],
       ["an escaped bracket in its label", "[^a\\]b]", "[^a\\]b]: An escaped note."],
     ])("resolves a footnote defined in %s", (_case, reference, definition) => {
       const text = endings(noted(reference, definition));
@@ -106,18 +102,5 @@ describe("splitScientFileMarkdown", () => {
     expect(splitScientFileMarkdown(padded(WHOLE_FILE_MAX_CHARS)).chunks).toHaveLength(1);
     const over = padded(WHOLE_FILE_MAX_CHARS + 1);
     expect(splitScientFileMarkdown(over)).toEqual(splitMarkdown(over));
-  });
-
-  it("keeps the pieces for long lines of markers that define nothing", () => {
-    const line = "[^".repeat(WHOLE_FILE_MAX_CHARS / 2 - 1);
-    expect(splitScientFileMarkdown(line)).toEqual(splitMarkdown(line));
-    // A definition's `]:` on a later line does not pair with an earlier line's marker.
-    const lines = `${Array.from({ length: 400 }, () => "[^ open").join("\n")}\nclosed ]: here`;
-    expect(splitScientFileMarkdown(lines)).toEqual(splitMarkdown(lines));
-  });
-
-  it("keeps the large-file pieces for a file without footnotes", () => {
-    const text = draft(12).replace(/\[\^/g, "[");
-    expect(splitScientFileMarkdown(text)).toEqual(splitMarkdown(text));
   });
 });

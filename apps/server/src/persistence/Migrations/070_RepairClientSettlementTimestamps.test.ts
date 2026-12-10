@@ -8,7 +8,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionReplay from "../../orchestration-v2/testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-import { runScientMigrations } from "../../orchestration-v2/scient-fork/schema.ts";
+import { runScientMigrations } from "../../orchestration-v2/scient-fork/scientMigrator.ts";
 import { runMigrations } from "../Migrations.ts";
 import Migration0070 from "./070_RepairClientSettlementTimestamps.ts";
 

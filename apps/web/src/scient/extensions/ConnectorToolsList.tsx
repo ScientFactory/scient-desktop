@@ -67,8 +67,8 @@ export function ConnectorToolsList({
             onClick={() => setSelected(tool)}
             className={
               embedded
-                ? "flex w-full items-center gap-3 px-4 py-2 text-left outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                : "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                ? "flex w-full items-center gap-3 px-4 py-2 text-start outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                : "flex min-h-14 w-full items-center gap-3 px-4 py-3 text-start outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             }
           >
             {embedded ? null : <ExtensionIcon name={tool.name} glyph={WrenchIcon} />}
@@ -90,7 +90,7 @@ export function ConnectorToolsList({
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded(true)}
-            className={`flex w-full items-center gap-3 px-4 text-left text-sm text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${embedded ? "py-2" : "py-3"}`}
+            className={`flex w-full items-center gap-3 px-4 text-start text-sm text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${embedded ? "py-2" : "py-3"}`}
           >
             {embedded ? (
               <ChevronDownIcon aria-hidden className="size-4 shrink-0" />

@@ -4,8 +4,14 @@ import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { msg, T, useGT } from "gt-react";
 import { lazy, Suspense, use, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
-import { FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
-import { OFFICE_PREVIEW_MAX_BYTES, type OfficeWorkerResult } from "./officePreviewProtocol";
+import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
+import {
+  officePreviewDownloadLimit,
+  type OfficeFileSource,
+  type OfficeWorkerResult,
+} from "./officePreviewProtocol";
+import { readBoundedDocument } from "./readBoundedDocument";
+import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 // SCIENT-FORK:START
 import { DocumentIdentityContext } from "~/scient/documentCache/documentIdentity";
@@ -15,34 +21,9 @@ import { acquireOfficeDocument, type OfficeDocument } from "~/scient/office/offi
 const WordDocument = lazy(() => import("./office/WordDocument"));
 const Spreadsheet = lazy(() => import("./office/Spreadsheet"));
 const Presentation = lazy(() => import("./office/Presentation"));
-async function readOfficeFile(src: string, signal: AbortSignal) {
-  const response = await fetch(src, { signal });
-  if (!response.ok)
-    throw new Error(m(msg("The file could not be loaded. Close it and try again.")));
-  if (Number(response.headers.get("content-length")) > OFFICE_PREVIEW_MAX_BYTES)
-    throw new Error(m(msg("Preview limited to files under 50 MB.")));
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error(m(msg("The file is unavailable.")));
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > OFFICE_PREVIEW_MAX_BYTES)
-        throw new Error(m(msg("Preview limited to files under 50 MB.")));
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  return new Blob(chunks).arrayBuffer();
-}
-
 // SCIENT-FORK:START — preparation resolves to the bounded bytes, so a kept document can skip it.
 function prepareOfficeFile(
-  src: string,
+  source: Pick<OfficeFileSource, "src" | "sizeBytes" | "allowLargeFile">,
   kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">,
   signal: AbortSignal,
   requestPassword: (incorrect: boolean, unlock: (password: string) => void) => void,
@@ -71,7 +52,8 @@ function prepareOfficeFile(
           ),
         30_000,
       );
-    let timer = startTimeout();
+    // A file the reader chose to load anyway gets its timeout once the download finishes.
+    let timer = source.allowLargeFile ? undefined : startTimeout();
     const onAbort = () => failure(new DOMException("Aborted", "AbortError"));
     signal.addEventListener("abort", onAbort, { once: true });
     worker.addEventListener("error", () =>
@@ -95,27 +77,35 @@ function prepareOfficeFile(
         resolve(event.data);
       }
     });
-    void readOfficeFile(src, controller.signal)
+    void readBoundedDocument(
+      source.src,
+      controller.signal,
+      source.allowLargeFile ? Infinity : officePreviewDownloadLimit(kind),
+      { sizeBytes: source.sizeBytes },
+    )
       .then((bytes) => {
-        if (!controller.signal.aborted) worker.postMessage({ type: "open", kind, bytes }, [bytes]);
+        if (!controller.signal.aborted) {
+          if (timer === undefined) timer = startTimeout();
+          worker.postMessage({ type: "open", kind, bytes }, [bytes]);
+        }
       })
       .catch(failure);
   });
 }
 // SCIENT-FORK:END
 
-export default function OfficeViewer(props: {
-  readonly src: string;
-  readonly name: string;
-  readonly kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">;
-  readonly sizeBytes?: number;
-}) {
+export default function OfficeViewer(
+  props: OfficeFileSource & {
+    readonly kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">;
+  },
+) {
   const gt = useGT();
   const [passwordPrompt, setPasswordPrompt] = useState<{
     incorrect: boolean;
     unlock: (password: string) => void;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   // SCIENT-FORK:START — the prepared document, with its engine session, comes from the window's
   // document cache when this file was open recently (scient/office/officeDocuments.ts).
   const [opened, setOpened] = useState<OfficeDocument>();
@@ -137,22 +127,25 @@ export default function OfficeViewer(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Open XML fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
-    if ((props.sizeBytes ?? 0) > OFFICE_PREVIEW_MAX_BYTES) {
-      // Metadata bounds are checked before fetching or starting an engine.
-      // oxlint-disable-next-line react/set-state-in-effect
-      setError(m(msg("Preview limited to files under 50 MB.")));
-      return;
-    }
     // SCIENT-FORK:START
     let current = true;
     // An unlocked file is available only to the viewer that received the password.
     let protectedFile = false;
     failed.current = false;
     const acquired = acquireOfficeDocument(cacheKey, (signal) =>
-      prepareOfficeFile(props.src, props.kind, signal, (incorrect, unlock) => {
-        protectedFile = true;
-        if (current) setPasswordPrompt({ incorrect, unlock });
-      }),
+      prepareOfficeFile(
+        {
+          src: props.src,
+          ...(props.sizeBytes === undefined ? {} : { sizeBytes: props.sizeBytes }),
+          allowLargeFile: props.allowLargeFile,
+        },
+        props.kind,
+        signal,
+        (incorrect, unlock) => {
+          protectedFile = true;
+          if (current) setPasswordPrompt({ incorrect, unlock });
+        },
+      ),
     );
     lease.current = acquired;
     let unkeep: (() => void) | null = null;
@@ -168,7 +161,9 @@ export default function OfficeViewer(props: {
           }) ?? null;
       },
       (cause: unknown) => {
-        if (current) fail(cause);
+        if (!current) return;
+        setDownloadTooLarge(previewDownloadFailure(cause));
+        fail(cause);
       },
     );
     return () => {
@@ -178,7 +173,16 @@ export default function OfficeViewer(props: {
       if (lease.current === acquired) lease.current = null;
     };
     // SCIENT-FORK:END
-  }, [props.src, props.kind, props.sizeBytes, cacheKey, fail, shelfPlace]);
+  }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile, cacheKey, fail, shelfPlace]);
+  if (error && downloadTooLarge)
+    return (
+      <FileSurfaceFailure
+        title={gt`No preview for this file`}
+        description={error}
+        downloadSize={{ src: props.src, sizeBytes: downloadTooLarge.sizeBytes }}
+        onLoadAnyway={props.allowLargeFile ? undefined : props.onLoadAnyway}
+      />
+    );
   if (error)
     return (
       <div

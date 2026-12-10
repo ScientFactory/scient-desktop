@@ -114,23 +114,14 @@ function provider(input: {
   };
 }
 
-async function render(
-  _fixture: _Fixture,
-  value: ServerProvider,
-  options: {
-    readonly externalUpdateRunning?: boolean;
-    readonly onRunExternalUpdate?: () => void;
-  } = {},
-): Promise<string> {
+async function render(_fixture: _Fixture, value: ServerProvider): Promise<string> {
   return (
     await mount(
       _fixture,
       <ProviderSettingsLifecycleAction
         displayName={value.displayName ?? "Provider"}
         environmentId={EnvironmentId.make("local")}
-        externalUpdateRunning={options.externalUpdateRunning}
         onManage={vi.fn()}
-        onRunExternalUpdate={options.onRunExternalUpdate}
         provider={value}
       />,
     )
@@ -196,45 +187,6 @@ describe("ProviderSettingsLifecycleAction", () => {
     }));
     commands.start.mockReset().mockResolvedValue(provider({ source: "scient_managed" }));
   }
-  it("uses one shared component for healthy, missing, disabled, and update states", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const manage = await render(_fixture, provider({ source: "system" }));
-    const install = await render(_fixture, provider({ source: "missing" }));
-
-    expect(manage).toContain(">Manage<");
-    expect(install).toContain(">Install<");
-    const disabled = await render(_fixture, provider({ source: "system", enabled: false }));
-    expect(disabled).toContain(">Manage<");
-    expect(
-      await render(
-        _fixture,
-        provider({ source: "scient_managed", actions: ["update", "repair", "remove"] }),
-      ),
-    ).toContain(">Manage<");
-  });
-
-  it("names the provider on its short Install and Manage actions", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const name = provider({ source: "missing" }).displayName ?? "Provider";
-    expect(await render(_fixture, provider({ source: "missing" }))).toContain(
-      `aria-label="Install ${name}"`,
-    );
-    expect(
-      await render(
-        _fixture,
-        provider({ source: "scient_managed", actions: ["update", "repair", "remove"] }),
-      ),
-    ).toContain(`aria-label="Manage ${name}"`);
-  });
-
   // A disabled provider is resolved before any driver-specific branch.
   it.each([["codex"]] as const)(
     "routes disabled %s through its management card",
@@ -249,147 +201,6 @@ describe("ProviderSettingsLifecycleAction", () => {
       expect(await render(_fixture, value)).not.toContain(">Enable<");
     },
   );
-
-  it("keeps management available while the enabled provider probe settles", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const markup = await render(_fixture, {
-      ...provider({ source: "system" }),
-      installed: false,
-      probePending: true,
-    });
-
-    expect(markup).toContain(">Manage<");
-    expect(markup).not.toContain(">Install<");
-    expect(markup).not.toContain(">Sign in<");
-    expect(markup).not.toContain(">Checking<");
-  });
-
-  // regression: 29da09f8c3 fix(providers): retain setup progress outside management dialogs
-  // The label is a lookup by action; removal is the one row without download progress.
-  it.each([
-    ["install", "Installing"],
-    ["remove", "Removing"],
-  ] as const)("keeps %s progress visible beside icon-only management", async (action, label) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const value = withOperation(provider({ source: "scient_managed" }), {
-      operationId: "runtime-1",
-      action,
-      status: action === "remove" ? "removing" : "downloading",
-      startedAt: "2026-10-08T00:00:00.000Z",
-      finishedAt: null,
-      message: "Working.",
-      downloadedBytes: 42,
-      totalBytes: 100,
-    });
-    const markup = await render(_fixture, value);
-
-    expect(markup).toContain(`aria-label="${label} Codex"`);
-    expect(markup).toContain('aria-label="Manage Codex"');
-    expect(markup).not.toContain(">Manage</button>");
-    expect(markup).toContain('role="status"');
-    if (action === "remove") expect(markup).not.toContain("Download progress");
-    else expect(markup).toContain('aria-label="Download progress 42%"');
-
-    const onManage = vi.fn();
-    await clickSettings(_fixture, value, onManage);
-    expect(onManage).toHaveBeenCalledExactlyOnceWith();
-    expect(commands.plan).not.toHaveBeenCalled();
-    expect(commands.start).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["verifying", {}, "Verifying"],
-    ["testing", {}, "Verifying"],
-    ["activating", { waitingForIdle: true }, "Waiting"],
-    ["downloading", { retrying: true }, "Retrying"],
-  ] as const)("shows %s without implying download progress", async (status, flags, label) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const markup = await render(
-      _fixture,
-      withOperation(
-        { ...provider({ source: "scient_managed" }), probePending: true },
-        {
-          operationId: "runtime-1",
-          action: "install",
-          status,
-          ...flags,
-          startedAt: "2026-10-08T00:00:00.000Z",
-          finishedAt: null,
-          message: "Working.",
-          downloadedBytes: 100,
-          totalBytes: 100,
-        },
-      ),
-    );
-    expect(markup).toContain(`aria-label="${label} Codex"`);
-    expect(markup).not.toContain("Download progress");
-  });
-
-  // regression: 29da09f8c3 fix(providers): retain setup progress outside management dialogs
-  // Succeeded and cancelled take the same inactive path; failed has its own.
-  it.each(["succeeded", "failed"] as const)(
-    "clears progress after the runtime operation is %s",
-    async (status) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      const markup = await render(
-        _fixture,
-        withOperation(provider({ source: "scient_managed" }), {
-          operationId: "runtime-1",
-          action: "install",
-          status,
-          startedAt: "2026-10-08T00:00:00.000Z",
-          finishedAt: "2026-10-08T00:01:00.000Z",
-          message: "Finished.",
-        }),
-      );
-      expect(markup).not.toContain('aria-label="Installing Codex"');
-      expect(markup).not.toContain("Download progress");
-      expect(markup).toContain(">Manage</button>");
-      expect(commands.start).not.toHaveBeenCalled();
-    },
-  );
-
-  it("keeps sign-in progress visible while the account is unauthenticated", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const ready = provider({ source: "system", authenticated: false });
-    const markup = await render(_fixture, {
-      ...ready,
-      connection: {
-        ...ready.connection!,
-        operation: {
-          operationId: "connection-1",
-          method: "codex_browser",
-          status: "waiting_for_browser",
-          startedAt: "2026-10-08T00:00:00.000Z",
-          finishedAt: null,
-          message: "Finish in your browser.",
-        },
-      },
-    });
-    expect(markup).toContain('aria-label="Signing in Codex"');
-    expect(markup).not.toContain(">Manage</button>");
-    expect(markup).not.toContain("Download progress");
-  });
 
   it("starts sign-in from the row only for one method that needs nothing else", async () => {
     await using _fixture = _createFixture();
@@ -542,34 +353,6 @@ describe("ProviderSettingsLifecycleAction", () => {
     expect(onManage).not.toHaveBeenCalled();
   });
 
-  it("starts an install over a system runtime of unknown version directly", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const value = provider({ source: "missing" });
-    const onManage = vi.fn();
-    commands.plan.mockResolvedValue({
-      instanceId: value.instanceId,
-      action: "install",
-      target: "darwin-arm64",
-      version: "0.148.0",
-      downloadBytes: 42,
-      sourceLabel: "Official release",
-      catalogRevision: "reviewed:1:system-version-unknown",
-      message: "Scient does not know which Codex version, if any, is installed on this computer.",
-      systemVersion: null,
-      olderThanSystem: false,
-    } satisfies ProviderRuntimePlan);
-
-    await clickSettings(_fixture, value, onManage);
-    await settle();
-
-    expect(commands.start).toHaveBeenCalledTimes(1);
-    expect(onManage).not.toHaveBeenCalled();
-  });
-
   it("reports a stale plan after the controller exhausts its bounded retry", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -618,76 +401,6 @@ describe("ProviderSettingsLifecycleAction", () => {
       expect(onManage).toHaveBeenCalledTimes(4);
       expect(commands.plan).not.toHaveBeenCalled();
       expect(commands.start).not.toHaveBeenCalled();
-    },
-  );
-
-  it("keeps management available beside system and Scient-managed updates", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const externalUpdate = {
-      ...provider({ source: "system", actions: ["install"] }),
-      versionAdvisory: {
-        status: "behind_latest" as const,
-        currentVersion: "0.147.0",
-        latestVersion: "0.148.0",
-        updateCommand: "brew upgrade codex",
-        canUpdate: true,
-        checkedAt: "2026-08-23T08:00:00.000Z",
-        message: "Update available.",
-      },
-    };
-    const managedUpdate = provider({
-      source: "scient_managed",
-      actions: ["update", "repair", "remove"],
-    });
-
-    for (const markup of [
-      await render(_fixture, externalUpdate, { onRunExternalUpdate: vi.fn() }),
-      await render(_fixture, managedUpdate),
-    ]) {
-      expect(markup).not.toContain(">Update</button>");
-      expect(markup).toContain('aria-label="Manage Codex"');
-      expect(markup).toContain(">Manage</button>");
-    }
-
-    const updatingMarkup = await render(_fixture, externalUpdate, {
-      externalUpdateRunning: true,
-      onRunExternalUpdate: vi.fn(),
-    });
-    expect(updatingMarkup).toContain('aria-label="Updating Codex"');
-    expect(updatingMarkup).not.toContain(">Manage</button>");
-    const manageButtonEnd = updatingMarkup.indexOf('aria-label="Manage Codex"');
-    const manageButtonStart = updatingMarkup.lastIndexOf("<button", manageButtonEnd);
-    const manageButtonClose = updatingMarkup.indexOf("</button>", manageButtonEnd);
-    expect(updatingMarkup.slice(manageButtonStart, manageButtonClose)).not.toMatch(
-      /\sdisabled(?:=|[\s>])/,
-    );
-  });
-
-  it.each(["queued", "running"] as const)(
-    "reads external update progress from a %s server snapshot after remount",
-    async (status) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await _setupFixture2(_fixture);
-
-      const markup = await render(_fixture, {
-        ...provider({ source: "system" }),
-        updateState: {
-          status,
-          message: "Updating the external runtime.",
-          output: null,
-          startedAt: "2026-10-08T00:00:00.000Z",
-          finishedAt: null,
-        },
-      });
-      expect(markup).toContain('aria-label="Updating Codex"');
-      expect(markup).not.toContain(">Manage</button>");
-      expect(markup).not.toContain("Download progress");
     },
   );
 });

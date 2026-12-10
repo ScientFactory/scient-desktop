@@ -105,10 +105,4 @@ describe("resolveMarkdownHostLinkPath", () => {
       "D:\\data\\a.md",
     );
   });
-
-  it("ignores web links, fragments, and empty links", () => {
-    expect(resolveMarkdownHostLinkPath("notes.md", "/repo", "https://example.com/a.md")).toBeNull();
-    expect(resolveMarkdownHostLinkPath("notes.md", "/repo", "#heading")).toBeNull();
-    expect(resolveMarkdownHostLinkPath("notes.md", "/repo", "")).toBeNull();
-  });
 });

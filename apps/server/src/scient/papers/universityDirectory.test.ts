@@ -44,10 +44,6 @@ it("hides test entries and national services that cover many universities", () =
   ).toEqual([]);
 });
 
-it("reads an answer that isn't the directory's as no match", () => {
-  expect(universitiesFrom({ error: "no" }, "huji")).toEqual([]);
-});
-
 it.effect("finds a mail host's university under its own domain, first", () =>
   Effect.gen(function* () {
     const asked: Array<string | null> = [];

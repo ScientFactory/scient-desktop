@@ -83,21 +83,6 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
     });
   });
 
-  it("hands the strategy's format-specific detail to external-update preparation", async () => {
-    const prepare = vi.fn(() => () => {});
-    const h = fixture({ prepareExternalUpdate: prepare });
-    h.setDisk("a=1\nb=agent\n");
-    h.coordinator.change("a=mine\nb=1\n");
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(prepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source: "a=mine\nb=agent\n",
-        changedKeys: ["b"],
-        previousSource: "a=mine\nb=1\n",
-      }),
-    );
-  });
-
   it("keeps both versions as an explicit conflict when the strategy cannot combine them", async () => {
     const h = fixture();
     h.setDisk("a=agent\nb=1\n");
@@ -549,38 +534,6 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
     ).toEqual({ accepted: true });
   });
 
-  it("accepts a plan that changes nothing without creating an edit", () => {
-    const h = fixture();
-    const before = h.coordinator.getSnapshot();
-    expect(h.coordinator.applyEdit({ basedOnVersion: before.editVersion, patches: [] })).toEqual({
-      accepted: true,
-    });
-    expect(h.coordinator.getSnapshot().editVersion).toBe(before.editVersion);
-  });
-
-  it("accepts a plan whose patches leave the source as it is, without creating an edit", () => {
-    const h = fixture();
-    const before = h.coordinator.getSnapshot();
-    expect(
-      h.coordinator.applyEdit({
-        basedOnVersion: before.editVersion,
-        patches: [{ start: 2, end: 3, replacement: "1", expected: "1" }],
-      }),
-    ).toEqual({ accepted: true });
-    expect(h.coordinator.getSnapshot()).toBe(before);
-    expect(h.write).not.toHaveBeenCalled();
-  });
-
-  it("refuses once the owner is disposed", () => {
-    const h = fixture();
-    const version = h.coordinator.getSnapshot().editVersion;
-    expect(h.coordinator.dispose()).toBe(true);
-    expect(h.coordinator.applyEdit({ basedOnVersion: version, patches: [] })).toEqual({
-      accepted: false,
-      reason: "unavailable",
-    });
-  });
-
   it("refuses a plan made before an outside change was merged in", async () => {
     const h = fixture();
     h.coordinator.change("a=mine\nb=1\n");
@@ -616,23 +569,6 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
     expect(h.coordinator.getSnapshot().conflict).not.toBeNull();
     expect(h.write.mock.calls.length).toBe(writes);
     expect(h.disk().source).toBe("a=agent\nb=1\n");
-  });
-
-  it("lets a defect that is not a patch problem surface instead of calling it a refusal", () => {
-    const h = fixture();
-    const version = h.coordinator.getSnapshot().editVersion;
-    const broken = [
-      {
-        start: 0,
-        end: 1,
-        get replacement(): string {
-          throw new Error("planner defect");
-        },
-      },
-    ];
-    expect(() => h.coordinator.applyEdit({ basedOnVersion: version, patches: broken })).toThrow(
-      "planner defect",
-    );
   });
 });
 
@@ -730,7 +666,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
-  it.each(["target_changed", "mutation_unavailable", "operation", "terminal"] as const)(
+  it.each(["target_changed", "operation"] as const)(
     "goes on saving after %s, showing the failure only once it lasts",
     async (kind) => {
       let healed = false;

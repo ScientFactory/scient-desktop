@@ -33,6 +33,7 @@ import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfig
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
+import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "../../app/DesktopPrimaryPaste.ts";
@@ -50,6 +51,7 @@ import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
@@ -160,6 +162,23 @@ export const getDatabaseMigrationProgress = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const isCustomFrontend = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.IS_CUSTOM_FRONTEND_CHANNEL,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.isCustomFrontend")(function* () {
+    return (yield* DesktopCustomFrontend.DesktopCustomFrontend).current() !== undefined;
+  }),
+});
+
+export const restoreBundledFrontend = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RESTORE_BUNDLED_FRONTEND_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.restoreBundledFrontend")(function* () {
+    yield* (yield* DesktopCustomFrontend.DesktopCustomFrontend).restore;
+  }),
+});
+
 export const getAppBranding = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_APP_BRANDING_CHANNEL,
   result: Schema.NullOr(DesktopAppBrandingSchema),
@@ -225,21 +244,6 @@ export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getPreferredSystemLanguages")(function* () {
     const electronApp = yield* ElectronApp.ElectronApp;
     return yield* electronApp.preferredSystemLanguages;
-  }),
-});
-
-export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
-  channel: IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
-  result: Schema.Boolean,
-  // SCIENT-FORK:START — each app window reports its own fullscreen state.
-  handler: Effect.fn("desktop.ipc.window.getWindowFullscreenState")(function* (event) {
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const senderWindow = yield* appWindowForSender(electronWindow, event?.sender?.id);
-    const window = Option.isSome(senderWindow)
-      ? senderWindow
-      : yield* electronWindow.currentMainOrFirst;
-    // SCIENT-FORK:END
-    return Option.isSome(window) && window.value.isFullScreen();
   }),
 });
 
@@ -565,6 +569,21 @@ export const readMedia = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const writeClipboardPng = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
+  payload: Schema.Uint8Array,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
+    yield* Effect.promise(() =>
+      Electron.clipboard.write([
+        new Electron.ClipboardItem({
+          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+        }),
+      ]),
+    );
+  }),
+});
+
 export const openSystemSettings = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_SYSTEM_SETTINGS_CHANNEL,
   payload: SystemSettingsPaneSchema,
@@ -656,6 +675,30 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
     }
     yield* electronWindow.reveal(window.value);
   }),
+});
+
+export const allowThreadPopout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  // SCIENT-FORK:START — the asking app window owns the pop-out; several app windows can ask.
+  handler: Effect.fn("desktop.ipc.window.allowThreadPopout")(function* (name, event) {
+    if (event === undefined) return;
+    yield* (yield* DesktopWindow.DesktopWindow).allowThreadPopout(name, event.sender.id);
+  }),
+  // SCIENT-FORK:END
+});
+
+export const revealThreadPopout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.REVEAL_THREAD_POPOUT_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  // SCIENT-FORK:START — the asking app window owns the pop-out; several app windows can ask.
+  handler: Effect.fn("desktop.ipc.window.revealThreadPopout")(function* (name, event) {
+    if (event === undefined) return;
+    yield* (yield* DesktopWindow.DesktopWindow).revealThreadPopout(name, event.sender.id);
+  }),
+  // SCIENT-FORK:END
 });
 
 const htmlFullscreenStates = new WeakMap<

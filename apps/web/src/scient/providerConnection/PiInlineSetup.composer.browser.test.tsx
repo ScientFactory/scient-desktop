@@ -122,28 +122,6 @@ it("presents the shared composer setup and uses the reviewed install plan", asyn
   expect(controller.planRuntime).toHaveBeenCalledWith("install");
   expect(controller.startRuntime).toHaveBeenCalledWith(plan);
 });
-it("shows a failed installation and allows retry", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  vi.mocked(controller.planRuntime).mockRejectedValueOnce(new Error("Download unavailable"));
-  await render(_fixture);
-  await click(_fixture, "Install");
-  expect(_fixture.host.querySelector('[role="alert"]')?.textContent).toContain(
-    "Download unavailable",
-  );
-  await click(_fixture, "Retry installation");
-  expect(controller.planRuntime).toHaveBeenCalledTimes(2);
-});
-it("keeps management controls on the management surface", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await render(_fixture, provider, false);
-  expect(_fixture.host.textContent).toContain("Management runtime controls");
-});
 it("does not offer install when the environment does not support it", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

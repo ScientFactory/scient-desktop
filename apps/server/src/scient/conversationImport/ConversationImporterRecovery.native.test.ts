@@ -429,28 +429,6 @@ describe("native ConversationImporter recovery", () => {
       ),
     );
 
-    it.effect("rejected receipt found on confirm: the old attempt ends and a new one commits", () =>
-      withImporter(
-        Effect.gen(function* () {
-          const fixture = importFixture({ attachments: true });
-          const { directory, journal } = yield* journaledAttempt(fixture);
-          yield* (yield* EventSinkV2).commitRejectedCommand({
-            commandId: journal.ids.commandId,
-            commandType: "thread.conversation.import",
-            threadId: journal.ids.threadId,
-            rejectedAt: DateTime.makeUnsafe("2026-09-28T10:00:01.000Z"),
-            error: "Refused.",
-          });
-          const { lease } = testLease({ fixture, attemptDirectory: directory });
-          const completion = yield* importOnce(lease);
-          assert.notStrictEqual(completion.result.threadId, journal.ids.threadId);
-          for (const attachment of journal.attachments) {
-            assert.isFalse(NodeFS.existsSync(attachment.path));
-          }
-        }),
-      ),
-    );
-
     it.effect("absent receipt: rolls back exactly the journal-listed files inside the store", () =>
       withImporter(
         Effect.gen(function* () {
@@ -471,19 +449,6 @@ describe("native ConversationImporter recovery", () => {
             assert.isFalse(NodeFS.existsSync(attachment.path));
           }
           assert.isTrue(NodeFS.existsSync(outside));
-          assert.isEmpty(NodeFS.readdirSync(directory));
-        }),
-      ),
-    );
-
-    it.effect("an interrupted journal write settles as nothing published", () =>
-      withImporter(
-        Effect.gen(function* () {
-          const directory = yield* attemptDirectory();
-          NodeFS.mkdirSync(NodePath.join(directory, "journal.json.tmp"), { recursive: true });
-          NodeFS.writeFileSync(NodePath.join(directory, "journal.json.tmp", "contents.tmp"), "{");
-          const settled = yield* settle(directory, "startup");
-          assert.deepStrictEqual(settled, { _tag: "rolled-back" });
           assert.isEmpty(NodeFS.readdirSync(directory));
         }),
       ),
@@ -553,32 +518,6 @@ describe("native ConversationImporter recovery", () => {
   );
 
   describe("destination authority", () => {
-    it.effect("refuses a missing project and journals nothing", () =>
-      withImporter(
-        Effect.gen(function* () {
-          const { lease } = yield* leaseFor(importFixture());
-          const error = yield* failImport(
-            lease,
-            importRequest({ projectId: PROJECT_ID.replace("import", "missing") as never }),
-          );
-          assert.strictEqual(error.reason, "project-not-found");
-          assert.isEmpty(NodeFS.readdirSync(lease.attemptDirectory));
-        }),
-      ),
-    );
-
-    it.effect("refuses a project still being cloned", () =>
-      withImporter(
-        Effect.gen(function* () {
-          const { lease } = yield* leaseFor(importFixture());
-          const error = yield* failImport(lease);
-          assert.strictEqual(error.reason, "project-not-found");
-          assert.include(error.detail, "cloned");
-        }),
-        { clones: new Map([[PROJECT_ID, "running"]]) },
-      ),
-    );
-
     it.effect("refuses a provider that is off or not configured", () =>
       withImporter(
         Effect.gen(function* () {

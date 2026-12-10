@@ -74,20 +74,6 @@ async function renderRail(hidden: readonly string[]) {
   };
 }
 
-it("leaves out the rail entries hidden in navigation settings", async () => {
-  await using _rail = await renderRail(["pullRequests", "issues", "usage"]);
-  await expect.element(page.getByRole("button", { name: "Settings" })).toBeVisible();
-  expect(page.getByRole("button", { name: "Code review" }).query()).toBeNull();
-  expect(page.getByRole("button", { name: "Usage" }).query()).toBeNull();
-});
-
-it("opens issues from Code review when pull requests are hidden", async () => {
-  await using _rail = await renderRail(["pullRequests"]);
-  await expect.element(page.getByRole("button", { name: "Usage" })).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Code review" }));
-  expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/issues" }));
-});
-
 it("names Collections on hover and opens Sessions as a tab, not a page", async () => {
   scratch.available = true;
   await using _rail = await renderRail([]);

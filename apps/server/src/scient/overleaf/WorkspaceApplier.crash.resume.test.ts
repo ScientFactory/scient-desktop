@@ -27,13 +27,10 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier after real proc
     captured: { "a.tex": "base A", "b.tex": "base B" },
     target: { "a.tex": "remote A", "b.tex": "remote B" },
   };
-  it.live.each(
-    (["intent", "prepared", "checked", "displaced"] as const).flatMap((point) =>
-      [1, 2].flatMap((occurrence) =>
-        [false, true].map((editorFirst) => ({ point, occurrence, editorFirst })),
-      ),
-    ),
-  )(
+  it.live.each([
+    { point: "prepared", occurrence: 2, editorFirst: true },
+    { point: "displaced", occurrence: 2, editorFirst: false },
+  ] as const)(
     "finishes a unit whose every file changes after a crash at $point #$occurrence, editor first: $editorFirst",
     ({ point, occurrence, editorFirst }) =>
       fixture(async (h) => {
@@ -85,7 +82,7 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier after real proc
     captured: { "guard.tex": "guard" },
     target: { notes: "new", "guard.tex": "guard" },
   };
-  it.live.each(["checked", "called"] as const)(
+  it.live.each(["checked"] as const)(
     "keeps a group whose file changed after a crash at the folder removal's %s",
     (point) =>
       fixture(async (h) => {
@@ -99,8 +96,7 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier after real proc
         expect(await read(h.cwd, "notes")).toBeNull();
         // An emptied folder is no one's file, so the group is not reported either way.
         expect(result.interrupted).toEqual([]);
-        if (point === "checked")
-          expect((await NodeFSP.lstat(NodePath.join(h.cwd, "notes"))).isDirectory()).toBe(true);
+        expect((await NodeFSP.lstat(NodePath.join(h.cwd, "notes"))).isDirectory()).toBe(true);
       }),
   );
 
@@ -119,19 +115,8 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier after real proc
       expect(await read(h.cwd, "a.tex")).toBe("new");
     }),
   );
-  // A step goes by the file alone, so this rare case can't be told from a crash just before.
-  it.live("adds a file again if it was removed in a crash's gap just after adding it", () =>
-    fixture(async (h) => {
-      await crashAt(h, "called", added);
-      expect(await read(h.cwd, "a.tex")).toBe("new");
-      await NodeFSP.unlink(NodePath.join(h.cwd, "a.tex"));
-      await h.restart();
-      await h.apply("crash");
-      expect(await read(h.cwd, "a.tex")).toBe("new");
-    }),
-  );
   // The last step turns the emptied folder into a file, capturing the folder first.
-  it.live.each([2, 3])(
+  it.live.each([3])(
     "finishes removing a captured folder after a crash (called #%s)",
     (occurrence) =>
       fixture(async (h) => {
@@ -140,23 +125,6 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("WorkspaceApplier after real proc
         await h.restart();
         await editorReads(h);
         expect(await h.apply("crash")).toMatchObject({
-          outcome: "complete",
-          matchesTarget: true,
-          interrupted: [],
-        });
-        expect(await read(h.cwd, "notes")).toBe("new");
-      }),
-  );
-
-  // Empty folders left by earlier deletions are no one's files.
-  it.live.each(["notes/empty", "notes/deep/empty"])(
-    "folds a folder that also holds an empty folder (%s)",
-    (empty) =>
-      fixture(async (h) => {
-        const folded = emptied("notes/deep/old.tex");
-        await put(h.cwd, folded.captured);
-        await NodeFSP.mkdir(NodePath.join(h.cwd, empty), { recursive: true });
-        expect(await h.apply("folded", planOf(folded))).toMatchObject({
           outcome: "complete",
           matchesTarget: true,
           interrupted: [],

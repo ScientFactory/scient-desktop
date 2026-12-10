@@ -1,76 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import { savedPositionIsAtEnd, shouldFollowArrivedPrompt } from "./readerScrollPolicy";
-import { CHAT_TIMELINE_ANCHOR_OFFSET } from "./timelineScrollAnchoring";
-import {
-  boundedAnswerScrollDelta,
-  followLimitIndex,
-  placeUnmountedRow,
-} from "./useBoundedAnswerFollow";
-
-// Viewport 0..600, reading margin at the anchor offset.
-const view = { viewportTop: 0, viewportBottom: 600 };
-
-describe("boundedAnswerScrollDelta", () => {
-  it("follows the response to its live end while nothing limits it", () => {
-    expect(
-      boundedAnswerScrollDelta({
-        ...view,
-        limitTop: null,
-        answerTop: null,
-        answerBottom: 340,
-        endBelow: 1500,
-      }),
-    ).toBe(1500);
-  });
-
-  it("stops once a reading row's start reaches the margin", () => {
-    expect(
-      boundedAnswerScrollDelta({
-        ...view,
-        limitTop: 300,
-        answerTop: 300,
-        answerBottom: 900,
-        endBelow: 1500,
-      }),
-    ).toBe(300 - CHAT_TIMELINE_ANCHOR_OFFSET);
-    // At the margin: the growing answer is read, not followed.
-    expect(
-      boundedAnswerScrollDelta({
-        ...view,
-        limitTop: CHAT_TIMELINE_ANCHOR_OFFSET,
-        answerTop: CHAT_TIMELINE_ANCHOR_OFFSET,
-        answerBottom: 2000,
-        endBelow: 1400,
-      }),
-    ).toBe(0);
-  });
-
-  it("goes past the limit only to show the first lines of a message pushed below the fold", () => {
-    // Traces pushed the latest message to 900: show its first lines, no more.
-    const delta = boundedAnswerScrollDelta({
-      ...view,
-      limitTop: CHAT_TIMELINE_ANCHOR_OFFSET,
-      answerTop: 900,
-      answerBottom: 2000,
-    });
-    expect(delta).toBeGreaterThan(300);
-    expect(900 - delta + 48).toBeLessThanOrEqual(600);
-    expect(900 - delta).toBeGreaterThan(CHAT_TIMELINE_ANCHOR_OFFSET);
-  });
-
-  it("never scrolls a message above the reading margin", () => {
-    expect(
-      boundedAnswerScrollDelta({
-        ...view,
-        limitTop: -500,
-        answerTop: CHAT_TIMELINE_ANCHOR_OFFSET + 10,
-        answerBottom: 3000,
-      }),
-    ).toBe(0);
-  });
-});
+import { shouldFollowArrivedPrompt } from "./readerScrollPolicy";
+import { followLimitIndex } from "./useBoundedAnswerFollow";
 
 describe("followLimitIndex", () => {
   const at = "2026-10-29T00:00:00Z";
@@ -175,36 +107,5 @@ describe("shouldFollowArrivedPrompt", () => {
     expect(shouldFollowArrivedPrompt({ ...arrived, previous: { ...previous, id: null } })).toBe(
       false,
     );
-  });
-});
-
-describe("end control", () => {
-  it("starts a thread returned to mid-history away from the end", () => {
-    expect(savedPositionIsAtEnd({ atEnd: false })).toBe(false);
-    expect(savedPositionIsAtEnd({ atEnd: true })).toBe(true);
-    expect(savedPositionIsAtEnd(null)).toBe(true);
-  });
-});
-
-describe("placeUnmountedRow", () => {
-  // Rows 0..2 measured far below the rendered window; row 3 never rendered.
-  const positions = [0, 9000, 18000];
-  const sizes = [9000, 9000, 9000];
-  const state = {
-    scroll: 1000,
-    positionAtIndex: (index: number) => positions[index],
-    sizeAtIndex: (index: number) => sizes[index],
-  };
-
-  it("places a row outside the rendered window from its measured position", () => {
-    expect(placeUnmountedRow(state, 2, 50)).toEqual({ top: 17050, bottom: 26050 });
-  });
-
-  it("places a row never rendered right after the row before it, at the estimated size", () => {
-    const placed = placeUnmountedRow(state, 3, 50);
-    expect(placed?.top).toBe(26050);
-    expect(placed!.bottom).toBeGreaterThan(placed!.top);
-    // Nothing known about it or the row before it: it cannot be placed yet.
-    expect(placeUnmountedRow(state, 5, 50)).toBeNull();
   });
 });

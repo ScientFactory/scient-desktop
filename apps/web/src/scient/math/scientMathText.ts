@@ -20,10 +20,10 @@ type ScientRemarkPlugins = PluggableList;
 
 /**
  * Backslash delimiters need original source to recover inline/display intent after the
- * length-preserving rewrite. Reuse the static plugin array for other messages to avoid common-path
- * allocation.
+ * length-preserving rewrite. Messages without authored math intent retain the shared plugin
+ * array to avoid common-path allocation.
  */
-function scientMathRemarkPlugins(
+export function scientMathRemarkPluginsForMessage(
   basePlugins: ScientRemarkPlugins,
   sourceText: string,
 ): ScientRemarkPlugins {
@@ -42,13 +42,4 @@ function scientMathRemarkPlugins(
 
 function needsAuthoredMathIntent(sourceText: string): boolean {
   return sourceText.includes("\\(") || sourceText.includes("\\[") || sourceText.includes("|");
-}
-
-/** Messages without authored math intent retain the shared plugin array. */
-export function scientMathRemarkPluginsForMessage(
-  basePlugins: ScientRemarkPlugins,
-  sourceText: string,
-): ScientRemarkPlugins {
-  const needsAuthoredIntent = needsAuthoredMathIntent(sourceText);
-  return needsAuthoredIntent ? scientMathRemarkPlugins(basePlugins, sourceText) : basePlugins;
 }

@@ -98,7 +98,7 @@ const ScientSkillsListTool = Tool.make("scient_skills_list", {
   .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, skillOperation("skills.list"));
 
-export const ScientSkillLoadTool = Tool.make("scient_skill_load", {
+const ScientSkillLoadTool = Tool.make("scient_skill_load", {
   description:
     "Load a Scient skill's instructions by its exact name, from the user's selection or scient_skills_list. Returns the instructions and a list of the skill's files; read one with scient_skill_read_resource. Loading runs nothing and grants no tools or permissions.",
   parameters: Schema.Struct({ name: SkillName }),
@@ -117,7 +117,7 @@ export const ScientSkillLoadTool = Tool.make("scient_skill_load", {
   .annotate(Tool.OpenWorld, false)
   .annotate(ScientOperation, skillOperation("skills.load"));
 
-export const ScientSkillReadResourceTool = Tool.make("scient_skill_read_resource", {
+const ScientSkillReadResourceTool = Tool.make("scient_skill_read_resource", {
   description:
     "Read one file of a Scient skill, by the skill's exact name and a path from scient_skill_load's file list.",
   parameters: Schema.Struct({ name: SkillName, path: NonEmptyString }),

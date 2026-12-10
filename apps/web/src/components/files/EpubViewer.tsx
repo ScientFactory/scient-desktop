@@ -96,8 +96,8 @@ function ReadingFrame(props: {
                 setOpenMedia(item);
               }}
             >
-              {item.title ||
-                item.getAttribute("aria-label") ||
+              {item.title.trim() ||
+                item.getAttribute("aria-label")?.trim() ||
                 (item.localName === "video" ? gt`Video preview` : gt`Audio preview`)}
             </Button>
           ))}
@@ -118,7 +118,7 @@ function ReadingFrame(props: {
             title={props.name}
             srcDoc={srcDoc}
             sandbox="allow-same-origin"
-            className={`block border-0 ${fixed ? "origin-top-left" : "size-full"} ${darkPage ? "" : "bg-white"}`}
+            className={`block border-0 ${fixed ? "ltr:origin-top-left rtl:origin-top-right" : "size-full"} ${darkPage ? "" : "bg-white"}`}
             style={
               fixed
                 ? { width: fixed.width, height: fixed.height, transform: `scale(${scale})` }

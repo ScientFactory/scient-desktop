@@ -125,6 +125,7 @@ function ThemeJsonEditor({
       )}
       <textarea
         aria-label={gt`Theme JSON`}
+        dir="ltr"
         className={cn(
           "relative z-10 block min-h-44 w-full resize-y overflow-auto bg-transparent p-3 font-mono text-xs leading-5 caret-foreground outline-none placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground",
           isPlainText ? "text-foreground" : "text-transparent",
@@ -134,7 +135,7 @@ function ThemeJsonEditor({
         onScroll={syncScroll}
         placeholder={
           // oxlint-disable-next-line t3code/no-untranslated-copy -- example theme JSON
-          '{\n  "version": 1,\n  "name": "Aurora",\n  "appearance": "light",\n  "colors": { ... }\n}'
+          '{\n  "version": 1,\n  "name": "Rosewood",\n  "appearance": "light",\n  "colors": { ... }\n}'
         }
         spellCheck={false}
         value={value}

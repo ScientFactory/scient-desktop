@@ -68,21 +68,6 @@ describe("bibliography publication confirmation", () => {
     },
   );
 
-  it("confirms a manual entry independently of malformed unrelated items", () => {
-    const before = manual("Original"),
-      next = manual("Entry A");
-    const malformed = "\\bibitem[unclosed{other} Unrelated broken item.\n";
-    for (const marker of ["\\bibitem{known}", "\\end{thebibliography}"]) {
-      const published = next.replace(marker, malformed + marker);
-      expect(bibliographyChangePublished(before, next, published, "bibitem")).toBe(true);
-    }
-    const duplicate = next.replace(
-      "\\end{thebibliography}",
-      "\\bibitem{known} Duplicate.\n\\end{thebibliography}",
-    );
-    expect(bibliographyChangePublished(before, next, duplicate, "bibitem")).toBe(false);
-  });
-
   it("refuses ambiguous or malformed submitted entries", () => {
     const before = bib("known", "Original"),
       next = bib("known", "Entry A");

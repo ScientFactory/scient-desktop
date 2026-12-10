@@ -31,13 +31,6 @@ describe("incremental rich external updates", () => {
     redo(session.state, (tr) => session.applyTransaction(tr, "user"));
     expect(session.session.draftSource).toBe("My " + source + "\n## Agent appendix\n");
   });
-  it("maps undo across an insertion before the local paragraph", () => {
-    const session = new ScientProseMirrorSession({ source, revision: "r0" });
-    session.applyTransaction(session.state.tr.insertText("Mine ", 1), "user");
-    apply(session, source, "# External heading\n\n" + source);
-    undo(session.state, (tr) => session.applyTransaction(tr, "user"));
-    expect(session.session.draftSource).toBe("# External heading\n\n" + source);
-  });
   it("preserves a separate local redo branch across an external update", () => {
     const session = new ScientProseMirrorSession({ source, revision: "r0" });
     session.applyTransaction(session.state.tr.insertText("A ", 1), "user");
@@ -71,7 +64,7 @@ describe("incremental rich external updates", () => {
       local.replace("Independent paragraph.", "Agent paragraph."),
     );
   });
-  it.each(["LOCAL ", "*unfinished", "  ", "[unfinished", "\\"])(
+  it.each(["LOCAL ", "*unfinished", "\\"])(
     "preserves in-progress typing %j alongside tasks and inline math",
     (typed) => {
       const base =

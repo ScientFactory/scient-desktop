@@ -89,7 +89,7 @@ export function BrowserConnectStep({
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
-        <ol className="grid list-decimal gap-3 pl-5 text-sm">
+        <ol className="grid list-decimal gap-3 ps-5 text-sm">
           <li>
             <T>
               In <Var>{browser}</Var>, open
@@ -131,7 +131,7 @@ export function BrowserConnectStep({
       </DialogPanel>
       <DialogFooter>
         {alternative ? (
-          <Button variant="ghost" className="sm:mr-auto" onClick={alternative.onSelect}>
+          <Button variant="ghost" className="sm:me-auto" onClick={alternative.onSelect}>
             {alternative.label}
           </Button>
         ) : null}

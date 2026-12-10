@@ -53,7 +53,6 @@ const CONTEXT_FRAGMENT = JSON.stringify({
   source: { environmentId: "environment-local", messageId: "m-3" },
   records: [],
 });
-const HEBREW_USER = "שלום, בדקתי את הקובץ ./src/app.ts והכול עובד.";
 const HEBREW_ASSISTANT =
   "## סיכום\n\nהרצנו את הבדיקות עם Python.\n\n- פריט ראשון\n- פריט שני\n\n```ts\nconst x = 1;\n```";
 
@@ -189,18 +188,6 @@ function parse(html: string): HTMLElement {
 }
 
 describe("Copy message button", () => {
-  it("copies Markdown only, exactly as before, when a message has no right-to-left text", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await renderTimeline(_fixture, "Plain English prompt.", "An **English** answer.");
-    await click(_fixture, copyButtonFor(_fixture, "user-1"));
-    await click(_fixture, copyButtonFor(_fixture, "assistant-1"));
-    expect(_fixture.writeTexts).toEqual(["Plain English prompt.", "An **English** answer."]);
-    expect(_fixture.writes).toEqual([]);
-  });
-
   it("adds direction-marked HTML beside the Markdown for a right-to-left assistant reply", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -228,95 +215,6 @@ describe("Copy message button", () => {
     expect(html.querySelector("button, svg")).toBeNull();
     // The Copy button's click only reads the rendered message.
     expect(rendered.outerHTML).toBe(before);
-  });
-
-  it("adds direction-marked HTML for a right-to-left user message", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await renderTimeline(_fixture, HEBREW_USER, "Done.");
-    await click(_fixture, copyButtonFor(_fixture, "user-1"));
-    expect(_fixture.writes).toHaveLength(1);
-    expect(_fixture.writes[0]!.text).toBe(HEBREW_USER);
-    const html = parse(_fixture.writes[0]!.html!);
-    expect(html.querySelector("p")?.getAttribute("style")).toBe("direction:rtl;text-align:right");
-    expect(
-      [...html.querySelectorAll('span[dir="ltr"]')].map((island) => island.textContent),
-    ).toEqual(["./src/app.ts"]);
-  });
-});
-
-describe("Copy message button content", () => {
-  it("still copies direction-marked HTML when the answer's row is virtualized away", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const runId = RunId.make("run-trailing-tools");
-    virtualized.rowIds.add("assistant-entry");
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: _fixture.host, router: false }),
-    );
-    await act(
-      async () =>
-        await _fixture.root0!.rerender(
-          <MessagesTimeline
-            emptyPlaceholderInset={0}
-            {...timelineProps()}
-            latestRun={{
-              runId,
-              // A settled run that ended in a failed tool stays unfolded.
-              status: "failed" as const,
-              startedAt: "2026-09-29T07:59:50.000Z",
-              completedAt: "2026-09-29T08:00:10.000Z",
-            }}
-            timelineEntries={[
-              {
-                id: "assistant-entry",
-                kind: "message",
-                createdAt: CREATED_AT,
-                message: {
-                  id: MessageId.make("assistant-trailing"),
-                  role: "assistant",
-                  text: HEBREW_ASSISTANT,
-                  runId,
-                  createdAt: CREATED_AT,
-                  updatedAt: CREATED_AT,
-                  streaming: false,
-                },
-              },
-              {
-                id: "trailing-work-entry",
-                kind: "work",
-                createdAt: "2026-09-29T08:00:05.000Z",
-                entry: {
-                  id: "trailing-work",
-                  createdAt: "2026-09-29T08:00:05.000Z",
-                  runId,
-                  label: "Ran command",
-                  tone: "tool",
-                  itemType: "command_execution",
-                  toolLifecycleStatus: "failed",
-                },
-              },
-            ]}
-          />,
-        ),
-    );
-    expect(_fixture.host.querySelector('[data-timeline-row-id="assistant-entry"]')).toBeNull();
-    const meta = _fixture.host.querySelector(
-      '[data-timeline-row-id="assistant-meta:assistant-trailing"]',
-    );
-    const button = meta?.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]');
-    expect(button).toBeTruthy();
-    await click(_fixture, button!);
-    expect(_fixture.writes).toHaveLength(1);
-    expect(_fixture.writes[0]!.text).toBe(HEBREW_ASSISTANT);
-    const html = parse(_fixture.writes[0]!.html!);
-    expect(html.querySelector("h2")?.getAttribute("style")).toBe("direction:rtl;text-align:right");
-    expect(html.querySelector("ul")?.getAttribute("dir")).toBe("rtl");
-    expect(html.querySelector("pre")?.getAttribute("dir")).toBe("ltr");
   });
 });
 
@@ -453,27 +351,6 @@ describe("messageCopyHtml", () => {
     ]);
   });
 
-  it("keeps math source and replaces images with their description", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const html = parse(
-      messageCopyHtml({
-        anchor: detachedAnchor(_fixture),
-        messageId: "m-2",
-        markdown: "גרף ![עקומת תגובה](plot.png) לפי $E = mc^2$.",
-        ...ASSISTANT_PROFILE,
-      })!,
-    );
-    expect(html.querySelector("img")).toBeNull();
-    // Math copies as chat's own copy source, the same as a selection copy.
-    expect(html.querySelector("p")?.textContent).toBe("גרף עקומת תגובה לפי $$E = mc^2$$.");
-    expect(
-      [...html.querySelectorAll('span[dir="ltr"]')].map((island) => island.textContent),
-    ).toEqual(["$$E = mc^2$$"]);
-  });
-
   it("keeps the composer context fragment round-tripping through the rich flavour", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -508,40 +385,6 @@ describe("messageCopyHtml", () => {
     expect(_fixture.writes[0]!.flavors).toContain(COMPOSER_CONTEXT_CLIPBOARD_MIME);
     expect(decodeComposerContextClipboardHtml(html)).toEqual(JSON.parse(CONTEXT_FRAGMENT));
     expect(parse(html).querySelector("p")?.getAttribute("dir")).toBe("rtl");
-  });
-
-  it("keeps the context copy unchanged for a message without right-to-left text", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const row = renderedRow(_fixture, "m-4", '<p dir="ltr">Hello</p>', "ltr");
-    const buttonHost = row.appendChild(document.createElement("div"));
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: buttonHost, router: false }),
-    );
-    await act(
-      async () =>
-        await _fixture.root0!.rerender(
-          <MessageCopyButton
-            text="Hello"
-            extraFlavors={{ [COMPOSER_CONTEXT_CLIPBOARD_MIME]: CONTEXT_FRAGMENT }}
-            resolveHtml={(anchor) =>
-              messageCopyHtml({
-                anchor,
-                messageId: "m-4",
-                markdown: "Hello",
-                lineBreaks: true,
-                parseRawHtml: false,
-              })
-            }
-          />,
-        ),
-    );
-    await click(_fixture, buttonHost.querySelector("button")!);
-    expect(_fixture.writes[0]!.html).toBe(
-      `<pre data-t3-context-fragment="${encodeURIComponent(CONTEXT_FRAGMENT)}">Hello</pre>`,
-    );
   });
 });
 

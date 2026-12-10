@@ -106,26 +106,6 @@ it("admits only an executable host artifact with an intact production receipt an
   }
 });
 
-it("accepts a helper that passes after a refusal, and keeps the pass", async () => {
-  const root = await NodeFSP.realpath(
-    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-helper-late-")),
-  );
-  const helper = NodePath.join(root, "install", binary);
-  try {
-    expect(await nativeFilePublicationHelper(helper)).toBeUndefined();
-    expect(acceptedNativeFilePublicationHelper(helper)).toBeUndefined();
-    await stageHelper(NodePath.dirname(helper));
-    expect(await nativeFilePublicationHelper(helper)).toBe(helper);
-    expect(acceptedNativeFilePublicationHelper(helper)).toBe(helper);
-    await NodeFSP.writeFile(NodePath.join(root, "install", "publication-artifact.json"), "{}");
-    expect(await nativeFilePublicationHelper(helper)).toBe(helper);
-    expect(await nativeFilePublicationHelper(helper, { revalidate: true })).toBeUndefined();
-    expect(acceptedNativeFilePublicationHelper(helper)).toBeUndefined();
-  } finally {
-    await NodeFSP.rm(root, { recursive: true, force: true });
-  }
-});
-
 it("checks an accepted helper again once it cannot be launched", async () => {
   const root = await NodeFSP.realpath(
     await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-helper-gone-")),

@@ -23,6 +23,7 @@ import {
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
+  deriveRunningSubagentCount,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 import { isOrchestrationV2TurnItemVisible } from "./orchestrationV2Timeline.ts";
 import {
@@ -72,7 +73,9 @@ export function threadShellFromProjection(
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
   const latestUserAuthoredMessageAt =
-    userMessages.find((message) => message.createdBy === "user")?.updatedAt ?? null;
+    userMessages.find(
+      (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
+    )?.updatedAt ?? null;
   const latestCompletedRunRequestedAt = runs.reduce<DateTime.Utc | null>(
     (latest, run) =>
       run.status === "completed" &&
@@ -126,6 +129,13 @@ export function threadShellFromProjection(
     runs: runs,
     pullRequests: projection.thread.pullRequests,
   });
+  const runningSubagentCount = deriveRunningSubagentCount({
+    latestRun,
+    providerThreads: projection.providerThreads,
+    turnItems: projection.turnItems,
+    activeProviderThreadId: projection.thread.activeProviderThreadId,
+    runs,
+  });
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -149,6 +159,9 @@ export function threadShellFromProjection(
     ...(projection.thread.activeOrderKey === undefined
       ? {}
       : { activeOrderKey: projection.thread.activeOrderKey }),
+    ...(projection.thread.activeOrderKey == null
+      ? {}
+      : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
     lineage: projection.thread.lineage,
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
@@ -220,6 +233,9 @@ export function threadShellFromProjection(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
     pendingBackgroundTasks,
+    ...(runningSubagentCount > 0 || pendingBackgroundTasks.some((task) => task.kind === "subagent")
+      ? { runningSubagentCount }
+      : {}),
     providerInstanceHistory: providerInstanceHistoryForShell({
       threadId: projection.thread.id,
       providerThreads: projection.providerThreads,
@@ -254,6 +270,7 @@ export function threadShellFromProjection(
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
+    ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,

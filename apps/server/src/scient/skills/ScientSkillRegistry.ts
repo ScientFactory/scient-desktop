@@ -1,5 +1,6 @@
 import {
   catalogByReleaseKey,
+  compareStrings,
   createSkillCatalog,
   skillOriginKey,
   type SkillCatalog,
@@ -69,9 +70,6 @@ export interface ScientSkillRegistryShape {
   /** Personal skills withheld now; this changes when plugins come or go, too. */
   readonly personalRejections: Effect.Effect<ReadonlyArray<PersonalSkillRejection>>;
 }
-
-const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 const makeView = (
   catalog: SkillCatalog,

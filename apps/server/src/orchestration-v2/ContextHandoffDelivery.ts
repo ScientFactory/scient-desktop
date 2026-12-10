@@ -2,6 +2,7 @@ import { OrchestrationConversationImportOmission } from "@t3tools/contracts";
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
+  RunId,
 } from "@t3tools/contracts";
 import { TurnItemId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -44,6 +45,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
   >(input: {
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
     readonly providerThread: OrchestrationV2ProviderThread;
+    readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
@@ -196,6 +198,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                   delivery: {
                     nativeThreadId,
                     status,
+                    ...(input.runId === undefined ? {} : { runId: input.runId }),
                     omittedItemIds: [
                       ...(handoff.history?.omittedItemIds ?? []),
                       ...[...owns]

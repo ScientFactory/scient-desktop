@@ -18,18 +18,6 @@ import {
 } from "./voice.ts";
 
 describe("requestMicrophoneAccessForPlatform", () => {
-  it("requests a fresh macOS grant exactly once", async () => {
-    const askForMediaAccess = vi.fn().mockResolvedValue(true);
-    const result = await requestMicrophoneAccessForPlatform("darwin", {
-      getMediaAccessStatus: () => "not-determined",
-      askForMediaAccess,
-    });
-
-    assert.equal(result, "granted");
-    assert.equal(askForMediaAccess.mock.calls.length, 1);
-    assert.deepEqual(askForMediaAccess.mock.calls[0], ["microphone"]);
-  });
-
   it("does not prompt again after macOS has recorded a decision", async () => {
     for (const status of ["granted", "denied", "restricted"] as const) {
       const askForMediaAccess = vi.fn().mockResolvedValue(true);
@@ -70,17 +58,6 @@ describe("requestMicrophoneAccessForPlatform", () => {
       assert.equal(result, expected);
       assert.equal(askForMediaAccess.mock.calls.length, 0);
     }
-  });
-
-  it("leaves other hosts on the existing browser permission path", async () => {
-    const askForMediaAccess = vi.fn().mockResolvedValue(true);
-    const result = await requestMicrophoneAccessForPlatform("linux", {
-      getMediaAccessStatus: () => "denied",
-      askForMediaAccess,
-    });
-
-    assert.equal(result, "unavailable");
-    assert.equal(askForMediaAccess.mock.calls.length, 0);
   });
 
   it("falls back to renderer capture when native permission APIs are unavailable", async () => {

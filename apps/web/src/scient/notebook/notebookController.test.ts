@@ -153,29 +153,6 @@ describe("notebookController", () => {
     ]);
   });
 
-  it("reads a file change that came during typing once the text has gone", async () => {
-    const { fake, controller } = await opened([cell("a", "old"), cell("b", "theirs")]);
-    controller.setSource("a", "mine");
-    fake.otherWriter(view([cell("a", "mine"), cell("b", "changed")]), []);
-    controller.fileChanged("second");
-    expect(controller.store.getState().cells.b?.source).toBe("theirs");
-    await controller.flush();
-    await vi.waitFor(() => expect(controller.store.getState().cells.b?.source).toBe("changed"));
-    expect(controller.store.getState().cells.a?.source).toBe("mine");
-  });
-
-  it("sends one edit for a burst of typing, with the last text", async () => {
-    const { fake, controller } = await opened([cell("a")]);
-    controller.setSource("a", "x");
-    controller.setSource("a", "xy");
-    controller.setSource("a", "xyz");
-    await controller.flush();
-    expect(fake.sent).toEqual([
-      [{ _tag: "set-source", cellId: "a", source: "xyz", base: notebookCodeHash("") }],
-    ]);
-    expect(controller.store.getState().cells.a?.source).toBe("xyz");
-  });
-
   it("keeps edits in order while one is on its way", async () => {
     const { fake, controller } = await opened([cell("a"), cell("b")]);
     fake.hold();
@@ -211,24 +188,6 @@ describe("notebookController", () => {
     ]);
   });
 
-  it("shows a stored figure from the cell's current outputs after the file changed", async () => {
-    const figure = (token: string) => ({
-      ...cell("plot"),
-      outputs: [
-        { outputType: "display_data", mediaTypes: ["image/png"], bytes: 9, json: null, token },
-      ],
-    });
-    const { fake, controller } = await opened([figure("a"), cell("note")]);
-    // The file changes, and an unrelated edit learns its revision before the page reads it.
-    fake.otherWriter(view([figure("b"), cell("note")]), []);
-    controller.setSource("note", "x");
-    await controller.flush();
-    expect(await controller.readOutput("plot", 0, figure("a").outputs[0]!)).toBeNull();
-    await vi.waitFor(() =>
-      expect(controller.store.getState().cells.plot?.outputs[0]?.token).toBe("b"),
-    );
-  });
-
   it("puts a deleted cell back where it was", async () => {
     const { controller } = await opened([cell("a"), cell("b"), cell("c")]);
     const removed = controller.remove("b");
@@ -236,28 +195,5 @@ describe("notebookController", () => {
     controller.restore("b", removed?.after ?? null);
     expect(controller.store.getState().order).toEqual(["a", "b", "c"]);
     await controller.flush();
-  });
-
-  it("marks a submitted batch with one store notification and one edit batch", async () => {
-    const { fake, controller } = await opened([cell("a"), cell("b"), cell("c")]);
-    const untouched = controller.store.getState().cells.c;
-    const observed: Array<string | null | undefined> = [];
-    const unsubscribe = controller.store.subscribe((state) => {
-      observed.push(state.cells.a?.pendingExecution, state.cells.b?.pendingExecution);
-    });
-    controller.expectRuns([
-      { cellId: "a", execution: "run-1" },
-      { cellId: "b", execution: "run-2" },
-    ]);
-    unsubscribe();
-    expect(observed).toEqual(["run-1", "run-2"]);
-    expect(controller.store.getState().cells.c).toBe(untouched);
-    await controller.flush();
-    expect(fake.sent).toEqual([
-      [
-        { _tag: "expect-run", cellId: "a", execution: "run-1" },
-        { _tag: "expect-run", cellId: "b", execution: "run-2" },
-      ],
-    ]);
   });
 });

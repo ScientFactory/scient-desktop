@@ -12,10 +12,8 @@ import type {
 } from "../../provider/ScientProviderInstanceSeams.ts";
 import { pluginKeyHttpOrigins } from "./PluginKeyHttpServers.ts";
 import {
-  readLocalPluginContents,
-  readLocalPluginKeyHttpServers,
-  readLocalPluginKeyCommandLineBlocked,
-  readLocalPluginRequiredKeys,
+  readLocalPluginKeyedContents,
+  readLocalPluginKeyTransport,
 } from "./LocalPluginContents.ts";
 import { tryLocalPluginRead } from "./LocalPluginFiles.ts";
 
@@ -67,10 +65,8 @@ export const listPluginKeyRoots = (
 const pluginKeyPolicy = Effect.fnUntraced(function* (codex: boolean, plugin: ProviderPluginRoot) {
   const root = plugin.root;
   if (!root) return undefined;
-  const declaredKeys = yield* tryLocalPluginRead(() => readLocalPluginRequiredKeys(root));
-  if (!declaredKeys?.length) return undefined;
-  const contents = yield* tryLocalPluginRead(() => readLocalPluginContents(root));
-  if (!contents.requiredKeys?.length) return undefined;
+  const contents = yield* tryLocalPluginRead(() => readLocalPluginKeyedContents(root));
+  if (!contents?.requiredKeys?.length) return undefined;
   return {
     pluginId: codex ? plugin.id : plugin.name,
     bindingPluginId: plugin.id,
@@ -129,14 +125,10 @@ export const readPluginKeyTransport = Effect.fn("PluginKeyStartup.readTransport"
   const root = (yield* listPluginKeyRoots(actions, target.cwd, true)).find(
     (plugin) => plugin.id === target.pluginId,
   )?.root;
-  return root
-    ? {
-        origins: pluginKeyHttpOrigins(
-          yield* tryLocalPluginRead(() => readLocalPluginKeyHttpServers(root)),
-        ),
-        commandLineBlocked: yield* tryLocalPluginRead(() =>
-          readLocalPluginKeyCommandLineBlocked(root),
-        ),
-      }
-    : { origins: new Map<string, string[]>(), commandLineBlocked: false };
+  if (!root) return { origins: new Map<string, string[]>(), commandLineBlocked: false };
+  const transport = yield* tryLocalPluginRead(() => readLocalPluginKeyTransport(root));
+  return {
+    origins: pluginKeyHttpOrigins(transport.httpServers),
+    commandLineBlocked: transport.commandLineBlocked,
+  };
 });

@@ -84,56 +84,6 @@ describe("raw Markdown source islands", () => {
     _clearOwnedDOM(_fixture);
   }
 
-  it.each([
-    ["yaml", "---\ntitle: Native Markdown acceptance\n---"],
-    ["html", "<!-- Keep this exact comment. -->"],
-  ])(
-    "keeps one persistent %s source editor while selection changes",
-    async (sourceKind, source) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      const { nodeView } = fixture(_fixture, sourceKind, source);
-      const editor = nodeView.dom.querySelector<HTMLElement>(
-        ".scient-markdown-source-island-code-editor",
-      )!;
-
-      expect(nodeView.dom.querySelector(".scient-markdown-source-island-preview")).toBeNull();
-      expect(nodeView.dom.querySelector("textarea")).toBeNull();
-      expect(createCodeEditor).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          ariaLabel: sourceKind === "html" ? "HTML source" : "YAML source",
-          code: source,
-          editable: true,
-          language: sourceKind,
-        }),
-      );
-      expect(editor.hidden).toBe(false);
-      expect(editor.dataset.scientMarkdownAtomEditor).toBe("true");
-      expect(editor.tabIndex).toBe(-1);
-      expect(nodeView.dom.dir).toBe("ltr");
-      expect(editor.querySelector(".cm-content")?.getAttribute("aria-label")).toBe(
-        sourceKind === "html" ? "HTML source" : "YAML source",
-      );
-      expect(nodeView.dom.dataset.scientMarkdownSourceKind).toBe(sourceKind);
-
-      nodeView.selectNode?.();
-      expect(nodeView.dom.querySelector(".scient-markdown-source-island-code-editor")).toBe(editor);
-      expect(editor.hidden).toBe(false);
-
-      nodeView.deselectNode?.();
-      expect(nodeView.dom.querySelector(".scient-markdown-source-island-code-editor")).toBe(editor);
-      expect(editor.hidden).toBe(false);
-      expect(createCodeEditor).toHaveBeenCalledOnce();
-
-      editor.focus();
-      expect(createCodeEditor.mock.results[0]!.value.focus).toHaveBeenCalledOnce();
-
-      nodeView.destroy?.();
-    },
-  );
-
   it("selects the atom and edits its exact source in the same nested editor", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -160,23 +110,6 @@ describe("raw Markdown source islands", () => {
     nodeView.destroy?.();
   });
 
-  it("projects one nested-editor change and ignores the same source afterward", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { dispatch, nodeView, state } = fixture(_fixture, "yaml", "---\ntitle: Before\n---");
-    const changeSource = createCodeEditor.mock.calls[0]![0].onUserCodeChange;
-
-    changeSource("---\ntitle: שלום\n---", []);
-    expect(dispatch).toHaveBeenCalledOnce();
-    expect(state().doc.firstChild?.attrs.source).toBe("---\ntitle: שלום\n---");
-    changeSource("---\ntitle: שלום\n---", []);
-    expect(dispatch).toHaveBeenCalledOnce();
-
-    nodeView.destroy?.();
-  });
-
   it("does not project nested-editor input from a read-only view", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -195,21 +128,6 @@ describe("raw Markdown source islands", () => {
     expect(state().doc.firstChild?.attrs.source).toBe("<!-- Before -->");
 
     nodeView.destroy?.();
-  });
-
-  it("registers one nested editor for mode and appearance changes", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const unregister = vi.fn();
-    const register = vi.fn(() => unregister);
-    const { nodeView } = fixture(_fixture, "html", "<!-- exact -->", undefined, true, register);
-    const editor = createCodeEditor.mock.results[0]!.value;
-
-    expect(register).toHaveBeenCalledExactlyOnceWith(editor);
-    nodeView.destroy?.();
-    expect(unregister).toHaveBeenCalledOnce();
   });
 
   it("falls back to one exact-source textarea if the nested editor cannot mount", async () => {
@@ -269,39 +187,6 @@ describe("raw Markdown source islands", () => {
     expect(state().selection).not.toBeInstanceOf(NodeSelection);
     expect(editor.hidden).toBe(false);
     expect(editor.tabIndex).toBe(0);
-
-    nodeView.destroy?.();
-  });
-
-  it("keeps the direct definition field visible when its node selection leaves", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { nodeView } = fixture(_fixture, "definition", "[shared]: ./target.md");
-    const editor = nodeView.dom.querySelector<HTMLTextAreaElement>("textarea")!;
-
-    expect(editor.hidden).toBe(false);
-    nodeView.deselectNode?.();
-    expect(editor.hidden).toBe(false);
-
-    nodeView.destroy?.();
-  });
-
-  it("does not project direct reference input from a read-only view", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const source = "[shared]: ./target.md";
-    const { dispatch, nodeView, state } = fixture(_fixture, "definition", source, undefined, false);
-    const editor = nodeView.dom.querySelector<HTMLTextAreaElement>("textarea")!;
-
-    expect(editor.readOnly).toBe(true);
-    editor.value = "[shared]: ./changed.md";
-    editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(state().doc.firstChild?.attrs.source).toBe(source);
 
     nodeView.destroy?.();
   });

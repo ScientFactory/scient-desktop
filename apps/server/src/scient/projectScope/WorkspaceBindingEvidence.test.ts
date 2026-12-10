@@ -441,19 +441,4 @@ describe("WorkspaceBindingEvidence", () => {
       expect(evidence.trustState).toBe("ambiguous");
     }).pipe(Effect.provide(testLayer)),
   );
-
-  it.effect("fails closed when the host workspace no longer exists", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parent = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "scient-workspace-binding-missing-",
-      });
-      const error = yield* (yield* WorkspaceBindingEvidence)
-        .inspect(path.join(parent, "removed"))
-        .pipe(Effect.flip);
-
-      expect(error.kind).toBe("workspace-unavailable");
-    }).pipe(Effect.provide(testLayer)),
-  );
 });

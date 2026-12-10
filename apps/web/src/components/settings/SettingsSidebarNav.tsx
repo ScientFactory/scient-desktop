@@ -150,6 +150,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   // SCIENT-FORK:START — Synced folders
   "/settings/synced-folders": FolderSyncIcon,
   // SCIENT-FORK:END
+  "/settings/tools": PlugIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,
@@ -167,7 +168,8 @@ const SETTINGS_SECTION_ICONS: Readonly<
 
 // SCIENT-FORK:START — Voice settings need the desktop app.
 const settingsNavGroupsWithoutVoice = (hasSecretProvidersEnvironment: boolean) =>
-  settingsNavGroups(hasSecretProvidersEnvironment).map((group) => ({
+  // SCIENT-FORK: the MCP gateway stays off, so T3's Tools page never joins the sidebar.
+  settingsNavGroups(hasSecretProvidersEnvironment, false).map((group) => ({
     ...group,
     paths: group.paths.filter((to) => isElectron || to !== "/settings/transcription"),
   }));

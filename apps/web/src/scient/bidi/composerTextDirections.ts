@@ -8,6 +8,7 @@ import {
   type FixedContentDirection,
   type StrongScriptCounts,
 } from "./contentDirection";
+import { currentInterfaceDirection } from "./interfaceDirection";
 
 interface ComposerTextDirections {
   readonly blocks: ReadonlyArray<FixedContentDirection | null>;
@@ -16,7 +17,7 @@ interface ComposerTextDirections {
 
 // Immutable shared blocks need recounting only when their own content changes.
 const blockCounts = new WeakMap<ProseMirrorNode, StrongScriptCounts>();
-const docDirections = new WeakMap<ProseMirrorNode, Map<ContentDirection, ComposerTextDirections>>();
+const docDirections = new WeakMap<ProseMirrorNode, Map<string, ComposerTextDirections>>();
 
 function proseText(block: ProseMirrorNode): string {
   let text = "";
@@ -42,12 +43,17 @@ function proseCounts(block: ProseMirrorNode): StrongScriptCounts {
   return counts;
 }
 
-/** Lists and quotes share direction; empty blocks inherit, and code stays left to right. */
+/**
+ * Lists and quotes share direction; empty blocks inherit, and code stays left to right. A draft
+ * with no letters yet starts on the interface's reading side.
+ */
 export function composerTextDirections(
   doc: ProseMirrorNode,
   requested: ContentDirection = "auto",
+  fallback: FixedContentDirection = currentInterfaceDirection(),
 ): ComposerTextDirections {
-  const cached = docDirections.get(doc)?.get(requested);
+  const cacheKey = `${requested}:${fallback}`;
+  const cached = docDirections.get(doc)?.get(cacheKey);
   if (cached) return cached;
   const blocks: Array<FixedContentDirection | null> = [];
   const decorations: Decoration[] = [];
@@ -59,7 +65,7 @@ export function composerTextDirections(
   );
   const base =
     requested === "auto"
-      ? resolveStructuredDirectionFromCounts(counts, aggregate, "ltr")
+      ? resolveStructuredDirectionFromCounts(counts, aggregate, fallback)
       : requested;
   let previous: FixedContentDirection = base;
   doc.forEach((block, offset) => {
@@ -81,7 +87,7 @@ export function composerTextDirections(
   });
   const directions = { blocks, decorations: DecorationSet.create(doc, decorations) };
   const byPreference = docDirections.get(doc) ?? new Map();
-  byPreference.set(requested, directions);
+  byPreference.set(cacheKey, directions);
   docDirections.set(doc, byPreference);
   return directions;
 }

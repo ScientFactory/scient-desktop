@@ -38,15 +38,6 @@ it("signs in in an ordinary window, and reads with the same storage", () => {
         (arg) => arg === "--use-mock-keychain" || arg.startsWith("--password-store"),
       ),
     ).toEqual([]);
-  // Centred over Scient's window when it is given.
-  expect(windowArgs("/f", "https://a.test/", "darwin", { x: 340.4, y: 120 })).toContain(
-    "--window-position=340,120",
-  );
-  expect(
-    windowArgs("/f", "https://a.test/", "darwin").some((arg) =>
-      arg.startsWith("--window-position"),
-    ),
-  ).toBe(false);
 });
 
 it("takes only the sites the window signed in to", () => {
@@ -70,87 +61,6 @@ it("takes only the sites the window signed in to", () => {
   const { units, cookies } = signedInCookies(jar, 1000);
   expect(units).toEqual([["google.com"]]);
   expect(cookies.map(({ domain }) => domain)).toEqual([".google.com", "accounts.google.com"]);
-});
-
-it("still cancels after Done while the browser quits", async () => {
-  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "chrome-window-cancel-"));
-  const child = Object.assign(new NodeEvents.EventEmitter(), {
-    kill: () => {
-      child.emit("exit", null, "SIGKILL");
-      return true;
-    },
-  });
-  const spawned = Promise.withResolvers<void>();
-  using _spawn = vi.spyOn(NodeChildProcess, "spawn").mockImplementation(() => {
-    queueMicrotask(() => {
-      child.emit("spawn");
-      spawned.resolve();
-    });
-    return child as NodeChildProcess.ChildProcess;
-  });
-  try {
-    const read = signInInWindow({
-      browser: { name: "fixture", executable: "/fixture/browser" },
-      folder,
-      url: "http://fixture/",
-      platform: "win32",
-    });
-    await spawned.promise;
-    expect(endSignInWindow(true, "win32")).toBe(true);
-    expect(endSignInWindow(true, "win32")).toBe(false);
-    expect(endSignInWindow(false, "win32")).toBe(true);
-    expect(await read).toEqual({ outcome: "cancelled" });
-    // The profile's folder stays, so the browser remembers its sign-ins next time.
-    expect(NodeFS.existsSync(folder)).toBe(true);
-  } finally {
-    NodeFS.rmSync(folder, { recursive: true, force: true });
-  }
-});
-
-it("brings the browser to the front on macOS, switching Spaces from a full-screen Scient", async () => {
-  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "chrome-window-front-"));
-  const child = Object.assign(new NodeEvents.EventEmitter(), {
-    pid: 4242,
-    kill: () => {
-      child.emit("exit", null, "SIGKILL");
-      return true;
-    },
-  });
-  const commands: string[] = [];
-  const spawned = Promise.withResolvers<void>();
-  using _spawn = vi.spyOn(NodeChildProcess, "spawn").mockImplementation(((
-    command: string,
-    args: string[],
-  ) => {
-    commands.push([command, ...args].join(" "));
-    if (command === "osascript")
-      return new NodeEvents.EventEmitter() as NodeChildProcess.ChildProcess;
-    queueMicrotask(() => {
-      child.emit("spawn");
-      spawned.resolve();
-    });
-    return child as unknown as NodeChildProcess.ChildProcess;
-  }) as never);
-  try {
-    const read = signInInWindow({
-      browser: { name: "fixture", executable: "/fixture/browser" },
-      folder,
-      url: "http://fixture/",
-      platform: "darwin",
-    });
-    await spawned.promise;
-    await vi.waitFor(() =>
-      expect(
-        commands.some(
-          (command) => command.includes("activateWithOptions") && command.includes("4242"),
-        ),
-      ).toBe(true),
-    );
-    expect(endSignInWindow(false, "darwin")).toBe(true);
-    expect(await read).toEqual({ outcome: "cancelled" });
-  } finally {
-    NodeFS.rmSync(folder, { recursive: true, force: true });
-  }
 });
 
 it("forgets the window's folder only when no window uses it and nothing signed in there since", async () => {

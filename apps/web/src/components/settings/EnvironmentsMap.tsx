@@ -464,7 +464,12 @@ export function EnvironmentsMap(
             ? { choice: offer.target.environmentId }
             : {
                 choice: ANOTHER_ADDRESS,
-                address: offer.target.address ?? "",
+                address: offer.target.addresses[0] ?? "",
+                ...(offer.target.addresses.length > 1
+                  ? { alternateAddresses: offer.target.addresses.slice(1) }
+                  : {}),
+                ...(offer.target.saved ? { saved: true } : {}),
+                ...(offer.target.expected ? { expected: offer.target.expected } : {}),
                 ...(offer.target.through ? { through: offer.target.through } : {}),
               },
     }));
@@ -932,7 +937,7 @@ function FleetCanvas({
                   },
                 )}`}
         </p>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ms-auto flex items-center gap-2">
           {selected.size > 0 ? (
             <span className="flex items-center gap-1 text-2xs text-foreground">
               <span role="status" className="tabular-nums">
@@ -992,7 +997,7 @@ function FleetCanvas({
               }
             />
             <PopoverPopup align="end" width="sm" padding="compact">
-              <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+              <ul className="list-disc space-y-1 ps-4 text-xs text-muted-foreground">
                 <li>{gt`Select a machine to manage it.`}</li>
                 {sources.length === 0 ? null : (
                   <>
@@ -1016,6 +1021,10 @@ function FleetCanvas({
       )}
       <div
         ref={setCanvas}
+        // SCIENT-FORK:START — the map is a drawing placed in left-to-right coordinates, like a data
+        // grid; a right-to-left interface keeps it as drawn.
+        dir="ltr"
+        // SCIENT-FORK:END
         data-dragging={dragging || undefined}
         data-glide={glide || undefined}
         className="relative min-h-45 cursor-grab touch-none overflow-clip bg-background/50 select-none data-dragging:cursor-grabbing data-glide:transition-[height,background-size,background-position] data-glide:duration-200 data-glide:ease-out motion-reduce:transition-none"
@@ -1045,7 +1054,8 @@ function FleetCanvas({
         {view === null ? null : (
           <div
             data-fleet-scene
-            className="absolute top-0 left-0 origin-top-left in-data-dragging:will-change-transform in-data-glide:transition-transform in-data-glide:duration-200 in-data-glide:ease-out motion-reduce:transition-none"
+            // oxlint-disable-next-line t3code/no-physical-direction-classes -- the map canvas is dir=ltr, a drawing in left-to-right coordinates
+            className="absolute top-0 start-0 origin-top-left in-data-dragging:will-change-transform in-data-glide:transition-transform in-data-glide:duration-200 in-data-glide:ease-out motion-reduce:transition-none"
             style={{
               width: layout.width,
               height: layout.height,
@@ -1465,6 +1475,7 @@ const FleetScene = memo(function FleetScene({
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const direction = ARROW_ROVE[event.key];
     const from = (event.target as HTMLElement).closest<HTMLElement>("[data-fleet-node]");
     if (event.key === " " && from !== null && tickable(from.dataset.fleetNode ?? "")) {
@@ -1516,7 +1527,7 @@ const FleetScene = memo(function FleetScene({
   });
   const nodeClass = (id: string) =>
     cn(
-      "absolute flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2",
+      "absolute flex cursor-pointer items-center text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2",
       fade(nodeDimmed(id)),
       linkDrag?.overId === id && "ring-2 ring-primary ring-inset",
     );
@@ -1606,7 +1617,7 @@ const FleetScene = memo(function FleetScene({
       <svg
         width={layout.width}
         height={layout.height}
-        className="absolute top-0 left-0 overflow-visible"
+        className="absolute top-0 start-0 overflow-visible"
         fill="none"
         strokeLinecap="round"
       >
@@ -1888,7 +1899,7 @@ const FleetScene = memo(function FleetScene({
                 holdsSelection(stack) && "ring-2 ring-primary ring-inset forced-colors:outline-2",
               )}
             >
-              <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pr-8">
+              <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pe-8">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-xs leading-4 font-semibold text-foreground">
                     {group ?? range}
@@ -2194,14 +2205,14 @@ const FleetScene = memo(function FleetScene({
                 <span
                   aria-hidden
                   className={cn(
-                    "absolute -right-1 -bottom-1 size-2.5 rounded-full border-2 border-card",
+                    "absolute -end-1 -bottom-1 size-2.5 rounded-full border-2 border-card",
                     node.enabled
                       ? connectionPhaseDotClassName(node.phase)
                       : "bg-muted-foreground/40",
                   )}
                 />
               </span>
-              <span className={cn("min-w-0 flex-1 pr-1.5", dimmed && "opacity-70")}>
+              <span className={cn("min-w-0 flex-1 pe-1.5", dimmed && "opacity-70")}>
                 <span className="line-clamp-2 text-xs leading-4 font-semibold [overflow-wrap:anywhere]">
                   {node.label}
                 </span>
@@ -2258,7 +2269,7 @@ const FleetScene = memo(function FleetScene({
             }}
             className="pointer-events-none absolute rounded-xl border-2 border-primary bg-primary/6"
           >
-            <span className="absolute -top-2 -left-2 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground forced-colors:border">
+            <span className="absolute -top-2 -start-2 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground forced-colors:border">
               <CheckIcon className="size-2.5" strokeWidth={3} />
             </span>
           </span>

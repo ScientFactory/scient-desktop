@@ -1,12 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Note history is a file in the project folder.
 // @effect-diagnostics globalDate:off -- Project files use interoperable ISO timestamps.
-import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import * as Schema from "effect/Schema";
 
 import { ScientSourceActor } from "./model.ts";
-import { atomicWriteJson, readBoundedJson, snapshot } from "./storeFiles.ts";
+import { atomicWriteJson, readBoundedJson, safeFileName, snapshot } from "./storeFiles.ts";
 
 const NOTE_HISTORY_DIRECTORY = [".scient", "library", "note-history"] as const;
 /** Kept besides the first version; `at least 20` is the project's promise (D2). */
@@ -15,7 +14,6 @@ export const SCIENT_PROJECT_NOTE_CHECKPOINTS = 20;
 const NOTE_SESSION_WINDOW_MS = 10 * 60 * 1000;
 // 21 versions of a 100,000-character note, escaped.
 const MAX_HISTORY_BYTES = 16 * 1024 * 1024;
-const SAFE_FILE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
 /**
  * One version of a project note, oldest first. `original` is the first note this project kept;
@@ -43,10 +41,19 @@ const NoteHistoryFile = Schema.Struct({
 const decodeNoteHistoryFile = Schema.decodeUnknownSync(NoteHistoryFile);
 
 function historyPath(root: string, sourceId: string): string {
-  const name = SAFE_FILE_ID.test(sourceId)
-    ? sourceId
-    : `id-${NodeCrypto.createHash("sha256").update(sourceId).digest("hex").slice(0, 32)}`;
-  return NodePath.join(root, ...NOTE_HISTORY_DIRECTORY, `${name}.json`);
+  return NodePath.join(root, ...NOTE_HISTORY_DIRECTORY, `${safeFileName(sourceId)}.json`);
+}
+
+function writeHistory(
+  root: string,
+  sourceId: string,
+  versions: ReadonlyArray<ScientProjectNoteVersion>,
+): Promise<void> {
+  return atomicWriteJson(
+    historyPath(root, sourceId),
+    { formatVersion: 1, sourceId, versions: pruned(versions) },
+    MAX_HISTORY_BYTES,
+  );
 }
 
 /** A pin's note history, oldest first; empty when the note never changed since this version. */
@@ -134,11 +141,7 @@ export async function recordScientProjectNoteChange(
     versions = sameSession ? [...kept.slice(0, -1), version] : [...kept, version];
   }
   if (versions === before) return;
-  await atomicWriteJson(
-    historyPath(root, change.sourceId),
-    { formatVersion: 1, sourceId: change.sourceId, versions: pruned(versions) },
-    MAX_HISTORY_BYTES,
-  );
+  await writeHistory(root, change.sourceId, versions);
 }
 
 /**
@@ -167,11 +170,7 @@ export async function recordScientProjectNoteFromElsewhere(
     { note: input.other, at: now, kind: "found" as const },
     kept.at(-1)!,
   ];
-  await atomicWriteJson(
-    historyPath(root, input.sourceId),
-    { formatVersion: 1, sourceId: input.sourceId, versions: pruned(versions) },
-    MAX_HISTORY_BYTES,
-  );
+  await writeHistory(root, input.sourceId, versions);
 }
 
 const versionKey = (version: ScientProjectNoteVersion) =>
@@ -195,14 +194,6 @@ export async function joinScientProjectNoteHistory(
   const joined = [...local.slice(0, -1), ...added].toSorted((left, right) =>
     left.at < right.at ? -1 : left.at > right.at ? 1 : 0,
   );
-  await atomicWriteJson(
-    historyPath(root, file.sourceId),
-    {
-      formatVersion: 1,
-      sourceId: file.sourceId,
-      versions: pruned(newest ? [...joined, newest] : joined),
-    },
-    MAX_HISTORY_BYTES,
-  );
+  await writeHistory(root, file.sourceId, newest ? [...joined, newest] : joined);
   return added.length;
 }

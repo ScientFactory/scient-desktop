@@ -1,3 +1,4 @@
+import { loadHeicDecoder } from "../../lib/heicDecoder";
 import { PreviewError, previewFailure } from "./previewFailure";
 
 const MAX_PIXELS = 32_000_000;
@@ -135,7 +136,9 @@ async function validateTiffStrips(bytes: ArrayBuffer, image: import("tiff").Tiff
   const height = image.tiled ? image.tileHeight! : Math.min(image.rowsPerStrip, image.height);
   dimensions(width, height);
   const limit = width * height * image.components * (image.bitsPerSample / 8);
-  if (!offsets?.length || offsets.length > 2048 || counts?.length !== offsets.length)
+  // A malformed RowsPerStrip can be fractional; counting at least one row per strip caps strips at the image height.
+  const max = image.tiled ? 2048 : Math.ceil(image.height / Math.max(1, height));
+  if (!offsets?.length || offsets.length > max || counts?.length !== offsets.length)
     throw new PreviewError({ code: "tiff-strip-layout" });
   let expanded = 0;
   for (let index = 0; index < offsets.length; index++) {
@@ -173,7 +176,6 @@ async function decode(
   heif: boolean,
   output: "png" | "bitmap" = "png",
 ): Promise<{ readonly blob: Blob } | { readonly bitmap: ImageBitmap }> {
-  if (bytes.byteLength > 50 * 1024 * 1024) throw new PreviewError({ code: "file-too-large" });
   if (heif) {
     // SCIENT-FORK:START — bitmap attachment decoding preserves the 64 MP / unbounded-edge cap from imageCompression.ts.
     validateHeif(
@@ -182,8 +184,7 @@ async function decode(
       output === "bitmap" ? Number.POSITIVE_INFINITY : 16384,
     );
     // SCIENT-FORK:END
-    // Desktop CSP forbids the JavaScript evaluation used by heic-to/next.
-    const { heicTo } = await import("heic-to/csp");
+    const { heicTo } = await loadHeicDecoder();
     const bitmap = await heicTo({ blob: new Blob([bytes]), type: "bitmap" });
     if (output === "bitmap") {
       return { bitmap };

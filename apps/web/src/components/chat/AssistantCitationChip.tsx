@@ -63,7 +63,10 @@ import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
+import {
+  AssistantCitationCommentEditor,
+  type AssistantCitationCommentEditorHandle,
+} from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -290,6 +293,7 @@ export function AssistantCitationChip({
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const draftCommentRef = useRef<string | null>(null);
+  const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [unavailableSourceAnchor, setUnavailableSourceAnchor] =
     useState<AssistantCitationSourceAnchor | null>(null);
   const commentOpen = commentEditor?.open ?? false;
@@ -302,6 +306,7 @@ export function AssistantCitationChip({
   // SCIENT-FORK:START — Scient's voice comment control owns dictation (scient/voice); T3's
   // dictation hand-off to its own speech hook does not apply.
   const settleDraftOnClose = (reason: string): boolean => {
+    if (reason === "escape-key" && editorRef.current?.confirmDiscard()) return false;
     const dismissal = resolveAssistantCitationCommentDismissal({
       reason,
       draft: draftCommentRef.current,
@@ -496,6 +501,7 @@ export function AssistantCitationChip({
                 {...(commentEditor.mode ? { mode: commentEditor.mode } : {})}
                 // SCIENT-FORK:END
                 inputRef={commentInputRef}
+                editorRef={editorRef}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;
                   commentEditor.onDraftChange?.(comment);

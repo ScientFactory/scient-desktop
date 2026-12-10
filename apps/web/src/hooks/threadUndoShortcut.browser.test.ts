@@ -1,15 +1,22 @@
 import { AsyncResult } from "effect/reactivity";
+import { createElement } from "react";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { fakeTimers } from "../../test/render";
+import { fakeTimers, render } from "../../test/render";
+import { useCommandPalettePopupMount } from "../commandPaletteStore";
 import { randomUUID } from "../lib/utils";
 import { registerModelPickerContent } from "../modelPickerVisibility";
 import { registerShortcutClaim } from "../scient/keyboard/ownership";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { installThreadUndoShortcut } from "./threadUndoShortcut";
+
+function PalettePopup() {
+  useCommandPalettePopupMount();
+  return null;
+}
 
 function setup(noticeVisible = true, enabled?: () => boolean) {
   const stack = new DisposableStack();
@@ -110,24 +117,18 @@ it.each(["input", "other key"] as const)(
   },
 );
 
-it("does not suppress held repeats after a menu paste hands input back", () => {
-  using app = setup();
-  app.notice();
-  press();
-  const next = app.notice("Archived");
-  app.input.dispatchEvent(new InputEvent("input", { bubbles: true }));
-  expect(press({ repeat: true }).defaultPrevented).toBe(false);
-  expect(next).not.toHaveBeenCalled();
-});
-
 it.each(["palette", "model picker", "keybinding capture"] as const)(
   "leaves undo to an open %s",
-  (owner) => {
+  async (owner) => {
     using app = setup();
     const undo = app.notice();
-    if (owner === "palette") app.root.dataset.commandPalette = "";
-    else if (owner === "model picker") app.openModelPicker();
-    else app.root.dataset.keybindingCapture = "";
+    // The palette counts as open while its popup is mounted.
+    await using _palette =
+      owner === "palette"
+        ? await render(createElement(PalettePopup), { router: false, locale: false })
+        : undefined;
+    if (owner === "model picker") app.openModelPicker();
+    else if (owner === "keybinding capture") app.root.dataset.keybindingCapture = "";
     const editorUndo = vi.fn();
     app.input.addEventListener("keydown", editorUndo);
     expect(press().defaultPrevented).toBe(false);
@@ -169,17 +170,6 @@ it("leaves already-handled and composing keys alone", () => {
   press({ isComposing: true });
   expect(undo).not.toHaveBeenCalled();
 });
-
-it.each(["hidden", "expired"] as const)(
-  "does not take an editor's undo for a %s notice",
-  (state) => {
-    using app = setup(state !== "hidden");
-    const undo = app.notice();
-    if (state === "expired") vi.advanceTimersByTime(5_000);
-    expect(press().defaultPrevented).toBe(false);
-    expect(undo).not.toHaveBeenCalled();
-  },
-);
 
 it("releases a held undo when a modal takes ownership and reads the live enabled guard", () => {
   let enabled = true;

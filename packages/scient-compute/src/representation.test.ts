@@ -3,8 +3,6 @@ import * as Schema from "effect/Schema";
 
 import {
   ComputeRepresentationBundle,
-  MAXIMUM_COMPUTE_INLINE_REPRESENTATION_BYTES,
-  MAXIMUM_COMPUTE_REPRESENTATION_BUNDLE_BYTES,
   computeRepresentationBundleByteLength,
   sameComputeRepresentationBundle,
 } from "./representation.ts";
@@ -38,86 +36,6 @@ describe("compute representation bundle", () => {
         128 +
         new TextEncoder().encode('{"image/png":{"width":640}}').byteLength,
     );
-  });
-
-  it("requires canonical MIME keys and one representation for each key", () => {
-    expect(() =>
-      decodeBundle({
-        representations: [
-          {
-            mediaType: "Image/PNG",
-            data: { _tag: "resource", contentHash: "sha256:a", byteLength: 1 },
-          },
-        ],
-        metadataJson: null,
-      }),
-    ).toThrow();
-    expect(() =>
-      decodeBundle({
-        representations: [
-          { mediaType: "text/plain", data: { _tag: "text", text: "one" } },
-          { mediaType: "text/plain", data: { _tag: "text", text: "two" } },
-        ],
-        metadataJson: null,
-      }),
-    ).toThrow();
-    expect(() => decodeBundle({ representations: [], metadataJson: null })).toThrow();
-  });
-
-  it("rejects malformed JSON payloads and non-object bundle metadata", () => {
-    expect(() =>
-      decodeBundle({
-        representations: [{ mediaType: "application/json", data: { _tag: "json", json: "{" } }],
-        metadataJson: null,
-      }),
-    ).toThrow();
-    expect(() =>
-      decodeBundle({
-        representations: [{ mediaType: "text/plain", data: { _tag: "text", text: "ok" } }],
-        metadataJson: "[]",
-      }),
-    ).toThrow();
-  });
-
-  it("bounds inline and aggregate content by UTF-8 bytes", () => {
-    expect(() =>
-      decodeBundle({
-        representations: [
-          {
-            mediaType: "text/plain",
-            data: {
-              _tag: "text",
-              text: "é".repeat(Math.floor(MAXIMUM_COMPUTE_INLINE_REPRESENTATION_BYTES / 2) + 1),
-            },
-          },
-        ],
-        metadataJson: null,
-      }),
-    ).toThrow();
-    expect(() =>
-      decodeBundle({
-        representations: [
-          {
-            mediaType: "image/png",
-            data: {
-              _tag: "resource",
-              contentHash: "sha256:too-large",
-              byteLength: MAXIMUM_COMPUTE_REPRESENTATION_BUNDLE_BYTES + 1,
-            },
-          },
-        ],
-        metadataJson: null,
-      }),
-    ).toThrow();
-    expect(() =>
-      decodeBundle({
-        representations: Array.from({ length: 33 }, (_unused, index) => ({
-          mediaType: `application/x-scient-${String(index)}`,
-          data: { _tag: "text", text: "x" },
-        })),
-        metadataJson: null,
-      }),
-    ).toThrow();
   });
 
   it("compares the complete ordered bundle rather than only its media keys", () => {

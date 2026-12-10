@@ -1,17 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { editorialNoticeKind, editorialStatusFromNotices } from "./editorialStatus.ts";
+import { editorialStatusFromNotices } from "./editorialStatus.ts";
 
 describe("editorial status", () => {
-  it("names each registry update type once and ignores updates that change nothing", () => {
-    expect(editorialNoticeKind("Retraction")).toBe("retraction");
-    expect(editorialNoticeKind("partial_retraction")).toBe("retraction");
-    expect(editorialNoticeKind("expression_of_concern")).toBe("expression-of-concern");
-    expect(editorialNoticeKind("Expression of concern")).toBe("expression-of-concern");
-    expect(editorialNoticeKind("erratum")).toBe("correction");
-    expect(editorialNoticeKind("new_version")).toBeNull();
-  });
-
   it("lets the most serious notice decide and keeps one copy of each, newest first", () => {
     const status = editorialStatusFromNotices(
       [

@@ -17,6 +17,9 @@ import {
   RuntimeModeLimitsTargetContext,
   useProviderRuntimeModeLimits,
 } from "../../state/runtimeModeLimits";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 
 export type RuntimeModeOption = ReturnType<typeof resolveRuntimeModeOption>;
 export const ComposerFooterModeControls = memo(function ComposerFooterModeControls(props: {
@@ -144,7 +147,10 @@ export function ComposerPermissionsSection(props: {
             event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
           );
           const index = items.findIndex((item) => item === document.activeElement);
-          const next = items[index + (event.key === "ArrowRight" ? 1 : -1)];
+          // SCIENT-FORK:START — the row reads right to left in a right-to-left interface.
+          const forward = readingArrowKey(event.key, event.currentTarget) === "ArrowRight";
+          // SCIENT-FORK:END
+          const next = items[index + (forward ? 1 : -1)];
           if (index < 0 || !next) return;
           event.preventDefault();
           event.stopPropagation();
@@ -166,7 +172,7 @@ export function ComposerPermissionsSection(props: {
               onPointerLeave={() => setPreviewMode(null)}
               onFocus={() => setPreviewMode(option.mode)}
               onBlur={() => setPreviewMode(null)}
-              className="flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-s-md last:rounded-e-md data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             >
               <OptionIcon aria-hidden="true" className="size-3.5" />
             </MenuPrimitive.RadioItem>

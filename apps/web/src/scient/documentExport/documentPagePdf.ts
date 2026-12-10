@@ -19,9 +19,9 @@ export type DocumentPdfAvailability =
   | { readonly available: true; readonly bridge: DesktopBridge }
   | { readonly available: false; readonly reason: string };
 
-export const DOCUMENT_PDF_DESKTOP_REQUIRED =
+const DOCUMENT_PDF_DESKTOP_REQUIRED =
   "PDF export needs the Scient desktop app. Open this project in Scient on your computer to export it.";
-export const DOCUMENT_PDF_DESKTOP_OUTDATED =
+const DOCUMENT_PDF_DESKTOP_OUTDATED =
   "This version of the Scient desktop app cannot export documents as PDF. Update Scient to export.";
 
 export function documentPdfAvailability(

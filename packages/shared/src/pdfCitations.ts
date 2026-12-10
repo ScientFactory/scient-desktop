@@ -1,60 +1,32 @@
 import { PdfCitation, pdfCitationText } from "@t3tools/contracts";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { citationLinkCodec } from "./citationLink.ts";
 
 /**
  * PDF quotes in prompt text: `[PDF quote](scient-pdf-citation://v1/?data=…)`.
  * Kept apart from file quotes so each kind owns its link format and budget.
  */
 export const PDF_CITATION_PROTOCOL = "scient-pdf-citation";
-const PREFIX = `${PDF_CITATION_PROTOCOL}://v1/`;
 /**
  * A new quote's link must fit this many characters, so that its comment (up to
  * 8,000 characters, up to nine encoded characters each) still leaves the
  * message within its limit.
  */
 export const PDF_CITATION_CAPTURE_BUDGET = 40_000;
-/** The longest link read back, as for file quotes: a long comment never makes a quote unreadable. */
-const PDF_CITATION_MAX_HREF_LENGTH = 240_000;
-// Generated URLs encode parentheses; a raw one ends the scan early.
-export const PDF_CITATION_LINK =
-  /\[PDF quote\]\((scient-pdf-citation:\/\/v1\/[^\s()]{1,240000})\)/g;
-const decodePdf = Schema.decodeUnknownOption(PdfCitation);
-
-export function formatPdfCitationHref(citation: PdfCitation): string {
-  return `${PREFIX}?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-}
-
-export function serializePdfCitation(citation: PdfCitation): string {
-  return `[PDF quote](${formatPdfCitationHref(citation)})`;
-}
+export const pdfCitationLink = citationLinkCodec(
+  PDF_CITATION_PROTOCOL,
+  "PDF",
+  Schema.decodeUnknownOption(PdfCitation),
+);
+export const {
+  format: formatPdfCitationHref,
+  serialize: serializePdfCitation,
+  parse: parsePdfCitationHref,
+} = pdfCitationLink;
 
 /** Whether a new quote fits its capture budget. */
 export function pdfCitationFits(citation: PdfCitation): boolean {
   return formatPdfCitationHref(citation).length <= PDF_CITATION_CAPTURE_BUDGET;
-}
-
-export function parsePdfCitationHref(href: string): PdfCitation | null {
-  if (!href.startsWith(PREFIX) || href.length > PDF_CITATION_MAX_HREF_LENGTH) return null;
-  try {
-    const url = new URL(href);
-    if (
-      url.origin !== "null" ||
-      url.protocol !== `${PDF_CITATION_PROTOCOL}:` ||
-      url.hostname !== "v1" ||
-      url.pathname !== "/" ||
-      url.hash ||
-      url.port ||
-      url.username ||
-      url.password ||
-      url.searchParams.size !== 1 ||
-      !url.searchParams.has("data")
-    )
-      return null;
-    return Option.getOrNull(decodePdf(JSON.parse(url.searchParams.get("data")!)));
-  } catch {
-    return null;
-  }
 }
 
 /** "p. 3" or "pp. 3–4". */

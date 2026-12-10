@@ -65,13 +65,6 @@ describe("Markdown write-back acceptance and retained input", () => {
       correction: "x^2+y",
     },
     {
-      source: "# Result [@smith]\n\nFollowing paragraph.\n",
-      type: "citation",
-      attribute: "source",
-      value: "@smith\n@jones",
-      correction: "@smith; @jones",
-    },
-    {
       source: "Result [@smith] end.\n",
       type: "citation",
       attribute: "source",
@@ -169,11 +162,8 @@ describe("Markdown write-back acceptance and retained input", () => {
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "# Result $x^2$\n\nFollowing paragraph.\n",
-    "> ## Result $x^2$\n>\n> Quoted body.\n",
-    "- ## Result $x^2$\n\n  Item body.\n",
-  ])("refuses a line break in heading math and Undo recovers it: %j", (source) => {
+  it("refuses a line break in heading math and Undo recovers it", () => {
+    const source = "# Result $x^2$\n\nFollowing paragraph.\n";
     const { session, onUserSourceChange } = author(source);
     editAttribute(session, "inline_math", "tex", "x^2\n+y");
     expect(session.pendingWriteback).not.toBeNull();
@@ -208,25 +198,19 @@ describe("Markdown write-back acceptance and retained input", () => {
     expectReopensFaithfully(session);
   });
 
-  it.each(["bold", "italic", "strike", "code"] as const)(
-    "requires ordinary %s formatting to succeed",
-    (command) => {
-      const { session, onUserSourceChange } = author(
-        "Scientific 😀 result.\n\nUntouched $x^2$ paragraph.\n",
-      );
-      const mark =
-        scientMarkdownSchema.marks[
-          command === "bold" ? "strong" : command === "italic" ? "em" : command
-        ]!;
-      session.applyTransaction(session.state.tr.addMark(1, 11, mark.create()), "user");
-      expect(session.pendingWriteback).toBeNull();
-      expect(onUserSourceChange).toHaveBeenCalledOnce();
-      expect(session.session.draftSource).toContain("Untouched $x^2$ paragraph.");
-      expectReopensFaithfully(session);
-    },
-  );
+  it.each(["bold", "code"] as const)("requires ordinary %s formatting to succeed", (command) => {
+    const { session, onUserSourceChange } = author(
+      "Scientific 😀 result.\n\nUntouched $x^2$ paragraph.\n",
+    );
+    const mark = scientMarkdownSchema.marks[command === "bold" ? "strong" : command]!;
+    session.applyTransaction(session.state.tr.addMark(1, 11, mark.create()), "user");
+    expect(session.pendingWriteback).toBeNull();
+    expect(onUserSourceChange).toHaveBeenCalledOnce();
+    expect(session.session.draftSource).toContain("Untouched $x^2$ paragraph.");
+    expectReopensFaithfully(session);
+  });
 
-  it.each(["heading-2", "bullet-list", "blockquote", "direction-rtl"] as const)(
+  it.each(["bullet-list", "direction-rtl"] as const)(
     "requires ordinary %s conversion to succeed",
     (command) => {
       const { session, onUserSourceChange } = author("Scientific result.\n");

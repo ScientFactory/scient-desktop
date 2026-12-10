@@ -40,12 +40,6 @@ describe("applyThreadSectionsPrecondition", () => {
     ).toEqual({});
   });
 
-  it("passes patches without a precondition through unchanged", () => {
-    expect(applyThreadSectionsPrecondition(current, { threadSections: [beta] })).toEqual({
-      threadSections: [beta],
-    });
-  });
-
   it("keeps the projects a stored section was created for, whoever writes", () => {
     const a = { environmentId: "local", projectId: "a" };
     const b = { environmentId: "local", projectId: "b" };

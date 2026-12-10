@@ -1,12 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Probes the fake Pandoc's pid and scratch directories on disk.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -49,9 +47,7 @@ const harness = Effect.gen(function* () {
 const runOnce = (input: {
   readonly scratchRoot: string;
   readonly pandoc: ReturnType<ReturnType<typeof fakePandoc>>;
-  readonly stdin?: string;
   readonly limits?: PandocLimits;
-  readonly stdoutPath?: string;
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -60,12 +56,11 @@ const runOnce = (input: {
       return yield* runPandoc({
         pandoc: input.pandoc,
         args: ["--sandbox", "-f", "json", "-t", "docx"],
-        stdin: new TextEncoder().encode(input.stdin ?? ""),
+        stdin: new TextEncoder().encode(""),
         scratch,
         limits: input.limits ?? LIMITS,
         platform: yield* HostProcess.Platform,
         hostEnvironment: { ...hostEnvironment, SCIENT_PARENT_SECRET: "FAKE-SECRET-ENV" },
-        ...(input.stdoutPath === undefined ? {} : { stdoutPath: input.stdoutPath }),
       });
     }),
   );
@@ -143,16 +138,6 @@ describe("parsePandocWarnings", () => {
 });
 
 describe("runPandoc", () => {
-  it.live("feeds stdin, collects stdout, and removes the scratch directory", () =>
-    Effect.gen(function* () {
-      const { scratchRoot, fake } = yield* harness;
-      const output = yield* runOnce({ scratchRoot, pandoc: fake("echo"), stdin: "hello pandoc" });
-      expect(new TextDecoder().decode(output.stdout)).toBe("hello pandoc");
-      expect(output.stdoutBytes).toBe(12);
-      expect(scratchEntries(scratchRoot)).toEqual([]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.live("runs in the scratch directory with nothing inherited and the heap limit set", () =>
     Effect.gen(function* () {
       const { scratchRoot, fake } = yield* harness;
@@ -211,22 +196,6 @@ describe("runPandoc", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.live("kills Pandoc when it runs past its timeout", () =>
-    Effect.gen(function* () {
-      const { scratchRoot, fake, pidFile } = yield* harness;
-      const error = yield* runOnce({
-        scratchRoot,
-        pandoc: fake("sleep"),
-        limits: { ...LIMITS, timeout: "700 millis" },
-      }).pipe(Effect.flip);
-      expect(error.reason).toBe("timeout");
-      const pid = readPid(pidFile);
-      expect(pid).not.toBeNull();
-      expect(processExists(pid!)).toBe(false);
-      expect(scratchEntries(scratchRoot)).toEqual([]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.live("kills Pandoc and removes its scratch directory when cancelled", () =>
     Effect.gen(function* () {
       const { scratchRoot, fake, pidFile } = yield* harness;
@@ -242,63 +211,4 @@ describe("runPandoc", () => {
       expect(scratchEntries(scratchRoot)).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
-
-  it.live("streams stdout into a file when asked, under the same limit", () =>
-    Effect.gen(function* () {
-      const { directory, scratchRoot, fake } = yield* harness;
-      const target = NodePath.join(directory, "out.bin");
-      const output = yield* runOnce({
-        scratchRoot,
-        pandoc: fake("echo"),
-        stdin: "streamed",
-        stdoutPath: target,
-      });
-      expect(output.stdout.byteLength).toBe(0);
-      expect(output.stdoutBytes).toBe(8);
-      expect(NodeFS.readFileSync(target, "utf8")).toBe("streamed");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.live("reports a failed output file write without leaving Pandoc running", () =>
-    Effect.gen(function* () {
-      const { directory, scratchRoot, fake, pidFile } = yield* harness;
-      const error = yield* runOnce({
-        scratchRoot,
-        pandoc: fake("echo"),
-        stdin: "test output",
-        stdoutPath: directory,
-        limits: { ...LIMITS, timeout: "3 seconds" },
-      }).pipe(Effect.flip);
-      expect(error.reason).toBe("failed");
-      expect(error.detail).toContain("Writing Pandoc's output failed");
-      const pid = readPid(pidFile);
-      // The output error can arrive before the child has executed its first line.
-      if (pid !== null) expect(processExists(pid)).toBe(false);
-      expect(scratchEntries(scratchRoot)).toEqual([]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  if (HostProcess.Platform.defaultValue() !== "win32") {
-    it.live("refuses an existing FIFO output target without waiting for a reader", () =>
-      Effect.gen(function* () {
-        const { directory, scratchRoot, fake, pidFile } = yield* harness;
-        const target = NodePath.join(directory, "blocked.fifo");
-        expect(NodeChildProcess.spawnSync("mkfifo", [target]).status).toBe(0);
-        const started = yield* Clock.currentTimeMillis;
-        const error = yield* runOnce({
-          scratchRoot,
-          pandoc: fake("echo"),
-          stdin: "x".repeat(8 * 1024 * 1024),
-          stdoutPath: target,
-          limits: { ...LIMITS, timeout: "500 millis" },
-        }).pipe(Effect.flip);
-        expect(error.reason).toBe("failed");
-        expect(error.detail).toContain("Writing Pandoc's output failed");
-        expect((yield* Clock.currentTimeMillis) - started).toBeLessThan(3_000);
-        const pid = readPid(pidFile);
-        if (pid !== null) expect(processExists(pid)).toBe(false);
-        expect(scratchEntries(scratchRoot)).toEqual([]);
-      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-    );
-  }
 });

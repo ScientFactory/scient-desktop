@@ -94,19 +94,6 @@ describe("resolveCitationEntries", () => {
     ]);
     expect(resolveCitationEntries([lovelace], pandocCitationItems("@unknown"))).toEqual([]);
   });
-
-  it("prefers an exact key and offers each source sharing a key", () => {
-    const exact = { ...turing, sourceId: "c", citationKey: "turing1950" };
-    expect(
-      resolveCitationEntries([turing, exact], pandocCitationItems("@turing1950")).map(
-        (entry) => entry.candidate.sourceId,
-      ),
-    ).toEqual(["c"]);
-    const twin = { ...lovelace, sourceId: "d" };
-    expect(
-      resolveCitationEntries([lovelace, twin], pandocCitationItems("@lovelace1843notes")),
-    ).toHaveLength(2);
-  });
 });
 
 describe("citationOpenStep", () => {

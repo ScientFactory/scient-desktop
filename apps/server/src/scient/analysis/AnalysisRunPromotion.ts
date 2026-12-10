@@ -12,12 +12,11 @@ import {
   type AnalysisRunCapsuleArtifactRepresentation,
   type AnalysisRunSnapshot,
 } from "@scientfactory/analysis";
-import { executionOutputContentParts } from "@scientfactory/execution";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { sha256File, type LocalAnalysisStore } from "./LocalAnalysisStore.ts";
+import { canonicalOutputHash, sha256File, type LocalAnalysisStore } from "./LocalAnalysisStore.ts";
 
 const README_FILE_NAME = "README.md";
 const MANIFEST_FILE_NAME = "manifest.json";
@@ -46,12 +45,6 @@ export interface AnalysisRunPromotionResult {
 
 function sha256Text(contents: string): string {
   return `sha256:${NodeCrypto.createHash("sha256").update(contents, "utf8").digest("hex")}`;
-}
-
-function canonicalOutputHash(run: AnalysisRunSnapshot): string {
-  const hash = NodeCrypto.createHash("sha256");
-  for (const part of executionOutputContentParts(run.receipt.output)) hash.update(part, "utf8");
-  return `sha256:${hash.digest("hex")}`;
 }
 
 function isNotFound(cause: unknown): boolean {
@@ -241,7 +234,7 @@ export function promoteAnalysisRun(input: {
       const outputContentHash = sha256Text(outputText);
       if (
         input.run.receipt.outputContentHash !== null &&
-        canonicalOutputHash(input.run) !== input.run.receipt.outputContentHash
+        canonicalOutputHash(input.run.receipt.output) !== input.run.receipt.outputContentHash
       ) {
         return yield* new AnalysisRunPromotionError({
           reason: "run-data-unavailable",

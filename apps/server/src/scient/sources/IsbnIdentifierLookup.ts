@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 
 import { METADATA_USER_AGENT, type MetadataRequest } from "./metadataHttp.ts";
 import { createSerialRequestLane } from "./NcbiRequestLane.ts";
+import { publicationYear } from "./publicationYear.ts";
 import { creatorsFromDisplayNames as creators } from "./registryCreators.ts";
 import type {
   IdentifierLookup,
@@ -77,11 +78,6 @@ function fullTitle(title: string | undefined, subtitle: string | undefined): str
   return main && sub && !main.toLowerCase().includes(sub.toLowerCase()) ? `${main}: ${sub}` : main;
 }
 
-function year(value: string | null): number | null {
-  const match = value?.match(/(?:^|\D)(1[5-9]\d{2}|20\d{2}|21\d{2})(?:\D|$)/u);
-  return match?.[1] ? Number.parseInt(match[1], 10) : null;
-}
-
 function bookMetadata(input: {
   readonly isbn: string;
   readonly otherIsbns: ReadonlyArray<string>;
@@ -100,7 +96,7 @@ function bookMetadata(input: {
     title: input.title,
     creators: input.creators,
     issuedRaw: input.issuedRaw,
-    issuedYear: year(input.issuedRaw),
+    issuedYear: publicationYear(input.issuedRaw),
     identifiers: isbns.map((value) => ({ scheme: "isbn", value })),
     abstract: null,
     abstractSections: [],

@@ -107,6 +107,7 @@ export const scriptedOmpRpc = (input: {
     log: [] as Array<string>,
     prompts: [] as Array<{ readonly frame: Frame; readonly bytes: number }>,
     pendingAsyncWork: false,
+    awaitedJobs: [] as Array<{ id: string; type: string; label: string; intent?: string }>,
     streaming: false,
     sessionOrdinal: 0,
     frames: [] as Array<Frame>,
@@ -208,6 +209,7 @@ export const scriptedOmpRpc = (input: {
             sessionId: `models-session-${state.sessionOrdinal}`,
             isStreaming: state.streaming,
             hasPendingAsyncWork: state.pendingAsyncWork,
+            ...(state.awaitedJobs.length === 0 ? {} : { awaitedJobs: state.awaitedJobs }),
             isSettled: !state.pendingAsyncWork,
           });
         }

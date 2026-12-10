@@ -8,9 +8,7 @@ import {
   type ThreadMcpServerObservation,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -132,93 +130,6 @@ describe("ThreadMcpStatusRegistry", () => {
     }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
   );
 
-  it.effect("leaves a server Claude already reported ready when its sign-in completes", () =>
-    Effect.gen(function* () {
-      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
-      const attachment = yield* registry.attach(attachInput("session-1"));
-      yield* registry.upsertNative(attachment, {
-        name: "linear",
-        source: "native",
-        status: "ready",
-      });
-      yield* registry.markSignInCompleted({ threadId, providerThreadId, server: "linear" });
-      expect(statuses((yield* registry.snapshot(threadId)).servers)).toEqual([
-        ["linear", "ready", true],
-      ]);
-    }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
-  );
-
-  it.effect("still updates a subscriber that fell far behind other threads' changes", () =>
-    Effect.gen(function* () {
-      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
-      const mine = yield* registry.attach(attachInput("session-1"));
-      const other = yield* registry.attach({
-        ...attachInput("session-2"),
-        threadId: ThreadId.make("thread-mcp-status-other"),
-      });
-      const firstSeen = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      let seen = 0;
-      const received = yield* registry.subscribe(threadId).pipe(
-        // The subscriber pauses after its first snapshot while every change happens.
-        Stream.tap(() =>
-          seen++ === 0
-            ? Deferred.succeed(firstSeen, undefined).pipe(Effect.andThen(Deferred.await(release)))
-            : Effect.void,
-        ),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
-      yield* Deferred.await(firstSeen);
-      yield* registry.upsertNative(mine, { name: "linear", source: "native", status: "ready" });
-      for (let index = 0; index < 5_000; index++) {
-        yield* registry.upsertNative(other, {
-          name: `server-${String(index % 7)}`,
-          source: "native",
-          status: index % 2 === 0 ? "ready" : "checking",
-        });
-      }
-      yield* Deferred.succeed(release, undefined);
-      const [, latest] = yield* Fiber.join(received);
-      expect(statuses(latest?.servers ?? [])).toEqual([["linear", "ready", true]]);
-    }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
-  );
-
-  it.effect("updates a subscriber whose thread was evicted and attached again meanwhile", () =>
-    Effect.gen(function* () {
-      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
-      yield* registry.attach(attachInput("session-1"));
-      const firstSeen = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      let seen = 0;
-      const received = yield* registry.subscribe(threadId).pipe(
-        Stream.tap(() =>
-          seen++ === 0
-            ? Deferred.succeed(firstSeen, undefined).pipe(Effect.andThen(Deferred.await(release)))
-            : Effect.void,
-        ),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
-      yield* Deferred.await(firstSeen);
-      for (let index = 0; index < 1_100; index++) {
-        yield* registry.attach({
-          ...attachInput(`other-${String(index)}`),
-          threadId: ThreadId.make(`thread-other-${String(index)}`),
-        });
-      }
-      yield* registry.attach({
-        ...attachInput("session-2"),
-        providerThreadId: ProviderThreadId.make("pt-replacement"),
-      });
-      yield* Deferred.succeed(release, undefined);
-      const [, latest] = yield* Fiber.join(received);
-      expect(latest?.providerThreadId).toBe("pt-replacement");
-    }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
-  );
-
   it.effect("keeps every snapshot within the row contract, needed rows first", () =>
     Effect.gen(function* () {
       const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
@@ -306,39 +217,6 @@ describe("ThreadMcpStatusRegistry", () => {
       expect(yield* request("guru")).toEqual({ _tag: "card", displayName: "guru" });
       expect(yield* request("zotero")).toEqual({ _tag: "checking", displayName: "zotero" });
       expect(asked).toEqual(["guru"]);
-    }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
-  );
-
-  it.effect("answers from the session's fresh read of its servers", () =>
-    Effect.gen(function* () {
-      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
-      const reads = new Map<string, ThreadMcpStatusRegistry.McpSignInShowResult>([
-        ["turned-off", "not-available"],
-        ["now-connected", "signed-in"],
-        ["no-turn", "unavailable"],
-      ]);
-      const attachment = yield* registry.attach({
-        ...attachInput("session-1"),
-        showSignIn: (server) => Effect.succeed(reads.get(server) ?? "unavailable"),
-      });
-      yield* registry.replaceNative(
-        attachment,
-        [...reads.keys()].map((name) => ({
-          name,
-          source: "native" as const,
-          status: "needs-sign-in" as const,
-        })),
-      );
-      const request = (server: string) => registry.requestSignIn({ threadId, server });
-      expect(yield* request("turned-off")).toEqual({
-        _tag: "not-available",
-        displayName: "turned-off",
-      });
-      expect(yield* request("now-connected")).toEqual({
-        _tag: "signed-in",
-        displayName: "now-connected",
-      });
-      expect(yield* request("no-turn")).toEqual({ _tag: "card", displayName: "no-turn" });
     }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
   );
 

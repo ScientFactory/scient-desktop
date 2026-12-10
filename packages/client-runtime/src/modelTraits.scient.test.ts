@@ -1,7 +1,11 @@
 import { ProviderInstanceId, type ProviderOptionDescriptor } from "@t3tools/contracts";
 import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
-import { expect, it } from "vite-plus/test";
-import { isReasoningSelect } from "./modelTraits.ts";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  getPromptControlledTraits,
+  getTraitSelectChange,
+  isReasoningSelect,
+} from "./modelTraits.ts";
 import { formatModelSelectionEffort } from "./state/threadExecution.ts";
 
 it("recognizes legacy native-agent reasoning without changing its selection identity", () => {
@@ -32,4 +36,53 @@ it("recognizes legacy native-agent reasoning without changing its selection iden
   ];
   expect(formatModelSelectionEffort(selection, models)).toBe("High");
   expect(formatModelSelectionEffort({ ...selection, options: [] }, models)).toBeNull();
+});
+
+const effort: Extract<ProviderOptionDescriptor, { type: "select" }> = {
+  id: "effort",
+  label: "Effort",
+  type: "select",
+  options: [
+    { id: "low", label: "Low" },
+    { id: "high", label: "High" },
+    { id: "ultrathink", label: "Ultrathink" },
+  ],
+  currentValue: "high",
+  promptInjectedValues: ["ultrathink"],
+};
+
+describe("prompt-controlled traits", () => {
+  it("requires admission by the primary descriptor and the prompt-injection gate", () => {
+    const regular = { ...effort, promptInjectedValues: [] };
+    for (const selected of [
+      getPromptControlledTraits([], "Ultrathink: solve it"),
+      getPromptControlledTraits([regular, effort], "Ultrathink: solve it"),
+      getPromptControlledTraits([effort], "please ultrathink", false),
+    ]) {
+      expect(selected.ultrathinkPromptControlled).toBe(false);
+      expect(selected.ultrathinkInBodyText).toBe(false);
+    }
+  });
+
+  it("edits the live prompt rather than replacing it with its render snapshot", () => {
+    const selected = {
+      ...getPromptControlledTraits([effort], "Ultrathink:\nold draft"),
+      descriptors: [effort],
+    };
+    expect(getTraitSelectChange(selected, effort, "Ultrathink:\nnew draft", "low")).toEqual({
+      prompt: "new draft",
+      modelOptions: [{ id: "effort", value: "low" }],
+    });
+  });
+
+  it.each(["please ultrathink", "Ultrathink:\nplease ultrathink"])(
+    "does not remove body-controlled reasoning from %s",
+    (prompt) => {
+      const selected = {
+        ...getPromptControlledTraits([effort], prompt),
+        descriptors: [effort],
+      };
+      expect(getTraitSelectChange(selected, effort, prompt, "low")).toBeNull();
+    },
+  );
 });

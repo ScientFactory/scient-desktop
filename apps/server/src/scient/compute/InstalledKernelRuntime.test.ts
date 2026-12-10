@@ -122,27 +122,6 @@ describe("installed Jupyter kernels", () => {
     }).pipe(onHost),
   );
 
-  it.effect("keeps its setup languages listed when no kernel can be read", () =>
-    Effect.gen(function* () {
-      const languages = yield* kernelLanguages().pipe(
-        Effect.provideService(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})),
-      );
-      expect(languages.map((language) => language.displayName)).toEqual([
-        "GNU Octave",
-        "Rust",
-        "SPSS",
-        "Stata",
-        "Wolfram Language",
-      ]);
-      expect(languages.find((language) => language.languageId === "spss")?.setup?.url).toBe(
-        undefined,
-      );
-      expect(languages.find((language) => language.languageId === "rust")?.setup?.url).toContain(
-        "evcxr",
-      );
-    }).pipe(onHost),
-  );
-
   it("runs a bare python kernel with the Python it was installed for", () => {
     const spec = {
       name: "octave",

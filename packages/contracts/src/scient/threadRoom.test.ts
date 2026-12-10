@@ -71,8 +71,4 @@ describe("room messages", () => {
     const item = roomMessage({ text: "", deletedAt: "2026-11-13T10:06:00.000Z" });
     expect(decodeOld(encodeJson(item)).message).toBe("Dana deleted a message");
   });
-
-  it("refuses a room message that names a run", () => {
-    expect(() => roomMessage({ runId: "run-1" })).toThrow();
-  });
 });

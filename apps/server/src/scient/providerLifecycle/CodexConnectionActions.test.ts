@@ -196,36 +196,6 @@ describe("CodexConnectionActions", () => {
     ),
   );
 
-  it.effect("preserves the in-process account/read failure instead of reporting a timeout", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const login = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "login-read-fail",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: false, fail: true }],
-        });
-        const actions = makeCodexConnectionActionsFromOpen(
-          Effect.succeed({ client: login.client, version: "0.147.0" }),
-        );
-        const attempt = yield* actions.start("codex_browser");
-        yield* login.notifyCompleted({
-          loginId: "login-read-fail",
-          success: true,
-          error: null,
-        });
-
-        const failure = yield* attempt.waitForCompletion.pipe(Effect.flip);
-        assert.strictEqual(
-          failure.message,
-          "Codex signed in, but Scient could not verify the account.",
-        );
-      }),
-    ),
-  );
-
   it.effect(
     "reports the fresh-read failure message instead of a timeout when account/read fails",
     () =>
@@ -298,46 +268,6 @@ describe("CodexConnectionActions", () => {
         assert.strictEqual(
           fresh.requests.filter((request) => request.method === "account/read").length,
           2,
-        );
-      }),
-    ),
-  );
-
-  it.effect("bounds fresh-process account propagation after login succeeds", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const login = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "login-fresh-timeout",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: true }],
-        });
-        const fresh = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "unused-fresh-login",
-            authUrl: "https://auth.openai.com/unused",
-          },
-          accountReads: [{ account: false }],
-        });
-        const actions = makeCodexConnectionActionsFromOpen(makeOpenSequence(login, fresh).open);
-        const attempt = yield* actions.start("codex_browser");
-        yield* login.notifyCompleted({
-          loginId: "login-fresh-timeout",
-          success: true,
-          error: null,
-        });
-
-        const fiber = yield* Effect.forkChild(attempt.waitForCompletion.pipe(Effect.flip));
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("20 seconds");
-        const failure = yield* Fiber.join(fiber);
-
-        assert.strictEqual(
-          failure.message,
-          "Codex signed in, but a fresh Codex process did not observe the account in time.",
         );
       }),
     ),

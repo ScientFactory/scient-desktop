@@ -45,7 +45,7 @@ import {
   parseScientPluginManifest,
   SCIENT_PLUGIN_MANIFEST_FILE,
 } from "../plugins/ScientPluginManifest.ts";
-import { credentialSet, programCredentials } from "./ConnectorRedaction.ts";
+import { credentialSet } from "./ConnectorRedaction.ts";
 import type { ConnectorRecord, LocalLaunchRecord } from "./ConnectorStateStore.ts";
 import {
   type BundleDirectories,
@@ -1101,7 +1101,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       });
       return {
         launch,
-        credentials: programCredentials(Object.values(built.secrets), session.hide),
+        credentials: credentialSet(Object.values(built.secrets), session.hide),
         liveCredentials: () => credentialsFor(record.connectorId),
         missing,
         ...(asked === undefined ? {} : { signInGeneration: generation }),
@@ -1177,7 +1177,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
 
   /** Every key, cookie and minted token the program was handed, read live at each redaction. */
   const credentialsFor = (connectorId: string) =>
-    programCredentials(started.get(connectorId) ?? [], startedCookies.get(connectorId) ?? []);
+    credentialSet(started.get(connectorId) ?? [], startedCookies.get(connectorId) ?? []);
 
   /** The service token minted for each connector and name, with what it was minted for. */
   const serviceTokens = new Map<

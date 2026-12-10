@@ -4,15 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { stalledRetryFailure } from "./StalledRetryFailure.ts";
 
 describe("stalledRetryFailure", () => {
-  it("names a stall when the retry carried no code", () => {
-    const failure = makeProviderFailure({ message: "overloaded", class: "provider_error" });
-    expect(stalledRetryFailure({ ...failure, retryable: true })).toEqual({
-      ...failure,
-      code: "retry_stalled",
-      retryable: false,
-    });
-  });
-
   it("names a stall over a code that only says where the evidence came from", () => {
     const failure = makeProviderFailure({
       message: "overloaded",

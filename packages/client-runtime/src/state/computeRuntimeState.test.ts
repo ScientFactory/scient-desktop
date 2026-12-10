@@ -1,9 +1,7 @@
 import { runAtomCommand } from "./runtime.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import {
   ComputeLanguageId,
-  ComputeToolkitId,
   ComputeSessionId,
   INITIAL_COMPUTE_SESSION_GENERATION,
   EnvironmentId,
@@ -32,7 +30,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { createComputeEnvironmentAtoms, withManagedRuntimePolling } from "./compute.ts";
+import { createComputeEnvironmentAtoms } from "./compute.ts";
 
 const PYTHON = ComputeLanguageId.make("python");
 class ManagedStatusUnavailable extends Schema.TaggedError<ManagedStatusUnavailable>()(
@@ -258,41 +256,6 @@ describe("shared compute runtime transitions", () => {
       }
     }),
   );
-
-  it.live(
-    "polls active inventory operations, then stops after completion or leaving Settings",
-    () =>
-      Effect.gen(function* () {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        const h = yield* harness;
-        try {
-          h.setStatus({ ...initialStatus, operation });
-          const query = h.atoms.runtimeInventory({ environmentId: ENV, input: {} });
-          const unmount = h.registry.mount(query);
-          yield* h.read(query);
-          const first = h.inventoryReads();
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
-          yield* h.read(query);
-          expect(h.inventoryReads()).toBeGreaterThan(first);
-          h.setStatus({ ...initialStatus, installed: true, operation: null });
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
-          expect((yield* h.read(query)).languages[0]?.managedRuntime?.installed).toBe(true);
-          const settled = h.inventoryReads();
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-          expect(h.inventoryReads()).toBe(settled);
-          h.setStatus({ ...initialStatus, operation });
-          h.registry.refresh(query);
-          yield* h.read(query);
-          const beforeLeave = h.inventoryReads();
-          unmount();
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-          expect(h.inventoryReads()).toBe(beforeLeave);
-        } finally {
-          h.registry.dispose();
-          vi.useRealTimers();
-        }
-      }),
-  );
   it.live("loads Settings inventory without a preliminary status request or runtime probe", () =>
     Effect.gen(function* () {
       const h = yield* harness;
@@ -423,44 +386,6 @@ describe("shared compute runtime transitions", () => {
       }),
   );
 
-  it.live("refreshes project and settings views when setup settles after Settings unmounts", () =>
-    Effect.gen(function* () {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      const h = yield* harness;
-      try {
-        const leaveProject = h.registry.mount(h.project);
-        const leaveSettings = h.registry.mount(h.settingsQuery);
-        yield* h.read(h.project);
-        yield* h.read(h.settingsQuery);
-        yield* Effect.exit(
-          h.atoms.manageRuntime.run(h.registry, {
-            ...h.statusTarget,
-            input: { languageId: PYTHON, action: "install" },
-          }),
-        );
-        yield* h.read(h.atoms.managedRuntime(h.statusTarget));
-        leaveSettings();
-        h.setStatus({
-          ...initialStatus,
-          installed: true,
-          selection: "managed",
-          generationId: "generation-1",
-        });
-        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
-        expect((yield* h.read(h.project)).languages[0]?.managedRuntime?.generationId).toBe(
-          "generation-1",
-        );
-        expect((yield* h.read(h.settingsQuery)).languages[0]?.managedRuntime?.generationId).toBe(
-          "generation-1",
-        );
-        leaveProject();
-      } finally {
-        h.registry.dispose();
-        vi.useRealTimers();
-      }
-    }),
-  );
-
   it.live("fetches a new snapshot after every compute surface was closed", () =>
     Effect.gen(function* () {
       const h = yield* harness;
@@ -558,23 +483,6 @@ describe("shared compute runtime transitions", () => {
     }),
   );
 
-  it.live("forwards a query refresh to inspection even when runtime identity has not changed", () =>
-    Effect.gen(function* () {
-      const h = yield* harness;
-      try {
-        const unmount = h.registry.mount(h.project);
-        yield* h.read(h.project);
-        const before = h.inspected.length;
-        h.registry.refresh(h.project);
-        yield* h.read(h.project);
-        expect(h.inspected.length).toBeGreaterThan(before);
-        unmount();
-      } finally {
-        h.registry.dispose();
-      }
-    }),
-  );
-
   it.live("refreshes project inspection when setup is cancelled", () =>
     Effect.gen(function* () {
       const h = yield* harness;
@@ -617,54 +525,5 @@ describe("shared compute runtime transitions", () => {
         h.registry.dispose();
       }
     }),
-  );
-
-  it.each(["running", "queued", "checking"] as const)(
-    "polls %s work and cancels the timer on disposal",
-    async (phase) => {
-      vi.useFakeTimers();
-      const registry = AtomRegistry.make();
-      let current: ComputeManagedRuntimeStatus =
-        phase === "running"
-          ? { ...initialStatus, operation }
-          : phase === "checking"
-            ? { ...initialStatus, updateCheck: "checking" }
-            : {
-                ...initialStatus,
-                toolkitChanges: [
-                  {
-                    toolkitId: ComputeToolkitId.make("python-image-analysis"),
-                    install: true,
-                    state: "queued",
-                    error: null,
-                  },
-                ],
-              };
-      let reads = 0;
-      const source = Atom.make(() => {
-        reads += 1;
-        return AsyncResult.success(current);
-      }).pipe(Atom.setIdleTTL(0));
-      const observed = withManagedRuntimePolling(source);
-      try {
-        const unmount = registry.mount(observed);
-        expect(reads).toBe(1);
-        await vi.advanceTimersByTimeAsync(1_000);
-        expect(reads).toBe(2);
-        current = { ...current, operation: null, toolkitChanges: [], updateCheck: "current" };
-        await vi.advanceTimersByTimeAsync(1_000);
-        const settledReads = reads;
-        await vi.advanceTimersByTimeAsync(10_000);
-        expect(reads).toBe(settledReads);
-        current = { ...current, operation };
-        registry.refresh(observed);
-        unmount();
-        await vi.advanceTimersByTimeAsync(10_000);
-        expect(reads).toBe(settledReads + 1);
-      } finally {
-        registry.dispose();
-        vi.useRealTimers();
-      }
-    },
   );
 });

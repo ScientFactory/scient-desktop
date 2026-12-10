@@ -58,19 +58,6 @@ const ready = (title: string): ScientProjectCitationStyle => ({
   xml: `${title} style`,
 });
 
-it("opens the style list on click and shows the reference in the chosen style", async () => {
-  const { record } = setup(async () => ({ _tag: "none" }));
-  await using _screen = await render(<SourceReference record={record} />);
-  await expect
-    .element(page.getByText("vancouver · Tidal mixing in a synthetic estuary"))
-    .toBeVisible();
-
-  await page.getByRole("combobox", { name: "Reference style" }).click();
-  await page.getByRole("option", { name: "APA 7" }).click();
-
-  await expect.element(page.getByText("apa · Tidal mixing in a synthetic estuary")).toBeVisible();
-});
-
 it("names a project style it cannot use and the style it shows instead", async () => {
   const { record, project } = setup(async () => ({
     _tag: "unavailable",

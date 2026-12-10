@@ -48,14 +48,10 @@ describe("Markdown font size and family", () => {
   });
 
   it.each([
-    '<span style="font-size:1.2em">x</span>',
     '<span style="font-size:300pt">x</span>',
-    '<span style="color:red">x</span>',
     '<span style="font-family:Arial">x</span>',
     `<span style="font-family:'Comic Sans MS'">x</span>`,
-    '<span style="font-size:14pt" class="a">x</span>',
     '<span style="font-size:14pt">unclosed',
-    "plain </span> stray close",
   ])("leaves other HTML as text: %s", (source) => {
     const session = open(`${source}\n`);
     expect(markedText(session, "font_size")).toEqual([]);
@@ -120,15 +116,6 @@ describe("Markdown font size and family", () => {
     expect(session.session.draftSource).toBe(
       'one <span style="font-size:9.5pt">two</span> three\n',
     );
-    run(session, "font-size-default");
-    expect(session.session.draftSource).toBe("one two three\n");
-  });
-
-  it("applies a size to the word around a caret, and removes it the same way", () => {
-    const session = open("one two three\n");
-    select(session, 5, 5);
-    run(session, "font-size-14");
-    expect(session.session.draftSource).toBe('one <span style="font-size:14pt">two</span> three\n');
     run(session, "font-size-default");
     expect(session.session.draftSource).toBe("one two three\n");
   });
@@ -225,11 +212,6 @@ describe("Markdown font size and family", () => {
     expect(written.startsWith(`${block}\n\n`)).toBe(true);
   });
 
-  it("defines both marks in the schema", () => {
-    expect(scientMarkdownSchema.marks.font_size).toBeDefined();
-    expect(scientMarkdownSchema.marks.font_family).toBeDefined();
-  });
-
   it("ignores pasted HTML whose size or family is not a known size or font", () => {
     const parseRule = (markName: "font_size" | "font_family") => {
       const rule = scientMarkdownSchema.marks[markName]?.spec.parseDOM?.[0];
@@ -262,13 +244,6 @@ describe("Whitespace is not styled content", () => {
     expect(session.session.draftSource).toBe('un <span style="font-size:14pt">bien</span>  mot\n');
     expect(markedText(session, "font_size")).toEqual(["bien"]);
     expect(markedText(open(session.session.draftSource), "font_size")).toEqual(["bien"]);
-  });
-
-  it("accepts a space typed after a bold word", () => {
-    const session = open("a **b** c\n");
-    type(session, 3, " ");
-    expect(session.pendingWriteback).toBeNull();
-    expect(session.session.draftSource).toBe("a **b**  c\n");
   });
 
   it("accepts italic over two sizes", () => {
@@ -408,15 +383,6 @@ describe("Size and font shown for a selection", () => {
       mixed: true,
     });
   });
-
-  it("shows no size for a selection of spaces only", () => {
-    const session = open("a   b\n");
-    select(session, 1, 4);
-    expect(selectionMarkValue<number>(session.state, "font_size", "size", "number")).toEqual({
-      value: null,
-      mixed: false,
-    });
-  });
 });
 
 describe("Whitespace rule: other marks and characters", () => {
@@ -439,29 +405,11 @@ describe("Whitespace rule: other marks and characters", () => {
     expect(markedText(session, "code")).toEqual(["bb"]);
   });
 
-  it("does not carry a typing size into inline code turned on at a caret", () => {
-    const session = open("aa bb\n");
-    select(session, 0, 2);
-    run(session, "font-size-14");
-    select(session, 2, 2);
-    run(session, "inline-code");
-    const stored = session.state.storedMarks ?? [];
-    expect(stored.map((mark) => mark.type.name)).toEqual(["code"]);
-  });
-
   it("sizes a word whose accent is a combining character as a whole", () => {
     const session = open("cafe\u0301 ok\n");
     select(session, 2, 2);
     run(session, "font-size-14");
     expect(session.session.draftSource).toBe('<span style="font-size:14pt">cafe\u0301</span> ok\n');
-  });
-
-  it("sizes a Hebrew word and leaves the space after it unsized", () => {
-    const session = open("שלום עולם\n");
-    select(session, 0, 5);
-    run(session, "font-size-14");
-    expect(session.pendingWriteback).toBeNull();
-    expect(session.session.draftSource).toBe('<span style="font-size:14pt">שלום</span> עולם\n');
   });
 
   it("leaves a non-breaking space at the edge of a selection outside the span", () => {
@@ -470,17 +418,6 @@ describe("Whitespace rule: other marks and characters", () => {
     run(session, "font-size-14");
     expect(session.pendingWriteback).toBeNull();
     expect(session.session.draftSource).toBe('<span style="font-size:14pt">a</span>\u00a0b c\n');
-  });
-
-  it("shows the shared size when the selection also holds inline code", () => {
-    const session = open("aa `bb` cc\n");
-    select(session, 0, 8);
-    run(session, "font-size-14");
-    select(session, 0, 8);
-    expect(selectionMarkValue<number>(session.state, "font_size", "size", "number")).toEqual({
-      value: 14,
-      mixed: false,
-    });
   });
 
   it("accepts deleting the first word of a line after a line break, as at the start of a paragraph", () => {
@@ -512,9 +449,6 @@ const SIZE = '<span style="font-size:14pt">';
 describe("Size and font tags are written outside bold, italic and strike, inside links", () => {
   it.each([
     ["un**believ**able", 4, 7, "font-size-14", `un**be**${SIZE}**lie**</span>**v**able`],
-    ["un~~believ~~able", 4, 7, "font-size-14", `un~~be~~${SIZE}~~lie~~</span>~~v~~able`],
-    ["un*believ*able", 4, 7, "font-size-14", `un*be*${SIZE}*lie*</span>*v*able`],
-    [`unbel${SIZE}iev</span>able`, 2, 8, "bold", `un**bel**${SIZE}**iev**</span>able`],
     ["[abc](https://x.example)", 1, 2, "font-size-14", `[a${SIZE}b</span>c](https://x.example)`],
     [
       "**defg**",

@@ -21,11 +21,11 @@ function providerFailure(message: string): VoiceTranscriptCorrectionError {
   return new VoiceTranscriptCorrectionError({ kind: "provider-error", message });
 }
 
-const makeAntigravityVoiceTranscriptCorrectionEffect = Effect.fn(
+export const makeAntigravityVoiceTranscriptCorrection = Effect.fn(
   "AntigravityVoiceTranscriptCorrection.makeAntigravityVoiceTranscriptCorrection",
 )(function* (
   settings: AntigravitySettings,
-  environment: NodeJS.ProcessEnv,
+  environment: NodeJS.ProcessEnv = process.env,
 ): Effect.fn.Return<
   ProviderVoiceTranscriptCorrection,
   never,
@@ -96,14 +96,3 @@ const makeAntigravityVoiceTranscriptCorrectionEffect = Effect.fn(
 
   return { correct };
 });
-
-export function makeAntigravityVoiceTranscriptCorrection(
-  settings: AntigravitySettings,
-  environment: NodeJS.ProcessEnv = process.env,
-): Effect.Effect<
-  ProviderVoiceTranscriptCorrection,
-  never,
-  FileSystem.FileSystem | ChildProcessSpawner.ChildProcessSpawner
-> {
-  return makeAntigravityVoiceTranscriptCorrectionEffect(settings, environment);
-}

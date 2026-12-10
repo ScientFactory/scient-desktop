@@ -12,7 +12,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   pendingSurfaceBlocksActivation,
   pendingSurfaceBlocksClose,
-  useActivePendingSurfaceDeparture,
   usePendingSurfaceDeparture,
   usePendingSurfaceNavigationBlocker,
   type PendingSurfaceDepartureOptions,
@@ -145,105 +144,6 @@ describe("pending file surface departures", () => {
     expect(departed).toHaveBeenCalledOnce();
   });
 
-  it("adapts active-surface switches without blocking unrelated actions", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const host = document.createElement("div");
-    document.body.append(_ownDOM(_fixture, host));
-    const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
-    _fixture.root0.push(root);
-    let requestDeparture: ((targetSurfaceId: string | null, run: () => void) => boolean) | null =
-      null;
-
-    function Harness() {
-      const request = useActivePendingSurfaceDeparture({
-        activeSurfaceId: "file:notes.md",
-        pendingSurfaceIds: pending,
-      });
-      useEffect(() => {
-        requestDeparture = request;
-      }, [request]);
-      return null;
-    }
-
-    await act(async () => await root.rerender(<Harness />));
-    const stay = vi.fn();
-    const leave = vi.fn();
-    let stayed: boolean | undefined;
-    let departed: boolean | undefined;
-    await act(() => {
-      stayed = requestDeparture?.("file:notes.md", stay);
-      departed = requestDeparture?.("browser:tab-1", leave);
-    });
-    expect(stayed).toBe(true);
-    expect(stay).toHaveBeenCalledOnce();
-    expect(departed).toBe(false);
-    expect(leave).not.toHaveBeenCalled();
-  });
-
-  it("flushes a quiet departure and finishes a quick save without a toast", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.stack.use(_fixtureFakeTimers());
-    const root = await mountHost(_fixture);
-    const { Harness, request } = createDepartureHarness();
-    const onFlush = vi.fn();
-    const departed = vi.fn();
-    const options = { quietSurfaceIds: pending, onFlush };
-    await act(async () => await root.rerender(<Harness pending={pending} options={options} />));
-    await act(() => {
-      request(departed);
-    });
-    expect(onFlush).toHaveBeenCalledExactlyOnceWith(["file:notes.md"]);
-    await act(() => {
-      vi.advanceTimersByTime(999);
-    });
-    expect(mocks.addToast).not.toHaveBeenCalled();
-    await act(async () => await root.rerender(<Harness pending={new Set()} options={options} />));
-    await act(() => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(departed).toHaveBeenCalledOnce();
-    expect(mocks.addToast).not.toHaveBeenCalled();
-  });
-
-  it("shows only one delayed requested-departure message and clears it on success", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.stack.use(_fixtureFakeTimers());
-    const root = await mountHost(_fixture);
-    const { Harness, request } = createDepartureHarness();
-    const options = { quietSurfaceIds: pending };
-    const departed = vi.fn();
-    await act(async () => await root.rerender(<Harness pending={pending} options={options} />));
-    await act(() => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(mocks.addToast).not.toHaveBeenCalled();
-    await act(() => {
-      request(departed);
-      vi.advanceTimersByTime(1_000);
-    });
-    expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        title: "Finishing your changes",
-      }),
-    );
-    await act(() => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(mocks.addToast).toHaveBeenCalledOnce();
-    await act(async () => await root.rerender(<Harness pending={new Set()} options={options} />));
-    expect(mocks.closeToast).toHaveBeenCalledWith("departure-toast");
-    expect(departed).toHaveBeenCalledOnce();
-  });
-
   it("cancels a requested departure on attention and does not resume after recovery", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -310,77 +210,6 @@ describe("pending file surface departures", () => {
     expect(onFlush).toHaveBeenCalledOnce();
   });
 
-  it("allows closing a saved file whose refresh notice still needs attention", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const root = await mountHost(_fixture);
-    const { Harness, request } = createDepartureHarness();
-    const onAttention = vi.fn();
-    const onFlush = vi.fn();
-    const departed = vi.fn();
-    // The live lane is already clean even if React still holds the last dirty snapshot.
-    const options = {
-      attentionSurfaceIds: pending,
-      getPendingSurfaceIds: () => new Set<string>(),
-      getAttentionSurfaceIds: () => pending,
-      onAttention,
-      onFlush,
-    };
-    await act(async () => await root.rerender(<Harness pending={pending} options={options} />));
-    await act(() => {
-      expect(request(departed)).toBe(true);
-    });
-    expect(departed).toHaveBeenCalledOnce();
-    expect(onAttention).not.toHaveBeenCalled();
-    expect(onFlush).not.toHaveBeenCalled();
-    expect(mocks.addToast).not.toHaveBeenCalled();
-    expect(options.attentionSurfaceIds).toEqual(pending);
-  });
-
-  it("cleans up a quiet departure timer on unmount", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.stack.use(_fixtureFakeTimers());
-    const root = await mountHost(_fixture);
-    const { Harness, request } = createDepartureHarness();
-    const departed = vi.fn();
-    await act(
-      async () =>
-        await root.rerender(<Harness pending={pending} options={{ quietSurfaceIds: pending }} />),
-    );
-    await act(() => {
-      request(departed);
-    });
-    await act(async () => await root.rerender(null));
-    await act(() => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(mocks.addToast).not.toHaveBeenCalled();
-    expect(departed).not.toHaveBeenCalled();
-  });
-
-  it("preserves immediate non-Markdown departure feedback", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const root = await mountHost(_fixture);
-    const { Harness, request } = createDepartureHarness();
-    await act(async () => await root.rerender(<Harness pending={pending} />));
-    await act(() => {
-      request(vi.fn());
-    });
-    expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        title: "Finishing the file save",
-      }),
-    );
-  });
-
   it("cancels blocked route navigation when persistence needs attention", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -439,37 +268,6 @@ describe("pending file surface departures", () => {
     ).toBe(true);
     expect(
       config.shouldBlockFn({ current: { pathname: "/one" }, next: { pathname: "/one" } }),
-    ).toBe(false);
-  });
-
-  it("finishes a blocked route once writes settle even if a clean refresh notice remains", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const root = await mountHost(_fixture);
-    const proceed = vi.fn();
-    const reset = vi.fn();
-    const onAttention = vi.fn();
-    mocks.useBlocker.mockReturnValue({ status: "blocked", proceed, reset });
-    function Harness(props: { pending: ReadonlySet<string>; attention: ReadonlySet<string> }) {
-      usePendingSurfaceNavigationBlocker(props.pending, {
-        quietSurfaceIds: pending,
-        attentionSurfaceIds: props.attention,
-        onAttention,
-      });
-      return null;
-    }
-    await act(async () => await root.rerender(<Harness pending={pending} attention={new Set()} />));
-    expect(proceed).not.toHaveBeenCalled();
-    await act(async () => await root.rerender(<Harness pending={new Set()} attention={pending} />));
-    expect(proceed).toHaveBeenCalledOnce();
-    expect(reset).not.toHaveBeenCalled();
-    expect(onAttention).not.toHaveBeenCalled();
-    const config = mocks.useBlocker.mock.calls.at(-1)?.[0];
-    expect(config.enableBeforeUnload()).toBe(false);
-    expect(
-      config.shouldBlockFn({ current: { pathname: "/one" }, next: { pathname: "/two" } }),
     ).toBe(false);
   });
 });

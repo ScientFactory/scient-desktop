@@ -49,7 +49,7 @@ const SkillFrontmatter = Schema.Struct({
 const decodeSkillFrontmatter = Schema.decodeUnknownSync(SkillFrontmatter);
 // SCIENT-FORK:START — discover documented plugin skill components without their other authority.
 // agy reads only the first manifest present, and skips the plugin when that one does not parse.
-const PLUGIN_MANIFEST_PATHS = [
+export const ANTIGRAVITY_PLUGIN_MANIFEST_PATHS = [
   [".antigravity-plugin", "plugin.json"],
   [".gemini-plugin", "plugin.json"],
   ["plugin.json"],
@@ -61,6 +61,7 @@ const decodePluginManifest = Schema.decodeUnknownOption(
     Schema.Struct({
       name: Schema.String,
       $schema: Schema.optional(Schema.Unknown),
+      disabled: Schema.optional(Schema.Boolean),
       skills: Schema.optional(
         Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
       ),
@@ -398,11 +399,16 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   const readPluginManifest = Effect.fn("readAntigravityPluginManifest")(function* (
     pluginDirectory: string,
   ): Effect.fn.Return<
-    { readonly name: string; readonly skillPaths: ReadonlyArray<string> } | undefined,
+    | {
+        readonly name: string;
+        readonly disabled: boolean;
+        readonly skillPaths: ReadonlyArray<string>;
+      }
+    | undefined,
     AntigravitySkillsProbeError,
     FileSystem.FileSystem
   > {
-    for (const segments of PLUGIN_MANIFEST_PATHS) {
+    for (const segments of ANTIGRAVITY_PLUGIN_MANIFEST_PATHS) {
       const manifestPath = path.join(pluginDirectory, ...segments);
       const info = yield* readIfPresent(fileSystem.stat(manifestPath), manifestPath);
       if (info?.type !== "File") continue;
@@ -417,21 +423,22 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
       const manifest = decodePluginManifest(raw.replace(/^\uFEFF/, ""));
       if (Option.isNone(manifest)) return undefined;
-      const { name, $schema, skills } = manifest.value;
+      const { name, $schema, disabled, skills } = manifest.value;
       const skillPaths =
         typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX)
           ? []
           : (typeof skills === "string" ? [skills] : (skills ?? [])).map((entry) =>
               path.resolve(pluginDirectory, entry),
             );
-      return { name, skillPaths };
+      return { name, disabled: disabled === true, skillPaths };
     }
     return undefined;
   });
 
   const scanPluginDirectory = Effect.fn("scanAntigravityPluginDirectory")(function* (
     directory: string,
-    disabled: ReadonlySet<string> = new Set(),
+    // Each plugin's config.json switch, by directory or manifest name.
+    switches: ReadonlyMap<string, boolean> = new Map(),
   ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
     const info = yield* readIfPresent(fileSystem.stat(directory), directory);
     if (info?.type !== "Directory") return;
@@ -446,7 +453,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     budget.remainingEntries -= entries.length;
 
     for (const entry of entries.toSorted()) {
-      if (disabled.has(entry)) continue;
+      if (switches.get(entry) === false) continue;
       const pluginDirectory = path.join(directory, entry);
       // A stray file such as .DS_Store is not a plugin; reading beneath it would fail the scan.
       const entryInfo = yield* readIfPresent(fileSystem.stat(pluginDirectory), pluginDirectory);
@@ -454,7 +461,10 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       const manifest = yield* readPluginManifest(pluginDirectory);
       if (manifest === undefined) continue;
       const pluginName = manifest.name.trim();
-      if (!pluginName || disabled.has(pluginName)) continue;
+      if (!pluginName || switches.get(pluginName) === false) continue;
+      // agy skips a manifest-disabled plugin unless config.json enables it.
+      if (manifest.disabled && switches.get(entry) !== true && switches.get(pluginName) !== true)
+        continue;
       yield* scanDirectory(
         path.join(pluginDirectory, "skills"),
         "plugin",
@@ -566,7 +576,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   // keeps each plugin's manifest namespace there too and skips plugins a config turns off.
   // A config that cannot be read leaves out only the plugins whose switches it holds; the
   // other skills still load.
-  const readDisabledPlugins = Effect.fn("readAntigravityDisabledPlugins")(function* (
+  const readPluginSwitches = Effect.fn("readAntigravityPluginSwitches")(function* (
     configDirectory: string,
   ) {
     const configPath = path.join(configDirectory, "config.json");
@@ -584,35 +594,39 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
           : undefined;
     if (config === null) return null;
     const preferences = config === undefined ? undefined : decodePluginPreferences(config);
-    return new Set(
+    return new Map(
       Object.entries(
         (preferences?._tag === "Some" ? preferences.value.plugins : undefined) ?? {},
-      ).flatMap(([name, plugin]) => (plugin.enabled === false ? [name] : [])),
+      ).flatMap(([name, plugin]) =>
+        plugin.enabled === undefined ? [] : [[name, plugin.enabled] as const],
+      ),
     );
   });
   // `agy plugin disable` records its switch in the user's config, not the instance profile.
-  const userDisabledPlugins = yield* readDisabledPlugins(path.join(userGeminiHome, "config"));
+  const userPluginSwitches = yield* readPluginSwitches(path.join(userGeminiHome, "config"));
   const profilePlugins = path.join(input.profileDirectory, "config", "plugins");
   const profilePluginEntries = yield* readIfPresent(
     fileSystem.readDirectory(profilePlugins),
     profilePlugins,
   );
   if (
-    userDisabledPlugins !== null &&
+    userPluginSwitches !== null &&
     profilePluginEntries !== undefined &&
     profilePluginEntries.length > 0
   ) {
-    const profileDisabledPlugins = yield* readDisabledPlugins(
+    const profilePluginSwitches = yield* readPluginSwitches(
       path.join(input.profileDirectory, "config"),
     );
-    if (profileDisabledPlugins !== null) {
-      yield* scanPluginDirectory(
-        profilePlugins,
-        new Set([...profileDisabledPlugins, ...userDisabledPlugins]),
-      );
+    if (profilePluginSwitches !== null) {
+      // Either config turning a plugin off keeps it off.
+      const switches = new Map(profilePluginSwitches);
+      for (const [name, enabled] of userPluginSwitches) {
+        if (switches.get(name) !== false) switches.set(name, enabled);
+      }
+      yield* scanPluginDirectory(profilePlugins, switches);
     }
   }
-  if (userDisabledPlugins !== null) yield* scanPluginDirectory(globalPlugins, userDisabledPlugins);
+  if (userPluginSwitches !== null) yield* scanPluginDirectory(globalPlugins, userPluginSwitches);
   // SCIENT-FORK:END
   if (input.cwd) {
     yield* scanPluginDirectory(path.resolve(input.cwd, ".agents", "plugins"));

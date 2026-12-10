@@ -30,7 +30,6 @@ import type { DroidControlClientFactory } from "../../provider/droid/DroidContro
 import { rewindDroidSession } from "../../provider/droid/DroidRewind.ts";
 import { droidTurnEndReason, droidTurnFailure } from "../../provider/droid/DroidTurnFailure.ts";
 import { makeDroidToolPresentation } from "./DroidToolPresentation.ts";
-import { confirmDroidTurnAdmission } from "./DroidTurnAdmission.ts";
 import {
   DroidSteerDeferred,
   makeAcpDroidSteerSupervision,
@@ -41,6 +40,7 @@ import { scientAcpApplicationBridge } from "./ScientAcpApplicationBridge.ts";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import { isDroidAuthenticationRequiredError } from "../../provider/DroidProvider.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
 import {
   AcpProviderCapabilitiesV2,
@@ -96,6 +96,14 @@ function idleMessage(watch: DroidPromptWatch, idleMillis: number): string {
 }
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const isAcpProcessExitedError = Schema.is(EffectAcpErrors.AcpProcessExitedError);
+const droidAutonomyModeFor = (policy: ProviderAdapterV2RuntimePolicy) =>
+  policy.interactionMode === "plan"
+    ? "spec"
+    : resolveDroidAutonomyModeId(
+        policy.approvalPolicy === undefined && policy.sandboxPolicy === undefined
+          ? policy.runtimeMode
+          : "approval-required",
+      );
 
 export const makeDroidAdapterV2 = Effect.fn("makeDroidAdapterV2")(function (
   options: DroidAdapterV2Options,
@@ -209,16 +217,7 @@ export const makeDroidAdapterV2 = Effect.fn("makeDroidAdapterV2")(function (
     terminalizeRunOwnedItemsOnFailure: true,
     terminateRuntimeProcessGroupOnInterrupt: true,
     applyRuntimePolicy: (runtime, policy) =>
-      confirmDroidAutonomy(
-        runtime,
-        policy.interactionMode === "plan"
-          ? "spec"
-          : resolveDroidAutonomyModeId(
-              policy.approvalPolicy === undefined && policy.sandboxPolicy === undefined
-                ? policy.runtimeMode
-                : "approval-required",
-            ),
-      ),
+      confirmDroidAutonomy(runtime, droidAutonomyModeFor(policy)),
     permissionDisposition: (policy, request) =>
       request.toolCall.title?.trim() === "Approve Spec" ||
       (typeof request.toolCall.rawInput === "object" &&
@@ -501,20 +500,16 @@ export const makeDroidAdapterV2 = Effect.fn("makeDroidAdapterV2")(function (
     beforeTurnStart: Effect.fn("DroidAdapterV2.beforeTurnStart")(
       function* (runtime, policy, turnInput) {
         // SCIENT-FORK:START — Stop can win while native settings are preparing.
-        yield* confirmDroidTurnAdmission(turnInput);
+        if (turnInput.shouldStartProviderTurn && !(yield* turnInput.shouldStartProviderTurn())) {
+          return yield* new EffectAcpErrors.AcpRequestError({
+            code: -32602,
+            errorMessage: "The owning Scient attempt no longer admits this Droid turn.",
+          });
+        }
         // SCIENT-FORK:END
         const droid = runtimes.get(runtime);
         if (droid?.checkConfiguration) yield* droid.checkConfiguration();
-        yield* confirmDroidAutonomy(
-          runtime,
-          policy.interactionMode === "plan"
-            ? "spec"
-            : resolveDroidAutonomyModeId(
-                policy.approvalPolicy === undefined && policy.sandboxPolicy === undefined
-                  ? policy.runtimeMode
-                  : "approval-required",
-              ),
-        );
+        yield* confirmDroidAutonomy(runtime, droidAutonomyModeFor(policy));
         if (droid?.beginRunBudget) yield* droid.beginRunBudget(turnInput.threadId, turnInput.runId);
         else if (droid?.beginTurn) yield* droid.beginTurn;
       },

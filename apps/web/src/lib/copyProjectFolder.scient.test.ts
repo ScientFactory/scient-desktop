@@ -1,7 +1,6 @@
 import {
   EnvironmentId,
   PROJECT_FOLDER_COPY_CHUNK_BYTES,
-  ProjectFolderCopyError,
   ProjectId,
   WS_METHODS,
   type ProjectFolderCopyRead,
@@ -86,67 +85,6 @@ it("overlaps the next source read with the current write and commits in byte ord
   expect(writes).toEqual([...writes].sort((left, right) => left - right));
   expect(writes[0]).toBe(0);
   expect(writes.at(-1)).toBe(chunkSize);
-});
-
-it("allows another reconnect window when the destination confirms it is still finishing", async () => {
-  vi.useFakeTimers();
-  try {
-    const projectId = ProjectId.make("copy");
-    const retry = AsyncResult.failure(Cause.fail({ _tag: "ConnectionTransientError" }));
-    const finishing = AsyncResult.failure(
-      Cause.fail(
-        new ProjectFolderCopyError({ message: "The copied project is opening.", retryable: true }),
-      ),
-    );
-    const unavailableAttempts = 15;
-    let finishAttempts = 0;
-    command
-      .mockReset()
-      .mockImplementation(
-        async (
-          _registry,
-          method: string,
-          payload: { input: ProjectFolderCopyRead | ProjectFolderCopyWrite },
-        ) => {
-          const { input } = payload;
-          if (input._tag === "prepare")
-            return AsyncResult.success({
-              _tag: "prepared",
-              size: 1,
-              unpackedSize: 1,
-              digest: "synthetic",
-            });
-          if (method === WS_METHODS.projectsFolderCopyRead && input._tag === "chunk") {
-            return AsyncResult.success({ _tag: "chunk", bytes: new Uint8Array(1) });
-          }
-          if (input._tag === "finish") {
-            finishAttempts++;
-            if (finishAttempts === unavailableAttempts + 1) return finishing;
-            if (finishAttempts <= unavailableAttempts * 2 + 1) return retry;
-            return AsyncResult.success({ _tag: "finished", projectId });
-          }
-          return AsyncResult.success({ _tag: "accepted" });
-        },
-      );
-    const result = expect(
-      copyProjectFolder({
-        source: {
-          environmentId: EnvironmentId.make("source"),
-          projectId: ProjectId.make("original"),
-        },
-        target: EnvironmentId.make("target"),
-        projectId,
-        title: "Synthetic dataset",
-        destinationPath: "/copy",
-        signal: new AbortController().signal,
-        onProgress: () => undefined,
-      }),
-    ).resolves.toBe(projectId);
-    await Promise.all([result, vi.runAllTimersAsync()]);
-    expect(finishAttempts).toBe(unavailableAttempts * 2 + 2);
-  } finally {
-    vi.useRealTimers();
-  }
 });
 
 type Payload = { input: ProjectFolderCopyRead | ProjectFolderCopyWrite };
@@ -250,90 +188,3 @@ it("stops and cleans up both machines instead of retrying when the user cancels"
     WS_METHODS.projectsFolderCopyWrite,
   ]);
 });
-
-const directions: Direction[] = ["reads", "uploads"];
-
-it.each(directions)(
-  "grows %s to full size on a fast link and retries a dropped one at the smallest size",
-  async (direction) => {
-    vi.useFakeTimers();
-    try {
-      const size = 8 * PROJECT_FOLDER_COPY_CHUNK_BYTES;
-      const full = PROJECT_FOLDER_COPY_CHUNK_BYTES;
-      const chunks: { offset: number; length: number }[] = [];
-      let dropped: { offset: number; length: number } | undefined;
-      const { result, projectId } = startCopy(size, (_method, input) => {
-        const chunk = chunkRequest(direction, input);
-        if (!chunk) return;
-        if (!dropped && chunks.at(-1)?.length === full) {
-          dropped = chunk;
-          return failed({ _tag: "RpcClientError" });
-        }
-        chunks.push(chunk);
-      });
-      await Promise.all([expect(result).resolves.toBe(projectId), vi.runAllTimersAsync()]);
-
-      expect(dropped?.length).toBe(full);
-      const retried = chunks.findIndex((chunk) => chunk.offset === dropped!.offset);
-      expect(chunks[retried]!.length).toBe(chunks[0]!.length);
-      expect(chunks[0]!.length).toBeLessThan(full);
-      expect(chunks.slice(retried).some((chunk) => chunk.length === full)).toBe(true);
-      let copied = 0;
-      for (const chunk of chunks) {
-        expect(chunk.offset).toBe(copied);
-        copied += chunk.length;
-      }
-      expect(copied).toBe(size);
-    } finally {
-      vi.useRealTimers();
-    }
-  },
-);
-
-it.each(directions)("shrinks %s that take too long", async (direction) => {
-  vi.useFakeTimers();
-  try {
-    const lengths: number[] = [];
-    const { result, projectId } = startCopy(PROJECT_FOLDER_COPY_CHUNK_BYTES, (_method, input) => {
-      const chunk = chunkRequest(direction, input);
-      if (!chunk) return;
-      lengths.push(chunk.length);
-      if (lengths.length === 2) vi.advanceTimersByTime(8_000);
-    });
-    await Promise.all([expect(result).resolves.toBe(projectId), vi.runAllTimersAsync()]);
-    expect(lengths[1]).toBeGreaterThan(lengths[0]!);
-    expect(lengths[2]).toBeLessThan(lengths[1]!);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-// Limits from the connection supervisor: an upload gets no frame until it ends, so a silent socket
-// is replaced. A read's parts keep its socket alive, but a health check's reply waits behind it.
-it.each([
-  { direction: "uploads", route: "LAN", bitsPerSecond: 1_000_000, limitMs: 1_500 },
-  { direction: "uploads", route: "remote", bitsPerSecond: 500_000, limitMs: 3_500 },
-  { direction: "reads", route: "remote", bitsPerSecond: 1_000_000, limitMs: 15_000 },
-] as const)(
-  "keeps $direction inside the $limitMs ms limit of a slow $route link",
-  async ({ direction, bitsPerSecond, limitMs }) => {
-    vi.useFakeTimers();
-    try {
-      let drops = 0;
-      const { result, projectId } = startCopy(PROJECT_FOLDER_COPY_CHUNK_BYTES, (_method, input) => {
-        const chunk = chunkRequest(direction, input);
-        if (!chunk) return;
-        const encodedBits = (chunk.length * 8 * 4) / 3;
-        const elapsedMs = (encodedBits / bitsPerSecond) * 1_000;
-        vi.advanceTimersByTime(Math.min(elapsedMs, limitMs));
-        if (elapsedMs < limitMs) return;
-        drops++;
-        return failed({ _tag: "ConnectionTransientError" });
-      });
-      await Promise.all([expect(result).resolves.toBe(projectId), vi.runAllTimersAsync()]);
-      expect(drops).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  },
-);

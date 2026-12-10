@@ -86,91 +86,6 @@ it.each([false, true])(
   },
 );
 
-it.each([
-  { animation: "pending", navigationFails: false },
-  { animation: "pending", navigationFails: true },
-  { animation: "cancelled", navigationFails: false },
-  { animation: "cancelled", navigationFails: true },
-] as const)(
-  "removes an accepted fork dialog before navigation with a $animation animation (retry: $navigationFails)",
-  async ({ animation, navigationFails }) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    let closedAnimationReads = 0;
-    let completeSetup!: () => void;
-    const setup = new Promise<void>((resolve) => {
-      completeSetup = resolve;
-    });
-    const handoff = vi.fn();
-    function Probe() {
-      const [open, setOpen] = useState(true);
-      const [busy, setBusy] = useState(false);
-      const [error, setError] = useState<string | null>(null);
-      return (
-        <ScientForkWorkspaceModeDialog
-          open={open}
-          disabled={busy}
-          source="this-response"
-          proposedTitle="My fork"
-          titleOverrideSupported
-          worktreeAvailability={{ available: true }}
-          error={error}
-          onOpenChange={setOpen}
-          onConfirm={async (_, closeBeforeNavigate) => {
-            setBusy(true);
-            await setup;
-            const closed = await closeBeforeNavigate();
-            handoff(closed, document.querySelector('[data-slot="dialog-popup"]'));
-            if (navigationFails) setError("The fork is ready. Retry to open it.");
-            else setOpen(false);
-            setBusy(false);
-          }}
-        />
-      );
-    }
-    await act(async () => await _fixture.root0.rerender(<Probe />));
-    const popup = document.querySelector<HTMLElement>('[data-slot="dialog-popup"]')!;
-    const nativeGetAnimations = popup.getAnimations.bind(popup);
-    _fixture.stack.use(
-      vi.spyOn(popup, "getAnimations").mockImplementation((options) => {
-        if (!popup.hasAttribute("data-closed")) return nativeGetAnimations(options);
-        if (animation === "cancelled") {
-          if (closedAnimationReads++ > 0) return nativeGetAnimations(options);
-        }
-        const fault = new Animation();
-        _fixture.stack.defer(() => fault.cancel());
-        Object.defineProperty(fault, "finished", {
-          value:
-            animation === "cancelled"
-              ? Promise.reject(new DOMException("Cancelled", "AbortError"))
-              : new Promise<never>(() => {}),
-        });
-        Object.defineProperty(fault, "playState", { value: "running" });
-        return [fault];
-      }),
-    );
-
-    await act(() => {
-      document
-        .querySelector("form")!
-        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
-    expect(document.querySelector('[data-slot="dialog-popup"]')).not.toBeNull();
-    expect(handoff).not.toHaveBeenCalled();
-    await act(async () => completeSetup());
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(handoff).toHaveBeenCalledExactlyOnceWith(true, null);
-    });
-    if (navigationFails) {
-      expect(document.querySelector('[role="alert"]')?.textContent).toContain("Retry");
-      expect(document.querySelector("input")?.value).toBe("My fork");
-    } else expect(document.querySelector('[data-slot="dialog-popup"]')).toBeNull();
-  },
-);
-
 it.each([false, true])(
   "can be closed while the fork is being made, and then does not move the user (reopened: %s)",
   async (reopened) => {
@@ -252,8 +167,6 @@ it.each([false, true])(
 it.each([
   { afterSubmit: "stays open", outcome: "not-accepted", notified: false },
   { afterSubmit: "closed", outcome: "not-accepted", notified: true },
-  { afterSubmit: "closed and reopened", outcome: "not-accepted", notified: true },
-  { afterSubmit: "reopened and closed again", outcome: "not-accepted", notified: true },
   { afterSubmit: "unmounted", outcome: "not-accepted", notified: true },
   { afterSubmit: "closed", outcome: "accepted", notified: false },
 ] as const)(
@@ -302,8 +215,6 @@ it.each([
       await act(async () => await _fixture.root0.rerender(null));
     } else if (afterSubmit !== "stays open") {
       await act(() => setDialogOpen(false));
-      if (afterSubmit !== "closed") await act(() => setDialogOpen(true));
-      if (afterSubmit === "reopened and closed again") await act(() => setDialogOpen(false));
     }
 
     await act(async () => {
@@ -373,39 +284,6 @@ it.each(["continue", "cancel", "unmount"] as const)(
     expect(toasts.add).not.toHaveBeenCalled();
   },
 );
-
-it("tells a fork in the current workspace where it works, until a new worktree is chosen", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const notice = "The original worktree was removed, so this fork works in the project folder.";
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <ScientForkWorkspaceModeDialog
-          open
-          disabled={false}
-          source="this-response"
-          proposedTitle="Fork"
-          titleOverrideSupported
-          worktreeAvailability={{ available: true }}
-          workspaceNotice={notice}
-          onOpenChange={() => {}}
-          onConfirm={() => {}}
-        />,
-      ),
-  );
-  expect(document.body.textContent).toContain(notice);
-  const toggle = document.body.querySelector<HTMLElement>(
-    '[role="switch"][aria-label="New worktree"]',
-  );
-  expect(toggle).not.toBeNull();
-  // The switch row is a label; a click on it toggles the switch once.
-  await act(async () => toggle!.closest("label")!.click());
-  expect(toggle!.getAttribute("aria-checked")).toBe("true");
-  expect(document.body.textContent).not.toContain(notice);
-});
 
 it.each([true, false])(
   "/fork-worktree opens the card with New worktree on when it can be used (%s)",

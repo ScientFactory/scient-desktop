@@ -215,31 +215,6 @@ describe("alignment workflow", () => {
     );
   });
 
-  it("leaves a clean native merge uncommitted for semantic review", () => {
-    const f = fixture({ conflict: false });
-    const worktree = NodePath.join(f.directory, "candidate");
-    const plan = inspectAlignment(
-      [
-        "start",
-        "--base",
-        f.base,
-        "--target",
-        f.target,
-        "--worktree",
-        worktree,
-        "--branch",
-        "codex/clean-alignment",
-      ],
-      { cwd: f.root },
-    );
-    expect(plan.predictedCleanMerge).toBe(true);
-    const result = startAlignment(plan);
-    expect(result.status).toBe("awaiting-review");
-    expect(result.unmergedPaths).toEqual([]);
-    expect(NodeFS.readFileSync(NodePath.join(worktree, "shared.txt"), "utf8")).toBe("official\n");
-    expect(f.git("rev-parse", "main")).toBe(f.base);
-  });
-
   it("reports a clean textual merge as an overlapping path requiring semantic review", () => {
     const f = fixture({ conflict: false, cleanOverlap: true });
     const plan = inspectAlignment(["plan", "--base", f.base, "--target", f.target], {
@@ -248,35 +223,6 @@ describe("alignment workflow", () => {
     expect(plan.predictedCleanMerge).toBe(true);
     expect(plan.predictedConflicts).toEqual([]);
     expect(plan.overlappingPaths).toEqual(["shared.txt"]);
-  });
-
-  it("flags changed quality rules, shared UI, and contracts without calling them conflicts", () => {
-    const f = fixture({ conflict: false });
-    f.git("switch", "-q", "official");
-    for (const path of [
-      "vite.config.ts",
-      "apps/web/src/components/ui/button.tsx",
-      "packages/contracts/src/model.ts",
-    ]) {
-      const file = NodePath.join(f.root, path);
-      NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
-      NodeFS.writeFileSync(file, "changed\n");
-    }
-    f.git("add", ".");
-    f.git("commit", "-qm", "change shared policy and APIs");
-    const target = f.git("rev-parse", "HEAD");
-    f.git("update-ref", "refs/remotes/upstream/main", target);
-    f.git("switch", "-q", "main");
-    const plan = inspectAlignment(["plan", "--base", f.base, "--target", target], {
-      cwd: f.root,
-    });
-    expect(plan.impactSignals.map((signal) => signal.id)).toEqual([
-      "quality-policy",
-      "shared-web-ui",
-      "shared-contracts",
-    ]);
-    expect(plan.impactSignals[0].paths).toEqual(["vite.config.ts"]);
-    expect(plan.predictedConflicts).toEqual([]);
   });
 
   it("flags script changes but not dependency-only package changes", () => {

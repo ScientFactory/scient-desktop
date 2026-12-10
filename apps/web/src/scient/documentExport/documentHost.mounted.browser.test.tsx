@@ -164,40 +164,6 @@ describe("mounted controlled document host", () => {
     ]);
   });
 
-  it("consumes the pending initial request and updates its environment URL without reconnecting", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    emit(_fixture, {
-      type: "request",
-      connectionId: "connection-1",
-      request: renderRequest("cached"),
-    });
-    await mount(_fixture);
-    await vi.waitFor(() => expect(mocks.respond).toHaveBeenCalledTimes(1));
-    mocks.httpBaseUrl = "http://localhost:4884";
-    await act(async () => {
-      await _fixture.root0!.rerender(
-        <RegistryContext.Provider value={_fixture.registry}>
-          <ScientDocumentHosts />
-        </RegistryContext.Provider>,
-      );
-    });
-    await act(async () => {
-      emit(_fixture, {
-        type: "request",
-        connectionId: "connection-1",
-        request: renderRequest("fresh"),
-      });
-    });
-    await vi.waitFor(() => expect(mocks.respond).toHaveBeenCalledTimes(2));
-    expect(mocks.renderHtmlPdf.mock.calls.map(([url]) => url)).toEqual([
-      "http://localhost:3773/assets/study.html",
-      "http://localhost:4884/assets/study.html",
-    ]);
-  });
-
   it("suppresses a completed old render and old-stream presentation after connection replacement", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

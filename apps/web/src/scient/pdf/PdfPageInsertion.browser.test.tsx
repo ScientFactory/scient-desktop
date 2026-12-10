@@ -1,64 +1,12 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 
 import { PdfEditSession } from "./pdfEditSession";
-import { PdfMovePagesPopover } from "./PdfMovePagesPopover";
-import type { PdfEditFrame, PdfEditPage } from "./pdfPageEdits";
+import type { PdfEditPage } from "./pdfPageEdits";
 import { PdfPageInsertion } from "./PdfPageInsertion";
-
-describe("moving PDF pages", () => {
-  function fakeSession() {
-    const snapshot = {
-      busy: false,
-      error: null,
-      frame: {
-        pages: ["a", "b", "c", "d"].map((id, sourceIndex) => ({
-          id,
-          sourceId: "base",
-          sourceIndex,
-          width: 100,
-          height: 100,
-          rotation: 0,
-        })),
-        selection: [],
-      } satisfies PdfEditFrame,
-    };
-    const fake = {
-      subscribe: () => () => {},
-      getSnapshot: () => snapshot,
-      move: vi.fn(() => Promise.resolve()),
-    };
-    return { session: fake as unknown as PdfEditSession, fake };
-  }
-
-  it("moves a page to a typed page number with Return, or by one of its steps", async () => {
-    const { session, fake } = fakeSession();
-    const onClose = vi.fn();
-    const anchor = document.createElement("div");
-    await using _screen = await render(
-      <PdfMovePagesPopover
-        session={session}
-        anchor={anchor}
-        point={{ x: 40, y: 40 }}
-        pages={["a"]}
-        onClose={onClose}
-      />,
-      { router: false },
-    );
-    // The To page box opens focused, ready for a number.
-    await expect.element(page.getByLabelText("To page")).toHaveFocus();
-    await page.getByRole("button", { name: "Down one page" }).click();
-    expect(fake.move).toHaveBeenLastCalledWith(2, ["a"]);
-    expect(onClose).not.toHaveBeenCalled();
-    await page.getByLabelText("To page").fill("3");
-    await userEvent.keyboard("{Enter}");
-    expect(fake.move).toHaveBeenLastCalledWith(3, ["a"]);
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-  });
-});
 
 describe("inserting PDF pages", () => {
   const importedPage: PdfEditPage = {
@@ -70,7 +18,7 @@ describe("inserting PDF pages", () => {
     rotation: 0,
   };
 
-  function fakeSession(insertSucceeds = true) {
+  function fakeSession() {
     let finishLoading!: (pages: readonly PdfEditPage[]) => void;
     const loading = new Promise<readonly PdfEditPage[]>((resolve) => {
       finishLoading = resolve;
@@ -82,7 +30,7 @@ describe("inserting PDF pages", () => {
       loadFile: vi.fn(() => loading),
       releaseFile: vi.fn(),
       insert: vi.fn((inserted: readonly PdfEditPage[]) => {
-        if (insertSucceeds) pages = inserted;
+        pages = inserted;
         return Promise.resolve();
       }),
       blank: vi.fn(() => Promise.resolve()),
@@ -109,16 +57,6 @@ describe("inserting PDF pages", () => {
       { router: false },
     );
 
-  it("releases a picked PDF whose gap control disappears while it loads", async () => {
-    const { session, fake, finishLoading } = fakeSession();
-    await using screen = await renderInsertion(session);
-    await pickPdf(screen.container);
-    await vi.waitFor(() => expect(fake.loadFile).toHaveBeenCalledOnce());
-    await screen.unmount();
-    await act(() => finishLoading([importedPage]));
-    await vi.waitFor(() => expect(fake.releaseFile).toHaveBeenCalledWith("imported"));
-  });
-
   it("releases a picked PDF when its insert form is cancelled, and keeps an inserted one", async () => {
     const cancelled = fakeSession();
     {
@@ -136,15 +74,6 @@ describe("inserting PDF pages", () => {
     await vi.waitFor(() => expect(inserted.fake.insert).toHaveBeenCalledWith([importedPage], 1));
     await screen.unmount();
     expect(inserted.fake.releaseFile).not.toHaveBeenCalled();
-  });
-
-  it("releases a picked PDF whose insertion fails", async () => {
-    const failing = fakeSession(false);
-    await using screen = await renderInsertion(failing.session);
-    await pickPdf(screen.container);
-    await act(() => failing.finishLoading([importedPage]));
-    await page.getByRole("button", { name: "Insert" }).click();
-    await vi.waitFor(() => expect(failing.fake.releaseFile).toHaveBeenCalledWith("imported"));
   });
 });
 

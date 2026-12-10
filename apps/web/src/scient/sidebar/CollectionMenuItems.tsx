@@ -8,7 +8,7 @@ export function CollectionMenuItems({
   onPodcasts,
 }: {
   onLibrary: (() => void) | undefined;
-  onSessions?: () => void;
+  onSessions?: (() => void) | undefined;
   onPodcasts: (() => void) | undefined;
 }) {
   return (

@@ -1,54 +1,24 @@
 // Real SVG/XML decoding, iframe image copying and PNG encoding. No visible window, user data or clipboard writes.
 import * as NodeAssert from "node:assert/strict";
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+
+import { relaunchUnderElectron, withTimeout } from "./electron-smoke-harness.mjs";
 
 const require = NodeModule.createRequire(import.meta.url);
 const STATE_ENV = "SCIENT_SVG_EXPORT_SMOKE_STATE";
 const RENDERER_PROGRESS_PREFIX = "[scient-svg-export-smoke] ";
 
+// Renderer web security stays on under the harness's Linux CI `--no-sandbox`.
 if (!process.versions.electron) {
-  const state = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-svg-export-"));
-  const environment = { ...process.env, [STATE_ENV]: state };
-  delete environment.ELECTRON_RUN_AS_NODE;
-  // Use the dependency runtime, never the Scient launcher or a user's app.
-  // GitHub's Linux runner does not support Electron's OS sandbox. This flag
-  // is limited to this disposable test process; renderer web security stays on.
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone regression harness has no Effect runtime.
-  const args = NodeOS.platform() === "linux" && process.env.CI ? ["--no-sandbox"] : [];
-  let result;
-  try {
-    result = NodeChildProcess.spawnSync(
-      require("electron"),
-      [...args, NodeURL.fileURLToPath(import.meta.url)],
-      { env: environment, stdio: "inherit", timeout: 360_000, killSignal: "SIGTERM" },
-    );
-  } finally {
-    // Electron and Vite keep files open inside userData while the child is
-    // alive. The parent owns cleanup so removal begins only after child exit.
-    NodeFS.rmSync(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
-  if (result.error) throw result.error;
-  process.exit(result.status ?? 1);
-}
-
-async function withTimeout(promise, timeoutMs, describeTimeout) {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(describeTimeout())), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+  relaunchUnderElectron({
+    scriptUrl: import.meta.url,
+    stateEnv: STATE_ENV,
+    tempPrefix: "scient-svg-export-",
+    timeoutMs: 360_000,
+  });
 }
 
 async function run() {

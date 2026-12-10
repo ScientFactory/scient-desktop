@@ -101,7 +101,8 @@ const VARIANT_CONFIG = {
   },
 } as const;
 const APPLE_TEAM_ID = "XR49G75382";
-// Expo account values exist only once Scient's EAS project does; without them OTA updates stay off.
+// Expo account values exist only once Scient's EAS project does; without them OTA updates and crash
+// reports stay off.
 const easOwner = repoEnv.T3CODE_EAS_OWNER?.trim() || undefined;
 const easProjectId = repoEnv.T3CODE_EAS_PROJECT_ID?.trim() || undefined;
 // SCIENT-FORK:END
@@ -426,14 +427,15 @@ const config: ExpoConfig = {
       {
         microphonePermission: "Allow Scient to use your microphone for voice input.",
         recordAudioAndroid: true,
-        enableBackgroundPlayback: false,
+        enableBackgroundPlayback: true,
         enableBackgroundRecording: false,
       },
     ],
     [
       "expo-camera",
       {
-        cameraPermission: "Allow Scient to use your camera to scan pairing QR codes.",
+        cameraPermission:
+          "Allow Scient to use your camera to scan pairing QR codes and take photos to attach.",
         microphonePermission: false,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
@@ -491,6 +493,7 @@ const config: ExpoConfig = {
     // MainActivity mods run in reverse order; extend the tablet-orientation override.
     "./plugins/withAndroidWindowDisplayMetrics.cjs",
     "./plugins/withAndroidTabletOrientation.cjs",
+    "./plugins/withAndroidFreshLaunchIntent.cjs",
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
   ],
   extra: {

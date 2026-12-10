@@ -27,11 +27,9 @@ separate from production.
 
 ## Scient persistence
 
-Scient's native migration entry point is
-[`orchestration-v2/scient-fork/schema.ts`](apps/server/src/orchestration-v2/scient-fork/schema.ts),
-which exports the versioned
-[`scientMigrator.ts`](apps/server/src/orchestration-v2/scient-fork/scientMigrator.ts) runner.
-Its ordered, transactional migrations use the separate `scient_schema_migrations` ledger;
+Scient's native migration entry point is the versioned
+[`orchestration-v2/scient-fork/scientMigrator.ts`](apps/server/src/orchestration-v2/scient-fork/scientMigrator.ts)
+runner. Its ordered, transactional migrations use the separate `scient_schema_migrations` ledger;
 they never consume or renumber the inherited T3 `effect_sql_migrations` ledger.
 Immutable historical migrations remain compatibility owners, not live execution authorities.
 

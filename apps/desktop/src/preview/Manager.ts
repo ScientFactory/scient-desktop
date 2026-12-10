@@ -94,6 +94,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import {
@@ -102,6 +103,7 @@ import {
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
+import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import { copyDownloadToDirectory } from "./DownloadCopy.ts";
@@ -127,6 +129,7 @@ import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./Favic
 import { createBrowserPdfRenderer } from "../scient/documentExport/BrowserPdfRenderer.ts";
 import { createControlledHtmlPdfRenderer } from "../scient/documentExport/ControlledHtmlPdfRenderer.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
+import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
 
 export type PreviewNavStatus =
   | { kind: "Idle" }
@@ -234,7 +237,7 @@ const buildPreviewPictureInPictureDataUrl = (): string => {
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 };
 
-export const fitPictureInPictureContentSize = (
+const fitPictureInPictureContentSize = (
   current: ReadonlyArray<number>,
   aspectRatio: number,
 ): readonly [width: number, height: number] => {
@@ -318,6 +321,21 @@ const normalizeCaptureRect = (value: unknown): PreviewAnnotationRect | null => {
     return null;
   }
   return { x, y, width, height };
+};
+
+// A webview guest's base is transparent. The white base override does not survive a
+// cross-site frame added after load (as chat widgets do) or a debugger reattach, and
+// setting it again only reaches the next document, so captures are flattened instead.
+const flattenOntoWhite = (image: Electron.NativeImage) => {
+  const bitmap = image.toBitmap();
+  if (!flattenBitmapOntoWhite(bitmap)) return image;
+  return nativeImage.createFromBitmap(bitmap, { ...image.getSize(), scaleFactor: 1 });
+};
+
+const flattenScreenshotOntoWhite = (pngBase64: string) => {
+  const image = nativeImage.createFromBuffer(Buffer.from(pngBase64, "base64"));
+  const flattened = flattenOntoWhite(image);
+  return flattened === image ? pngBase64 : flattened.toPNG().toString("base64");
 };
 
 // capturePage returns a 1x NativeImage containing device pixels, so crop() uses
@@ -563,6 +581,7 @@ const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platfo
   // SCIENT-FORK: Shift keeps the chord a hard reload, which skips the cache.
   !input.alt;
 
+// SCIENT-FORK: exported for Scient's edit-chord tests (Paste and Match Style).
 export const isPreviewEditingShortcut = (
   input: Electron.Input,
   platform: NodeJS.Platform,
@@ -626,6 +645,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const parentScope = yield* Scope.Scope;
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const browserSession = yield* BrowserSession.BrowserSession;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
@@ -707,6 +727,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   // SCIENT-FORK:START — Multi-window: every registered app window can host preview guests.
   const hostWindows = new PreviewHostWindows();
   // SCIENT-FORK:END
+  /** Guests this window's toolbar, shortcut or mouse buttons are leaving, until the navigation starts or the page blocks it. */
+  const leavingGuests = new Set<number>();
   let mainWindowCleanupFiber: Fiber.Fiber<void, never> | undefined;
   const tabLifecycleLocks = new Map<
     string,
@@ -808,7 +830,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   ) {
     if (window.isDestroyed()) return;
     yield* attempt({ operation: "frameCapture.setBackgroundThrottling" }, () =>
-      window.webContents.setBackgroundThrottling(enabled),
+      holdBackgroundThrottlingOff(window.webContents, "frame-capture", !enabled),
     );
   });
   const setFrameCaptureBackgroundThrottling = Effect.fnUntraced(function* (enabled: boolean) {
@@ -1038,6 +1060,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     ).pipe(Effect.ignore);
   });
 
+  const isTabAudioMuted = (tab: PreviewTabState) =>
+    tab.audioMuted || (tab.serverTab !== undefined && !browserHost.isShown(tab.serverTab));
+
   /** Read committed mute and current guest at call time so stale snapshots cannot roll back newer actions. */
   const assertTabAudioMuted = Effect.fn("PreviewManager.assertTabAudioMuted")(function* (
     tabId: string,
@@ -1047,7 +1072,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const wc = webContents.fromId(tab.webContentsId);
     if (!wc || wc.isDestroyed()) return;
     yield* attempt({ operation: "assertTabAudioMuted", tabId, webContentsId: wc.id }, () =>
-      wc.setAudioMuted(tab.audioMuted),
+      wc.setAudioMuted(isTabAudioMuted(tab)),
     );
   });
 
@@ -1411,7 +1436,37 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const navigationStarted = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
+      if (event.isMainFrame) leavingGuests.delete(wc.id);
       if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
+    };
+    // Electron drops a blocked unload unless this prevents the default before it returns, so the
+    // box is synchronous. Only for this window's own toolbar: a viewer or agent is asked by the server.
+    const unloadBlocked = (event: Electron.Event): void => {
+      if (!leavingGuests.delete(wc.id)) return;
+      const leave = Effect.runSyncWith(context)(
+        electronDialog
+          .showMessageBoxSync(
+            {
+              type: "question",
+              buttons: [
+                m(msg({ context: "button, leaves a page with unsaved changes" })`Leave`),
+                m(msg({ context: "button, stays on a page with unsaved changes" })`Stay`),
+              ],
+              defaultId: 0,
+              cancelId: 1,
+              message: m(msg("Leave this page?")),
+              detail: m(msg("Changes you made may not be saved.")),
+            },
+            // A box owned by the host window took no mouse input on Windows.
+            // SCIENT-FORK: multi-window — the box belongs to the window hosting this guest.
+            hostPlatform === "win32" ? undefined : hostWindows.hostOf(wc),
+          )
+          .pipe(
+            Effect.map((response) => response === 0),
+            Effect.orElseSucceed(() => false),
+          ),
+      );
+      if (leave) event.preventDefault();
     };
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
@@ -1680,11 +1735,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (phase !== "up") return;
       runFork(
         attempt({ operation: "mouseNavigate", tabId, webContentsId: wc.id }, () => {
-          if (button === "back") {
-            if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
-          } else if (wc.navigationHistory.canGoForward()) {
-            wc.navigationHistory.goForward();
-          }
+          const history = wc.navigationHistory;
+          if (!(button === "back" ? history.canGoBack() : history.canGoForward())) return;
+          leavingGuests.add(wc.id);
+          if (button === "back") history.goBack();
+          else history.goForward();
         }).pipe(Effect.ignore),
       );
     };
@@ -1768,10 +1823,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (isPreviewRefreshShortcut(input, hostPlatform)) {
         event.preventDefault();
         runFork(
-          attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
-            if (input.shift) wc.reloadIgnoringCache();
-            else wc.reload();
-          }).pipe(Effect.ignore),
+          leaveBusyPage(wc).pipe(
+            Effect.andThen(
+              attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
+                leavingGuests.add(wc.id);
+                if (input.shift) wc.reloadIgnoringCache();
+                else wc.reload();
+              }),
+            ),
+            Effect.ignore,
+          ),
         );
         return;
       }
@@ -1789,7 +1850,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       scope,
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
         cancelFaviconCapture();
+        leavingGuests.delete(wc.id);
         wc.off("did-start-navigation", navigationStarted);
+        wc.off("will-prevent-unload", unloadBlocked);
         wc.off("did-navigate", syncNavigation);
         wc.off("did-navigate-in-page", syncInPageNavigation);
         wc.off("page-title-updated", sync);
@@ -1820,6 +1883,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
         wc.setIgnoreMenuShortcuts(true);
         wc.on("did-start-navigation", navigationStarted);
+        wc.on("will-prevent-unload", unloadBlocked);
         wc.on("did-navigate", syncNavigation);
         wc.on("did-navigate-in-page", syncInPageNavigation);
         wc.on("page-title-updated", sync);
@@ -2176,9 +2240,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* attempt({ operation: "registerWebview.restoreZoomFactor", tabId, webContentsId }, () =>
       wc.setZoomFactor(currentTab.zoomFactor),
     );
-    // Replacement guests start unmuted; restore mute before publishing them.
+    // Restore the effective mute before publishing the guest.
     yield* attempt({ operation: "registerWebview.restoreAudioMuted", tabId, webContentsId }, () =>
-      wc.setAudioMuted(currentTab.audioMuted),
+      wc.setAudioMuted(isTabAudioMuted(currentTab)),
     );
     yield* attachListeners(tabId, wc);
     const readAudible = attempt(
@@ -2318,12 +2382,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     },
   );
 
-  // URL tabs can paint before registerWebview; set the background at attach time.
   const prepareWebview = Effect.fn("PreviewManager.prepareWebview")(function* (
     wc: Electron.WebContents,
   ) {
-    yield* rendererHistory.register(wc, { surface: "preview" });
     const webContentsId = wc.id;
+    // A guest can start playing before registration associates it with a visible tab.
+    yield* attempt({ operation: "prepareWebview.muteAudio", webContentsId }, () =>
+      wc.setAudioMuted(true),
+    ).pipe(Effect.ignore);
+    yield* rendererHistory.register(wc, { surface: "preview" });
     wc.on("did-start-navigation", (event) => {
       if (event.isMainFrame && !event.isSameDocument) guestLoadFailures.delete(webContentsId);
     });
@@ -2428,29 +2495,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       return;
     }
     yield* leaveBusyPage(wc);
+    leavingGuests.add(wc.id);
     if (wc.getURL() === url) {
       yield* attempt({ operation: "navigate.reload", tabId, webContentsId: wc.id }, () =>
         wc.reload(),
       );
       return;
     }
-    let unloadPrevented = false;
-    const onPreventUnload = () => {
-      unloadPrevented = true;
-    };
-    yield* attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, () => {
-      wc.on("will-prevent-unload", onPreventUnload);
-      return wc.loadURL(url);
-    }).pipe(
-      // Blocked unloads and superseding navigations both reject with ERR_ABORTED.
+    yield* attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, () =>
+      wc.loadURL(url),
+    ).pipe(
+      // Choosing to stay and superseding navigations both reject with ERR_ABORTED.
       Effect.catchIf(
-        (error) =>
-          !unloadPrevented &&
-          Predicate.hasProperty(error.cause, "errno") &&
-          error.cause.errno === -3,
+        (error) => Predicate.hasProperty(error.cause, "errno") && error.cause.errno === -3,
         () => Effect.void,
       ),
-      Effect.ensuring(Effect.sync(() => wc.off("will-prevent-unload", onPreventUnload))),
     );
   });
 
@@ -2470,16 +2529,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   ) {
     const wc = yield* requireWebContents(tabId);
     yield* leaveBusyPage(wc);
-    yield* attempt({ operation, tabId, webContentsId: wc.id }, () => use(wc));
+    yield* attempt({ operation, tabId, webContentsId: wc.id }, () => {
+      leavingGuests.add(wc.id);
+      use(wc);
+    });
   });
 
   const goBack = (tabId: string) =>
     leavePage("goBack", tabId, (wc) => {
       if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+      else leavingGuests.delete(wc.id);
     });
   const goForward = (tabId: string) =>
     leavePage("goForward", tabId, (wc) => {
       if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+      else leavingGuests.delete(wc.id);
     });
   const refresh = (tabId: string) => leavePage("refresh", tabId, (wc) => wc.reload());
   const stopLoading = (tabId: string) => withWebContents("stopLoading", tabId, (wc) => wc.stop());
@@ -2660,7 +2724,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               wc,
             ).pipe(
               Effect.map((image) =>
-                cropAnnotationScreenshot(image, cropRect, devicePixelRatio, targetRects),
+                cropAnnotationScreenshot(
+                  flattenOntoWhite(image),
+                  cropRect,
+                  devicePixelRatio,
+                  targetRects,
+                ),
               ),
               Effect.tapError((error) =>
                 Effect.logWarning("preview annotation screenshot failed").pipe(
@@ -2715,7 +2784,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const onNavigated = (
           event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
         ) => {
-          if (event.isMainFrame) settle(null);
+          if (event.isMainFrame && !event.isSameDocument) settle(null);
         };
         const registerPickElement = Effect.fn("PreviewManager.registerPickElement")(function* () {
           // Atomically swap/cancel overlapping picks so another pick cannot claim a transient empty slot.
@@ -2818,6 +2887,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           debugger: control.debugger,
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
+          flattenScreenshot: flattenScreenshotOntoWhite,
         });
         // CDP cannot recover a failure that happened before it attached.
         const { navStatus } = afterAttach;
@@ -2890,7 +2960,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const setShown = Effect.fn("PreviewManager.setShown")(function* (tabId: string, shown: boolean) {
     const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
-    if (serverTab) browserHost.setShown(serverTab, shown);
+    if (!serverTab) return;
+    browserHost.setShown(serverTab, shown);
+    yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
   });
 
   const setCaptureDrawn = Effect.fn("PreviewManager.setCaptureDrawn")(function* (
@@ -2959,7 +3031,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const uuid = yield* random.uuidV4();
     const id = `browser-screenshot-${artifactSiteSlug(wc.getURL())}-${millis.toString(36)}-${uuid.slice(0, 8)}`;
     const artifactPath = path.join(resolvedArtifactDirectory, `${id}.png`);
-    const data = image.toPNG();
+    const data = flattenOntoWhite(image).toPNG();
     yield* fileSystem.makeDirectory(resolvedArtifactDirectory, { recursive: true }).pipe(
       Effect.mapError(
         (cause) =>

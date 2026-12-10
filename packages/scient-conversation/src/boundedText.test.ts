@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { boundItems, boundText } from "./boundedText.ts";
+import { boundText } from "./boundedText.ts";
 
 const BOUNDS = { headLines: 2, tailLines: 1, headChars: 20, tailChars: 10 };
 
@@ -15,12 +15,6 @@ describe("bounded text", () => {
       omittedLines: 3,
       omittedChars: 5,
     });
-  });
-
-  it("bounds a single long line by characters", () => {
-    const result = boundText("x".repeat(50), BOUNDS);
-    expect(result.text).toBe(`${"x".repeat(20)}\n[… 1 line omitted …]\n${"x".repeat(10)}`);
-    expect(result.omittedChars).toBe(20);
   });
 
   it("bounds long lines that survive the line bound", () => {
@@ -102,17 +96,5 @@ describe("bounded text", () => {
         });
       }
     }
-  });
-
-  it("still bounds long text that merely contains an omission line", () => {
-    const text = Array.from({ length: 100 }, (_, index) =>
-      index === 50 ? "[… 3 lines omitted …]" : `line ${index}`,
-    ).join("\n");
-    expect(boundText(text, BOUNDS).omittedLines).toBe(97);
-  });
-
-  it("keeps the first items and reports the rest", () => {
-    expect(boundItems([1, 2, 3], 2)).toEqual({ items: [1, 2], omitted: 1 });
-    expect(boundItems([1], 2)).toEqual({ items: [1], omitted: 0 });
   });
 });

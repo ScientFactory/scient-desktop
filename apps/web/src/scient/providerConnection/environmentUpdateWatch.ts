@@ -6,7 +6,7 @@ import { environmentPresentations } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
 
 /** How long a machine may be out of contact before an update on it is treated as lost. */
-export const ENVIRONMENT_CONTACT_GRACE_MS = 2 * 60_000;
+const ENVIRONMENT_CONTACT_GRACE_MS = 2 * 60_000;
 
 export type EnvironmentProvidersSnapshot =
   | { readonly status: "removed" | "lost" }

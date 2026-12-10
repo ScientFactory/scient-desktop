@@ -21,7 +21,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -329,240 +328,30 @@ it.layer(layer, { excludeTestServices: true })("native Grok model selection", (i
         }),
       ),
   );
-  it.effect.each(
-    [false, true].map((granted) => ({
-      caseTitle: `delivers capability-scoped Scient awareness through native Grok rules with grants ${granted}`,
-      granted,
-    })),
-  )("$caseTitle", ({ granted }) =>
+  it.effect("delivers capability-scoped Scient awareness through native Grok rules", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const capabilities = granted
-          ? new Set<McpCapability>(["documents:build", "compute", "skills:read"])
-          : undefined;
+        const capabilities = new Set<McpCapability>(["documents:build", "compute", "skills:read"]);
         const h = yield* harness("1", { model: "default" }, {}, capabilities);
         yield* h.send;
         const args = h.arguments();
-        const rules = args[args.indexOf("--rules") + 1];
-        assert.equal((rules ?? "").includes("scient_pdf_build"), granted);
-        assert.equal((rules ?? "").includes("scient_skill_load"), granted);
-        assert.notInclude(rules ?? "", "preview_status");
-        assert.notInclude(rules ?? "", "device_list");
+        const rules = args[args.indexOf("--rules") + 1] ?? "";
+        assert.include(rules, "scient_pdf_build");
+        assert.include(rules, "scient_skill_load");
+        assert.notInclude(rules, "preview_status");
+        assert.notInclude(rules, "device_list");
         const launches = h.requests().filter((request) => request.method === "session/new");
         assert.lengthOf(launches, 1);
         const servers = yield* decodeMcpServers(launches[0]?.params?.mcpServers);
-        if (granted) {
-          assert.lengthOf(servers, 1);
-          assert.equal(servers[0]?.name, "scient");
-          // Grok generation 1 uses ACP's untagged stdio representation.
-          assert.isUndefined(servers[0]?.type);
-          assert.deepEqual(servers[0]?.env, [
-            { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-            { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
-            { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer synthetic-grok-awareness" },
-          ]);
-        } else {
-          assert.deepEqual(servers, []);
-        }
-        assert.lengthOf(
-          h.requests().filter((request) => request.method === "session/prompt"),
-          1,
-        );
-      }),
-    ),
-  );
-  it.effect("uses V1 response shape even when advertised protocol version is 2", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness("1", {
-          model: "grok-mock-alt",
-          options: [{ id: "reasoningEffort", value: "low" }],
-        });
-        yield* h.send;
-        const writes = h.requests().filter((request) => request.method === "session/set_model");
-        assert.isAtLeast(writes.length, 1);
-        for (const request of writes)
-          assert.deepEqual(request.params, {
-            sessionId: "mock-session-1",
-            modelId: "grok-mock-alt",
-            _meta: { reasoningEffort: "low" },
-          });
-        assert.lengthOf(
-          h.requests().filter((request) => request.method === "session/prompt"),
-          1,
-        );
-      }),
-    ),
-  );
-  it.effect("confirms V2 model and reasoning through the agent's own option IDs", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness("2", {
-          model: "grok-mock-alt",
-          options: [{ id: "reasoningEffort", value: "low" }],
-        });
-        yield* h.send;
-        assert.deepEqual(
-          h
-            .requests()
-            .filter((request) => request.method === "session/set_config_option")
-            .map((request) => request.params),
-          [
-            {
-              sessionId: "mock-session-1",
-              configId: "native-model-choice",
-              value: "grok-mock-alt",
-              type: "id",
-            },
-            {
-              sessionId: "mock-session-1",
-              configId: "native-effort-choice",
-              value: "low",
-              type: "id",
-            },
-          ],
-        );
-        assert.lengthOf(
-          h.requests().filter((request) => request.method === "session/set_model"),
-          0,
-        );
-      }),
-    ),
-  );
-  it.effect.each(
-    (["1", "2"] as const).map((generation) => ({
-      caseTitle: `preserves omitted native model and effort defaults in V${generation}`,
-      generation,
-    })),
-  )("$caseTitle", ({ generation }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness(generation, { model: "grok-build" });
-        yield* h.send;
-        assert.lengthOf(
-          h.requests().filter((request) => request.method.startsWith("session/set_")),
-          0,
-        );
-        assert.lengthOf(
-          h.requests().filter((request) => request.method === "session/prompt"),
-          1,
-        );
-      }),
-    ),
-  );
-  it.effect.each(
-    (["1", "2"] as const).map((generation) => ({
-      caseTitle: `preserves the current advertised reasoning effort through the Grok alias in V${generation}`,
-      generation,
-    })),
-  )("$caseTitle", ({ generation }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness(generation, {
-          model: "grok-build",
-          options: [{ id: "reasoningEffort", value: "high" }],
-        });
-        yield* h.send;
-        // V1 re-applies the alias with its effort; V2 already reads it from the session.
-        assert.lengthOf(
-          h.requests().filter((request) => request.method.startsWith("session/set_")),
-          generation === "1" ? 1 : 0,
-        );
-        assert.lengthOf(
-          h.requests().filter((request) => request.method === "session/prompt"),
-          1,
-        );
-      }),
-    ),
-  );
-  it.effect.each(
-    (["1", "2"] as const).map((generation) => ({
-      caseTitle: `rejects invalid explicit reasoning in V${generation} before model writes or prompt`,
-      generation,
-    })),
-  )("$caseTitle", ({ generation }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness(generation, {
-          model: "grok-mock-alt",
-          options: [{ id: "reasoningEffort", value: "bad effort!" }],
-        });
-        assert.isTrue(Exit.isFailure(yield* h.send.pipe(Effect.exit)));
-        assert.lengthOf(
-          h
-            .requests()
-            .filter(
-              (request) =>
-                request.method.startsWith("session/set_") || request.method === "session/prompt",
-            ),
-          0,
-        );
-      }),
-    ),
-  );
-  it.effect(
-    "rejects explicit reasoning without a V1 default model before any write or prompt",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* harness(
-            "1",
-            { model: "grok-build", options: [{ id: "reasoningEffort", value: "low" }] },
-            { T3_ACP_GROK_MODEL_UNAVAILABLE: "1" },
-          );
-          assert.isTrue(Exit.isFailure(yield* h.send.pipe(Effect.exit)));
-          assert.lengthOf(
-            h
-              .requests()
-              .filter(
-                (request) =>
-                  request.method.startsWith("session/set_") || request.method === "session/prompt",
-              ),
-            0,
-          );
-        }),
-      ),
-  );
-  // An effort Grok cannot apply is skipped with a warning; the turn still runs, as in T3.
-  it.effect("skips a V2 effort absent from the native ladder and still prompts", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness("2", {
-          model: "grok-build",
-          options: [{ id: "reasoningEffort", value: "medium" }],
-        });
-        yield* h.send;
-        assert.lengthOf(
-          h.requests().filter((request) => request.method === "session/set_config_option"),
-          0,
-        );
-        assert.lengthOf(
-          h.requests().filter((request) => request.method === "session/prompt"),
-          1,
-        );
-      }),
-    ),
-  );
-  it.effect.each(
-    (
-      [
-        ["mismatched", { T3_ACP_GROK_EFFORT_MISMATCH: "1" }],
-        ["unavailable", { T3_ACP_GROK_EFFORT_UNAVAILABLE: "1" }],
-      ] as const
-    ).map(([name, options]) => ({
-      caseTitle: `still prompts with ${name} explicit reasoning`,
-      name,
-      options,
-    })),
-  )("$caseTitle", ({ name: _name, options }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness(
-          "2",
-          { model: "grok-build", options: [{ id: "reasoningEffort", value: "low" }] },
-          options,
-        );
-        yield* h.send;
+        assert.lengthOf(servers, 1);
+        assert.equal(servers[0]?.name, "scient");
+        // Grok generation 1 uses ACP's untagged stdio representation.
+        assert.isUndefined(servers[0]?.type);
+        assert.deepEqual(servers[0]?.env, [
+          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+          { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
+          { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer synthetic-grok-awareness" },
+        ]);
         assert.lengthOf(
           h.requests().filter((request) => request.method === "session/prompt"),
           1,

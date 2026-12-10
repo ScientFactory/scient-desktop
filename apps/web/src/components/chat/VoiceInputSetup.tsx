@@ -31,6 +31,7 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 export function VoiceInputSetup(props: {
   environmentId: EnvironmentId | null;
@@ -217,7 +218,7 @@ export function VoiceInputSetup(props: {
                     ) : null}
                     {microphones.map((device) => (
                       <SelectItem key={device.deviceId} value={`device:${device.deviceId}`}>
-                        {device.label}
+                        <span {...ownDirectionProps(device.label)}>{device.label}</span>
                       </SelectItem>
                     ))}
                   </SelectPopup>

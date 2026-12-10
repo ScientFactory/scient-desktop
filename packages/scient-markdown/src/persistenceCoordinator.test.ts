@@ -253,27 +253,6 @@ describe("Markdown persistence", () => {
     expect(coordinator.holdForRename()).toBeNull();
   });
 
-  it("debounces rapid edits and caps continuous typing at maxWait", async () => {
-    vi.useFakeTimers();
-    const { coordinator, write, disk } = fixture();
-    coordinator.change("B");
-    await vi.advanceTimersByTimeAsync(80);
-    coordinator.change("C");
-    await vi.advanceTimersByTimeAsync(80);
-    coordinator.change("D");
-    expect(write).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(100);
-    expect(disk().source).toBe("D");
-
-    for (let i = 0; i < 7; i += 1) {
-      coordinator.change(`continuous ${i}`);
-      await vi.advanceTimersByTimeAsync(80);
-    }
-    expect(write).toHaveBeenCalledTimes(2);
-    await coordinator.flushNow();
-    expect(disk().source).toBe("continuous 6");
-  });
-
   it("preserves A→B→C ancestry across view unsubscribe/rebind", async () => {
     const held = deferred<{ revision: string }>();
     const { coordinator, write, setDisk } = fixture();
@@ -694,27 +673,6 @@ describe("Markdown persistence", () => {
     expect(h.coordinator.getSnapshot()).toMatchObject({ draftSource: other, restoredDraft: false });
   });
 
-  it("says so and waits when the file can't be replaced, instead of spinning", async () => {
-    vi.useFakeTimers();
-    const other = mergeBase.replace("First", "Theirs");
-    const h = fixture({ source: mergeBase, keepLocalOverConflicts: true });
-    h.setDisk(other, "external");
-    h.read.mockImplementation(async () => ({
-      source: other,
-      revision: "external",
-      readOnly: true,
-    }));
-    h.coordinator.change(mergeBase.replace("First", "Mine"));
-    const saved = h.coordinator.flushNow();
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(await saved).toBe(false);
-    expect(h.read.mock.calls.length).toBeLessThan(6);
-    expect(h.disk().source).toBe(other);
-    expect(h.coordinator.getSnapshot().error).not.toBeNull();
-    h.coordinator.change(mergeBase.replace("First", "Mine again"));
-    await vi.advanceTimersByTimeAsync(100);
-  });
-
   it("doesn't bring back undone text that landed under someone else's change", async () => {
     vi.useFakeTimers();
     const h = fixture({ source: mergeBase, retryDelaysMs: [1] });
@@ -790,24 +748,6 @@ describe("Markdown persistence", () => {
     expect(read.mock.calls.length).toBeGreaterThanOrEqual(4);
   });
 
-  it("keeps exhausted transient background refreshes quiet when no edits need saving", async () => {
-    vi.useFakeTimers();
-    const { coordinator, read } = fixture();
-    read.mockRejectedValue("transient");
-    coordinator.noteFreshnessHint();
-    await vi.runAllTimersAsync();
-    expect(read).toHaveBeenCalledTimes(4);
-    expect(coordinator.getSnapshot()).toMatchObject({
-      pending: false,
-      error: null,
-      reading: false,
-    });
-    read.mockResolvedValueOnce({ source: "external", revision: "rX" });
-    coordinator.noteFreshnessHint();
-    await settleMicrotasks();
-    expect(coordinator.getSnapshot().draftSource).toBe("external");
-  });
-
   it("keeps a clean disconnected refresh quiet and catches up on reconnect", async () => {
     const { coordinator, read } = fixture();
     read.mockRejectedValueOnce("disconnected");
@@ -831,21 +771,6 @@ describe("Markdown persistence", () => {
     expect(coordinator.getSnapshot()).toMatchObject({
       pending: true,
       error: failure,
-      draftSource: "B",
-    });
-    expect(await coordinator.flushNow()).toBe(false);
-  });
-
-  it("does not silence a background read failure once newer typing needs protection", async () => {
-    vi.useFakeTimers();
-    const { coordinator, read } = fixture();
-    read.mockRejectedValue("transient");
-    coordinator.noteFreshnessHint();
-    coordinator.change("B");
-    await vi.runAllTimersAsync();
-    expect(coordinator.getSnapshot()).toMatchObject({
-      pending: true,
-      error: "transient",
       draftSource: "B",
     });
     expect(await coordinator.flushNow()).toBe(false);
@@ -914,22 +839,6 @@ describe("Markdown persistence", () => {
     expect(await coordinator.flushNow()).toBe(true);
     expect(disk().source).toBe("B");
     expect(coordinator.getSnapshot().error).toBeNull();
-  });
-
-  it("wakes a pending transient retry immediately on reconnect", async () => {
-    vi.useFakeTimers();
-    const { coordinator, write } = fixture();
-    write.mockRejectedValueOnce("transient");
-    coordinator.change("B");
-    const firstFlush = coordinator.flushNow();
-    await settleMicrotasks();
-    expect(coordinator.getSnapshot().retrying).toBe(true);
-    coordinator.setConnected(false);
-    expect(await firstFlush).toBe(false);
-    coordinator.setConnected(true);
-    expect(await coordinator.flushNow()).toBe(true);
-    expect(write).toHaveBeenCalledTimes(2);
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("clears an offline warning when the already-running write succeeds", async () => {

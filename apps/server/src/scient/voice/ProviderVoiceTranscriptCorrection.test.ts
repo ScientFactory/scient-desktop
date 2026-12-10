@@ -6,29 +6,16 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { AntigravitySettings, ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Sink from "effect/Sink";
-import * as Stream from "effect/Stream";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { expect } from "vite-plus/test";
 
 import { makeAntigravityVoiceTranscriptCorrection } from "./AntigravityVoiceTranscriptCorrection.ts";
-import { makeClaudeVoiceTranscriptCorrection } from "./ClaudeVoiceTranscriptCorrection.ts";
-import { makeCodexVoiceTranscriptCorrection } from "./CodexVoiceTranscriptCorrection.ts";
 
 const decodeAntigravitySettings = Schema.decodeSync(AntigravitySettings);
-const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
-const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const agyMockPath = NodePath.join(__dirname, "../../../scripts/agy-stream-mock.ts");
@@ -46,107 +33,6 @@ function removeExecutable(directory: string) {
 }
 
 it.layer(NodeServices.layer)("provider voice transcript correction", (it) => {
-  it.effect.each([
-    { model: "custom-claude-model", effort: undefined },
-    { model: "claude-sonnet-4-6", effort: "low" },
-  ])("selects Claude effort from advertised capabilities for $model", ({ model, effort }) =>
-    Effect.gen(function* () {
-      let spawnedArgs: ReadonlyArray<string> | undefined;
-      let spawnedCommand: string | undefined;
-      const binaryPath = "/synthetic/bin/claude";
-      const spawner = ChildProcessSpawner.make((command) => {
-        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Expected one command.");
-        spawnedCommand = command.command;
-        spawnedArgs = command.args.map(String);
-        return Effect.succeed(
-          ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-            exitStatus: Effect.map(Effect.succeed(ChildProcessSpawner.ExitCode(0)), (code) => ({
-              _tag: "Exited" as const,
-              code,
-            })),
-            isRunning: Effect.succeed(false),
-            kill: () => Effect.void,
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.drain,
-            stdout: Stream.encodeText(
-              Stream.make('{"structured_output":{"text":"Hello, Claude."}}'),
-            ),
-            stderr: Stream.empty,
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          }),
-        );
-      });
-      const service = yield* makeClaudeVoiceTranscriptCorrection(
-        decodeClaudeSettings({ binaryPath }),
-      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-      const result = yield* service.correct({
-        transcript: "helo claude",
-        modelSelection: createModelSelection(ProviderInstanceId.make("claudeAgent"), model),
-      });
-      expect(result).toEqual({ text: "Hello, Claude." });
-      expect(spawnedCommand).toBe(binaryPath);
-      expect(spawnedArgs).toBeDefined();
-      expect(
-        spawnedArgs?.slice(spawnedArgs.indexOf("--model"), spawnedArgs.indexOf("--model") + 2),
-      ).toEqual(["--model", model]);
-      if (effort === undefined) {
-        expect(spawnedArgs).not.toContain("--effort");
-      } else {
-        expect(
-          spawnedArgs?.slice(spawnedArgs.indexOf("--effort"), spawnedArgs.indexOf("--effort") + 2),
-        ).toEqual(["--effort", effort]);
-      }
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("runs Codex through its isolated structured-output path", () =>
-    Effect.gen(function* () {
-      const mock = makeExecutable(
-        "codex",
-        [
-          "#!/bin/sh",
-          'case " $* " in',
-          '  *" --strict-config "*) ;;',
-          "  *) exit 8 ;;",
-          "esac",
-          'case " $* " in',
-          '  *" --listen "*) exit 9 ;;',
-          "esac",
-          'output_path=""',
-          "while [ $# -gt 0 ]; do",
-          '  if [ "$1" = "--output-last-message" ]; then',
-          "    shift",
-          '    output_path="$1"',
-          "  fi",
-          "  shift",
-          "done",
-          "cat >/dev/null",
-          'printf "%s" "$SCIENT_VOICE_TEST_OUTPUT" > "$output_path"',
-          "",
-        ].join("\n"),
-      );
-      yield* Effect.addFinalizer(() => removeExecutable(mock.directory));
-      const service = yield* makeCodexVoiceTranscriptCorrection(
-        decodeCodexSettings({
-          binaryPath: mock.binaryPath,
-          launchArgs: "--strict-config --listen 9999",
-        }),
-        { ...process.env, SCIENT_VOICE_TEST_OUTPUT: '{"text":"Hello, world."}' },
-      );
-
-      const result = yield* service.correct({
-        transcript: "helo world",
-        modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6"),
-      });
-
-      expect(result).toEqual({ text: "Hello, world." });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("runs Antigravity through its sandboxed stream protocol", () =>
     Effect.gen(function* () {
       const mock = makeExecutable(

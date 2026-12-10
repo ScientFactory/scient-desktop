@@ -186,7 +186,7 @@ cleanup. Bytes still referenced by a queued item or projected message are retain
 
 ## Verification and manual acceptance
 
-Native qualification includes `NativeQueueHoldPolicy.integration.test.ts`,
+Native qualification includes
 `QueuedStartRecovery.integration.test.ts`, `QueuedMessageBudget.integration.test.ts`,
 `LegacyV1RecoveryAcceptance.integration.test.ts`, complete runtime/worker tests,
 and the mounted queue, shortcut, queued-run edit and timeline-consumer tests.

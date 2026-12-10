@@ -3,8 +3,11 @@ import { policyCommand } from "./cli/policy.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as References from "effect/References";
+import * as Runtime from "effect/Runtime";
 import { Argument, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
@@ -27,13 +30,7 @@ import { threadCommand } from "./cli/thread.ts";
 import { workflowCommand } from "./cli/workflow.ts";
 import { runDefaultServerCommand, serveCommand, startCommand } from "./cli/server.ts";
 import { updateCommand } from "./cli/update.ts";
-import {
-  confirmCliInstall,
-  inTerminalForeground,
-  installCommand,
-  offerCliInstall,
-} from "./cli/install.ts";
-import { uninstallCommand } from "./cli/uninstall.ts";
+import { confirmCliInstall, inTerminalForeground, offerCliInstall } from "./cli/install.ts";
 import { runServiceLauncherCli } from "./cli/serviceLauncher.ts";
 import { speechWorkerCommand } from "./cli/speechWorker.ts";
 import { claudeHistoryCommand } from "./cli/claudeHistory.ts";
@@ -45,9 +42,6 @@ import { restoreModelKeysCommand } from "./cli/restoreModelKeys.ts";
 import { traceCommand } from "./cli/trace.ts";
 import { triageCommand } from "./cli/triage.ts";
 import { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
-// SCIENT-FORK:START — connect without the service lifecycle.
-import { scientConnectCommand } from "./cli/connect.ts";
-// SCIENT-FORK:END
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
@@ -75,10 +69,7 @@ const connectUnavailableCommand = Command.make("connect", {
   ),
 );
 
-export const makeCli = ({
-  cloudEnabled = hasCloudPublicConfig(),
-  serviceEnabled = !SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled,
-} = {}) =>
+export const makeCli = ({ cloudEnabled = hasCloudPublicConfig() } = {}) =>
   Command.make(SCIENT_DESKTOP_IDENTITY.cliCommandName, { ...sharedServerCommandFlags }).pipe(
     Command.withDescription("Run the Scient server. Opens it in your browser."),
     Command.withHandler(runDefaultServerCommand),
@@ -107,42 +98,30 @@ export const makeCli = ({
       threadCommand,
       // SCIENT-FORK: T3's `feedback` command stays unregistered; see ScientAgentFeedbackGate.
       workflowCommand,
-      // Inherited service and standalone-install lifecycle remains dormant in
-      // Scient. Desktop updates use the owned desktop updater.
-      ...(serviceEnabled
-        ? [
-            upCommand,
-            statusCommand,
-            serviceCommand,
-            servicePreflightCommand,
-            updateCommand,
-            installCommand,
-            uninstallCommand,
-            // bin.ts runs the bare service invocation; this keeps flags and help working like other commands.
-            Command.make("__service-launcher").pipe(
-              Command.unlisted,
-              // The launcher owns shutdown until its child exits; `runMain` would interrupt that shutdown.
-              Command.withHandler(() => Effect.sync(() => void runServiceLauncherCli())),
-            ),
-          ]
-        : []),
+      upCommand,
+      statusCommand,
+      serviceCommand,
+      updateCommand,
+      // SCIENT-FORK: `install` and `uninstall` manage T3's standalone CLI, which Scient does not
+      // ship; the desktop app installs the `scient` command.
+      // bin.ts runs the bare service invocation; this keeps flags and help working like other commands.
+      Command.make("__service-launcher").pipe(
+        Command.unlisted,
+        // The launcher owns shutdown until its child exits; `runMain` would interrupt that shutdown.
+        Command.withHandler(() => Effect.sync(() => void runServiceLauncherCli())),
+      ),
       claudeHistoryCommand,
       speechWorkerCommand,
       sshHelperCommand,
 
+      servicePreflightCommand,
       themeCommand,
       traceCommand,
       restoreModelKeysCommand,
       doctorCommand,
       policyCommand,
       triageCommand,
-      // SCIENT-FORK:START — with the lifecycle dormant, connect must not install a service.
-      cloudEnabled
-        ? serviceEnabled
-          ? connectCommand
-          : scientConnectCommand
-        : connectUnavailableCommand,
-      // SCIENT-FORK:END
+      cloudEnabled ? connectCommand : connectUnavailableCommand,
     ]),
   );
 
@@ -170,6 +149,12 @@ export function runCli() {
     ),
     Effect.scoped,
     Effect.provide(layerCliRuntime),
-    NodeRuntime.runMain,
+    // runMain reports a fatal error with console.log, which corrupts `--json` output on stdout.
+    Effect.tapCause((cause) =>
+      Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))
+        ? Effect.void
+        : Effect.logError(cause).pipe(Effect.provideService(References.LogToStderr, true)),
+    ),
+    NodeRuntime.runMain({ disableErrorReporting: true }),
   );
 }

@@ -158,11 +158,6 @@ export const FeedbackStatusResponse = Schema.Struct({
   reports: Schema.Array(FeedbackStatusEntry),
 });
 
-export const FeedbackAcceptedResponse = Schema.Struct({
-  id: FeedbackReportId,
-  receivedAt: Schema.String,
-});
-
 // Desktop bridge
 
 /** A screenshot of the Scient window, captured when the person asked for it. */

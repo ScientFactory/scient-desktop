@@ -19,7 +19,16 @@ import * as DateTime from "effect/DateTime";
 import * as Ref from "effect/Ref";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { ThreadId, ProviderSessionId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as FileSystem from "effect/FileSystem";
+import * as PlatformError from "effect/PlatformError";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 
 it.effect.each([
   { name: "per-thread workspace", multiple: true, perThread: true, transition: "reuse" },
@@ -105,4 +114,188 @@ it.effect.each([
     ),
     Effect.scoped,
   ),
+);
+
+// Workspace aliases: a symlink to the same workspace keeps its native owner.
+const driver = ProviderDriverKind.make("codex");
+const currentInstanceId = ProviderInstanceId.make("codex_primary");
+const currentSessionId = ProviderSessionId.make("session_primary");
+const recordedAt = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+const capabilitiesWithoutModelSwitch = {
+  ...CodexProviderCapabilitiesV2,
+  sessions: {
+    ...CodexProviderCapabilitiesV2.sessions,
+    supportsModelSwitchInSession: false,
+  },
+};
+
+function aliasProjection(): OrchestrationV2ThreadProjection {
+  return {
+    thread: {
+      id: ThreadId.make("thread_switch_service"),
+      modelSelection: { instanceId: currentInstanceId, model: "gpt-5.1-codex" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      worktreePath: "/repo",
+    },
+    providerSessions: [
+      {
+        id: currentSessionId,
+        providerInstanceId: currentInstanceId,
+        status: "ready",
+        cwd: "/repo",
+        capabilities: capabilitiesWithoutModelSwitch,
+        updatedAt: recordedAt,
+      },
+    ],
+    providerThreads: [],
+  } as unknown as OrchestrationV2ThreadProjection;
+}
+
+function layerAliasTest(
+  metadata: Readonly<Record<string, { continuationKey: string }>>,
+  planSelectionTransition: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"] = () =>
+    Effect.succeed({ type: "restart_session" }),
+  realPath?: FileSystem.FileSystem["realPath"],
+) {
+  const adapter = (
+    instanceId: ProviderInstanceId,
+  ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+    instanceId,
+    driver,
+    getCapabilities: () => Effect.succeed(capabilitiesWithoutModelSwitch),
+    planSelectionTransition,
+    openSession: () => Effect.die("ProviderSwitchService tests do not open sessions."),
+  });
+  const layerRegistry = Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+    get: (instanceId) =>
+      metadata[instanceId] === undefined
+        ? Effect.fail(
+            new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
+          )
+        : Effect.succeed(adapter(instanceId)),
+    list: () => Effect.succeed(Object.keys(metadata).map((id) => ProviderInstanceId.make(id))),
+    getMetadata: (instanceId) => {
+      const value = metadata[instanceId];
+      return value === undefined
+        ? Effect.fail(
+            new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
+          )
+        : Effect.succeed({
+            driver,
+            continuationKey: value.continuationKey,
+            enabled: true,
+            capabilities: capabilitiesWithoutModelSwitch,
+          });
+    },
+  });
+  return ProviderSwitch.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerRegistry,
+        ReplayWorkspacePolicy.layerThreadWorktree,
+        realPath === undefined ? NodeServices.layer : FileSystem.layerNoop({ realPath }),
+      ),
+    ),
+  );
+}
+
+it.effect("keeps the live native owner when the target is a symlink to the same workspace", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "provider-switch-alias-" });
+    const workspace = `${directory}/workspace`;
+    const alias = `${directory}/workspace-alias`;
+    yield* fs.makeDirectory(workspace);
+    yield* fs.symlink(workspace, alias);
+    const canonical = yield* fs.realPath(workspace);
+    const current = aliasProjection();
+    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+    const result = yield* service.plan({
+      projection: {
+        ...current,
+        thread: { ...current.thread, worktreePath: alias },
+        providerSessions: [{ ...current.providerSessions[0]!, cwd: canonical }],
+      },
+      targetModelSelection: current.thread.modelSelection,
+    });
+    assert.equal(result.transition.type, "reuse");
+    assert.deepEqual(result.releaseProviderSessionIds, []);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        layerAliasTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }),
+        NodeServices.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect("restarts the live owner for genuinely different canonical workspaces", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "provider-switch-distinct-" });
+    const workspace = `${directory}/current`;
+    const target = `${directory}/target`;
+    yield* fs.makeDirectory(workspace);
+    yield* fs.makeDirectory(target);
+    const current = aliasProjection();
+    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+    const result = yield* service.plan({
+      projection: {
+        ...current,
+        thread: { ...current.thread, worktreePath: target },
+        providerSessions: [{ ...current.providerSessions[0]!, cwd: yield* fs.realPath(workspace) }],
+      },
+      targetModelSelection: current.thread.modelSelection,
+    });
+    assert.equal(result.transition.type, "restart_and_resume");
+    assert.deepEqual(result.releaseProviderSessionIds, [currentSessionId]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        layerAliasTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }),
+        NodeServices.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect.each(["current", "target"] as const)(
+  "does not grant workspace equivalence when the %s realpath lookup fails",
+  (failedPath) =>
+    Effect.gen(function* () {
+      const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
+      const current = aliasProjection();
+      const result = yield* service.plan({
+        projection: {
+          ...current,
+          thread: { ...current.thread, worktreePath: "/alias" },
+          providerSessions: [{ ...current.providerSessions[0]!, cwd: "/canonical" }],
+        },
+        targetModelSelection: current.thread.modelSelection,
+      });
+      assert.equal(result.transition.type, "restart_and_resume");
+      assert.deepEqual(result.releaseProviderSessionIds, [currentSessionId]);
+    }).pipe(
+      Effect.provide(
+        layerAliasTest(
+          { [currentInstanceId]: { continuationKey: "codex:account:primary" } },
+          undefined,
+          (path) =>
+            path === (failedPath === "current" ? "/canonical" : "/alias")
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "realPath",
+                    pathOrDescriptor: path,
+                  }),
+                )
+              : Effect.succeed("/canonical"),
+        ),
+      ),
+    ),
 );

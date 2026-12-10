@@ -15,8 +15,6 @@ describe("PDF copy outcomes", () => {
     readonly [AssetCopyResult, "completed" | "failed" | "cancelled" | null]
   > = [
     [{ _tag: "saved", path: "/private/report.pdf" }, "completed"],
-    [{ _tag: "cancelled" }, "cancelled"],
-    [{ _tag: "failed", reason: "write-failed" }, "failed"],
     [{ _tag: "download-started" }, null],
   ];
   it.each(

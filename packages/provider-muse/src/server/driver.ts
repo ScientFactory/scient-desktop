@@ -306,7 +306,7 @@ export const makeMuseDriver = <Requirements = never, Extension extends object = 
       displayName,
       accentColor,
       enabled,
-      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: Effect.void },
+      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

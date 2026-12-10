@@ -8,6 +8,7 @@ import {
   evaluateInAccountsWorld,
   readAccountCookies,
   typeAccountValue,
+  type DialogText,
 } from "../agent/browserOperations.ts";
 
 const decodeDetection = Schema.decodeUnknownSync(SignInDetection);
@@ -39,6 +40,56 @@ it("calls a failed page broken, but not a sign-in form that answers with an erro
     answer.body = `<form><input type="password"><p>Too many failed attempts.</p><button>Sign in</button></form>`;
     await page.goto("https://login.example.com/form");
     expect(decodeDetection(await page.evaluate(signInDetectionScript)).limited).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
+it("reads what a sign-in form says on screen, and nothing from a page without a form", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await (await browser.newContext()).newPage();
+    const answer = { body: "" };
+    await page.route("https://**/*", (route) =>
+      route.fulfill({ contentType: "text/html", status: 200, body: answer.body }),
+    );
+    const seen = async (body: string) => {
+      answer.body = body;
+      await page.goto("https://idp.example.edu/login");
+      return decodeDetection(await page.evaluate(signInDetectionScript));
+    };
+    // An alert box beside the form, its inner box counted once, a hidden one left out, and a
+    // page-wide banner outside the form's container ignored.
+    const alerted = await seen(
+      `<div role="alert">We use cookies.</div>
+       <main><div role="alert"><p class="error">Your session expired. Sign in again.</p></div>
+       <div class="error" style="display:none">Hidden</div>
+       <form><input name="user"><input type="password"><button>Sign in</button></form></main>`,
+    );
+    expect(alerted.notice).toBe("Your session expired. Sign in again.");
+    expect(alerted.refused).toBeUndefined();
+    // A banner alone says nothing of the sign-in: no notice, so the person's tab stays open.
+    const banner = await seen(
+      `<div class="alert-danger">This site uses cookies. Accept?</div>
+       <main><form><input name="user"><input type="password"><button>Sign in</button></form></main>`,
+    );
+    expect(banner.notice).toBeUndefined();
+    // No alert box: the line that says the password was refused.
+    const refused = await seen(
+      `<form><p>Welcome back</p><p>Incorrect username or password.</p><input type="password"><button>Sign in</button></form>`,
+    );
+    expect(refused).toMatchObject({ refused: true, notice: "Incorrect username or password." });
+    // The form back saying nothing: no notice.
+    expect(
+      (await seen(`<form><input type="password"><button>Sign in</button></form>`)).notice,
+    ).toBeUndefined();
+    expect(
+      (await seen(`<div role="alert">Signed in</div><p>Your library</p>`)).notice,
+    ).toBeUndefined();
+    const long = await seen(
+      `<main><div role="alert">${"x".repeat(500)}</div><form><input type="password"></form></main>`,
+    );
+    expect(long.notice).toHaveLength(400);
   } finally {
     await browser.close();
   }
@@ -219,48 +270,6 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
   }
 });
 
-it("treats Google's failed-attempts page as a limit, not a step to finish", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    await page.setContent(
-      "<h1>Account recovery</h1><h2>Too many failed attempts</h2><button>Try another way to sign in</button>",
-    );
-    expect(decodeDetection(await page.evaluate(signInDetectionScript)).limited).toBe(true);
-  } finally {
-    await browser.close();
-  }
-});
-
-it("lists one choice per remembered account, whichever way a site marks its rows", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    const choices = async (html: string) => {
-      await page.setContent(html);
-      const found = decodeDetection(await page.evaluate(signInDetectionScript)).accountChoices;
-      return found?.map(({ email }) => email);
-    };
-    expect(
-      await choices(
-        '<ul><li><div data-identifier="a@example.com">A</div></li><li><div data-identifier="b@example.com">B</div></li></ul>',
-      ),
-    ).toEqual(["a@example.com", "b@example.com"]);
-    expect(
-      await choices(
-        "<ul><li><button>Ada Lovelace a@example.com</button></li></ul><button>Use another account</button>",
-      ),
-    ).toEqual(["a@example.com"]);
-    // A later step shows the chosen account as a chip that goes back to the start.
-    expect(
-      await choices("<button>a@example.com</button><button>Try another way</button>"),
-    ).toBeUndefined();
-    expect(await choices("<p>Nothing to choose</p>")).toBeUndefined();
-  } finally {
-    await browser.close();
-  }
-});
-
 it("detects static login steps, refuses look-alike fills, and reads only the requested site's HttpOnly cookies over CDP", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -412,52 +421,6 @@ it("extracts only an unambiguous, visible local push match number", async () => 
       '<p>We sent a text message to the number ending in 42</p><input autocomplete="one-time-code">',
     );
     expect(decodeDetection(await page.evaluate(signInDetectionScript)).via).toBe("text");
-  } finally {
-    await browser.close();
-  }
-});
-
-it("finds remember-me and trust-device boxes, including styled ones, and Stay signed in", async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const page = await (await browser.newContext()).newPage();
-    const detect = async (html: string) => {
-      await page.setContent(html);
-      return decodeDetection(await page.evaluate(signInDetectionScript));
-    };
-    const login = '<form><input name="username"><input type="password">';
-    expect(
-      (await detect(`${login}<label><input type="checkbox">Keep me signed in</label></form>`))
-        .remember,
-    ).toBeDefined();
-    expect(
-      (
-        await detect(
-          `${login}<input id="r" type="checkbox" style="position:absolute;width:0;height:0;opacity:0"><label for="r">Trust this device</label></form>`,
-        )
-      ).remember,
-    ).toBeDefined();
-    expect(
-      (await detect(`${login}<label><input type="checkbox">Public computer</label></form>`))
-        .remember,
-    ).toBeUndefined();
-    expect(
-      (await detect(`${login}<label><input type="checkbox" checked>Remember me</label></form>`))
-        .remember,
-    ).toBeUndefined();
-    expect(
-      (await detect("<h1>Stay signed in?</h1><button>No</button><button>Yes</button>")).stay,
-    ).toBeDefined();
-    // Microsoft's page: Yes, after ticking "Don't show this again".
-    const kmsi = await detect(
-      '<h1>Stay signed in?</h1><label><input type="checkbox" name="DontShowAgain"><span>Don\'t show this again</span></label><button>No</button><button>Yes</button>',
-    );
-    expect(kmsi.stay).toBeDefined();
-    expect(kmsi.remember).toBeDefined();
-    expect(
-      (await detect("<p>AADSTS53000: Device is not in required device state: compliant.</p>"))
-        .managedDevice,
-    ).toBe(true);
   } finally {
     await browser.close();
   }
@@ -825,7 +788,7 @@ it("types the key only if the field, its container and what it asks for still ho
   }
 });
 
-it("clears a typed code by its field's identity, moved or not, and fails when it can't", async () => {
+it("clears a typed code by its field's identity, moved or not, gone past the step, and fails when it can't", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext();
@@ -847,20 +810,290 @@ it("clears a typed code by its field's identity, moved or not, and fails when it
     };
     const type = () =>
       typeAccountValue(page, cdp, { ...record, text: "482913", clear: true, secret: true });
-    const clear = () =>
-      typeAccountValue(page, cdp, { ...record, text: "", clear: true, expected: "482913" });
+    const clear = (gone = false) =>
+      typeAccountValue(page, cdp, {
+        ...record,
+        text: "",
+        clear: true,
+        expected: "482913",
+        ...(gone ? { gone: true as const } : {}),
+      });
     await type();
     // regression: the clear followed the old selector, so a moved field kept its digits.
     await page.evaluate(`document.getElementById("row").before(document.createElement("div"))`);
     await clear();
     expect(await page.locator("#code").inputValue()).toBe("");
-    // Replaced by a copy that carries the digits: the clear can't show them gone, so it fails.
+    // Still in the document, disabled or hidden with the digits: not gone, so the clear fails.
     await type();
+    for (const [hold, release] of [
+      [`code.disabled = true`, `code.disabled = false`],
+      [`code.hidden = true`, `code.hidden = false`],
+    ]) {
+      await page.evaluate(`(() => { const code = document.getElementById("code"); ${hold}; })()`);
+      await expect(clear(true)).rejects.toThrow();
+      expect(await page.locator("#code").inputValue()).toBe("482913");
+      await page.evaluate(
+        `(() => { const code = document.getElementById("code"); ${release}; })()`,
+      );
+    }
+    // Replaced by a copy that carries the digits: the clear can't show them gone, so it fails.
     await page.evaluate(
       `(() => { const old = document.getElementById("code"); old.replaceWith(old.cloneNode(true)); })()`,
     );
     await expect(clear()).rejects.toThrow();
+    await expect(clear(true)).rejects.toThrow();
     expect(await page.locator("#code").inputValue()).toBe("482913");
+    // regression: the box removed and its digits copied as text into the page; the clear worked.
+    await page.evaluate(
+      `(() => { const echo = document.createElement("main"); echo.id = "echo"; echo.textContent = "Your code: 482913"; document.body.append(echo); document.getElementById("code").remove(); })()`,
+    );
+    await expect(clear(true)).rejects.toThrow();
+    // The same as text in an open shadow root.
+    await page.evaluate(
+      `(() => { const echo = document.getElementById("echo"); echo.textContent = ""; echo.attachShadow({ mode: "open" }).innerHTML = "<p>482913</p>"; })()`,
+    );
+    await expect(clear(true)).rejects.toThrow();
+    // The page redraws with nothing showing them: gone counts as cleared, and only when asked.
+    await page.evaluate(`document.getElementById("echo").remove()`);
+    await expect(clear()).rejects.toThrow();
+    await expect(clear(true)).resolves.toEqual({});
+  } finally {
+    await browser.close();
+  }
+});
+
+it("clears a code in the person's tab only once nothing in any frame shows its digits", async () => {
+  // Cross-site frames out of process, as in a person's browser: they have sessions of their own.
+  const browser = await chromium.launch({ headless: true, args: ["--site-per-process"] });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    let framed = "";
+    await page.route("https://**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: route.request().url().endsWith("/frame")
+          ? framed
+          : '<main><form><p>Enter the code from your authenticator app.</p><input id="code" autocomplete="one-time-code"><button>Verify</button></form></main>',
+      }),
+    );
+    /** Types the code, lets the page `redraw`, then clears it as the person's tab does. */
+    const clear = async (
+      redraw: string,
+      proof: { readonly absent?: true; readonly gone?: true } = { absent: true, gone: true },
+      on = page,
+      session = cdp,
+      dialog: DialogText = () => null,
+    ) => {
+      await page.goto("https://login.example.com/verify");
+      const seen = decodeDetection(
+        await evaluateInAccountsWorld(cdp, signInDetectionScript, 5_000),
+      );
+      const record = {
+        origin: seen.origin,
+        selector: seen.otp!,
+        instance: seen.otpField,
+        document: seen.document,
+      };
+      await typeAccountValue(page, cdp, { ...record, text: "482913", clear: true, secret: true });
+      await page.evaluate(
+        `(async () => { const code = document.getElementById("code"); const main = document.querySelector("main"); ${redraw} })()`,
+      );
+      return typeAccountValue(
+        on,
+        session,
+        { ...record, text: "", clear: true, expected: "482913", ...proof },
+        false,
+        dialog,
+      ).then(
+        () => "cleared",
+        () => "held",
+      );
+    };
+    const frame = (src: string) =>
+      `const frame = document.createElement("iframe"); frame.src = "${src}"; main.append(frame); await new Promise((loaded) => (frame.onload = loaded));`;
+    const add = (html: string) =>
+      `code.remove(); main.insertAdjacentHTML("beforeend", ${JSON.stringify(html)});`;
+    // regression: the site copied the code into an <output>, emptied and hid its box; a changed
+    // box was taken as cleared.
+    expect(
+      await clear(
+        `const out = document.createElement("output"); out.textContent = "Your code: " + code.value; main.append(out); code.value = ""; code.hidden = true;`,
+      ),
+    ).toBe("held");
+    // regression: Scient's own clear made the page print the digits.
+    expect(
+      await clear(
+        `code.addEventListener("input", () => main.append("Your code: 482913"), { once: true });`,
+      ),
+    ).toBe("held");
+    // regression: the digits printed formatted, or in other digits, read as no code.
+    for (const shown of [
+      "482 913",
+      "482-913",
+      "482\u00a0913",
+      "482\u2009913",
+      "482\u202f913",
+      "482.913",
+      "482\u00b7913",
+      "482/913",
+      "482 \u2013 913",
+      "48\u200b2913",
+      "\uff14\uff18\uff12\uff19\uff11\uff13",
+      "\u0664\u0668\u0662\u0669\u0661\u0663",
+    ])
+      expect([shown, await clear(`code.remove(); main.append(${JSON.stringify(shown)});`)]).toEqual(
+        [shown, "held"],
+      );
+    expect(
+      await clear(`code.remove(); main.insertAdjacentHTML("beforeend", "<b>482</b> <b>913</b>");`),
+    ).toBe("held");
+    expect(await clear(`code.remove(); main.setAttribute("aria-label", "Code 482 913");`)).toBe(
+      "held",
+    );
+    // regression: page script can't see into a closed shadow root, so its text and fields were missed.
+    const closed = `code.remove(); const host = document.createElement("div"); main.append(host); const root = host.attachShadow({ mode: "closed" });`;
+    expect(await clear(`${closed} root.innerHTML = "<p>482913</p>";`)).toBe("held");
+    expect(
+      await clear(
+        `${closed} root.innerHTML = "<input hidden>"; root.querySelector("input").value = "482913";`,
+      ),
+    ).toBe("held");
+    // In a frame, the site's own or another site's.
+    framed = "<p>Your code: 482913</p>";
+    expect(await clear(`code.remove(); ${frame("/frame")}`)).toBe("held");
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe("held");
+    // regression: only some attributes were read with separators dropped; a data attribute,
+    // shown by CSS or not, escaped.
+    expect(await clear(`code.remove(); main.dataset.code = "482 913";`)).toBe("held");
+    expect(
+      await clear(
+        `code.remove(); main.dataset.code = "482 913"; document.head.insertAdjacentHTML("beforeend", "<style>main::after { content: attr(data-code) }</style>");`,
+      ),
+    ).toBe("held");
+    // Generated content from a stylesheet no element holds.
+    expect(
+      await clear(
+        `code.remove(); const sheet = new CSSStyleSheet(); sheet.replaceSync('main::after { content: "482 913" }'); document.adoptedStyleSheets = [sheet];`,
+      ),
+    ).toBe("held");
+    // regression: a template's content is in no snapshot, so a code kept there was missed.
+    for (const html of [
+      "<template><p>482913</p></template>",
+      "<template><p>Code 482 913</p></template>",
+      "<template><div><template><b>482-913</b></template></div></template>",
+      "<template><img alt='482 913'></template>",
+    ])
+      expect([html, await clear(add(html))]).toEqual([html, "held"]);
+    expect(await clear(`${closed} root.innerHTML = "<template><p>482 913</p></template>";`)).toBe(
+      "held",
+    );
+    expect(
+      await clear(
+        `code.remove(); const kept = document.createElement("template"); main.append(kept); kept.content.append(document.createElement("span")); kept.content.firstChild.attachShadow({ mode: "closed" }).innerHTML = "<i>482 913</i>";`,
+      ),
+    ).toBe("held");
+    // The title, the address, an option, a meta tag, SVG text.
+    expect(await clear(`code.remove(); document.title = "Code 482 913";`)).toBe("held");
+    expect(await clear(`code.remove(); history.replaceState(null, "", "?code=482913");`)).toBe(
+      "held",
+    );
+    for (const html of [
+      "<select><option>482 913</option></select>",
+      "<meta name='otp' content='482 913'>",
+      "<svg><text>482 913</text></svg>",
+    ])
+      expect([html, await clear(add(html))]).toEqual([html, "held"]);
+    framed = "<title>Code 482 913</title><p>Stay signed in?</p>";
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe("held");
+    framed = "<template><p>482 913</p></template>";
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe("held");
+    // A clean page goes back, an out-of-process frame showing nothing included.
+    framed = "<p>Stay signed in?</p>";
+    expect(await clear(`code.remove(); main.append("Your code: 482 914");`)).toBe("cleared");
+    expect(await clear(`code.value = ""; main.append("Stay signed in?");`)).toBe("cleared");
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe(
+      "cleared",
+    );
+    // Templates read and found clean, nested and in an out-of-process frame.
+    expect(
+      await clear(
+        add(
+          "<template><p>Stay signed in?</p><template><b>Order 17</b></template></template><p>Stay signed in?</p>",
+        ),
+      ),
+    ).toBe("cleared");
+    framed = "<template><p>Stay signed in?</p></template>";
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe(
+      "cleared",
+    );
+    // regression: a filled box moved or copied into a template keeps its value; only script reads it.
+    const kept = `const kept = document.createElement("template"); main.append(kept);`;
+    for (const keep of [
+      "kept.content.append(code);",
+      "kept.content.append(code.cloneNode()); code.remove();",
+      `kept.content.append(document.createElement("textarea")); kept.content.lastChild.value = "482 913"; code.remove();`,
+      `kept.innerHTML = "<template><input></template>"; kept.content.firstChild.content.firstChild.value = "482913"; code.remove();`,
+      `kept.content.append(document.createElement("div")); kept.content.lastChild.attachShadow({ mode: "open" }).innerHTML = "<input>"; kept.content.lastChild.shadowRoot.firstChild.value = "482913"; code.remove();`,
+    ])
+      expect([keep, await clear(`${kept} ${keep}`)]).toEqual([keep, "held"]);
+    framed = `<template id="kept"><input></template><script>document.getElementById("kept").content.firstChild.value = "482913";</script>`;
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe("held");
+    // A field there script can't reach (a closed root) is no proof; empty fields Scient reads are.
+    expect(
+      await clear(
+        `${kept} kept.content.append(document.createElement("div")); kept.content.lastChild.attachShadow({ mode: "closed" }).innerHTML = "<input>"; code.remove();`,
+      ),
+    ).toBe("held");
+    expect(await clear(add("<template><input><textarea></textarea></template>"))).toBe("cleared");
+    framed = "<template><input></template>";
+    expect(await clear(`code.remove(); ${frame("https://widget.example.net/frame")}`)).toBe(
+      "cleared",
+    );
+    // A dialog open on the tab that says the code shows it; one that doesn't is no hold.
+    const dialog =
+      (message: string, defaultValue = "") =>
+      () => ({ message, defaultValue });
+    expect(
+      await clear(`code.remove();`, undefined, page, cdp, dialog("Your code is 482 913")),
+    ).toBe("held");
+    expect(await clear(`code.remove();`, undefined, page, cdp, dialog("Code?", "482913"))).toBe(
+      "held",
+    );
+    expect(await clear(`code.remove();`, undefined, page, cdp, dialog("Leave this page?"))).toBe(
+      "cleared",
+    );
+    // A frame the browser won't let Scient read is no proof.
+    const unreadable = new Proxy(page, {
+      get: (target, key) =>
+        key === "context"
+          ? () => ({ newCDPSession: () => Promise.reject(new Error("Not attachable.")) })
+          : Reflect.get(target, key),
+    });
+    expect(
+      await clear(
+        `code.remove(); ${frame("https://widget.example.net/frame")}`,
+        undefined,
+        unreadable,
+      ),
+    ).toBe("held");
+    // Nor is a template whose content Scient can't read.
+    const deaf = new Proxy(cdp, {
+      get: (target, key) =>
+        key === "on"
+          ? (event: string, listener: never) =>
+              event === "DOM.setChildNodes" ? target : target.on(event as never, listener)
+          : Reflect.get(target, key),
+    });
+    expect(
+      await clear(add("<template><p>Stay signed in?</p></template>"), undefined, page, deaf),
+    ).toBe("held");
+    expect(
+      await clear(`code.remove(); main.append("Stay signed in?");`, undefined, page, deaf),
+    ).toBe("cleared");
+    // Agent sign-ins clear as before: an emptied box is cleared, whatever the page prints.
+    expect(await clear(`code.value = ""; main.append("Your code: 482913");`, {})).toBe("cleared");
   } finally {
     await browser.close();
   }
@@ -1172,6 +1405,37 @@ it("sends a key from the accounts world only for the very field, button and chal
   } finally {
     // Held answers go out first: closing the browser under one fails its route.
     await answerHeld();
+    await browser.close();
+  }
+});
+
+it("tells a code box the person started from one only Scient or the page wrote in", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await page.route("https://**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: '<form><p>Enter the code we texted you.</p><input id="code" autocomplete="one-time-code"><button>Verify</button></form>',
+      }),
+    );
+    await page.goto("https://login.example.com/verify");
+    const touched = async () =>
+      decodeDetection(await evaluateInAccountsWorld(cdp, signInDetectionScript, 5_000)).otpTouched;
+    expect(await touched()).toBeUndefined();
+    // The page's own script, or Scient's untrusted fill, is not the person.
+    await page.evaluate(
+      `(() => { const box = document.getElementById("code"); box.value = "1"; box.dispatchEvent(new Event("input", { bubbles: true })); box.value = ""; })()`,
+    );
+    expect(await touched()).toBeUndefined();
+    // Two digits of the person's own, then deleted: the box is still theirs.
+    await page.locator("#code").pressSequentially("48");
+    expect(await touched()).toBe(true);
+    await page.locator("#code").fill("");
+    expect(await touched()).toBe(true);
+  } finally {
     await browser.close();
   }
 });

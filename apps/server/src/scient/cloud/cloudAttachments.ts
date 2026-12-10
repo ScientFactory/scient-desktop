@@ -42,14 +42,6 @@ export const readBounded = Effect.fn("CloudAttachments.readBounded")(
   Effect.orElseSucceed(() => null),
 );
 
-/** Every attachment a snapshot names: on messages and on submitted answers. */
-export const snapshotAttachments = (
-  snapshot: Pick<ConversationSnapshotV1, "messages" | "questionAnswers">,
-): ReadonlyArray<ConversationAttachment> => [
-  ...snapshot.messages.flatMap((message) => message.attachments),
-  ...snapshot.questionAnswers.flatMap((answer) => answer.items.flatMap((item) => item.attachments)),
-];
-
 /** Marks unavailable every attachment whose bytes do not travel with the document. */
 export const markAttachments = <S extends ConversationSnapshotContent>(
   snapshot: S,

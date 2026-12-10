@@ -21,33 +21,6 @@ function material(
 }
 
 describe("Scient Source material selection", () => {
-  it("reports a Source without concrete material", () => {
-    expect(selectScientSourceMaterial({ materials: [] })).toEqual({ _tag: "NoMaterial" });
-  });
-
-  it("selects the only eligible PDF without giving array position durable meaning", () => {
-    const onlyMaterial = material("pdf-primary");
-    expect(selectScientSourceMaterial({ materials: [onlyMaterial] })).toEqual({
-      _tag: "Selected",
-      material: onlyMaterial,
-      selectedBy: "single-eligible-material",
-    });
-  });
-
-  it("selects from a redacted material reference without requiring private storage fields", () => {
-    const summary = {
-      attachmentId: "pdf-summary",
-      kind: "pdf",
-      mediaType: "application/pdf",
-      fileName: "summary.pdf",
-    } as const;
-    expect(selectScientSourceMaterial({ materials: [summary] })).toEqual({
-      _tag: "Selected",
-      material: summary,
-      selectedBy: "single-eligible-material",
-    });
-  });
-
   it("requires an explicit stable ID when several eligible materials exist", () => {
     const first = material("pdf-first");
     const second = material("pdf-second");

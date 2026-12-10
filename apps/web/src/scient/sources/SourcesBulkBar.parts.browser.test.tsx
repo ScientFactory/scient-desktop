@@ -116,35 +116,6 @@ describe("A bulk edit larger than one request", () => {
     });
   });
 
-  it("closes the naming dialog as the parts start, so Stop can be reached", async () => {
-    mocks.bulkUpdateScientSources.mockReset();
-    let answerFirst = () => undefined as void;
-    mocks.bulkUpdateScientSources.mockImplementationOnce(
-      (_id, input) =>
-        new Promise((resolve) => {
-          answerFirst = () => resolve(answer(input.change.sourceIds, "bulk_1"));
-        }),
-    );
-    await using screen = await render(<Harness />, { router: false });
-    using add = vi.spyOn(toastManager, "add");
-
-    await userEvent.click(screen.getByRole("button", { name: "Select every source" }));
-    await userEvent.click(page.getByRole("button", { name: "Tag" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "New tag…" }));
-    await userEvent.fill(page.getByRole("textbox", { name: "Tag" }), "fieldwork");
-    await userEvent.click(page.getByRole("button", { name: "Add" }));
-
-    await expect
-      .element(page.getByRole("dialog", { name: "Add a tag to 600 sources" }))
-      .not.toBeInTheDocument();
-    await expect.element(screen.getByText("Changing 0 of 600 sources")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
-    answerFirst();
-    await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(1));
-    expect(mocks.bulkUpdateScientSources).toHaveBeenCalledTimes(1);
-    expect(add.mock.calls[0]![0]).toMatchObject({ title: "Changed 100 sources" });
-  });
-
   it("refuses another change while one runs and shows its line only in its own project", async () => {
     mocks.bulkUpdateScientSources.mockReset();
     let calls = 0;

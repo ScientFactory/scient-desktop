@@ -121,27 +121,6 @@ describe("Scient Agent live MCP servers", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps file rows and the agent-managed sign-in for an executable without mcp", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const native = yield* makeScientAgentPluginInventory(
-          () => Effect.succeed(plugins),
-          undefined,
-          () => Effect.succeed(fileRows),
-          { list: () => Effect.undefined, login: () => Effect.undefined },
-        );
-        yield* native.actions.refreshInventory!({ force: true });
-        const report = yield* native.reports.pipe(Stream.runHead);
-        expect(report._tag === "Some" && report.value.mcpServers).toEqual(fileRows);
-        expect(yield* native.actions.readMcpServer({ serverName: "lab" })).toBeUndefined();
-        const failure = yield* native.actions
-          .startMcpSignIn({ serverName: "lab" })
-          .pipe(Effect.flip);
-        expect(failure.message).toBe("Manage this MCP server's sign-in in Scient Agent.");
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("follows the login lines to completion, failure or an early exit", () =>
     Effect.scoped(
       Effect.gen(function* () {

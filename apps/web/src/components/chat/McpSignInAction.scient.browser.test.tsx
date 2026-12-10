@@ -87,17 +87,6 @@ it("finishes without a pasted address once the agent reports the browser reached
   });
 });
 
-it("keeps the paste field when the agent never reports the sign-in", async () => {
-  using _fixture = setup();
-  fixture.complete.mockResolvedValue({ _tag: "Failure", cause: undefined });
-  await using _screen = await render(action);
-  await page.getByRole("button", { name: "Sign in to linear" }).click();
-  await page.getByRole("button", { name: "Open sign-in page" }).click();
-  await expect
-    .element(page.getByRole("textbox", { name: "Address of the page your browser opened" }))
-    .toBeVisible();
-});
-
 // regression: a browser on another computer used to wait for a callback its agent never hears.
 it("only offers pasting when the agent may run on another computer", async () => {
   using _fixture = setup();

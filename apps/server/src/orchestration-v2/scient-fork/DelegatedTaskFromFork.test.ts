@@ -88,6 +88,7 @@ const helperFields = {
   autoSettleDisabledAt: "reset",
   pinOrderKey: "reset",
   activeOrderKey: "reset",
+  activeOrderAt: "reset",
   tags: "inherited",
   lastVisitedAt: "reset",
   opens: "reset",
@@ -103,6 +104,8 @@ const helperFields = {
   conversationImport: "reset",
   forkLineage: "reset",
   workflowRun: "reset",
+  group: "reset",
+  movedSubagentBranches: "reset",
 } as const satisfies Record<keyof OrchestrationV2AppThread, "inherited" | "reset" | "set">;
 
 it.effect("starts a delegated task from a forked conversation as a plain helper", () =>

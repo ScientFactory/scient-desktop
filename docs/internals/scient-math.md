@@ -175,7 +175,7 @@ normalizer's protection and length-preservation properties,
 rules, `ScientMath.test.ts` for the KaTeX runtime and component fallbacks)
 plus two chat suites on the real Words path: `scientWordsMath.test.ts` (placement rules, authored
 source, previews, insight blocks, alt text) and `chatMarkdownMathSeam.test.ts`, which combines a
-static source audit of the `ChatMarkdown.tsx` seam (the `pdfFilePreviewSeam.test.ts` pattern) with
+static source audit of the `ChatMarkdown.tsx` seam with
 regressions through chat's sanitizer: prices and shell variables, escaped dollars, the
 authored-intent matrix for backslash delimiters, raw-HTML and literal-region protection,
 streaming and oversized downgrades, task-list coexistence, line breaks, and an RTL prose fixture.

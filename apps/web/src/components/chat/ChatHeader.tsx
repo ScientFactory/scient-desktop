@@ -202,6 +202,10 @@ export const ChatHeader = memo(function ChatHeader({
       title: activeThreadTitle,
     });
   };
+  const closeRename = () => {
+    flushSync(() => setRenaming(null));
+    titleButtonRef.current?.focus({ preventScroll: true });
+  };
   const commitRename = (title: string) => {
     setRenaming(null);
     if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
@@ -276,13 +280,14 @@ export const ChatHeader = memo(function ChatHeader({
   const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
+      event.preventDefault();
       renameCommittedRef.current = true;
       commitRename(event.currentTarget.value);
+      closeRename();
     } else if (event.key === "Escape") {
       event.preventDefault();
       renameCommittedRef.current = true;
-      flushSync(() => setRenaming(null));
-      titleButtonRef.current?.focus({ preventScroll: true });
+      closeRename();
     }
   };
   return (
@@ -290,7 +295,7 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        rightPanelOpen ? "pe-10" : "pe-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -327,6 +332,9 @@ export const ChatHeader = memo(function ChatHeader({
                   value={activeProjectName ?? ""}
                   showTitle={false}
                   variant="cap-aligned"
+                  // SCIENT-FORK:START
+                  valueDirection="auto"
+                  // SCIENT-FORK:END
                 />
               </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>
@@ -399,7 +407,7 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                  className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-start focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
               label={activeThreadTitle}

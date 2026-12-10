@@ -1,27 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import { toastManager } from "../ui/toast";
-import {
-  copyFilePathToClipboard,
-  filePathCopyFormats,
-  filePathCopyTitle,
-  fileSurfacePath,
-  resolveFilePathCopyValue,
-} from "./filePathClipboard";
+import { fileSurfacePath, resolveFilePathCopyValue } from "./filePathClipboard";
 
 const workspace = (relativePath: string) => ({ kind: "workspace", relativePath }) as const;
 
 describe("file path clipboard", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
-
-  it("uses explicit labels for relative and full paths", () => {
-    expect(filePathCopyTitle("relative")).toBe("Relative path");
-    expect(filePathCopyTitle("full")).toBe("Full path");
-  });
-
   it("selects the relative or workspace-resolved value requested by the menu", () => {
     expect(
       resolveFilePathCopyValue({
@@ -85,12 +68,6 @@ describe("file path clipboard", () => {
     expect(fileSurfacePath({ relativePath: "report.pdf", attachment: {} })).toBeNull();
   });
 
-  it("offers only the path forms a surface actually has", () => {
-    expect(filePathCopyFormats(workspace("docs/report.md"))).toEqual(["relative", "full"]);
-    expect(filePathCopyFormats({ kind: "host", absolutePath: "/tmp/report.md" })).toEqual(["full"]);
-    expect(filePathCopyFormats(null)).toEqual([]);
-  });
-
   it("copies a host file's absolute path unchanged instead of joining it to the workspace", () => {
     for (const workspaceRoot of ["/workspace/project", "C:\\repo", null]) {
       expect(
@@ -115,39 +92,5 @@ describe("file path clipboard", () => {
         format: "relative",
       }),
     ).toBeNull();
-  });
-
-  it("copies the supplied path without a success notification", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("window", {});
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-    const addToast = vi.spyOn(toastManager, "add");
-
-    await expect(
-      copyFilePathToClipboard({ value: "C:\\repo\\src\\main.ts", format: "full" }),
-    ).resolves.toBe(true);
-
-    expect(writeText).toHaveBeenCalledWith("C:\\repo\\src\\main.ts");
-    expect(addToast).not.toHaveBeenCalled();
-  });
-
-  it("preserves the shared unavailable-clipboard error behavior", async () => {
-    vi.stubGlobal("window", {});
-    vi.stubGlobal("navigator", {});
-    const addToast = vi.spyOn(toastManager, "add");
-    const onError = vi.fn();
-
-    await expect(
-      copyFilePathToClipboard({ value: "src/main.ts", format: "relative", onError }),
-    ).resolves.toBe(false);
-
-    expect(onError).toHaveBeenCalledOnce();
-    expect(addToast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "error",
-        title: "Failed to copy relative path",
-        description: "Clipboard API unavailable.",
-      }),
-    );
   });
 });

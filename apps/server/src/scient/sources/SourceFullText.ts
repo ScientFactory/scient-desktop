@@ -37,6 +37,7 @@ import {
 import type { ScientSourceAttachment, ScientSourceRecord } from "@scientfactory/scient-sources";
 import * as Predicate from "effect/Predicate";
 
+import { makeCoalescingPass } from "./keyedLanes.ts";
 import { makeSourceFullTextCache } from "./SourceFullTextCache.ts";
 import {
   canonicalScientSourceLocation,
@@ -386,25 +387,13 @@ export async function indexSourceFullText(root: ScientSourceStoreLocation): Prom
   }
 }
 
-const indexingPasses = new Map<string, Promise<void>>();
-const passRequested = new Set<string>();
+const indexingPass = makeCoalescingPass();
 
 /** Starts a background indexing pass, or queues one more after the running pass. */
 export function scheduleSourceFullTextIndexing(root: ScientSourceStoreLocation): Promise<void> {
-  const key = scientSourceStoreKey(root);
-  const running = indexingPasses.get(key);
-  if (running) {
-    passRequested.add(key);
-    return running;
-  }
-  const pass = (async () => {
-    do {
-      passRequested.delete(key);
-      await indexSourceFullText(root).catch(() => undefined);
-    } while (passRequested.has(key));
-  })().finally(() => indexingPasses.delete(key));
-  indexingPasses.set(key, pass);
-  return pass;
+  return indexingPass(scientSourceStoreKey(root), () =>
+    indexSourceFullText(root).catch(() => undefined),
+  );
 }
 
 export interface SourceFullTextStatus {
@@ -432,9 +421,17 @@ async function storedTexts(
     const found = await Promise.all(batch.map((sha256) => storedTextFileExists(root, sha256)));
     for (const [index, sha256] of batch.entries()) if (found[index]) present.add(sha256);
   }
-  for (const sha256 of hashes) {
-    if (present.has(sha256)) summarized.push(sha256);
-    else texts.set(sha256, await readStoredText(root, sha256));
+  const unread: string[] = [];
+  for (const sha256 of hashes) (present.has(sha256) ? summarized : unread).push(sha256);
+  // Read a few at a time, kept in order; a failure is the first one in that order.
+  for (let start = 0; start < unread.length; start += 16) {
+    const batch = unread.slice(start, start + 16);
+    const read = await Promise.allSettled(batch.map((sha256) => readStoredText(root, sha256)));
+    for (const [index, sha256] of batch.entries()) {
+      const result = read[index]!;
+      if (result.status === "rejected") throw result.reason;
+      texts.set(sha256, result.value);
+    }
   }
   const values = [...texts.values()];
   const withText = summarized.filter((sha256) => storedSummaries.get(sha256)!.hasText).length;

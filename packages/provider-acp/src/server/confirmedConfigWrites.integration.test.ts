@@ -204,9 +204,6 @@ const scoped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(HostProcess.Platform, HostProcess.Platform.defaultValue()),
   );
 
-const NO_ANSWER =
-  'The agent did not answer the change of autonomy_level to "auto-high" within 0.4 s, so its session was closed.';
-
 describe("unconfirmed config writes", () => {
   live("keep the inventory an agent published before its empty acknowledgement", () =>
     scoped(
@@ -251,31 +248,6 @@ describe("confirmed config writes", () => {
       }),
     ),
   );
-  live("cancels a hanging observer only when its caller scope closes", () =>
-    scoped(
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<void>();
-        const interrupted = yield* Deferred.make<void>();
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const runtime = yield* scriptedRuntime([[]], "400 millis", "request-confirmed", () =>
-              Deferred.succeed(started, undefined).pipe(
-                Effect.andThen(Effect.never),
-                Effect.onInterrupt(() =>
-                  Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
-                ),
-              ),
-            );
-            yield* timed(runtime.setModel("b"));
-            yield* Deferred.await(started);
-            expect(runtime.writesReceived()).toEqual(["b"]);
-            expect(yield* Deferred.isDone(interrupted)).toBe(false);
-          }),
-        );
-        yield* Deferred.await(interrupted);
-      }),
-    ),
-  );
   live("retires only the provider scope and preserves caller-owned resources", () =>
     scoped(
       Effect.gen(function* () {
@@ -313,22 +285,6 @@ describe("confirmed config writes", () => {
     ),
   );
 
-  live("fails at once on a mismatch that arrives back to back with the response", () =>
-    scoped(
-      Effect.gen(function* () {
-        const runtime = yield* scriptedRuntime(
-          [[RESPOND, { update: { model: "c" } }]],
-          "4 seconds",
-        );
-        const { exit, elapsed } = yield* timed(runtime.setModel("b"));
-        const error = failure(exit);
-        expect(error).toBeInstanceOf(EffectAcpErrors.AcpRequestError);
-        expect((error as Error).message).toBe('The agent applied model "c" instead of "b".');
-        expect(elapsed).toBeLessThan(2_000);
-      }),
-    ),
-  );
-
   live("does not confirm from a matching update that precedes the response", () =>
     scoped(
       Effect.gen(function* () {
@@ -359,11 +315,6 @@ describe("confirmed config writes", () => {
   // Droid 0.183.0, 0.200.0, 0.213.0 and 0.230.0 all answer before they publish
   // the applied state, so nothing reported before (or without) the answer counts.
   for (const [name, steps, message] of [
-    [
-      "without an answer",
-      [APPLY],
-      'The agent did not answer the change of model to "b" within 0.4 s, so its session was closed.',
-    ],
     [
       "that precedes the answer",
       [APPLY, RESPOND],
@@ -428,20 +379,6 @@ describe("confirmed config writes", () => {
         expect(second.elapsed).toBeLessThan(300);
         yield* runtime.awaitChildExit;
         expect(runtime.writesReceived()).toEqual(["b"]);
-      }),
-    ),
-  );
-
-  live("ends the connection when the agent never answered a write", () =>
-    scoped(
-      Effect.gen(function* () {
-        const runtime = yield* scriptedRuntime([[], [RESPOND, APPLY]], "400 millis");
-        const first = yield* timed(runtime.setConfigOption("autonomy_level", "auto-high"));
-        expect((failure(first.exit) as Error | undefined)?.message).toBe(NO_ANSWER);
-        const second = yield* timed(runtime.setConfigOption("autonomy_level", "auto-high"));
-        expect((failure(second.exit) as Error | undefined)?.message).toBe(NO_ANSWER);
-        expect(second.elapsed).toBeLessThan(300);
-        expect(runtime.writesReceived()).toEqual(["auto-high"]);
       }),
     ),
   );

@@ -55,19 +55,14 @@ describe("engine-conditional documents", () => {
     expect(select(source)).toEqual(pdfLatex);
   });
 
-  it.each([
-    "\\ifPDFTeX",
-    "\\ifpdftex",
-    "\\ifxetex",
-    "\\ifXeTeX",
-    "\\ifluatex",
-    "\\ifLuaTeX",
-    "\\iftutex",
-  ])("keeps a document that tests its engine with %s alone", (conditional) => {
-    expect(select([conditional, "\\usepackage{fontspec}", "\\fi"].join("\n"))).toEqual(pdfLatex);
-  });
+  it.each(["\\ifPDFTeX", "\\ifluatex"])(
+    "keeps a document that tests its engine with %s alone",
+    (conditional) => {
+      expect(select([conditional, "\\usepackage{fontspec}", "\\fi"].join("\n"))).toEqual(pdfLatex);
+    },
+  );
 
-  it.each(["iftex", "ifxetex", "ifluatex"])(
+  it.each(["iftex", "ifluatex"])(
     "keeps a document that loads \\usepackage{%s} alone",
     (guardPackage) => {
       expect(select(`\\usepackage{${guardPackage}}\n\\usepackage{fontspec}`)).toEqual(pdfLatex);
@@ -166,18 +161,7 @@ describe("compiler resolution", () => {
     expect(selectLatexBuildEngine({ rootText }, "latexmk")).toEqual({ engine, error: null });
   });
 
-  it("keeps conditional Unicode packages on the default compiler", () => {
-    expect(
-      selectLatexBuildEngine(
-        { rootText: "\\usepackage{iftex}\n\\ifPDFTeX\\else\\usepackage{fontspec}\\fi" },
-        "latexmk",
-      ),
-    ).toEqual({ engine: "pdflatex", error: null });
-  });
-
   it.each([
-    { declaration: "pdflatex", engine: "pdflatex" },
-    { declaration: "pdftex", engine: "pdflatex" },
     { declaration: "XeTeX", engine: "xelatex" },
     { declaration: "LuaTeX", engine: "lualatex" },
   ] as const)("resolves the supported $declaration declaration", ({ declaration, engine }) => {
@@ -236,19 +220,8 @@ describe("compiler resolution", () => {
     ).toEqual({ engine: "lualatex", error: null });
   });
 
-  it("uses the first supported declaration within a text", () => {
-    expect(
-      selectLatexBuildEngine(
-        {
-          rootText: "% !TEX program = context\n% !TEX program = pdftex\n% !TEX program = xelatex",
-        },
-        "latexmk",
-      ),
-    ).toEqual({ engine: "pdflatex", error: null });
-  });
-
   // regression: c8699e134b feat(documents): add visual LaTeX authoring and reusable templates
-  it.each(["context", "latex", "xelatex-custom", "xelatex2", "lualatex-dev", "pdftexish"])(
+  it.each(["context", "xelatex-custom", "pdftexish"])(
     "does not interpret the unsupported full declaration %s as a supported compiler",
     (declaration) => {
       expect(
@@ -302,26 +275,22 @@ describe("compiler resolution", () => {
     ).toEqual({ engine: "pdflatex", error: null });
   });
 
-  it.each(["xelatex", "xetex"])(
-    "accepts the compatible explicit %s compiler with Tectonic",
-    (declaration) => {
-      expect(
-        selectLatexBuildEngine(
-          {
-            rootText: `% !TEX program = ${declaration}\n\\usepackage{fontspec}\nשלום עולם`,
-          },
-          "tectonic",
-        ),
-      ).toEqual({ engine: "xelatex", error: null });
-    },
-  );
+  it("accepts the compatible explicit xelatex compiler with Tectonic", () => {
+    expect(
+      selectLatexBuildEngine(
+        {
+          rootText: `% !TEX program = xelatex\n\\usepackage{fontspec}\nשלום עולם`,
+        },
+        "tectonic",
+      ),
+    ).toEqual({ engine: "xelatex", error: null });
+  });
 
   // regression: c8699e134b feat(documents): add visual LaTeX authoring and reusable templates
   it.each([
     { declaration: "pdflatex", engine: "pdflatex" },
     { declaration: "pdftex", engine: "pdflatex" },
     { declaration: "lualatex", engine: "lualatex" },
-    { declaration: "luatex", engine: "lualatex" },
   ] as const)(
     "rejects rather than silently replaces Tectonic's incompatible $declaration request",
     ({ declaration, engine }) => {

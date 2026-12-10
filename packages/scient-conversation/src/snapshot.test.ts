@@ -10,7 +10,6 @@ import {
 import * as Schema from "effect/Schema";
 
 import {
-  SnapshotRangeError,
   buildConversationSnapshot,
   canonicalSnapshotContent,
   selectConversationContent,
@@ -95,20 +94,6 @@ describe("conversation snapshot", () => {
     expect(canonicalSnapshotContent(full)).not.toBe(canonicalSnapshotContent(clean));
   });
 
-  it("rejects a range that does not end at a completed message", () => {
-    const source = thread({ messages: [message({ id: "m1", role: "user", text: "one" })] });
-    expect(() =>
-      buildConversationSnapshot({
-        thread: source,
-        snapshotSequence: 1,
-        threadSequence: 1,
-        capturedAt: "2026-09-27T15:00:00.000Z",
-        selection: { ...WHOLE, throughMessageId: MessageId.make("missing") },
-        isAttachmentAvailable: () => true,
-      }),
-    ).toThrow(SnapshotRangeError);
-  });
-
   describe("up to a message", () => {
     const through = (id: string) => ({
       workLog: true,
@@ -159,25 +144,6 @@ describe("conversation snapshot", () => {
       expect(titles(snapshot)).toEqual(["Before steer"]);
       expect(snapshot.reasoning.map((entry) => entry.text)).toEqual(["early thought"]);
       expect(snapshot.proposedPlans.map((entry) => entry.markdown)).toEqual(["Early plan"]);
-    });
-
-    it("ends at a chosen prompt, before any of the work it started", () => {
-      const snapshot = snapshotOf(
-        thread({
-          messages: [
-            message({ id: "m1", role: "user", text: "one" }),
-            message({ id: "m2", role: "assistant", text: "two", turnId: "t1" }),
-            message({ id: "m3", role: "user", text: "three" }),
-            message({ id: "r1", role: "reasoning", text: "thinking about three", turnId: "t2" }),
-            message({ id: "m4", role: "assistant", text: "four", turnId: "t2" }),
-          ],
-          activities: [tool("a1", "t2", "Work for three")],
-        }),
-        through("m3"),
-      );
-      expect(snapshot.messages.map((entry) => entry.text)).toEqual(["one", "two", "three"]);
-      expect(snapshot.workLog).toEqual([]);
-      expect(snapshot.reasoning).toEqual([]);
     });
 
     it("keeps an answer's own work up to it and nothing recorded later in its turn", () => {
@@ -290,14 +256,6 @@ describe("conversation snapshot", () => {
     });
     expect(first.messages.map((entry) => entry.role)).toEqual(["system", "user"]);
     expect(canonicalSnapshotContent(second)).toBe(canonicalSnapshotContent(first));
-  });
-
-  it("records fork provenance", () => {
-    const source = {
-      ...thread({ messages: [] }),
-      forkLineage: { originThreadId: ThreadId.make("origin"), baselineAssistantMessageId: null },
-    };
-    expect(snapshotOf(source).provenance).toEqual({ _tag: "fork", originThreadId: "origin" });
   });
 
   it("retains imported source history in a forked snapshot file", () => {

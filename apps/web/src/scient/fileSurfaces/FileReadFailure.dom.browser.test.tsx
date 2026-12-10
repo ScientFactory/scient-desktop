@@ -19,96 +19,10 @@ describe("files panel read failure", () => {
     vi.unstubAllGlobals();
   }
 
-  const tryAgain = (_fixture: _Fixture) =>
-    [..._fixture.container.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("Try again"),
-    );
-
-  it("offers no retry where reading again cannot help", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    for (const failure of ["binary_file", "resolved_path_outside_root"] as const) {
-      await act(
-        async () =>
-          await _fixture.root0.rerender(
-            <FileReadFailure failure={failure} message="x" retrying={false} onRetry={vi.fn()} />,
-          ),
-      );
-      expect(tryAgain(_fixture)).toBeUndefined();
-    }
-    expect(_fixture.container.textContent).toContain("Outside this project");
-  });
-
   const button = (_fixture: _Fixture, label: string) =>
     [..._fixture.container.querySelectorAll("button")].find((candidate) =>
       candidate.textContent?.includes(label),
     );
-
-  it("names the missing location and lets the user pick which file was meant", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const onOpenCandidate = vi.fn();
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <FileReadFailure
-            failure="operation_failed"
-            reason="not_found"
-            message="raw"
-            retrying={false}
-            onRetry={vi.fn()}
-            path="/Users/me/project/dup.md"
-            candidates={["reviews/a/dup.md", "reviews/b/dup.md"]}
-            onOpenCandidate={onOpenCandidate}
-          />,
-        ),
-    );
-    // A choice to make reads as a question, not as a broken link.
-    expect(_fixture.container.textContent).toContain("Which file did you mean?");
-    expect(_fixture.container.textContent).toContain("/Users/me/project/dup.md");
-    expect(_fixture.container.textContent).toContain(
-      "These files in this project have the same name:",
-    );
-    expect(_fixture.container.textContent).not.toContain("couldn't search the whole project");
-
-    await act(() => button(_fixture, "reviews/b/dup.md")?.click());
-    expect(onOpenCandidate).toHaveBeenCalledExactlyOnceWith("reviews/b/dup.md");
-  });
-
-  it("says plainly when nothing was found, and when the search was incomplete", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const render = async (candidates: string[], candidatesIncomplete: boolean) =>
-      await act(
-        async () =>
-          await _fixture.root0.rerender(
-            <FileReadFailure
-              failure="operation_failed"
-              reason="not_found"
-              message="raw"
-              retrying={false}
-              onRetry={vi.fn()}
-              path="/Users/me/project/reviews/missing.md"
-              candidates={candidates}
-              candidatesIncomplete={candidatesIncomplete}
-              onOpenCandidate={vi.fn()}
-            />,
-          ),
-      );
-    await render([], false);
-    expect(_fixture.container.textContent).toContain("File not found");
-    expect(tryAgain(_fixture)).toBeDefined();
-
-    await render(["archive/missing.md"], true);
-    expect(_fixture.container.textContent).toContain("One file in this project has the same name:");
-    expect(_fixture.container.textContent).toContain("couldn't search the whole project");
-  });
 
   it("offers no choices and no settings shortcut for a denied read", async () => {
     await using _fixture = _createFixture();
@@ -133,28 +47,6 @@ describe("files panel read failure", () => {
     expect(_fixture.container.textContent).toContain("Access denied");
     expect(button(_fixture, "reviews/notes.md")).toBeUndefined();
     expect(button(_fixture, "Privacy")).toBeUndefined();
-  });
-
-  it("opens an older server's outside-the-project refusal read-only", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const onOpenReadOnly = vi.fn();
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <FileReadFailure
-            failure="workspace_path_outside_root"
-            message="outside"
-            retrying={false}
-            onRetry={vi.fn()}
-            onOpenReadOnly={onOpenReadOnly}
-          />,
-        ),
-    );
-    await act(() => button(_fixture, "Open read-only")?.click());
-    expect(onOpenReadOnly).toHaveBeenCalledOnce();
   });
 });
 

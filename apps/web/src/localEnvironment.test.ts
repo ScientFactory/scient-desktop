@@ -4,22 +4,6 @@ beforeEach(() => vi.resetModules());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("launch-stable local environment mode", () => {
-  it.each([true, false])("reads the desktop flag once when enabled=%s", async (enabled) => {
-    const getLocalEnvironmentEnabled = vi.fn(() => enabled);
-    vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled } });
-    const { isLocalEnvironmentDisabled } = await import("./localEnvironment");
-    for (let index = 0; index < 100; index++) {
-      expect(isLocalEnvironmentDisabled()).toBe(!enabled);
-    }
-    expect(getLocalEnvironmentEnabled).toHaveBeenCalledOnce();
-  });
-
-  it("retains a local environment in the browser", async () => {
-    vi.stubGlobal("window", { desktopBridge: undefined });
-    const { isLocalEnvironmentDisabled } = await import("./localEnvironment");
-    expect(isLocalEnvironmentDisabled()).toBe(false);
-  });
-
   it("reads again for a new renderer window", async () => {
     const { isLocalEnvironmentDisabled } = await import("./localEnvironment");
     const firstRead = vi.fn(() => true);

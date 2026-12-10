@@ -1,25 +1,36 @@
 import {
+  AuthProvidersManageScope,
   type EnvironmentId,
+  isManagedDriverAllowed,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";
 import { providerConnectionPresentation } from "../../scient/providerConnection/providerConnectionPresentation";
 import { needsFirstModel } from "../../scient/providerConnection/modelSetupState"; // SCIENT-FORK
 import { providerStatusMessageText } from "../../scient/providerConnection/providerStatusMessageCopy";
+import { recordCredentialRepair } from "../../scient/analytics/accountBrowserAnalytics"; // SCIENT-FORK
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { welcomeGuidesInstance } from "../../onboarding/welcomePage.logic";
 import { formatProviderDriverKindLabel } from "../../providerModels";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 // SCIENT-FORK:START — Only the provider on this desktop can offer its app update.
 import { ProviderAppUpdateButton } from "../../scient/desktopUpdate/ProviderAppUpdateButton";
+// A provider's own message keeps its own direction.
+import { textDirection } from "~/textDirection";
+import { ProviderSignInReportButton } from "../../scient/providerConnection/ProviderSignInReport";
 // SCIENT-FORK:END
 
 function isExpectedAssistedLifecycleState(status: ServerProvider): boolean {
@@ -146,6 +157,17 @@ export function hasProviderSetup(status: ServerProvider): boolean {
   );
 }
 
+/**
+ * What the Welcome page can do for a provider the server can set up: install a CLI that was never
+ * installed, or sign in a signed-out one. Null for every other state, which keeps its usual banner.
+ */
+export function welcomeSetupFor(status: ServerProvider): "install" | "signIn" | null {
+  if (!status.installed) return status.setup?.canInstall === true ? "install" : null;
+  return status.auth.status === "unauthenticated" && status.setup?.canAuthenticate === true
+    ? "signIn"
+    : null;
+}
+
 /** Components pass `useMessages()` so the message follows a language switch. */
 export function getProviderStatusMessage(
   status: ServerProvider,
@@ -193,7 +215,11 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const navigate = useNavigate();
+  const { environments } = useEnvironments();
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
+  // Welcome refuses Set up without this, so the banner offers it only with it.
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     label: "Refresh provider status",
   });
@@ -217,9 +243,96 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+  const lifecycleFailureMessage = providerLifecycleFailureMessage(status);
+  // SCIENT-FORK: a failed Scient setup or sign-in shows its own reason, not the Set up prompt.
+  const setup =
+    canManageProviders && lifecycleFailureMessage === null ? welcomeSetupFor(status) : null;
+  // SCIENT-FORK:START — a signed-out agent's banner prompts a sign-in; each answer is recorded.
+  const signedOut =
+    setup === "signIn" ||
+    (lifecycleFailureMessage === null &&
+      status.status === "error" &&
+      status.auth.status === "unauthenticated");
+  const answerSignIn = (action: "opened" | "dismissed") => {
+    if (signedOut)
+      recordCredentialRepair(
+        environmentId,
+        { surface: "composer", credentialKind: "provider", credentialOwner: status.driver },
+        action,
+        action === "dismissed" ? "ok" : undefined,
+      );
+  };
+  const dismiss = () => {
+    answerSignIn("dismissed");
+    onDismiss();
+  };
+  // SCIENT-FORK:END
+  // Welcome sets up only its first-class rows; another instance opens its own provider settings.
+  const openSetup = () => {
+    const policy = appAtomRegistry.get(
+      serverEnvironment.configValueAtom(environmentId),
+    )?.managedPolicy;
+    const allowed = (
+      appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? []
+    ).filter((provider) => isManagedDriverAllowed(policy, provider.driver));
+    const instanceId = status.instanceId;
+    if (welcomeGuidesInstance(allowed, instanceId)) {
+      void navigate({
+        to: "/welcome",
+        search: { setup: instanceId },
+        hash: `agents:${environmentId}`,
+      });
+    } else {
+      void navigate({ to: "/settings/providers", search: { environmentId, instanceId } });
+    }
+  };
+  if (setup !== null) {
+    const computer =
+      environments.find((environment) => environment.environmentId === environmentId)?.label ??
+      gt`this computer`;
+    return (
+      <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">
+        <Alert role="status" surface="glass" controlAlignment="first-line">
+          <InfoIcon />
+          <AlertTitle>
+            {setup === "install"
+              ? gt`${{ provider: providerName }} is not set up on ${{ computer }}`
+              : gt`${{ provider: providerName }} is not signed in on ${{ computer }}`}
+          </AlertTitle>
+          <AlertDescription>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>
+                {setup === "install"
+                  ? gt`Install it and sign in. It takes about a minute.`
+                  : gt`Sign in to use it here.`}
+              </span>
+              <Button
+                size="xs"
+                onClick={() => {
+                  answerSignIn("opened");
+                  openSetup();
+                }}
+              >
+                {gt`Set up ${{ provider: providerName }}`}
+              </Button>
+            </div>
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              aria-label={gt`Dismiss ${{ provider: providerName }} setup`}
+              onClick={dismiss}
+              size="icon-xs"
+              variant="ghost-muted"
+            >
+              <XIcon />
+            </Button>
+          </AlertAction>
+        </Alert>
+      </div>
+    );
+  }
   const runtimeFailed = status.connection?.runtime?.operation?.status === "failed";
   const connectionFailed = status.connection?.operation?.status === "failed";
-  const lifecycleFailureMessage = providerLifecycleFailureMessage(status);
   const isUnauthenticated =
     !lifecycleFailureMessage &&
     status.status === "error" &&
@@ -255,7 +368,9 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertDescription>
           <div className="flex flex-col gap-2">
             <SharedTooltipTrigger
-              render={<div className="line-clamp-3" />}
+              // SCIENT-FORK:START — a provider's own message reads and aligns in its language.
+              render={<div className="line-clamp-3" dir={textDirection(message)} />}
+              // SCIENT-FORK:END
               label={message}
               className="whitespace-pre-wrap"
             >
@@ -268,8 +383,18 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             />
             {/* SCIENT-FORK:END */}
             <div className="flex flex-wrap items-center justify-end gap-3">
+              {/* SCIENT-FORK:START — report a failed sign-in to the Scient team. */}
+              {connectionFailed || isUnauthenticated ? (
+                <ProviderSignInReportButton provider={status} />
+              ) : null}
+              {/* SCIENT-FORK:END */}
               {onOpenProviderSetup && hasProviderSetup(status) ? (
-                <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
+                <InlineButton
+                  onClick={() => {
+                    answerSignIn("opened");
+                    onOpenProviderSetup(status.instanceId);
+                  }}
+                >
                   <T>Open provider setup</T>
                 </InlineButton>
               ) : null}
@@ -297,7 +422,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
                     ? gt`Dismiss ${{ provider: providerName }} provider ready`
                     : gt`Dismiss ${{ provider: providerName }} provider disabled`
             }
-            onClick={onDismiss}
+            onClick={dismiss}
             size="icon-xs"
             variant="ghost-muted"
           >

@@ -87,6 +87,8 @@ export function showComputeQuote(input: {
   };
   const pulseEnded = () => {
     pulse = null;
+    // The citation highlight paints only under this attribute (index.css).
+    delete source.dataset.citationHighlighted;
     if (highlight !== null && CSS.highlights.get(HIGHLIGHT_NAME) === highlight) {
       CSS.highlights.delete(HIGHLIGHT_NAME);
     }
@@ -96,6 +98,7 @@ export function showComputeQuote(input: {
     if (typeof Highlight === "undefined" || typeof CSS === "undefined" || !CSS.highlights) return;
     highlight = new Highlight(area);
     CSS.highlights.set(HIGHLIGHT_NAME, highlight);
+    source.dataset.citationHighlighted = "true";
     if (pulse !== null) return;
     pulse = source.animate(
       [

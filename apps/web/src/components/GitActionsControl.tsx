@@ -215,7 +215,7 @@ const inlineSuccessExpiresAt = () => Date.now() + GIT_ACTION_SUCCESS_VISIBLE_MS;
 
 type RefreshVcsStatus = (target: {
   readonly environmentId: ScopedThreadRef["environmentId"];
-  readonly input: { readonly cwd: string };
+  readonly input: { readonly cwd: string; readonly omitResult?: boolean };
 }) => Promise<unknown>;
 
 function requestVcsStatusRefresh(
@@ -226,7 +226,7 @@ function requestVcsStatusRefresh(
   if (environmentId === null || cwd === null) {
     return;
   }
-  void refresh({ environmentId, input: { cwd } });
+  void refresh({ environmentId, input: { cwd, omitResult: true } });
 }
 const RUNNING_SOURCE_CONTROL_ACTIONS = ["runStackedAction", "pull", "publishRepository"] as const;
 
@@ -380,7 +380,9 @@ function GitActionProgressButtonContent({
       role="status"
     >
       <Spinner aria-hidden="true" className="row-start-1 -mx-0.5 shrink-0" />
-      <p className={cn("row-start-1 min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+      <p
+        className={cn("row-start-1 min-w-0 truncate text-start", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+      >
         {progress.status}
       </p>
       <GitActionElapsedTime
@@ -396,7 +398,7 @@ function GitActionProgressButtonContent({
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p className="truncate pt-0.5 text-start text-2xs font-normal text-muted-foreground" />
             }
             label={progress.output}
             side="bottom"
@@ -420,7 +422,7 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
       role="status"
     >
       <CheckIcon aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-      <p className={cn("min-w-0 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+      <p className={cn("min-w-0 truncate text-start", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
         {success.title}
       </p>
       <div
@@ -432,7 +434,7 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p className="truncate pt-0.5 text-start text-2xs font-normal text-muted-foreground" />
             }
             label={success.description}
             side="bottom"
@@ -455,7 +457,8 @@ interface PublishRepositoryDialogProps {
   readonly offeredProviders: OfferedSourceControlProviders | undefined;
 }
 
-export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
+// SCIENT-FORK: exported for Scient's publish-repository dialog tests.
+function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const gt = useGT();
   const messages = useMessages();
   const openLink = useOpenLink(props.threadRef);
@@ -674,7 +677,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   return (
                     <div
                       key={option.value}
-                      className="relative flex cursor-not-allowed items-center gap-3 rounded-lg border border-border bg-background px-3 py-3 text-left opacity-64 dark:border-transparent dark:bg-white/[0.035]"
+                      className="relative flex cursor-not-allowed items-center gap-3 rounded-lg border border-border bg-background px-3 py-3 text-start opacity-64 dark:border-transparent dark:bg-white/[0.035]"
                     >
                       <option.Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden />
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
@@ -719,7 +722,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     key={option.value}
                     value={option.value}
                     className={cn(
-                      "relative flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-3 text-left outline-none transition-[background-color,border-color,box-shadow]",
+                      "relative flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-3 text-start outline-none transition-[background-color,border-color,box-shadow]",
                       "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                       isSelected
                         ? "border-primary bg-background shadow-sm ring-2 ring-inset ring-primary/35 dark:border-transparent dark:bg-primary/10 dark:shadow-none dark:ring-1 dark:ring-primary/30"
@@ -745,7 +748,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 <T>Repository</T>
               </label>
               <div className="flex items-stretch overflow-hidden rounded-md border border-input bg-background focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring">
-                <span className="flex shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
+                <span className="flex shrink-0 items-center gap-1.5 border-e border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
                   <currentPublishProvider.Icon className="size-3.5" />
                   {publishHost}/
                 </span>
@@ -810,7 +813,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       key={option.value}
                       value={option.value}
                       className={cn(
-                        "relative flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-left outline-none transition-[background-color,border-color,box-shadow]",
+                        "relative flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-start outline-none transition-[background-color,border-color,box-shadow]",
                         "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                         isSelected
                           ? "border-primary bg-background shadow-sm ring-2 ring-inset ring-primary/35 dark:border-transparent dark:bg-primary/10 dark:shadow-none dark:ring-1 dark:ring-primary/30"
@@ -842,7 +845,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 <ChevronDownIcon
                   className={cn(
                     "size-3.5 transition-transform",
-                    publishAdvancedOpen ? "" : "-rotate-90",
+                    publishAdvancedOpen ? "" : "-rotate-90 rtl:rotate-90",
                   )}
                 />
                 <T context="publish dialog section of advanced options">Advanced</T>
@@ -1126,27 +1129,61 @@ function CheckoutGitActionsControl({
       : gt`vs ${{ ref: resolvedChangesTotals.baseRef }}`
     : null;
 
-  const [selectionBranch, setSelectionBranch] = useState(gitStatusForActions?.refName ?? null);
+  const commitFilesStatusQuery = useEnvironmentQuery(
+    isCommitDialogOpen && activeEnvironmentId !== null && gitCwd !== null
+      ? vcsEnvironment.status({
+          environmentId: activeEnvironmentId,
+          input: { cwd: gitCwd, omitWorkingTreeFiles: false },
+        })
+      : null,
+  );
+  const fullCommitFilesStatus = isCommitDialogOpen ? commitFilesStatusQuery.data : null;
+  // Retained full-file status can lag behind slim status across the idle TTL after a branch change.
+  const hasStaleBranchFullStatus =
+    fullCommitFilesStatus !== null &&
+    gitStatusForActions !== null &&
+    fullCommitFilesStatus.refName !== gitStatusForActions.refName;
+  const commitFilesStatus = hasStaleBranchFullStatus
+    ? gitStatusForActions
+    : (fullCommitFilesStatus ?? gitStatusForActions);
+  const commitDialogIsDefaultRef = commitFilesStatus?.isDefaultRef ?? false;
+  const hasFullCommitFiles =
+    commitFilesStatus !== null && commitFilesStatus.workingTree.filesOmitted !== true;
+  const isAwaitingBranchCommitFiles = hasStaleBranchFullStatus && !hasFullCommitFiles;
+  const [selectionBranch, setSelectionBranch] = useState(commitFilesStatus?.refName ?? null);
   // Status can announce the checkout before the commit action reports its outcome.
   if (
-    gitStatusForActions &&
-    selectionBranch !== gitStatusForActions.refName &&
+    !isAwaitingBranchCommitFiles &&
+    commitFilesStatus &&
+    selectionBranch !== commitFilesStatus.refName &&
     featureCommitSelection?.createdBranch !== null
   ) {
-    setSelectionBranch(gitStatusForActions.refName);
+    setSelectionBranch(commitFilesStatus.refName);
     setFeatureCommitSelection(null);
-    if (featureCommitSelection?.createdBranch !== gitStatusForActions.refName) {
+    if (featureCommitSelection?.createdBranch !== commitFilesStatus.refName) {
       setExcludedFiles(new Set());
     }
   }
-  const allFiles = gitStatusForActions?.workingTree.files ?? [];
+  const rawCommitFilesError = isCommitDialogOpen
+    ? (commitFilesStatusQuery.error ?? (!hasFullCommitFiles ? gitStatusError : null) ?? null)
+    : null;
+  const isCommitFilesLoading =
+    isCommitDialogOpen &&
+    ((Boolean(commitFilesStatusQuery.isPending) &&
+      (!hasFullCommitFiles || rawCommitFilesError !== null)) ||
+      (commitFilesStatus !== null && !hasFullCommitFiles && rawCommitFilesError === null));
+  const commitFilesError = isCommitFilesLoading ? null : rawCommitFilesError;
+  const hasCurrentCommitFiles = hasFullCommitFiles && rawCommitFilesError === null;
+  const allFiles = hasCurrentCommitFiles ? commitFilesStatus.workingTree.files : [];
   // Changed-file paths are repository-relative, so they must resolve against
   // the worktree root from the same status snapshot, not the project cwd.
-  const workingTreeRoot = gitStatusForActions?.workingTree.rootPath ?? null;
+  const workingTreeRoot = commitFilesStatus?.workingTree.rootPath ?? null;
   // A stash can temporarily hide excluded paths. Only current files affect the commit.
   const selectedFiles = allFiles.filter((f) => !excludedFiles.has(f.path));
   const allSelected = selectedFiles.length === allFiles.length;
   const noneSelected = selectedFiles.length === 0;
+  const selectedInsertions = selectedFiles.reduce((sum, f) => sum + f.insertions, 0);
+  const selectedDeletions = selectedFiles.reduce((sum, f) => sum + f.deletions, 0);
 
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
@@ -1233,7 +1270,7 @@ function CheckoutGitActionsControl({
       return false;
     const actionStatus = statusOverride ?? gitStatusForActions;
     const actionBranch = actionStatus?.refName ?? null;
-    const actionIsDefaultBranch = featureBranch ? false : isDefaultRef;
+    const actionIsDefaultBranch = featureBranch ? false : (actionStatus?.isDefaultRef ?? false);
     const actionCanCommit =
       action === "commit" || action === "commit_push" || action === "commit_push_pr";
     const includesCommit =
@@ -1358,7 +1395,7 @@ function CheckoutGitActionsControl({
   };
 
   const runDialogAction = async (featureBranch: boolean) => {
-    if (!isCommitDialogOpen) return;
+    if (!isCommitDialogOpen || !hasCurrentCommitFiles || noneSelected) return;
     const commitMessage = dialogCommitMessage.trim();
 
     setIsCommitDialogOpen(false);
@@ -1369,6 +1406,8 @@ function CheckoutGitActionsControl({
       action: "commit",
       ...(commitMessage ? { commitMessage } : {}),
       ...(!allSelected ? { filePaths: selectedFiles.map((f) => f.path) } : {}),
+      ...(commitFilesStatus?.refName ? { expectedBranch: commitFilesStatus.refName } : {}),
+      statusOverride: commitFilesStatus,
       featureBranch,
       skipDefaultBranchPrompt: featureBranch,
     });
@@ -1460,7 +1499,7 @@ function CheckoutGitActionsControl({
     }
     const target = joinDiffFilePath(workingTreeRoot, filePath);
     void (async () => {
-      const result = await openInPreferredEditor(target);
+      const result = await openInPreferredEditor(target, { exactPath: true });
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
         return;
       }
@@ -1540,7 +1579,7 @@ function CheckoutGitActionsControl({
                   <MenuItemLabel>{item.label}</MenuItemLabel>
                 </MenuItem>
               </PopoverTrigger>
-              <PopoverPopup tooltipStyle side="left" align="center">
+              <PopoverPopup tooltipStyle side="inline-start" align="center">
                 {disabledReason}
               </PopoverPopup>
             </Popover>
@@ -1608,7 +1647,7 @@ function CheckoutGitActionsControl({
           onClick={initializeGit}
         >
           <GitBranchPlusIcon className="size-3.5" aria-hidden />
-          <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+          <span className={cn("ms-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
             {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
           </span>
         </ThreadDetailsControl>
@@ -1662,8 +1701,8 @@ function CheckoutGitActionsControl({
                 />
                 <span
                   className={cn(
-                    "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
-                    cn("not-sr-only ml-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
+                    "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ms-0.5",
+                    cn("not-sr-only ms-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
                   )}
                 >
                   {quickAction.label}
@@ -1695,8 +1734,8 @@ function CheckoutGitActionsControl({
               />
               <span
                 className={cn(
-                  "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
-                  cn("not-sr-only ml-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
+                  "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ms-0.5",
+                  cn("not-sr-only ms-0 truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
                 )}
               >
                 {quickAction.label}
@@ -1779,8 +1818,14 @@ function CheckoutGitActionsControl({
                   {changesBaseLabel}
                 </SharedTooltipTrigger>
               ) : null}
-              <span className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
+              <span
+                role="group"
+                aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
+                className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
+              >
                 <span
+                  dir="ltr"
+                  aria-hidden="true"
                   className={
                     changesTotals.insertions
                       ? "text-diff-addition-foreground"
@@ -1790,6 +1835,8 @@ function CheckoutGitActionsControl({
                   +{formatDiffCount(changesTotals.insertions)}
                 </span>
                 <span
+                  dir="ltr"
+                  aria-hidden="true"
                   className={
                     changesTotals.deletions
                       ? "text-diff-deletion-foreground"
@@ -1841,10 +1888,10 @@ function CheckoutGitActionsControl({
                 </span>
                 <span className="flex items-center justify-between gap-2">
                   <span className="font-medium">
-                    {gitStatusForActions?.refName ?? gt`(detached HEAD)`}
+                    {commitFilesStatus?.refName ?? gt`(detached HEAD)`}
                   </span>
-                  {isDefaultRef && (
-                    <span className="text-right text-warning">
+                  {commitDialogIsDefaultRef && (
+                    <span className="text-end text-warning">
                       <T>Default branch</T>
                     </span>
                   )}
@@ -1888,7 +1935,28 @@ function CheckoutGitActionsControl({
                     </Button>
                   )}
                 </div>
-                {!gitStatusForActions || allFiles.length === 0 ? (
+                {isCommitFilesLoading ? (
+                  <div className="flex items-center py-2">
+                    <Spinner size="sm" />
+                  </div>
+                ) : commitFilesError !== null ? (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                  >
+                    <span className="min-w-0 break-words">{commitFilesError}</span>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        commitFilesStatusQuery.refresh();
+                        if (gitStatusError !== null) gitStatusQuery.refresh();
+                      }}
+                    >
+                      <T>Retry</T>
+                    </Button>
+                  </div>
+                ) : !hasCurrentCommitFiles || allFiles.length === 0 ? (
                   <p className="font-medium">
                     <T context="no files">none</T>
                   </p>
@@ -1923,9 +1991,14 @@ function CheckoutGitActionsControl({
                                 )}
                                 <button
                                   type="button"
-                                  className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left enabled:cursor-pointer"
+                                  className="flex min-w-0 flex-1 items-center justify-between gap-3 text-start enabled:cursor-pointer"
                                   disabled={!canOperateThread || workingTreeRoot === null}
                                   aria-label={gt`Open ${{ path: file.path }} in editor`}
+                                  aria-description={
+                                    isExcluded
+                                      ? undefined
+                                      : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+                                  }
                                   onClick={() => openChangedFileInEditor(file.path)}
                                 >
                                   <StartTruncatedPath
@@ -1939,11 +2012,11 @@ function CheckoutGitActionsControl({
                                       </span>
                                     ) : (
                                       <>
-                                        <span className="text-diff-addition">
+                                        <span dir="ltr" className="text-diff-addition">
                                           +{formatDiffCount(file.insertions)}
                                         </span>
                                         <span className="text-muted-foreground"> / </span>
-                                        <span className="text-diff-deletion">
+                                        <span dir="ltr" className="text-diff-deletion">
                                           -{formatDiffCount(file.deletions)}
                                         </span>
                                       </>
@@ -1956,13 +2029,20 @@ function CheckoutGitActionsControl({
                         </div>
                       </ScrollArea>
                     </div>
-                    <div className="flex justify-end font-mono">
-                      <span className="text-diff-addition">
-                        +{formatDiffCount(selectedFiles.reduce((sum, f) => sum + f.insertions, 0))}
+                    <div
+                      role="group"
+                      aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
+                      className="flex justify-end font-mono"
+                    >
+                      <span dir="ltr" aria-hidden="true" className="text-diff-addition">
+                        +{formatDiffCount(selectedInsertions)}
                       </span>
-                      <span className="text-muted-foreground"> / </span>
-                      <span className="text-diff-deletion">
-                        -{formatDiffCount(selectedFiles.reduce((sum, f) => sum + f.deletions, 0))}
+                      <span aria-hidden="true" className="text-muted-foreground">
+                        {" "}
+                        /{" "}
+                      </span>
+                      <span dir="ltr" aria-hidden="true" className="text-diff-deletion">
+                        -{formatDiffCount(selectedDeletions)}
                       </span>
                     </div>
                   </div>
@@ -2043,7 +2123,7 @@ function CheckoutGitActionsControl({
           </DialogHeader>
           <DialogFooter variant="bare" className="sm:items-center">
             <Button
-              className="w-full sm:mr-auto sm:w-auto"
+              className="w-full sm:me-auto sm:w-auto"
               variant="outline"
               size="sm"
               onClick={() => setPendingDefaultBranchAction(null)}

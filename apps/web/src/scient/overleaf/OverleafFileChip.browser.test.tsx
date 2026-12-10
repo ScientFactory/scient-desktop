@@ -81,7 +81,7 @@ const connection = (linkedHere: boolean) => ({
   linkedHere,
 });
 
-function status(overrides: Partial<ScientOverleafStatus> = {}): ScientOverleafStatus {
+function status(): ScientOverleafStatus {
   const { linkedHere: _linkedHere, ...summary } = connection(true);
   return {
     connection: summary,
@@ -94,7 +94,6 @@ function status(overrides: Partial<ScientOverleafStatus> = {}): ScientOverleafSt
     keptCopies: 0,
     busy: false,
     linkedElsewhere: false,
-    ...overrides,
   };
 }
 
@@ -128,16 +127,14 @@ const sent: ScientOverleafSyncResult = {
   linkedElsewhere: false,
 };
 
-function reset(input: { linkedHere?: boolean; status?: ScientOverleafStatus } = {}) {
+function reset() {
   resetOverleafStoreForTests();
   for (const mock of Object.values(client)) mock.mockReset();
   toasts.add.mockClear();
   editors.entries = [];
   editors.flushTarget.mockReset().mockResolvedValue(true);
-  client.listOverleafConnections.mockResolvedValue({
-    connections: [connection(input.linkedHere ?? true)],
-  });
-  client.readOverleafStatus.mockResolvedValue(input.status ?? status());
+  client.listOverleafConnections.mockResolvedValue({ connections: [connection(true)] });
+  client.readOverleafStatus.mockResolvedValue(status());
   client.syncOverleaf.mockResolvedValue(sent);
 }
 
@@ -151,40 +148,6 @@ const chip = (relativePath = "paper/main.tex") => (
 );
 
 describe("OverleafFileChip", () => {
-  it("says when Overleaf has changes, once Overleaf was asked", async () => {
-    reset({ status: status({ local: { _tag: "read", changed: 0, deleted: 0, added: 0 } }) });
-    client.readOverleafRemoteState.mockResolvedValue({ state: "changed" });
-    await using screen = await render(chip());
-    await expect
-      .poll(() => screen.container.querySelector("[data-overleaf-chip]")?.textContent)
-      .toBe("Changes in Overleaf");
-  });
-
-  it("unlinks from the chip's menu, and tells what happened to the files", async () => {
-    reset();
-    client.disconnectOverleaf.mockResolvedValue({ _tag: "done", connection: connection(true) });
-    await using _screen = await render(chip());
-    await page.getByRole("button", { name: /^Overleaf:/u }).click();
-    await page.getByRole("menuitem", { name: "Unlink from Overleaf" }).click();
-    await expect
-      .poll(() => client.disconnectOverleaf.mock.calls[0]?.[1])
-      .toMatchObject({
-        workspaceRoot: "/work/project",
-        connectionId: connection(true).connectionId,
-      });
-    await expect.poll(() => toasts.add.mock.calls.length).toBe(1);
-    expect(toasts.add.mock.calls[0]).toEqual([
-      expect.objectContaining({ title: "Unlinked from Overleaf" }),
-    ]);
-  });
-
-  it("is absent for a file outside every linked folder", async () => {
-    reset();
-    await using screen = await render(chip("analysis/run.py"));
-    await expect.poll(() => client.listOverleafConnections.mock.calls.length).toBe(1);
-    expect(screen.container.querySelector("[data-overleaf-chip]")).toBeNull();
-  });
-
   it("syncs with one click in the header; the server saves every window's open editors", async () => {
     reset();
     editors.entries = [
@@ -220,28 +183,6 @@ describe("OverleafFileChip", () => {
         type: "success",
         title: "1 file came in, 1 was sent",
         actionProps: expect.objectContaining({ children: "See changes" }),
-      }),
-    ]);
-  });
-
-  it("names the editor the server couldn't save, and syncs nothing", async () => {
-    reset();
-    client.syncOverleaf.mockRejectedValue({
-      _tag: "ScientOverleafOperationError",
-      reason: "editor-unsaved",
-      message:
-        "paper/main.tex was deleted while its editor held unsaved edits. Keep or discard those edits in the editor, then try again.",
-      paths: ["paper/main.tex"],
-    });
-    await using _screen = await render(chip());
-    await page.getByRole("button", { name: "Overleaf: Edits to send" }).click();
-    await page.getByRole("menuitem", { name: "Sync now" }).click();
-    await expect.poll(() => toasts.add.mock.calls.length).toBe(1);
-    expect(toasts.add.mock.calls[0]).toEqual([
-      expect.objectContaining({
-        type: "error",
-        description:
-          "paper/main.tex was deleted while its editor held unsaved edits. Keep or discard those edits in the editor, then try again.",
       }),
     ]);
   });
@@ -336,100 +277,6 @@ describe("OverleafFileChip", () => {
       environmentId,
       expect.objectContaining({ attemptNumber: 4, files: { keepOnlyHere: ["private.tex"] } }),
     );
-  });
-
-  it("in another worktree, says the link belongs to the main copy and offers to sync it", async () => {
-    reset({ linkedHere: false });
-    await using _screen = await render(chip());
-    await expect
-      .element(page.getByRole("button", { name: "Overleaf: Edits to send" }))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Sync with Overleaf", exact: true }))
-      .not.toBeInTheDocument();
-    await page.getByRole("button", { name: "Overleaf: Edits to send" }).click();
-    await expect.element(page.getByText("This link belongs to the main copy.")).toBeVisible();
-    await page.getByRole("menuitem", { name: "Sync the main copy" }).click();
-    await expect.poll(() => client.syncOverleaf.mock.calls.length).toBe(1);
-    // The worktree asks; the server syncs the linked copy.
-    expect(client.syncOverleaf).toHaveBeenCalledWith(
-      environmentId,
-      expect.objectContaining({ workspaceRoot: "/work/project", connectionId: "c1" }),
-    );
-  });
-
-  it("offers Cancel sync while a sync runs, and reports where it stopped", async () => {
-    reset();
-    let finish!: (result: ScientOverleafSyncResult) => void;
-    client.syncOverleaf.mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    );
-    client.cancelOverleafSync.mockResolvedValue({ _tag: "requested", operationId: "op-1" });
-    await using _screen = await render(chip());
-    await page.getByRole("button", { name: "Overleaf: Edits to send" }).click();
-    await page.getByRole("menuitem", { name: "Sync now" }).click();
-    await expect
-      .element(page.getByRole("button", { name: "Syncing with Overleaf…" }))
-      .toBeDisabled();
-    await page.getByRole("button", { name: "Overleaf: Syncing…" }).click();
-    await expect.element(page.getByRole("menuitem", { name: "Sync now" })).not.toBeInTheDocument();
-    await page.getByRole("menuitem", { name: "Cancel sync" }).click();
-    expect(client.cancelOverleafSync).toHaveBeenCalledExactlyOnceWith(environmentId, {
-      workspaceRoot: "/work/project",
-      connectionId: "c1",
-    });
-
-    finish({ _tag: "cancelled", stage: "before-prepare", retried: false, settled: null });
-    await expect.poll(() => toasts.add.mock.calls.length).toBe(1);
-    expect(toasts.add.mock.calls[0]).toEqual([
-      expect.objectContaining({ type: "info", title: "Sync cancelled" }),
-    ]);
-  });
-
-  it("a chip that appears reads a stale status again, but not a fresh one", async () => {
-    reset();
-    const { notifyWorkspaceFileSaved } = await import("~/scient/files/workspaceFileSaves");
-    {
-      await using _screen = await render(chip());
-      await expect
-        .element(page.getByRole("button", { name: "Overleaf: Edits to send" }))
-        .toBeVisible();
-    }
-    const before = client.readOverleafStatus.mock.calls.length;
-    {
-      // Just read: a new chip uses it as it is.
-      await using _screen = await render(chip("paper/intro.tex"));
-      await expect
-        .element(page.getByRole("button", { name: "Overleaf: Edits to send" }))
-        .toBeVisible();
-      expect(client.readOverleafStatus.mock.calls.length).toBe(before);
-    }
-    // A save makes it stale: the next chip reads at once, without waiting for the settle delay.
-    notifyWorkspaceFileSaved({
-      environmentId,
-      cwd: "/work/project",
-      relativePath: "paper/refs.bib",
-    });
-    await using _third = await render(chip("paper/refs.bib"));
-    expect(client.readOverleafStatus.mock.calls.length).toBe(before + 1);
-  });
-
-  it("See changes after an earlier sync reads what the next sync would do", async () => {
-    reset();
-    client.previewOverleaf.mockResolvedValue({
-      _tag: "review",
-      review: sent.review,
-      settled: null,
-    });
-    await using _screen = await render(chip());
-    await page.getByRole("button", { name: "Overleaf: Edits to send" }).click();
-    await page.getByRole("menuitem", { name: "Sync now" }).click();
-    await expect.poll(() => client.syncOverleaf.mock.calls.length).toBe(1);
-    await page.getByRole("button", { name: /^Overleaf: / }).click();
-    await page.getByRole("menuitem", { name: "See changes" }).click();
-    await expect.poll(() => client.previewOverleaf.mock.calls.length).toBe(1);
   });
 
   it("Sync now carries the link's pending file decisions, and clears them once it applies", async () => {

@@ -522,6 +522,19 @@ export function makeComputeRpcGateway(input: {
     return executions.slice(-request.limit);
   });
 
+  /** One execution as `listAllExecutions` reports it, without reading the rest of the session. */
+  const getExecution = Effect.fn("ComputeRpcGateway.getExecution")(function* (
+    request: ComputeProjectSessionInput & { readonly executionId: ComputeExecutionId },
+  ) {
+    const project = yield* projectFor("list", request.cwd);
+    const [execution] = yield* input.compute.historyExecutions({
+      projectId: project.projectId,
+      sessionId: request.sessionId,
+      executionIds: [request.executionId],
+    });
+    return execution ?? null;
+  });
+
   const runHistory = Effect.fn("ComputeRpcGateway.runHistory")(function* (
     request: ComputeRunHistoryInput,
     listFileRuns?: AnalysisService["Service"]["listRuns"],
@@ -950,6 +963,7 @@ export function makeComputeRpcGateway(input: {
     getSession: inWorkspace("get", getSession),
     listExecutions: inWorkspace("list", listExecutions),
     listAllExecutions: inWorkspace("list", listAllExecutions),
+    getExecution: inWorkspace("list", getExecution),
     runHistory: (
       request: ComputeRunHistoryInput,
       listFileRuns?: AnalysisService["Service"]["listRuns"],

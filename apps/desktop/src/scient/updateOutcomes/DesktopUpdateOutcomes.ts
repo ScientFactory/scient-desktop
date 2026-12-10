@@ -38,7 +38,7 @@ export const CurrentUpdateTrigger = Context.Reference<UpdateTrigger>(
 const BACKGROUND_CHECK_REASONS = new Set(["startup", "poll", "resume", "startup-recovery"]);
 const SUMMARY_INTERVAL = "24 hours";
 
-export function checkTrigger(reason: string): UpdateTrigger {
+function checkTrigger(reason: string): UpdateTrigger {
   // A poller's retry ("poll-retry") runs in the background like the poll itself.
   return BACKGROUND_CHECK_REASONS.has(reason.replace(/-retry$/, "")) ? "background" : "user";
 }

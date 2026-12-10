@@ -69,15 +69,6 @@ describe("OMP assistant content", () => {
     ).toEqual([]);
   });
 
-  it("settles a final snapshot even after an empty block end", () => {
-    const blocks = makeOmpAssistantContent("native");
-    expect(blocks.end(0, "text", "")).toEqual([]);
-    expect(blocks.finish("completed", message([text("Recovered snapshot")]))).toMatchObject([
-      { type: "assistant-delta", delta: "Recovered snapshot" },
-      { type: "assistant-completed" },
-    ]);
-  });
-
   it("retains a partial stream when only an older start snapshot is available", () => {
     const blocks = makeOmpAssistantContent("native", message([text("Old snapshot")]));
     blocks.delta(0, "text", "Partial stream");

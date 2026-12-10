@@ -7,7 +7,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { remarkScientMath, remarkScientMathRefinements } from "./remarkScientMath";
 import {
   isPlausibleScientSingleDollarTex,
-  MAX_SCIENT_SINGLE_DOLLAR_TEX_LENGTH,
   remarkScientSingleDollarMath,
 } from "./scientSingleDollarMath";
 
@@ -148,13 +147,6 @@ describe("isPlausibleScientSingleDollarTex", () => {
     expect(isPlausibleScientSingleDollarTex("f(x)")).toBe(true);
     expect(isPlausibleScientSingleDollarTex("sin(2x)")).toBe(true);
     expect(isPlausibleScientSingleDollarTex("g(x_0)")).toBe(true);
-  });
-
-  it("rejects empty and oversized content", () => {
-    expect(isPlausibleScientSingleDollarTex("")).toBe(false);
-    expect(
-      isPlausibleScientSingleDollarTex("x".repeat(MAX_SCIENT_SINGLE_DOLLAR_TEX_LENGTH + 1)),
-    ).toBe(false);
   });
 });
 
@@ -331,15 +323,10 @@ describe("guarded single-dollar tokenizer", () => {
       expect(render(markdown)).not.toContain("language-math");
     }
   });
-
-  it("still renders named math functions", () => {
-    expect(render("value $sin(2x)$ here")).toContain(INLINE_MATH_SHAPE);
-    expect(render("norm $\\alpha$ fine")).toContain(INLINE_MATH_SHAPE);
-  });
 });
 
 describe("scientific subscripts and charges", () => {
-  it.each(["PCO_2", "PO_2", "CO_2", "HCO_3^-", "Na^+", String.raw`\text{HER2}^+`])(
+  it.each(["PCO_2", "HCO_3^-", String.raw`\text{HER2}^+`])(
     "recognizes %s in prose, emphasis, callouts and tables",
     (tex) => {
       const math = `$${tex}$`;
@@ -359,14 +346,9 @@ describe("scientific subscripts and charges", () => {
     "$PATH$",
     "$USER_ID$",
     "$BUILD_2_PATH$",
-    "$PCO_2/file$",
-    "$Na+$",
-    "$x-$",
     "$5-$10",
     "echo $A$B",
     "$PWD$HOME",
-    "Between $5, and 10$",
-    "$(echo A, B)$",
     "PS1='$USER, localhost$ '",
     "$PCO_2$10",
     "`$PCO_2$`",

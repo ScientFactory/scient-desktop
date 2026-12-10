@@ -211,191 +211,8 @@ export class PiReplaySessionBinding {
   }
 }
 
-/**
- * Upstream made Pi's skill-command discovery lazy: ordinary recordings without
- * a $skill reference no longer contain these startup RPCs. Archive the removed
- * correlated lines here so the current fixtures can prove byte-for-byte
- * provenance against the original recordings without relying on git history.
- */
-export const piReplayFixtureProvenance = {
-  simple: {
-    liveDigest: "a3038b63a741d0706f5714c9c094e5459c2748486e4f931091a449b74830a219",
-    originalDigest: "e22ab72047abe327745e481bf6290fe381f6bd990f51e47228869fb50bb0b8c0",
-    reopened: false,
-  },
-  multi_turn: {
-    liveDigest: "b11ab56b379e5c4aae41ab609be781d8c4e2e718c1ebda1b7a1c92e484e93c15",
-    originalDigest: "71b8237c9be726330faa7a9d8e7ae1888966bbe8f16ffd0096593459b3afb1a7",
-    reopened: false,
-  },
-  pi_compaction: {
-    liveDigest: "33fe5a6800d8a11f9d4cf1df5d30bb197ed0f180835e48645dbbf5bc8403ac14",
-    originalDigest: "45eb7813e5f3855f5ed30b47de4658dbe7966c47936fe4abd0946ccfb1e7c600",
-    reopened: false,
-  },
-  provider_thread_resume: {
-    liveDigest: "804aa44fe169a4d281966526614d65806858018f6a2528a99179cd60d43c3be7",
-    originalDigest: "9b54ec08420f59e0fa94786f91baebd7e0ae045343e7f568324163fb12fdcf38",
-    reopened: true,
-  },
-  message_steering: {
-    liveDigest: "50748e9ca229d49bc4a6afe4688237a2e48a21cbaf308aea5396a42de8f17fa0",
-    originalDigest: "57eed804122a202e5804019400e576fdf337221f23c9b7231b0e8b19b2cf20ab",
-    reopened: false,
-  },
-  thread_rollback: {
-    liveDigest: "0e98bbeaad78f60edc79fad0043a5aeaf85876c4d3df0cd1e5f08fac55949ce0",
-    originalDigest: "bd1ddccb72e23676b8c22fda18e9b456457ff18df82354b829b113c4b87edac5",
-    reopened: false,
-    initialResponseAfterModelsRequest: true,
-  },
-  thread_rollback_after_stop: {
-    liveDigest: "94656770b64d1cb9d87f9ce0f939601b3b1b7952eff06dd7183392d12240db5f",
-    originalDigest: "8dec81702f1e833d19ceead48ee4218e62bd5394e4c8e4c068bf9e909806a421",
-    reopened: true,
-  },
-  turn_interrupt_mid_tool: {
-    liveDigest: "31dd981b7dd71058161394c37775e21b8ecfd5ba2db86cf9b8e0655ddf330287",
-    originalDigest: "61b3fe598f69c4258ad548e15232d428f4a156285fadd373129b1cdef0d2140b",
-    reopened: false,
-  },
-} as const;
-
-/** Reverse the reviewed lazy-discovery and queued-start deltas; verify both full-byte receipts. */
-export function restorePiOriginalSkillDiscoveryRecording(input: {
-  readonly scenario: string;
-  readonly liveBytes: string;
-}): string {
-  const provenance = Object.entries(piReplayFixtureProvenance).find(
-    ([scenario]) => scenario === input.scenario,
-  )?.[1];
-  if (provenance === undefined) throw new Error("Unknown Pi replay fixture provenance.");
-  if (
-    NodeCrypto.createHash("sha256").update(input.liveBytes).digest("hex") !== provenance.liveDigest
-  )
-    throw new Error(`Pi ${input.scenario} live fixture bytes differ from the reviewed recording.`);
-  if (!input.liveBytes.endsWith("\n"))
-    throw new Error(`Pi ${input.scenario} live fixture is missing its final newline.`);
-
-  const lines = input.liveBytes.slice(0, -1).split("\n");
-  const decodeLine = (line: string): unknown => {
-    try {
-      return JSON.parse(line);
-    } catch {
-      throw new Error(`Pi ${input.scenario} fixture contains an invalid JSONL row.`);
-    }
-  };
-  const locate = (
-    predicate: (record: Record<string, unknown>, frame: Record<string, unknown>) => boolean,
-  ) => {
-    const matches: Array<number> = [];
-    for (const [index, line] of lines.entries()) {
-      const record = decodeLine(line);
-      if (!Predicate.isObject(record) || !Predicate.isObject(record.frame)) continue;
-      if (predicate(record, record.frame)) matches.push(index);
-    }
-    if (matches.length !== 1)
-      throw new Error(`Pi ${input.scenario} fixture lacks a unique skill-discovery anchor.`);
-    return matches[0]!;
-  };
-  // The current prompt contract adds atomic queued-start steering to these
-  // exact recorded outbound prompts. Reverse only that reviewed wire delta;
-  // the immutable original-byte digest below still rejects unrelated edits.
-  const queuedStartPromptLines: Readonly<Record<string, ReadonlyArray<number>>> = {
-    simple: [18],
-    multi_turn: [18, 53],
-    pi_compaction: [18, 72, 104, 154],
-    provider_thread_resume: [18, 84],
-    message_steering: [18],
-    thread_rollback: [18, 64, 116],
-    thread_rollback_after_stop: [18, 54, 184, 247],
-    turn_interrupt_mid_tool: [18],
-  };
-  for (const index of queuedStartPromptLines[input.scenario] ?? []) {
-    const line = lines[index];
-    const entry = line === undefined ? undefined : decodeLine(line);
-    if (
-      !Predicate.isObject(entry) ||
-      entry.type !== "expect_outbound" ||
-      !Predicate.isObject(entry.frame) ||
-      entry.frame.type !== "prompt" ||
-      entry.frame.streamingBehavior !== "steer" ||
-      line === undefined ||
-      !line.endsWith(',"streamingBehavior":"steer"}}')
-    )
-      throw new Error(
-        `Pi ${input.scenario} queued-start prompt delta differs from its reviewed recording.`,
-      );
-    lines[index] = line.slice(0, -',"streamingBehavior":"steer"}}'.length) + "}}";
-  }
-  const hasSkillDiscoveryFrame = (record: unknown) => {
-    if (!Predicate.isObject(record) || !Predicate.isObject(record.frame)) return false;
-    return (
-      record.frame.type === "get_commands" ||
-      (record.frame.type === "response" && record.frame.command === "get_commands")
-    );
-  };
-  if (lines.some((line) => hasSkillDiscoveryFrame(decodeLine(line))))
-    throw new Error(`Pi ${input.scenario} live fixture already contains skill-discovery frames.`);
-  const insertAfter = (
-    predicate: (record: Record<string, unknown>, frame: Record<string, unknown>) => boolean,
-    line: string,
-  ) => lines.splice(locate(predicate) + 1, 0, line);
-  const outbound =
-    (label: string, type: string, id: string) =>
-    (record: Record<string, unknown>, frame: Record<string, unknown>) =>
-      record.type === "expect_outbound" &&
-      record.label === label &&
-      frame.type === type &&
-      frame.id === id;
-  const inbound =
-    (label: string, command: string, id: string) =>
-    (record: Record<string, unknown>, frame: Record<string, unknown>) =>
-      record.type === "emit_inbound" &&
-      record.label === label &&
-      frame.type === "response" &&
-      frame.command === command &&
-      frame.id === id;
-  const request =
-    '{"type":"expect_outbound","label":"get_commands","frame":{"type":"get_commands","id":"t3-1"}}';
-  const response =
-    '{"type":"emit_inbound","label":"response:get_commands","frame":{"id":"t3-1","type":"response","command":"get_commands","success":true,"data":{"commands":[]}}}';
-  insertAfter(outbound("get_state", "get_state", "t3-0"), request);
-  insertAfter(
-    "initialResponseAfterModelsRequest" in provenance &&
-      provenance.initialResponseAfterModelsRequest === true
-      ? outbound("get_available_models", "get_available_models", "t3-2")
-      : inbound("response:get_state", "get_state", "t3-0"),
-    response,
-  );
-  if (provenance.reopened) {
-    insertAfter(
-      outbound("switch_session@p2", "switch_session", "t3-0"),
-      '{"type":"expect_outbound","label":"get_commands@p2","frame":{"type":"get_commands","id":"t3-1"}}',
-    );
-    insertAfter(
-      (record, frame) =>
-        record.type === "emit_inbound" &&
-        record.label === "extension_ui_request@p2" &&
-        frame.type === "extension_ui_request" &&
-        frame.id === "00000000-0000-4000-8000-000000000003",
-      '{"type":"emit_inbound","label":"response:get_commands@p2","frame":{"id":"t3-1","type":"response","command":"get_commands","success":true,"data":{"commands":[]}}}',
-    );
-  }
-
-  const restoredBytes = `${lines.join("\n")}\n`;
-  if (
-    NodeCrypto.createHash("sha256").update(restoredBytes).digest("hex") !==
-    provenance.originalDigest
-  )
-    throw new Error(
-      `Pi ${input.scenario} fixture differs beyond the reviewed discovery and queued-start edits.`,
-    );
-  return restoredBytes;
-}
-
 /** Adapt only the pinned simple recording's read-only settle schedule, never native activity. */
-export function reconcilePiSimpleSettleTail(input: {
+function reconcilePiSimpleSettleTail(input: {
   readonly scenario: string;
   readonly entries: ReadonlyArray<ProviderReplayEntry>;
 }): ReadonlyArray<ProviderReplayEntry> {
@@ -551,7 +368,7 @@ const recordedPiSchedules: Readonly<
  * static fixture observations, not freshly observed vendor state. Streaming
  * identity preflight deliberately does not reuse the earlier idle predicate.
  */
-export function reconcilePiRecordedSchedules(input: {
+function reconcilePiRecordedSchedules(input: {
   readonly scenario: string;
   readonly entries: ReadonlyArray<ProviderReplayEntry>;
 }): ReadonlyArray<ProviderReplayEntry> {
@@ -743,10 +560,7 @@ export function reconcilePiRecordedSchedules(input: {
 const PI_REPLAY_FRESH_FILE_ID = "00000000-0000-4000-8000-000000000000";
 
 /** Independent declarations and observed stdio are separate proof inputs. */
-export function declarePiReplaySessionFiles(
-  entries: ReadonlyArray<ProviderReplayEntry>,
-  root: string,
-) {
+function declarePiReplaySessionFiles(entries: ReadonlyArray<ProviderReplayEntry>, root: string) {
   if (!NodePath.isAbsolute(root) || NodePath.resolve(root) !== root)
     throw new Error("Pi replay declaration needs a canonical private directory.");
   const identities = new Map<string, RecordedSession>();

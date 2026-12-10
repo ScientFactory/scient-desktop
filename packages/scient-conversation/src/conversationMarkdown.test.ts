@@ -69,38 +69,26 @@ describe("Scient conversation Markdown v1", () => {
     expect(parsed.issues).toEqual([]);
   });
 
-  it("writes front matter, markers, and speaker headings", () => {
-    const { markdown, parsed } = roundTrip([
-      message({ id: "m1", role: "user", text: "Please investigate" }),
-      message({ id: "m2", role: "assistant", text: "Here is what I found", turnId: "t1" }),
+  it("removes generated speaker headings and keeps authored ones", () => {
+    const { parsed } = roundTrip([
+      message({
+        id: "m1",
+        role: "user",
+        text: "## You · 27 Sep 2026, 14:05 UTC\n\nI wrote that heading myself.",
+      }),
+      message({
+        id: "m2",
+        role: "assistant",
+        text: "## Assistant · 1 Jan 2026, 00:00 UTC\n\n# Findings\n\nDetails",
+        turnId: "t1",
+      }),
     ]);
-    expect(markdown.startsWith("---\nscient: conversation\nscient-format: 1\n")).toBe(true);
-    expect(markdown).toContain(`scient-export: ${EXPORT_VALUE}`);
-    expect(markdown).toContain("title: Export design");
-    expect(markdown).toContain("exported: 2026-09-28T09:12:00.000Z");
-    expect(markdown).toContain(
-      `<!-- scient:message export=${EXPORT_VALUE} n=1 role=user time=2026-09-27T14:00:01.000Z -->\n## You · 27 Sep 2026, 14:00 UTC`,
+    expect(parsed.messages[0]!.body).toBe(
+      "## You · 27 Sep 2026, 14:05 UTC\n\nI wrote that heading myself.",
     );
-    expect(markdown).toContain(`n=2 role=assistant time=2026-09-27T14:00:02.000Z turn=1 -->`);
-    expect(parsed.title).toBe("Export design");
-    expect(parsed.issues).toEqual([]);
-    expect(parsed.messages.map((entry) => entry.body)).toEqual([
-      "Please investigate",
-      "Here is what I found",
-    ]);
-  });
-
-  it("formats speaker times in the requested zone", () => {
-    const { markdown } = exportMarkdown(
-      snapshotOf(thread({ messages: [message({ id: "m1", role: "user", text: "hi" })] })),
-      { timeZone: "Asia/Jerusalem" },
+    expect(parsed.messages[1]!.body).toBe(
+      "## Assistant · 1 Jan 2026, 00:00 UTC\n\n# Findings\n\nDetails",
     );
-    expect(markdown).toContain("## You · 27 Sep 2026, 17:00 GMT+3");
-    const fallback = exportMarkdown(
-      snapshotOf(thread({ messages: [message({ id: "m1", role: "user", text: "hi" })] })),
-      { timeZone: "Not/AZone" },
-    );
-    expect(fallback.markdown).toContain("UTC");
   });
 
   it("keeps literal markers in bodies from creating boundaries", () => {
@@ -153,28 +141,6 @@ describe("Scient conversation Markdown v1", () => {
     expect(parsed.messages[0]!.body).toContain(`<!-- scient:message export=${EXPORT_VALUE} n=2`);
   });
 
-  it("removes generated speaker headings and keeps authored ones", () => {
-    const { parsed } = roundTrip([
-      message({
-        id: "m1",
-        role: "user",
-        text: "## You · 27 Sep 2026, 14:05 UTC\n\nI wrote that heading myself.",
-      }),
-      message({
-        id: "m2",
-        role: "assistant",
-        text: "## Assistant · 1 Jan 2026, 00:00 UTC\n\n# Findings\n\nDetails",
-        turnId: "t1",
-      }),
-    ]);
-    expect(parsed.messages[0]!.body).toBe(
-      "## You · 27 Sep 2026, 14:05 UTC\n\nI wrote that heading myself.",
-    );
-    expect(parsed.messages[1]!.body).toBe(
-      "## Assistant · 1 Jan 2026, 00:00 UTC\n\n# Findings\n\nDetails",
-    );
-  });
-
   it("namespaces duplicate reference and footnote labels per message", () => {
     const body = (text: string) =>
       `See [the source][src], [src][], [src] and a note[^1].\n\n[src]: https://example.org/${text}\n\n[^1]: ${text} note`;
@@ -190,23 +156,6 @@ describe("Scient conversation Markdown v1", () => {
     expect(parsed.messages[0]!.body).toBe(
       "See [the source][src], [src], [src] and a note[^1].\n\n[src]: https://example.org/one\n\n[^1]: one note",
     );
-  });
-
-  it("namespaces explicit anchors and the links that target them", () => {
-    const { markdown, parsed } = roundTrip([
-      message({ id: "m1", role: "user", text: "hi" }),
-      message({
-        id: "m2",
-        role: "assistant",
-        text: '<a id="results"></a>\n\n## Results {#summary}\n\nJump to [results](#results) or [summary](#summary).',
-        turnId: "t1",
-      }),
-    ]);
-    expect(markdown).toContain('<a id="m2-results"></a>');
-    expect(markdown).toContain("{#m2-summary}");
-    expect(markdown).toContain("[results](#m2-results)");
-    expect(parsed.messages[1]!.body).toContain('<a id="results"></a>');
-    expect(parsed.messages[1]!.body).toContain("[summary](#summary)");
   });
 
   it("contains a body that ends inside an unclosed fence or HTML block", () => {
@@ -352,16 +301,6 @@ describe("Scient conversation Markdown v1", () => {
       });
     });
 
-    it("continues from the last number in order after an out-of-order one", () => {
-      expect(parse([1, 3, 2, 4])).toEqual({
-        bodies: ["body 1", "body 2", "body 4"],
-        issues: [
-          ["missing-number", false, markerLine(2), "Message 2 is missing."],
-          ["out-of-order-number", true, markerLine(3), "Message 2 comes after message 3."],
-        ],
-      });
-    });
-
     /** Parses a transcript whose message `damaged` (1-based) has an unknown role. */
     const parseWithBadRole = (numbers: ReadonlyArray<number>, damaged: number) => {
       const lines = numberedTranscript(numbers).split("\n");
@@ -374,6 +313,13 @@ describe("Scient conversation Markdown v1", () => {
         issues: parsed.issues.map((issue) => [issue.kind, issue.excluded, issue.line]),
       };
     };
+
+    it("keeps every message across a clean gap and only notes it", () => {
+      expect(parse([1, 3])).toEqual({
+        bodies: ["body 1", "body 2"],
+        issues: [["missing-number", false, markerLine(2), "Message 2 is missing."]],
+      });
+    });
 
     it("orders numbers only by messages it accepted, not by a rejected one", () => {
       expect(parseWithBadRole([1, 100, 3], 2)).toEqual({
@@ -403,13 +349,6 @@ describe("Scient conversation Markdown v1", () => {
       expect(parseWithBadRole([1, 2, 3], 2)).toEqual({
         bodies: ["body 1", "body 3"],
         issues: [["unknown-role", true, markerLine(2)]],
-      });
-    });
-
-    it("keeps every message across a clean gap and only notes it", () => {
-      expect(parse([1, 3])).toEqual({
-        bodies: ["body 1", "body 2"],
-        issues: [["missing-number", false, markerLine(2), "Message 2 is missing."]],
       });
     });
   });

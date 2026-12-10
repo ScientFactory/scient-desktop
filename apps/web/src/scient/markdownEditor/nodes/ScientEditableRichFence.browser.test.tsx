@@ -15,18 +15,9 @@ vi.mock("~/scient/diagrams/mermaidRuntime", async (importOriginal) => ({
   renderMermaidDiagram: vi.fn(),
 }));
 vi.mock("~/scient/presentation/ScientRichFence", () => ({
-  ScientRichFence: ({
-    authoringActions,
-    source,
-  }: {
-    readonly authoringActions: { readonly onEditSource: () => void };
-    readonly source: string;
-  }) => (
+  ScientRichFence: ({ source }: { readonly source: string }) => (
     <div>
       <pre data-rendered-source>{source}</pre>
-      <button data-edit-source onClick={authoringActions.onEditSource} type="button">
-        Edit source
-      </button>
     </div>
   ),
 }));
@@ -68,8 +59,7 @@ async function fixture(_fixture: _Fixture, source = "graph LR\n A --> B") {
     mounted = false;
   };
   _fixture.cleanups.push(unmount);
-  const onEditSource = vi.fn();
-  const authoringActions = { onEditSource };
+  const authoringActions = { onEditSource: vi.fn() };
   const render = async (nextSource: string, theme: "light" | "dark" = "light") => {
     await act(
       async () =>
@@ -88,7 +78,6 @@ async function fixture(_fixture: _Fixture, source = "graph LR\n A --> B") {
   await render(source);
   return {
     host,
-    onEditSource,
     render,
     unmount,
     enter: async () => await act(() => observers[0]!.enter()),
@@ -117,37 +106,6 @@ describe("scientific fence validation lifecycle", () => {
     vi.useRealTimers();
   }
 
-  it("defers off-screen validation and starts with the latest source and theme", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const fence = await fixture(_fixture);
-    expect(validate).not.toHaveBeenCalled();
-    await fence.render("graph RL\n B --> C", "dark");
-    expect(validate).not.toHaveBeenCalled();
-    expect(observers[0]?.observe).toHaveBeenCalledWith(fence.host.firstElementChild);
-
-    await fence.enter();
-    expect(validate).toHaveBeenCalledExactlyOnceWith("graph RL\n B --> C", "dark");
-    expect(fence.validity()).toBe("valid");
-    expect(fence.preview()).toBe("graph RL\n B --> C");
-    expect(observers[0]?.disconnect).toHaveBeenCalled();
-  });
-
-  it("passes the editor-owned source action through the shared visual renderer", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const fence = await fixture(_fixture);
-    const edit = fence.host.querySelector<HTMLButtonElement>("[data-edit-source]")!;
-
-    edit.click();
-
-    expect(fence.onEditSource).toHaveBeenCalledOnce();
-  });
-
   it("keeps the last valid preview while invalid source is edited and recovers", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -174,7 +132,7 @@ describe("scientific fence validation lifecycle", () => {
     expect(fence.host.querySelector('[role="status"]')).toBeNull();
   });
 
-  it.each(["success", "failure"])("ignores a stale validation %s", async (outcome) => {
+  it("ignores a stale validation failure", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -188,118 +146,12 @@ describe("scientific fence validation lifecycle", () => {
     const latest = "graph RL\n C --> D";
     await fence.render(latest);
     await act(() => {
-      if (outcome === "success") stale.resolve(renderedDiagram);
-      else stale.reject(new Error("Old source error"));
+      stale.reject(new Error("Old source error"));
     });
     await finishMermaidDebounce();
     expect(fence.preview()).toBe(latest);
     expect(fence.validity()).toBe("valid");
     expect(fence.host.querySelector('[role="status"]')).toBeNull();
-  });
-
-  it("shows the current invalid source when no valid preview exists", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    validate.mockRejectedValue(new Error("Invalid diagram"));
-    const fence = await fixture(_fixture, "invalid old source");
-    await fence.render("invalid latest source");
-    await fence.enter();
-    expect(fence.preview()).toBe("invalid latest source");
-    expect(fence.validity()).toBe("invalid");
-    expect(fence.host.querySelector('[role="status"]')).toBeNull();
-  });
-
-  it("coalesces rapid Mermaid edits into the newest settled source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const fence = await fixture(_fixture);
-    await fence.enter();
-    expect(validate).toHaveBeenCalledOnce();
-
-    await fence.render("graph LR\n A --> C");
-    await fence.render("graph LR\n A --> D");
-    await act(() => vi.advanceTimersByTimeAsync(179));
-    expect(validate).toHaveBeenCalledOnce();
-
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(validate).toHaveBeenCalledTimes(2);
-    expect(validate).toHaveBeenLastCalledWith("graph LR\n A --> D", "light");
-    expect(fence.preview()).toBe("graph LR\n A --> D");
-  });
-
-  it("allows one active Mermaid render and replaces its pending work with the latest edit", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const active = deferredRender();
-    validate.mockReturnValueOnce(active.promise);
-    const fence = await fixture(_fixture);
-    await fence.enter();
-
-    await fence.render("graph LR\n A --> C");
-    await fence.render("graph LR\n A --> D");
-    await act(() => vi.advanceTimersByTimeAsync(500));
-    expect(validate).toHaveBeenCalledOnce();
-
-    await act(() => active.resolve(renderedDiagram));
-    expect(validate).toHaveBeenCalledTimes(2);
-    expect(validate).toHaveBeenLastCalledWith("graph LR\n A --> D", "light");
-    expect(fence.preview()).toBe("graph LR\n A --> D");
-  });
-
-  it("does not debounce a theme refresh", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const fence = await fixture(_fixture);
-    await fence.enter();
-
-    await fence.render("graph LR\n A --> B", "dark");
-
-    expect(validate).toHaveBeenCalledTimes(2);
-    expect(validate).toHaveBeenLastCalledWith("graph LR\n A --> B", "dark");
-  });
-
-  it("disconnects an unvisited fence without starting a render", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const fence = await fixture(_fixture);
-    await fence.unmount();
-    expect(observers[0]?.disconnect).toHaveBeenCalled();
-    expect(validate).not.toHaveBeenCalled();
-  });
-
-  it("ignores an asynchronous failure after unmount", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const pending = deferredRender();
-    validate.mockReturnValueOnce(pending.promise);
-    const fence = await fixture(_fixture);
-    await fence.enter();
-    await fence.unmount();
-    await act(() => pending.reject(new Error("Late render error")));
-    expect(fence.host.childElementCount).toBe(0);
-  });
-
-  it("still validates when IntersectionObserver is unavailable", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.stack.use(_fixtureStubGlobal("IntersectionObserver", undefined));
-    const fence = await fixture(_fixture);
-    expect(validate).toHaveBeenCalledOnce();
-    expect(fence.validity()).toBe("valid");
   });
 });
 

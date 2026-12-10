@@ -32,7 +32,7 @@ export const splitAgentModelSlug = (
   }
 };
 
-export const reasoningLevelLabel = (level: string): string =>
+const reasoningLevelLabel = (level: string): string =>
   level === "xhigh" ? "Extra-high" : level.charAt(0).toUpperCase() + level.slice(1);
 
 export const thinkingLevelCapabilities = (

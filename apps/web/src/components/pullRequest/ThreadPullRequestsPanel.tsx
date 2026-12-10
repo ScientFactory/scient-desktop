@@ -36,6 +36,7 @@ import {
 } from "~/components/chat/composerMentionDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequestLink";
+import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
@@ -163,11 +164,17 @@ function LinkRowImpl({
   return (
     <div
       className={cn(PULL_REQUEST_ROW_CLASS, "relative hover:bg-accent/60")}
-      onPointerEnter={() => onIntent(link)}
+      onPointerEnter={() => {
+        preloadPullRequestDetailPanel();
+        onIntent(link);
+      }}
       onPointerLeave={(event) => {
         if (!event.currentTarget.contains(document.activeElement)) onIntent(null);
       }}
-      onFocus={() => onIntent(link)}
+      onFocus={() => {
+        preloadPullRequestDetailPanel();
+        onIntent(link);
+      }}
       onBlur={(event) => {
         if (!event.currentTarget.matches(":hover")) onIntent(null);
       }}
@@ -177,9 +184,9 @@ function LinkRowImpl({
         setMenuPosition({ x: event.clientX, y: event.clientY });
         setMenuOpen(true);
       }}
-      style={{ paddingLeft: `${0.5 + Math.min(depth, 3) * 1.25}rem` }}
+      style={{ paddingInlineStart: `${0.5 + Math.min(depth, 3) * 1.25}rem` }}
     >
-      {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
+      {depth > 0 ? <span aria-hidden className="-ms-2 h-6 w-px shrink-0 bg-border/70" /> : null}
       {status === null ? (
         <PullRequestGlyph.pullRequest
           aria-label={gt`Waiting for host state`}
@@ -332,8 +339,8 @@ function LinkRowImpl({
       ) : null}
       <span
         className={cn(
-          "absolute right-0 bottom-0.5 flex items-center rounded-r-md bg-background pr-1 pl-5",
-          "[mask-image:linear-gradient(to_right,transparent,black_1rem)]",
+          "absolute end-0 bottom-0.5 flex items-center rounded-e-md bg-background pe-1 ps-5",
+          "ltr:[mask-image:linear-gradient(to_right,transparent,black_1rem)] rtl:[mask-image:linear-gradient(to_left,transparent,black_1rem)]",
           // Hidden controls would intercept link taps on touch screens.
           "pointer-events-none opacity-0 group-hover/pr-row:pointer-events-auto group-hover/pr-row:opacity-100",
           "has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100",

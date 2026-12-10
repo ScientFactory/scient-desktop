@@ -22,15 +22,6 @@ export interface NativeHistoryEstimate {
   readonly attachmentTokens: number;
 }
 
-export const nativeHistoryEstimate = (item: OrchestrationV2TurnItem): NativeHistoryEstimate => ({
-  id: item.id,
-  runId: item.runId,
-  providerThreadId: item.providerThreadId ?? null,
-  type: item.type,
-  textBytes: Buffer.byteLength(historicalMessage(item)?.text ?? ""),
-  attachmentTokens: item.type === "user_message" ? attachmentTokenAllowance(item.attachments) : 0,
-});
-
 export const readNativeHistoryEstimates = Effect.fn("NativeHistoryEstimate.read")(function* (
   sql: SqlClient.SqlClient,
   threadId: ThreadId,

@@ -1,4 +1,5 @@
 import { AccountId } from "./scient/accounts.ts";
+import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 // SCIENT-FORK:START
 import {
@@ -62,12 +63,18 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageAccountingSourceId } from "./usageAccountingSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
-import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
+import {
+  EnvironmentMachineKind,
+  EnvironmentName,
+  ThreadEnvMode,
+  WorktreeSubmodules,
+} from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
   CustomModelSetting,
@@ -499,7 +506,7 @@ export const VoiceTranscriptionDestination = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("cloud"),
     environmentId: EnvironmentId,
-    provider: Schema.Literals(["openai", "xai"]),
+    provider: Schema.Literals(["openai", "xai", "elevenlabs"]),
   }),
   Schema.Struct({
     kind: Schema.Literal("cloud"),
@@ -522,6 +529,7 @@ export const ClientSettingsSchema = Schema.Struct({
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),
+  usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
@@ -662,6 +670,9 @@ export const ClientSettingsSchema = Schema.Struct({
   // SCIENT-FORK:START — the sidebar's icon rail, on by default.
   sidebarNavRailEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // SCIENT-FORK:END
+  threadPopoutWindowsEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   toolCallVisibility: ToolCallVisibility.pipe(
     Schema.withDecodingDefault(Effect.succeed("showAll" as const)),
   ),
@@ -742,6 +753,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   voiceShortcutMode: VoiceShortcutMode.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
+  readAloud: ReadAloudPreference,
   speechLanguage: SpeechLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechTranslateToEnglish: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // Read pending legacy words until the server acknowledges their import.
@@ -1615,6 +1627,7 @@ export const CloudSpeechCredentials = Schema.Struct({
   openai: CloudSpeechCredential,
   xai: CloudSpeechCredential,
   openrouter: CloudSpeechCredential,
+  elevenlabs: CloudSpeechCredential,
 });
 
 export const RecordingEngineSelection = Schema.Union([
@@ -1712,7 +1725,9 @@ export const ServerSettings = Schema.Struct({
     }),
   ),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
-    Schema.withDecodingDefault(Effect.succeed({ openai: "", xai: "", openrouter: "" })),
+    Schema.withDecodingDefault(
+      Effect.succeed({ openai: "", xai: "", openrouter: "", elevenlabs: "" }),
+    ),
   ),
   speechModelId: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
@@ -1765,9 +1780,11 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
 
-  enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Enabling the Device panel must not grant providers device control. */
+  // SCIENT-FORK:START — the owner turned agent device access on by default (UPSTREAM.md).
+  enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The Device panel; agents get device tools only while this is on. */
   enableDeviceSupport: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // SCIENT-FORK:END
   deviceOnboardingCompleted: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   githubStarPromptDismissed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   deviceHosts: SshDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -1807,6 +1824,11 @@ export const ServerSettings = Schema.Struct({
    * and tasks on another machine; tasks already running there finish.
    */
   linkedEnvironmentsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Beta: thread groups, for this machine's threads on every client and for its agents. Off hides
+   * groups and refuses agent edits; threads keep their group.
+   */
+  threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Beta: durable workflows from the workflows folder of the T3 home. Off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
@@ -1816,6 +1838,12 @@ export const ServerSettings = Schema.Struct({
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   // SCIENT-FORK: on by default in Scient; the Labs switch still turns it off.
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Beta: agents reach HTTP MCP servers T3 signed in to through T3, which adds the sign-in. */
+  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
+  dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -1850,6 +1878,8 @@ export const ServerSettings = Schema.Struct({
   environmentIcon: ForwardCompatibleNullable(EnvironmentMachineKind).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Empty uses the machine's name. */
+  environmentName: EnvironmentName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Null inherits t3.json, then local; omit it on the wire for older clients requiring a literal. */
   defaultThreadEnvMode: OmittedWhenNull(ThreadEnvMode),
   newWorktreesStartFromOrigin: Schema.Boolean.pipe(
@@ -1967,6 +1997,244 @@ export const ServerSettings = Schema.Struct({
 export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
+
+export const SparseServerSettings = Schema.Record(Schema.String, Schema.Unknown);
+export type SparseServerSettings = typeof SparseServerSettings.Type;
+
+export const ServerSettingsWirePatch = Schema.Struct({
+  set: SparseServerSettings,
+  reset: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type ServerSettingsWirePatch = typeof ServerSettingsWirePatch.Type;
+
+const ServerSettingsJsonCodec = Schema.toCodecJson(ServerSettings);
+const encodeServerSettingsJson = Schema.encodeSync(ServerSettingsJsonCodec);
+const decodeServerSettingsJson = Schema.decodeUnknownSync(ServerSettingsJsonCodec);
+const ENCODED_DEFAULT_SERVER_SETTINGS = encodeServerSettingsJson(
+  DEFAULT_SERVER_SETTINGS,
+) as Readonly<Record<string, unknown>>;
+
+const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  "storageCleanup",
+  "agentFeedback",
+  "cloudSpeechCredentials",
+  "observability",
+  "sourceControlWritingStyle",
+]);
+
+const LEGACY_PROJECT_OVERRIDE_KEYS = [
+  "projectAgentBrowserAccessOverrides",
+  "projectAutoPullOverrides",
+  "projectScriptOverrides",
+] as const;
+
+/** Compiled defaults digest gating sparse wire settings; mismatches fall back to full settings. */
+export const SERVER_SETTINGS_DEFAULTS_DIGEST = canonicalJsonDigest({
+  defaults: ENCODED_DEFAULT_SERVER_SETTINGS,
+  nested: [...SPARSE_NESTED_SETTINGS_KEYS].sort(),
+  legacy: [...LEGACY_PROJECT_OVERRIDE_KEYS],
+});
+
+function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (
+    typeof left !== "object" ||
+    typeof right !== "object" ||
+    left === null ||
+    right === null ||
+    Array.isArray(left) !== Array.isArray(right)
+  ) {
+    return false;
+  }
+  if (Array.isArray(left)) {
+    const rightArray = right as ReadonlyArray<unknown>;
+    if (left.length !== rightArray.length) return false;
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameJsonValue(left[index], rightArray[index])) return false;
+    }
+    return true;
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord).filter((key) => leftRecord[key] !== undefined);
+  const rightKeys = Object.keys(rightRecord).filter((key) => rightRecord[key] !== undefined);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(rightRecord, key)) return false;
+    if (!sameJsonValue(leftRecord[key], rightRecord[key])) return false;
+  }
+  return true;
+}
+
+function deriveLegacyProjectOverridesEncoded(projectSettingsOverrides: unknown): {
+  readonly projectAgentBrowserAccessOverrides: Record<string, unknown>;
+  readonly projectAutoPullOverrides: Record<string, unknown>;
+  readonly projectScriptOverrides: Record<string, unknown>;
+} {
+  const projectAgentBrowserAccessOverrides: Record<string, unknown> = {};
+  const projectAutoPullOverrides: Record<string, unknown> = {};
+  const projectScriptOverrides: Record<string, unknown> = {};
+  if (isPlainJsonRecord(projectSettingsOverrides)) {
+    for (const [projectId, rawEntry] of Object.entries(projectSettingsOverrides)) {
+      if (!isPlainJsonRecord(rawEntry)) continue;
+      if (rawEntry.enableAgentBrowserAccess !== undefined) {
+        projectAgentBrowserAccessOverrides[projectId] = rawEntry.enableAgentBrowserAccess;
+      }
+      if (rawEntry.defaultAutoPull !== undefined) {
+        projectAutoPullOverrides[projectId] = rawEntry.defaultAutoPull;
+      }
+      if (rawEntry.defaultProjectScripts !== undefined) {
+        projectScriptOverrides[projectId] = rawEntry.defaultProjectScripts;
+      }
+    }
+  }
+  return {
+    projectAgentBrowserAccessOverrides,
+    projectAutoPullOverrides,
+    projectScriptOverrides,
+  };
+}
+
+function stripDefaultEncodedServerSettings(
+  encoded: Readonly<Record<string, unknown>>,
+): SparseServerSettings {
+  const derivedLegacy = deriveLegacyProjectOverridesEncoded(encoded.projectSettingsOverrides);
+  const sparse: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(encoded)) {
+    if (value === undefined) continue;
+    if (
+      key === "projectAgentBrowserAccessOverrides" ||
+      key === "projectAutoPullOverrides" ||
+      key === "projectScriptOverrides"
+    ) {
+      if (!sameJsonValue(value, derivedLegacy[key])) {
+        sparse[key] = value;
+      }
+      continue;
+    }
+    const defaultValue = ENCODED_DEFAULT_SERVER_SETTINGS[key];
+    if (
+      SPARSE_NESTED_SETTINGS_KEYS.has(key) &&
+      isPlainJsonRecord(value) &&
+      isPlainJsonRecord(defaultValue)
+    ) {
+      const nested: Record<string, unknown> = {};
+      for (const [subKey, subValue] of Object.entries(value)) {
+        if (subValue !== undefined && !sameJsonValue(subValue, defaultValue[subKey])) {
+          nested[subKey] = subValue;
+        }
+      }
+      if (Object.keys(nested).length > 0) {
+        sparse[key] = nested;
+      }
+      continue;
+    }
+    if (!sameJsonValue(value, defaultValue)) {
+      sparse[key] = value;
+    }
+  }
+  return sparse;
+}
+
+function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Record<string, unknown> {
+  const derivedLegacy = deriveLegacyProjectOverridesEncoded(sparse.projectSettingsOverrides);
+  const hydrated: Record<string, unknown> = { ...sparse };
+  for (const key of LEGACY_PROJECT_OVERRIDE_KEYS) {
+    if (!Object.hasOwn(hydrated, key) && Object.keys(derivedLegacy[key]).length > 0) {
+      hydrated[key] = derivedLegacy[key];
+    }
+  }
+  return hydrated;
+}
+
+export function encodeSparseServerSettings(settings: ServerSettings): SparseServerSettings {
+  return stripDefaultEncodedServerSettings(
+    encodeServerSettingsJson(settings) as Readonly<Record<string, unknown>>,
+  );
+}
+
+export function decodeSparseServerSettings(sparse: SparseServerSettings): ServerSettings {
+  return decodeServerSettingsJson(hydrateSparseEncodedServerSettings(sparse));
+}
+
+export function diffServerSettingsWire(
+  previous: ServerSettings,
+  next: ServerSettings,
+): ServerSettingsWirePatch {
+  const previousSparse = encodeSparseServerSettings(previous);
+  const nextSparse = encodeSparseServerSettings(next);
+  const set: Record<string, unknown> = {};
+  const reset: Array<string> = [];
+  for (const [key, value] of Object.entries(nextSparse)) {
+    if (!Object.hasOwn(previousSparse, key) || !sameJsonValue(previousSparse[key], value)) {
+      set[key] = value;
+    }
+  }
+  for (const key of Object.keys(previousSparse)) {
+    if (!Object.hasOwn(nextSparse, key)) {
+      reset.push(key);
+    }
+  }
+  return reset.length > 0 ? { set, reset } : { set };
+}
+
+export function applyServerSettingsWirePatch(
+  current: ServerSettings,
+  patch: ServerSettingsWirePatch,
+): ServerSettings {
+  const nextSparse: Record<string, unknown> = { ...encodeSparseServerSettings(current) };
+  if (patch.reset !== undefined) {
+    for (const key of patch.reset) {
+      delete nextSparse[key];
+    }
+  }
+  for (const [key, value] of Object.entries(patch.set)) {
+    nextSparse[key] = value;
+  }
+  return decodeSparseServerSettings(nextSparse);
+}
+
+// `toCodecJson` turns `Schema.Unknown` into a recursive JSON check of the whole tree.
+const ParsedJsonSettings = Schema.declare((_: unknown): _ is unknown => true, {
+  toCodecJson: () => undefined,
+});
+
+const ServerSettingsWireSchema = ServerSettings.mapFields((fields) => ({
+  ...fields,
+  sparseWire: Schema.optionalKey(Schema.Literal(true)),
+}));
+const ServerSettingsWireJsonCodec = Schema.toCodecJson(ServerSettingsWireSchema);
+type EncodedServerSettingsWire = typeof ServerSettingsWireJsonCodec.Encoded;
+
+/** Opt-in sparse wire envelope for `server.updateSettings`; decodes transparently to `ServerSettings`. */
+export const ServerSettingsUpdateResult = ParsedJsonSettings.pipe(
+  Schema.decodeTo(ServerSettingsWireJsonCodec, {
+    decode: SchemaGetter.transform((raw: unknown): EncodedServerSettingsWire => {
+      if (
+        isPlainJsonRecord(raw) &&
+        raw._tag === "SparseServerSettings" &&
+        isPlainJsonRecord(raw.settings)
+      ) {
+        return hydrateSparseEncodedServerSettings(raw.settings) as EncodedServerSettingsWire;
+      }
+      return raw as EncodedServerSettingsWire;
+    }),
+    encode: SchemaGetter.transform((encoded: EncodedServerSettingsWire): unknown => {
+      if (isPlainJsonRecord(encoded) && encoded.sparseWire === true) {
+        const { sparseWire: _sparseWire, ...rest } = encoded;
+        return {
+          _tag: "SparseServerSettings" as const,
+          settings: stripDefaultEncodedServerSettings(rest),
+        };
+      }
+      return encoded;
+    }),
+  }),
+);
 
 export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | undefined => {
   if (config === null || typeof config !== "object" || Array.isArray(config)) {
@@ -2295,6 +2563,7 @@ export const ServerSettingsPatch = Schema.Struct({
       openai: Schema.optionalKey(SettingsSecretValue),
       xai: Schema.optionalKey(SettingsSecretValue),
       openrouter: Schema.optionalKey(SettingsSecretValue),
+      elevenlabs: Schema.optionalKey(SettingsSecretValue),
     }),
   ),
   speechModelId: Schema.optionalKey(Schema.String),
@@ -2354,9 +2623,12 @@ export const ServerSettingsPatch = Schema.Struct({
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
+  threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
+  mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
+  dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
       schemaVersion: Schema.optionalKey(Schema.Literal(1)),
@@ -2373,6 +2645,7 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultAppearance: Schema.optionalKey(DefaultAppearancePreference),
   defaultAppearanceSetAt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
   environmentIcon: Schema.optionalKey(Schema.NullOr(EnvironmentMachineKind)),
+  environmentName: Schema.optionalKey(EnvironmentName),
   defaultThreadEnvMode: Schema.optionalKey(Schema.NullOr(ThreadEnvMode)),
   newWorktreesStartFromOrigin: Schema.optionalKey(Schema.Boolean),
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
@@ -2562,6 +2835,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
+  usageLimitsShowUsed: Schema.optionalKey(Schema.Boolean),
   effortDisplay: Schema.optionalKey(EffortDisplay),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
@@ -2626,6 +2900,7 @@ export const ClientSettingsPatch = Schema.Struct({
   // SCIENT-FORK:START
   sidebarNavRailEnabled: Schema.optionalKey(Schema.Boolean),
   // SCIENT-FORK:END
+  threadPopoutWindowsEnabled: Schema.optionalKey(Schema.Boolean),
   toolCallVisibility: Schema.optionalKey(ToolCallVisibility),
   screenReaderAnnouncements: Schema.optionalKey(ScreenReaderAnnouncements),
   screenReaderWindowTitle: Schema.optionalKey(Schema.Boolean),
@@ -2664,6 +2939,7 @@ export const ClientSettingsPatch = Schema.Struct({
   voiceMicrophone: Schema.optionalKey(Schema.String),
   voiceMicrophones: Schema.optionalKey(Schema.Array(VoiceMicrophoneEntry)),
   voiceShortcutMode: Schema.optionalKey(VoiceShortcutMode),
+  readAloud: Schema.optionalKey(ReadAloudSettings),
   speechLanguage: Schema.optionalKey(SpeechLanguage),
   speechTranslateToEnglish: Schema.optionalKey(Schema.Boolean),
   speechSilenceFiltering: Schema.optionalKey(Schema.Boolean),

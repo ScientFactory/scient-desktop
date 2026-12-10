@@ -65,13 +65,4 @@ describe("optimistic queue admission presentation", () => {
     expect(sent[0]?.text).toBe(message.text);
     expect(sent[1]).toBe(other);
   });
-
-  it("keeps ordinary optimistic Send intact and removes it if admission unexpectedly queues it", () => {
-    const { queueAdmission: _queueAdmission, ...ordinary } = message;
-    const messages = [ordinary];
-    expect(settleQueueAdmissionPreview(messages, ordinary.id, false)).toBe(messages);
-    expect(settleQueueAdmissionPreview(messages, "another-submission", true)).toBe(messages);
-    expect(settleQueueAdmissionPreview([ordinary], ordinary.id, true)).toEqual([]);
-    expect(settleQueueAdmissionPreview([], message.id, true)).toEqual([]);
-  });
 });

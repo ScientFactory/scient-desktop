@@ -166,15 +166,14 @@ export function AnalysisArtifactStrip(props: {
     ? (cards.find((card) => card.artifact.artifactId === choiceMenu.artifactId) ?? null)
     : null;
 
+  const restoreDragCursor = useStableCallback(() => {
+    if (previousBodyCursorRef.current === null) return;
+    setArtifactDragCursor(previousBodyCursorRef.current);
+    previousBodyCursorRef.current = null;
+  });
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the document cursor if the strip unmounts during a drag
-  useEffect(
-    () => () => {
-      if (previousBodyCursorRef.current === null) return;
-      setArtifactDragCursor(previousBodyCursorRef.current);
-      previousBodyCursorRef.current = null;
-    },
-    [],
-  );
+  useEffect(() => restoreDragCursor, [restoreDragCursor]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-expands the strip once per new run while keeping a collapse within the run
   useEffect(() => {
@@ -193,12 +192,6 @@ export function AnalysisArtifactStrip(props: {
       miniPlayer.updateArtifact(props.threadRef, card.staticArtifact);
     }
   }, [cards, props.threadRef]);
-
-  const restoreDragCursor = useStableCallback(() => {
-    if (previousBodyCursorRef.current === null) return;
-    setArtifactDragCursor(previousBodyCursorRef.current);
-    previousBodyCursorRef.current = null;
-  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects followed desktop browser tabs to the new run's artifacts
   useEffect(() => {
@@ -501,7 +494,7 @@ export function AnalysisArtifactStrip(props: {
                 >
                   <button
                     type="button"
-                    className="block w-full cursor-pointer text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
+                    className="block w-full cursor-pointer text-start outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
                     disabled={(!card.preview && !card.interactive) || pendingAction !== null}
                     onPointerDown={(event) =>
                       beginArtifactDrag(event, card.artifact, card.preview, thumbnailUrl)
@@ -601,7 +594,7 @@ export function AnalysisArtifactStrip(props: {
                 <T context="open the figure as an interactive page">Interactive</T>
               </span>
               {!choiceCard.interactive ? (
-                <span className="ml-auto text-[10px] text-muted-foreground">
+                <span className="ms-auto text-[10px] text-muted-foreground">
                   <T>Unavailable</T>
                 </span>
               ) : null}

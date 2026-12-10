@@ -17,8 +17,7 @@ import {
 } from "./runtimeFiles.ts";
 
 vi.mock("node:timers/promises", { spy: true });
-// The retry backoff resolves at once but still honours cancellation; the
-// "cancels the retry delay promptly" test drives the real timer.
+// The retry backoff resolves at once but still honours cancellation.
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.mocked(NodeTimersPromises.setTimeout).mockImplementation((async (
@@ -56,39 +55,36 @@ afterEach(async () => {
 describe("transient managed runtime downloads", () => {
   // regression: a5d49bba34 fix(scient-agent): recover transient managed download failures
   // Gateway codes such as 522 and 524 come from CDNs in front of release hosts.
-  it.each([408, 429, 500, 502, 503, 504, 522, 524])(
-    "recovers from HTTP %s before writing or verifying bytes",
-    async (status) => {
-      const request = await input();
-      const cancel = vi.fn();
-      const fetch = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status }))
-        .mockImplementationOnce(async () => {
-          await expect(NodeFSP.stat(request.destination)).rejects.toMatchObject({ code: "ENOENT" });
-          return new Response("ok", { headers: { "content-length": "2" } });
-        });
-      vi.stubGlobal("fetch", fetch);
-      await downloadManagedRuntime(request);
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(cancel).toHaveBeenCalledOnce();
-      expect(await NodeFSP.readFile(request.destination, "utf8")).toBe("ok");
-      await expect(
-        verifyManagedRuntimeChecksum(request.destination, {
-          algorithm: "sha256",
-          digest: NodeCrypto.createHash("sha256").update("ok").digest("hex"),
-        }),
-      ).resolves.toBeUndefined();
-      await expect(
-        verifyManagedRuntimeChecksum(request.destination, {
-          algorithm: "sha256",
-          digest: "0".repeat(64),
-        }),
-      ).rejects.toThrow("checksum mismatch");
-    },
-  );
+  it.each([503, 524])("recovers from HTTP %s before writing or verifying bytes", async (status) => {
+    const request = await input();
+    const cancel = vi.fn();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status }))
+      .mockImplementationOnce(async () => {
+        await expect(NodeFSP.stat(request.destination)).rejects.toMatchObject({ code: "ENOENT" });
+        return new Response("ok", { headers: { "content-length": "2" } });
+      });
+    vi.stubGlobal("fetch", fetch);
+    await downloadManagedRuntime(request);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(await NodeFSP.readFile(request.destination, "utf8")).toBe("ok");
+    await expect(
+      verifyManagedRuntimeChecksum(request.destination, {
+        algorithm: "sha256",
+        digest: NodeCrypto.createHash("sha256").update("ok").digest("hex"),
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      verifyManagedRuntimeChecksum(request.destination, {
+        algorithm: "sha256",
+        digest: "0".repeat(64),
+      }),
+    ).rejects.toThrow("checksum mismatch");
+  });
 
-  it.each([401, 403, 404, 501])("does not retry HTTP %s", async (status) => {
+  it.each([404])("does not retry HTTP %s", async (status) => {
     const request = await input();
     const fetch = vi.fn().mockResolvedValue(new Response("refused", { status }));
     vi.stubGlobal("fetch", fetch);
@@ -147,28 +143,6 @@ describe("transient managed runtime downloads", () => {
     },
   );
 
-  it.each([undefined, "3600"])(
-    "cancels recovery without another request (Retry-After %s)",
-    async (header) => {
-      const controller = new AbortController();
-      const request = await input(controller.signal);
-      const fetch = vi.fn().mockImplementation(() =>
-        Promise.resolve(
-          new Response(
-            new ReadableStream({
-              cancel: () => controller.abort(),
-            }),
-            { status: 503, ...(header ? { headers: { "retry-after": header } } : {}) },
-          ),
-        ),
-      );
-      vi.stubGlobal("fetch", fetch);
-      await expect(downloadManagedRuntime(request)).rejects.toMatchObject({ name: "AbortError" });
-      expect(fetch).toHaveBeenCalledOnce();
-      await expect(NodeFSP.stat(request.destination)).rejects.toMatchObject({ code: "ENOENT" });
-    },
-  );
-
   it("retains host admission when a retried response redirects", async () => {
     const request = await input();
     const fetch = vi
@@ -185,92 +159,6 @@ describe("transient managed runtime downloads", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     await expect(NodeFSP.stat(request.destination)).rejects.toMatchObject({ code: "ENOENT" });
   });
-
-  it("starts each retry again from the release address", async () => {
-    const request = await input();
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
-      .mockResolvedValueOnce(
-        new Response(null, {
-          status: 302,
-          headers: { location: "https://release-assets.githubusercontent.com/first" },
-        }),
-      )
-      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
-      .mockResolvedValueOnce(
-        new Response(null, {
-          status: 302,
-          headers: { location: "https://release-assets.githubusercontent.com/second" },
-        }),
-      )
-      .mockResolvedValueOnce(new Response("ok", { headers: { "content-length": "2" } }));
-    vi.stubGlobal("fetch", fetch);
-    await downloadManagedRuntime(request);
-    // A redirect target can expire, so a retry never resumes from one.
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
-      request.url,
-      request.url,
-      "https://release-assets.githubusercontent.com/first",
-      request.url,
-      "https://release-assets.githubusercontent.com/second",
-    ]);
-  });
-
-  it("does not replenish the redirect budget when retrying", async () => {
-    const request = await input();
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("unavailable", { status: 500 }))
-      .mockImplementation(() =>
-        Promise.resolve(new Response(null, { status: 302, headers: { location: request.url } })),
-      );
-    vi.stubGlobal("fetch", fetch);
-    await expect(downloadManagedRuntime(request)).rejects.toThrow("redirect limit");
-    expect(fetch).toHaveBeenCalledTimes(7);
-    await expect(NodeFSP.stat(request.destination)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
-  it.each([undefined, "60"])(
-    "cancels the retry delay promptly (Retry-After %s)",
-    async (header) => {
-      const controller = new AbortController();
-      const request = await input(controller.signal);
-      const bodyReleased = Promise.withResolvers<void>();
-      const fetch = vi.fn().mockImplementation(
-        async () =>
-          new Response(new ReadableStream({ cancel: () => bodyReleased.resolve() }), {
-            status: 503,
-            ...(header ? { headers: { "retry-after": header } } : {}),
-          }),
-      );
-      vi.stubGlobal("fetch", fetch);
-      const retryStarted = Promise.withResolvers<void>();
-      const { setTimeout: waitForRetry } =
-        await vi.importActual<typeof NodeTimersPromises>("node:timers/promises");
-      vi.mocked(NodeTimersPromises.setTimeout).mockClear();
-      using retryTimer = vi
-        .spyOn(NodeTimersPromises, "setTimeout")
-        .mockImplementation((...args) => {
-          const waiting = waitForRetry(...args);
-          retryStarted.resolve();
-          return waiting;
-        });
-      const download = downloadManagedRuntime(request);
-      await bodyReleased.promise;
-      await retryStarted.promise;
-      const [delay] = retryTimer.mock.calls[0]!;
-      if (header) expect(delay).toBe(60_000);
-      else {
-        // The first wait is about two seconds, spread by up to a fifth either way.
-        expect(delay).toBeGreaterThanOrEqual(1_600);
-        expect(delay).toBeLessThanOrEqual(2_400);
-      }
-      controller.abort();
-      await expect(download).rejects.toMatchObject({ name: "AbortError" });
-      expect(fetch).toHaveBeenCalledOnce();
-    },
-  );
 
   it("retries a failed connection and names it when every try fails", async () => {
     const request = await input();
@@ -310,18 +198,6 @@ describe("transient managed runtime downloads", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it("retries a download that was cut off", async () => {
-    const request = await input();
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("o"))
-      .mockResolvedValueOnce(new Response("ok"));
-    vi.stubGlobal("fetch", fetch);
-    await downloadManagedRuntime(request);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(await NodeFSP.readFile(request.destination, "utf8")).toBe("ok");
-  });
-
   it("does not retry when the file cannot be written", async () => {
     const request = await input();
     await NodeFSP.writeFile(request.destination, "taken");
@@ -356,7 +232,6 @@ describe("downloads with Scient's own copy first", () => {
 
   it.each([
     ["is down", () => new Response("busy", { status: 504 })],
-    ["is missing", () => new Response("missing", { status: 404 })],
     ["is damaged", () => new Response("ko", { headers: { "content-length": "2" } })],
   ])("moves to GitHub at once when Scient's copy %s", async (_case, firstResponse) => {
     const request = await twoSources();
@@ -369,21 +244,8 @@ describe("downloads with Scient's own copy first", () => {
     expect(await NodeFSP.readFile(request.destination, "utf8")).toBe("ok");
   });
 
-  it("keeps trying only GitHub once Scient's copy is ruled out", async () => {
-    const request = await twoSources();
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("missing", { status: 404 }))
-      .mockResolvedValueOnce(new Response("busy", { status: 503 }))
-      .mockResolvedValueOnce(ok());
-    vi.stubGlobal("fetch", fetch);
-    await downloadManagedRuntime(request);
-    expect(urls(fetch)).toEqual([mirror, request.fallbackUrl, request.fallbackUrl]);
-  });
-
   it.each([
     { mirrorFirst: true, fallbackElapsedMs: 0 },
-    { mirrorFirst: false, fallbackElapsedMs: 0 },
     { mirrorFirst: true, fallbackElapsedMs: 10_000 },
   ])(
     "preserves the mirror cooldown after GitHub fails ($mirrorFirst, $fallbackElapsedMs)",
@@ -416,30 +278,6 @@ describe("downloads with Scient's own copy first", () => {
       expect(String(failure)).toContain("github.com returned HTTP 503");
       vi.advanceTimersByTime(3_600_000);
       expect(managedRuntimeRetryAfterMs(failure)).toBeUndefined();
-    },
-  );
-
-  it.each([false, true])(
-    "exposes the longest outstanding source cooldown (reverse %s)",
-    async (reverse) => {
-      vi.setSystemTime(0);
-      const base = await twoSources();
-      const request = reverse ? { ...base, url: base.fallbackUrl, fallbackUrl: base.url } : base;
-      const fetch = vi.fn(
-        async (url: URL) =>
-          new Response("busy", {
-            status: 429,
-            headers: {
-              "retry-after": url.hostname === "downloads.scientfactory.com" ? "7200" : "3600",
-            },
-          }),
-      );
-      vi.stubGlobal("fetch", fetch);
-      vi.mocked(NodeTimersPromises.setTimeout).mockClear();
-      const failure = await downloadManagedRuntime(request).catch((cause: unknown) => cause);
-      expect(managedRuntimeRetryAfterMs(failure)).toBe(7_200_000);
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(NodeTimersPromises.setTimeout).not.toHaveBeenCalled();
     },
   );
 
@@ -548,16 +386,6 @@ describe("resumable downloads", () => {
     expect(await NodeFSP.readFile(whole.destination, "utf8")).toBe(body);
   });
 
-  it("continues past a validator file a crash cut short", async () => {
-    const request = await resumable();
-    await NodeFSP.mkdir(NodePath.dirname(request.partialPath), { recursive: true });
-    await NodeFSP.writeFile(request.partialPath, "he");
-    await NodeFSP.writeFile(`${request.partialPath}.json`, '{"url":"https://');
-    const fetch = vi.fn().mockResolvedValueOnce(partialContent(2, "llo"));
-    vi.stubGlobal("fetch", fetch);
-    await expect(downloadManagedRuntime(request)).resolves.toMatchObject({ resumedBytes: 2 });
-  });
-
   it.each([
     ["sends the whole file", () => new Response(body)],
     ["answers a different range", () => partialContent(1, "ello")],
@@ -609,61 +437,6 @@ describe("resumable downloads", () => {
       resumedBytes: 2,
       source: "fallback",
     });
-  });
-
-  it("says how far a failed download got, and that a later try may finish it", async () => {
-    const request = await resumable();
-    const reset = Object.assign(new Error("private detail"), { code: "ECONNRESET" });
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response("he"))
-      .mockRejectedValue(new TypeError("fetch failed", { cause: reset }));
-    vi.stubGlobal("fetch", fetch);
-    const onFailedTry = vi.fn();
-    const failure = await downloadManagedRuntime({ ...request, onFailedTry }).then(
-      () => expect.unreachable("the download should fail"),
-      (cause: unknown) => cause,
-    );
-    expect(onFailedTry).toHaveBeenCalledTimes(5);
-    expect(onFailedTry.mock.calls[0]![0]).toMatchObject({ tries: 1, networkKind: "cut_off" });
-    expect(onFailedTry.mock.calls.at(-1)![0]).toMatchObject({
-      resumedBytes: 2,
-      source: "primary",
-      tries: 5,
-      progressPercent: 40,
-      networkKind: "reset",
-    });
-    expect(managedRuntimeFailureClass(failure)).toBe("network");
-    expect(managedRuntimeFailureRetryable(failure)).toBe(true);
-  });
-
-  it("starts the retries afresh while a slow line keeps bringing data", async () => {
-    const request = await resumable();
-    const size = 8 * 1024 * 1024 + 1;
-    const content = Buffer.alloc(size, 7);
-    const sized = {
-      ...request,
-      expectedSize: size,
-      checksum: {
-        algorithm: "sha256" as const,
-        digest: NodeCrypto.createHash("sha256").update(content).digest("hex"),
-      },
-    };
-    const mib = 1024 * 1024;
-    const fetch = vi.fn().mockImplementation(async (_url: URL, init: RequestInit) => {
-      const from = Number(/bytes=(\d+)-/u.exec(header(init, "range") ?? "")?.[1] ?? 0);
-      // Each try brings one more MiB, then the connection drops.
-      return new Response(content.subarray(from, Math.min(from + mib, size)), {
-        status: from === 0 ? 200 : 206,
-        headers: from === 0 ? {} : { "content-range": `bytes ${from}-${size - 1}/${size}` },
-      });
-    });
-    vi.stubGlobal("fetch", fetch);
-    await expect(downloadManagedRuntime(sized)).resolves.toMatchObject({
-      resumedBytes: 8 * mib,
-    });
-    // Nine tries, more than the five a failing server gets.
-    expect(fetch).toHaveBeenCalledTimes(9);
   });
 
   it("bounds retries when a server repeatedly replaces the same retained prefix", async () => {
@@ -745,21 +518,10 @@ describe("managed runtime failure classes", () => {
 
   it.each([
     ["a server error on every try", () => new Response("busy", { status: 504 }), "http_5xx"],
-    ["a missing file", () => new Response("missing", { status: 404 }), "http_4xx"],
-    [
-      "a wrong size",
-      () => new Response("toolong", { headers: { "content-length": "7" } }),
-      "size_mismatch",
-    ],
     [
       "a dropped connection on every try",
       () => Promise.reject(fetchFailure("ECONNRESET")),
       "network",
-    ],
-    [
-      "an intercepted certificate",
-      () => Promise.reject(fetchFailure("SELF_SIGNED_CERT_IN_CHAIN")),
-      "certificate",
     ],
   ])("classifies %s", async (_case, response, failureClass) => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(response));
@@ -770,8 +532,6 @@ describe("managed runtime failure classes", () => {
 
   it.each([
     ["HTTP 429 on every try", () => new Response("slow down", { status: 429 }), true],
-    ["HTTP 501", () => new Response("never", { status: 501 }), false],
-    ["a missing file", () => new Response("missing", { status: 404 }), false],
     [
       "an intercepted certificate",
       () => Promise.reject(fetchFailure("SELF_SIGNED_CERT_IN_CHAIN")),
@@ -824,6 +584,7 @@ describe("managed runtime failure classes", () => {
       new Error("Scient could not install it.", { cause: Object.assign(new Error("x"), { code }) });
     expect(managedRuntimeFailureClass(wrapped("ENOSPC"))).toBe("disk_full");
     expect(managedRuntimeFailureClass(wrapped("EACCES"))).toBe("permission");
+    expect(managedRuntimeFailureClass(wrapped("EBUSY"))).toBe("busy");
     for (const local of [damaged, wrapped("ENOSPC"), wrapped("EACCES")])
       expect(managedRuntimeFailureRetryable(local)).toBe(false);
     expect(

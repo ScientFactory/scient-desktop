@@ -81,25 +81,21 @@ export const LatexInputPriority = Extension.create({
           const blur = () => {
             activity.composing = activity.dragging = false;
           };
-          view.dom.addEventListener("beforeinput", input, true);
-          view.dom.addEventListener("keydown", input, true);
-          view.dom.addEventListener("compositionstart", startComposition, true);
-          view.dom.addEventListener("compositionend", endComposition, true);
-          view.dom.addEventListener("pointerdown", down, true);
-          view.dom.ownerDocument.addEventListener("pointerup", up, true);
-          view.dom.ownerDocument.addEventListener("pointercancel", up, true);
-          view.dom.ownerDocument.defaultView?.addEventListener("blur", blur);
+          const listeners = new AbortController();
+          const { signal } = listeners;
+          const capture = { capture: true, signal };
+          view.dom.addEventListener("beforeinput", input, capture);
+          view.dom.addEventListener("keydown", input, capture);
+          view.dom.addEventListener("compositionstart", startComposition, capture);
+          view.dom.addEventListener("compositionend", endComposition, capture);
+          view.dom.addEventListener("pointerdown", down, capture);
+          view.dom.ownerDocument.addEventListener("pointerup", up, capture);
+          view.dom.ownerDocument.addEventListener("pointercancel", up, capture);
+          view.dom.ownerDocument.defaultView?.addEventListener("blur", blur, { signal });
           return {
             destroy() {
               activities.delete(activity);
-              view.dom.removeEventListener("beforeinput", input, true);
-              view.dom.removeEventListener("keydown", input, true);
-              view.dom.removeEventListener("compositionstart", startComposition, true);
-              view.dom.removeEventListener("compositionend", endComposition, true);
-              view.dom.removeEventListener("pointerdown", down, true);
-              view.dom.ownerDocument.removeEventListener("pointerup", up, true);
-              view.dom.ownerDocument.removeEventListener("pointercancel", up, true);
-              view.dom.ownerDocument.defaultView?.removeEventListener("blur", blur);
+              listeners.abort();
             },
           };
         },

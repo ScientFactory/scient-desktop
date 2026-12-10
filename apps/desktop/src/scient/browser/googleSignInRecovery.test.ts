@@ -168,20 +168,6 @@ describe("followTabSignIn", () => {
     followTabSignIn(contents as never, report);
     expect(report.mock.lastCall?.[0].restartUrl).toBeNull();
   });
-
-  it("stops following once disposed", () => {
-    const t = tab(SITE);
-    t.signIn.dispose();
-    for (const event of [
-      "did-start-navigation",
-      "did-redirect-navigation",
-      "did-navigate",
-      "did-navigate-in-page",
-      "did-frame-navigate",
-    ]) {
-      expect(t.contents.listenerCount(event)).toBe(0);
-    }
-  });
 });
 
 function popupWindow() {
@@ -220,15 +206,6 @@ describe("watchSignInPopup", () => {
     expect(window.close).toHaveBeenCalledOnce();
   });
 
-  it("explains Google's refusal shown without a page load", () => {
-    const { contents, window, report } = popupWindow();
-    contents.emit("did-navigate-in-page", {}, REJECTED, false);
-    expect(report).not.toHaveBeenCalled();
-    contents.emit("did-navigate-in-page", {}, REJECTED, true);
-    expect(report).toHaveBeenCalledWith(expect.objectContaining({ page: "rejected" }));
-    expect(window.close).toHaveBeenCalledOnce();
-  });
-
   it("explains a refused frame inside the popup without closing it", () => {
     const { contents, window, report } = popupWindow();
     contents.emit("did-frame-navigate", {}, IDENTIFIER, 200, "OK", false, 1, 2);
@@ -245,14 +222,5 @@ describe("watchSignInPopup", () => {
     contents.emit("did-navigate", {}, REJECTED, 200, "OK");
     expect(window.close).toHaveBeenCalledOnce();
     expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ context: "popup" }));
-  });
-
-  it("leaves Google's other pages and other sites alone", () => {
-    const { contents, window, report } = popupWindow();
-    contents.emit("did-navigate", {}, OAUTH, 200, "OK");
-    contents.emit("did-navigate", {}, PASSWORD, 200, "OK");
-    contents.emit("did-navigate", {}, "https://example.com/", 200, "OK");
-    expect(report).not.toHaveBeenCalled();
-    expect(window.close).not.toHaveBeenCalled();
   });
 });

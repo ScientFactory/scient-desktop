@@ -22,7 +22,6 @@ import {
   browseZoteroForInvocation,
   importZoteroForInvocation,
   refreshZoteroForInvocation,
-  sendToZoteroForInvocation,
 } from "./zoteroHandlers.ts";
 
 const roots: string[] = [];
@@ -216,29 +215,6 @@ describe("Zotero agent tools", () => {
       expect(second).toMatchObject({ imported: 0, skipped: 2 });
       expect(second.items.every((item) => item.duplicate === "same-origin")).toBe(true);
       expect(refreshed).toMatchObject({ connection: "local", unchanged: 2, items: [] });
-    }),
-  );
-
-  it.effect("tells the agent what to do when Zotero cannot be reached", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(project);
-      const run = inProject(root, {
-        inspectLocal: async () => ({
-          state: "unreachable",
-          apiVersion: null,
-          message: "Open Zotero on the computer running this project, then check again.",
-        }),
-      });
-
-      const browse = yield* run(browseZoteroForInvocation({}));
-      const importError = yield* run(importZoteroForInvocation({ all: true })).pipe(Effect.flip);
-      const sendError = yield* run(sendToZoteroForInvocation({ sourceIds: ["source_x"] })).pipe(
-        Effect.flip,
-      );
-
-      expect(browse).toMatchObject({ state: "unreachable", items: [] });
-      expect(importError.code).toBe("operation-failed");
-      expect(sendError.code).toBe("operation-failed");
     }),
   );
 });

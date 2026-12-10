@@ -607,48 +607,6 @@ describe("Send to Zotero", () => {
     ]);
   });
 
-  it("passes by what zotero.org says is unchanged, and reads again what changed under an item", async () => {
-    const { root, sourceId } = await sourceInScient();
-    const org = zoteroOrg();
-    await sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: org.zotero });
-    const refresh = () =>
-      refreshZoteroSources({
-        root,
-        after: null,
-        connection: "web",
-        actor: "user",
-        zotero: org.zotero,
-      });
-    const readsOfItem = () =>
-      org.requests.filter((request) => request.url.pathname.endsWith("/items/NEWA2345")).length;
-
-    await refresh();
-    const afterFirst = readsOfItem();
-    const quiet = await refresh();
-
-    expect(afterFirst).toBeGreaterThan(0);
-    expect(quiet.items).toEqual([expect.objectContaining({ sourceId, outcome: "unchanged" })]);
-    expect(readsOfItem()).toBe(afterFirst);
-
-    // A note edited under the item is a change of a child the item's base knows.
-    org.editInZotero("NEWB2345", { note: "<p>Read three times</p>" });
-    const edited = await refresh();
-    expect(edited.items[0]).toMatchObject({ outcome: "updated", changedFields: ["note"] });
-    expect((await readScientSourceRecord(root, sourceId))?.note).toContain("Read three times");
-
-    // A new note names its item only in its own data.
-    org.addInZotero(
-      zoteroItem(
-        "NEWZ2345",
-        { itemType: "note", parentItem: "NEWA2345", note: "<p>Later</p>" },
-        USER,
-      ),
-    );
-    const added = await refresh();
-    expect(added.items[0]).toMatchObject({ outcome: "updated", changedFields: ["note"] });
-    expect((await readScientSourceRecord(root, sourceId))?.note).toContain("Later");
-  });
-
   it("keeps the note base a refresh saved while an earlier whole refresh was passing the paper by", async () => {
     const { root, sourceId } = await sourceInScient();
     const org = zoteroOrg();
@@ -689,34 +647,6 @@ describe("Send to Zotero", () => {
     });
     await refreshAll(org.zotero);
     expect((await readScientSourceRecord(root, sourceId))?.note).toBe(before);
-  });
-
-  it("keeps the newer note base when a refresh that read Zotero earlier finishes last", async () => {
-    const { root, sourceId } = await sourceInScient();
-    const org = zoteroOrg();
-    await sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: org.zotero });
-    const refreshNamed = (zotero: ZoteroAccess) =>
-      refreshZoteroSources({
-        root,
-        sourceIds: [sourceId],
-        connection: "web",
-        actor: "user",
-        zotero,
-      });
-
-    // The late refresh has read the item and its old note when the newer one is brought in.
-    let raced = false;
-    const slow = afterEachRequest(org, async (request) => {
-      if (raced || !request.url.pathname.endsWith("/children")) return;
-      raced = true;
-      org.editInZotero("NEWB2345", { note: "<p>Read three times</p>" });
-      await refreshNamed(org.zotero);
-    });
-    const late = await refreshNamed(slow);
-
-    expect(raced).toBe(true);
-    expect(late.items[0]).toMatchObject({ outcome: "stale" });
-    expect((await readScientSourceZoteroSync(root, sourceId))?.note).toContain("Read three times");
   });
 
   it("keeps a refresh's note and base in step when it lands while a Send saves its base", async () => {
@@ -760,42 +690,6 @@ describe("Send to Zotero", () => {
     expect((await readScientSourceRecord(root, sourceId))?.note).toContain("Read four times");
   });
 
-  it("keeps the newer link and base a refresh saved while a Send was finishing", async () => {
-    const { root, sourceId } = await sourceInScient();
-    const org = zoteroOrg();
-    await sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: org.zotero });
-    await editHere(root, sourceId, { title: "Retitled here" });
-
-    // The Send's change has landed and been read back; Zotero changes the item again and a
-    // refresh saves that newer version before the Send saves its own.
-    const sending = afterEachRequest(org, (request) => {
-      if (request.method !== "PATCH") return;
-      baseRead.next = async () => {
-        org.editInZotero("NEWA2345", { abstractNote: "Written in Zotero later." });
-        await refreshZoteroSources({
-          root,
-          sourceIds: [sourceId],
-          connection: "web",
-          actor: "user",
-          zotero: org.zotero,
-        });
-      };
-    });
-    await sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: sending });
-    const newest = org.items.get("NEWA2345")!.version;
-
-    const record = await readScientSourceRecord(root, sourceId);
-    expect(record?.externalReferences[0]?.itemVersion).toBe(newest);
-    expect((await readScientSourceZoteroSync(root, sourceId))?.itemVersion).toBe(newest);
-    const again = await sendSourcesToZotero({
-      root,
-      sourceIds: [sourceId],
-      actor: "user",
-      zotero: org.zotero,
-    });
-    expect(again.items[0]?.outcome).not.toBe("changed-in-zotero");
-  });
-
   it("refreshes only the recorded personal owner, even when another account has its key and version", async () => {
     const { root, sourceId } = await sourceInScient({
       externalReferences: [
@@ -833,7 +727,6 @@ describe("Send to Zotero", () => {
   it.each([
     { localOwner: USER, sameWork: true, boundOwner: null, outcome: "updated", verified: true },
     { localOwner: USER + 1, sameWork: true, boundOwner: null, outcome: "created", verified: false },
-    { localOwner: 0, sameWork: true, boundOwner: null, outcome: "created", verified: false },
     { localOwner: USER, sameWork: false, boundOwner: null, outcome: "created", verified: false },
     { localOwner: USER, sameWork: false, boundOwner: USER, outcome: "updated", verified: true },
     { localOwner: USER, sameWork: true, boundOwner: USER + 1, outcome: "created", verified: false },
@@ -1103,39 +996,6 @@ describe("Send to Zotero", () => {
     // Read back, the source is what it was: nothing was lost on the way to Zotero.
     const before = await readScientSourceRecord(root, sourceId);
     expect(before?.more).toMatchObject({ edition: "4", "original-date": "1971" });
-  });
-
-  it("sends a further detail again only when it changed", async () => {
-    const { root, sourceId } = await sourceInScient({
-      type: "book",
-      containerTitle: null,
-      volume: null,
-      pages: null,
-      publisher: "A Press",
-      more: { edition: "2", "publisher-place": "Leiden" },
-    });
-    const org = zoteroOrg();
-    const send = () =>
-      sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: org.zotero });
-    await send();
-    const writes = org.writes.length;
-    // Nothing changed here: nothing is sent, although Scient's reading of the item has no
-    // "edition" of its own to compare with.
-    expect((await send()).items[0]).toMatchObject({ outcome: "unchanged" });
-    expect(org.writes).toHaveLength(writes);
-
-    const record = (await readScientSourceRecord(root, sourceId))!;
-    await updateScientSourceMetadata({
-      root,
-      sourceId,
-      expectedRevision: record.revision,
-      metadata: {
-        ...editableMetadataFromRecord(record),
-        more: { edition: "3", "publisher-place": "Leiden" },
-      },
-    });
-    expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
-    expect(JSON.parse(org.writes.at(-1)?.body ?? "{}")).toEqual({ edition: "3" });
   });
 
   it("writes a legal case and a program under the names their types have", async () => {

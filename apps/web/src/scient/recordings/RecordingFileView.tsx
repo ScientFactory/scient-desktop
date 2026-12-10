@@ -1,21 +1,14 @@
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { EnvironmentFilePath } from "@t3tools/contracts";
 import { useGT, useLocale } from "gt-react";
 import { ChevronLeftIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { MiddleTruncate } from "../../components/ui/middle-truncate";
-import { fail } from "../../lib/compilerSafe";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { assetEnvironment } from "../../state/assets";
-import { useEnvironmentHttpBaseUrl } from "../../state/environments";
-import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { RecordingPlayer } from "./RecordingPlayer";
 import { useRecordingTitle } from "./recordingTitle";
 import type { Project } from "./recordingTypes";
 import { TranscribeDialog } from "./TranscribeDialog";
-import { useRecordingRead } from "./useRecordingRead";
+import { useRecordingMediaUrl } from "./useRecordingMediaUrl";
 
 /** A recording added to Scient that has no transcript yet: play it, or transcribe it. */
 export function RecordingFileView({
@@ -38,35 +31,11 @@ export function RecordingFileView({
   const gt = useGT();
   const locale = useLocale();
   const recordingTitle = useRecordingTitle();
-  const baseUrl = useEnvironmentHttpBaseUrl(project.environmentId);
-  const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
-  const [mediaRefresh, setMediaRefresh] = useState(0);
+  const mediaQuery = useRecordingMediaUrl(project, source);
   const resume = useRef<{ time: number; play: boolean }>(undefined);
   const [time, setTime] = useState(0);
   const [theater, setTheater] = useState(false);
   const [transcribe, setTranscribe] = useState(false);
-  const mediaQuery = useRecordingRead(
-    baseUrl ? source : "",
-    async () => {
-      const request = {
-        environmentId: project.environmentId,
-        input: {
-          resource: {
-            _tag: "environment-file" as const,
-            path: EnvironmentFilePath.make(source),
-            access: "exact" as const,
-          },
-        },
-      };
-      // The link expires; after that, ask the server for a new one.
-      if (mediaRefresh > 0) appAtomRegistry.refresh(assetEnvironment.createUrl(request));
-      const result = await createAssetUrl(request);
-      if (result._tag === "Failure") fail(gt`Could not open the recording`);
-      return resolveAssetUrl(baseUrl!, result.value.relativeUrl);
-    },
-    undefined,
-    mediaRefresh,
-  );
   const video = /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(source);
   return (
     <div className="@container/recording flex h-full min-h-0 flex-col overflow-auto scrollbar-gutter-both">
@@ -102,7 +71,7 @@ export function RecordingFileView({
         </span>
         <div className="min-w-0 flex-1">
           <h1 className="text-base font-medium">
-            <MiddleTruncate value={recordingTitle(source, title)} />
+            <MiddleTruncate value={recordingTitle(source, title)} valueDirection="auto" />
           </h1>
           <p className="truncate text-xs text-muted-foreground">
             {project.title}
@@ -132,7 +101,7 @@ export function RecordingFileView({
             }}
             onStale={(wasPlaying) => {
               resume.current = { time, play: wasPlaying };
-              setMediaRefresh((value) => value + 1);
+              mediaQuery.renew();
             }}
             time={time}
             onTime={setTime}

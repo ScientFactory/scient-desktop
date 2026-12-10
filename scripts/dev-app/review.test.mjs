@@ -8,7 +8,6 @@ import {
   chooseProfile,
   createProfile,
   installFingerprint,
-  installWatchdogVerdict,
   markProfileReady,
   markProfileRun,
   parseReviewRef,
@@ -229,13 +228,6 @@ describe("install", () => {
       installFingerprint({ ...base, lsFiles }),
       installFingerprint({ ...base, lsFiles: lsFiles.replace("aaa", "ccc") }),
     );
-  });
-
-  it("stops a silent install and any install past its deadline", () => {
-    const limits = { idleMs: 100, deadlineMs: 1_000, startedAt: 0 };
-    assert.equal(installWatchdogVerdict({ ...limits, now: 50, lastOutputAt: 0 }), "running");
-    assert.equal(installWatchdogVerdict({ ...limits, now: 150, lastOutputAt: 0 }), "stalled");
-    assert.equal(installWatchdogVerdict({ ...limits, now: 1_000, lastOutputAt: 990 }), "deadline");
   });
 });
 

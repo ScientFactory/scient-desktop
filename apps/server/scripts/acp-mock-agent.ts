@@ -22,7 +22,7 @@ import { beginAcpMockPrompt } from "./acpMockCancellationState.ts";
 // contract so provider initialization cannot accidentally start a second ACP
 // server while running `grok inspect --json`.
 if (process.argv.slice(2).join(" ") === "inspect --json") {
-  process.stdout.write(`${process.env.T3_ACP_GROK_INSPECT_JSON ?? '{"skills":[]}'}\n`);
+  process.stdout.write('{"skills":[]}\n');
   process.exit(0);
 }
 
@@ -33,7 +33,12 @@ const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
 const harnessFailure = process.env.T3_ACP_ANTIGRAVITY_HARNESS_FAILURE;
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
+const antigravityDefaultWithoutThoughtLevel =
+  process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
 const antigravityResumeThoughtLevel = process.env.T3_ACP_RESUME_THOUGHT_LEVEL;
+// Google-account agy can answer a reopened session without its model list.
+const loadOmitsConfigOptions = process.env.T3_ACP_LOAD_OMITS_CONFIG_OPTIONS === "1";
+let resumesOmittingConfigOptions = Number(process.env.T3_ACP_RESUMES_OMITTING_CONFIG_OPTIONS ?? 0);
 // GitHub Copilot CLI advertises URL-shaped session mode ids.
 const copilotModesProfile = process.env.T3_ACP_COPILOT_MODES === "1";
 const copilotModeId = (name: string) =>
@@ -88,6 +93,8 @@ const tokenLimit = process.env.T3_ACP_TOKEN_LIMIT === "1";
 const tokenLimitFirst = process.env.T3_ACP_TOKEN_LIMIT_FIRST === "1";
 const tokenLimitText = process.env.T3_ACP_TOKEN_LIMIT_TEXT;
 const emitTrackedToolCallKindThenHang = process.env.T3_ACP_EMIT_TRACKED_TOOL_CALL_KIND_THEN_HANG;
+const trackedCommandField = process.env.T3_ACP_TRACKED_COMMAND_FIELD ?? "command";
+const trackedCommand = process.env.T3_ACP_TRACKED_COMMAND ?? "git status";
 // A JSON array of `update` objects written as they are, valid or not, for the tool call
 // "edit-tracked"; an edit permission request naming only that id follows them.
 const editUpdatesThenRequest =
@@ -187,11 +194,10 @@ const droidInitialAutonomy = process.env.T3_ACP_DROID_AUTONOMY?.trim() || undefi
 const droidReturnsEmptyConfigResponse = process.env.T3_ACP_DROID_EMPTY_CONFIG_RESPONSE === "1";
 // Acknowledge autonomy writes without applying them (Droid keeps its own level).
 const droidAutonomyLocked = process.env.T3_ACP_DROID_AUTONOMY_LOCKED === "1";
-// Droid keeps its own ladder for a model id it knows: `minimal=low` applies Low to a Minimal write.
-const droidEffortReplacement = process.env.T3_ACP_DROID_EFFORT_REPLACEMENT?.split("=");
 const emitEmptyDefaultAgentOption = process.env.T3_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const promptDelayMs = Number(process.env.T3_ACP_PROMPT_DELAY_MS ?? "0");
+const initializeDelayMs = Number(process.env.T3_ACP_INITIALIZE_DELAY_MS ?? "0");
 const terminalOutputBytes = Number(process.env.T3_ACP_EMIT_TERMINAL_OUTPUT_BYTES ?? "0");
 const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
 const supportsAcpMcp = process.env.T3_ACP_MCP_ACP === "1";
@@ -265,6 +271,9 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
     return [];
   }
   if (antigravityProfile) {
+    const hasThoughtLevel =
+      antigravityThoughtLevel &&
+      (!antigravityDefaultWithoutThoughtLevel || currentModelId !== "gemini-test-low");
     return [
       {
         configId: "model",
@@ -282,7 +291,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
         currentValue: currentModeId,
         options: availableModes.map((mode) => ({ value: mode.id, name: mode.name })),
       },
-      ...(antigravityThoughtLevel
+      ...(hasThoughtLevel
         ? [
             {
               configId: "thought_level",
@@ -728,6 +737,9 @@ const program = Effect.gen(function* () {
 
   yield* agent.handleInitialize((request) =>
     Effect.gen(function* () {
+      if (Number.isFinite(initializeDelayMs) && initializeDelayMs > 0) {
+        yield* Effect.sleep(`${initializeDelayMs} millis`);
+      }
       if (floodStderr) {
         yield* Effect.promise(
           () =>
@@ -897,10 +909,12 @@ const program = Effect.gen(function* () {
         }
         yield* publishAntigravityCommands(request.sessionId);
       }
+      const omitConfigOptions = resumesOmittingConfigOptions > 0;
+      if (omitConfigOptions) resumesOmittingConfigOptions -= 1;
       return {
         modes: modeState(),
         models: modelState(),
-        configOptions: configOptions(),
+        ...(omitConfigOptions ? {} : { configOptions: configOptions() }),
         _meta: { nativeResume: true },
       };
     }),
@@ -1017,9 +1031,7 @@ const program = Effect.gen(function* () {
         yield* Effect.sleep(`${loadReplyDelayMs} millis`);
       }
       sessionsLoading.delete(requestedSessionId);
-      return {
-        configOptions: configOptions(),
-      };
+      return loadOmitsConfigOptions ? {} : { configOptions: configOptions() };
     }),
   );
 
@@ -1147,10 +1159,7 @@ const program = Effect.gen(function* () {
       (request.configId === "reasoning" || request.configId === "reasoning_effort") &&
       typeof request.value === "string"
     ) {
-      currentReasoning =
-        droidEffortReplacement?.[0] === request.value
-          ? (droidEffortReplacement[1] ?? request.value)
-          : request.value;
+      currentReasoning = request.value;
     }
     if (request.configId === "context" && typeof request.value === "string") {
       currentContext = request.value;
@@ -1680,6 +1689,16 @@ const program = Effect.gen(function* () {
             rawInput: { pattern: "needle", path: "src" },
             rawOutput: "src/a.ts:3:const needle = 1;\nsrc/b.ts:9:needle();",
           },
+          // ripgrep prints no filename when its target is one file.
+          {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "structured-search-single-file",
+            title: "Grep",
+            kind: "search",
+            status: "completed",
+            rawInput: { pattern: "name", path: "package.json" },
+            rawOutput: '2:  "name": "t3",\n3:  "version": "0.0.0",\n',
+          },
           {
             sessionUpdate: "tool_call_update",
             toolCallId: "structured-search-query-no-output",
@@ -1919,7 +1938,9 @@ const program = Effect.gen(function* () {
             title: "git status",
             kind: emitTrackedToolCallKindThenHang as AcpSchema.ToolKind,
             status: "pending",
-            rawInput: { command: "git status" },
+            rawInput: {
+              [trackedCommandField]: trackedCommand,
+            },
           },
         });
         if (!failPrompt && promptCount !== failPromptOrdinal) return yield* Effect.never;

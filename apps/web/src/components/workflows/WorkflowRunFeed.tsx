@@ -57,6 +57,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowRunChildren,
   readWorkflowQuestion,
   workflowAgentSummary,
   isOwnWorkflowAnswer,
@@ -225,7 +226,7 @@ const AnswerDrafts = createContext<{
 export function WorkflowRunFeed({
   environmentId,
   node,
-  parent,
+  parent: listedParent,
   shownTab,
   onSelect,
   onOpenThread,
@@ -268,6 +269,13 @@ export function WorkflowRunFeed({
   const detail = useEnvironmentQuery(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
   );
+  const parentId = listedParent === null ? run.parentRunId : null;
+  const parentDetail = useEnvironmentQuery(
+    parentId === null
+      ? null
+      : serverEnvironment.workflowRun({ environmentId, input: { runId: parentId } }),
+  );
+  const parent = listedParent ?? parentDetail.data?.run ?? null;
   const canResume = useAtomValue(serverEnvironment.resumeWorkflowRun.permissionAtom(environmentId));
   const canCancel = useAtomValue(serverEnvironment.cancelWorkflowRun.permissionAtom(environmentId));
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun, { label: "workflow resume" });
@@ -334,7 +342,7 @@ export function WorkflowRunFeed({
           buildWorkflowTimeline({
             run,
             steps,
-            children: node.children.map((child) => child.run),
+            children: workflowRunChildren(node, detail.data),
             nowMs,
           }),
         );
@@ -837,7 +845,7 @@ function TimelineRow({
       type="button"
       aria-current={selected}
       className={cn(
-        "group/row relative flex w-full min-w-0 cursor-pointer items-center gap-2.5 pe-2 text-left",
+        "group/row relative flex w-full min-w-0 cursor-pointer items-center gap-2.5 pe-2 text-start",
         sub ? "py-1 ps-1" : "py-1.5",
         enters ? "motion-safe:animate-step-in" : null,
       )}
@@ -901,7 +909,7 @@ function TimelineRow({
           {verb}
         </span>
       ) : null}
-      <span className="relative min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+      <span className="relative min-w-12 shrink-0 text-end text-xs text-muted-foreground tabular-nums">
         {duration ?? ""}
       </span>
       {/* Points at the pane beside the timeline; no background moves on its own. */}
@@ -1112,7 +1120,7 @@ function WorkflowTimeline({
                   {gt`${{ count: running }} running`}
                 </span>
               ) : null}
-              <span className="min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+              <span className="min-w-12 shrink-0 text-end text-xs text-muted-foreground tabular-nums">
                 {workflowStepTime(
                   running > 0 ? wholeSeconds(endMs - startMs) : endMs - startMs,
                   m,

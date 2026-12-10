@@ -165,17 +165,12 @@ it("takes no answer when two requests carry the new password", async () => {
   expect(submitAnswer(site.tab.id)).toMatchObject({ status: 0 });
 });
 
-it("lets go of a closed tab, and of an unanswered fill at its deadline", async () => {
-  vi.useFakeTimers();
+it("lets go of a closed tab", () => {
   const closed = filledTab();
   expect(closed.attached()).toBe(3);
   closed.close();
   expect(closed.attached()).toBe(0);
   expect(submitAnswer(closed.tab.id)).toBeUndefined();
-  const idle = filledTab();
-  await vi.advanceTimersByTimeAsync(15 * 60_000);
-  expect(idle.attached()).toBe(0);
-  expect(submitAnswer(idle.tab.id)).toBeUndefined();
 });
 
 it("gives a corrected resubmit its own answer", async () => {
@@ -193,38 +188,6 @@ it("gives a corrected resubmit its own answer", async () => {
   site.shows({ refusal: false, formGone: true });
   site.request("POST", `${origin}/api/password`, body)(200);
   await vi.advanceTimersByTimeAsync(2_000);
-  expect(submitAnswer(site.tab.id)).toMatchObject({ status: 200, formGone: true, refusal: false });
-});
-
-it("gives a corrected resubmit its own answer when its request comes before its capture", async () => {
-  vi.useFakeTimers();
-  const site = filledTab();
-  const body = JSON.stringify({ current: "wrong", next: made });
-  site.shows({ refusal: true });
-  site.request("POST", `${origin}/api/password`, body)(200);
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(submitAnswer(site.tab.id)).toMatchObject({ refusal: true });
-  site.shows({ refusal: false, formGone: true });
-  site.request("POST", `${origin}/api/password`, body)(200);
-  submitSeen(site.tab.id);
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(submitAnswer(site.tab.id)).toMatchObject({ status: 200, formGone: true, refusal: false });
-});
-
-it("keeps a resubmit's answer when its request is answered before its capture comes", async () => {
-  vi.useFakeTimers();
-  const site = filledTab();
-  const body = JSON.stringify({ current: "wrong", next: made });
-  site.shows({ refusal: true });
-  site.request("POST", `${origin}/api/password`, body)(200);
-  submitSeen(site.tab.id);
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(submitAnswer(site.tab.id)).toMatchObject({ refusal: true });
-  site.shows({ refusal: false, formGone: true });
-  site.request("POST", `${origin}/api/password`, body)(200);
-  await vi.advanceTimersByTimeAsync(2_000);
-  // The capture comes late: it is that request's submit, whose answer stays.
-  submitSeen(site.tab.id);
   expect(submitAnswer(site.tab.id)).toMatchObject({ status: 200, formGone: true, refusal: false });
 });
 

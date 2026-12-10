@@ -32,13 +32,11 @@ export function statusDropOrderReleased(input: {
 export function planStatusThreadDrop(
   input: Parameters<typeof planSidebarThreadDrop>[0] & {
     readonly canonicalActiveOrder?: readonly string[] | undefined;
+    /** Rows whose server can save an Active position, while status placement runs. */
+    readonly activeReorderableKeys?: ReadonlySet<string> | undefined;
   },
 ): ReturnType<typeof planSidebarThreadDrop> {
-  if (
-    input.canonicalActiveOrder === undefined ||
-    input.target.section !== "active" ||
-    input.activeTimeOrdered
-  )
+  if (input.canonicalActiveOrder === undefined || input.target.section !== "active")
     return planSidebarThreadDrop(input);
   const order = input.target.activeOrder;
   if (
@@ -49,6 +47,7 @@ export function planStatusThreadDrop(
     return { kind: "none" };
   const plan = planSidebarThreadDrop({
     ...input,
+    reorderableKeys: input.activeReorderableKeys ?? input.reorderableKeys,
     // A changed visual slot is a manual exception even when its saved key need not change.
     activeOrder: [],
     target: {

@@ -1,3 +1,4 @@
+import type { EnvironmentRpcInput } from "@t3tools/client-runtime/rpc";
 import {
   createEnvironmentRpcCommand,
   type AtomCommandResult,
@@ -26,6 +27,8 @@ const writeFolderCopy = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-command:projects:folder-copy-write",
   tag: WS_METHODS.projectsFolderCopyWrite,
 });
+type FolderCopyReadInput = EnvironmentRpcInput<typeof WS_METHODS.projectsFolderCopyRead>;
+type FolderCopyWriteInput = EnvironmentRpcInput<typeof WS_METHODS.projectsFolderCopyWrite>;
 
 // The connection supervisor can replace a socket about 1.5 seconds (LAN) or 3.5 seconds after an
 // unanswered request, and health checks wait behind a chunk in either direction. Chunks start
@@ -119,19 +122,24 @@ export async function copyProjectFolder(input: {
   const controller = new AbortController();
   const signal = AbortSignal.any([input.signal, controller.signal]);
   const options = { reportFailure: false, signal };
+  const read = (request: FolderCopyReadInput, commandOptions = options) =>
+    runAtomCommand(
+      appAtomRegistry,
+      readFolderCopy,
+      { environmentId: input.source.environmentId, input: request },
+      commandOptions,
+    );
+  const write = (request: FolderCopyWriteInput, commandOptions = options) =>
+    runAtomCommand(
+      appAtomRegistry,
+      writeFolderCopy,
+      { environmentId: input.target, input: request },
+      commandOptions,
+    );
   try {
     input.onProgress({ phase: "preparing" });
     const prepared = await withReconnect(
-      () =>
-        runAtomCommand(
-          appAtomRegistry,
-          readFolderCopy,
-          {
-            environmentId: input.source.environmentId,
-            input: { _tag: "prepare", copyId, projectId: input.source.projectId },
-          },
-          options,
-        ),
+      () => read({ _tag: "prepare", copyId, projectId: input.source.projectId }),
       signal,
       false,
     );
@@ -141,24 +149,16 @@ export async function copyProjectFolder(input: {
     const { size, unpackedSize, digest } = prepared;
     await withReconnect(
       () =>
-        runAtomCommand(
-          appAtomRegistry,
-          writeFolderCopy,
-          {
-            environmentId: input.target,
-            input: {
-              _tag: "begin",
-              copyId,
-              projectId: input.projectId,
-              title: input.title,
-              destinationPath: input.destinationPath,
-              size,
-              unpackedSize,
-              digest,
-            },
-          },
-          options,
-        ),
+        write({
+          _tag: "begin",
+          copyId,
+          projectId: input.projectId,
+          title: input.title,
+          destinationPath: input.destinationPath,
+          size,
+          unpackedSize,
+          digest,
+        }),
       signal,
       false,
     );
@@ -166,31 +166,13 @@ export async function copyProjectFolder(input: {
     const pacedRead = makeChunkPacer(signal);
     const pacedWrite = makeChunkPacer(signal);
     const readChunk = (offset: number) =>
-      pacedRead(size - offset, (length) =>
-        runAtomCommand(
-          appAtomRegistry,
-          readFolderCopy,
-          {
-            environmentId: input.source.environmentId,
-            input: { _tag: "chunk", copyId, offset, length },
-          },
-          options,
-        ),
-      ).then(
+      pacedRead(size - offset, (length) => read({ _tag: "chunk", copyId, offset, length })).then(
         ({ value }) => ({ chunk: value }),
         (error: unknown) => ({ error }),
       );
     const writePart = async (offset: number, bytes: Uint8Array) => {
       const { length } = await pacedWrite(bytes.length, (length) =>
-        runAtomCommand(
-          appAtomRegistry,
-          writeFolderCopy,
-          {
-            environmentId: input.target,
-            input: { _tag: "chunk", copyId, offset, bytes: bytes.subarray(0, length) },
-          },
-          options,
-        ),
+        write({ _tag: "chunk", copyId, offset, bytes: bytes.subarray(0, length) }),
       );
       return length;
     };
@@ -224,43 +206,15 @@ export async function copyProjectFolder(input: {
     }
     signal.throwIfAborted();
     input.onProgress({ phase: "finishing" });
-    const done = await withReconnect(
-      () =>
-        runAtomCommand(
-          appAtomRegistry,
-          writeFolderCopy,
-          {
-            environmentId: input.target,
-            input: { _tag: "finish", copyId },
-          },
-          options,
-        ),
-      signal,
-    );
+    const done = await withReconnect(() => write({ _tag: "finish", copyId }), signal);
     if (done._tag !== "finished") throw new Error("The destination did not open the copy.");
     return done.projectId;
   } finally {
     controller.abort();
-    const cleanupSignal = AbortSignal.timeout(5_000);
+    const cleanupOptions = { reportFailure: false, signal: AbortSignal.timeout(5_000) };
     await Promise.allSettled([
-      runAtomCommand(
-        appAtomRegistry,
-        readFolderCopy,
-        {
-          environmentId: input.source.environmentId,
-          input: { _tag: "cancel", copyId },
-        },
-        { reportFailure: false, signal: cleanupSignal },
-      ),
-      runAtomCommand(
-        appAtomRegistry,
-        writeFolderCopy,
-        {
-          environmentId: input.target,
-          input: { _tag: "cancel", copyId },
-        },
-        { reportFailure: false, signal: cleanupSignal },
-      ),
+      read({ _tag: "cancel", copyId }, cleanupOptions),
+      write({ _tag: "cancel", copyId }, cleanupOptions),
     ]);
   }
 }

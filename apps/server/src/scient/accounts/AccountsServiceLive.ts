@@ -2,13 +2,13 @@ import type { SignInFactor } from "./signInCodes.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import * as Equal from "effect/Equal";
-import { getDomain } from "tldts";
 import {
   type AccountCodeNotice,
   ACCOUNTS_PROTOCOL,
   GOOGLE_SITE,
   ACCOUNT_SECRET_FIELDS,
   BACKUP_CODE_ID,
+  SAVED_KEY_CODE_ID,
   DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
   isBuiltInBrowserProfileId,
@@ -93,6 +93,7 @@ import {
   type AccountChangeBy,
   type FoundValue,
   type ProfileStore,
+  type HandoffCodeChoice,
 } from "./AccountsService.ts";
 import { withoutProfile, withProfileAsMain, withThreadChoice } from "./profileChoices.ts";
 import {
@@ -110,8 +111,14 @@ import {
 } from "./backupCodes.ts";
 import { sourceIdOf, sourceName, SOURCES_EXPIRE_MS, SOURCES_FRESH_MS } from "./browserSources.ts";
 import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
+import { codeSenderSites } from "./signIn/mailCodes.ts";
+import {
+  type ConnectedCodeReader,
+  listConnectedSources,
+  readConnectedSources,
+} from "./signIn/connectedCodeSources.ts";
 import { signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
-import { withNeedsYouSettled } from "./needsYou.ts";
+import { keyNeedId, withNeedsYouSettled } from "./needsYou.ts";
 import {
   pinBinds,
   pinRefusal,
@@ -122,6 +129,8 @@ import {
   UNREADABLE_PIN,
 } from "./taskPinRules.ts";
 import { clientProfile, issueJar, issueUnit, withSendLog, withShared } from "./sendLog.ts";
+import { capturedCredentialAnalytics, keyCredential } from "./accountCredentialAnalytics.ts";
+import { keyUseSignal, withAccountSignal } from "../../telemetry/AccountCredentialAnalytics.ts";
 import { AccountVault } from "./AccountVault.ts";
 import {
   AccountPersistence,
@@ -184,7 +193,20 @@ import {
 } from "./removedAccounts.ts";
 import { parseTotp } from "./signIn/totp.ts";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
-import { signInStopped } from "@t3tools/shared/scientAccountSignIn";
+import {
+  attemptKeys,
+  automaticSignInBlocks,
+  loginSignIn,
+  refusalCounts,
+  signInStopped,
+} from "@t3tools/shared/scientAccountSignIn";
+import {
+  ATTEMPT_FOR_MS,
+  FAILURE_WINDOW_MS,
+  loginHours,
+  sharedSite,
+  tabHour,
+} from "./signInHours.ts";
 import { sameCookie } from "@t3tools/shared/scientSessionCookies";
 import {
   isLogin,
@@ -204,9 +226,31 @@ const missing = () => fail("not-found", "The account no longer exists.");
 const unopened = () => fail("unavailable", "Scient Accounts has not been opened yet.");
 /** Offline, Accounts still opens: GitHub's own answer is left out after this long. */
 const GITHUB_IDENTITY_TIMEOUT = Duration.seconds(12);
+/** gh's wording when GitHub refused a login's token, as opposed to not answering. */
+const GH_SIGN_IN_REFUSED =
+  /\b401\b|bad credentials|\btoken\b[^.]*\binvalid\b|\binvalid\b[^.]*\btoken\b/i;
 /** How often the leak check looks for passwords it hasn't asked about, and how long an answer holds. */
 const LEAK_CHECK_GAP = Duration.minutes(1);
 const LEAK_RECHECK_MS = 24 * 60 * 60_000;
+/** Senders kept for each site whose sign-in code they sent, and sites kept in all. */
+const CODE_SENDERS_PER_SITE = 8;
+const CODE_SENDER_SITES = 400;
+/** A sender whose code no site accepted for this long is forgotten. */
+const CODE_SENDER_KEPT_MS = 180 * 24 * 60 * 60_000;
+
+/** A site's saved code senders go with its last login. */
+const withCodeSendersOfLogins = (next: AccountsState): AccountsState => {
+  if (!next.codeSenderUses) return next;
+  const covered = new Set(
+    next.accounts.flatMap(({ summary }) =>
+      "sites" in summary.details ? codeSenderSites(summary.details.sites) : [],
+    ),
+  );
+  const kept = Object.entries(next.codeSenderUses).filter(([site]) => covered.has(site));
+  return kept.length === Object.keys(next.codeSenderUses).length
+    ? next
+    : { ...next, codeSenderUses: Object.fromEntries(kept) };
+};
 /** Between two prefixes of one turn: a gentle pace for a free service. */
 const LEAK_PREFIX_GAP = Duration.seconds(2);
 
@@ -223,12 +267,23 @@ const withoutProfileSignIns = (accounts: ReadonlyArray<StoredAccount>, profileId
 const verifiedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
   if (!password) return secrets;
-  const { refusedAt: _, ...rest } = password;
+  const { refusedAt: _, doubtedAt: _doubted, ...rest } = password;
   return { ...secrets, password: { ...rest, verifiedAt: at } };
 };
 const refusedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
   return password ? { ...secrets, password: { ...password, refusedAt: at } } : secrets;
+};
+/** The saved password refused once after it had worked: not yet held against it. */
+const doubtedPassword = (secrets: AccountSummary["secrets"], at: string) => {
+  const password = secrets["password"];
+  return password ? { ...secrets, password: { ...password, doubtedAt: at } } : secrets;
+};
+const undoubtedPassword = (secrets: AccountSummary["secrets"]) => {
+  const password = secrets["password"];
+  if (password?.doubtedAt === undefined) return secrets;
+  const { doubtedAt: _, ...rest } = password;
+  return { ...secrets, password: rest };
 };
 
 const valueName = () => `accounts-value-${NodeCrypto.randomUUID()}`;
@@ -572,15 +627,6 @@ const SETTLE_FOR_MS = 5 * 60_000;
 const RESERVE_FOR_MS = 15 * 60_000;
 const FACTOR_KEPT_MS = 7 * 24 * 60 * 60_000;
 const PENDING_LOOK_GAP = Duration.minutes(1);
-/** A site with a failed or limited sign-in within this long gets no submit by itself. */
-const FAILURE_WINDOW_MS = 60 * 60_000;
-/** The site a lockout is shared across: its registrable domain (an IP or bare host: itself). */
-const sharedSite = (site: string) => {
-  const host = URL.parse(site.includes("://") ? site : `https://${site}`)?.hostname ?? site;
-  return getDomain(host) ?? host;
-};
-/** A sign-in attempt in the person's tab answers once, within this long. */
-const ATTEMPT_FOR_MS = 30 * 60_000;
 const ATTEMPTS_KEPT = 500;
 
 /** An imported entry as the login it names: its site (its port included) and tenant address. */
@@ -645,6 +691,7 @@ export const layer = Layer.effect(
     const serviceScope = yield* Scope.Scope;
     const sourceControl = yield* Effect.serviceOption(SourceControlProviderRegistry);
     const githubCredential = yield* Effect.serviceOption(GitHubSourceControlCredential);
+    const credentialAnalytics = yield* capturedCredentialAnalytics;
     const writes = yield* Semaphore.make(1);
     const events = yield* PubSub.sliding<AccountsSnapshot>({ capacity: 1, replay: 1 });
     /** Cards this process opened and hasn't recorded; none survive a restart, nor need to. */
@@ -805,7 +852,7 @@ export const layer = Layer.effect(
     const filledTabs = new Map<string, { accountId: AccountId; url: string }>();
     const handoffReveals = new Map<string, Effect.Effect<void, AccountsError>>();
     const cancelledHandoffs = new Set<string>();
-    const chosenCodes = new Map<string, string>();
+    const chosenCodes = new Map<string, HandoffCodeChoice>();
     /** Hand-offs whose one click has been made: a second, from any device, is refused. */
     const claimedCodes = new Set<string>();
     /** The card revision each Use saved click was for, by hand-off. */
@@ -842,6 +889,20 @@ export const layer = Layer.effect(
             : undefined;
           const githubAccounts =
             github?.auth.accounts?.filter((account) => account.authenticated) ?? [];
+          // gh still lists a login whose token GitHub refused; it is shown as needing a sign-in.
+          // gh also reports `error` when GitHub can't be reached, which says nothing about it.
+          const refusedAccounts =
+            github?.auth.accounts?.filter(
+              (account) =>
+                !account.authenticated &&
+                account.state === "error" &&
+                GH_SIGN_IN_REFUSED.test(account.error ?? "") &&
+                !githubAccounts.some(
+                  (signedIn) =>
+                    signedIn.host.toLowerCase() === account.host.toLowerCase() &&
+                    signedIn.account.toLowerCase() === account.account.toLowerCase(),
+                ),
+            ) ?? [];
           if (
             github &&
             githubAccounts.length === 0 &&
@@ -892,6 +953,21 @@ export const layer = Layer.effect(
                   ),
               )
               .map((account) => ({ ...account, via: "gh" as const })),
+            ...refusedAccounts
+              .filter(
+                (account) =>
+                  !Option.exists(
+                    effective,
+                    (credential) =>
+                      account.host.toLowerCase() === "github.com" &&
+                      account.account.toLowerCase() === credential.login.toLowerCase(),
+                  ),
+              )
+              .map((account) => ({
+                ...account,
+                via: "gh" as const,
+                signedOut: true,
+              })),
           ];
           return {
             complete,
@@ -902,6 +978,7 @@ export const layer = Layer.effect(
               detail: account.host,
               href: "/settings/source-control" as const,
               via: account.via,
+              ...("signedOut" in account ? { signedOut: true } : {}),
             })) satisfies NonNullable<AccountsSnapshot["managedElsewhere"]>,
           };
         }),
@@ -921,11 +998,13 @@ export const layer = Layer.effect(
     const keyDigests = new Map<string, string>();
     const sameKeys = Effect.gen(function* () {
       const byDigest = new Map<string, AccountId[]>();
+      const live = new Set<string>();
       for (const { summary, values } of state.accounts) {
         const ref = values.token;
         if (summary.details.kind !== "api-key" || summary.secrets.token?.source.type !== "scient")
           continue;
         if (ref === undefined) continue;
+        live.add(ref);
         let digest = keyDigests.get(ref);
         if (digest === undefined) {
           const value = yield* Effect.option(readValue(ref));
@@ -937,6 +1016,7 @@ export const layer = Layer.effect(
         }
         byDigest.set(digest, [...(byDigest.get(digest) ?? []), summary.accountId]);
       }
+      for (const ref of keyDigests.keys()) if (!live.has(ref)) keyDigests.delete(ref);
       return [...byDigest.values()].filter((ids) => ids.length > 1);
     });
     // Health stays in this process too: each stored password's SHA-1 and strength by value, and
@@ -1058,6 +1138,20 @@ export const layer = Layer.effect(
         connections._tag === "Failure" || transcription._tag === "Failure";
       const migratedIds = new Set(modelConsumers.map(({ id }) => id));
       const host = yield* codesHost;
+      const hourOf = loginHours(state, yield* Clock.currentTimeMillis);
+      const signInHours = state.accounts.flatMap(({ summary: { accountId } }) => {
+        const hour = hourOf(accountId);
+        return hour
+          ? [
+              {
+                accountId,
+                block: hour.block,
+                until: DateTime.formatIso(DateTime.makeUnsafe(hour.until)),
+              },
+            ]
+          : [];
+      });
+      const connectedSources = yield* listConnectedSources(codeReaders);
       const managedElsewhere: NonNullable<AccountsSnapshot["managedElsewhere"]> = customModelKeys
         .filter(({ connectionId }) => !migratedIds.has(connectionId))
         .map((connection) => ({
@@ -1127,8 +1221,18 @@ export const layer = Layer.effect(
         ...(state.profileChoices ? { profileChoices: state.profileChoices } : {}),
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
+        signInFactors: factorsNow(),
+        ...(signInHours.length ? { signInHours } : {}),
         ...(state.codeNotices?.length ? { codeNotices: state.codeNotices } : {}),
         ...(host ? { codeSourcesHost: host } : {}),
+        ...(connectedSources.length
+          ? {
+              connectedCodeSources: connectedSources.map((source) => ({
+                ...source,
+                on: connectedOn(source.id),
+              })),
+            }
+          : {}),
         ...(state.neverAsk?.length ? { neverAsk: state.neverAsk } : {}),
         ...(state.cards && Object.keys(state.cards).length
           ? {
@@ -1227,10 +1331,11 @@ export const layer = Layer.effect(
       initialized = true;
       // Values the stored records name that didn't read (a record, or part of one, dropped by
       // the fold): kept for good, never deleted, and nothing is swept this run.
+      const savedRaw = Option.isSome(saved) ? rawRecord(saved.value) : undefined;
       const lost = [
-        ...(Option.isSome(saved) ? rawLists(rawRecord(saved.value)) : []),
+        ...rawLists(savedRaw),
         ...(Option.isSome(waiting) && Option.isNone(removedRead)
-          ? [["removed", rawRecord(waiting.value)] as const]
+          ? [["removed", removedRaw] as const]
           : []),
       ];
       const decodedLists = new Map<string, unknown>([
@@ -1240,9 +1345,7 @@ export const layer = Layer.effect(
       // Every dropped record (or entry within one) holds every value it names, whatever else
       // names it; every record that reads, what its stored form names that its reading doesn't
       // (a field this build doesn't know); then whatever else the read let go, list by list.
-      const records = Option.isSome(saved)
-        ? storedRecords(rawRecord(saved.value))
-        : { dropped: [], read: [] };
+      const records = storedRecords(savedRaw);
       const droppedRaw = [
         ...records.dropped,
         ...(removedParts?.dropped ?? []).map((record) => ({
@@ -1448,7 +1551,12 @@ export const layer = Layer.effect(
           state,
           withSendLog(
             signInsBefore,
-            withNeedsYouSettled(withMainSignOutsCleared(signInsBefore, proposed)),
+            withNeedsYouSettled(
+              withMainSignOutsCleared(
+                signInsBefore,
+                proposed.accounts === state.accounts ? proposed : withCodeSendersOfLogins(proposed),
+              ),
+            ),
           ),
           at,
         ),
@@ -1602,6 +1710,19 @@ export const layer = Layer.effect(
     });
     const findAccount = (accountId: AccountId) =>
       state.accounts.find((account) => account.summary.accountId === accountId);
+    /** Each row's last second step (`signInFactors`), an older build's record read in. */
+    const factorsNow = (): Readonly<Record<string, SignInFactor>> => {
+      // An older build's `false` proves no code only where no saved key could have hidden one.
+      const older = Object.entries(state.signInCodes ?? {}).flatMap(
+        ([id, asked]): Array<readonly [string, SignInFactor]> =>
+          asked
+            ? [[id, "code"]]
+            : findAccount(AccountId.make(id))?.summary.secrets.totp === undefined
+              ? [[id, "none"]]
+              : [],
+      );
+      return { ...Object.fromEntries(older), ...state.signInFactors };
+    };
     /** Each write of only access or scope: its new `updatedAt`, mapped to the one it replaced. */
     const controlsWrites = new Map<string, string>();
     // Whether the row is the one read at `updatedAt`, but for access and scope: those are checked
@@ -1753,6 +1874,22 @@ export const layer = Layer.effect(
       return lock;
     };
     let codeSourcesVersion = 0;
+    const codeReaders: Array<ConnectedCodeReader> = [];
+    const macCodesOn = () =>
+      sources.codesHost !== undefined && state.codeSources?.messages !== false;
+    /** A mailbox or WhatsApp is read only once the person turned it on. */
+    const connectedOn = (sourceId: string) =>
+      sourceId === "whatsapp"
+        ? state.codeSources?.whatsapp === true
+        : state.codeSources?.mailboxes?.includes(sourceId) === true;
+    /**
+     * A switch that is on, whether or not its source can be read this moment: a code already found
+     * stays usable while WhatsApp syncs or a connector's status flips.
+     */
+    const anyCodeSourceOn = () =>
+      macCodesOn() ||
+      state.codeSources?.whatsapp === true ||
+      (state.codeSources?.mailboxes?.length ?? 0) > 0;
     /** Sign-outs this process recorded, by sequence: an attempt compares them at each write. */
     let signOutSequence = 0;
     let recentSignOuts: ReadonlyArray<SignOut & { readonly sequence: number }> = [];
@@ -3803,6 +3940,35 @@ export const layer = Layer.effect(
         inFlight.add(key);
         return run.pipe(Effect.ensuring(Effect.sync(() => inFlight.delete(key))));
       });
+    /** Clear and its Undo: the new generation first, so the tabs it reopens open there. */
+    const switchGeneration = (store: ProfileStore, profileId: BrowserProfileId) =>
+      store
+        .generations(generations())
+        .pipe(Effect.andThen(store.closeProfile(profileId)), Effect.result);
+    /** Records how an Undo's part in this server's browser ended, with the saves it leaves. */
+    const undoneOnServer = (
+      operation: ProfileOperation,
+      server: ProfileStoreOutcome,
+      keepSave?: (operationId: string) => boolean,
+    ) =>
+      locked(
+        Effect.gen(function* () {
+          if (keepSave)
+            yield* commit(
+              {
+                ...state,
+                signOutSaves: (state.signOutSaves ?? []).filter((entry) =>
+                  keepSave(entry.operationId),
+                ),
+              },
+              true,
+            );
+          return yield* recordStore(operation.operationId, (current) => ({
+            ...current,
+            undone: { ...current.undone!, server },
+          }));
+        }),
+      ).pipe(Effect.map((recorded) => recorded ?? operation));
     /** An operation's part in this server's browser, once the permit is free; resumed by a retry. */
     const serverDo = (
       operation: ProfileOperation,
@@ -3816,12 +3982,7 @@ export const layer = Layer.effect(
           const store = profileStore;
           if (!store || operation.server?.state !== "pending") return operation;
           if (operation.kind === "clear") {
-            const closed = yield* (
-              store
-                .generations(generations())
-                // The new generation first: the tabs it reopens open there.
-                .pipe(Effect.andThen(store.closeProfile(operation.profileId)), Effect.result)
-            );
+            const closed = yield* switchGeneration(store, operation.profileId);
             const done = yield* locked(
               recordStore(operation.operationId, (current) => ({
                 ...current,
@@ -3875,15 +4036,7 @@ export const layer = Layer.effect(
           if (operation.undone?.server?.state !== "pending" || !profileStore) return operation;
           // Cleared since it was asked for: nothing goes back into data it wasn't done in.
           const stale = yield* locked(standsNow(operationId, "undo"));
-          if (stale)
-            return (
-              (yield* locked(
-                recordStore(operationId, (current) => ({
-                  ...current,
-                  undone: { ...current.undone!, server: { state: "failed" } },
-                })),
-              )) ?? operation
-            );
+          if (stale) return yield* undoneOnServer(operation, { state: "failed" });
           const store = profileStore;
           if (operation.into) {
             const into = operation.into;
@@ -3921,50 +4074,17 @@ export const layer = Layer.effect(
                 ),
                 Effect.result,
               );
-            return (
-              (yield* locked(
-                Effect.gen(function* () {
-                  yield* commit(
-                    {
-                      ...state,
-                      signOutSaves: (state.signOutSaves ?? []).filter(
-                        (entry) => !entry.operationId.startsWith(`${operationId}#`),
-                      ),
-                    },
-                    true,
-                  );
-                  return yield* recordStore(operationId, (current) => ({
-                    ...current,
-                    undone: {
-                      ...current.undone!,
-                      server:
-                        back._tag === "Success"
-                          ? { state: "done", ...back.success }
-                          : { state: "failed" },
-                    },
-                  }));
-                }),
-              )) ?? operation
+            return yield* undoneOnServer(
+              operation,
+              back._tag === "Success" ? { state: "done", ...back.success } : { state: "failed" },
+              (id) => !id.startsWith(`${operationId}#`),
             );
           }
           if (operation.kind === "clear") {
-            const switched = yield* (
-              store
-                .generations(generations())
-                // The new generation first: the tabs it reopens open there.
-                .pipe(Effect.andThen(store.closeProfile(operation.profileId)), Effect.result)
-            );
-            return (
-              (yield* locked(
-                recordStore(operationId, (current) => ({
-                  ...current,
-                  undone: {
-                    ...current.undone!,
-                    server: { state: switched._tag === "Success" ? "done" : "failed" },
-                  },
-                })),
-              )) ?? operation
-            );
+            const switched = yield* switchGeneration(store, operation.profileId);
+            return yield* undoneOnServer(operation, {
+              state: switched._tag === "Success" ? "done" : "failed",
+            });
           }
           // Sign-out: the cookies it removed, back where the site still takes them.
           const saved = savedCookiesOf(operationId);
@@ -3988,30 +4108,12 @@ export const layer = Layer.effect(
               commit: commitFor(operationId, "undo"),
             });
           }).pipe(Effect.result);
-          return (
-            (yield* locked(
-              Effect.gen(function* () {
-                yield* commit(
-                  {
-                    ...state,
-                    signOutSaves: (state.signOutSaves ?? []).filter(
-                      (entry) => entry.operationId !== operationId,
-                    ),
-                  },
-                  true,
-                );
-                return yield* recordStore(operationId, (current) => ({
-                  ...current,
-                  undone: {
-                    ...current.undone!,
-                    server:
-                      restored._tag === "Success"
-                        ? { state: "done", ...restored.success }
-                        : { state: "failed" },
-                  },
-                }));
-              }),
-            )) ?? operation
+          return yield* undoneOnServer(
+            operation,
+            restored._tag === "Success"
+              ? { state: "done", ...restored.success }
+              : { state: "failed" },
+            (id) => id !== operationId,
           );
         }),
       );
@@ -4397,7 +4499,12 @@ export const layer = Layer.effect(
             const secret = row.summary.secrets["password"];
             const { previous: _previous, ...rest } = row;
             if (secret) {
-              const { verifiedAt: _verified, previousAt: _previousAt, ...unverified } = secret;
+              const {
+                verifiedAt: _verified,
+                doubtedAt: _doubted,
+                previousAt: _previousAt,
+                ...unverified
+              } = secret;
               kept = {
                 ...rest,
                 summary: {
@@ -4491,7 +4598,12 @@ export const layer = Layer.effect(
     };
     /** A website password's secret as held anew: what the site said of another isn't said of it. */
     const freshPassword = (secret: AccountSecretSummary, provenAt: string | undefined) => {
-      const { refusedAt: _refused, verifiedAt: _verified, ...password } = secret;
+      const {
+        refusedAt: _refused,
+        verifiedAt: _verified,
+        doubtedAt: _doubted,
+        ...password
+      } = secret;
       return provenAt === undefined ? password : { ...password, verifiedAt: provenAt };
     };
     /**
@@ -4561,14 +4673,45 @@ export const layer = Layer.effect(
         versions,
       );
     });
+    /**
+     * The rows that hold the same saved password for the same login and site as `accountId` does
+     * with `ref` (`attemptKeys`), the row itself first: a refusal of one is a refusal of all.
+     */
+    const samePasswordRows = Effect.fn("AccountsService.samePasswordRows")(function* (
+      accountId: AccountId,
+      ref: string,
+    ) {
+      const self = findAccount(accountId);
+      if (!self) return [];
+      const keyOf = attemptKeys(state.accounts.map((account) => account.summary));
+      const key = keyOf(self.summary);
+      const others = state.accounts.filter(
+        (row) =>
+          row !== self &&
+          row.summary.secrets["password"]?.source.type === "scient" &&
+          row.values["password"] !== undefined &&
+          keyOf(row.summary) === key,
+      );
+      if (others.length === 0) return [self];
+      const value = yield* Effect.option(readValue(ref));
+      if (Option.isNone(value)) return [self];
+      const same: StoredAccount[] = [self];
+      for (const row of others) {
+        const held = row.values["password"]!;
+        const other = held === ref ? value : yield* Effect.option(readValue(held));
+        // Plain compare: both values are this process's own, with no one to time it.
+        if (Option.isSome(other) && Redacted.value(other.value) === Redacted.value(value.value))
+          same.push(row);
+      }
+      return same;
+    });
     /** A version of a login's password as its client names it: never its ref. */
     const versionIdOf = (ref: string) =>
       NodeCrypto.createHash("sha256").update(ref).digest("hex").slice(0, 16);
     /**
      * Whether a fill of `ref` on `origin` may be submitted by itself, counted in the same write if
-     * so: a password that worked or was saved on a site's word, not refused, and on the site's
-     * registrable domain no failed or limited sign-in, nor a submit by itself not proven signed
-     * in, within FAILURE_WINDOW_MS. After any refusal the person submits; Scient never retries.
+     * so: a password that worked or was saved on a site's word, not refused, and nothing that
+     * stops a sign-in by itself (`automaticSignInBlocks`). After any refusal the person submits.
      */
     const grantSubmit = Effect.fn("AccountsService.grantSubmit")(function* (
       account: StoredAccount,
@@ -4585,13 +4728,18 @@ export const layer = Layer.effect(
         (account.summary.secrets["password"]?.verifiedAt !== undefined ||
           version?.provenAt !== undefined ||
           version?.auto === true);
-      const failed = (state.signInFailures ?? []).some(
-        (entry) => entry.site === site && recent(entry.at),
-      );
-      const unsettled = (state.autoSubmits ?? []).some(
-        (entry) => entry.site === site && recent(entry.at) && entry.outcome !== "signed-in",
-      );
-      if (!tryable || failed || unsettled) return false;
+      const rows = state.accounts.map((row) => row.summary);
+      // A sign-in Scient runs on this login now settles first: two at once can't tell whose it is.
+      const running = signInAttempts.lockedKeys().includes(attemptKeys(rows)(account.summary));
+      const blocks = automaticSignInBlocks({
+        account: account.summary,
+        ...loginSignIn(rows, account.summary),
+        renewAutomatically: state.renewAutomatically ?? true,
+        caller: "tab",
+        nowMs: atMs,
+        siteBudget: tabHour(state, origin, atMs) ?? (running ? "site-busy" : undefined),
+      });
+      if (!tryable || blocks.length > 0) return false;
       yield* commit(
         {
           ...state,
@@ -5174,29 +5322,41 @@ export const layer = Layer.effect(
           ),
         ),
       ),
-      insertHandoffCode: Effect.fn("AccountsService.insertHandoffCode")((handoffId, codeId) =>
+      insertHandoffCode: Effect.fn("AccountsService.insertHandoffCode")((handoffId, choice) =>
         locked(
           Effect.gen(function* () {
             const handoff = handoffs.get(handoffId);
+            // A text the person's phone read is theirs, like a backup code: any code step takes it.
+            const texted = Redacted.isRedacted(choice);
+            const backup = choice === BACKUP_CODE_ID;
+            const key = choice === SAVED_KEY_CODE_ID;
+            const found =
+              texted || backup || key
+                ? undefined
+                : handoff?.codes?.find((code) => code.codeId === choice);
             // Its sign-in takes a click until the wait's own deadline, and not after.
-            const backup = codeId === BACKUP_CODE_ID;
             if (
-              !(backup
-                ? handoff?.backupCodes
-                : handoff?.codes?.some((code) => code.codeId === codeId)) ||
+              !(texted
+                ? handoff?.kind === "code"
+                : backup
+                  ? handoff?.backupCodes
+                  : key
+                    ? handoff?.savedKey
+                    : found) ||
               Date.parse(handoff!.expiresAt) <= (yield* Clock.currentTimeMillis)
             )
               return yield* fail("not-found", "The code is no longer waiting.");
-            // A backup code is the person's own; the Mac's codes switch is about found ones.
+            // A backup code, the saved key and a text the phone read are the person's own; a found
+            // code goes in only while the switch it was found under is on, before the click counts.
             if (
-              !backup &&
-              !(sources.codesHost !== undefined && state.codeSources?.messages !== false)
+              found &&
+              !(found.sourceId === undefined ? macCodesOn() : connectedOn(found.sourceId))
             )
-              return yield* fail("denied", "Codes from this Mac are off.");
+              return yield* fail("denied", "Sign-in codes are off.");
             if (claimedCodes.has(handoffId))
               return yield* fail("conflict", "A code already went in for this sign-in.");
             claimedCodes.add(handoffId);
-            chosenCodes.set(handoffId, codeId);
+            chosenCodes.set(handoffId, choice);
           }),
         ),
       ),
@@ -5427,9 +5587,6 @@ export const layer = Layer.effect(
             return findAccount(accountId)!.summary;
           }),
         ),
-      ),
-      recordChange: Effect.fn("AccountsService.recordChange")((entry, by) =>
-        locked(appendChange(entry, by)).pipe(Effect.ignore),
       ),
       setAgentAccess: Effect.fn("AccountsService.setAgentAccess")((enabled) =>
         locked(
@@ -6595,20 +6752,7 @@ export const layer = Layer.effect(
         ),
       ),
       // Read after the saved state is loaded: a turn may ask before anything else has.
-      signInFactors: locked(
-        Effect.sync(() => {
-          // An older build's `false` proves no code only where no saved key could have hidden one.
-          const older = Object.entries(state.signInCodes ?? {}).flatMap(
-            ([id, asked]): Array<readonly [string, SignInFactor]> =>
-              asked
-                ? [[id, "code"]]
-                : findAccount(AccountId.make(id))?.summary.secrets.totp === undefined
-                  ? [[id, "none"]]
-                  : [],
-          );
-          return { ...Object.fromEntries(older), ...state.signInFactors };
-        }),
-      ).pipe(Effect.orElseSucceed(() => ({}))),
+      signInFactors: locked(Effect.sync(factorsNow)).pipe(Effect.orElseSucceed(() => ({}))),
       deferredRenewals: locked(Effect.sync(() => state.deferredRenewals ?? [])).pipe(
         Effect.orElseSucceed(() => []),
       ),
@@ -6653,6 +6797,56 @@ export const layer = Layer.effect(
                   ...live(state.signInFactors),
                   [accountId, factor],
                 ]),
+              },
+              true,
+            );
+          }),
+        ).pipe(Effect.ignore),
+      ),
+      codeSenders: Effect.fn("AccountsService.codeSenders")((sites) =>
+        locked(
+          Effect.gen(function* () {
+            const since = (yield* Clock.currentTimeMillis) - CODE_SENDER_KEPT_MS;
+            return new Set(
+              sites.flatMap((site) =>
+                (state.codeSenderUses?.[site] ?? []).flatMap(({ sender, usedAt }) =>
+                  usedAt > since ? [sender] : [],
+                ),
+              ),
+            );
+          }),
+        ).pipe(Effect.orElseSucceed(() => new Set<string>())),
+      ),
+      noteCodeSender: Effect.fn("AccountsService.noteCodeSender")((sites, sender) =>
+        locked(
+          Effect.gen(function* () {
+            const own = sites.filter(Boolean);
+            if (own.length === 0) return;
+            const at = yield* Clock.currentTimeMillis;
+            const live = <Entry extends { readonly usedAt: number }>(
+              entries: ReadonlyArray<Entry>,
+            ) => entries.filter(({ usedAt }) => usedAt > at - CODE_SENDER_KEPT_MS);
+            const kept = state.codeSenderUses ?? {};
+            // Newest last; a site keeps its last few senders and the store its last sites.
+            const touched = Object.fromEntries(
+              own.map((site) => [
+                site,
+                [
+                  ...live(kept[site] ?? []).filter((entry) => entry.sender !== sender),
+                  { sender, usedAt: at },
+                ].slice(-CODE_SENDERS_PER_SITE),
+              ]),
+            );
+            const rest = Object.entries(kept).flatMap(([site, entries]) => {
+              const left = site in touched ? [] : live(entries);
+              return left.length ? [[site, left] as const] : [];
+            });
+            yield* commit(
+              {
+                ...state,
+                codeSenderUses: Object.fromEntries(
+                  [...rest, ...Object.entries(touched)].slice(-CODE_SENDER_SITES),
+                ),
               },
               true,
             );
@@ -6733,7 +6927,7 @@ export const layer = Layer.effect(
         if (!initialized && !(yield* persistence.exists("accounts-state"))) return undefined;
         return yield* locked(Effect.sync(() => taskPinIn(state.taskPins, scheduledTaskId)));
       }),
-      updateTaskPin: Effect.fn("AccountsService.updateTaskPin")((scheduledTaskId, update) =>
+      updateTaskPin: Effect.fn("AccountsService.updateTaskPin")((scheduledTaskId, update, opts) =>
         locked(
           Effect.gen(function* () {
             const read = readTaskPins(state.taskPins);
@@ -6742,7 +6936,8 @@ export const layer = Layer.effect(
               (pin) => pin.scheduledTaskId === scheduledTaskId,
             );
             const next = update(current);
-            if (next === current && !(unreadable && next !== undefined)) return;
+            const drop = unreadable && (next !== undefined || opts?.dropUnreadable === true);
+            if (next === current && !drop) return;
             // Every other stored entry stays as it is, an unreadable one included.
             const others = (state.taskPins ?? []).filter(
               (entry) =>
@@ -7286,6 +7481,15 @@ export const layer = Layer.effect(
           ),
         ),
       ),
+      // A store that can't be read holds nothing here: the hour only spaces attempts out, and the
+      // login's own last sign-in (`signInHeld`, on the snapshot the engine read) still holds it.
+      signInBudget: Effect.fn("AccountsService.signInBudget")((accountId) =>
+        locked(
+          Clock.currentTimeMillis.pipe(
+            Effect.map((atMs) => loginHours(state, atMs)(accountId)?.block),
+          ),
+        ).pipe(Effect.orElseSucceed(() => undefined)),
+      ),
       takeFallback: Effect.fn("AccountsService.takeFallback")((key) =>
         locked(
           Effect.gen(function* () {
@@ -7360,10 +7564,22 @@ export const layer = Layer.effect(
           }),
         ),
       ),
-      codeSourcesOn: Effect.sync(
-        () => sources.codesHost !== undefined && state.codeSources?.messages !== false,
+      codeSourcesOn: Effect.sync(anyCodeSourceOn),
+      macCodesOn: Effect.sync(macCodesOn),
+      codeSourceOn: Effect.fn("AccountsService.codeSourceOn")((sourceId) =>
+        Effect.sync(() => (sourceId === undefined ? macCodesOn() : connectedOn(sourceId))),
       ),
       codeSourcesVersion: Effect.sync(() => codeSourcesVersion),
+      registerCodeReader: Effect.fn("AccountsService.registerCodeReader")((reader) =>
+        Effect.sync(() => {
+          codeReaders.push(reader);
+        }),
+      ),
+      readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")((look) =>
+        state.codeSources?.whatsapp !== true && !state.codeSources?.mailboxes?.length
+          ? Effect.succeed([])
+          : readConnectedSources(codeReaders, connectedOn, look),
+      ),
       undoPasswordUpdate: Effect.fn("AccountsService.undoPasswordUpdate")(function* (undoId) {
         const { result, mirrors } = yield* locked(
           Effect.gen(function* () {
@@ -7496,7 +7712,7 @@ export const layer = Layer.effect(
                   copy.beforeRef,
                 );
                 const saved = findAccount(copy.accountId)!;
-                const { verifiedAt, changedAt, refusedAt } = copy.beforeSecret;
+                const { verifiedAt, changedAt, refusedAt, doubtedAt } = copy.beforeSecret;
                 yield* commit(
                   replaceAccount({
                     ...saved,
@@ -7509,6 +7725,7 @@ export const layer = Layer.effect(
                           ...(verifiedAt ? { verifiedAt } : {}),
                           ...(changedAt ? { changedAt } : {}),
                           ...(refusedAt ? { refusedAt } : {}),
+                          ...(doubtedAt ? { doubtedAt } : {}),
                         },
                       },
                     },
@@ -7555,16 +7772,33 @@ export const layer = Layer.effect(
         yield* publish(false);
         return readable;
       }),
-      setCodeSources: Effect.fn("AccountsService.setCodeSources")((codeSources) =>
+      setCodeSources: Effect.fn("AccountsService.setCodeSources")((input) =>
         locked(
           Effect.suspend(() => {
-            // Only a Mac has Messages and Mail to read: elsewhere nothing is set, nothing starts.
-            if (sources.codesHost === undefined)
+            const mac = sources.codesHost !== undefined;
+            const mailboxesGiven = input.mailboxes !== undefined;
+            const whatsappGiven = input.whatsapp !== undefined;
+            // Only a Mac has Messages and Mail to read; elsewhere only the others can change.
+            if (!mac && !mailboxesGiven && !whatsappGiven)
               return fail("unavailable", "Sign-in codes come from a Mac's Messages and Mail.");
-            // The same switch again (the row's re-check) changes nothing, and stops no code wait.
-            if ((state.codeSources?.messages ?? true) === codeSources.messages) return Effect.void;
+            const current = state.codeSources ?? { messages: true };
+            const mailboxes = mailboxesGiven
+              ? [...new Set(input.mailboxes)].toSorted()
+              : current.mailboxes;
+            const next = {
+              messages: mac ? input.messages : current.messages,
+              ...(mailboxes?.length ? { mailboxes } : {}),
+              ...((whatsappGiven ? input.whatsapp : current.whatsapp) ? { whatsapp: true } : {}),
+            };
+            // The same switches again (the row's re-check) change nothing, and stop no code wait.
+            if (
+              next.messages === current.messages &&
+              (next.mailboxes ?? []).join("\n") === (current.mailboxes ?? []).join("\n") &&
+              (next.whatsapp ?? false) === (current.whatsapp ?? false)
+            )
+              return Effect.succeed(mac);
             codeSourcesVersion++;
-            return commit({ ...state, codeSources }, true);
+            return commit({ ...state, codeSources: next }, true).pipe(Effect.as(mac));
           }),
         ),
       ),
@@ -8862,18 +9096,22 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const account = findAccount(accountId);
             const version = account?.values.token;
-            if (!account || !version) return;
+            if (!account || !version) return undefined;
             const refused = account.summary.signIn?.state === "failed";
-            // Nearly every use works; only one following a refusal changes anything.
+            // Never answered for this value: a new value's row has no sign-in.
+            const untried = account.summary.signIn === undefined;
+            // Nearly every use works; only a value's first success, or one following a refusal,
+            // changes anything.
             if (
               outcome === "ok" &&
+              !untried &&
               !refused &&
               !state.keyRefusals?.some((entry) => entry.accountId === accountId)
             )
-              return;
+              return undefined;
             // An answer about the value it replaced says nothing about this one.
             const { token } = yield* resolve(accountId, ["token"]);
-            if (!token || typedDigest(Redacted.value(token)) !== sent) return;
+            if (!token || typedDigest(Redacted.value(token)) !== sent) return undefined;
             const at = yield* now;
             const next = withKeyUse(state.keyRefusals ?? [], {
               accountId,
@@ -8883,7 +9121,7 @@ export const layer = Layer.effect(
               outcome,
             });
             const summary =
-              next.key === "refused" || (next.key === "works" && refused)
+              next.key === "refused" || (next.key === "works" && (refused || untried))
                 ? withSignIn(
                     account.summary,
                     next.key === "refused"
@@ -8893,15 +9131,45 @@ export const layer = Layer.effect(
                     "look",
                   )
                 : account.summary;
+            const turnedRefused = next.key === "refused" && !refused;
+            const written =
+              summary === account.summary ? state : replaceAccount({ ...account, summary });
+            const needId = keyNeedId(accountId);
             yield* commit(
               {
-                ...(summary === account.summary ? state : replaceAccount({ ...account, summary })),
+                ...written,
                 keyRefusals: next.refusals,
+                // Asked once, whoever the work was for; it ends when the key works or is replaced.
+                ...(turnedRefused
+                  ? {
+                      needsYou: [
+                        ...(written.needsYou ?? []).filter((need) => need.needId !== needId),
+                        { needId, name: summary.name, detail: "Key refused", accountId, since: at },
+                      ],
+                    }
+                  : {}),
               },
               true,
             );
+            // The service's refusal reported once, when the key turns refused.
+            return turnedRefused ? summary : undefined;
           }),
-        ).pipe(Effect.ignore),
+        ).pipe(
+          // The refusal this write records breaks the key as the use that met it.
+          withAccountSignal(accountId, keyUseSignal(use)),
+          Effect.tap((refusedKey) =>
+            refusedKey === undefined
+              ? Effect.void
+              : credentialAnalytics((analytics) =>
+                  analytics.record(
+                    "credential.key",
+                    keyCredential(accountId, refusedKey, { dictation: use.kind === "voice" }),
+                    { action: "refused", reason: "service_refused" },
+                  ),
+                ),
+          ),
+          Effect.ignore,
+        ),
       ),
       keepPrivateKey: Effect.fn("AccountsService.keepPrivateKey")(({ use, sites, auth, value }) =>
         locked(
@@ -9051,8 +9319,9 @@ export const layer = Layer.effect(
         ) =>
           locked(
             Effect.gen(function* () {
-              yield* appendActivity({ ...logged, decision: "allowed" });
-              if (logged.target.type === "account") {
+              if (logged.target.type !== "account")
+                yield* appendActivity({ ...logged, decision: "allowed" });
+              else {
                 const accountId = logged.target.accountId;
                 const before = findAccount(accountId);
                 // A person's result names its password by its fill's one-time `attempt`.
@@ -9071,6 +9340,40 @@ export const layer = Layer.effect(
                   (bound === undefined ||
                     before === undefined ||
                     bound.identity !== identityOf(before.summary));
+                const held = before?.values["password"];
+                const judged =
+                  logged.signInOutcome === "password-rejected" &&
+                  used !== undefined &&
+                  held === used &&
+                  !versionMoved &&
+                  !stale;
+                const proven =
+                  logged.signInOutcome === "signed-in" &&
+                  savedPasswordUsed === true &&
+                  held !== undefined &&
+                  !versionMoved &&
+                  !stale;
+                // Every copy holding this password for this login: one refusal or proof is all of theirs.
+                const twins =
+                  judged || proven ? yield* samePasswordRows(accountId, (used ?? held)!) : [];
+                // One refusal of a password that worked lately, on any copy, is an ordinary failure.
+                const refusal = judged
+                  ? refusalCounts(
+                      twins.map((row) => row.summary.secrets["password"]),
+                      {
+                        explicit: logged.lastPage?.refused === true,
+                        nowMs: yield* Clock.currentTimeMillis,
+                      },
+                    )
+                    ? ("counted" as const)
+                    : ("doubted" as const)
+                  : undefined;
+                const doubted = refusal === "doubted";
+                yield* appendActivity({
+                  ...logged,
+                  decision: "allowed",
+                  ...(refusal ? { refusal } : {}),
+                });
                 // A sign-in bound to one of the login's passwords orders its history first: it
                 // may hold another password after.
                 if (
@@ -9078,6 +9381,7 @@ export const layer = Layer.effect(
                   used !== undefined &&
                   !versionMoved &&
                   !stale &&
+                  !doubted &&
                   (logged.signInOutcome === "signed-in" ||
                     logged.signInOutcome === "password-rejected")
                 )
@@ -9101,11 +9405,14 @@ export const layer = Layer.effect(
                 // observed now, by registrable domain. A submit by itself is settled once, by a
                 // result for its own login, and a success only by a live attempt.
                 const atMs = yield* Clock.currentTimeMillis;
-                const failed =
+                const failedOutcome =
                   logged.signInOutcome === "password-rejected" ||
                   logged.signInOutcome === "code-rejected" ||
                   logged.signInOutcome === "limited" ||
-                  logged.signInOutcome === "failed";
+                  logged.signInOutcome === "failed"
+                    ? logged.signInOutcome
+                    : undefined;
+                const failed = failedOutcome !== undefined;
                 const recent = (at: string) => atMs - Date.parse(at) < FAILURE_WINDOW_MS;
                 const auto =
                   attempt === undefined
@@ -9124,6 +9431,29 @@ export const layer = Layer.effect(
                     : undefined;
                 // A result for a fill counts on the site it was typed on, whatever its login
                 // is now (edited, or removed); any other on the login's sites.
+                // Whose it was: only a network-level limit holds the site's other logins too.
+                const keyOf = attemptKeys(state.accounts.map((row) => row.summary));
+                const failedKey = before === undefined ? undefined : keyOf(before.summary);
+                // The login's success ends its own failures' hold on its sign-ins for good (a later
+                // look that finds it signed out doesn't revive them); the tab keeps the site's hour.
+                const loginOf = (failure: NonNullable<AccountsState["signInFailures"]>[number]) => {
+                  const row =
+                    failure.accountId === undefined ? undefined : findAccount(failure.accountId);
+                  return row ? keyOf(row.summary) : failure.key;
+                };
+                const succeededKey =
+                  entry.signInOutcome === "signed-in" && account
+                    ? keyOf(account.summary)
+                    : undefined;
+                const lifted =
+                  succeededKey !== undefined &&
+                  (state.signInFailures ?? []).some((failure) => loginOf(failure) === succeededKey)
+                    ? (state.signInFailures ?? []).map((failure) =>
+                        loginOf(failure) === succeededKey
+                          ? { site: failure.site, at: failure.at }
+                          : failure,
+                      )
+                    : undefined;
                 const sites = !failed
                   ? []
                   : opened?.accountId === accountId
@@ -9146,10 +9476,15 @@ export const layer = Layer.effect(
                           ...sites.map((site) => ({
                             site,
                             at: DateTime.formatIso(DateTime.makeUnsafe(atMs)),
+                            accountId,
+                            ...(failedKey === undefined ? {} : { key: failedKey }),
+                            outcome: failedOutcome,
                           })),
                         ],
                       }
-                    : {}),
+                    : lifted
+                      ? { signInFailures: lifted }
+                      : {}),
                 };
                 if (account) {
                   const at = yield* now;
@@ -9172,12 +9507,17 @@ export const layer = Layer.effect(
                             lastUsedAt: at,
                             ...(entry.signInOutcome === "signed-in" && savedPasswordUsed
                               ? { secrets: verifiedPassword(account.summary.secrets, at) }
-                              : entry.signInOutcome === "password-rejected" && used !== undefined
-                                ? { secrets: refusedPassword(account.summary.secrets, at) }
-                                : {}),
+                              : entry.signInOutcome === "password-rejected" && doubted
+                                ? { secrets: doubtedPassword(account.summary.secrets, at) }
+                                : entry.signInOutcome === "password-rejected" && used !== undefined
+                                  ? { secrets: refusedPassword(account.summary.secrets, at) }
+                                  : {}),
                           },
                           {
-                            state: outcomeSignInState(entry.signInOutcome),
+                            state:
+                              entry.signInOutcome === "password-rejected" && doubted
+                                ? "failed"
+                                : outcomeSignInState(entry.signInOutcome),
                             at,
                             ...(message === undefined ? {} : { detail: message }),
                           },
@@ -9192,9 +9532,59 @@ export const layer = Layer.effect(
                     byPerson && !stale
                       ? ops.filter((op) => !op.accountIds.includes(account.summary.accountId))
                       : ops;
+                  // A copy's own session isn't signed in by another's: only its password is proven.
+                  const proofShared = proven && entry.signInOutcome === "signed-in";
+                  const twinRefs = new Map(
+                    twins
+                      .filter((row) => row.summary.accountId !== account.summary.accountId)
+                      .map((row) => [row.summary.accountId, row.values["password"]!] as const),
+                  );
+                  const withTwins = twinRefs.size
+                    ? {
+                        ...replaced,
+                        accounts: replaced.accounts.map((row) =>
+                          twinRefs.has(row.summary.accountId)
+                            ? {
+                                ...row,
+                                summary: {
+                                  ...row.summary,
+                                  secrets: proofShared
+                                    ? verifiedPassword(row.summary.secrets, at)
+                                    : doubted
+                                      ? doubtedPassword(row.summary.secrets, at)
+                                      : refusal === "counted" &&
+                                          entry.signInOutcome === "password-rejected"
+                                        ? refusedPassword(
+                                            undoubtedPassword(row.summary.secrets),
+                                            at,
+                                          )
+                                        : undoubtedPassword(row.summary.secrets),
+                                },
+                              }
+                            : row,
+                        ),
+                        ...(proofShared
+                          ? {
+                              passwordHistory: (replaced.passwordHistory ?? []).map((history) => {
+                                const ref = twinRefs.get(history.accountId);
+                                return ref === undefined
+                                  ? history
+                                  : {
+                                      ...history,
+                                      versions: history.versions.map((version) => {
+                                        if (version.ref !== ref) return version;
+                                        const { refused: _, ...kept } = version;
+                                        return { ...kept, provenAt: at };
+                                      }),
+                                    };
+                              }),
+                            }
+                          : {}),
+                      }
+                    : replaced;
                   yield* commit(
                     {
-                      ...replaced,
+                      ...withTwins,
                       ...ledger,
                       ...(kept.length === ops.length ? {} : { universitySignOuts: kept }),
                       ...(signedOut === undefined ? {} : { signedOut }),

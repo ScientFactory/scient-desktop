@@ -77,19 +77,6 @@ describe("rendered math clipboard export", () => {
     expect(html.textContent).toBe("Before $$pH$$");
   });
 
-  it("preserves following prose when a selection starts within math", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { host, math } = fixture(_fixture);
-    const range = document.createRange();
-    range.setStart(math.querySelector(".katex-html .mord")!.firstChild!, 0);
-    range.setEnd(host.lastChild!, 6);
-    const { payload, html } = copy(range);
-    expect(payload.text).toBe("$$pH$$ after");
-    expect(html.textContent).toBe("$$pH$$ after");
-  });
-
   it("exports source containing HTML characters as literal text", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

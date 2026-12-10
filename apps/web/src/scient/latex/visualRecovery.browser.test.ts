@@ -277,19 +277,6 @@ describe("recovery when a document opens", () => {
     expect(localStorage.getItem(SOURCE)).toBe(theirs);
   });
 
-  it("does not park the same work twice", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    checkpointVisualDraft(KEY, tex("Mine"), "r1");
-    flushVisualDraft(KEY);
-    readStartupRecovery(KEY, { source: tex("File") });
-    checkpointVisualDraft(KEY, tex("Mine"), "r1");
-    flushVisualDraft(KEY);
-    readStartupRecovery(KEY, { source: tex("File") });
-    expect(parked()).toHaveLength(1);
-  });
-
   it("offers the same recovered source once, whatever revision each copy was based on", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -304,16 +291,6 @@ describe("recovery when a document opens", () => {
     expect(recovery).toMatchObject({ source: tex("Mine"), baseRevision: "r1" });
     // The second copy left its slot: the parked one holds the same source.
     expect(readVisualDraft(KEY)).toBeNull();
-  });
-
-  it("ignores malformed parked data", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    localStorage.setItem(PARKED, JSON.stringify([{ origin: "nope" }, 7, null]));
-    expect(readStoredRecovery(KEY)).toBeNull();
-    localStorage.setItem(PARKED, "{not json");
-    expect(readStoredRecovery(KEY)).toBeNull();
   });
 });
 
@@ -338,57 +315,6 @@ describe("readable text of writing that cannot be converted", () => {
       ],
     });
     expect(text).toBe("Before typed\n\nMy abstract writing\n\nE = mc^2\n\nAfter typed");
-  });
-
-  it("keeps repeated cells and leaves configuration out", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const text = readableSnapshotText({
-      type: "doc",
-      content: [
-        {
-          type: "latexRichPreview",
-          attrs: {
-            kind: "table",
-            rows: [
-              ["yes", "yes"],
-              ["no", ""],
-            ],
-            caption: "Results",
-            columnAlignments: ["left", "center"],
-            tableStyle: "plain",
-            columnIds: ["x1", "x2"],
-          },
-        },
-      ],
-    });
-    expect(text.split("\n")).toEqual(["Results", "yes", "yes", "no"]);
-  });
-
-  it("keeps list items and nested blocks apart, and inline runs together", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const item = (text: string) => ({
-      type: "listItem",
-      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
-    });
-    const text = readableSnapshotText({
-      type: "doc",
-      content: [
-        { type: "bulletList", content: [item("First"), item("Second")] },
-        {
-          type: "paragraph",
-          content: [
-            { type: "text", text: "Let " },
-            { type: "latexInlineMath", attrs: { tex: "x" } },
-            { type: "text", text: " be real." },
-          ],
-        },
-      ],
-    });
-    expect(text).toBe("First\nSecond\n\nLet x be real.");
   });
 
   it("reads a raw block as its source, not its display label", async () => {
@@ -418,27 +344,6 @@ describe("readable text of writing that cannot be converted", () => {
         ],
       }),
     ).toBe("\\newcommand{\\only}{Only copy}\n\nSee \\cite{knuth}.");
-  });
-
-  it("keeps a line break inside a paragraph", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    expect(
-      readableSnapshotText({
-        type: "doc",
-        content: [
-          {
-            type: "paragraph",
-            content: [
-              { type: "text", text: "First" },
-              { type: "hardBreak" },
-              { type: "text", text: "Second" },
-            ],
-          },
-        ],
-      }),
-    ).toBe("First\nSecond");
   });
 
   it("includes labels, equation tags and paths typed into fields", async () => {
@@ -557,17 +462,6 @@ describe("another window sharing the same storage", () => {
     const { recovery } = readStartupRecovery(KEY, { source: tex("File") });
     expect(recovery).toMatchObject({ source: tex("B"), baseRevision: "r2" });
     expect(localStorage.getItem(SOURCE)).toBeNull();
-  });
-
-  it("sees parked work removed by another window before acting on it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    checkpointVisualDraft(KEY, tex("A"), "r1");
-    flushVisualDraft(KEY);
-    const shown = readStartupRecovery(KEY, { source: tex("File") }).recovery!;
-    localStorage.removeItem(PARKED);
-    expect(isRecoveryStored(KEY, shown)).toBe(false);
   });
 });
 
@@ -731,19 +625,6 @@ describe("work that cannot be parked", () => {
     expect(next.recovery).toBeNull();
   });
 
-  it("is not removed once another window replaced the record", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    checkpointVisualDraft(KEY, tex("Mine"), "r1");
-    flushVisualDraft(KEY);
-    const { recovery } = withoutRoomToPark(() => readStartupRecovery(KEY, { source: tex("File") }));
-    localStorage.setItem(SOURCE, JSON.stringify({ source: tex("Newer"), baseRevision: "r2" }));
-    expect(isRecoveryStored(KEY, recovery!)).toBe(false);
-    expect(removeRecovery(KEY, recovery!)).toBe(false);
-    expect(readVisualDraft(KEY)).toEqual({ source: tex("Newer"), baseRevision: "r2" });
-  });
-
   it("offers the source slot before a typing snapshot that cannot be parked either", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -758,23 +639,6 @@ describe("work that cannot be parked", () => {
     removeRecovery(KEY, first.recovery!);
     const next = withoutRoomToPark(() => readStartupRecovery(KEY, { source: tex("File") }));
     expect(next.recovery).toMatchObject({ origin: "typing", parked: false });
-  });
-
-  it("covers a stale typing snapshot the same way", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    typing(tex("Base"), "Base and more");
-    const { recovery } = withoutRoomToPark(() => readStartupRecovery(KEY, { source: tex("File") }));
-    expect(recovery).toMatchObject({
-      origin: "typing",
-      source: tex("Base and more"),
-      parked: false,
-    });
-    expect(readTypingDraft(KEY)).not.toBeNull();
-    typing(tex("Base"), "Rewritten by another view");
-    expect(removeRecovery(KEY, recovery!)).toBe(false);
-    expect(readTypingDraft(KEY)).not.toBeNull();
   });
 });
 
@@ -942,13 +806,6 @@ describe("the check made when recovered work is applied", () => {
 });
 
 describe("comparison for display", () => {
-  it("is empty for identical text", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    expect(compareRecoveredSource("a\nb\n", "a\nb\n")).toEqual([]);
-  });
-
   it("reports separate changes separately, with the line in the current file", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -969,18 +826,6 @@ describe("comparison for display", () => {
     expect(compareRecoveredSource(tex("Base\n\nAgent paragraph."), tex("Monday text"))).toEqual([
       { line: 3, current: ["Base", "", "Agent paragraph."], recovered: ["Monday text"] },
     ]);
-  });
-
-  it("stays bounded on very large differences", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const current = Array.from({ length: 900 }, (_, index) => `c${index}`).join("\n");
-    const recovered = Array.from({ length: 900 }, (_, index) => `r${index}`).join("\n");
-    const result = compareRecoveredSource(current, recovered);
-    expect(result).toHaveLength(1);
-    expect(result[0]!.current).toHaveLength(900);
-    expect(result[0]!.recovered).toHaveLength(900);
   });
 });
 

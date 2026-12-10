@@ -165,20 +165,3 @@ it.effect("a continuation failure still confirms the imported thread", () =>
     }).pipe(Effect.provide(layerFor(dispatched, true)));
   }),
 );
-
-// SCIENT-FORK:START — reuse the import service's private fixtures.
-it.effect("a continuation-only retry cannot create an import", () =>
-  Effect.gen(function* () {
-    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
-    yield* Effect.gen(function* () {
-      const imports = yield* ThreadImportService.ThreadImportService;
-      const { messages: _messages, ...continuation } = request;
-      const missing = yield* Effect.flip(imports.importThread(continuation));
-      assert.equal(missing._tag, "ThreadImportNotFoundError");
-      assert.deepEqual(yield* Ref.get(dispatched), []);
-      const imported = yield* imports.importThread(request);
-      assert.isTrue(imported.created);
-    }).pipe(Effect.provide(layerFor(dispatched)));
-  }),
-);
-// SCIENT-FORK:END

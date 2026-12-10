@@ -2,9 +2,12 @@
 import {
   AccountsError,
   type AccountSessionsApplied,
+  type AccountSessionsAppliedInput,
+  type AccountSessionsBindInput,
   type AccountSessionsList,
   type AccountSessionsReceiveInput,
   type AccountSessionsReceiveResult,
+  type AccountSessionsWithdrawInput,
   type AccountsQualifyCase,
   AuthSessionId,
   type BrowserProfileId,
@@ -57,10 +60,21 @@ import { ServerBrowser } from "../../preview/ServerBrowser.ts";
 import { PreviewManager } from "../../preview/Manager.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { AccountsService, type StoreWrite } from "./AccountsService.ts";
+import {
+  capturedCredentialAnalytics,
+  endedCopies,
+  receivedStages,
+  transferCredential,
+  type TransferEndReason,
+} from "./accountCredentialAnalytics.ts";
 import type { ProfileCookieJar } from "./profileCookieJar.ts";
 
 const unavailable = (message: string) => new AccountsError({ reason: "unavailable", message });
 const denied = (message: string) => new AccountsError({ reason: "denied", message });
+
+type BindInput = typeof AccountSessionsBindInput.Type;
+type AppliedInput = typeof AccountSessionsAppliedInput.Type;
+type WithdrawInput = typeof AccountSessionsWithdrawInput.Type;
 
 /** Senders one profile takes copies from; a further one is refused, never squeezed out. */
 const SENDERS_PER_PROFILE = 4;
@@ -194,11 +208,7 @@ export class RemoteSessions extends Context.Service<
   {
     readonly bind: (
       caller: AccountsCallerSession,
-      input: {
-        readonly source: EnvironmentId;
-        readonly label: string;
-        readonly key?: Redacted.Redacted<string> | undefined;
-      },
+      input: BindInput,
     ) => Effect.Effect<{ readonly key?: Redacted.Redacted<string> }, AccountsError>;
     readonly receive: (
       caller: AccountsCallerSession,
@@ -206,21 +216,11 @@ export class RemoteSessions extends Context.Service<
     ) => Effect.Effect<AccountSessionsReceiveResult, AccountsError>;
     readonly applied: (
       caller: AccountsCallerSession,
-      input: {
-        readonly source: EnvironmentId;
-        readonly key: Redacted.Redacted<string>;
-        readonly profileId: BrowserProfileId;
-      },
+      input: AppliedInput,
     ) => Effect.Effect<AccountSessionsApplied, AccountsError>;
     readonly withdraw: (
       caller: AccountsCallerSession,
-      input: {
-        readonly source: EnvironmentId;
-        readonly key: Redacted.Redacted<string>;
-        readonly profileId?: BrowserProfileId | undefined;
-        readonly all?: true | undefined;
-        readonly revision?: number | undefined;
-      },
+      input: WithdrawInput,
     ) => Effect.Effect<{ readonly deleted: number }, AccountsError>;
     readonly list: (
       profileId: BrowserProfileId,
@@ -273,6 +273,7 @@ export const makeRemoteSessions = Effect.gen(function* () {
   const unattendedWaitsForPerson = yield* accounts.unattendedWaitsForPerson;
   const sessionRows = yield* Effect.serviceOption(AuthSessionRepository);
   const sessions = yield* Effect.serviceOption(SessionStore);
+  const credentials = yield* capturedCredentialAnalytics;
   // A development server, as the reusable dev sign-in decides it; never a packaged one.
   const qualifiable = config.devUrl !== undefined;
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -529,6 +530,7 @@ export const makeRemoteSessions = Effect.gen(function* () {
     profileId: BrowserProfileId,
     source: EnvironmentId,
     end: { readonly all: true } | { readonly revision: number },
+    reason: TransferEndReason,
   ) {
     const { profiles } = yield* records;
     const entry = profiles
@@ -560,15 +562,27 @@ export const makeRemoteSessions = Effect.gen(function* () {
       const controls = "all" in end ? strictestControls(received) : undefined;
       return controls ? { received, controls } : { received };
     });
+    const ended = endedCopies(entry, yield* Clock.currentTimeMillis);
+    if (ended)
+      yield* credentials((analytics) =>
+        analytics.record("credential.transfer", transferCredential(profileId, source), {
+          stage: "ended",
+          reason,
+          ...ended,
+        }),
+      );
     return deleted;
   });
 
   /** A sender is forgotten: its copies go, and its key proves nothing any more. */
-  const forget = Effect.fn("RemoteSessions.forget")(function* (source: EnvironmentId) {
+  const forget = Effect.fn("RemoteSessions.forget")(function* (
+    source: EnvironmentId,
+    reason: TransferEndReason,
+  ) {
     let deleted = 0;
     for (const record of (yield* records).profiles)
       if (senderOf(record, source))
-        deleted += yield* withdrawProfile(record.profileId, source, { all: true });
+        deleted += yield* withdrawProfile(record.profileId, source, { all: true }, reason);
     yield* accounts.setRemoteSender(source, undefined);
     return deleted;
   });
@@ -586,11 +600,9 @@ export const makeRemoteSessions = Effect.gen(function* () {
   const sweepSenders = Effect.gen(function* () {
     const at = Date.parse(yield* now);
     for (const sender of yield* accounts.remoteSenders)
-      if (
-        at - Date.parse(sender.seenAt) > SENDER_KEEP_DAYS * DAY_MS ||
-        (yield* revoked(sender.sessionId))
-      )
-        yield* forget(sender.source);
+      if (at - Date.parse(sender.seenAt) > SENDER_KEEP_DAYS * DAY_MS)
+        yield* forget(sender.source, "expired");
+      else if (yield* revoked(sender.sessionId)) yield* forget(sender.source, "revoked");
   });
 
   /** The sender proves its key; a new session proving it renews the sender on that session. */
@@ -625,11 +637,7 @@ export const makeRemoteSessions = Effect.gen(function* () {
    */
   const bind = Effect.fn("RemoteSessions.bind")(function* (
     caller: AccountsCallerSession,
-    input: {
-      readonly source: EnvironmentId;
-      readonly label: string;
-      readonly key?: Redacted.Redacted<string> | undefined;
-    },
+    input: BindInput,
   ) {
     return yield* exclusive(
       Effect.gen(function* () {
@@ -654,7 +662,7 @@ export const makeRemoteSessions = Effect.gen(function* () {
           return {};
         }
         // Copies left by a sender nobody can prove any more are not anyone's to keep.
-        yield* forget(input.source);
+        yield* forget(input.source, "replaced");
         const key = NodeCrypto.randomBytes(32).toString("base64url");
         yield* accounts.setRemoteSender(input.source, {
           source: input.source,
@@ -670,7 +678,7 @@ export const makeRemoteSessions = Effect.gen(function* () {
   });
 
   const forgetSender = Effect.fn("RemoteSessions.forgetSender")(function* (source: EnvironmentId) {
-    return { deleted: yield* exclusive(forget(source)) };
+    return { deleted: yield* exclusive(forget(source, "forgotten")) };
   });
 
   // While nobody can answer the keychain's dialog the store stays closed and a sweep does nothing
@@ -709,6 +717,22 @@ export const makeRemoteSessions = Effect.gen(function* () {
     caller: AccountsCallerSession,
     input: AccountSessionsReceiveInput,
   ) {
+    const credential = transferCredential(input.profileId, input.source);
+    const transfer = (fields: {
+      readonly stage: "applied" | "rejected";
+      readonly reason?: string;
+      readonly siteCount?: number;
+    }) =>
+      Effect.flatMap(Clock.currentTimeMillis, (at) => {
+        const sentAt = Date.parse(input.sentAt);
+        return credentials((analytics) =>
+          analytics.record("credential.transfer", credential, {
+            ...fields,
+            ...(Number.isFinite(sentAt) ? { ageMs: Math.max(0, at - sentAt) } : {}),
+          }),
+        );
+      });
+    let atCapacity = false;
     return yield* exclusive(
       Effect.gen(function* () {
         yield* authorize(caller, input.source, input.key);
@@ -720,10 +744,12 @@ export const makeRemoteSessions = Effect.gen(function* () {
           current &&
           !senderOf(current, input.source) &&
           (current.received?.length ?? 0) >= SENDERS_PER_PROFILE
-        )
+        ) {
+          atCapacity = true;
           return yield* denied(
             `This computer already takes this profile's sign-ins from ${SENDERS_PER_PROFILE} computers. Forget one there first.`,
           );
+        }
         const before = yield* accounts.updateReceived(input.profileId, (record) => {
           const entry = senderOf(record, input.source);
           const received = [
@@ -866,16 +892,22 @@ export const makeRemoteSessions = Effect.gen(function* () {
           }));
         return { units: result };
       }),
+    ).pipe(
+      // Each unit ends once: applied, refused here, or (stale, busy, kept) not reported.
+      Effect.tap(({ units }) => Effect.forEach(receivedStages(units), transfer, { discard: true })),
+      Effect.tapError((error) =>
+        transfer({
+          stage: "rejected",
+          reason: atCapacity ? "cap" : error.reason === "denied" ? "denied" : "unavailable",
+          siteCount: new Set(input.units.flatMap((unit) => unit.sites)).size,
+        }),
+      ),
     );
   });
 
   const applied = Effect.fn("RemoteSessions.applied")(function* (
     caller: AccountsCallerSession,
-    input: {
-      readonly source: EnvironmentId;
-      readonly key: Redacted.Redacted<string>;
-      readonly profileId: BrowserProfileId;
-    },
+    input: AppliedInput,
   ) {
     return yield* exclusive(
       Effect.gen(function* () {
@@ -894,23 +926,20 @@ export const makeRemoteSessions = Effect.gen(function* () {
 
   const withdraw = Effect.fn("RemoteSessions.withdraw")(function* (
     caller: AccountsCallerSession,
-    input: {
-      readonly source: EnvironmentId;
-      readonly key: Redacted.Redacted<string>;
-      readonly profileId?: BrowserProfileId | undefined;
-      readonly all?: true | undefined;
-      readonly revision?: number | undefined;
-    },
+    input: WithdrawInput,
   ) {
     return yield* exclusive(
       Effect.gen(function* () {
         yield* authorize(caller, input.source, input.key);
-        if (input.all === true) return { deleted: yield* forget(input.source) };
+        if (input.all === true) return { deleted: yield* forget(input.source, "withdrawn") };
         if (!input.profileId) return { deleted: 0 };
         return {
-          deleted: yield* withdrawProfile(input.profileId, input.source, {
-            revision: input.revision ?? 0,
-          }),
+          deleted: yield* withdrawProfile(
+            input.profileId,
+            input.source,
+            { revision: input.revision ?? 0 },
+            "withdrawn",
+          ),
         };
       }),
     );

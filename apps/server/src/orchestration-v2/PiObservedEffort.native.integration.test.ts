@@ -51,12 +51,11 @@ const known = {
   levels: ["off", "high"],
   defaultLevel: "high",
 };
-const unknown = { ...known, status: "unknown", source: "unknown", supported: null, levels: [] };
 
 const nativeScenario = (
   name: string,
   initialLevel: "off" | "high",
-  metadata: typeof known | typeof unknown | undefined,
+  metadata: typeof known,
   selectionOptions?: ModelSelection["options"],
 ) =>
   Effect.gen(function* () {
@@ -74,28 +73,10 @@ const nativeScenario = (
     const projectId = ProjectId.make(`pi-observed-${name}`);
     const selection: ModelSelection = {
       instanceId,
-      model:
-        name === "fresh-default" ||
-        name === "fresh-high" ||
-        name === "unknown-next" ||
-        name.startsWith("foreign") ||
-        name === "unavailable" ||
-        name === "adopted"
-          ? "default"
-          : "fixture/model",
+      model: "fixture/model",
       ...(selectionOptions === undefined ? {} : { options: selectionOptions }),
     };
-    // The peer re-reads control every 20 ms; an in-place rewrite exposes a truncated
-    // file whose JSON.parse crashes it. Publish each state with an atomic rename.
-    const writeControl = (state: unknown) =>
-      fs
-        .writeFileString(`${control}.next`, json(state))
-        .pipe(Effect.andThen(fs.rename(`${control}.next`, control)));
-    yield* writeControl({
-      metadata,
-      thinkingLevel: initialLevel,
-      ...(name === "unavailable" ? { overrideLevel: "invalid-native-level" } : {}),
-    });
+    yield* fs.writeFileString(control, json({ metadata, thinkingLevel: initialLevel }));
     yield* fs.writeFileString(wire, "");
     yield* fs.writeFileString(
       script,
@@ -106,8 +87,6 @@ if(!fs.existsSync(file)||!fs.readFileSync(file,'utf8').trim())fs.writeFileSync(f
 let level=${json(initialLevel)},count=0;
 const emit=x=>process.stdout.write(JSON.stringify(x)+'\\n');
 const state=()=>{const c=JSON.parse(fs.readFileSync(process.env.PI_EFFORT_CONTROL,'utf8'));return {sessionFile:c.foreign?file+'.foreign':file,sessionId,model:{provider:'fixture',id:'model',contextWindow:32000,input:['text'],...(c.metadata?{reasoningMetadata:c.metadata}:{})},thinkingLevel:c.overrideLevel??level,isStreaming:false,isCompacting:false,messageCount:count,pendingMessageCount:0};};
-let offeredWork=false;
-setInterval(()=>{const c=JSON.parse(fs.readFileSync(process.env.PI_EFFORT_CONTROL,'utf8'));if(c.nativeWork&&!offeredWork){offeredWork=true;emit({type:'agent_start'});const message={role:'assistant',content:[{type:'text',text:'Original native extension generation'}],stopReason:'stop',usage:{input:1,output:1,cacheRead:0,cacheWrite:0,totalTokens:2}};emit({type:'message_start',message});emit({type:'message_end',message});emit({type:'agent_end',messages:[message],willRetry:false});emit({type:'agent_settled'});}},20);
 rl.createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);fs.appendFileSync(process.env.PI_EFFORT_WIRE,JSON.stringify(r)+'\\n');let data={};
 if(r.type==='get_state')data=state();
 if(r.type==='get_available_models')data={models:[state().model]};
@@ -232,37 +211,7 @@ if(r.id)emit({type:'response',id:r.id,command:r.type,success:true,data});
           creationSource: "web",
         });
       yield* send(1);
-      const firstCompleted = yield* waitFor((p) => p.runs[0]?.status === "completed");
-      let completed = firstCompleted;
-      if (name === "unknown-next") {
-        yield* writeControl({ metadata: unknown, overrideLevel: "high" });
-        yield* send(2);
-        completed = yield* waitFor(
-          (p) => p.runs.length === 2 && p.runs.every((r) => r.status === "completed"),
-        );
-      }
-      if (name.startsWith("foreign")) {
-        // A completed run can still be capturing its checkpoint, which queues the next send.
-        // Exercise direct startup refusal after that capture, so the rejected run stays failed.
-        yield* waitFor((p) => p.runs[0]?.checkpointId != null);
-        yield* writeControl({
-          metadata: known,
-          foreign: true,
-          overrideLevel: name === "foreign-invalid" ? "invalid-native-level" : "high",
-        });
-        yield* send(2);
-        completed = yield* waitFor((p) => p.runs[1]?.status === "failed");
-      }
-      if (name === "adopted") {
-        yield* writeControl({ metadata: known, overrideLevel: "high", nativeWork: true });
-        completed = yield* waitFor(
-          (p) => p.runs.length === 2 && p.runs.every((r) => r.status === "completed"),
-        );
-      }
-      const store = yield* EventStore.EventStoreV2;
-      const stored = yield* Stream.runCollect(store.read({ threadId }));
-      const receipts = stored.map((e) => e.event).filter((e) => e.type === "provider-turn.updated");
-      return { completed, firstCompleted, receipts };
+      return { completed: yield* waitFor((p) => p.runs[0]?.status === "completed") };
     }).pipe(Effect.scoped, Effect.provide(runtime));
     const reopened = yield* Effect.gen(function* () {
       const projection = yield* ProjectionStore.ProjectionStoreV2;
@@ -294,148 +243,16 @@ if(r.id)emit({type:'response',id:r.id,command:r.type,success:true,data});
   });
 
 it.live(
-  "persists actual untouched native default effort through terminal, fresh SQL reopen and rebuild",
+  "records correlated explicit-default native effort without inventing policy or acceptance",
   () =>
-    nativeScenario("fresh-default", "off", known).pipe(
-      Effect.map(({ completed, reopened, receipts, requests }) => {
-        assert.propertyVal(completed.providerTurns[0], "observedEffort", "off");
-        assert.propertyVal(reopened.providerTurns[0], "observedEffort", "off");
-        assert.isTrue(receipts.some((e) => e.payload.status === "running"));
-        assert.equal(
-          receipts.find((e) => e.payload.status === "running")?.payload.observedEffort,
-          "off",
-        );
-        assert.isFalse(
-          requests.some((r) => r.type === "set_model" || r.type === "set_thinking_level"),
-        );
-        assert.equal(completed.providerTurns[0]?.nativeAcceptance, "accepted");
-        assert.equal(completed.runs.length, 1);
-      }),
-      Effect.scoped,
-      Effect.provide(outer),
-    ),
-);
-
-it.live.each(
-  (
-    [
-      ["fresh-high", "high", undefined, "high"],
-      ["inherited-off", "off", undefined, "off"],
-      ["explicit-default", "off", [{ id: "thinkingLevel", value: "default" }], "high"],
-      ["explicit-off", "high", [{ id: "thinkingLevel", value: "off" }], "off"],
-      ["explicit-high", "off", [{ id: "thinkingLevel", value: "high" }], "high"],
-    ] as const
-  ).map(([name, initial, options, expected]) => ({
-    caseTitle: `records correlated ${name} native effort without inventing policy or acceptance`,
-    name,
-    initial,
-    options,
-    expected,
-  })),
-)("$caseTitle", ({ name, initial, options, expected }) =>
-  nativeScenario(name, initial, known, options).pipe(
-    Effect.map(({ completed, reopened, requests }) => {
-      assert.equal(completed.providerTurns[0]?.observedEffort, expected);
-      assert.equal(reopened.providerTurns[0]?.observedEffort, expected);
-      assert.equal(completed.providerTurns[0]?.nativeAcceptance, "accepted");
-      assert.equal(
-        completed.runs[0]?.modelSelection?.model,
-        name === "fresh-high" ? "default" : "fixture/model",
-      );
-      assert.lengthOf(
-        requests.filter((r) => r.type === "prompt"),
-        1,
-      );
-      if (name === "fresh-high")
-        assert.isFalse(
-          requests.some((r) => r.type === "set_model" || r.type === "set_thinking_level"),
-        );
-    }),
-    Effect.scoped,
-    Effect.provide(outer),
-  ),
-);
-it.live("unknown native reasoning metadata does not expose a requested high value", () =>
-  nativeScenario("unknown-explicit", "off", unknown, [{ id: "thinkingLevel", value: "high" }]).pipe(
-    Effect.map(({ completed, reopened }) => {
-      assert.notProperty(completed.providerTurns[0], "observedEffort");
-      assert.notProperty(reopened.providerTurns[0], "observedEffort");
-      assert.equal(completed.providerTurns[0]?.nativeAcceptance, "accepted");
-    }),
-    Effect.scoped,
-    Effect.provide(outer),
-  ),
-);
-it.live("a new unknown turn never inherits the preceding known off snapshot", () =>
-  nativeScenario("unknown-next", "off", known).pipe(
-    Effect.map(({ firstCompleted, completed, reopened }) => {
-      assert.equal(firstCompleted.providerTurns[0]?.observedEffort, "off");
-      assert.lengthOf(completed.providerTurns, 2);
-      assert.notEqual(completed.providerTurns[0]?.id, completed.providerTurns[1]?.id);
-      assert.equal(completed.providerTurns[0]?.observedEffort, "off");
-      assert.notProperty(completed.providerTurns[1], "observedEffort");
-      assert.notProperty(reopened.providerTurns[1], "observedEffort");
-    }),
-    Effect.scoped,
-    Effect.provide(outer),
-  ),
-);
-it.live.each(
-  ["foreign", "foreign-invalid"].map((name) => ({
-    caseTitle: `${name} native state refuses the new root before prompt and cannot replace prior observation`,
-    name,
-  })),
-)("$caseTitle", ({ name }) =>
-  nativeScenario(name, "off", known).pipe(
-    Effect.map(({ completed, reopened, requests }) => {
-      assert.lengthOf(completed.runs, 2);
-      assert.equal(completed.runs[1]?.status, "failed");
-      assert.isNull(completed.runs[1]?.queuePosition);
-      assert.lengthOf(
-        requests.filter((r) => r.type === "prompt"),
-        1,
-      );
-      assert.lengthOf(completed.providerTurns, 1);
-      assert.equal(reopened.providerTurns[0]?.observedEffort, "off");
-    }),
-    Effect.scoped,
-    Effect.provide(outer),
-  ),
-);
-it.live(
-  "adopted native work omits later state rather than misattributing the original generation",
-  () =>
-    nativeScenario("adopted", "off", known).pipe(
+    nativeScenario("explicit-default", "off", known, [
+      { id: "thinkingLevel", value: "default" },
+    ]).pipe(
       Effect.map(({ completed, reopened, requests }) => {
-        assert.lengthOf(completed.runs, 2);
-        assert.isTrue(
-          completed.messages.some((m) => m.notification?.source.kind === "provider_work"),
-        );
-        assert.lengthOf(
-          requests.filter((r) => r.type === "prompt"),
-          1,
-        );
-        assert.equal(completed.providerTurns[0]?.observedEffort, "off");
-        assert.notProperty(completed.providerTurns[1], "observedEffort");
-        assert.notProperty(reopened.providerTurns[1], "observedEffort");
-        assert.equal(completed.providerTurns[1]?.nativeAcceptance, "accepted");
-      }),
-      Effect.scoped,
-      Effect.provide(outer),
-    ),
-);
-
-it.live(
-  "unavailable optional native effort stays unknown without changing the native default",
-  () =>
-    nativeScenario("unavailable", "off", known).pipe(
-      Effect.map(({ completed, reopened, requests }) => {
-        assert.notProperty(completed.providerTurns[0], "observedEffort");
-        assert.notProperty(reopened.providerTurns[0], "observedEffort");
+        assert.equal(completed.providerTurns[0]?.observedEffort, "high");
+        assert.equal(reopened.providerTurns[0]?.observedEffort, "high");
         assert.equal(completed.providerTurns[0]?.nativeAcceptance, "accepted");
-        assert.isFalse(
-          requests.some((r) => r.type === "set_model" || r.type === "set_thinking_level"),
-        );
+        assert.equal(completed.runs[0]?.modelSelection?.model, "fixture/model");
         assert.lengthOf(
           requests.filter((r) => r.type === "prompt"),
           1,

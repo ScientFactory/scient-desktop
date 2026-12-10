@@ -49,6 +49,7 @@ import { useSavedDataViewPreview } from "~/scient/dataTable/useSavedDataViewPrev
 import { editorCompositions } from "~/scient/editorFlush/editorComposition";
 // SCIENT-FORK:END
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, PodcastIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -71,6 +72,7 @@ import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { readPodcastDocument } from "@t3tools/shared/podcastDocument";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts";
 import {
+  normalizeLineBreaks,
   VirtualizedFile,
   type FileContents,
   type GetHoveredLineResult,
@@ -126,6 +128,7 @@ import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPre
 import type { FileCitation } from "@t3tools/contracts";
 import type { MarkdownCiteHandler } from "~/scient/markdownEditor/markdownCitation";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -235,6 +238,7 @@ import {
 import { usePendingSurfaceDeparture } from "~/scient/fileSurfaces/usePendingSurfaceDeparture";
 import { mediaFailureCopy, readOnlyNotice } from "~/scient/fileSurfaces/fileFailureCopy";
 
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
@@ -304,6 +308,7 @@ interface FilePreviewPanelProps {
   projectId?: ProjectId | undefined;
   relativePath: string | null;
   attachment?: ChatFileAttachment;
+  onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
@@ -315,7 +320,7 @@ interface FilePreviewPanelProps {
   latexPresentationRequest: LatexFilePresentationRequest | null;
   latexRootRelativePath: string | null;
   latexSourceReveal?: { readonly id: number; readonly revision: string } | undefined;
-  onOpenFile: (relativePath: string) => void;
+  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   /** The open file was renamed: its tab follows it to the new path, keeping its state. */
   onFileMoved: (fromPath: string, toPath: string) => void;
   /** Ordinary renames reopen the file at its new path. */
@@ -392,6 +397,7 @@ function WorkspaceImagePreview(props: {
   readonly alt: string;
   readonly refreshKey: number;
 }) {
+  const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   // SCIENT-FORK:START — persisted threads use the rooted tab-path locator; drafts use the upstream draft resource.
   const resource = workspaceViewerAssetResource(props, "workspace-file");
   const messages = useMessages();
@@ -440,6 +446,7 @@ function WorkspaceImagePreview(props: {
           key={imageUrl}
           src={imageUrl}
           name={props.alt}
+          isLocalFile={isLocalFile}
           onError={() => setFailedUrl(imageUrl)}
         />
       </div>
@@ -1260,6 +1267,19 @@ export function EditableFileEditor({
   if (outsideChange && !updatesInPlace) {
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
+    // A reload from disk can remove the line a comment draft sits on; the draft would stay
+    // hidden yet keep line selection and the comment button off for the whole file.
+    // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
+    const lineCount = contents.split(/\r\n|\r|\n/).length;
+    if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
+      setLineAnnotations(
+        lineAnnotations.flatMap((annotation) => {
+          if (annotation.lineNumber <= lineCount) return [annotation];
+          const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
+          return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
+        }),
+      );
+    }
   }
   // SCIENT-FORK:END
   // SCIENT-FORK:START — the server's editor flush names a file whose input method is composing.
@@ -1373,12 +1393,22 @@ export function EditableFileEditor({
     )
       return;
     // SCIENT-FORK:END
-    setEditedContents(file.contents);
     // SCIENT-FORK:START — Pierre also reports incoming prop replacements as edit changes.
     const previousSource =
       lastEditorSource.current.file === externalFile
         ? lastEditorSource.current.contents
         : externalFile.contents;
+    // SCIENT-FORK:END
+    // A mixed-EOL file reloaded from disk comes back with one line ending, which is not an edit.
+    // SCIENT-FORK: compared with what the editor last showed, so an edit undone before React
+    // commits still saves. No history reset: outside versions already stay out of undo.
+    if (
+      editedContents === null &&
+      normalizeLineBreaks(file.contents) === normalizeLineBreaks(previousSource)
+    )
+      return;
+    setEditedContents(file.contents);
+    // SCIENT-FORK:START — Pierre also reports incoming prop replacements as edit changes.
     lastEditorSource.current = { file: externalFile, contents: file.contents };
     if (!applyingExternal.current && file.contents !== previousSource)
       onContentsChange(file.contents);
@@ -1736,6 +1766,7 @@ function RenderedMarkdownSurface({
   workspaceMutationId: string | null;
   initialSource: string;
 }) {
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const saveCoordinator = useFileSaveCoordinator({
     enabled: !readOnly && !truncated,
     environmentId,
@@ -1774,7 +1805,7 @@ function RenderedMarkdownSurface({
   return (
     <ChunkedMarkdown
       // SCIENT-FORK:START
-      {...splitScientFileMarkdown(contents)}
+      {...splitScientFileMarkdown(contents, { math })}
       // SCIENT-FORK:END
       cwd={cwd}
       relativePath={relativePath}
@@ -1829,6 +1860,7 @@ function FilePreviewPanelContent({
   projectId,
   relativePath: requestedPath,
   attachment,
+  onAttachFile,
   threadRef,
   composerDraftTarget,
   keybindings,
@@ -2588,6 +2620,8 @@ function FilePreviewPanelContent({
   );
   // SCIENT-FORK:END
   const handlePendingChange = (path: string, pending: boolean) => {
+    // An edited preview tab is kept, so the next preview does not replace it.
+    if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
     setPendingPaths((current) => {
       const next = new Set(current);
       if (pending) next.add(path);
@@ -2644,14 +2678,16 @@ function FilePreviewPanelContent({
       const bounds = breadcrumbs.getBoundingClientRect();
       const element = current();
       const crumb = element?.getBoundingClientRect();
-      if (
-        crumb &&
-        bounds.width < width &&
-        crumb.left >= bounds.left - 1 &&
-        crumb.right <= bounds.left + width + 1 &&
-        crumb.right > bounds.right + 1
-      ) {
-        element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (crumb && bounds.width < width) {
+        // SCIENT-FORK:START — measured from the strip's start edge, which stays put as the strip
+        // narrows: the right one right to left.
+        const rtl = breadcrumbs.matches(":dir(rtl)");
+        const crumbStart = rtl ? bounds.right - crumb.right : crumb.left - bounds.left;
+        const crumbEnd = rtl ? bounds.right - crumb.left : crumb.right - bounds.left;
+        if (crumbStart >= -1 && crumbEnd <= width + 1 && crumbEnd > bounds.width + 1) {
+          // SCIENT-FORK:END
+          element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
       }
       width = bounds.width;
     });
@@ -2751,7 +2787,8 @@ function FilePreviewPanelContent({
             ref={breadcrumbRef}
             hideScrollbars
             scrollFade
-            className="min-w-0 flex-1"
+            // SCIENT-FORK: the current crumb's width is capped by the strip's (`cqw`).
+            className="@container min-w-0 flex-1"
             data-file-breadcrumbs
           >
             {/* SCIENT-FORK:START — a workspace file's crumbs browse with Scient's picker and carry the rename control; host paths and folders walked up by crumbs keep upstream's navigating crumbs */}
@@ -3138,6 +3175,7 @@ function FilePreviewPanelContent({
               sizeBytes={attachment.sizeBytes}
               asset={{ environmentId, attachmentId: attachment.id }}
               htmlRender={attachment.htmlRender === true}
+              onAttachFile={onAttachFile}
               threadRef={threadRef}
             />
           ) : // SCIENT-FORK:START — the read failure says why nothing can be shown
@@ -3761,6 +3799,7 @@ export function WorkspaceLargeTextPreview(props: {
   revealRequestId: number;
   wordWrap: boolean;
 }) {
+  const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
   const gt = useGT();
   const [revision, setRevision] = useState(0);
@@ -3820,6 +3859,7 @@ export function WorkspaceLargeTextPreview(props: {
       delimiter={props.delimiter}
       markdownCwd={props.markdownCwd}
       threadRef={props.threadRef}
+      isLocalFile={isLocalFile}
       workspaceMutationId={assetRevision}
       copyContents={props.copyContents}
       onRetry={retry}

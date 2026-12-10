@@ -14,6 +14,9 @@ vi.mock("../../state/threads", () => ({
   childThreadApprovalsAtom: () => state.approvalsAtom,
   threadEnvironment: { respondToApproval: {} },
 }));
+// SCIENT-FORK:START — the elicitation link's opener reads environment state this test leaves out.
+vi.mock("../../browser/useOpenInSystemBrowser", () => ({ useOpenInSystemBrowser: () => vi.fn() }));
+// SCIENT-FORK:END
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 

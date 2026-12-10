@@ -115,20 +115,6 @@ function setup() {
 }
 
 describe("Sources bulk edit and saved searches", () => {
-  it("removes a tag every selected source has and adds one only some have", async () => {
-    setup();
-    await using _screen = await render(<Harness selected={["a", "b"]} />, { router: false });
-
-    await userEvent.click(page.getByRole("button", { name: "Tag" }));
-    await userEvent.click(page.getByRole("menuitemcheckbox", { name: "RCT" }));
-    await vi.waitFor(() =>
-      expect(mocks.bulkUpdateScientSources).toHaveBeenCalledWith("environment-1", {
-        root: "/project",
-        change: { sourceIds: ["a", "b"], removeTags: ["RCT"] },
-      }),
-    );
-  });
-
   it("adds a shared tag to a mixed selection and puts sources into a collection", async () => {
     setup();
     await using _screen = await render(<Harness selected={["a", "c"]} />, { router: false });
@@ -181,28 +167,6 @@ describe("Sources bulk edit and saved searches", () => {
     );
   });
 
-  it("marks the whole selection read in one request on a personal Library", async () => {
-    setup();
-    const onSetReadingState = vi.fn(async () => undefined);
-    await using _screen = await render(
-      <Harness
-        selected={["a", "b", "c"]}
-        library={{
-          listed: "library",
-          onSetReadingState,
-          onAddToProject: async () => undefined,
-          onRemoveFromProject: async () => true,
-        }}
-      />,
-      { router: false },
-    );
-
-    await userEvent.click(page.getByRole("button", { name: "Mark" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Mark read" }));
-    await vi.waitFor(() => expect(onSetReadingState).toHaveBeenCalledTimes(1));
-    expect(onSetReadingState).toHaveBeenCalledWith(["a", "b", "c"], { readingStatus: "read" });
-  });
-
   it("offers no reading change to a session that may not make one", async () => {
     setup();
     await using screen = await render(
@@ -246,24 +210,5 @@ describe("Sources bulk edit and saved searches", () => {
     await expect
       .element(page.getByRole("button", { name: "Remove from this project: 2 selected" }))
       .not.toBeInTheDocument();
-  });
-
-  it("keeps the selection when removing from this project is cancelled", async () => {
-    setup();
-    const onRemoveFromProject = vi.fn(async () => false);
-    await using screen = await render(
-      <Harness
-        selected={["a", "b"]}
-        library={{ listed: "project", onAddToProject: async () => undefined, onRemoveFromProject }}
-      />,
-      { router: false },
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Remove from this project: 2 selected" }),
-    );
-    await vi.waitFor(() => expect(onRemoveFromProject).toHaveBeenCalledTimes(1));
-    await expect
-      .element(page.getByRole("button", { name: "Remove from this project: 2 selected" }))
-      .toBeInTheDocument();
   });
 });

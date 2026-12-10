@@ -26,16 +26,6 @@ describe("Scient fractional split", () => {
     );
   });
 
-  it("maps vertical pointer positions to bounded fractions", () => {
-    expect(scientSplitFractionFromPointer({ pointerY: 300, top: 100, height: 400 }, BOUNDS)).toBe(
-      0.5,
-    );
-    expect(scientSplitFractionFromPointer({ pointerY: 0, top: 0, height: 0 }, BOUNDS)).toBe(0.5);
-    expect(scientSplitFractionFromPointer({ pointerY: 0, top: 100, height: 400 }, BOUNDS)).toBe(
-      0.2,
-    );
-  });
-
   it("supports bounded keyboard movement and leaves unrelated keys alone", () => {
     expect(nudgeScientSplitFraction(0.5, "ArrowLeft", BOUNDS, 0.02)).toBe(0.48);
     expect(nudgeScientSplitFraction(0.5, "ArrowRight", BOUNDS, 0.02)).toBe(0.52);

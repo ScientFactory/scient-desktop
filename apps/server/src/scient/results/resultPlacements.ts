@@ -153,8 +153,13 @@ async function writeRecord(layout: ResultsLayout, projectId: string, record: Pla
   const target = recordPath(layout, projectId);
   await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
   const temporary = `${target}.${NodeCrypto.randomUUID()}.tmp`;
-  await NodeFSP.writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`);
-  await NodeFSP.rename(temporary, target);
+  try {
+    await NodeFSP.writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`);
+    await NodeFSP.rename(temporary, target);
+  } finally {
+    // A failed write or rename must not leave its temporary file behind.
+    await NodeFSP.rm(temporary, { force: true }).catch(() => undefined);
+  }
 }
 
 /** One change at a time per project, so two requests never interleave their record writes. */

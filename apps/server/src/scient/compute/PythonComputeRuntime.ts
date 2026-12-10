@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 import {
   ComputeRuntimeError,
   ComputeTransportError,
+  computeRuntimeError,
   REQUIRED_COMPUTE_CAPABILITIES,
   type ComputeLanguageAdapter,
   type ComputeTransport,
@@ -28,7 +29,7 @@ import { ServerConfig } from "../../config.ts";
 import { OwnedLocalEndpointRegistry } from "../../localEndpoints/OwnedLocalEndpointRegistry.ts";
 import { ExecutionProcess } from "../execution/LocalExecutionProcess.ts";
 import { DuplexProcess } from "../execution/LocalDuplexProcess.ts";
-import { sanitizeComputeEnvironment } from "./ComputeEnvironmentPolicy.ts";
+import { sanitizeHostEnvironment } from "./ComputeEnvironmentPolicy.ts";
 import * as ComputeProjectOutputObserver from "./ComputeProjectOutputObserver.ts";
 import {
   DEFAULT_COMPUTE_SESSION_SERVICE_OPTIONS,
@@ -106,21 +107,8 @@ export const MAXIMUM_PROBE_STDOUT_BYTES = 256 * 1024;
 
 const PROBE_ARGS: ReadonlyArray<string> = ["-I", "-c", PROBE_SCRIPT];
 
-function runtimeError(message: string, cause?: unknown): ComputeRuntimeError {
-  return new ComputeRuntimeError({
-    operation: "discover",
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
-}
-
-function definedEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(environment).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
-}
+const runtimeError = (message: string, cause?: unknown) =>
+  computeRuntimeError("discover", message, cause);
 
 /**
  * The directory this module was loaded from.
@@ -302,7 +290,7 @@ export const pythonRuntimeBinding: Effect.Effect<
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
   const recipeNetwork = yield* ComputeRecipeNetwork;
-  const { environment } = sanitizeComputeEnvironment(definedEnvironment(hostEnvironment));
+  const { environment } = sanitizeHostEnvironment(hostEnvironment);
   const spawnProbe = yield* makeSpawnProbe(processes, {
     environment,
     // A probe belongs to no project, so it runs somewhere that always exists

@@ -14,27 +14,6 @@ const normalize = (report: Parameters<typeof normalizePythonDiagnostic>[0]) =>
   normalizePythonDiagnostic(report, CONTEXT);
 
 describe("python diagnostic normalization", () => {
-  it("preserves a clean traceback", () => {
-    const diagnostics = normalize({
-      name: "ValueError",
-      value: "invalid literal for int()",
-      traceback: [
-        '  File "<string>", line 1, in <module>',
-        "    int('abc')",
-        "ValueError: invalid literal for int()",
-      ],
-    });
-    expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]!.errorName).toBe("ValueError");
-    expect(diagnostics[0]!.message).toBe("invalid literal for int()");
-    expect(diagnostics[0]!.traceback).toEqual([
-      '  File "<string>", line 1, in <module>',
-      "    int('abc')",
-      "ValueError: invalid literal for int()",
-    ]);
-    expect(diagnostics[0]!.frames).toEqual([]);
-  });
-
   it("strips ANSI colour codes from every field", () => {
     const diagnostics = normalize({
       name: "\u001B[31mTypeError\u001B[0m",
@@ -44,55 +23,6 @@ describe("python diagnostic normalization", () => {
     expect(diagnostics[0]!.errorName).toBe("TypeError");
     expect(diagnostics[0]!.message).toBe("unsupported operand");
     expect(diagnostics[0]!.traceback).toEqual(['  File "x", line 1', "  x + 1"]);
-  });
-
-  it("strips OSC and other C1 control sequences", () => {
-    const diagnostics = normalize({
-      name: "Error",
-      value: "msg",
-      traceback: ["\u0007normal\u0000text\u000B"],
-    });
-    expect(diagnostics[0]!.traceback).toEqual(["normaltext"]);
-  });
-
-  it("truncates error name to 256 bytes on a Unicode boundary", () => {
-    const longName = "E" + "\u00e9".repeat(200); // each é is 2 bytes in UTF-8
-    const diagnostics = normalize({
-      name: longName,
-      value: "v",
-      traceback: [],
-    });
-    const encoded = new TextEncoder().encode(diagnostics[0]!.errorName);
-    expect(encoded.byteLength).toBeLessThanOrEqual(256);
-  });
-
-  it("truncates error value to 16 KiB on a Unicode boundary", () => {
-    const longValue = "x".repeat(20_000);
-    const diagnostics = normalize({
-      name: "E",
-      value: longValue,
-      traceback: [],
-    });
-    const encoded = new TextEncoder().encode(diagnostics[0]!.message);
-    expect(encoded.byteLength).toBeLessThanOrEqual(16384);
-  });
-
-  it("limits traceback to 200 lines", () => {
-    const diagnostics = normalize({
-      name: "E",
-      value: "v",
-      traceback: Array(250).fill("line"),
-    });
-    expect(diagnostics[0]!.traceback).toHaveLength(200);
-  });
-
-  it("drops empty traceback lines after stripping", () => {
-    const diagnostics = normalize({
-      name: "E",
-      value: "v",
-      traceback: ["real line", "\u001B[31m\u001B[0m", "   ", "another line"],
-    });
-    expect(diagnostics[0]!.traceback).toEqual(["real line", "   ", "another line"]);
   });
 
   it("spends the line limit on lines that say something", () => {

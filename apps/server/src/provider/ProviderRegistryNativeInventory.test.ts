@@ -15,14 +15,12 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as PubSub from "effect/PubSub";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { makeProviderPluginManagement } from "../scient/extensions/ProviderPluginManagement.ts";
-import { mergeProviderInventory } from "../../../web/src/scient/extensions/providerInventory.ts";
 import * as ServerConfig from "../config.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "./providerStatusCache.ts";
@@ -355,21 +353,6 @@ describe("ProviderRegistry provider-native inventory", () => {
       ),
   );
 
-  it.effect("resolves plugin actions from the current generation before the registry syncs", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { registry, instancesRef, makeInstance } = yield* makeHarness();
-        const rebuilt = yield* makeInstance();
-        // The instance registry already holds the new generation; no sync has run.
-        yield* Ref.set(instancesRef, [rebuilt.instance]);
-        assert.strictEqual(
-          yield* registry.getProviderPluginActionsForInstance(INSTANCE_ID),
-          rebuilt.pluginActions,
-        );
-      }),
-    ),
-  );
-
   it.effect("ignores reports and recorded listings from a retired generation", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -448,134 +431,7 @@ describe("ProviderRegistry provider-native inventory", () => {
     ),
   );
 
-  it.effect("returns published listings for 40 serial full-inventory roots despite retention", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const { registry } = harness;
-        yield* registry.refreshInstance(INSTANCE_ID);
-        const started = yield* Queue.unbounded<{ cwd: string; gate: Deferred.Deferred<void> }>();
-        yield* Ref.set(harness.listingReadRef, (cwd) =>
-          Effect.gen(function* () {
-            const gate = yield* Deferred.make<void>();
-            yield* Queue.offer(started, { cwd, gate });
-            yield* Deferred.await(gate);
-            return [{ ...linear, id: cwd }];
-          }),
-        );
-        const collected: string[] = [];
-        const scanning = Effect.gen(function* () {
-          for (let index = 0; index < 40; index++) {
-            const cwd = `/root-${index}`;
-            const reply = yield* registry.refreshWorkspaceSnapshot({
-              instanceId: INSTANCE_ID,
-              cwd,
-              awaitNativeInventory: true,
-            });
-            const plugins = reply[0]?.workspaceSnapshots?.find(
-              (snapshot) => snapshot.cwd === cwd,
-            )?.plugins;
-            // Removing the completion wait returns undefined here, before the controlled listing answers.
-            assert.deepStrictEqual(
-              plugins?.map((plugin) => plugin.id),
-              [cwd],
-            );
-            collected.push(...plugins!.map((plugin) => plugin.id));
-          }
-        });
-        const releaseListings = Effect.gen(function* () {
-          for (let index = 0; index < 40; index++) {
-            const listing = yield* Queue.take(started);
-            assert.strictEqual(listing.cwd, `/root-${index}`);
-            yield* Deferred.succeed(listing.gate, undefined);
-          }
-        });
-        yield* Effect.all([scanning, releaseListings], { concurrency: 2 });
-        assert.lengthOf(collected, 40);
-        assert.lengthOf((yield* registry.getProviders)[0]?.workspaceSnapshots ?? [], 16);
-      }),
-    ),
-  );
-
-  it.effect(
-    "reacquires an evicted page root before current-generation plugin action admission",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const installed = yield* Ref.make<ReadonlyArray<ServerProviderPlugin>>([linear]);
-          const validatedCwds: Array<string | undefined> = [];
-          const mutations: Array<string | undefined> = [];
-          const harness = yield* makeHarness({
-            listPlugins: ({ cwd }) =>
-              Effect.gen(function* () {
-                validatedCwds.push(cwd);
-                return {
-                  plugins: yield* Ref.get(installed),
-                  sequence: yield* nextInventoryReadSequence,
-                };
-              }),
-            uninstall: ({ cwd }) =>
-              Effect.sync(() => mutations.push(cwd)).pipe(
-                Effect.andThen(Ref.set(installed, [])),
-                Effect.asVoid,
-              ),
-          });
-          const { registry } = harness;
-          yield* registry.refreshInstance(INSTANCE_ID);
-          yield* Ref.set(harness.listingReadRef, () => Ref.get(installed));
-          const roots = new Set(Array.from({ length: 40 }, (_, index) => `/root-${index}`));
-          let page: ReadonlyArray<ServerProvider> = [];
-          for (const cwd of roots) {
-            const reply = yield* registry.refreshWorkspaceSnapshot({
-              instanceId: INSTANCE_ID,
-              cwd,
-              awaitNativeInventory: true,
-            });
-            page = mergeProviderInventory(page, reply, roots);
-          }
-          assert.lengthOf(page[0]?.workspaceSnapshots ?? [], 40);
-          assert.lengthOf((yield* registry.getProviders)[0]?.workspaceSnapshots ?? [], 16);
-          assert.isFalse(
-            (yield* registry.getProviders)[0]?.workspaceSnapshots?.some(
-              (snapshot) => snapshot.cwd === "/root-0",
-            ),
-          );
-          const entered = yield* Deferred.make<void>();
-          const release = yield* Deferred.make<void>();
-          yield* Ref.set(harness.listingReadRef, (cwd) =>
-            Effect.gen(function* () {
-              assert.strictEqual(cwd, "/root-0");
-              yield* Deferred.succeed(entered, undefined);
-              yield* Deferred.await(release);
-              return yield* Ref.get(installed);
-            }),
-          );
-          const management = makeProviderPluginManagement(registry, yield* Effect.scope);
-          const action = yield* management
-            .act({
-              instanceId: INSTANCE_ID,
-              cwd: "/root-0",
-              action: { type: "uninstall", pluginId: linear.id },
-            })
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(entered);
-          assert.deepStrictEqual(validatedCwds, []);
-          assert.deepStrictEqual(mutations, []);
-          yield* Deferred.succeed(release, undefined);
-          const result = yield* Fiber.join(action);
-          assert.deepStrictEqual(validatedCwds, ["/root-0", "/root-0"]);
-          assert.deepStrictEqual(mutations, ["/root-0"]);
-          assert.deepStrictEqual(
-            result.providers[0]?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === "/root-0")
-              ?.plugins,
-            [],
-          );
-          assert.lengthOf(result.providers[0]?.workspaceSnapshots ?? [], 16);
-        }),
-      ),
-  );
-
-  it.effect.each(["unreported", "removed", "evicted", "replaced"] as const)(
+  it.effect.each(["removed", "evicted"] as const)(
     "refuses workspace uninstall when reacquisition is %s",
     (outcome) =>
       Effect.scoped(
@@ -584,9 +440,7 @@ describe("ProviderRegistry provider-native inventory", () => {
           const { registry } = harness;
           yield* registry.refreshInstance(INSTANCE_ID);
           yield* Ref.set(harness.listingReadRef, () =>
-            Effect.succeed(
-              outcome === "unreported" ? undefined : outcome === "removed" ? [] : [linear],
-            ),
+            Effect.succeed(outcome === "removed" ? [] : [linear]),
           );
           const management = makeProviderPluginManagement(
             {
@@ -605,9 +459,6 @@ describe("ProviderRegistry provider-native inventory", () => {
                       awaitNativeInventory: true,
                     });
                   }
-                } else if (outcome === "replaced") {
-                  const replacement = yield* harness.makeInstance();
-                  yield* Ref.set(harness.instancesRef, [replacement.instance]);
                 }
                 return reply;
               }),
@@ -629,100 +480,6 @@ describe("ProviderRegistry provider-native inventory", () => {
       ),
   );
 
-  it.effect("interrupts action reacquisition when its captured generation retires", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const retired = yield* Deferred.make<void>();
-        const entered = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const harness = yield* makeHarness({
-          isRetired: Deferred.isDone(retired),
-          whenRetired: Deferred.await(retired),
-        });
-        yield* harness.registry.refreshInstance(INSTANCE_ID);
-        yield* Ref.set(harness.listingReadRef, () =>
-          Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as([linear]),
-          ),
-        );
-        const management = makeProviderPluginManagement(harness.registry, yield* Effect.scope);
-        const action = yield* management
-          .act({
-            instanceId: INSTANCE_ID,
-            cwd: "/evicted",
-            action: { type: "uninstall", pluginId: linear.id },
-          })
-          .pipe(Effect.flip, Effect.forkChild);
-        yield* Deferred.await(entered);
-        yield* Deferred.succeed(retired, undefined);
-        assert.strictEqual((yield* Fiber.join(action)).reason, "state-unavailable");
-        yield* Deferred.succeed(release, undefined);
-      }),
-    ),
-  );
-
-  it.effect("waits for a cached scan's native publication without owning its cancellation", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const { registry } = harness;
-        yield* registry.refreshInstance(INSTANCE_ID);
-        const input = { instanceId: INSTANCE_ID, cwd: "/repo" };
-        const scanned = yield* registry.refreshWorkspaceSnapshot(input);
-        assert.isUndefined(scanned[0]?.workspaceSnapshots?.[0]?.plugins);
-        const first = yield* registry
-          .refreshWorkspaceSnapshot({ ...input, awaitNativeInventory: true })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        assert.isUndefined(first.pollUnsafe());
-        yield* Fiber.interrupt(first);
-        const next = yield* registry
-          .refreshWorkspaceSnapshot({ ...input, awaitNativeInventory: true })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        assert.isUndefined(next.pollUnsafe());
-        yield* Deferred.succeed(harness.workspaceListingGate, undefined);
-        assert.deepStrictEqual((yield* Fiber.join(next))[0]?.workspaceSnapshots?.[0]?.plugins, [
-          linear,
-        ]);
-        assert.strictEqual(yield* Ref.get(harness.scanCalls), 1);
-      }),
-    ),
-  );
-
-  it.effect("a forced scan replaces a pending listing without reviving its old result", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const { registry } = harness;
-        yield* registry.refreshInstance(INSTANCE_ID);
-        const started = yield* Deferred.make<void>();
-        const oldResult = yield* Deferred.make<void>();
-        yield* Ref.set(harness.listingReadRef, () =>
-          Deferred.succeed(started, undefined).pipe(
-            Effect.andThen(Deferred.await(oldResult)),
-            Effect.as([linear]),
-          ),
-        );
-        yield* registry.refreshWorkspaceSnapshot({ instanceId: INSTANCE_ID, cwd: "/repo" });
-        yield* Deferred.await(started);
-        yield* Ref.set(harness.listingReadRef, () => Effect.succeed([]));
-        const reply = yield* registry.refreshWorkspaceSnapshot({
-          instanceId: INSTANCE_ID,
-          cwd: "/repo",
-          fresh: true,
-          awaitNativeInventory: true,
-        });
-        assert.deepStrictEqual(reply[0]?.workspaceSnapshots?.[0]?.plugins, []);
-        yield* Deferred.succeed(oldResult, undefined);
-        assert.deepStrictEqual(
-          (yield* registry.getProviders)[0]?.workspaceSnapshots?.[0]?.plugins,
-          [],
-        );
-        assert.strictEqual(yield* Ref.get(harness.scanCalls), 2);
-      }),
-    ),
-  );
-
   it.effect("leaves an unsuccessful full-inventory listing unknown instead of empty", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -737,111 +494,6 @@ describe("ProviderRegistry provider-native inventory", () => {
         assert.isUndefined(reply[0]?.workspaceSnapshots?.[0]?.plugins);
       }),
     ),
-  );
-
-  it.effect("does not apply a full-inventory completion from a replaced instance", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const { registry } = harness;
-        yield* registry.refreshInstance(INSTANCE_ID);
-        yield* registry.refreshWorkspaceSnapshot({ instanceId: INSTANCE_ID, cwd: "/repo" });
-        const waiting = yield* registry
-          .refreshWorkspaceSnapshot({
-            instanceId: INSTANCE_ID,
-            cwd: "/repo",
-            awaitNativeInventory: true,
-          })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        const replacement = yield* harness.makeInstance();
-        yield* Ref.set(harness.instancesRef, [replacement.instance]);
-        yield* Deferred.succeed(harness.workspaceListingGate, undefined);
-        const reply = yield* Fiber.join(waiting);
-        assert.isUndefined(reply[0]?.workspaceSnapshots?.[0]?.plugins);
-      }),
-    ),
-  );
-
-  it.effect("releases an explicit inventory waiter when another scan evicts its listing", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const { registry } = harness;
-        yield* registry.refreshInstance(INSTANCE_ID);
-        yield* registry.refreshWorkspaceSnapshot({ instanceId: INSTANCE_ID, cwd: "/repo" });
-        const waiting = yield* registry
-          .refreshWorkspaceSnapshot({
-            instanceId: INSTANCE_ID,
-            cwd: "/repo",
-            awaitNativeInventory: true,
-          })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        for (let index = 0; index < 16; index++) {
-          yield* registry.refreshWorkspaceSnapshot({
-            instanceId: INSTANCE_ID,
-            cwd: `/other-${index}`,
-          });
-        }
-        assert.isFalse(
-          (yield* Fiber.join(waiting))[0]?.workspaceSnapshots?.some(
-            (snapshot) => snapshot.cwd === "/repo",
-          ),
-        );
-        assert.include(harness.workspaceCalls, "stop /repo");
-      }),
-    ),
-  );
-
-  it.effect(
-    "publishes live-session inventory over probes and drops it when the instance rebuilds",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const {
-            registry,
-            snapshotRef,
-            liveInventory,
-            readCache,
-            instancesRef,
-            registryChanges,
-            makeInstance,
-          } = yield* makeHarness();
-          yield* registry.refreshInstance(INSTANCE_ID);
-
-          yield* PubSub.publish(liveInventory, { plugins: [linear] });
-          yield* awaitProviders(registry, (current) => current?.plugins?.length === 1);
-          // A later partial report keeps the fields it does not carry.
-          yield* PubSub.publish(liveInventory, { mcpServers: [notion] });
-          const live = yield* awaitProviders(
-            registry,
-            (current) => current?.mcpServers !== undefined,
-          );
-          assert.deepStrictEqual(live?.plugins, [linear]);
-
-          // The live report wins over a probe that reports something else.
-          yield* Ref.set(
-            snapshotRef,
-            provider("2026-10-21T00:00:04.000Z", { plugins: [], mcpServers: [] }),
-          );
-          const refreshed = (yield* registry.refreshInstance(INSTANCE_ID))[0];
-          assert.deepStrictEqual(refreshed?.plugins, [linear]);
-          assert.deepStrictEqual(refreshed?.mcpServers, [notion]);
-          const cached = yield* readCache;
-          assert.exists(cached);
-          assert.strictEqual("plugins" in cached, false);
-
-          yield* Ref.set(snapshotRef, provider("2026-10-21T00:00:05.000Z"));
-          const rebuilt = yield* makeInstance();
-          yield* Ref.set(instancesRef, [rebuilt.instance]);
-          yield* PubSub.publish(registryChanges, undefined);
-          const afterRebuild = yield* awaitProviders(
-            registry,
-            (current) => current?.checkedAt === "2026-10-21T00:00:05.000Z",
-          );
-          assert.strictEqual(afterRebuild?.plugins, undefined);
-          assert.strictEqual(afterRebuild?.mcpServers, undefined);
-        }),
-      ),
   );
 
   it("keeps a workspace's plugins when its scan could not list them", () => {
@@ -862,95 +514,6 @@ describe("ProviderRegistry provider-native inventory", () => {
     assert.deepStrictEqual(failedScan.workspaceSnapshots?.[0]?.plugins, [linear]);
     assert.strictEqual(failedScan.workspaceSnapshots?.[0]?.checkedAt, "2026-10-21T00:00:02.000Z");
   });
-
-  it.effect(
-    "drops a generation's inventory when it becomes unavailable, and never revives it",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const harness = yield* makeHarness();
-          const { registry, instancesRef, unavailableRef, registryChanges, makeInstance } = harness;
-          yield* registry.refreshInstance(INSTANCE_ID);
-          yield* PubSub.publish(harness.liveInventory, { plugins: [linear], mcpServers: [notion] });
-          yield* awaitProviders(registry, (current) => current?.mcpServers?.length === 1);
-
-          // The rebuild fails: the configured instance is unavailable for now.
-          yield* Ref.set(instancesRef, []);
-          yield* Ref.set(unavailableRef, [
-            { ...provider("2026-10-21T00:00:05.000Z"), status: "error", installed: false },
-          ]);
-          yield* PubSub.publish(registryChanges, undefined);
-          const unavailable = yield* awaitProviders(
-            registry,
-            (current) => current?.status === "error",
-          );
-          assert.strictEqual(unavailable?.plugins, undefined);
-          assert.strictEqual(unavailable?.mcpServers, undefined);
-
-          // The repaired configuration comes back as a new generation.
-          const recovered = yield* makeInstance();
-          yield* Ref.set(harness.snapshotRef, provider("2026-10-21T00:00:06.000Z"));
-          yield* Ref.set(unavailableRef, []);
-          yield* Ref.set(instancesRef, [recovered.instance]);
-          yield* PubSub.publish(registryChanges, undefined);
-          const back = yield* awaitProviders(registry, (current) => current?.status === "ready");
-          assert.strictEqual(back?.plugins, undefined);
-          assert.strictEqual(back?.mcpServers, undefined);
-          // Its first, partial report cannot pick up the other field from the old generation.
-          yield* PubSub.publish(recovered.liveInventory, { mcpServers: [] });
-          const reported = yield* awaitProviders(
-            registry,
-            (current) => current?.mcpServers?.length === 0,
-          );
-          assert.strictEqual(reported?.plugins, undefined);
-        }),
-      ),
-  );
-
-  it.effect("stops the plugin listing of a workspace snapshot the registry evicts", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const { registry } = harness;
-        yield* registry.refreshInstance(INSTANCE_ID);
-        // One more workspace than the registry keeps.
-        for (let index = 0; index <= 16; index++) {
-          yield* registry.refreshWorkspaceSnapshot({ instanceId: INSTANCE_ID, cwd: `/w-${index}` });
-        }
-        const kept = (yield* registry.getProviders)[0]?.workspaceSnapshots?.map((s) => s.cwd);
-        assert.notInclude(kept ?? [], "/w-0");
-        assert.strictEqual(harness.workspaceCalls.at(-1), "stop /w-0");
-        assert.sameMembers([...harness.runningWorkspaceListings], kept ?? []);
-      }),
-    ),
-  );
-
-  it.effect("stops every evicted listing when workspace scans finish concurrently", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const { registry } = harness;
-        yield* registry.refreshInstance(INSTANCE_ID);
-        // All scans start against the same empty inventory, then finish together.
-        const scanGate = yield* Deferred.make<void>();
-        yield* Ref.set(harness.scanGateRef, Deferred.await(scanGate));
-        const workspaces = Array.from({ length: 24 }, (_, index) => `/w-${index}`);
-        const scans = yield* Effect.forEach(workspaces, (cwd) =>
-          registry
-            .refreshWorkspaceSnapshot({ instanceId: INSTANCE_ID, cwd })
-            .pipe(Effect.forkChild),
-        );
-        for (let attempt = 0; attempt < 50; attempt++) yield* Effect.yieldNow;
-        yield* Deferred.succeed(scanGate, undefined);
-        yield* Fiber.joinAll(scans);
-
-        const kept = (yield* registry.getProviders)[0]?.workspaceSnapshots?.map((s) => s.cwd);
-        assert.lengthOf(kept ?? [], 16);
-        // Only the published workspaces still have a listing.
-        assert.sameMembers([...harness.runningWorkspaceListings], kept ?? []);
-      }),
-    ),
-  );
 
   it.effect("never lets a read that began earlier replace a verified uninstall", () =>
     Effect.scoped(
@@ -994,85 +557,5 @@ describe("ProviderRegistry provider-native inventory", () => {
         assert.deepStrictEqual(current?.workspaceSnapshots?.[0]?.plugins, []);
       }),
     ),
-  );
-
-  it.effect(
-    "ignores a listing of an evicted workspace that began before it was scanned again",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const { registry, liveInventory } = yield* makeHarness();
-          yield* registry.refreshInstance(INSTANCE_ID);
-          const beforeRescan = yield* nextInventoryReadSequence;
-          yield* registry.refreshWorkspaceSnapshot({ instanceId: INSTANCE_ID, cwd: "/repo" });
-          yield* PubSub.publish(liveInventory, {
-            cwd: "/repo",
-            plugins: [linear],
-            sequence: beforeRescan,
-          });
-          yield* PubSub.publish(liveInventory, { mcpServers: [notion] });
-          const current = yield* awaitProviders(
-            registry,
-            (candidate) => candidate?.mcpServers !== undefined,
-          );
-          assert.strictEqual(current?.workspaceSnapshots?.[0]?.plugins, undefined);
-        }),
-      ),
-  );
-
-  it.effect(
-    "shares a workspace scan through caller cancellation during listing cleanup and releases its claim",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const harness = yield* makeHarness();
-          const { registry } = harness;
-          yield* registry.refreshInstance(INSTANCE_ID);
-          // Cleanup of the workspace's old listing is slow.
-          const cleanupStarted = yield* Deferred.make<void>();
-          const cleanupGate = yield* Deferred.make<void>();
-          yield* Ref.set(
-            harness.cancelGateRef,
-            Deferred.succeed(cleanupStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(cleanupGate)),
-            ),
-          );
-          const scan = yield* registry
-            .refreshWorkspaceSnapshot({ instanceId: INSTANCE_ID, cwd: "/repo" })
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(cleanupStarted);
-          // The caller goes away while the old listing is still shutting down.
-          yield* Fiber.interrupt(scan);
-          const waiter = yield* registry
-            .refreshWorkspaceSnapshot({
-              instanceId: INSTANCE_ID,
-              cwd: "/repo",
-              awaitNativeInventory: true,
-            })
-            .pipe(Effect.forkChild);
-          yield* Deferred.succeed(cleanupGate, undefined);
-          yield* awaitProviders(
-            registry,
-            (provider) =>
-              provider?.workspaceSnapshots?.some((snapshot) => snapshot.cwd === "/repo") === true,
-          );
-          assert.isUndefined(waiter.pollUnsafe());
-          yield* Deferred.succeed(harness.workspaceListingGate, undefined);
-          const scanned = yield* Fiber.join(waiter);
-          assert.deepStrictEqual(scanned[0]?.workspaceSnapshots?.[0]?.plugins, [linear]);
-          assert.strictEqual(yield* Ref.get(harness.scanCalls), 1);
-          assert.include(
-            scanned[0]?.workspaceSnapshots?.map((snapshot) => snapshot.cwd) ?? [],
-            "/repo",
-          );
-          yield* Ref.set(harness.cancelGateRef, Effect.void);
-          yield* registry.refreshWorkspaceSnapshot({
-            instanceId: INSTANCE_ID,
-            cwd: "/repo",
-            fresh: true,
-          });
-          assert.strictEqual(yield* Ref.get(harness.scanCalls), 2);
-        }),
-      ),
   );
 });

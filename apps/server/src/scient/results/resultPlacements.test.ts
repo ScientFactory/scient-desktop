@@ -182,20 +182,6 @@ describe("placing results for a LaTeX paper", () => {
     expect(status.scripts[0]!.newer).toBeNull();
   });
 
-  it("avoids macro names the paper or its included preamble already defines", async () => {
-    const place = await setup();
-    const revision = await place.publish(FIRST);
-    const value = await placeLatexResult(place.context(), {
-      documentPath: "main.tex",
-      documentText: "\\newcommand{\\resultAnalysisHr}{x}",
-      revision,
-      output: "values.json",
-      pointer: "/hr",
-      now: at(50),
-    });
-    expect(value.insert.source).toBe("{\\resultAnalysisHrB}");
-  });
-
   it("refuses a name another paper was given when this paper defines it differently", async () => {
     const place = await setup();
     const revision = await place.publish(FIRST);

@@ -44,7 +44,7 @@ export function resolveEffortGlyph(descriptor: SelectDescriptor, current: string
 }
 
 /** Bar heights that rise by one whole-pixel step, from about half height up to `maxBar`. */
-export function effortBarHeights(count: number, maxBar: number): number[] {
+function effortBarHeights(count: number, maxBar: number): number[] {
   // Rounding each bar separately mixes 1px and 2px steps, so round the step once.
   const step = Math.max(1, Math.round(maxBar / 2 / Math.max(count - 1, 1)));
   return Array.from({ length: count }, (_, index) => maxBar - (count - 1 - index) * step);
@@ -99,10 +99,10 @@ export function FastBolt(props: { ultra: boolean }) {
   }
   return (
     <span aria-hidden="true" className="relative h-3 w-3.75 shrink-0">
-      <ZapIcon className="absolute top-0 left-0.75 size-3" />
+      <ZapIcon className="absolute top-0 start-0.75 size-3" />
       <ZapIcon
         strokeWidth={4}
-        className="absolute top-0 left-0 size-3 fill-current stroke-(--chat-composer-glass-surface) [paint-order:stroke]"
+        className="absolute top-0 start-0 size-3 fill-current stroke-(--chat-composer-glass-surface) [paint-order:stroke]"
       />
     </span>
   );

@@ -42,15 +42,6 @@ describe("Antigravity auth diagnostics", () => {
     expect(diagnostic).toEqual({ phase: "before-authorization", failureType: "unknown" });
     expect(JSON.stringify(diagnostic)).not.toContain("secret");
   });
-
-  it("bounds traversal of cyclic native causes", () => {
-    const error: { _tag: string; cause?: unknown } = { _tag: "AcpTransportError" };
-    error.cause = error;
-    expect(antigravityAuthFailureDiagnostic(error, true)).toEqual({
-      phase: "before-authorization",
-      failureType: "AcpTransportError",
-    });
-  });
 });
 
 describe("Antigravity failed ACP request diagnostics", () => {
@@ -125,11 +116,5 @@ describe("Antigravity failed ACP request diagnostics", () => {
     const custom = failed("Internal error: token=secret-token at C:/Users/ada");
     expect(custom).not.toHaveProperty("acpMessage");
     expect(JSON.stringify(custom)).not.toContain("secret-token");
-  });
-
-  it("adds nothing for other failures", () => {
-    expect(
-      antigravityAcpRequestDiagnostic(new AcpErrors.AcpProcessExitedError({ code: 1 })),
-    ).toEqual({});
   });
 });

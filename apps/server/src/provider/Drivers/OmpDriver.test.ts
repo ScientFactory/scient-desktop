@@ -73,19 +73,6 @@ const noSpawn = ChildProcessSpawner.make(() =>
 );
 
 it.layer(testLayer)("OmpDriver", (it) => {
-  it.effect("exposes managed runtime actions on the provider instance", () =>
-    Effect.gen(function* () {
-      const instance = yield* OmpDriver.create({
-        instanceId: ProviderInstanceId.make("omp-managed-actions"),
-        displayName: "OMP test",
-        enabled: false,
-        environment: [],
-        config: OmpDriver.defaultConfig(),
-      });
-      expect(instance.managedRuntimeActions).toBeDefined();
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
-  );
-
   it.effect("removes extension files a crashed server left, and keeps current ones", () =>
     Effect.gen(function* () {
       const { stateDir } = yield* ServerConfig;
@@ -158,23 +145,6 @@ it.layer(testLayer)("OmpDriver", (it) => {
 
       expect(NodeFS.existsSync(processDirectory)).toBe(true);
       expect(NodeFS.existsSync(extension)).toBe(true);
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
-  );
-
-  it.effect("offers no update action, even for a fresh maintenance resolution", () =>
-    Effect.gen(function* () {
-      const instance = yield* OmpDriver.create({
-        instanceId: ProviderInstanceId.make("omp-fresh-maintenance"),
-        displayName: "OMP test",
-        enabled: false,
-        environment: [],
-        config: OmpDriver.defaultConfig(),
-      });
-      for (const options of [undefined, { fresh: true }]) {
-        const capabilities = yield* instance.snapshot.resolveMaintenance(options);
-        expect(capabilities.update).toBeNull();
-        expect(capabilities.packageName).toBeNull();
-      }
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
   );
 });

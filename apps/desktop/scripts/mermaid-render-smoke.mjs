@@ -8,6 +8,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { withTimeout } from "./electron-smoke-harness.mjs";
+
 const STATE_ENV = "SCIENT_MERMAID_SMOKE_STATE";
 const RENDERER_PROGRESS_PREFIX = "[scient-mermaid-smoke] ";
 const RENDERER_CLICK_PREFIX = "[scient-mermaid-smoke-click] ";
@@ -65,20 +67,6 @@ if (!process.versions.electron) {
   }
   if (result.error) throw result.error;
   process.exit(result.status ?? 1);
-}
-
-async function withTimeout(promise, timeoutMs, describeTimeout) {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(describeTimeout())), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function run() {

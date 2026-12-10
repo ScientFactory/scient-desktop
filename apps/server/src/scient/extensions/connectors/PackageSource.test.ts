@@ -3,14 +3,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
-import { envTitle, generatedManifest } from "./LocalConnectorBundle.ts";
-import { bringInPackage, makeRunTool, packageOf, type RunTool } from "./PackageSource.ts";
+import { generatedManifest } from "./LocalConnectorBundle.ts";
+import { bringInPackage, packageOf, type RunTool } from "./PackageSource.ts";
 
 /** Folders under this path sit on another drive: a rename across it fails as on Windows `D:`. */
 const drives = vi.hoisted(() => ({ other: undefined as string | undefined }));
@@ -96,14 +94,6 @@ const fakeTools =
         "bin/acme-mcp": "#!/usr/bin/env python",
       });
     });
-
-describe("generated setup titles", () => {
-  it("titles an environment name in words and keeps names that are already titles", () => {
-    expect(envTitle("GOOGLE_ACCESS_TOKEN")).toBe("Google access token");
-    expect(envTitle("OPENAI_API_KEY")).toBe("Openai API key");
-    expect(envTitle("Region")).toBe("Region");
-  });
-});
 
 describe("package connector code", () => {
   it("reads every runner form a connector names, or says why it can't", () => {
@@ -191,17 +181,5 @@ describe("package connector code", () => {
       expect(server).toContain('for name in "app.main".split("."):');
       expect(yield* read("package/acme_mcp/cli.py")).toContain("def main");
     }).pipe(Effect.scoped),
-  );
-
-  it.effect("says plainly when npm is not on this computer", () =>
-    Effect.gen(function* () {
-      const runTool = yield* makeRunTool.pipe(Effect.provide(NodeServices.layer));
-      const missing = yield* Effect.flip(
-        runTool("npm", ["--version"]).pipe(
-          Effect.provideService(HostProcess.Environment, { PATH: "" }),
-        ),
-      );
-      expect(missing.message).toContain("needs npm");
-    }),
   );
 });

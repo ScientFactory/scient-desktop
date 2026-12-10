@@ -1,13 +1,12 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { withoutPromptLinkParams } from "@t3tools/shared/promptLinks";
-// SCIENT-FORK:START — registered app identity and local draft-link policy.
-import { parseScientThreadLinkPrompt as parseThreadLinkPrompt } from "@t3tools/shared/scientPromptLinks";
-// SCIENT-FORK:END
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
 import { m } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
 import { isThreadRoutePathname } from "../../threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { placeLinkedPrompt } from "./linkedPrompt";
@@ -32,7 +31,7 @@ export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThre
     if (!new URLSearchParams(location.search).has("prompt")) return;
     if (!handledLinkKeys.has(location.key)) {
       handledLinkKeys.add(location.key);
-      const parsed = parseThreadLinkPrompt(location.search, m);
+      const parsed = parseThreadLinkPrompt(location.search, m, { locale: getFormattingLocale() });
       if (!parsed.ok) {
         toastManager.add(
           stackedThreadToast({

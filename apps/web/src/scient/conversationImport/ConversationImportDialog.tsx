@@ -739,7 +739,12 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
     (connectionLost
       ? destinationOption?.connected === true
       : stage._tag === "failed" && stage.retryable);
-  const canWholeFile = source._tag === "browser-file";
+  const wholeFileButton =
+    source._tag === "browser-file" ? (
+      <Button type="button" size="xs" variant="outline" onClick={() => setDocumentModeFor(source)}>
+        <T>Start with the whole file</T>
+      </Button>
+    ) : null;
   // Projects to choose from, grouped by environment only when several have some.
   const projectGroups = environmentOptions
     .filter((option) => option.connected || option.environmentId === environmentId)
@@ -822,27 +827,21 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
                         <SelectValue placeholder={gt`Choose a project`} />
                       </SelectTrigger>
                       <SelectPopup>
-                        {projectGroups.map((group) =>
-                          projectGroups.length > 1 ? (
+                        {projectGroups.map((group) => {
+                          const items = group.projects.map((candidate) => (
+                            <SelectItem key={projectKey(candidate)} value={projectKey(candidate)}>
+                              {candidate.title}
+                            </SelectItem>
+                          ));
+                          return projectGroups.length > 1 ? (
                             <SelectGroup key={group.label}>
                               <SelectGroupLabel>{group.label}</SelectGroupLabel>
-                              {group.projects.map((candidate) => (
-                                <SelectItem
-                                  key={projectKey(candidate)}
-                                  value={projectKey(candidate)}
-                                >
-                                  {candidate.title}
-                                </SelectItem>
-                              ))}
+                              {items}
                             </SelectGroup>
                           ) : (
-                            group.projects.map((candidate) => (
-                              <SelectItem key={projectKey(candidate)} value={projectKey(candidate)}>
-                                {candidate.title}
-                              </SelectItem>
-                            ))
-                          ),
-                        )}
+                            items
+                          );
+                        })}
                       </SelectPopup>
                     </Select>
                   </div>
@@ -862,16 +861,7 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
                         <T>Try again</T>
                       </Button>
                     ) : null}
-                    {offersWholeFile && canWholeFile ? (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setDocumentModeFor(source)}
-                      >
-                        <T>Start with the whole file</T>
-                      </Button>
-                    ) : null}
+                    {offersWholeFile ? wholeFileButton : null}
                   </div>
                 ) : null}
                 {damagedMarkers && !importing ? (
@@ -888,16 +878,7 @@ function ConversationImportDialog({ source }: { readonly source: ConversationImp
                     >
                       <T>Import readable messages</T>
                     </Button>
-                    {canWholeFile ? (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setDocumentModeFor(source)}
-                      >
-                        <T>Start with the whole file</T>
-                      </Button>
-                    ) : null}
+                    {wholeFileButton}
                   </div>
                 ) : null}
               </>

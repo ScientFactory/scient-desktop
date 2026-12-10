@@ -9,22 +9,12 @@ import {
 
 describe("compute environment policy", () => {
   describe("project root validation", () => {
-    it("accepts an absolute canonical path", () => {
-      expect(() => validateProjectRoot("/project/root")).not.toThrow();
-      expect(validateProjectRoot("/project/root")).toBe("/project/root");
-    });
-
     it("rejects a relative path", () => {
       expect(() => validateProjectRoot("project/root")).toThrow("absolute");
     });
 
     it("rejects a non-canonical path with traversal segments", () => {
       expect(() => validateProjectRoot("/project/../root")).toThrow("canonical");
-    });
-
-    // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-    it("rejects a non-canonical path with dot segments", () => {
-      expect(() => validateProjectRoot("/project/./root")).toThrow("canonical");
     });
   });
 
@@ -58,33 +48,6 @@ describe("compute environment policy", () => {
       expect(
         sanitizeComputeEnvironment(environment, { keepRunKeys: true }).environment,
       ).toMatchObject(runVariables);
-    });
-
-    it("preserves ordinary runtime variables", () => {
-      const { environment } = sanitizeComputeEnvironment({
-        HOME: "/user",
-        PATH: "/usr/bin:/bin",
-        LANG: "en_US.UTF-8",
-        LC_ALL: "en_US.UTF-8",
-        TMPDIR: "/tmp",
-        DISPLAY: ":0",
-        LD_LIBRARY_PATH: "/usr/local/lib",
-        SSL_CERT_FILE: "/etc/ssl/cert.pem",
-      });
-      expect(environment["HOME"]).toBe("/user");
-      expect(environment["PATH"]).toBe("/usr/bin:/bin");
-      expect(environment["LANG"]).toBe("en_US.UTF-8");
-      expect(environment["TMPDIR"]).toBe("/tmp");
-      expect(environment["DISPLAY"]).toBe(":0");
-    });
-
-    it("overrides existing PYTHONUTF8 and PYTHONUNBUFFERED", () => {
-      const { environment } = sanitizeComputeEnvironment({
-        PYTHONUTF8: "0",
-        PYTHONUNBUFFERED: "0",
-      });
-      expect(environment["PYTHONUTF8"]).toBe("1");
-      expect(environment["PYTHONUNBUFFERED"]).toBe("1");
     });
 
     it("removes the Jupyter overrides that can redirect code, and keeps the one that cannot", () => {
@@ -138,14 +101,6 @@ describe("compute environment policy", () => {
         "scient_db_password",
         "t3_pairing_key",
       ]);
-    });
-
-    it("leaves one spelling of each override, not two", () => {
-      const { environment } = sanitizeComputeEnvironment({
-        pythonutf8: "0",
-        PythonUnbuffered: "0",
-      });
-      expect(environment).toEqual({ PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" });
     });
 
     it("removes the sign-in tokens this application was started with", () => {

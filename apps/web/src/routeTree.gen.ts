@@ -33,6 +33,7 @@ import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threa
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
 import { Route as ChatSettingsTranscriptionRouteImport } from './routes/_chat.settings.transcription'
+import { Route as ChatSettingsToolsRouteImport } from './routes/_chat.settings.tools'
 import { Route as ChatSettingsThreadsRouteImport } from './routes/_chat.settings.threads'
 import { Route as ChatSettingsSyncedFoldersRouteImport } from './routes/_chat.settings.synced-folders'
 import { Route as ChatSettingsStorageRouteImport } from './routes/_chat.settings.storage'
@@ -205,6 +206,11 @@ const ChatSettingsTranscriptionRoute =
     path: '/transcription',
     getParentRoute: () => ChatSettingsRoute,
   } as any)
+const ChatSettingsToolsRoute = ChatSettingsToolsRouteImport.update({
+  id: '/tools',
+  path: '/tools',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
 const ChatSettingsThreadsRoute = ChatSettingsThreadsRouteImport.update({
   id: '/threads',
   path: '/threads',
@@ -537,6 +543,7 @@ export interface FileRoutesByFullPath {
   '/settings/storage': typeof ChatSettingsStorageRoute
   '/settings/synced-folders': typeof ChatSettingsSyncedFoldersRoute
   '/settings/threads': typeof ChatSettingsThreadsRoute
+  '/settings/tools': typeof ChatSettingsToolsRoute
   '/settings/transcription': typeof ChatSettingsTranscriptionRoute
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
@@ -612,6 +619,7 @@ export interface FileRoutesByTo {
   '/settings/storage': typeof ChatSettingsStorageRoute
   '/settings/synced-folders': typeof ChatSettingsSyncedFoldersRoute
   '/settings/threads': typeof ChatSettingsThreadsRoute
+  '/settings/tools': typeof ChatSettingsToolsRoute
   '/settings/transcription': typeof ChatSettingsTranscriptionRoute
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
@@ -689,6 +697,7 @@ export interface FileRoutesById {
   '/_chat/settings/storage': typeof ChatSettingsStorageRoute
   '/_chat/settings/synced-folders': typeof ChatSettingsSyncedFoldersRoute
   '/_chat/settings/threads': typeof ChatSettingsThreadsRoute
+  '/_chat/settings/tools': typeof ChatSettingsToolsRoute
   '/_chat/settings/transcription': typeof ChatSettingsTranscriptionRoute
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
@@ -766,6 +775,7 @@ export interface FileRouteTypes {
     | '/settings/storage'
     | '/settings/synced-folders'
     | '/settings/threads'
+    | '/settings/tools'
     | '/settings/transcription'
     | '/settings/voice'
     | '/settings/worktrees'
@@ -841,6 +851,7 @@ export interface FileRouteTypes {
     | '/settings/storage'
     | '/settings/synced-folders'
     | '/settings/threads'
+    | '/settings/tools'
     | '/settings/transcription'
     | '/settings/voice'
     | '/settings/worktrees'
@@ -917,6 +928,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/storage'
     | '/_chat/settings/synced-folders'
     | '/_chat/settings/threads'
+    | '/_chat/settings/tools'
     | '/_chat/settings/transcription'
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
@@ -1121,6 +1133,13 @@ declare module '@tanstack/react-router' {
       path: '/transcription'
       fullPath: '/settings/transcription'
       preLoaderRoute: typeof ChatSettingsTranscriptionRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
+    '/_chat/settings/tools': {
+      id: '/_chat/settings/tools'
+      path: '/tools'
+      fullPath: '/settings/tools'
+      preLoaderRoute: typeof ChatSettingsToolsRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
     '/_chat/settings/threads': {
@@ -1509,6 +1528,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsStorageRoute: typeof ChatSettingsStorageRoute
   ChatSettingsSyncedFoldersRoute: typeof ChatSettingsSyncedFoldersRoute
   ChatSettingsThreadsRoute: typeof ChatSettingsThreadsRoute
+  ChatSettingsToolsRoute: typeof ChatSettingsToolsRoute
   ChatSettingsTranscriptionRoute: typeof ChatSettingsTranscriptionRoute
   ChatSettingsVoiceRoute: typeof ChatSettingsVoiceRoute
   ChatSettingsWorktreesRoute: typeof ChatSettingsWorktreesRoute
@@ -1561,6 +1581,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsStorageRoute: ChatSettingsStorageRoute,
   ChatSettingsSyncedFoldersRoute: ChatSettingsSyncedFoldersRoute,
   ChatSettingsThreadsRoute: ChatSettingsThreadsRoute,
+  ChatSettingsToolsRoute: ChatSettingsToolsRoute,
   ChatSettingsTranscriptionRoute: ChatSettingsTranscriptionRoute,
   ChatSettingsVoiceRoute: ChatSettingsVoiceRoute,
   ChatSettingsWorktreesRoute: ChatSettingsWorktreesRoute,

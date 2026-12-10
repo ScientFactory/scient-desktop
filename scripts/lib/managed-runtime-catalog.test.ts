@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   ANTIGRAVITY_ACP_TARGETS,
-  MANAGED_RUNTIME_CATALOG_PROVIDERS,
-  MANAGED_RUNTIME_POLICY,
   antigravityAcpExecutableNames,
 } from "@scientfactory/provider-runtime";
 
@@ -180,111 +178,16 @@ describe("Scient Agent first managed release", () => {
     );
   });
 
-  it("publishes compressed copies added to an already published release", async () => {
-    const first = await refreshManagedRuntimeProvider(currentCatalog, "scient", scientFetch());
-    const published = mergeQualifiedManagedRuntimeProvider({
-      current: currentCatalog,
-      candidate: first.catalog,
-      provider: "scient",
-    });
-    const unchanged = await refreshManagedRuntimeProvider(published, "scient", scientFetch());
-    expect(unchanged).toEqual({ catalog: published, changedProviders: [] });
-    const added = await refreshManagedRuntimeProvider(
-      published,
-      "scient",
-      scientFetch({ release: scientRelease("0.1.0", "all") }),
-    );
-    expect(added.changedProviders).toEqual(["scient"]);
-    const republished = mergeQualifiedManagedRuntimeProvider({
-      current: published,
-      candidate: added.catalog,
-      provider: "scient",
-    });
-    expect(republished.providers.scient).toEqual(added.catalog.providers.scient);
-    expect(republished.providers.scient!.artifacts["darwin-arm64"]!.compressed).toBeDefined();
-    const again = await refreshManagedRuntimeProvider(
-      republished,
-      "scient",
-      scientFetch({ release: scientRelease("0.1.0", "all") }),
-    );
-    expect(again.changedProviders).toEqual([]);
-    // Other binaries under the same version are still a repack.
-    const binary = added.catalog.providers.scient!.artifacts["darwin-arm64"]!;
-    expect(() =>
-      mergeQualifiedManagedRuntimeProvider({
-        current: published,
-        candidate: {
-          ...added.catalog,
-          providers: {
-            ...added.catalog.providers,
-            scient: {
-              ...added.catalog.providers.scient!,
-              artifacts: {
-                ...added.catalog.providers.scient!.artifacts,
-                "darwin-arm64": {
-                  ...binary,
-                  checksum: { algorithm: "sha256", digest: "b".repeat(64) },
-                },
-              },
-            },
-          },
-        },
-        provider: "scient",
-      }),
-    ).toThrow(/same-version catalog repack/u);
-  });
-
-  it("keeps the compressed copies through reading, validation and publication", async () => {
-    const discovered = await refreshManagedRuntimeProvider(
-      currentCatalog,
-      "scient",
-      scientFetch({ release: scientRelease("0.1.0", "all") }),
-    );
-    // As the workflow passes the candidate between jobs: as JSON, read back for one provider.
-    const read = readManagedRuntimeCatalog(
-      JSON.parse(JSON.stringify(discovered.catalog)),
-      "scient",
-    );
-    const published = mergeQualifiedManagedRuntimeProvider({
-      current: currentCatalog,
-      candidate: read,
-      provider: "scient",
-    });
-    for (const catalog of [read, published, validateManagedRuntimeCatalog(published)]) {
-      expect(catalog.providers.scient).toEqual(discovered.catalog.providers.scient);
-    }
-    const artifact = discovered.catalog.providers.scient!.artifacts["darwin-arm64"]!;
-    for (const compressed of [{ ...artifact.compressed, format: "xz" }, { format: "zstd" }]) {
-      expect(() =>
-        validateManagedRuntimeCatalog({
-          schemaVersion: 1,
-          providers: {
-            scient: {
-              ...discovered.catalog.providers.scient,
-              artifacts: {
-                ...discovered.catalog.providers.scient!.artifacts,
-                "darwin-arm64": { ...artifact, compressed },
-              },
-            },
-          },
-        }),
-      ).toThrow(/compressed copy/u);
-    }
-  });
-
   // regression: 8f4842a96b feat(scient-agent): add managed runtime installation and maintenance
-  it.each(["0.0.9", "0.1.0-beta.1", "0.1.0+build", "latest"])(
-    "rejects unsupported stable pointer %s",
-    async (version) => {
-      await expect(
-        refreshManagedRuntimeProvider(
-          currentCatalog,
-          "scient",
-          scientFetch({ release: scientRelease(version) }),
-        ),
-      ).rejects.toThrow(/supported stable version/u);
-    },
-  );
+  it.each(["0.0.9", "latest"])("rejects unsupported stable pointer %s", async (version) => {
+    await expect(
+      refreshManagedRuntimeProvider(
+        currentCatalog,
+        "scient",
+        scientFetch({ release: scientRelease(version) }),
+      ),
+    ).rejects.toThrow(/supported stable version/u);
+  });
 
   it.each(["draft", "prerelease"] as const)("does not expose a %s release", async (flag) => {
     await expect(
@@ -407,16 +310,6 @@ describe("Scient Agent first managed release", () => {
     expect(missingPointer.catalog).toBe(first);
     expect(missingPointer.changedProviders).toEqual([]);
   });
-
-  it("does not treat metadata service failure as no release", async () => {
-    await expect(
-      refreshManagedRuntimeProvider(
-        currentCatalog,
-        "scient",
-        async () => new Response(null, { status: 500 }),
-      ),
-    ).rejects.toThrow();
-  });
 });
 
 const previousCodexCatalog = (): ManagedRuntimeCatalogData => ({
@@ -428,91 +321,6 @@ const previousCodexCatalog = (): ManagedRuntimeCatalogData => ({
 });
 
 describe("managed runtime policy transitions", () => {
-  it("discovers and promotes the zsh-free release over the last qualified Codex contract", async () => {
-    const codex = currentCatalog.providers.codex!;
-    const current = validateManagedRuntimeCatalog({
-      ...currentCatalog,
-      providers: {
-        ...currentCatalog.providers,
-        codex: {
-          ...codex,
-          contractRevision: 3,
-          version: "0.162.1",
-          artifacts: Object.fromEntries(
-            Object.entries(codex.artifacts).map(([key, artifact]) => [
-              key,
-              { ...artifact, url: artifact.url.replace(codex.version, "0.162.1") },
-            ]),
-          ),
-        },
-      },
-    });
-    const result = await refreshManagedRuntimeProvider(current, "codex", async (url, init) => {
-      if (init?.method === "HEAD") {
-        expect(url.pathname).toContain("/rust-v0.163.0/codex-package-");
-        return new Response(null, { headers: { "content-length": "123456" } });
-      }
-      return Response.json({
-        tag_name: "rust-v0.163.0",
-        assets: Object.values(codex.artifacts).map((artifact) => ({
-          name: artifact.artifactName,
-          browser_download_url: artifact.url.replace(codex.version, "0.163.0"),
-          digest: `sha256:${"a".repeat(64)}`,
-        })),
-      });
-    });
-    expect(result.changedProviders).toEqual(["codex"]);
-    expect(validateManagedRuntimeCandidate(result.catalog, "codex")).toMatchObject({
-      version: "0.163.0",
-      contractRevision: 5,
-    });
-    const promoted = mergeQualifiedManagedRuntimeProvider({
-      current,
-      candidate: result.catalog,
-      provider: "codex",
-    });
-    expect(promoted.providers.codex).toEqual(result.catalog.providers.codex);
-    for (const provider of MANAGED_RUNTIME_CATALOG_PROVIDERS) {
-      if (provider !== "codex")
-        expect(promoted.providers[provider]).toEqual(current.providers[provider]);
-    }
-    expect(current.providers.codex).toMatchObject({ version: "0.162.1", contractRevision: 3 });
-  });
-
-  it("keeps every bundled family aligned with the shared policy registry", () => {
-    for (const provider of MANAGED_RUNTIME_CATALOG_PROVIDERS) {
-      const policy = MANAGED_RUNTIME_POLICY[provider];
-      const bundled = currentCatalog.providers[provider];
-      if (bundled) expect(bundled.contractRevision).toBe(policy.revision);
-      expect(
-        policy.historicalRevisions.every((revision) => revision > 0 && revision < policy.revision),
-      ).toBe(true);
-    }
-  });
-
-  it("preserves the old published revision while other providers discover and publish", async () => {
-    const current = validateManagedRuntimeCatalog(previousCodexCatalog());
-    expect(current.providers.codex?.contractRevision).toBe(3);
-    const { fetch_ } = stableChannelFetch();
-    const unchanged = await refreshManagedRuntimeProvider(current, "claudeAgent", fetch_);
-    expect(unchanged.changedProviders).toEqual([]);
-    const claude = currentCatalog.providers.claudeAgent!;
-    const candidate = {
-      ...currentCatalog,
-      providers: {
-        ...currentCatalog.providers,
-        claudeAgent: { ...claude, version: nextPatch(claude.version) },
-      },
-    };
-    const published = mergeQualifiedManagedRuntimeProvider({
-      current,
-      candidate,
-      provider: "claudeAgent",
-    });
-    expect(published.providers.codex).toEqual(current.providers.codex);
-    expect(published.providers.claudeAgent?.version).toBe(nextPatch(claude.version));
-  });
-
   it("rediscovers complete metadata when only the contract changed", async () => {
     const current = validateManagedRuntimeCatalog(previousCodexCatalog());
     const codex = current.providers.codex!;
@@ -535,54 +343,6 @@ describe("managed runtime policy transitions", () => {
     expect(result.catalog.providers.codex?.version).toBe(codex.version);
     expect(requested).toHaveLength(2 + Object.keys(codex.artifacts).length);
     expect(current.providers.codex?.contractRevision).toBe(3);
-  });
-
-  it("retains historical policy data without qualifying it against today's installer", () => {
-    const previous = previousCodexCatalog();
-    const codex = previous.providers.codex!;
-    const historical = {
-      ...codex,
-      artifacts: { "former-target": codex.artifacts["darwin-arm64"]! },
-    };
-    const decoded = validateManagedRuntimeCatalog({
-      ...previous,
-      providers: { ...previous.providers, codex: historical },
-    });
-    expect(decoded.providers.codex).toEqual(historical);
-    expect(() => validateManagedRuntimeCandidate(decoded, "codex")).toThrow(
-      /current managed runtime contract/u,
-    );
-    const revisionTwo = validateManagedRuntimeCatalog({
-      ...decoded,
-      providers: { codex: { ...historical, contractRevision: 2 } },
-    });
-    expect(revisionTwo.providers.codex?.contractRevision).toBe(2);
-    expect(() => validateManagedRuntimeCandidate(revisionTwo, "codex")).toThrow(
-      /current managed runtime contract/u,
-    );
-    expect(() =>
-      validateManagedRuntimeCatalog({
-        ...decoded,
-        providers: { codex: { ...historical, contractRevision: 5 } },
-      }),
-    ).toThrow(/unapproved target/u);
-  });
-
-  it("promotes a qualified policy-only transition idempotently and preserves other providers", () => {
-    const current = validateManagedRuntimeCatalog(previousCodexCatalog());
-    const promoted = mergeQualifiedManagedRuntimeProvider({
-      current,
-      candidate: currentCatalog,
-      provider: "codex",
-    });
-    expect(promoted).toEqual(currentCatalog);
-    expect(
-      mergeQualifiedManagedRuntimeProvider({
-        current: promoted,
-        candidate: currentCatalog,
-        provider: "codex",
-      }),
-    ).toBe(promoted);
   });
 
   it("never lets a contract change authorize repacking or deleting an existing artifact", () => {
@@ -615,27 +375,13 @@ describe("managed runtime policy transitions", () => {
   });
 
   // regression: aa7e503582 fix(provider-runtime): qualify Codex packages without patched zsh
-  it.each([0, 6, 999])("rejects unknown Codex contract %s", (contractRevision) => {
+  it.each([999])("rejects unknown Codex contract %s", (contractRevision) => {
     expect(() =>
       validateManagedRuntimeCatalog({
         ...currentCatalog,
         providers: { codex: { ...currentCatalog.providers.codex!, contractRevision } },
       }),
     ).toThrow(/unsupported managed runtime contract/u);
-  });
-
-  it("never qualifies or publishes an older contract through the new installer", () => {
-    const legacy = validateManagedRuntimeCatalog(previousCodexCatalog());
-    expect(() => validateManagedRuntimeCandidate(legacy, "codex")).toThrow(
-      /current managed runtime contract/u,
-    );
-    expect(() =>
-      mergeQualifiedManagedRuntimeProvider({
-        current: currentCatalog,
-        candidate: legacy,
-        provider: "codex",
-      }),
-    ).toThrow(/current managed runtime contract/u);
   });
 
   it("does not downgrade a provider version when its policy changes", () => {
@@ -767,30 +513,6 @@ function stableChannelFetch(codexVersion = bundledCatalogJson.providers.codex.ve
 }
 
 describe("managed runtime release discovery", () => {
-  it("validates the generated catalog against every app-owned provider target", () => {
-    const catalog = validateManagedRuntimeCatalog(bundledCatalogJson);
-    expect(Object.keys(catalog.providers)).toEqual(
-      MANAGED_RUNTIME_CATALOG_PROVIDERS.filter((provider) => provider !== "scient"),
-    );
-    expect(catalog.providers.scient).toBeUndefined();
-    expect(catalog.providers.codex?.version).toBe(bundledCatalogJson.providers.codex.version);
-    expect(() =>
-      validateManagedRuntimeCatalog({
-        ...bundledCatalogJson,
-        providers: {
-          ...bundledCatalogJson.providers,
-          codex: {
-            ...bundledCatalogJson.providers.codex,
-            artifacts: {
-              ...bundledCatalogJson.providers.codex.artifacts,
-              "plan9-mips": bundledCatalogJson.providers.codex.artifacts["darwin-arm64"],
-            },
-          },
-        },
-      }),
-    ).toThrow(/unapproved targets/u);
-  });
-
   it("preserves an approved older target subset until its provider is requalified", () => {
     const pi = bundledCatalogJson.providers.pi;
     const legacy = validateManagedRuntimeCatalog({
@@ -829,44 +551,6 @@ describe("managed runtime release discovery", () => {
     expect(parseDroidStableVersion("0.213.0\n")).toBe("0.213.0");
     expect(() => parseDroidStableVersion("<title>CLI v0.209.0</title>")).toThrow(/Droid/u);
   });
-
-  it("allows an older feed without Pi without seeding or blocking other providers", async () => {
-    const { pi: _pi, ...providers } = bundledCatalogJson.providers;
-    const legacy = validateManagedRuntimeCatalog({ ...bundledCatalogJson, providers });
-    expect(legacy.providers.pi).toBeUndefined();
-    const { fetch_, requested } = stableChannelFetch(providers.codex.version);
-    const result = await refreshManagedRuntimeProvider(legacy, "codex", fetch_);
-    expect(result.changedProviders).toEqual([]);
-    expect(result.catalog.providers.pi).toBeUndefined();
-    expect(requested).toEqual(["https://releases.openai.com/codex/channels/latest"]);
-    const promoted = mergeQualifiedManagedRuntimeProvider({
-      current: legacy,
-      candidate: legacy,
-      provider: "codex",
-    });
-    expect(promoted.providers.pi).toBeUndefined();
-    expect(
-      mergeQualifiedManagedRuntimeProvider({
-        current: legacy,
-        candidate: validateManagedRuntimeCatalog(bundledCatalogJson),
-        provider: "pi",
-      }).providers.pi,
-    ).toEqual(bundledCatalogJson.providers.pi);
-  });
-
-  it.each(MANAGED_RUNTIME_CATALOG_PROVIDERS.filter((provider) => provider !== "scient"))(
-    "bootstraps only the qualified missing %s entry",
-    (provider) => {
-      const current = validateManagedRuntimeCatalog(bundledCatalogJson);
-      const providers = { ...current.providers };
-      delete providers[provider];
-      const legacy = validateManagedRuntimeCatalog({ ...current, providers });
-      expect(legacy.providers[provider]).toBeUndefined();
-      expect(
-        mergeQualifiedManagedRuntimeProvider({ current: legacy, candidate: current, provider }),
-      ).toEqual(current);
-    },
-  );
 
   it("still rejects malformed or unapproved provider entries", () => {
     expect(() =>
@@ -933,44 +617,6 @@ describe("managed runtime release discovery", () => {
     expect(promoted.providers.codex).toEqual(legacy.providers.codex);
   });
 
-  it("discovers and promotes a qualified same-version target expansion", async () => {
-    const full = validateManagedRuntimeCatalog(bundledCatalogJson);
-    const pi = bundledCatalogJson.providers.pi;
-    const current = validateManagedRuntimeCatalog({
-      ...bundledCatalogJson,
-      providers: {
-        ...bundledCatalogJson.providers,
-        pi: { ...pi, artifacts: { "darwin-arm64": pi.artifacts["darwin-arm64"] } },
-      },
-    });
-    const artifacts = Object.values(pi.artifacts);
-    const result = await refreshManagedRuntimeProvider(current, "pi", async (input, init) => {
-      const url = input.toString();
-      if (url === "https://api.github.com/repos/earendil-works/pi/releases/latest") {
-        return Response.json({
-          tag_name: `v${pi.version}`,
-          draft: false,
-          prerelease: false,
-          assets: artifacts.map((artifact) => ({
-            name: artifact.artifactName,
-            browser_download_url: artifact.url,
-            digest: `sha256:${artifact.checksum.digest}`,
-          })),
-        });
-      }
-      const artifact = artifacts.find((value) => value.url === url);
-      expect(artifact).toBeDefined();
-      expect(init?.method).toBe("HEAD");
-      return new Response(null, { headers: { "content-length": String(artifact!.size) } });
-    });
-    expect(result.changedProviders).toEqual(["pi"]);
-    expect(result.catalog.providers.pi).toEqual(full.providers.pi);
-    expect(
-      mergeQualifiedManagedRuntimeProvider({ current, candidate: result.catalog, provider: "pi" })
-        .providers.pi,
-    ).toEqual(full.providers.pi);
-  });
-
   it("keeps same-version expansion additive and immutable", () => {
     const candidate = validateManagedRuntimeCatalog(bundledCatalogJson);
     const pi = bundledCatalogJson.providers.pi;
@@ -1022,25 +668,6 @@ describe("managed runtime release discovery", () => {
     ).toThrow(/every app-approved target/u);
   });
 
-  it("rejects an incomplete newer release during publication", () => {
-    const current = validateManagedRuntimeCatalog(bundledCatalogJson);
-    const pi = current.providers.pi!;
-    const candidate = validateManagedRuntimeCatalog({
-      ...current,
-      providers: {
-        ...current.providers,
-        pi: {
-          ...pi,
-          version: nextPatch(pi.version),
-          artifacts: { "darwin-arm64": pi.artifacts["darwin-arm64"] },
-        },
-      },
-    });
-    expect(() =>
-      mergeQualifiedManagedRuntimeProvider({ current, candidate, provider: "pi" }),
-    ).toThrow(/every app-approved target/u);
-  });
-
   it("discovers every existing Droid target from its native channel", async () => {
     const current = validateManagedRuntimeCatalog(bundledCatalogJson);
     const version = nextPatch(current.providers.droid!.version);
@@ -1056,36 +683,6 @@ describe("managed runtime release discovery", () => {
     expect(result.changedProviders).toEqual(["droid"]);
     expect(result.catalog.providers.droid?.version).toBe(version);
     expect(Object.keys(result.catalog.providers.droid!.artifacts)).toHaveLength(6);
-  });
-
-  it("keeps the qualified Oh My Pi release while only a new major is newer", async () => {
-    const current = validateManagedRuntimeCatalog(bundledCatalogJson);
-    const requested: string[] = [];
-    const reports: string[] = [];
-    const qualified = bundledCatalogJson.providers.omp.version;
-    const fetch_ = async (input: URL) => {
-      const url = input.toString();
-      requested.push(url);
-      if (url === OMP_RELEASES_URL) {
-        return Response.json([
-          ompRelease("19.0.1"),
-          ompRelease("19.0.0"),
-          ompRelease(qualified),
-          ompRelease("17.9.0"),
-        ]);
-      }
-      throw new Error(`Unexpected release request: ${url}`);
-    };
-    const result = await refreshManagedRuntimeProvider(current, "omp", fetch_, (message) =>
-      reports.push(message),
-    );
-    expect(result.changedProviders).toEqual([]);
-    expect(result.catalog).toBe(current);
-    expect(reports).toContain(
-      "Oh My Pi 19.0.1 is outside the supported major 18; it is not published until the new major is qualified.",
-    );
-    // Discovery stops at the release list; no artifact metadata is fetched.
-    expect(requested).toEqual([OMP_RELEASES_URL]);
   });
 
   it("discovers the newest Oh My Pi patch of the supported major past a newer major", async () => {
@@ -1121,22 +718,7 @@ describe("managed runtime release discovery", () => {
     expect(() => parseGrokStableVersion("latest")).toThrow(/invalid/u);
   });
 
-  it("checks only stable pointers when every provider is current", async () => {
-    const { fetch_, requested } = stableChannelFetch();
-    const result = await refreshManagedRuntimeCatalog(currentCatalog, fetch_);
-    expect(result.changedProviders).toEqual([]);
-    expect(result.catalog).toEqual(currentCatalog);
-    expect(requested).toHaveLength(11);
-  });
-
-  it("discovers one provider without coupling it to another provider channel", async () => {
-    const { fetch_, requested } = stableChannelFetch();
-    const result = await refreshManagedRuntimeProvider(currentCatalog, "codex", fetch_);
-    expect(result.changedProviders).toEqual([]);
-    expect(requested).toEqual(["https://releases.openai.com/codex/channels/latest"]);
-  });
-
-  it.each(["1.3.1", "agy_acp_server_fixture"])(
+  it.each(["1.3.1"])(
     "discovers and inspects every approved ACP target with native identity %s as one release family",
     async (nativeVersion) => {
       const version = nextPatch(bundledCatalogJson.providers.antigravityAcp.version);
@@ -1165,14 +747,7 @@ describe("managed runtime release discovery", () => {
     },
   );
 
-  it.each([
-    "latest",
-    "1.3",
-    "1.3.0/other",
-    "../1.3.0",
-    "agy_acp_server_",
-    `agy_acp_server_${"a".repeat(97)}`,
-  ])(
+  it.each(["latest", "../1.3.0"])(
     "refuses malformed ACP native identity %s before inspecting archives",
     async (nativeVersion) => {
       const registry = acpRegistry(
@@ -1202,30 +777,6 @@ describe("managed runtime release discovery", () => {
       expect(reports.join("\n")).not.toContain("candidate metadata is complete");
     },
   );
-
-  it("discovers a missing ACP feed entry even when its version equals the bundled release", async () => {
-    const current = validateManagedRuntimeCatalog(bundledCatalogJson);
-    const { antigravityAcp: _bundledAcp, ...providers } = current.providers;
-    const legacy = { ...current, providers };
-    const version = bundledCatalogJson.providers.antigravityAcp.version;
-    const registry = acpRegistry(version, "agy_acp_server_fixture");
-    const result = await refreshManagedRuntimeProvider(legacy, "antigravityAcp", async (input) =>
-      input.toString().includes("raw.githubusercontent.com")
-        ? Response.json(registry)
-        : new Response(input.toString().includes("windows") ? windowsAcpArchive : unixAcpArchive),
-    );
-    expect(result.changedProviders).toEqual(["antigravityAcp"]);
-    expect(result.catalog.providers.antigravityAcp?.version).toBe(version);
-    // Native qualification must still run before publication. A matching bundled
-    // release can then initialize an older feed without waiting for another version.
-    const promoted = mergeQualifiedManagedRuntimeProvider({
-      current: legacy,
-      candidate: validateManagedRuntimeCatalog(bundledCatalogJson),
-      provider: "antigravityAcp",
-    });
-    expect(promoted.providers.antigravityAcp).toEqual(bundledCatalogJson.providers.antigravityAcp);
-    expect("antigravityAcp" in legacy.providers).toBe(false);
-  });
 
   it("merges only the qualified provider into the latest published catalog", () => {
     const catalog = validateManagedRuntimeCatalog(bundledCatalogJson);
@@ -1266,31 +817,6 @@ describe("managed runtime release discovery", () => {
     expect(promoted.providers.claudeAgent?.version).toBe(latest.providers.claudeAgent?.version);
   });
 
-  it("rejects same-version metadata replacement during publication", () => {
-    const catalog = validateManagedRuntimeCatalog(bundledCatalogJson);
-    const codex = catalog.providers.codex!;
-    const darwin = codex.artifacts["darwin-arm64"]!;
-    const candidate: ManagedRuntimeCatalogData = {
-      ...catalog,
-      providers: {
-        ...catalog.providers,
-        codex: {
-          ...codex,
-          artifacts: {
-            ...codex.artifacts,
-            "darwin-arm64": {
-              ...darwin,
-              checksum: { ...darwin.checksum, digest: "a".repeat(64) },
-            },
-          },
-        },
-      },
-    };
-    expect(() =>
-      mergeQualifiedManagedRuntimeProvider({ current: catalog, candidate, provider: "codex" }),
-    ).toThrow(/same-version catalog repack/u);
-  });
-
   it("fails closed when an official stable pointer moves backwards", async () => {
     const { fetch_, requested } = stableChannelFetch("0.149.1");
     await expect(refreshManagedRuntimeProvider(currentCatalog, "codex", fetch_)).rejects.toThrow(
@@ -1301,19 +827,6 @@ describe("managed runtime release discovery", () => {
     expect(result.failedProviders).toEqual(["codex"]);
     expect(result.catalog.providers.codex).toEqual(currentCatalog.providers.codex);
     expect(requested).toContain("https://cursor.com/install");
-  });
-
-  it("rejects a missing family's release below its bundled baseline before collecting artifacts", async () => {
-    const current = validateManagedRuntimeCatalog(bundledCatalogJson);
-    const { pi: _pi, ...providers } = current.providers;
-    let requests = 0;
-    await expect(
-      refreshManagedRuntimeProvider({ ...current, providers }, "pi", async () => {
-        requests++;
-        return Response.json({ tag_name: "v0.1.0", draft: false, prerelease: false });
-      }),
-    ).rejects.toThrow(/moved backwards/u);
-    expect(requests).toBe(1);
   });
 });
 

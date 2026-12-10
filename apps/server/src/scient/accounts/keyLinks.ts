@@ -8,6 +8,7 @@ import {
   type AccountKeyLink,
   type AccountLinkKeyInput,
   type AccountsSnapshot,
+  type AccountSummary,
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ServerSettings,
@@ -24,6 +25,7 @@ import * as Stream from "effect/Stream";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { keyReachesProviders } from "./AccountDecisions.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
+import { capturedCredentialAnalytics, keyCredential } from "./accountCredentialAnalytics.ts";
 
 const failure = (message: string) => new AccountsError({ reason: "unavailable", message });
 const STARTUP_RECONCILE_LIMIT = Duration.seconds(10);
@@ -88,6 +90,7 @@ export const makeAccountKeyLinks = Effect.fn("AccountKeyLinks.make")(function* (
   accounts: AccountsServiceShape,
 ) {
   const settings = yield* ServerSettingsService;
+  const credentials = yield* capturedCredentialAnalytics;
   // Read and written in one settings write, so an edit made meanwhile is never overwritten.
   const write = Effect.fn("AccountKeyLinks.write")(function* (
     link: AccountKeyLink,
@@ -127,6 +130,7 @@ export const makeAccountKeyLinks = Effect.fn("AccountKeyLinks.make")(function* (
     link: AccountKeyLink,
     observed?: unknown,
     since = takenBack.get(keyOf(link)) ?? 0,
+    account?: AccountSummary,
   ) {
     const { token } = yield* accounts.resolveSecrets(link.accountId, ["token"]);
     if (!token) return yield* failure("This account has no key to use.");
@@ -134,18 +138,27 @@ export const makeAccountKeyLinks = Effect.fn("AccountKeyLinks.make")(function* (
     // Recorded before it is written: a restart in between still knows the copy as the link's.
     const copies = [...new Set([...(link.copies ?? []).slice(-1), digest(value)])];
     yield* accounts.setKeyLink(link, link.accountId, copies, link.accountId);
+    let wrote = false;
     yield* lockOf(keyOf(link)).withPermits(1)(
       Effect.suspend(() =>
         (takenBack.get(keyOf(link)) ?? 0) !== since
           ? Effect.void
-          : write(link, (current) =>
-              current !== value &&
-              (holdsCopy(link, current) || (observed !== undefined && current === observed))
-                ? value
-                : undefined,
-            ),
+          : write(link, (current) => {
+              wrote =
+                current !== value &&
+                (holdsCopy(link, current) || (observed !== undefined && current === observed));
+              return wrote ? value : undefined;
+            }),
       ),
     );
+    // The agent reads its variables when it starts: the key reaches it through its environment.
+    if (wrote)
+      yield* credentials((analytics) =>
+        analytics.record("credential.key", keyCredential(link.accountId, account), {
+          action: "delivered",
+          delivery: "env",
+        }),
+      );
   });
   // Off, Remove and agent access turned off take the copies back before they are committed, so
   // no agent started meanwhile, or after a restart, gets the key.
@@ -170,7 +183,11 @@ export const makeAccountKeyLinks = Effect.fn("AccountKeyLinks.make")(function* (
         const retry = Effect.sync(() => seen.delete(key));
         // A key read waiting on a prompt runs on its own; taking one back never waits for it.
         return account
-          ? FiberMap.run(putting, key, put(link).pipe(Effect.catch(() => retry)))
+          ? FiberMap.run(
+              putting,
+              key,
+              put(link, undefined, undefined, account).pipe(Effect.catch(() => retry)),
+            )
           : FiberMap.remove(putting, key).pipe(
               Effect.andThen(takeBack(link)),
               Effect.catch(() => retry),
@@ -267,8 +284,18 @@ export const makeAccountKeyLinks = Effect.fn("AccountKeyLinks.make")(function* (
     const link = { instanceId: input.instanceId, variable: input.variable, accountId };
     const snapshot = yield* accounts.snapshot;
     const chosen = snapshot.accounts.find((account) => account.accountId === accountId);
-    if (chosen && !keyServesUse(chosen, { kind: "variable", id: "" }))
+    const record = (
+      fields:
+        | { readonly action: "linked" }
+        | { readonly action: "refused"; readonly reason: "other_use" | "denied" },
+    ) =>
+      credentials((analytics) =>
+        analytics.record("credential.key", keyCredential(accountId, chosen), fields),
+      );
+    if (chosen && !keyServesUse(chosen, { kind: "variable", id: "" })) {
+      yield* record({ action: "refused", reason: "other_use" });
       return yield* failure("This key stays with its own use.");
+    }
     const previous = (snapshot.keyLinks ?? []).find((item) => keyOf(item) === keyOf(link));
     if (previous && previous.accountId !== accountId) yield* takeBack(previous);
     const since = takenBack.get(keyOf(link)) ?? 0;
@@ -280,7 +307,11 @@ export const makeAccountKeyLinks = Effect.fn("AccountKeyLinks.make")(function* (
     ]?.environment?.find((item) => item.name === link.variable)?.value;
     const fresh = { ...link, copies: [] };
     yield* accounts.setKeyLink(link, accountId, []);
-    if (reachesEveryProject(snapshot, accountId)) yield* put(fresh, observed ?? "", since);
+    yield* record({ action: "linked" });
+    const reaching = reachesEveryProject(snapshot, accountId);
+    // Linked, but kept from the agent until the key reaches every project, as Accounts denies it.
+    if (!reaching) return yield* record({ action: "refused", reason: "denied" });
+    yield* put(fresh, observed ?? "", since, reaching);
   });
 });
 

@@ -85,11 +85,13 @@ export function installLatexTextSelectionSession(field: HTMLTextAreaElement): ()
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
       history.length = 0;
   };
-  field.addEventListener("keydown", keydown);
-  field.addEventListener("input", changed);
-  field.addEventListener("pointerdown", changed);
-  field.addEventListener("keyup", session.refresh);
-  field.addEventListener("select", session.refresh);
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  field.addEventListener("keydown", keydown, { signal });
+  field.addEventListener("input", changed, { signal });
+  field.addEventListener("pointerdown", changed, { signal });
+  field.addEventListener("keyup", session.refresh, { signal });
+  field.addEventListener("select", session.refresh, { signal });
   const detach = attachShortcutHost(field, "latex", {
     capture: true,
     accepts: (_event, id) =>
@@ -102,10 +104,6 @@ export function installLatexTextSelectionSession(field: HTMLTextAreaElement): ()
   return () => {
     detach();
     session.dispose();
-    field.removeEventListener("keydown", keydown);
-    field.removeEventListener("input", changed);
-    field.removeEventListener("pointerdown", changed);
-    field.removeEventListener("keyup", session.refresh);
-    field.removeEventListener("select", session.refresh);
+    listeners.abort();
   };
 }

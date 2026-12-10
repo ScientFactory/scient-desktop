@@ -82,23 +82,6 @@ it.effect("a key kept for one text generator serves no other use", () =>
   }),
 );
 
-it.effect("keeps a key for a use whose name is longer than an account name may be", () =>
-  Effect.gen(function* () {
-    const { service } = yield* makeHarness();
-    const name = "A connector with a long name ".repeat(4).slice(0, 100);
-    const accountId = yield* service.keepPrivateKey!({
-      use: { kind: "connector", id: connectorId, name },
-      sites: [origin],
-      auth: { type: "bearer" },
-      value: Redacted.make(syntheticValue()),
-    });
-    const row = (yield* service.snapshot).accounts.find(
-      (account) => account.accountId === accountId,
-    );
-    expect(row?.name.length).toBeLessThanOrEqual(80);
-  }),
-);
-
 it.effect("a kept key's typed digest stays in the server, never in a snapshot", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();

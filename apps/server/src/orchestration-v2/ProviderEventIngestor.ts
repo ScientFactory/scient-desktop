@@ -47,8 +47,10 @@ import {
   AttachmentReservationReconciliation,
   reconcileReservationsBestEffort,
 } from "./AttachmentReservationReconciliation.ts";
-// SCIENT-FORK:START — the turn-start workspace binding survives adapter row updates.
+// SCIENT-FORK:START — the turn-start workspace binding survives adapter row updates, and a
+// compaction leaves no earlier Scient skill index in view.
 import { withRecordedWorkspace } from "./scient-provider/RecordedWorkspace.ts";
+import { invalidateDeliveredSkillIndex } from "../scient/skills/ScientV2SkillTurn.ts";
 // SCIENT-FORK:END
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
@@ -251,6 +253,19 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
+
+/**
+ * A live question a running turn starts to wait on. Session-scoped requests (no turn) arrive
+ * under the session's request permit and never block a steer, so they stay unlocked.
+ */
+const opensLiveTurnQuestion = (
+  event: ProviderAdapter.ProviderAdapterV2Event,
+): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }> =>
+  event.type === "runtime_request.updated" &&
+  event.runtimeRequest.status === "pending" &&
+  event.runtimeRequest.kind === "user_input" &&
+  event.runtimeRequest.responseCapability.type === "live" &&
+  event.runtimeRequest.providerTurnId !== null;
 
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
@@ -531,6 +546,8 @@ export const layer: Layer.Layer<
               ];
             }
             case "authentication.invalidated":
+            // SCIENT-FORK: a model account's verified sign-in is a manager control event too.
+            case "authentication.verified":
               // Private manager control event, never part of canonical run history.
               return [];
             case "thread_model_selection.updated": {
@@ -658,6 +675,13 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "turn_item.updated":
+              // SCIENT-FORK:START
+              if (
+                input.event.turnItem.type === "compaction" &&
+                input.event.turnItem.status === "completed"
+              )
+                invalidateDeliveredSkillIndex(input.event.turnItem.threadId);
+              // SCIENT-FORK:END
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
@@ -709,8 +733,9 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+              // A steered delegated completion or notification is shown as a notification item.
               if (
-                item?.type !== "user_message" ||
+                (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
@@ -902,7 +927,8 @@ export const layer: Layer.Layer<
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&
                   input.event.atPromptStart &&
-                  update?.type === "turn-item.updated"
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
                     ? { moveTurnItemToEnd: update.payload.id }
                     : {}),
                   events,
@@ -936,10 +962,12 @@ export const layer: Layer.Layer<
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   if (!instance?.snapshot.refreshUsage) return;
-                  yield* instance.snapshot.refreshUsage.pipe(
-                    Effect.ignoreCause({ log: true }),
-                    Effect.forkIn(scope, { startImmediately: true }),
-                  );
+                  yield* instance.snapshot
+                    .refreshUsage()
+                    .pipe(
+                      Effect.ignoreCause({ log: true }),
+                      Effect.forkIn(scope, { startImmediately: true }),
+                    );
                 }),
               ),
               Effect.flatMap((storedEvents) =>
@@ -1050,7 +1078,10 @@ export const layer: Layer.Layer<
                 }
                 return input.event.type === "thread_model_selection.updated"
                   ? threadCommands.withLock(input.event.threadId, effect)
-                  : effect;
+                  : opensLiveTurnQuestion(input.event)
+                    ? // An agent's steer checks for this question under the same lock.
+                      threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
+                    : effect;
               },
             ),
         ),

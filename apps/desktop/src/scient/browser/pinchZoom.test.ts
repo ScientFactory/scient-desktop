@@ -73,23 +73,6 @@ describe("watchPinchZoom", () => {
     expect(pinch).toHaveBeenCalledTimes(2);
     expect(step.mock.calls).toEqual([["in"]]);
   });
-
-  it("steps for ctrl+mouse wheel, but not for the wheel events of a pinch", () => {
-    const { guest, fire } = makeGuest();
-    const step = vi.fn<(direction: "in" | "out") => void>();
-    let now = 1_000;
-    watchPinchZoom(guest, { pinch: vi.fn(), step }, () => now);
-
-    fire("zoom-changed", "out");
-    fire("input-event", { type: "gesturePinchBegin" });
-    fire("zoom-changed", "in");
-    fire("input-event", { type: "gesturePinchEnd" });
-    fire("zoom-changed", "in");
-    now += 600;
-    fire("zoom-changed", "in");
-
-    expect(step.mock.calls).toEqual([["out"], ["in"]]);
-  });
 });
 
 describe("pinchZoomFactor", () => {

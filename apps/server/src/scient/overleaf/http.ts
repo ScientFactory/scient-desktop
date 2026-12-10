@@ -14,11 +14,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import {
-  annotateEnvironmentRequest,
-  failEnvironmentInternal,
-  requireEnvironmentScope,
-} from "../../auth/http.ts";
+import { failEnvironmentInternal } from "../../auth/http.ts";
+import { scopedRequest } from "../http/scopedRequest.ts";
 import type {
   OverleafAdopted,
   OverleafPublication,
@@ -196,6 +193,15 @@ const choicesOf = (
 
 const workspace = (workspaceRoot: string): OverleafCaller => ({ _tag: "workspace", workspaceRoot });
 
+/** The caller's workspace and the connection a request names. */
+const onConnection = <C>(payload: {
+  readonly workspaceRoot: string;
+  readonly connectionId: C;
+}) => ({
+  caller: workspace(payload.workspaceRoot),
+  connectionId: payload.connectionId,
+});
+
 /**
  * Overleaf sync over HTTP. Reading the token's presence, connections, status,
  * kept copies and the sends Undo can put back needs the read scope; previewing,
@@ -207,273 +213,208 @@ export const scientOverleafHttpApiLayer = HttpApiBuilder.group(
   "scientOverleaf",
   Effect.fnUntraced(function* (handlers) {
     const overleaf = yield* OverleafSync;
-    return handlers
-      .handle("tokenStatus", ({ endpoint }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* overleaf.tokenStatus;
-        }),
-      )
-      .handle("saveToken", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          yield* mapErrors(overleaf.saveToken(payload.token));
-          return yield* overleaf.tokenStatus;
-        }),
-      )
-      .handle("removeToken", ({ endpoint }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          yield* mapErrors(overleaf.removeToken);
-          return yield* overleaf.tokenStatus;
-        }),
-      )
-      .handle("list", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const caller = workspace(payload.workspaceRoot);
-          const connections = yield* mapErrors(overleaf.list(caller));
-          const unreadableRecords = yield* mapErrors(overleaf.unreadableRecords(caller));
-          return { connections, unreadableRecords };
-        }),
-      )
-      .handle("connect", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          const result = yield* mapErrors(
-            overleaf.connect({
-              caller: workspace(payload.workspaceRoot),
-              folder: payload.folder,
-              create: payload.create,
-              project: payload.project,
-              requestId: payload.requestId,
+    const read = <A, E, R>(name: string, body: () => Effect.Effect<A, E, R>) =>
+      scopedRequest(name, AuthOrchestrationReadScope, body);
+    const operate = <A, E, R>(name: string, body: () => Effect.Effect<A, E, R>) =>
+      scopedRequest(name, AuthOrchestrationOperateScope, body);
+    return (
+      handlers
+        .handle("tokenStatus", ({ endpoint }) => read(endpoint.name, () => overleaf.tokenStatus))
+        .handle("saveToken", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            Effect.gen(function* () {
+              yield* mapErrors(overleaf.saveToken(payload.token));
+              return yield* overleaf.tokenStatus;
             }),
-          );
-          return result._tag === "connected"
-            ? {
-                _tag: "done" as const,
-                connection: result.connection,
-                reconnected: result.reconnected,
+          ),
+        )
+        .handle("removeToken", ({ endpoint }) =>
+          operate(endpoint.name, () =>
+            Effect.gen(function* () {
+              yield* mapErrors(overleaf.removeToken);
+              return yield* overleaf.tokenStatus;
+            }),
+          ),
+        )
+        .handle("list", ({ endpoint, payload }) =>
+          read(endpoint.name, () =>
+            Effect.gen(function* () {
+              const caller = workspace(payload.workspaceRoot);
+              const connections = yield* mapErrors(overleaf.list(caller));
+              const unreadableRecords = yield* mapErrors(overleaf.unreadableRecords(caller));
+              return { connections, unreadableRecords };
+            }),
+          ),
+        )
+        .handle("connect", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            Effect.gen(function* () {
+              const result = yield* mapErrors(
+                overleaf.connect({
+                  caller: workspace(payload.workspaceRoot),
+                  folder: payload.folder,
+                  create: payload.create,
+                  project: payload.project,
+                  requestId: payload.requestId,
+                }),
+              );
+              return result._tag === "connected"
+                ? {
+                    _tag: "done" as const,
+                    connection: result.connection,
+                    reconnected: result.reconnected,
+                  }
+                : result;
+            }),
+          ),
+        )
+        .handle("status", ({ endpoint, payload }) =>
+          read(endpoint.name, () => mapErrors(overleaf.status(onConnection(payload)))),
+        )
+        .handle("diff", ({ endpoint, payload }) =>
+          read(endpoint.name, () =>
+            mapErrors(overleaf.diff({ ...onConnection(payload), reviewId: payload.reviewId })),
+          ),
+        )
+        // Preparing may finish an interrupted apply, which writes the folder.
+        .handle("preview", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            Effect.gen(function* () {
+              const choices = choicesOf(payload.choices);
+              const result = yield* mapErrors(
+                overleaf.preview({
+                  ...onConnection(payload),
+                  ...(choices ? { choices } : {}),
+                  ...(payload.files ? { files: payload.files } : {}),
+                }),
+              );
+              switch (result._tag) {
+                case "review":
+                  return { ...result, settled: settledView(result.settled) };
+                case "refused":
+                  return {
+                    _tag: "refused" as const,
+                    refusal: refusalView(result.refusal),
+                    settled: settledView(result.settled),
+                  };
+                case "recovered":
+                  return { _tag: "recovered" as const };
               }
-            : result;
-        }),
-      )
-      .handle("status", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* mapErrors(
-            overleaf.status({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
             }),
-          );
-        }),
-      )
-      .handle("diff", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* mapErrors(
-            overleaf.diff({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-              reviewId: payload.reviewId,
+          ),
+        )
+        .handle("sync", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            Effect.gen(function* () {
+              const choices = choicesOf(payload.choices);
+              const outcome = yield* mapErrors(
+                overleaf.sync({
+                  ...onConnection(payload),
+                  requestId: payload.requestId,
+                  ...(choices ? { choices } : {}),
+                  ...(payload.reviewedRemote ? { reviewedRemote: payload.reviewedRemote } : {}),
+                  ...(payload.files ? { files: payload.files } : {}),
+                }),
+              );
+              return syncView(outcome);
             }),
-          );
-        }),
-      )
-      .handle("preview", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          // Preparing may finish an interrupted apply, which writes the folder.
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          const choices = choicesOf(payload.choices);
-          const result = yield* mapErrors(
-            overleaf.preview({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-              ...(choices ? { choices } : {}),
-              ...(payload.files ? { files: payload.files } : {}),
-            }),
-          );
-          switch (result._tag) {
-            case "review":
-              return { ...result, settled: settledView(result.settled) };
-            case "refused":
+          ),
+        )
+        .handle("recover", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            Effect.gen(function* () {
+              const result = yield* mapErrors(overleaf.recover(onConnection(payload)));
               return {
-                _tag: "refused" as const,
-                refusal: refusalView(result.refusal),
-                settled: settledView(result.settled),
+                recovered: result._tag === "recovered",
+                accepted: result.attempts?.accepted ?? null,
+                unresolved: result.attempts?.unresolved ?? null,
               };
-            case "recovered":
-              return { _tag: "recovered" as const };
-          }
-        }),
-      )
-      .handle("sync", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          const choices = choicesOf(payload.choices);
-          const outcome = yield* mapErrors(
-            overleaf.sync({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-              requestId: payload.requestId,
-              ...(choices ? { choices } : {}),
-              ...(payload.reviewedRemote ? { reviewedRemote: payload.reviewedRemote } : {}),
-              ...(payload.files ? { files: payload.files } : {}),
             }),
-          );
-          return syncView(outcome);
-        }),
-      )
-      .handle("recover", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          const result = yield* mapErrors(
-            overleaf.recover({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
+          ),
+        )
+        .handle("setAsideUnreadable", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            mapErrors(
+              overleaf.setAsideUnreadable({
+                caller: workspace(payload.workspaceRoot),
+                recordId: payload.recordId,
+                acceptUnfinished: payload.acceptUnfinished === true,
+              }),
+            ),
+          ),
+        )
+        .handle("keptCopies", ({ endpoint, payload }) =>
+          read(endpoint.name, () =>
+            Effect.gen(function* () {
+              const copies = yield* mapErrors(overleaf.keptCopies(onConnection(payload)));
+              return { copies };
             }),
-          );
-          return {
-            recovered: result._tag === "recovered",
-            accepted: result.attempts?.accepted ?? null,
-            unresolved: result.attempts?.unresolved ?? null,
-          };
-        }),
-      )
-      .handle("setAsideUnreadable", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          return yield* mapErrors(
-            overleaf.setAsideUnreadable({
-              caller: workspace(payload.workspaceRoot),
-              recordId: payload.recordId,
-              acceptUnfinished: payload.acceptUnfinished === true,
+          ),
+        )
+        .handle("restoreKept", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            Effect.gen(function* () {
+              const result = yield* mapErrors(
+                overleaf.restoreKept({
+                  ...onConnection(payload),
+                  requestId: payload.requestId,
+                  applyId: payload.applyId,
+                  kept: payload.kept,
+                  keptRevision: payload.keptRevision,
+                  currentRevision: payload.currentRevision,
+                }),
+              );
+              return restoreView(result);
             }),
-          );
-        }),
-      )
-      .handle("keptCopies", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const copies = yield* mapErrors(
-            overleaf.keptCopies({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
+          ),
+        )
+        .handle("undoableSends", ({ endpoint, payload }) =>
+          read(endpoint.name, () =>
+            Effect.gen(function* () {
+              const sends = yield* mapErrors(overleaf.undoableSends(onConnection(payload)));
+              return { sends };
             }),
-          );
-          return { copies };
-        }),
-      )
-      .handle("restoreKept", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          const result = yield* mapErrors(
-            overleaf.restoreKept({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-              requestId: payload.requestId,
-              applyId: payload.applyId,
-              kept: payload.kept,
-              keptRevision: payload.keptRevision,
-              currentRevision: payload.currentRevision,
+          ),
+        )
+        .handle("undo", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            Effect.gen(function* () {
+              const result = yield* mapErrors(
+                overleaf.undo({
+                  ...onConnection(payload),
+                  requestId: payload.requestId,
+                  attemptNumber: payload.attemptNumber,
+                  ...(payload.files ? { files: payload.files } : {}),
+                }),
+              );
+              return undoView(result);
             }),
-          );
-          return restoreView(result);
-        }),
-      )
-      .handle("undoableSends", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const sends = yield* mapErrors(
-            overleaf.undoableSends({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-            }),
-          );
-          return { sends };
-        }),
-      )
-      .handle("undo", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          const result = yield* mapErrors(
-            overleaf.undo({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-              requestId: payload.requestId,
-              attemptNumber: payload.attemptNumber,
-              ...(payload.files ? { files: payload.files } : {}),
-            }),
-          );
-          return undoView(result);
-        }),
-      )
-      .handle("disconnect", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          return yield* mapErrors(
-            overleaf.disconnect({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-              requestId: payload.requestId,
-            }),
-          );
-        }),
-      )
-      .handle("cancel", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          return yield* mapErrors(
-            overleaf.cancel({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-            }),
-          );
-        }),
-      )
-      .handle("remoteState", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* mapErrors(
-            overleaf.remoteState({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-            }),
-          );
-        }),
-      )
-      .handle("relink", ({ endpoint, payload }) =>
-        Effect.gen(function* () {
-          yield* annotateEnvironmentRequest(endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          return yield* mapErrors(
-            overleaf.relink({
-              caller: workspace(payload.workspaceRoot),
-              connectionId: payload.connectionId,
-              folder: payload.folder,
-              requestId: payload.requestId,
-            }),
-          );
-        }),
-      );
+          ),
+        )
+        .handle("disconnect", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            mapErrors(
+              overleaf.disconnect({ ...onConnection(payload), requestId: payload.requestId }),
+            ),
+          ),
+        )
+        .handle("cancel", ({ endpoint, payload }) =>
+          operate(endpoint.name, () => mapErrors(overleaf.cancel(onConnection(payload)))),
+        )
+        .handle("remoteState", ({ endpoint, payload }) =>
+          read(endpoint.name, () => mapErrors(overleaf.remoteState(onConnection(payload)))),
+        )
+        .handle("relink", ({ endpoint, payload }) =>
+          operate(endpoint.name, () =>
+            mapErrors(
+              overleaf.relink({
+                ...onConnection(payload),
+                folder: payload.folder,
+                requestId: payload.requestId,
+              }),
+            ),
+          ),
+        )
+    );
   }),
 );

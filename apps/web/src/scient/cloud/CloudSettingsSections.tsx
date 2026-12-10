@@ -1,5 +1,5 @@
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { shareLink, type ShareAccess, type ShareRecord } from "@scientfactory/scient-cloud/api";
+import { shareLink, type ShareRecord } from "@scientfactory/scient-cloud/api";
 import { EnvironmentId, ThreadId, type ScientCloudStatus } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -23,7 +23,13 @@ import { deleteCloudCopies, turnOffCloudCopy, turnOnCloudCopy } from "./serverCl
 import { openShareLinkDialog } from "./shareDialogState";
 import { forgetShareKey, readShareKey } from "./shareKeys";
 import { forgetShareSelection } from "./shareSelections";
-import { expiryChoice, EXPIRY_CHOICES, expiresAtFor, type ExpiryChoice } from "./shareOptions";
+import {
+  accessLabel,
+  expiryChoice,
+  EXPIRY_CHOICES,
+  expiresAtFor,
+  type ExpiryChoice,
+} from "./shareOptions";
 import { hasCloudAccount, useCloudAccount } from "./useCloudAccount";
 import { useCloudStatus } from "./useCloudStatus";
 import { useCloudList } from "./useCloudList";
@@ -192,19 +198,6 @@ function CloudCopySection({
       ) : null}
     </SettingsSection>
   );
-}
-
-function accessLabel(access: ShareAccess, resolve: MessageResolver = m): string {
-  switch (access.mode) {
-    case "link":
-      return resolve(msg("Anyone with the link"));
-    case "me":
-      return resolve(msg("Only me"));
-    case "people":
-      return resolve(
-        msg`${plural({ count: access.emails.length }, { one: part`${{ count: access.emails.length }} person`, other: part`${{ count: access.emails.length }} people` })}`,
-      );
-  }
 }
 
 function SharedLinksSection({ api, userId }: { api: CloudApi; userId: string }) {

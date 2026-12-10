@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { getActiveLocale, m } from "~/i18n/messages";
+import { getActiveLocale, m, type MessageResolver } from "~/i18n/messages";
 import { projectEnvironment } from "~/state/projects";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
@@ -52,16 +52,20 @@ async function entriesOf(contents: string, path: string) {
  * the project's Library sources. The function keeps its identity and reads the newest of both,
  * so an editor can hold it for as long as it lives.
  */
-export function useLatexCitationSuggestions(input: {
-  /** Null offers nothing, for a document outside a project or one that is not LaTeX. */
-  readonly environmentId: EnvironmentId | null;
-  readonly root: string | null;
-  /** The `.bib` files the document links now, and whether it is a whole document. */
-  readonly bibliography: () => {
-    readonly paths: ReadonlyArray<string>;
-    readonly wholeDocument: boolean;
-  };
-}): (typed: string) => ReadonlyArray<LatexCitationSuggestion> {
+export function useLatexCitationSuggestions(
+  input: {
+    /** Null offers nothing, for a document outside a project or one that is not LaTeX. */
+    readonly environmentId: EnvironmentId | null;
+    readonly root: string | null;
+    /** The `.bib` files the document links now, and whether it is a whole document. */
+    readonly bibliography: () => {
+      readonly paths: ReadonlyArray<string>;
+      readonly wholeDocument: boolean;
+    };
+  },
+  // The LaTeX editor passes the English resolver; the Markdown editor keeps the app language.
+  resolve: MessageResolver = m,
+): (typed: string) => ReadonlyArray<LatexCitationSuggestion> {
   const root = input.root ?? "";
   const environmentId = root ? input.environmentId : null;
   const version = useLibraryVersionStore((state) => state.byRoot[root] ?? "");
@@ -147,7 +151,9 @@ export function useLatexCitationSuggestions(input: {
       detail: [candidate.label === candidate.citationKey ? null : candidate.label, candidate.title]
         .filter((part) => part !== null)
         .join(" · "),
-      ...(candidate.sourceId && !reachesLibrary ? { note: m(LIBRARY_BIBLIOGRAPHY_HINT) } : {}),
+      ...(candidate.sourceId && !reachesLibrary
+        ? { note: resolve(LIBRARY_BIBLIOGRAPHY_HINT) }
+        : {}),
     }));
     answered.current = { key, library, result };
     return result;

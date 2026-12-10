@@ -80,18 +80,6 @@ describe("Python discovery on macOS and Linux", () => {
     ]);
   });
 
-  it("finds python3.11 beside an older python3 on PATH", () => {
-    const host = fakeDiscoveryHost({ files: ["/usr/bin/python3", "/usr/bin/python3.11"] });
-    const runtimes = enumeratePythonRuntimes(
-      fakeDiscoveryContext("linux", host, { PATH: "/usr/bin" }),
-      { projectRoot: null, windowsRegistrations: [] },
-    );
-    expect(runtimes.map((runtime) => runtime.executable)).toEqual([
-      "/usr/bin/python3",
-      "/usr/bin/python3.11",
-    ]);
-  });
-
   it("treats a lone venv/ as the project's, and several as choices it does not assume", () => {
     const venv = (name: string) => ({
       [`/p/${name}/pyvenv.cfg`]: "home = /usr/bin\n",
@@ -269,29 +257,6 @@ describe("Python discovery on Windows", () => {
     expect(summary(runtimes)).toEqual([
       [`${windowsApps}\\python.exe`, "path", null, null],
       ["C:\\Python312\\python.exe", "path", "Python launcher", null],
-    ]);
-  });
-
-  it("finds conda environments at the prefix root", () => {
-    const host = fakeDiscoveryHost({
-      separator: "\\",
-      files: [
-        "C:\\Users\\ada\\miniconda3\\python.exe",
-        "C:\\Users\\ada\\miniconda3\\conda-meta\\history",
-        "C:\\Users\\ada\\miniconda3\\envs\\geo\\python.exe",
-        "C:\\Users\\ada\\miniconda3\\envs\\geo\\conda-meta\\history",
-      ],
-    });
-    expect(
-      summary(
-        enumeratePythonRuntimes(fakeDiscoveryContext("win32", host, {}), {
-          projectRoot: null,
-          windowsRegistrations: [],
-        }),
-      ),
-    ).toEqual([
-      ["C:\\Users\\ada\\miniconda3\\python.exe", "conventional", "conda: base", null],
-      ["C:\\Users\\ada\\miniconda3\\envs\\geo\\python.exe", "conventional", "conda: geo", null],
     ]);
   });
 

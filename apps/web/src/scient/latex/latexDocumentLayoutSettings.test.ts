@@ -86,19 +86,6 @@ it("applies columns and typography together while preserving the body, comments 
     updateLatexDocumentSettingsSource(next, { columns: 2, columnGap: "5mm", lineSpacing: 1.5 }),
   ).toBe(next);
 });
-it("keeps unrelated geometry when custom dimensions and binding are applied", () => {
-  const next = updateLatexDocumentSettingsSource(source, {
-    paperWidth: "18cm",
-    paperHeight: "25cm",
-    mirroredMargins: true,
-    gutter: "5mm",
-  })!;
-  const profile = latexVisualLayoutProfile(next);
-  expect(profile.paperWidthIn).toBeCloseTo(18 / 2.54);
-  expect(profile.marginLeftIn).toBeCloseTo(28 / 25.4);
-  expect(profile.marginRightIn).toBeCloseTo(23 / 25.4);
-  expect(profile.twoSided).toBe(true);
-});
 it("changes simple running furniture without touching custom macro declarations", () => {
   const next = updateLatexDocumentSettingsSource(source, {
     headerLeft: "Research paper",

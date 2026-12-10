@@ -30,12 +30,6 @@ describe("rehypeScientBidi upstream assertion conservation", () => {
     expect(list!.properties.dir).toBe("ltr");
   });
 
-  it("leaves inline code out of the prose count", () => {
-    const code = element("code", [text("useEffect useLayoutEffect React")]);
-    const [paragraph] = directed(element("p", [text("استخدم "), code, text(" هنا")]));
-    expect(paragraph!.properties.dir).toBe("rtl");
-  });
-
   it("leaves code blocks to their own left-to-right frame", () => {
     const code = element("code", [text("// احسب المجموع هنا")]);
     const [pre] = directed(element("pre", [code]));

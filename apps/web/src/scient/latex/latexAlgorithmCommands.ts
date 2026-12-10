@@ -6,7 +6,7 @@ import {
   type AlgorithmStepOperation,
 } from "./latexAlgorithmEditing";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 /** Menu and keyboard edits share one balanced transaction and source acceptance check. */
 export function applyAlgorithmStepEdit(

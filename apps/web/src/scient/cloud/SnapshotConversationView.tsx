@@ -395,7 +395,10 @@ function Disclosure({
         )}
       >
         <span className="min-w-0 truncate">{summary}</span>
-        <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 group-open/fold:rotate-90" />
+        <ChevronRightIcon
+          aria-hidden
+          className="size-3.5 shrink-0 group-open/fold:rotate-90 rtl:-scale-x-100 rtl:group-open/fold:scale-x-100"
+        />
       </summary>
       <div className="mt-1.5 ms-1 border-s border-border ps-3">{children}</div>
     </details>

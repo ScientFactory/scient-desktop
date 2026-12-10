@@ -30,7 +30,6 @@ import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import * as Authority from "./WorkspaceAuthorityProjection.ts";
-import { WorkspaceAuthorityScopeRevision } from "./WorkspaceBinding.ts";
 import * as BindingResolver from "./WorkspaceBindingResolver.ts";
 import * as BindingEvidence from "./WorkspaceBindingEvidence.ts";
 import * as BindingStore from "./WorkspaceBindingStore.ts";
@@ -115,49 +114,6 @@ const thread: OrchestrationV2AppThread = {
   lastVisitedAt: null,
   deletedAt: null,
 };
-
-it.effect("reads the project authority committed by the actual V2 event sink", () =>
-  Effect.gen(function* () {
-    const created = yield* createProject();
-    const authority = yield* Authority.WorkspaceAuthorityProjection;
-    const context = yield* authority.getProjectContext(projectId);
-    assert.deepEqual(
-      context,
-      Option.some({ projectId, workspaceRoot, scopeRevision: created.receipt.resultSequence }),
-    );
-  }).pipe(Effect.provide(testLayer)),
-);
-
-it.effect("reads native thread authority without any V1 thread projection or cursor", () =>
-  Effect.gen(function* () {
-    yield* createProject();
-    const sink = yield* EventSink.EventSinkV2;
-    const written = yield* sink.write({
-      events: [
-        {
-          id: EventId.make("native-workspace-authority-thread-created"),
-          type: "thread.created",
-          threadId,
-          providerInstanceId,
-          occurredAt: now,
-          payload: thread,
-        },
-      ],
-    });
-    const authority = yield* Authority.WorkspaceAuthorityProjection;
-    const context = yield* authority.getThreadContext(threadId);
-    assert.deepEqual(
-      context,
-      Option.some({
-        threadId,
-        projectId,
-        worktreePath: null,
-        projectWorkspaceRoot: workspaceRoot,
-        scopeRevision: WorkspaceAuthorityScopeRevision.make(written[0]!.sequence),
-      }),
-    );
-  }).pipe(Effect.provide(testLayer)),
-);
 
 const writeThread = (
   suffix: string,

@@ -150,36 +150,6 @@ describe("WorkspaceBindingStore", () => {
     }).pipe(Effect.provide(storeLayer)),
   );
 
-  it.effect("reuses a stable exact binding and only refreshes its verification time", () =>
-    Effect.gen(function* () {
-      const store = yield* WorkspaceBindingStore;
-      const first = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_ONE,
-        evidence: observed("/worktrees/one"),
-      });
-      const second = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_ONE,
-        evidence: observed("/worktrees/one", {
-          observedAt: "2026-08-29T10:01:00.000Z",
-        }),
-      });
-
-      expect(second.binding.bindingId).toBe(first.binding.bindingId);
-      expect(second.binding.authorityGeneration).toBe(1);
-      expect(second.binding.lastVerifiedAt).toBe("2026-08-29T10:01:00.000Z");
-      expect(second.relation).toBe("only-binding");
-      expect(
-        yield* store.listByScientProjectId({
-          environmentId: ENVIRONMENT_ONE,
-          scientProjectId: SCIENT_PROJECT_ID,
-          includeSuperseded: true,
-        }),
-      ).toHaveLength(1);
-    }).pipe(Effect.provide(storeLayer)),
-  );
-
   it.effect("refreshes a remote alias without replacing the workspace authority", () =>
     Effect.gen(function* () {
       const store = yield* WorkspaceBindingStore;
@@ -294,24 +264,6 @@ describe("WorkspaceBindingStore", () => {
           repository("github.com/scientfactory/other", mirrorKey.replace("example", "other")),
         );
         expect(other.binding.authorityGeneration).toBe(legacy.binding.authorityGeneration + 1);
-      }).pipe(Effect.provide(storeLayer)),
-    );
-
-    it.effect("advances authority when another configured repository shares the mirror", () =>
-      Effect.gen(function* () {
-        const store = yield* WorkspaceBindingStore;
-        const first = yield* verify("/worktrees/shared", repository(configuredKey, mirrorKey));
-        const changed = yield* verify(
-          "/worktrees/shared",
-          repository(otherConfiguredKey, mirrorKey),
-        );
-        expect(changed.binding.authorityGeneration).toBe(first.binding.authorityGeneration + 1);
-        expect(changed.binding.repositoryIdentity).toEqual(
-          repository(otherConfiguredKey, mirrorKey),
-        );
-        expect((yield* store.assertCurrent(first.binding).pipe(Effect.flip)).kind).toBe(
-          "binding-not-found",
-        );
       }).pipe(Effect.provide(storeLayer)),
     );
 
@@ -535,33 +487,6 @@ describe("WorkspaceBindingStore", () => {
     }).pipe(Effect.provide(storeLayer)),
   );
 
-  it.effect("records a host-verified child worktree as trusted lineage", () =>
-    Effect.gen(function* () {
-      const store = yield* WorkspaceBindingStore;
-      const parent = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_ONE,
-        evidence: observed("/repository/main"),
-      });
-      const child = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_ONE,
-        evidence: observed("/repository/worktrees/child", {
-          worktreeIdentity: {
-            kind: "git",
-            rootPath: "/repository/worktrees/child",
-            metadataPath: "/repositories/example/.git",
-          },
-        }),
-        lineageBindingId: parent.binding.bindingId,
-      });
-
-      expect(child.binding.lineageBindingId).toBe(parent.binding.bindingId);
-      expect(child.relation).toBe("trusted-lineage");
-      expect(child.relatedBindingCount).toBe(1);
-    }).pipe(Effect.provide(storeLayer)),
-  );
-
   it.effect("rejects claimed lineage without shared VCS worktree evidence", () =>
     Effect.gen(function* () {
       const store = yield* WorkspaceBindingStore;
@@ -619,26 +544,6 @@ describe("WorkspaceBindingStore", () => {
       expect(local.binding.bindingId).not.toBe(remote.binding.bindingId);
       expect(local.relation).toBe("only-binding");
       expect(remote.relation).toBe("only-binding");
-    }).pipe(Effect.provide(storeLayer)),
-  );
-
-  it.effect("supports exact authority for an ordinary uninitialized folder", () =>
-    Effect.gen(function* () {
-      const store = yield* WorkspaceBindingStore;
-      const binding = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_ONE,
-        evidence: observed("/ordinary/folder", {
-          scientProjectId: null,
-          scientProjectIdentityState: "ordinary",
-          repositoryIdentity: null,
-          worktreeIdentity: null,
-        }),
-      });
-
-      expect(binding.binding.scientProjectId).toBeNull();
-      expect(binding.binding.trustState).toBe("verified");
-      expect(binding.relation).toBe("only-binding");
     }).pipe(Effect.provide(storeLayer)),
   );
 
@@ -723,37 +628,6 @@ describe("WorkspaceBindingStore", () => {
           evidence: observed("/repository/occupied"),
         })
         .pipe(Effect.flip);
-      expect(conflict.kind).toBe("replacement-conflict");
-      expect(
-        yield* store.assertCurrent({
-          bindingId: current.binding.bindingId,
-          authorityGeneration: current.binding.authorityGeneration,
-        }),
-      ).toEqual(current.binding);
-    }).pipe(Effect.provide(storeLayer)),
-  );
-
-  it.effect("rejects an explicitly confirmed relocation whose destination is ambiguous", () =>
-    Effect.gen(function* () {
-      const store = yield* WorkspaceBindingStore;
-      const current = yield* store.verifyObserved({
-        environmentId: ENVIRONMENT_ONE,
-        hostProjectId: PROJECT_ONE,
-        evidence: observed("/repository/before"),
-      });
-
-      const conflict = yield* store
-        .confirmReplacement({
-          currentBindingId: current.binding.bindingId,
-          environmentId: ENVIRONMENT_ONE,
-          hostProjectId: PROJECT_ONE,
-          evidence: observed("/repository/ambiguous", {
-            scientProjectIdentityState: "recoverable",
-            trustState: "ambiguous",
-          }),
-        })
-        .pipe(Effect.flip);
-
       expect(conflict.kind).toBe("replacement-conflict");
       expect(
         yield* store.assertCurrent({

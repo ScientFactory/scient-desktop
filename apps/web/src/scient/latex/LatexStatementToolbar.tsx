@@ -1,12 +1,9 @@
-import { useContext, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import type { RefObject } from "react";
 import type { Editor } from "@tiptap/core";
 import { dockButtonClass } from "../writing/dockChrome";
-import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
+import { LatexFooterLabel } from "./LatexFooterLabel";
+import { LatexObjectToolbar } from "./LatexObjectToolbar";
 import { LatexStatementTypeControl } from "./LatexStatementTypeControl";
-import { LatexAuthoringContext } from "./latexObjectAuthoring";
-import { latexLabelInventory } from "./latexLabelAuthoring";
-import { useLatexObjectContext } from "./useLatexObjectContext";
 import { T, useGT } from "gt-react";
 
 /** Statement content stays on paper; its type and reference keys belong in the footer. */
@@ -24,27 +21,15 @@ export function LatexStatementToolbar(props: {
   onLabel: (id: string, value: string) => void;
 }) {
   const gt = useGT();
-  const { active, bar } = useLatexObjectContext(props.editor, props.root, props.selected);
-  const { source, renameLabel } = useContext(LatexAuthoringContext);
-  const inventory = latexLabelInventory(source);
-  const host = active
-    ? props.editor.view.dom
-        .closest(".scient-latex-visual-workspace")
-        ?.querySelector(".scient-latex-context-tools-slot")
-    : null;
-  if (!active || !host || !props.editor.isEditable) return null;
-  return createPortal(
-    <div
-      ref={bar}
-      role="toolbar"
-      aria-label={props.proof ? gt`Proof tools` : gt`Statement tools`}
-      data-context-name={props.proof ? gt`Proof` : gt`Statement`}
-      data-context-presentation="inline"
-      data-context-position={props.environment}
-      className="scient-latex-context-toolbar"
-      onPointerDown={(event) => event.stopPropagation()}
-      onFocusCapture={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
+  return (
+    <LatexObjectToolbar
+      editor={props.editor}
+      root={props.root}
+      selected={props.selected}
+      label={props.proof ? gt`Proof tools` : gt`Statement tools`}
+      name={props.proof ? gt`Proof` : gt`Statement`}
+      position={props.environment}
+      inline
     >
       {!props.proof && (
         <LatexStatementTypeControl
@@ -65,27 +50,15 @@ export function LatexStatementToolbar(props: {
       </button>
       {!props.proof &&
         props.labels.map((label) => (
-          <LatexReferenceLabelControl
+          <LatexFooterLabel
             key={label.id}
             label={gt`Statement reference label`}
-            allowEmpty
             value={label.value}
             draftKey={label.draftKey}
-            commitOn="blur"
             disabled={!props.editable}
-            isAvailable={(value) =>
-              !value ||
-              value === label.value ||
-              !inventory.targets.some((target) => target.key === value)
-            }
-            onCommit={(value, fieldId) => {
-              if (value === label.value) return;
-              if (value && label.value && renameLabel) renameLabel(label.value, value, fieldId);
-              else props.onLabel(label.id, value);
-            }}
+            onCommit={(value) => props.onLabel(label.id, value)}
           />
         ))}
-    </div>,
-    host,
+    </LatexObjectToolbar>
   );
 }

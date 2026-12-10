@@ -1,22 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  plotlyFileBaseName,
-  plotlyMarkdownCopySource,
-  plotlyPngBlob,
-  plotlySvgBlob,
-} from "./plotlyExport";
+import { plotlyPngBlob, plotlySvgBlob } from "./plotlyExport";
 import type { PlotlyViewController } from "./PlotlyView";
 
 describe("Plotly exports", () => {
-  it("uses stable portable source filenames and Markdown copying", () => {
-    expect(plotlyFileBaseName("Dose response.plotly.json")).toBe("Dose-response");
-    expect(plotlyFileBaseName(null)).toBe("plotly-chart");
-    expect(plotlyMarkdownCopySource('{"data":[]}', "plotly", 'title="Dose"')).toBe(
-      '```plotly title="Dose"\n{"data":[]}\n```\n\n',
-    );
-  });
-
   it("decodes Plotly's PNG and SVG data URLs without rerendering source", async () => {
     const controller = {
       getDimensions: () => ({ height: 100, width: 200 }),

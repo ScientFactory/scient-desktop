@@ -7,6 +7,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderDriverKind,
+  ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -22,7 +24,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import { makeCursorAdapterV2 } from "./adapter.ts";
+import { cursorTurnStartError, makeCursorAdapterV2 } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 
 describe("CursorAdapterV2 host first-run copy", () => {
@@ -173,4 +175,43 @@ describe("CursorAdapterV2 host first-run copy", () => {
       ),
     ),
   );
+});
+
+describe("Cursor turn start receipts", () => {
+  it("maps native start failures to a standard receipt and preserves existing receipts", () => {
+    const turnIdentity = {
+      threadId: ThreadId.make("cursor-start-error-thread"),
+      runId: RunId.make("cursor-start-error-run"),
+      providerThread: {
+        id: ProviderThreadId.make("cursor-start-error-provider-thread"),
+      },
+    };
+    const cause = new Error("native start failed");
+    const mapped = cursorTurnStartError(turnIdentity, cause);
+    assert.instanceOf(mapped, ProviderAdapter.ProviderAdapterTurnStartError);
+    assert.deepEqual(
+      {
+        driver: mapped.driver,
+        threadId: mapped.threadId,
+        runId: mapped.runId,
+        providerThreadId: mapped.providerThreadId,
+        cause: mapped.cause,
+      },
+      {
+        driver: ProviderDriverKind.make("cursor"),
+        threadId: turnIdentity.threadId,
+        runId: turnIdentity.runId,
+        providerThreadId: turnIdentity.providerThread.id,
+        cause,
+      },
+    );
+    const existing = new ProviderAdapter.ProviderAdapterTurnStartError({
+      driver: ProviderDriverKind.make("cursor"),
+      threadId: turnIdentity.threadId,
+      runId: turnIdentity.runId,
+      providerThreadId: turnIdentity.providerThread.id,
+      cause,
+    });
+    assert.strictEqual(cursorTurnStartError(turnIdentity, existing), existing);
+  });
 });

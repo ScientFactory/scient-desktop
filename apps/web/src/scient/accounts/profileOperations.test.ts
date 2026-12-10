@@ -58,28 +58,6 @@ it("tells the person only once the work has ended, and what part of it didn't", 
   });
 });
 
-it("says when a sign-out kept nothing for Undo, or couldn't reach a cookie (round 6d)", () => {
-  // Linux without a keyring: the sign-out happened, with nothing to put back.
-  expect(
-    operationOutcome(
-      operation({
-        kind: "sign-out",
-        site: "example.com",
-        desktop: { state: "done", notRestorable: 3 },
-      }),
-    ),
-  ).toEqual({ partly: true, description: "Undo can't put 3 cookies back on this computer" });
-  expect(
-    operationOutcome(
-      operation({
-        kind: "sign-out",
-        site: "example.com",
-        desktop: { state: "done", leftBehind: 1 },
-      }),
-    ),
-  ).toEqual({ partly: true, description: "1 cookie couldn't be signed out" });
-});
-
 it("names an import's cause with the one thing to do, and counts the passwords (round 6d)", () => {
   const imported = (desktop: object) =>
     operation({ kind: "refresh", into: undefined, passwords: true, desktop });

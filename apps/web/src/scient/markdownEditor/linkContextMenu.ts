@@ -28,7 +28,7 @@ export interface ScientMarkdownLinkContextMenuRequest {
 }
 
 /** Keep both link types on one small, native app menu without duplicating either editor. */
-export function scientMarkdownLinkContextMenuItems(
+function scientMarkdownLinkContextMenuItems(
   request: Pick<
     ScientMarkdownLinkContextMenuRequest,
     "canCopy" | "canOpen" | "editable" | "fullPath" | "kind"

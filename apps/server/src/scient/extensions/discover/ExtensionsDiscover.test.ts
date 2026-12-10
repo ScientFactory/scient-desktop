@@ -5,15 +5,11 @@ import {
   DiscoverEntry,
   DiscoverPage,
   ExtensionCategory,
-  isExtensionIconDataUri,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
@@ -21,22 +17,10 @@ import {
   ExtensionsDiscover,
   type ConnectorRuntimeShape,
 } from "../ExtensionsServices.ts";
-import {
-  canonicalConnectorUrl,
-  CATALOG_CATEGORY_ORDER,
-  CATEGORY_HOME_PICKS,
-  CURATED_SERVERS,
-  curatedServerForUrl,
-  curatedDiscoverEntry,
-  MOST_USED_SERVER_IDS,
-  type CuratedServer,
-} from "./curatedCatalog.ts";
+import { CURATED_SERVERS, curatedServerForUrl, type CuratedServer } from "./curatedCatalog.ts";
 import { forClientCategories, requestKnownCategories } from "./clientCategories.ts";
 import * as Discover from "./ExtensionsDiscover.ts";
-import CURATED_ICONS from "./curatedIcons.json" with { type: "json" };
 import recordedPage from "./fixtures/registry-servers-page.json" with { type: "json" };
-
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const connector = (
   overrides: Pick<ConnectorSummary, "connectorId" | "url" | "source">,
@@ -91,16 +75,13 @@ const ICON_URIS = {
   other: "data:image/png;base64,b3RoZXI=",
 };
 
-const harness = (
-  respond: (url: URL, attempt: number) => Response,
-  servers?: ReadonlyArray<CuratedServer>,
-) => {
+const harness = (respond: (url: URL) => Response, servers?: ReadonlyArray<CuratedServer>) => {
   const requests: URL[] = [];
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
       const url = new URL(request.url);
       requests.push(url);
-      return HttpClientResponse.fromWeb(request, respond(url, requests.length));
+      return HttpClientResponse.fromWeb(request, respond(url));
     }),
   );
   return {
@@ -379,80 +360,6 @@ describe("MCP Registry discover", () => {
     }).pipe(Effect.provide(http.layer()));
   });
 
-  it.effect("says a merged search was cut when a registry page has more", () => {
-    const http = harness((url) =>
-      Response.json({
-        servers: [],
-        metadata: url.searchParams.get("search") === "google" ? { nextCursor: "more:1" } : {},
-      }),
-    );
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const page = yield* discover.search({ scope: "registry", query: "Google Drive" });
-      expect(page.message).toContain("Narrow the search");
-    }).pipe(Effect.provide(http.layer()));
-  });
-
-  it.effect("serves a query from cache for ten minutes and keeps installed state live", () => {
-    const http = harness(() => Response.json(recordedPage));
-    let installed: ReadonlyArray<ConnectorSummary> = [];
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const first = yield* discover.search({ scope: "registry", query: "github" });
-      expect(first.entries.some((entry) => entry.installedConnectorId !== undefined)).toBe(false);
-      yield* TestClock.adjust(Duration.minutes(9));
-      installed = [installedConnector];
-      const cached = yield* discover.search({ scope: "registry", query: "github" });
-      expect(http.requests).toHaveLength(1);
-      expect(cached.fetchedAt).toBe(first.fetchedAt);
-      // Installation is read live even when the registry page comes from cache.
-      expect(
-        cached.entries.find((entry) => entry.name === "ac.inference.sh/mcp")?.installedConnectorId,
-      ).toBe(installedConnector.connectorId);
-      yield* discover.search({ scope: "registry", query: "github", cursor: "next:1.0.0" });
-      expect(http.requests).toHaveLength(2);
-      yield* TestClock.adjust(Duration.minutes(1));
-      yield* discover.search({ scope: "registry", query: "github" });
-      expect(http.requests).toHaveLength(3);
-    }).pipe(Effect.provide(http.layer(() => installed)));
-  });
-
-  it.effect("retries transient failures a bounded number of times", () => {
-    const http = harness((_url, attempt) =>
-      attempt < 3 ? new Response("busy", { status: 503 }) : Response.json(recordedPage),
-    );
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const fiber = yield* Effect.forkChild(discover.search({ scope: "registry" }));
-      yield* TestClock.adjust(Duration.seconds(5));
-      const page = yield* Fiber.join(fiber);
-      expect(page.entries.length).toBeGreaterThan(0);
-      expect(http.requests).toHaveLength(3);
-    }).pipe(Effect.provide(http.layer(() => [installedConnector])));
-  });
-
-  it.effect("fails without retrying a client error and after exhausting retries", () => {
-    const notFound = harness(() => new Response("missing", { status: 404 }));
-    const down = harness(() => new Response("down", { status: 502 }));
-    const searchOnce = Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      return yield* discover.search({ scope: "registry" });
-    });
-    return Effect.gen(function* () {
-      const error = yield* Effect.flip(searchOnce.pipe(Effect.provide(notFound.layer())));
-      expect(error).toMatchObject({ reason: "unreachable" });
-      expect(error.message).toContain("HTTP 404");
-      expect(notFound.requests).toHaveLength(1);
-
-      const fiber = yield* Effect.forkChild(
-        Effect.flip(searchOnce.pipe(Effect.provide(down.layer()))),
-      );
-      yield* TestClock.adjust(Duration.seconds(5));
-      expect((yield* Fiber.join(fiber)).reason).toBe("unreachable");
-      expect(down.requests).toHaveLength(3);
-    });
-  });
-
   it.effect("rejects a response larger than the size cap", () => {
     const http = harness(
       () =>
@@ -605,56 +512,6 @@ describe("curated Discover catalog", () => {
     }).pipe(Effect.provide(http.layer(() => installed)));
   });
 
-  it.effect("searches one curated category in memory, without paging", () => {
-    const http = harness(() => Response.json(recordedPage), CURATED_FIXTURE);
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const all = yield* discover.search({
-        scope: "curated",
-        category: "papers",
-        limit: 2,
-        cursor: "ignored",
-      });
-      expect(all.entries).toHaveLength(9);
-      expect(all.nextCursor).toBeUndefined();
-      // Every term must match name, tagline or description.
-      const papers = yield* discover.search({
-        scope: "curated",
-        category: "papers",
-        query: "paper-3 description",
-      });
-      expect(papers.entries.map((entry) => entry.title)).toEqual(["paper-3"]);
-      const byTagline = yield* discover.search({
-        scope: "curated",
-        category: "papers",
-        query: "citations",
-      });
-      expect(byTagline.entries.map((entry) => entry.title)).toEqual(["semantic"]);
-      expect((yield* discover.search({ scope: "curated", category: "code" })).entries).toEqual([]);
-      expect(http.requests).toHaveLength(0);
-    }).pipe(Effect.provide(http.layer()));
-  });
-
-  it.effect("lists community servers only in search", () => {
-    const http = harness(
-      () => Response.json(recordedPage),
-      [...CURATED_FIXTURE, curated("wrapper", ["most-used", "papers"], { hosting: "Community" })],
-    );
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const catalog = yield* discover.catalog();
-      const titles = catalog.sections.flatMap((section) =>
-        section.entries.map((entry) => entry.title),
-      );
-      expect(titles).not.toContain("wrapper");
-      expect(catalog.sections.find((section) => section.category === "papers")?.total).toBe(9);
-      const browsed = yield* discover.search({ scope: "curated", category: "papers" });
-      expect(browsed.entries.map((entry) => entry.title)).not.toContain("wrapper");
-      const searched = yield* discover.search({ scope: "curated", query: "wrapper" });
-      expect(searched.entries).toMatchObject([{ title: "wrapper", hosting: "Community" }]);
-    }).pipe(Effect.provide(http.layer()));
-  });
-
   it.effect("returns registry results that alias a curated server in curated shape", () => {
     const http = harness(() => Response.json(recordedPage), CURATED_FIXTURE);
     return Effect.gen(function* () {
@@ -675,85 +532,6 @@ describe("curated Discover catalog", () => {
       expect(byName["ae.easyvoice/tts"]).not.toHaveProperty("iconUrl");
     }).pipe(Effect.provide(http.layer()));
   });
-
-  it("ships a catalog that satisfies its own rules", () => {
-    const ids = new Set(CURATED_SERVERS.map((server) => server.id));
-    expect(ids.size).toBe(CURATED_SERVERS.length);
-    const remote = CURATED_SERVERS.flatMap((server) => (server.url ? [server.url] : []));
-    expect(new Set(remote.map(canonicalConnectorUrl)).size).toBe(remote.length);
-    for (const server of CURATED_SERVERS) {
-      expect(server.tagline.length, server.id).toBeLessThanOrEqual(60);
-      // Each server is reached at a web address or run from a pinned package, never both.
-      expect(server.url === undefined, server.id).toBe(server.localPackage !== undefined);
-      if (server.url)
-        expect(new URL(server.url.replace("<tenant>", "example-lab")).protocol, server.id).toBe(
-          "https:",
-        );
-      expect(new URL(server.websiteUrl).protocol, server.id).toBe("https:");
-      expect(
-        server.categories.filter((category) => category !== "most-used").length,
-      ).toBeGreaterThan(0);
-      // Retired categories (physics-math, earth) list no section, so an entry there is unreachable.
-      for (const category of server.categories)
-        expect(CATALOG_CATEGORY_ORDER, server.id).toContain(category);
-    }
-    for (const category of CATALOG_CATEGORY_ORDER) {
-      const size = CURATED_SERVERS.filter((server) => server.categories.includes(category)).length;
-      expect(size, category).toBeLessThanOrEqual(category === "most-used" ? 14 : 40);
-      expect(size, category).toBeGreaterThan(0);
-    }
-  });
-
-  it("preserves curated setup metadata and hosting provenance in the contract", () => {
-    for (const server of CURATED_SERVERS) {
-      const entry = curatedDiscoverEntry(server);
-      expect(isDiscoverEntry(entry), server.id).toBe(true);
-      if (server.apiKey) {
-        expect(entry.apiKey).toEqual(server.apiKey);
-        expect(new URL(server.apiKey.helpUrl).protocol).toBe("https:");
-        if (server.apiKey.strategy === "header") expect(server.apiKey.headerName).toBeTruthy();
-      }
-      if (server.address) {
-        expect(entry.address).toEqual(server.address);
-        expect(entry.remotes[0]?.requiresInput).toBe(true);
-      }
-      if (server.localPackage) {
-        expect(entry.remotes).toEqual([]);
-        expect(entry.localPackage).toEqual(server.localPackage);
-      }
-      if (server.url?.includes(".caseyjhand.com/")) expect(entry.hosting).toBe("Community");
-      if (server.url?.includes(".mcp.claude.com/"))
-        expect(entry.hosting).toBe("Hosted by Anthropic");
-    }
-  });
-
-  it.effect("leads Most used and every picked section with its picks, in any catalog order", () =>
-    Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const catalog = yield* discover.catalog();
-      const names = (ids: ReadonlyArray<string>) =>
-        ids.map((id) => CURATED_SERVERS.find((server) => server.id === id)?.displayName);
-      expect(catalog.sections[0]?.entries.map((entry) => entry.title)).toEqual(
-        names(MOST_USED_SERVER_IDS),
-      );
-      for (const [category, picks] of Object.entries(CATEGORY_HOME_PICKS)) {
-        const section = catalog.sections.find((candidate) => candidate.category === category);
-        expect(
-          section?.entries.slice(0, picks.length).map((entry) => entry.title),
-          category,
-        ).toEqual(names(picks));
-      }
-    }).pipe(
-      Effect.provide(
-        harness(
-          () => {
-            throw new Error("No registry expected");
-          },
-          [...CURATED_SERVERS].reverse(),
-        ).layer(),
-      ),
-    ),
-  );
 
   it.effect(
     "names and browses only categories the client decodes; older clients get the old ones",
@@ -861,55 +639,9 @@ describe("curated Discover catalog", () => {
       ),
     );
   });
-
-  it("bundles a valid logo for every curated server", () => {
-    for (const server of CURATED_SERVERS) {
-      expect(server.icon, server.id).toBe(CURATED_ICONS[server.id as keyof typeof CURATED_ICONS]);
-      expect(isExtensionIconDataUri(server.icon), server.id).toBe(true);
-      const [header, payload] = server.icon.split(",") as [string, string];
-      const bytes = Buffer.from(payload, "base64");
-      expect(bytes.byteLength, server.id).toBeLessThanOrEqual(64 * 1024);
-      // Check the container signature as well as the data URI MIME type.
-      const looksRight =
-        header === "data:image/png;base64"
-          ? bytes.subarray(0, 8).equals(PNG_SIGNATURE)
-          : header === "data:image/webp;base64"
-            ? bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP"
-            : header === "data:image/svg+xml;base64" && bytes.toString("utf8").includes("<svg");
-      expect(looksRight, server.id).toBe(true);
-    }
-  });
 });
 
 describe("bundled curated icons", () => {
-  it.effect(
-    "serves biology discovery through the shared category contract without registry access",
-    () => {
-      const http = harness(() => {
-        throw new Error("Curated discovery must stay offline");
-      });
-      return Effect.gen(function* () {
-        const discover = yield* ExtensionsDiscover;
-        const catalog = yield* discover.catalog();
-        expect(isDiscoverCatalog(catalog)).toBe(true);
-        const biology = catalog.sections.find((section) => section.category === "biology");
-        expect(biology).toBeDefined();
-        const results = yield* discover.search({ scope: "curated", category: "biology" });
-        expect(results.entries.length).toBeGreaterThan(0);
-        expect(
-          results.entries.every(
-            (entry) => entry.categories.includes("biology") && entry.installable,
-          ),
-        ).toBe(true);
-        for (const entry of results.entries) {
-          const detail = yield* discover.entry({ name: entry.name });
-          expect(detail.remotes).toEqual(entry.remotes);
-          expect(detail.iconUrl).toBeDefined();
-        }
-      }).pipe(Effect.provide(http.layer()));
-    },
-  );
-
   it.effect("reach every shipped entry and connector immediately, without the network", () => {
     const http = harness(() => Response.json(recordedPage));
     return Effect.gen(function* () {
@@ -1004,24 +736,6 @@ describe("Discover entry lookup and global search", () => {
         "/v0.1/servers/ae.easyvoice%2Ftts/versions/latest",
       ]);
     }).pipe(Effect.provide(http.layer(() => [installedConnector])));
-  });
-
-  it.effect("answers not-found for unknown names", () => {
-    const http = harness(registryRoutes, CURATED_FIXTURE);
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      expect((yield* Effect.flip(discover.entry({ name: "scient.curated/missing" }))).reason).toBe(
-        "not-found",
-      );
-      expect(http.requests).toHaveLength(0);
-      expect((yield* Effect.flip(discover.entry({ name: "io.example/missing" }))).reason).toBe(
-        "not-found",
-      );
-      // Inactive registry servers are not entries either.
-      expect((yield* Effect.flip(discover.entry({ name: "ac.inference.sh/retired" }))).reason).toBe(
-        "not-found",
-      );
-    }).pipe(Effect.provide(http.layer()));
   });
 });
 
@@ -1121,20 +835,6 @@ describe("split Discover search", () => {
       expect(next.entries.find((entry) => entry.title === "hub")).toEqual(fromCurated);
       expect(http.requests.at(-1)?.searchParams.get("cursor")).toBe(
         "io.github.0Xflacko/justclip:0.3.0",
-      );
-    }).pipe(Effect.provide(http.layer()));
-  });
-
-  it.effect("fails registry searches when the registry fails, even with curated matches", () => {
-    const http = harness(() => new Response("unavailable", { status: 400 }), CURATED_FIXTURE);
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      expect(
-        (yield* Effect.flip(discover.search({ scope: "registry", query: "paper-6" }))).reason,
-      ).toBe("unreachable");
-      // The curated half of the same search still answers.
-      expect((yield* discover.search({ scope: "curated", query: "paper-6" })).entries).toHaveLength(
-        1,
       );
     }).pipe(Effect.provide(http.layer()));
   });

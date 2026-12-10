@@ -541,7 +541,7 @@ export function NotebookCell(props: {
       role="application"
       aria-label={isCode ? gt`Code cell` : gt`Text cell`}
       tabIndex={-1}
-      className="group/cell grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-1 pr-3 pl-1 outline-none [content-visibility:auto] [contain-intrinsic-size:auto_6rem]"
+      className="group/cell grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-1 pe-3 ps-1 outline-none [content-visibility:auto] [contain-intrinsic-size:auto_6rem]"
       onFocusCapture={() => controller.select(cellId)}
       onClick={() => controller.select(cellId)}
     >

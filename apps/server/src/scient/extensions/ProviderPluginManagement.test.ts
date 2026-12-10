@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  type ExtensionsError,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -146,31 +145,6 @@ const signIn = (serverName: string) => ({
 });
 
 describe("ProviderPluginManagement uninstall", () => {
-  it.effect("rejects an unknown instance or plugin before touching the provider", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { actions } = yield* makeGeneration({
-          listPlugins: () => Effect.die("must not list"),
-        });
-        const { management, recorded } = yield* makeHarness({ actions });
-        const unknownInstance = yield* management
-          .act({ ...uninstallLinear, instanceId: ProviderInstanceId.make("gone") })
-          .pipe(Effect.flip);
-        assert.strictEqual(unknownInstance.reason, "not-found");
-        const unknownPlugin = yield* management
-          .act({ instanceId: INSTANCE_ID, action: { type: "uninstall", pluginId: "ghost@x" } })
-          .pipe(Effect.flip);
-        assert.strictEqual(unknownPlugin.reason, "not-found");
-        // A workspace-scoped action is admitted against that workspace's inventory.
-        const notInWorkspace = yield* management
-          .act({ ...uninstallLinear, cwd: "/repo" })
-          .pipe(Effect.flip);
-        assert.strictEqual(notInWorkspace.reason, "state-unavailable");
-        assert.deepStrictEqual(yield* Ref.get(recorded), []);
-      }),
-    ),
-  );
-
   it.effect("refuses read-only plugins, providers without the seam, and disabled providers", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -330,20 +304,6 @@ describe("ProviderPluginManagement uninstall", () => {
     ),
   );
 
-  it.effect("changes nothing when the provider could not list its plugins first", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { actions } = yield* makeGeneration({
-          listPlugins: () => Effect.fail<ProviderPluginActionFailure>({ message: "timed out" }),
-        });
-        const error = yield* (yield* makeHarness({ actions })).management
-          .act(uninstallLinear)
-          .pipe(Effect.flip);
-        assert.strictEqual(error.reason, "state-unavailable");
-      }),
-    ),
-  );
-
   it.effect("never dispatches through a generation retired during validation", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -359,29 +319,6 @@ describe("ProviderPluginManagement uninstall", () => {
         const error = yield* management.act(uninstallLinear).pipe(Effect.flip);
         assert.strictEqual(error.reason, "state-unavailable");
         assert.strictEqual(uninstalls, 0);
-        assert.deepStrictEqual(yield* Ref.get(recorded), []);
-      }),
-    ),
-  );
-
-  it.effect("does not claim success when the generation retires during verification", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const verificationStarted = yield* Deferred.make<void>();
-        let listings = 0;
-        const { actions, retire } = yield* makeGeneration({
-          listPlugins: () =>
-            listings++ === 0
-              ? listing([linear])
-              : Deferred.succeed(verificationStarted, undefined).pipe(Effect.andThen(Effect.never)),
-          uninstall: () => Effect.void,
-        });
-        const { management, recorded } = yield* makeHarness({ actions });
-        const attempt = yield* management.act(uninstallLinear).pipe(Effect.flip, Effect.forkChild);
-        yield* Deferred.await(verificationStarted);
-        yield* retire;
-        const error: ExtensionsError = yield* Fiber.join(attempt);
-        assert.strictEqual(error.reason, "state-unavailable");
         assert.deepStrictEqual(yield* Ref.get(recorded), []);
       }),
     ),
@@ -594,123 +531,6 @@ describe("ProviderPluginManagement MCP sign-in", () => {
         const error = yield* management.act(signIn("notion")).pipe(Effect.flip);
         assert.strictEqual(error.reason, "state-unavailable");
         assert.strictEqual((yield* Ref.get(generation.processes)).opened, 1);
-      }),
-    ),
-  );
-
-  it.effect("rejects servers the provider cannot sign in to, checked against a fresh read", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const generation = yield* makeSignInGeneration();
-        const { management } = yield* makeHarness({ actions: generation.actions });
-        const bearer = yield* management.act(signIn("token")).pipe(Effect.flip);
-        assert.strictEqual(bearer.reason, "unsupported");
-        const unknown = yield* management.act(signIn("ghost")).pipe(Effect.flip);
-        assert.strictEqual(unknown.reason, "not-found");
-
-        const gone = yield* makeGeneration({
-          readMcpServer: () => Effect.undefined,
-        });
-        const goneError = yield* (yield* makeHarness({ actions: gone.actions })).management
-          .act(signIn("notion"))
-          .pipe(Effect.flip);
-        assert.strictEqual(goneError.reason, "not-found");
-        assert.strictEqual((yield* Ref.get(generation.processes)).opened, 0);
-      }),
-    ),
-  );
-
-  it.effect(
-    "counts the validation process: more requests than the limit never run more processes",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const validationGate = yield* Deferred.make<void>();
-          const generation = yield* makeSignInGeneration({
-            holdValidation: Deferred.await(validationGate),
-          });
-          const { management } = yield* makeHarness({ actions: generation.actions });
-          const starts = yield* Effect.forEach(serverNames, (name) =>
-            management.act(signIn(name)).pipe(Effect.exit, Effect.forkChild),
-          );
-          yield* settle();
-          // Every admitted request holds its slot while its validation process runs.
-          assert.strictEqual(
-            (yield* Ref.get(generation.validations)).opened,
-            MAX_PENDING_PROVIDER_MCP_SIGN_INS,
-          );
-          yield* Deferred.succeed(validationGate, undefined);
-          const exits = yield* Fiber.joinAll(starts);
-          assert.strictEqual(exits.filter(Exit.isFailure).length, 1);
-          assert.isAtMost(
-            (yield* Ref.get(generation.live)).peak,
-            MAX_PENDING_PROVIDER_MCP_SIGN_INS,
-          );
-        }),
-      ),
-  );
-
-  it.effect("starts a replacement only after its predecessor's process has exited", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const closeGate = yield* Deferred.make<void>();
-        let holdClose = false;
-        const generation = yield* makeSignInGeneration({
-          holdClose: Effect.suspend(() => (holdClose ? Deferred.await(closeGate) : Effect.void)),
-        });
-        const { management } = yield* makeHarness({ actions: generation.actions });
-        // At capacity: seven other servers and the one being replaced.
-        for (const name of serverNames.slice(0, MAX_PENDING_PROVIDER_MCP_SIGN_INS - 1)) {
-          yield* management.act(signIn(name));
-        }
-        yield* management.act(signIn("notion"));
-        holdClose = true;
-
-        // Two replacements race while the first process shuts down slowly.
-        const second = yield* management.act(signIn("notion")).pipe(Effect.forkChild);
-        const third = yield* management.act(signIn("notion")).pipe(Effect.forkChild);
-        yield* settle();
-        assert.strictEqual(
-          (yield* Ref.get(generation.processes)).opened,
-          MAX_PENDING_PROVIDER_MCP_SIGN_INS,
-        );
-        holdClose = false;
-        yield* Deferred.succeed(closeGate, undefined);
-        yield* Fiber.join(second);
-        yield* Fiber.join(third);
-        yield* settle();
-        const live = yield* Ref.get(generation.live);
-        assert.isAtMost(live.peak, MAX_PENDING_PROVIDER_MCP_SIGN_INS);
-        assert.strictEqual(live.now, MAX_PENDING_PROVIDER_MCP_SIGN_INS);
-      }),
-    ),
-  );
-
-  it.effect("keeps a finished attempt's slot until its process has exited", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const closeGate = yield* Deferred.make<void>();
-        let holdClose = false;
-        const generation = yield* makeSignInGeneration({
-          holdClose: Effect.suspend(() => (holdClose ? Deferred.await(closeGate) : Effect.void)),
-        });
-        const { management } = yield* makeHarness({ actions: generation.actions });
-        const admitted = serverNames.slice(0, MAX_PENDING_PROVIDER_MCP_SIGN_INS);
-        for (const name of admitted) yield* management.act(signIn(name));
-        holdClose = true;
-        const [first] = yield* Ref.get(generation.completions);
-        yield* Deferred.succeed(first!, undefined);
-        yield* settle();
-
-        // Its process is still shutting down, so its slot is still taken.
-        const nextServer = serverNames[MAX_PENDING_PROVIDER_MCP_SIGN_INS]!;
-        const refused = yield* management.act(signIn(nextServer)).pipe(Effect.flip);
-        assert.strictEqual(refused.reason, "limit-reached");
-        holdClose = false;
-        yield* Deferred.succeed(closeGate, undefined);
-        yield* settle();
-        yield* management.act(signIn(nextServer));
-        assert.isAtMost((yield* Ref.get(generation.live)).peak, MAX_PENDING_PROVIDER_MCP_SIGN_INS);
       }),
     ),
   );

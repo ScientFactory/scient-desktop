@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as LocalExecutionProcess from "../execution/LocalExecutionProcess.ts";
 import { latexEngineEnvironment } from "./latexCommand.ts";
+import { PACKAGE_NAME_PATTERN } from "./latexPreamble.ts";
 import { makeLatexProcessRetirementMarkers } from "./latexProcessRetirement.ts";
 
 export interface LatexPackageInstallInput {
@@ -103,7 +104,6 @@ const UNKNOWN_PACKAGE_PATTERNS: ReadonlyArray<RegExp> = [
 const OUTDATED_TLMGR_PATTERN = /tlmgr itself needs to be updated/u;
 
 const SEARCH_PACKAGE_HEADING_PATTERN = /^(\S[^\s:]*):\s*$/u;
-const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 /** A file name a probe may be handed: a bare name, never a path or an option. */
 const PROBE_FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 

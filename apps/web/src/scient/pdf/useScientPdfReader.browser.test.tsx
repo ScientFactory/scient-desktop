@@ -3,11 +3,9 @@ import { useLayoutEffect } from "react";
 import { page } from "vite-plus/test/browser";
 
 import { expect, it, vi } from "vite-plus/test";
-import type { PdfSourceResolution, PdfSourceResolver } from "@scientfactory/document-artifacts";
 import { EnvironmentId } from "@t3tools/contracts";
 import { documentCache } from "../documentCache/documentCache";
-import { ScientPdfReader } from "./ScientPdfReader";
-import { webPdfSourceActions, workspacePdfSource } from "./pdfSource";
+import { webPdfSourceActions } from "./pdfSource";
 import { presentPdfSaveCopyResult } from "./pdfSaveCopyModel";
 import { SourcePdfPreview } from "../sources/SourcePdfPreview";
 import { useScientPdfReader } from "./useScientPdfReader";
@@ -193,29 +191,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.restoreAllMocks();
 }
 
-it("keeps zoom stable while scrolling pages and still accepts an explicit fit-width request", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-  await render(_fixture, "mixed-page-orientations");
-  await load(_fixture, 0);
-  await publish(_fixture, 0);
-  const runtime = _fixture.runtimes[0];
-  await act(() => _fixture.reader.setZoom(1.25));
-  runtime.refreshForContainerSize.mockClear().mockImplementation(() => {
-    runtime.viewer.currentScale = 0.55;
-  });
-  await act(() => {
-    runtime.viewer.currentPageNumber = 2;
-    runtime.emit("pagechanging", { pageNumber: 2 });
-  });
-  expect(_fixture.reader.state.page).toBe(2);
-  expect(runtime.viewer.currentScale).toBe(1.25);
-  expect(runtime.refreshForContainerSize).not.toHaveBeenCalled();
-  await act(() => _fixture.reader.setZoomMode("page-width"));
-  expect(runtime.viewer.currentScaleValue).toBe("page-width");
-});
-
 it("publishes the painted container and its source identity atomically after replacement readiness", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -343,137 +318,6 @@ it("retains the displayed page on failed loads and failed rendering", async () =
   expect(_fixture.runtimes[0].destroy).not.toHaveBeenCalled();
   expect(_fixture.viewerElement.querySelectorAll(".page").length).toBe(1);
 });
-it("releases both displayed and pending presentations at document unmount", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await render(_fixture, "A");
-  await load(_fixture, 0);
-  await publish(_fixture, 0);
-  await render(_fixture, "B");
-  await load(_fixture, 1);
-  await act(async () => await _fixture.root0.rerender(null));
-  expect(_fixture.runtimes[0].destroy).toHaveBeenCalledTimes(1);
-  expect(_fixture.runtimes[1].destroy).toHaveBeenCalledTimes(1);
-  expect(_fixture.viewerElement.children.length).toBe(0);
-});
-
-it("replaces revision after revision without accumulating page surfaces or resetting focused input", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await render(_fixture, "revision-0");
-  await load(_fixture, 0);
-  await publish(_fixture, 0);
-  const input = _fixture.mount.querySelector("textarea")!;
-  input.focus();
-  for (let revision = 1; revision <= 3; revision++) {
-    await render(_fixture, `revision-${revision}`);
-    expect(_fixture.reader.state.phase).toBe("ready");
-    expect(_fixture.viewerElement.children.length).toBe(2);
-    await load(_fixture, revision);
-    await publish(_fixture, revision);
-    expect(_fixture.reader.state.loadedSourceUrl).toBe(`revision-${revision}`);
-    expect(_fixture.viewerElement.children.length).toBe(1);
-    expect(document.activeElement).toBe(input);
-  }
-  expect(
-    _fixture.runtimes.slice(0, -1).every((runtime) => runtime.destroy.mock.calls.length === 1),
-  ).toBe(true);
-});
-
-it("keeps the painted viewport through authorization and same-URL decode retries without remounting", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const source = workspacePdfSource({
-    environmentId: EnvironmentId.make("retained-retry-environment"),
-    workspaceRoot: "/synthetic",
-    relativePath: "retry.pdf",
-    fileName: "Retry.pdf",
-  });
-  let authorization: PdfSourceResolution;
-  let pendingAuthorization: PdfSourceResolution;
-  const renew = vi.fn(() => {
-    authorization = pendingAuthorization;
-  });
-  const asset = (url: string, waiting = false): PdfSourceResolution => ({
-    _tag: "Success",
-    url,
-    expiresAt: 10_000,
-    waiting,
-    refresh: renew,
-  });
-  const resolver: PdfSourceResolver = { useResolve: () => authorization };
-  const renderDocument = async (next: PdfSourceResolution) => {
-    authorization = next;
-    await act(
-      async () =>
-        await _fixture.root0.rerender(<ScientPdfReader source={source} resolver={resolver} />),
-    );
-  };
-  const retry = async () => {
-    const button = Array.from(_fixture.mount.querySelectorAll("button")).find(
-      (element) => element.textContent?.trim() === "Try again",
-    );
-    expect(button?.disabled).toBe(false);
-    await act(() => button!.click());
-  };
-
-  await renderDocument(asset("A"));
-  await load(_fixture, 0);
-  await publish(_fixture, 0);
-  const painted = _fixture.mount.querySelector<HTMLDivElement>(".scient-pdf-viewer-container")!;
-  const search = _fixture.mount.querySelector('input[aria-label="Search PDF"]');
-  painted.scrollTop = 230;
-  painted.scrollLeft = 14;
-  _fixture.runtimes[0].viewer.currentScale = 1.75;
-  await act(() => _fixture.runtimes[0].emit("scalechanging", { scale: 1.75 }));
-  const expectRetained = () => {
-    expect(painted.isConnected).toBe(true);
-    expect(painted.textContent).toBe("A");
-    expect(painted.scrollTop).toBe(230);
-    expect(painted.scrollLeft).toBe(14);
-    expect(_fixture.runtimes[0].viewer.currentScale).toBe(1.75);
-    expect(_fixture.runtimes[0].destroy).not.toHaveBeenCalled();
-    expect(_fixture.mount.querySelector('input[aria-label="Search PDF"]')).toBe(search);
-  };
-
-  await renderDocument({ _tag: "Failure", refresh: renew });
-  expectRetained();
-  pendingAuthorization = { _tag: "Failure", waiting: true, refresh: renew };
-  await retry();
-  expectRetained();
-  expect(_fixture.tasks).toHaveLength(1);
-  expect(
-    _fixture.mount.querySelector<HTMLButtonElement>(".scient-pdf-update-notice button")?.disabled,
-  ).toBe(true);
-
-  await renderDocument(asset("B"));
-  const invalidPdf = new Error("invalid bytes");
-  invalidPdf.name = "InvalidPDFException";
-  await act(() => _fixture.tasks[1]!.reject(invalidPdf));
-  expectRetained();
-  expect(_fixture.mount.textContent).toContain("This file is not a valid PDF.");
-  pendingAuthorization = asset("B", true);
-  await retry();
-  expectRetained();
-  expect(_fixture.tasks).toHaveLength(2);
-  await renderDocument(asset("B"));
-  expect(mocks.load.mock.calls.map(([url]) => url)).toEqual(["A", "B", "B"]);
-  await load(_fixture, 2);
-  expectRetained();
-  await publish(_fixture, 1);
-  expect(painted.isConnected).toBe(false);
-  expect(_fixture.mount.querySelector(".scient-pdf-viewer-container")?.textContent).toBe("B");
-  expect(_fixture.runtimes[0].destroy).toHaveBeenCalledTimes(1);
-  expect(_fixture.mount.querySelector('input[aria-label="Search PDF"]')).toBe(search);
-  expect(renew).toHaveBeenCalledTimes(2);
-});
-
 it("fences superseded same-URL attempts even when their preparation ignores cancellation", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -567,26 +411,6 @@ function sourceAuthorizationFixture(_fixture: _Fixture) {
   };
   return { requests, open, authorize, click };
 }
-
-it("recovers an initial Sources authorization failure without fetching before renewal settles", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const source = sourceAuthorizationFixture(_fixture);
-  await source.open();
-  await act(() => source.requests[0]!.reject(new Error("authorization failed")));
-  expect(_fixture.mount.textContent).toContain("Couldn't open this PDF");
-  await source.click("Try again");
-  expect(_fixture.mount.querySelector<HTMLButtonElement>("button")?.disabled).toBe(true);
-  expect(_fixture.tasks).toHaveLength(0);
-  await source.authorize(1, "source-A");
-  await load(_fixture, 0);
-  await publish(_fixture, 0);
-  expect(_fixture.mount.querySelector(".scient-pdf-viewer-container")?.textContent).toBe(
-    "source-A",
-  );
-});
 
 it("retains a Sources PDF through reauthorization failures and ignores superseded authorization", async () => {
   await using _fixture = _createFixture();

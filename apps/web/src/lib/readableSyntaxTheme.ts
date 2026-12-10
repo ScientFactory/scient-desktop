@@ -43,6 +43,7 @@ const FURTHER_COLORS = new Set(["#1ca1c7", "#636363", "#1a85d4"]);
 const FURTHER_MIN_CONTRAST = 6;
 
 /** The t3-light color for a pierre-light syntax color. */
+// SCIENT-FORK: exported for Scient's Mermaid code highlighting.
 export function readableSyntaxColor(color: string): string {
   return readableOnLightCode(
     color,

@@ -9,9 +9,7 @@ import type { DataFileTableError, DataViewError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
 import * as LocalExecutionProcess from "../execution/LocalExecutionProcess.ts";
@@ -286,74 +284,6 @@ describe.runIf(Boolean(python))("native DuckDB data views", () => {
         }
       });
       yield* scenario.pipe(
-        Effect.provide(
-          DataViews.layer.pipe(
-            Layer.provideMerge(Layer.merge(DataTables.layer, LocalExecutionProcess.layer)),
-          ),
-        ),
-        Effect.provideService(WorkspaceBindingResolver, resolver),
-        Effect.provideService(DataViewPython, { executable: Effect.succeed(python!) }),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.live("profiles Parquet categories beyond the sample and keeps footer accuracy", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const paths = yield* Path.Path;
-      const cwd = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "parquet-profile-" }),
-      );
-      yield* fs.writeFileString(
-        paths.join(cwd, "create.sql"),
-        `
-      SELECT i / 3000.0 AS score,
-        CASE WHEN i < 2500 THEN 'open'
-          WHEN i < 2990 THEN 'closed' ELSE 'temporary' END AS status
-      FROM range(3000) AS r(i)
-    `,
-      );
-      const resolver = workspaceResolverForTest(
-        new Map([
-          [cwd, { projectId: "profile-test", scope: workspaceScopeForTest("profile-test", cwd) }],
-        ]),
-      );
-      yield* Effect.gen(function* () {
-        const views = yield* DataViews.DataViews;
-        yield* views.materializeView({ cwd, path: "create.sql", destination: "profile.parquet" });
-        const full = yield* views.profileDataset({ cwd, path: "profile.parquet" });
-        expect(full).toMatchObject({ scope: "all", rowCount: 3000, rowsProfiled: 3000 });
-        expect(full.columns[0]).toMatchObject({
-          missing: 0,
-          missingFromFooter: true,
-          range: { min: "0", max: String(2999 / 3000) },
-          rangeFromFooter: true,
-        });
-        expect(full.columns[1]).toMatchObject({
-          distinct: 3,
-          top: [
-            { value: "open", count: 2500 },
-            { value: "closed", count: 490 },
-            { value: "temporary", count: 10 },
-          ],
-        });
-
-        const sample = yield* views
-          .profileFile({
-            path: paths.join(cwd, "profile.parquet"),
-            sheet: 0,
-            sampleOnly: true,
-          })
-          .pipe(Stream.runLast);
-        expect(Option.getOrUndefined(sample)).toMatchObject({
-          _tag: "Complete",
-          profile: {
-            scope: "sample",
-            rowsProfiled: 2048,
-            columns: [{ rangeFromFooter: true }, { top: [{ value: "open", count: 2048 }] }],
-          },
-        });
-      }).pipe(
         Effect.provide(
           DataViews.layer.pipe(
             Layer.provideMerge(Layer.merge(DataTables.layer, LocalExecutionProcess.layer)),

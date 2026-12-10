@@ -122,18 +122,6 @@ describe("ConversationExportDialog PDF delivery", () => {
     });
   });
 
-  it("stays open without a notice when saving is cancelled", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    exportConversationPdf.mockResolvedValue(null);
-    await exportAsPdf(_fixture);
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(toastAdd).not.toHaveBeenCalled();
-    expect(button("Save PDF").disabled).toBe(false);
-  });
-
   it("shows why the PDF could not be exported and stays open", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

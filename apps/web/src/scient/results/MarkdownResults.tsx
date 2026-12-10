@@ -476,7 +476,7 @@ function MixedRunNotice(props: {
             <li key={revision}>
               {describe(first.resolution.summary)}
               {canUpdate && target != null ? (
-                <details className="ml-2 inline-block">
+                <details className="ms-2 inline-block">
                   <summary className="cursor-pointer">
                     <T>Review changes for this run</T>
                   </summary>

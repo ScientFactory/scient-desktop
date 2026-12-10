@@ -1,8 +1,5 @@
-import { describe, expect, it, vi } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import { platformFileIdentity } from "../workspace/PlatformFileIdentity.ts";
-import { WindowsNativeFileError } from "../workspace/WindowsNativeFile.ts";
-import { overleafHostPathProblem, overleafDirectoryIdentity } from "./overleafHostPaths.ts";
+import { describe, expect, it } from "@effect/vitest";
+import { overleafHostPathProblem } from "./overleafHostPaths.ts";
 
 describe("Overleaf host path budgets", () => {
   it("counts UTF-8 bytes and the terminating NUL on macOS and Linux", () => {
@@ -19,19 +16,3 @@ describe("Overleaf host path budgets", () => {
     expect(overleafHostPathProblem(path + "d", "win32")).toBe("path-too-long");
   });
 });
-
-it.effect(
-  "returns native disk admission failures through the shared filesystem error channel",
-  () =>
-    Effect.gen(function* () {
-      using _identity = vi
-        .spyOn(platformFileIdentity, "directory")
-        .mockRejectedValue(new WindowsNativeFileError({ reason: "network-filesystem" }));
-      const error = yield* Effect.flip(overleafDirectoryIdentity("network"));
-      expect(error).toMatchObject({
-        _tag: "OverleafFilesystemError",
-        reason: "network-filesystem",
-        path: "network",
-      });
-    }),
-);

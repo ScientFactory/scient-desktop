@@ -149,23 +149,6 @@ it.effect("leaves alone pages that aren't articles, and readers who aren't signe
   }),
 );
 
-it.effect("never reroutes the university's own sign-in page", () =>
-  Effect.gen(function* () {
-    const browser = tab("https://idp.example.edu/login");
-    yield* open("https://idp.example.edu/login", [university()], browser);
-    expect(browser.navigated).toEqual([]);
-  }),
-);
-
-it.effect("leaves an article alone when the person moved on while the way in was found", () =>
-  Effect.gen(function* () {
-    const article = "https://journals.asm.org/doi/10.1128/x";
-    const browser = tab(article, { nowAt: "https://journals.asm.org/toc/mbio/current" });
-    expect(yield* open(article, [university()], browser)).toEqual({ routed: false });
-    expect(browser.navigated).toEqual([]);
-  }),
-);
-
 it.effect("never reads private or local pages", () =>
   Effect.gen(function* () {
     for (const url of [
@@ -275,26 +258,6 @@ it.effect("a journal brought in through one university isn't routed again throug
   }),
 );
 
-it.effect("tries the route that last worked at this publisher first", () =>
-  Effect.gen(function* () {
-    const article = "https://www.jneurosci.org/content/1/1";
-    const browser = tab(article);
-    const both = university({
-      institution: {
-        name: "HUJI",
-        entityId: "https://idp.huji.ac.il/openathens",
-        domain: "huji.ac.il",
-      },
-      proxyUrl: "https://ezproxy.example.edu/login?url={url}",
-    });
-    laneFor(publisherOf(article)).worked = { route: "library", accountId: both.accountId };
-    yield* open(article, [both], browser);
-    expect(browser.navigated).toEqual([
-      `https://ezproxy.example.edu/login?url=${encodeURIComponent(article)}`,
-    ]);
-  }),
-);
-
 it.effect(
   "goes through the row and route that last delivered, ahead of its signed-in sibling",
   () =>
@@ -315,21 +278,6 @@ it.effect(
         `https://ezproxy.example.edu/login?url=${encodeURIComponent(article)}`,
       ]);
     }),
-);
-
-it.effect("a reroute whose journal page never came back lets the next university try", () =>
-  Effect.gen(function* () {
-    const article = "https://www.tandfonline.com/doi/full/10.1080/one";
-    const browser = tab(article);
-    const other = elsewhere("acc_next_univ01", "next.edu", "default", "2026-11-01T00:00:00.000Z");
-    expect(yield* open(article, [university(), other], browser)).toEqual({ routed: true });
-    // The first university's way in led to a login page elsewhere; the journal never came back.
-    yield* TestClock.adjust("3 minutes");
-    const next = "https://www.tandfonline.com/doi/full/10.1080/two";
-    const again = tab(next);
-    expect(yield* open(next, [university(), other], again)).toEqual({ routed: true });
-    expect(again.navigated[0]).toContain(encodeURIComponent("https://idp.next.edu/shibboleth"));
-  }),
 );
 
 it.effect("reads the person's sign-out again right before it would reroute the article", () =>

@@ -37,6 +37,9 @@ import {
   type Painted,
 } from "./sheet-paint";
 import { externalUrl } from "./links";
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+// SCIENT-FORK:END
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
 
 const isSupersededError = Schema.is(SupersededError);
@@ -205,16 +208,19 @@ export default function Spreadsheet(props: {
           // Focus moves before the worker confirms the selected sheet.
           const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
           const current = Array.from(buttons).findIndex((button) => button === event.target);
+          // SCIENT-FORK:START — right to left, the next sheet sits on the left.
+          const key = readingArrowKey(event.key, event.currentTarget);
           const next =
-            event.key === "ArrowRight"
+            key === "ArrowRight"
               ? (current + 1) % opened.tabs.length
-              : event.key === "ArrowLeft"
+              : key === "ArrowLeft"
                 ? (current + opened.tabs.length - 1) % opened.tabs.length
-                : event.key === "Home"
+                : key === "Home"
                   ? 0
-                  : event.key === "End"
+                  : key === "End"
                     ? opened.tabs.length - 1
                     : -1;
+          // SCIENT-FORK:END
           if (next < 0) return;
           event.preventDefault();
           const tab = opened.tabs[next];
@@ -732,13 +738,13 @@ function SpreadsheetGrid(props: {
         schedule();
         return;
       }
+      if (event.key === "Tab" || event.altKey || event.isComposing) return;
       const command = event.ctrlKey || event.metaKey;
-      if (command && event.key.toLowerCase() === "c") {
+      if (command && !event.shiftKey && event.key.toLowerCase() === "c") {
         event.preventDefault();
         copy();
         return;
       }
-      if (event.key === "Tab" || event.altKey || event.isComposing) return;
       const action = selectionKeyReducer(selection, event, {
         rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
@@ -749,7 +755,7 @@ function SpreadsheetGrid(props: {
       select(
         skipHidden(
           selection.focus,
-          settleMerges(selection, action.selection, layout.merges, layout.hidden),
+          settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
           layout.hidden,
           layout.merges,
         ),
@@ -809,6 +815,7 @@ function SpreadsheetGrid(props: {
         ref={scroller}
         dir="ltr"
         tabIndex={0}
+        aria-keyshortcuts="Space Shift+Space"
         role="grid"
         aria-label={layout.info.sheetNames[layout.info.activeSheet]}
         data-sheet={layout.info.activeSheet}
@@ -823,12 +830,12 @@ function SpreadsheetGrid(props: {
         <div
           ref={spacer}
           aria-hidden="true"
-          className="pointer-events-none absolute left-0 top-0"
+          className="pointer-events-none absolute start-0 top-0"
         />
-        <div aria-hidden="true" className="sticky left-0 top-0 h-0 w-0">
-          <canvas ref={canvas} className="absolute left-0 top-0 block" />
-          <div ref={columnHeaderBand} className="absolute left-11 top-0 h-5 touch-none" />
-          <div ref={rowHeaderBand} className="absolute left-0 top-5 w-11 touch-none" />
+        <div aria-hidden="true" className="sticky start-0 top-0 h-0 w-0">
+          <canvas ref={canvas} className="absolute start-0 top-0 block" />
+          <div ref={columnHeaderBand} className="absolute start-11 top-0 h-5 touch-none" />
+          <div ref={rowHeaderBand} className="absolute start-0 top-5 w-11 touch-none" />
         </div>
         <div className="sr-only">
           {[...new Set(reader.map((cell) => cell.row))].map((row) => (

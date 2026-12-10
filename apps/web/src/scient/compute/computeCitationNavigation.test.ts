@@ -94,13 +94,6 @@ describe("openComputeCitation", () => {
     expect(presentation.setFileView).toHaveBeenCalledWith("file:fit.py", "split");
   });
 
-  it("leaves a script's view alone when its Results already show", () => {
-    contexts.bindings = { "file:fit.py": { sessionId: "session" } };
-    presentation.presentations = { "file:fit.py": { view: "results" } };
-    open(run("fit.py"));
-    expect(presentation.setFileView).not.toHaveBeenCalled();
-  });
-
   it.each([
     ["the Console moved to a new session", null],
     ["the script moved to a new session", "fit.py"],

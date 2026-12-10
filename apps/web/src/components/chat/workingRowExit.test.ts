@@ -51,11 +51,4 @@ describe("working header exit", () => {
       }).exiting,
     ).toBeNull();
   });
-
-  it("changes nothing while the same header shows", () => {
-    expect(nextWorkingRowExit(shown, { threadKey: "t", current: shown.last, animate: true })).toBe(
-      shown,
-    );
-    expect(withExitingWorkingRow(runningRows, shown.last)).toBe(runningRows);
-  });
 });

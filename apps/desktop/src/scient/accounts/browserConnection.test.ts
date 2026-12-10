@@ -6,7 +6,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createBrowserConnections,
   parseActivePort,
-  switchSaved,
   type BrowserConnectionDeps,
   type SocketLike,
 } from "./browserConnection.ts";
@@ -106,14 +105,6 @@ describe("parseActivePort", () => {
     expect(parseActivePort("70000\n/devtools/browser/ab")).toBeNull();
     expect(parseActivePort("9222\n/devtools/page/ab")).toBeNull();
     expect(parseActivePort("9222")).toBeNull();
-  });
-});
-
-describe("switchSaved", () => {
-  it("is on only when the browser saved the person's switch on", () => {
-    expect(switchSaved(ON)).toBe(true);
-    expect(switchSaved(JSON.stringify({ devtools: { remote_debugging: {} } }))).toBe(false);
-    expect(switchSaved("{")).toBe(false);
   });
 });
 

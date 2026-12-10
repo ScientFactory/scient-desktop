@@ -33,7 +33,7 @@ export const SOURCES_COLUMN = "mx-auto w-full max-w-[64rem]";
 export const COLLECTION_ROW =
   "group @container/row flex w-full items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-foreground/[0.045]";
 export const COLLECTION_ROW_BUTTON =
-  "flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-1 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-1 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 export function CollectionListRow(props: {
   divided: boolean;
@@ -79,7 +79,7 @@ export function PanelHeader(props: {
         ) : null}
       </div>
       {/* When the row cannot hold everything, the actions wrap to a line of their own. */}
-      {props.action ? <div className="ml-auto min-w-0 max-w-full">{props.action}</div> : null}
+      {props.action ? <div className="ms-auto min-w-0 max-w-full">{props.action}</div> : null}
     </div>
   );
 }

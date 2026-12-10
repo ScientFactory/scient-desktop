@@ -318,6 +318,7 @@ it("round-trips the conflict field and reads its absence as unknown", async () =
   expect(await indexedDbMarkdownDrafts.replace("legacy-field", undefined, legacy)).toBe(true);
   expect(await indexedDbMarkdownDrafts.read("legacy-field")).not.toHaveProperty("conflict");
 });
+
 it("keeps opaque rename ownership, atomic CAS and quota refusal after its journal connection closes", async () => {
   const transactions = vi.spyOn(IDBDatabase.prototype, "transaction");
   const { readMetadataRename, replaceMetadataRename } = indexedDbMarkdownDrafts;

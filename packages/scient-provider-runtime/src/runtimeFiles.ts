@@ -187,6 +187,7 @@ const SYSTEM_ERROR_CLASSES: Readonly<Record<string, ManagedRuntimeFailureClass>>
   EACCES: "permission",
   EPERM: "permission",
   EROFS: "permission",
+  EBUSY: "busy",
   ETIMEDOUT: "timeout",
   ECONNRESET: "network",
   ECONNREFUSED: "network",

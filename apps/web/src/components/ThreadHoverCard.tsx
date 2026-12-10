@@ -3,7 +3,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { TooltipPopup } from "./ui/tooltip";
 import { cn } from "~/lib/utils";
 
-const HOVER_CARD_CLASS_NAME = "max-w-80 text-left whitespace-normal";
+const HOVER_CARD_CLASS_NAME = "max-w-80 text-start whitespace-normal";
 
 export function ThreadHoverCardPopup({ className, ...props }: ComponentProps<typeof TooltipPopup>) {
   return (
@@ -48,7 +48,7 @@ export function ThreadHoverCard({
       <div className="min-w-0 truncate text-xs leading-tight font-medium text-foreground">
         {title}
       </div>
-      <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">{children}</div>
+      <div className="grid gap-1.5 ps-0.5 text-xs text-muted-foreground">{children}</div>
       {footer}
     </div>
   );

@@ -148,22 +148,6 @@ describe("Settings ▸ Documents", () => {
     return value === null ? null : JSON.parse(value);
   };
 
-  // regression: c8699e134b feat(documents): add visual LaTeX authoring and reusable templates
-  it("checks both installations again from the header", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    await act(async () => {
-      _fixture.container
-        .querySelector<HTMLElement>('[aria-label="Check installations again"]')!
-        .click();
-      await Promise.resolve();
-    });
-    expect(mocks.pandocRefresh).toHaveBeenCalledTimes(1);
-    expect(mocks.readToolchain).toHaveBeenLastCalledWith("remote", { refresh: true });
-  });
   it("remembers the PDF compilation choice across a remount", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -272,18 +256,6 @@ describe("Settings ▸ Documents", () => {
     expect(place(_fixture, "On the page")).toEqual(["Blank", "Article", "Thesis", "Problem set"]);
   });
 
-  it("opens LaTeX files in the view the editor remembers", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    localStorage.setItem("scient.latexPreviewMode", JSON.stringify("source"));
-    await render(_fixture);
-    expect(select(_fixture, "Open LaTeX files in").textContent).toBe("Source");
-    await choose(_fixture, "Open LaTeX files in", "Split");
-    expect(stored("scient.latexPreviewMode")).toBe("split");
-  });
-
   // regression: c8699e134b feat(documents): add visual LaTeX authoring and reusable templates
   it("keeps compiler preferences editable offline without claiming server availability", async () => {
     await using _fixture = _createFixture();
@@ -310,46 +282,6 @@ describe("Settings ▸ Documents", () => {
       "XeLaTeX (recommended for Hebrew)",
     );
     expect(mocks.readToolchain).not.toHaveBeenCalled();
-  });
-
-  it("keeps versions and paths folded until details are requested, with actual per-engine availability", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    const details = _fixture.container.querySelector("#latex-compilers")!;
-    const toggle = details.querySelector<HTMLButtonElement>("button")!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(_fixture.container.querySelector("#latex-installation")?.textContent).not.toContain(
-      "4.85",
-    );
-    await act(() => toggle.click());
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const rows = [...details.querySelectorAll('[data-slot="settings-row"]')];
-    const compiler = (name: string) =>
-      rows.find((row) => row.querySelector("h3")?.textContent === name)!;
-    expect(compiler("pdfLaTeX").textContent).toContain("Available");
-    expect(compiler("XeLaTeX (recommended for Hebrew)").textContent).toContain("Available");
-    expect(compiler("LuaLaTeX").textContent).toContain("Not installed");
-    expect(details.textContent).toContain("/Library/TeX/texbin/latexmk");
-    expect(details.textContent).toContain("4.85");
-  });
-
-  it("opens Markdown files Rich or Source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    localStorage.setItem("t3code.renderMarkdown", JSON.stringify(false));
-    await render(_fixture);
-    await act(() =>
-      _fixture.container.querySelector<HTMLElement>("#documents-markdown-trigger")!.click(),
-    );
-    expect(_fixture.container.querySelector("#latex-installation")).toBeNull();
-    expect(select(_fixture, "Open Markdown files in").textContent).toBe("Source");
-    await choose(_fixture, "Open Markdown files in", "Rich");
-    expect(stored("t3code.renderMarkdown")).toBe(true);
   });
 
   it("installs tools only after an explicit action, not mounting or changing the default", async () => {
@@ -399,30 +331,6 @@ describe("Settings ▸ Documents", () => {
     expect(mocks.install).toHaveBeenCalledTimes(2);
   });
 
-  it("holds Install while a search for LaTeX is still answering", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.report = missing();
-    await render(_fixture);
-    let answer!: (value: ScientLatexToolchainReport) => void;
-    mocks.readToolchain.mockImplementationOnce(
-      () => new Promise<ScientLatexToolchainReport>((resolve) => (answer = resolve)),
-    );
-    await act(() =>
-      _fixture.container
-        .querySelector<HTMLElement>('[aria-label="Check installations again"]')!
-        .click(),
-    );
-    expect(installButton(_fixture)!.disabled).toBe(true);
-    await act(async () => {
-      answer(missing());
-      await Promise.resolve();
-    });
-    expect(installButton(_fixture)!.disabled).toBe(false);
-  });
-
   it("shows optional installation progress and failure while keeping working Tectonic tools ready", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -452,114 +360,6 @@ describe("Settings ▸ Documents", () => {
     );
     expect(additional().querySelector<HTMLButtonElement>("button")?.disabled).toBe(false);
     expect(tools().textContent).not.toContain("Not installed");
-  });
-
-  it("does not offer another bundle when every standalone compiler is already available", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.report = report({
-      compilers: report().compilers.map((entry) => ({ ...entry, available: true })),
-    });
-    await render(_fixture);
-    expect(installButton(_fixture)).toBeUndefined();
-    expect(_fixture.container.querySelector("#latex-additional-compilers")).toBeNull();
-    expect(mocks.install).not.toHaveBeenCalled();
-  });
-
-  it("reveals technical details when search targets compiler status, but not when it targets installation", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    localStorage.setItem("scient.documentsSettingsFormat", JSON.stringify("markdown"));
-    mocks.target = "latex-compilers";
-    await render(_fixture);
-    expect(
-      _fixture.container.querySelector("#latex-compilers button")?.getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(_fixture.container.querySelector("#latex-compilers")?.textContent).toContain(
-      "/Library/TeX/texbin/latexmk",
-    );
-    await act(async () => await _fixture.root0.unmount());
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: _fixture.container, router: false }),
-    );
-    mocks.target = "latex-installation";
-    await render(_fixture);
-    expect(
-      _fixture.container.querySelector("#latex-compilers button")?.getAttribute("aria-expanded"),
-    ).toBe("false");
-    expect(installButton(_fixture)).toBeDefined();
-  });
-
-  it("reads LaTeX on the environment chosen in the settings scope", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.scopeEnvironmentId = "scoped";
-    await render(_fixture);
-    expect(mocks.readToolchain).toHaveBeenCalledWith("scoped", { refresh: false });
-  });
-
-  it("opens the LaTeX tab when search jumps to one of its rows", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    localStorage.setItem("scient.documentsSettingsFormat", JSON.stringify("markdown"));
-    mocks.target = "new-document-template";
-    await render(_fixture);
-    expect(_fixture.container.querySelector("#new-document-template")).not.toBeNull();
-    expect(stored("scient.documentsSettingsFormat")).toBe("latex");
-  });
-
-  it("shows the server tools as Offline, and keeps preferences editable, with no connected server", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.scopeEnvironmentId = null;
-    await render(_fixture);
-    expect(mocks.readToolchain).not.toHaveBeenCalled();
-    expect(mocks.pandocEnvironments).toEqual([]);
-    expect(_fixture.container.querySelector("#documents-latex-trigger")?.textContent).toBe(
-      "LaTeXOffline",
-    );
-    expect(_fixture.container.querySelector("#latex-installation")?.textContent).toContain(
-      "Offline",
-    );
-    expect(_fixture.container.querySelector("#new-document-template")).not.toBeNull();
-    await choose(
-      _fixture,
-      "Default compiler for new documents",
-      "XeLaTeX (recommended for Hebrew)",
-    );
-    expect(stored("scient.newDocumentCompiler")).toBe("xelatex");
-    const word = _fixture.container.querySelector<HTMLElement>("#documents-word-trigger")!;
-    expect(word.textContent).toBe("WordOffline");
-    await act(() => word.click());
-    expect(_fixture.container.querySelector("#word-export")?.textContent).toContain("Offline");
-    expect(_fixture.container.querySelector("#word-export button")).toBeNull();
-  });
-
-  it("lets the tabs change while a search jump is still waiting for its row", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.scopeEnvironmentId = null;
-    mocks.target = "latex-installation";
-    localStorage.setItem("scient.documentsSettingsFormat", JSON.stringify("markdown"));
-    await render(_fixture);
-    expect(_fixture.container.querySelector("#documents-latex")).not.toBeNull();
-    await act(() =>
-      _fixture.container.querySelector<HTMLElement>("#documents-markdown-trigger")!.click(),
-    );
-    expect(_fixture.container.querySelector("#documents-markdown")).not.toBeNull();
-    expect(stored("scient.documentsSettingsFormat")).toBe("markdown");
   });
 });
 

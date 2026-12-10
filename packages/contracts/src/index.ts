@@ -1,4 +1,5 @@
 export * from "./baseSchemas.ts";
+export * from "./canonicalDigest.ts";
 export * from "./assistantCitations.ts";
 export * from "./fileCitations.ts";
 export * from "./composerContext.ts";
@@ -210,3 +211,4 @@ export * from "./scient/workspaceEntryChanges.ts";
 export * from "./scient/checkpointRewind.ts";
 // SCIENT-FORK:END
 export * from "./transcriptionWords.ts";
+export * from "./readAloud.ts";

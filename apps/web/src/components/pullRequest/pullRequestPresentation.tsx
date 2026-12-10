@@ -275,9 +275,7 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
   );
 }
 
-export function pullRequestCheckStatusPresentation(
-  check: Pick<PullRequestCheck, "status" | "outcome">,
-) {
+function pullRequestCheckStatusPresentation(check: Pick<PullRequestCheck, "status" | "outcome">) {
   return check.outcome === "warning"
     ? WARNING_CHECK_PRESENTATION
     : CHECK_STATUS_PRESENTATION[check.status];
@@ -476,7 +474,7 @@ export function PullRequestReviewOutcomeAvatarBadge({
       aria-hidden
       strokeWidth={3}
       className={cn(
-        "absolute -right-1 -bottom-1 size-3 text-background",
+        "absolute -end-1 -bottom-1 size-3 text-background",
         presentation.fillClassName,
         stale && "opacity-50",
       )}
@@ -614,13 +612,22 @@ export function PullRequestDiffStat({
   deletions: number;
   className?: string;
 }) {
+  const gt = useGT();
   if (additions === 0 && deletions === 0) {
     return null;
   }
   return (
-    <span className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}>
-      <span className="text-diff-addition-foreground">+{formatDiffCount(additions)}</span>
-      <span className="text-diff-deletion">-{formatDiffCount(deletions)}</span>
+    <span
+      role="group"
+      aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
+      className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
+    >
+      <span dir="ltr" aria-hidden="true" className="text-diff-addition-foreground">
+        +{formatDiffCount(additions)}
+      </span>
+      <span dir="ltr" aria-hidden="true" className="text-diff-deletion">
+        -{formatDiffCount(deletions)}
+      </span>
     </span>
   );
 }

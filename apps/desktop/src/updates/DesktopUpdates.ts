@@ -95,6 +95,9 @@ function autoDownloadRetryDelay(failures: number): Duration.Duration {
   return AUTO_DOWNLOAD_RETRY_DELAYS[index] ?? Duration.hours(4);
 }
 // SCIENT-FORK:END
+// The Windows installer can take over a minute to replace the app (Defender scans the payload), and
+// an old-version launch in that window is not a failed install.
+const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
@@ -482,6 +485,22 @@ export const make = Effect.gen(function* () {
       readonly nextAttemptAt: number;
     }>(),
   );
+  /** Records a failed background download of `version` and returns the wait before a retry. */
+  const scheduleDownloadRetry = Effect.fn("desktop.updates.scheduleDownloadRetry")(function* (
+    version: string | null,
+    failures: number,
+  ) {
+    const delay = autoDownloadRetryDelay(failures);
+    yield* Ref.set(
+      autoDownloadBackoffRef,
+      Option.some({
+        version,
+        failures,
+        nextAttemptAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(delay),
+      }),
+    );
+    return delay;
+  });
   // SCIENT-FORK:END
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
@@ -1037,15 +1056,7 @@ export const make = Effect.gen(function* () {
           Option.isSome(backoff) && backoff.value.version === version
             ? backoff.value.failures + 1
             : 1;
-        const delay = autoDownloadRetryDelay(failures);
-        yield* Ref.set(
-          autoDownloadBackoffRef,
-          Option.some({
-            version,
-            failures,
-            nextAttemptAt: (yield* Clock.currentTimeMillis) + Duration.toMillis(delay),
-          }),
-        );
+        const delay = yield* scheduleDownloadRetry(version, failures);
         yield* logUpdaterInfo("background update download failed; retrying later", {
           version,
           failures,
@@ -1194,20 +1205,38 @@ export const make = Effect.gen(function* () {
     );
   // SCIENT-FORK:END
 
-  const readNotAppliedInstallVersion = fileSystem.readFileString(installRecordPath).pipe(
-    Effect.flatMap(decodeInstallRecord),
-    Effect.option,
-    // SCIENT-FORK: the outcome of the install a previous run handed over.
-    Effect.tap((record) => (Option.isSome(record) ? reportInstall(record.value) : Effect.void)),
-    Effect.map((record) =>
-      Option.flatMap(record, (value) =>
-        Option.fromNullishOr(resolveNotAppliedInstallVersion(value, environment.appVersion)),
+  const readNotAppliedInstall = Effect.gen(function* () {
+    const record = yield* fileSystem
+      .readFileString(installRecordPath)
+      .pipe(Effect.flatMap(decodeInstallRecord), Effect.option);
+    const version = Option.flatMap(record, (value) =>
+      Option.fromNullishOr(resolveNotAppliedInstallVersion(value, environment.appVersion)),
+    );
+    if (Option.isNone(record) || Option.isNone(version)) {
+      // SCIENT-FORK: the outcome of the install a previous run handed over.
+      if (Option.isSome(record)) yield* reportInstall(record.value);
+      yield* removeInstallRecord;
+      return { version, pendingMs: 0 };
+    }
+    const { startedAt } = record.value;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const pendingMs =
+      startedAt === undefined || !Number.isFinite(startedAt)
+        ? 0
+        : Math.min(INSTALL_APPLY_GRACE_MS, Math.max(0, startedAt + INSTALL_APPLY_GRACE_MS - now));
+    // SCIENT-FORK: an install still inside its grace is not reported as not applied yet.
+    if (pendingMs === 0) yield* reportInstall(record.value);
+    return { version, pendingMs };
+  });
+  const flagNotAppliedInstall = (version: string) =>
+    Ref.set(notAppliedVersionRef, Option.some(version)).pipe(
+      Effect.andThen(
+        logUpdaterWarning("the last update install did not apply", {
+          version: environment.appVersion,
+          targetVersion: version,
+        }),
       ),
-    ),
-    Effect.tap((notAppliedVersion) =>
-      Option.isNone(notAppliedVersion) ? removeInstallRecord : Effect.void,
-    ),
-  );
+    );
 
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
     Ref.get(notAppliedVersionRef).pipe(
@@ -1267,15 +1296,7 @@ export const make = Effect.gen(function* () {
     yield* removeUpdateInProgressMarker;
     yield* removeInstallRecord;
     if (retryDownload) {
-      yield* Ref.set(
-        autoDownloadBackoffRef,
-        Option.some({
-          version: (yield* Ref.get(updateStateRef)).availableVersion,
-          failures: 1,
-          nextAttemptAt:
-            (yield* Clock.currentTimeMillis) + Duration.toMillis(autoDownloadRetryDelay(1)),
-        }),
-      );
+      yield* scheduleDownloadRetry((yield* Ref.get(updateStateRef)).availableVersion, 1);
     }
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
@@ -1932,13 +1953,26 @@ export const make = Effect.gen(function* () {
         );
       }
 
-      const notAppliedVersion = yield* readNotAppliedInstallVersion;
-      yield* Ref.set(notAppliedVersionRef, notAppliedVersion);
-      if (Option.isSome(notAppliedVersion)) {
-        yield* logUpdaterWarning("the last update install did not apply", {
-          version: environment.appVersion,
-          targetVersion: notAppliedVersion.value,
-        });
+      const notAppliedInstall = yield* readNotAppliedInstall;
+      if (Option.isSome(notAppliedInstall.version)) {
+        if (notAppliedInstall.pendingMs === 0) {
+          yield* flagNotAppliedInstall(notAppliedInstall.version.value);
+        } else {
+          // Decide once the installer has had time to finish; it usually ends this process first.
+          yield* Effect.sleep(Duration.millis(notAppliedInstall.pendingMs)).pipe(
+            Effect.andThen(readNotAppliedInstall),
+            Effect.flatMap(({ version, pendingMs }) =>
+              Option.isNone(version) || pendingMs > 0
+                ? Effect.void
+                : flagNotAppliedInstall(version.value).pipe(
+                    Effect.andThen(
+                      updateState((state) => ({ ...state, notAppliedVersion: version.value })),
+                    ),
+                  ),
+            ),
+            Effect.forkScoped,
+          );
+        }
       }
 
       if (

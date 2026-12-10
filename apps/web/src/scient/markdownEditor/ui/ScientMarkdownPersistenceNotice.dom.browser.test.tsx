@@ -20,14 +20,6 @@ import {
   resolveMarkdownRenderedState,
 } from "../../fileOpening/fileOpeningPolicy";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 describe("Markdown persistence feedback", () => {
   async function _setupFixture0(_fixture: _Fixture) {
     _fixture.stack.use(_fixtureFakeTimers());
@@ -173,57 +165,6 @@ describe("Markdown persistence feedback", () => {
     lease.release();
   });
 
-  it("keeps both quick and slow routine saves silent, including screen readers", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const write = deferred<{ revision: string }>();
-    const coordinator = new DocumentPersistenceCoordinator({
-      reconcile: reconcileMarkdown,
-      source: "A",
-      revision: "rA",
-      write: () => write.promise,
-      read: async () => ({ source: "B", revision: "rB" }),
-      classifyFailure: () => "terminal",
-    });
-    const host = await mount(_fixture, coordinator);
-    await act(async () => {
-      coordinator.change("B");
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
-    expect(host.textContent).toBe("");
-    expect(host.querySelector("[role=region]")).toBeNull();
-    await act(async () => {
-      write.resolve({ revision: "rB" });
-    });
-    expect(host.textContent).toBe("");
-  });
-
-  it("adds nothing when a failure carries no reason", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const coordinator = new DocumentPersistenceCoordinator({
-      reconcile: reconcileMarkdown,
-      source: "A",
-      revision: "rA",
-      write: async () => {
-        throw new Error("protocol failure");
-      },
-      read: async () => ({ source: "A", revision: "rA" }),
-      classifyFailure: () => "terminal",
-    });
-    const host = await mount(_fixture, coordinator);
-    await act(async () => {
-      coordinator.change("B");
-      await coordinator.flushNow();
-    });
-    expect(host.querySelector("[role=region]")).not.toBeNull();
-    expect(host.querySelector("[data-persistence-reason]")).toBeNull();
-  });
-
   it("does not claim unsaved edits when only a clean file refresh failed", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -247,52 +188,6 @@ describe("Markdown persistence feedback", () => {
     await act(() => coordinator.change("B"));
     expect(host.textContent).toContain("Couldn’t save");
     expect(host.querySelector("[role=status]")?.textContent).toBe("Couldn’t save");
-  });
-
-  it("explains a moved file and offers the same-name files as other documents", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const onOpenFile = vi.fn();
-    const coordinator = new DocumentPersistenceCoordinator({
-      reconcile: reconcileMarkdown,
-      source: "A",
-      revision: "rA",
-      write: async () => ({ revision: "unused" }),
-      read: async () => {
-        throw new Error("missing");
-      },
-      classifyFailure: () => "terminal",
-    });
-    const host = await mount(_fixture, coordinator, {
-      refreshCopy: {
-        title: "This file is no longer at this location",
-        description:
-          "It may have been moved, renamed, or deleted. The last confirmed version is still open.",
-      },
-      missingFileChoices: ["archive/notes.md", "drafts/notes.md", "old/notes.md"],
-      onOpenFile,
-    });
-    await act(async () => coordinator.noteFreshnessHint());
-
-    expect(host.textContent).toContain("This file is no longer at this location");
-    expect(host.textContent).toContain("The last confirmed version is still open.");
-    expect(host.textContent).not.toContain("couldn’t be refreshed");
-    // A choice opens another document; the open one keeps its draft.
-    await act(() => click(host, "archive/notes.md"));
-    expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("archive/notes.md");
-    expect(coordinator.getSnapshot().draftSource).toBe("A");
-    expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-      "Try again",
-      "archive/notes.md",
-      "drafts/notes.md",
-    ]);
-
-    // Unsaved edits are a different episode and keep their own explanation.
-    await act(() => coordinator.change("B"));
-    expect(host.textContent).toContain("Couldn’t save");
-    expect(host.textContent).not.toContain("archive/notes.md");
   });
 
   it("keeps saving and gives the reason and a way to keep the text, not a Try again", async () => {

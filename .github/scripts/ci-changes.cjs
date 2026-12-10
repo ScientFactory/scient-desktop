@@ -27,7 +27,7 @@ const EXTRA_OWNERS = [
   [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
-  [/^native\/libghostty-vt\//, ["@t3tools/web"]],
+  [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
   // SCIENT-FORK:START — undeclared cross-package and doc-reader test edges for local tooling.
@@ -42,6 +42,19 @@ const EXTRA_OWNERS = [
   [/^apps\/mobile\/src\/lib\/threadActivity\.ts$/, ["t3"]],
   [/^packages\/client-runtime\/src\/state\//, ["t3"]],
   // SCIENT-FORK:END
+  // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
+  [/^apps\/mobile\/gt\.config\.json$/, ["@t3tools/mobile-nitro"]],
+  [/^apps\/mobile\/src\/i18n\/translations\//, ["@t3tools/mobile-nitro"]],
+  [/^apps\/mobile\/assets\//, ["@t3tools/mobile-nitro"]],
+  [
+    /^apps\/mobile\/src\/features\/(browser\/preview-stream|devices\/device-stream)\.browser\.ts$/,
+    ["@t3tools/mobile-nitro"],
+  ],
+  [/^apps\/mobile\/modules\/(t3-highlights|t3-terminal)\//, ["@t3tools/mobile-nitro"]],
+  [
+    /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
+    ["@t3tools/mobile-nitro"],
+  ],
 ];
 // SCIENT-FORK:START — test-only reverse-seam consumers included in `affected` for local testing
 // without expanding hosted `release_smoke` ownership.

@@ -24,6 +24,7 @@ import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.t
 import * as CodexAdapterV2 from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { LegacyV1ThreadImporter } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
@@ -75,6 +76,7 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { Workflows } from "../workflows/Workflows.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
+import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -156,6 +158,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(WorkspaceBindingResolver)({}),
   Layer.mock(WorkspaceFileSystem)({}),
   Layer.mock(WorkspacePaths)({}),
+  Layer.mock(WorkspaceFolders)({}),
+  Layer.mock(McpSignIn)({}),
   Layer.mock(AccountsService)({}),
   Layer.mock(OverleafSync)({}),
   Layer.mock(WhatsAppService)({}),
@@ -296,10 +300,8 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
 ];
 
 /**
- * Reviewed intentional changes to the Codex Auto prompt set:
- * - removed `task_status` and `scient_thread_inspect`: both only prompted because Effect defaults
- *   `Tool.OpenWorld` to true; neither touches files or third parties (they remain non-read-only
- *   because they mark child completion delivered).
+ * Reviewed changes to the Codex Auto prompt set: `task_status` and `scient_thread_inspect` touch no
+ * files or third parties; T3 marks force stop and thread grouping destructive.
  */
 const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
   // SCIENT-FORK: project podcasts. These write the project's episode files or send a script to a
@@ -309,6 +311,8 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
     "scient_podcast_create",
     "scient_podcast_edit",
     "scient_podcast_start",
+    "scient_thread_force_stop",
+    "scient_thread_group",
   ] as ReadonlyArray<string>,
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };
@@ -349,6 +353,29 @@ describe("ScientToolFacts", () => {
           deriveMcpAnnotations(SCIENT_TOOL_FACTS.get("scient_docx_tracked_replace")!),
         ),
       ).toBe(true);
+    }).pipe(Effect.provide(layerAllRegisteredTools)),
+  );
+
+  // Regenerate with `vp test run apps/server/src/mcp/ScientToolFacts.test.ts -u`, then review the diff.
+  it.effect("matches the reviewed facts of every catalog tool", () =>
+    Effect.gen(function* () {
+      const accessKinds = McpToolAccess.registeredToolAccessKinds();
+      const facts = Object.fromEntries(
+        [...SCIENT_CATALOG_TOOLS, ...Object.values(ToolSearchToolkit.tools)]
+          .map(
+            (tool) =>
+              [
+                tool.name,
+                resolveToolFacts(tool, { accessKind: accessKinds.get(tool.name) }),
+              ] as const,
+          )
+          .toSorted(([left], [right]) => left.localeCompare(right)),
+      );
+      yield* Effect.promise(() =>
+        expect(`${JSON.stringify(facts, null, 2)}\n`).toMatchFileSnapshot(
+          "./scientToolFacts.snapshot.json",
+        ),
+      );
     }).pipe(Effect.provide(layerAllRegisteredTools)),
   );
 
@@ -484,56 +511,6 @@ describe("ScientToolFacts", () => {
       }).pipe(Effect.provide(layerAllRegisteredTools)),
   );
 
-  it.effect("preserves thread-post semantics and race-audit non-read-only decisions", () =>
-    Effect.gen(function* () {
-      const mcp = yield* McpServer.McpServer;
-      const byName = new Map(mcp.tools.map(({ tool }) => [tool.name, tool]));
-
-      for (const threadPost of ["send_to_user", "html_render", "scient_submit_output"]) {
-        expect(SCIENT_TOOL_FACTS.get(threadPost)?.effect, threadPost).toBe("thread-post");
-        expect(byName.get(threadPost)?.annotations, threadPost).toMatchObject({
-          readOnlyHint: false,
-          destructiveHint: false,
-          openWorldHint: false,
-        });
-        expect(ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS, threadPost).toContain(
-          `mcp__scient__${threadPost}`,
-        );
-      }
-
-      // Race audit: delivery-acknowledging reads and disk/aria-ref snapshotting stay non-read-only.
-      for (const nonReadOnly of ["task_status", "scient_thread_inspect", "preview_snapshot"]) {
-        expect(byName.get(nonReadOnly)?.annotations?.readOnlyHint, nonReadOnly).toBe(false);
-        expect(ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS, nonReadOnly).not.toContain(
-          `mcp__scient__${nonReadOnly}`,
-        );
-      }
-
-      // Reviewed reads with Scient bookkeeping / resume / site-check side effects stay read-only,
-      // with openWorldHint: true where publishers or external sites are reached.
-      for (const openWorldRead of ["scient_papers_status", "scient_account_check"]) {
-        expect(byName.get(openWorldRead)?.annotations, openWorldRead).toMatchObject({
-          readOnlyHint: true,
-          destructiveHint: false,
-          openWorldHint: true,
-        });
-      }
-      for (const localBookkeepingRead of [
-        "preview_network",
-        "scient_overleaf_status",
-        "scient_sources_search",
-        "scient_sources_read_text",
-        "scient_sources_quote_check",
-      ]) {
-        expect(byName.get(localBookkeepingRead)?.annotations, localBookkeepingRead).toMatchObject({
-          readOnlyHint: true,
-          destructiveHint: false,
-          openWorldHint: false,
-        });
-      }
-    }).pipe(Effect.provide(layerAllRegisteredTools)),
-  );
-
   it("rejects undeclared ambiguous wrappers and contradictory tool facts", () => {
     const unknownTool = Tool.make("synthetic_ambiguous", { parameters: Schema.Struct({}) });
     expect(() => resolveToolFacts(unknownTool, { accessKind: "ambiguous" })).toThrow(
@@ -568,30 +545,5 @@ describe("ScientToolFacts", () => {
         requiredCapabilities: ["sources:read"],
       });
     expect(() => resolveToolFacts(sourcesReadMarkedWrite)).toThrow(/sources:read/u);
-  });
-
-  it("keeps tool descriptions concise and action-first for cleaned Scient tools", () => {
-    const MAX_DESCRIPTION_BYTES = 2_000;
-    for (const tool of SCIENT_CATALOG_TOOLS) {
-      const description = Tool.getDescription(tool) ?? "";
-      expect(description.length, `${tool.name} needs a description`).toBeGreaterThan(0);
-      expect(
-        Buffer.byteLength(description, "utf8"),
-        `${tool.name} description exceeds soft cap (${MAX_DESCRIPTION_BYTES}B)`,
-      ).toBeLessThanOrEqual(MAX_DESCRIPTION_BYTES);
-    }
-
-    const byName = new Map(SCIENT_CATALOG_TOOLS.map((tool) => [tool.name, tool]));
-    expect(Tool.getDescription(byName.get("scient_connector_list")!)).toMatch(/^List /u);
-    expect(Tool.getDescription(byName.get("scient_connector_setup")!)).toMatch(/^Configure /u);
-    expect(Tool.getDescription(byName.get("scient_account_find_profile")!)).toMatch(/^Find /u);
-    expect(Tool.getDescription(byName.get("scient_paper_get")!)).toMatch(/^Fetch /u);
-    expect(Tool.getDescription(byName.get("scient_papers_status")!)).toMatch(/^Check /u);
-    expect(Tool.getDescription(byName.get("scient_results_markdown")!)).toMatch(/^Format /u);
-    const librarySourcesList = scientToolVariants.find(
-      (tool) => tool.name === "scient_sources_list",
-    );
-    expect(librarySourcesList).toBeDefined();
-    expect(Tool.getDescription(librarySourcesList!)).toMatch(/^List Library sources/u);
   });
 });

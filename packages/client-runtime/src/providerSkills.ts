@@ -10,6 +10,8 @@ import {
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
+// SCIENT-FORK: turned-off skills leave the composer's menus.
+import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
@@ -21,6 +23,11 @@ const SCIENT_SKILL_PATH_PREFIX = "scient://skills/";
 
 function normalizePathSeparators(pathValue: string): string {
   return pathValue.replaceAll("\\", "/");
+}
+
+/** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
+export function providerSkillSearchText(value: string | undefined): string {
+  return value?.toLowerCase().normalize("NFC") ?? "";
 }
 
 export function dedupeProviderSkillsByName(
@@ -62,11 +69,14 @@ export function getProviderSkillsForSlashMenu(
     : [];
 }
 
+/** Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are. */
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
-  visibleSkills: ReadonlyArray<ServerProviderSkill>,
+  skills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSlashCommand[] {
-  const skillNames = new Set(visibleSkills.map((skill) => skill.name.trim().toLowerCase()));
+  const skillNames = new Set(
+    skills.filter(isProviderSkillUserInvocable).map((skill) => skill.name.trim().toLowerCase()),
+  );
   return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
 }
 
@@ -136,26 +146,42 @@ export function isGlobalProviderSkill(skill: Pick<ServerProviderSkill, "path" | 
   return source !== "repo" && source !== "project";
 }
 
+// SCIENT-FORK:START — the composer offers the skills the server's turn scope does.
 /** Merge the contextual Scient inventory into one provider's composer menu. */
 export function mergeEffectiveProviderSkills(input: {
   readonly provider: ProviderDriverKind;
   readonly providerSkills: ReadonlyArray<ServerProviderSkill>;
   readonly inventory: ScientSkillInventory | null;
   readonly includeContextualProviderSkills?: boolean;
+  /** Skills turned off in Settings, the project or the thread. */
+  readonly disabledSkills?: ReadonlyArray<string>;
+  /** `enabledNativeSkillNamesForCwd`; defaults to the enabled provider skills listed. */
+  readonly nativeSkillNames?: ReadonlyArray<string>;
 }): ReadonlyArray<ServerProviderSkill> {
   const { inventory, provider, providerSkills } = input;
-  const visibleProviderSkills = input.includeContextualProviderSkills
-    ? providerSkills
-    : providerSkills.filter(isGlobalProviderSkill);
+  const disabledSkills = input.disabledSkills ?? [];
+  const visibleProviderSkills = (
+    input.includeContextualProviderSkills
+      ? providerSkills
+      : providerSkills.filter(isGlobalProviderSkill)
+  ).filter((skill) => !isSkillDisabled(disabledSkills, skill.name));
   if (!inventory?.supportedProviders.includes(provider)) return visibleProviderSkills;
 
   // Provider-native behavior remains authoritative. A Scient skill with the
-  // same visible name is withheld so `$name` can never route ambiguously.
+  // same name as an enabled native one is withheld so `$name` can never route ambiguously.
   const occupiedNames = new Set(
-    visibleProviderSkills.map((skill) => skill.name.trim().toLowerCase()),
+    (
+      input.nativeSkillNames ??
+      visibleProviderSkills.filter((skill) => skill.enabled).map((skill) => skill.name)
+    ).map((name) => name.trim().toLowerCase()),
   );
   const scientSkills = inventory.skills
-    .filter((skill) => skill.active && !occupiedNames.has(skill.name.trim().toLowerCase()))
+    .filter(
+      (skill) =>
+        skill.active &&
+        !isSkillDisabled(disabledSkills, skill.name) &&
+        !occupiedNames.has(skill.name.trim().toLowerCase()),
+    )
     .map((skill): ServerProviderSkill => ({
       name: skill.name,
       description: skill.description,
@@ -169,6 +195,7 @@ export function mergeEffectiveProviderSkills(input: {
     ? visibleProviderSkills
     : [...visibleProviderSkills, ...scientSkills];
 }
+// SCIENT-FORK:END
 
 function resolveProviderWorkspaceSnapshot(
   provider: ServerProvider,
@@ -178,6 +205,7 @@ function resolveProviderWorkspaceSnapshot(
   return provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
 }
 
+// SCIENT-FORK: exported for Scient's server inventory generation tests.
 export function hasCompleteProviderWorkspaceSnapshot(
   provider: ServerProvider | null | undefined,
   cwd: string | null | undefined,

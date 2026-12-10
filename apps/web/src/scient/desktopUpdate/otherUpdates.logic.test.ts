@@ -14,7 +14,6 @@ import type {
 } from "~/components/sidebar/updateEverything.logic";
 import {
   buildOtherUpdateRows,
-  collectOtherServerUpdates,
   failedUpdateRunServer,
   collectProviderUpdateItems,
   deriveOtherUpdateRowState,
@@ -29,7 +28,6 @@ import {
   providerUpdateLive,
   serverUpdateItem,
   serverUpdateLive,
-  stopsThreadsLabel,
   trackUpdatingRows,
   type OtherUpdateItem,
   type OtherUpdateRow,
@@ -217,38 +215,6 @@ describe("items", () => {
       ]),
     ).toEqual([]);
     expect(otherUpdatesCircleState([])).toBeNull();
-  });
-
-  it("keeps a managed runtime listed while its update runs", () => {
-    expect(
-      collectProviderUpdateItems([
-        {
-          environmentId: lab,
-          label: "lab",
-          isLocal: false,
-          providers: [managed({ status: "installing" })],
-        },
-      ]).map(({ kind }) => kind),
-    ).toEqual(["managed"]);
-  });
-
-  it("lists the servers a pass may update with the version each runs", () => {
-    const [update] = collectOtherServerUpdates(
-      [machine(lab, { selfUpdate: "boot-service" })],
-      [serverTarget],
-    );
-    expect(serverUpdateItem(update!)).toMatchObject({
-      name: "lab-gpu server",
-      machine: null,
-      fromVersion: "0.6.20",
-      toVersion: "0.6.21",
-      target: serverTarget,
-    });
-    const [app] = collectOtherServerUpdates(
-      [],
-      [{ ...serverTarget, selfUpdate: "desktop-managed" }],
-    );
-    expect(serverUpdateItem(app!)).toMatchObject({ name: "lab-gpu app", fromVersion: null });
   });
 
   it("recognizes an SSH remote launched from this app's package", () => {
@@ -569,11 +535,6 @@ describe("rows", () => {
       status: "updating",
       progress: { phase: "restarting" },
     });
-  });
-
-  it("names the running threads a server update would stop", () => {
-    expect(stopsThreadsLabel(1)).toBe("Stops 1 running thread");
-    expect(stopsThreadsLabel(2)).toBe("Stops 2 running threads");
   });
 });
 

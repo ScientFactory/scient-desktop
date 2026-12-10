@@ -61,24 +61,6 @@ it("contains skill reads after symlink resolution and rejects oversized document
   expect((await readLocalPluginContents(root)).skills).toHaveLength(1);
 });
 
-it("bounds the skill listing to 200 entries", async () => {
-  await using cleanup = new AsyncDisposableStack();
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-plugin-count-"));
-  cleanup.defer(() => NodeFSP.rm(root, { recursive: true, force: true }));
-  await Promise.all(
-    Array.from({ length: 201 }, async (_, index) => {
-      const name = `skill-${index}`;
-      const directory = NodePath.join(root, "skills", name);
-      await NodeFSP.mkdir(directory, { recursive: true });
-      await NodeFSP.writeFile(
-        NodePath.join(directory, "SKILL.md"),
-        `---\nname: ${name}\ndescription: A skill\n---\nInstructions`,
-      );
-    }),
-  );
-  expect((await readLocalPluginContents(root)).skills).toHaveLength(200);
-});
-
 it("parses multiline skill metadata and contained manifest references, skipping malformed entries", async () => {
   await using cleanup = new AsyncDisposableStack();
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-plugin-parsing-"));

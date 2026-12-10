@@ -331,6 +331,7 @@ jobs:
             packages/tailscale \
             packages/provider-fx \
             apps/server/src/provider/AntigravityInstallation.ts \
+            apps/server/src/provider/localBinaryProbe.ts \
             apps/server/src/provider/runtimeFilesystem.ts \
             apps/server/src/provider/antigravityRelease.ts \
             apps/server/src/provider/antigravityCliRelease.ts \
@@ -357,6 +358,7 @@ jobs:
             apps/server/src/secrets/SecretResolver.ts \
             apps/server/src/scient/projectScope/WorkspaceAuthorityRevision.ts \
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
+            apps/server/src/scient/ScientMcpGatewayGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/scient/accounts/AccountVault.ts \
             apps/server/src/scient/accounts/AccountsSecretStore.ts \
@@ -437,6 +439,7 @@ jobs:
             apps/server/src/secrets/SecretResolver.ts \
             apps/server/src/scient/projectScope/WorkspaceAuthorityRevision.ts \
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
+            apps/server/src/scient/ScientMcpGatewayGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/scient/accounts/AccountVault.ts \
             apps/server/src/scient/accounts/AccountsSecretStore.ts \
@@ -521,6 +524,7 @@ jobs:
             apps/server/src/secrets/SecretResolver.ts \
             apps/server/src/scient/projectScope/WorkspaceAuthorityRevision.ts \
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
+            apps/server/src/scient/ScientMcpGatewayGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/scient/accounts/AccountVault.ts \
             apps/server/src/scient/accounts/AccountsSecretStore.ts \
@@ -627,6 +631,7 @@ jobs:
             apps/server/src/secrets/SecretResolver.ts \
             apps/server/src/scient/projectScope/WorkspaceAuthorityRevision.ts \
             apps/server/src/scient/ScientAgentFeedbackGate.ts \
+            apps/server/src/scient/ScientMcpGatewayGate.ts \
             apps/server/src/workspace/KnownWorkspaces.ts \
             apps/server/src/serverSettings.ts \
             apps/server/src/mcpServerSecrets.ts \

@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -9,7 +9,93 @@ import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+const writeSkill = Effect.fn("writeSkill")(function* (directory: string, contents: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fileSystem.makeDirectory(directory, { recursive: true });
+  const skillPath = path.join(directory, "SKILL.md");
+  yield* fileSystem.writeFileString(skillPath, contents);
+  return skillPath;
+});
+
+const makeWorkspace = Effect.fn("makeWorkspace")(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const temporaryDirectory = yield* fileSystem.makeTempDirectoryScoped({
+    prefix: "t3-antigravity-skills-",
+  });
+  return {
+    cwd: path.join(temporaryDirectory, "workspace"),
+    userHome: path.join(temporaryDirectory, "home"),
+    profileDirectory: path.join(temporaryDirectory, "profile"),
+  };
+});
+
 it.layer(NodeServices.layer)("discoverAntigravitySkills (Scient)", (it) => {
+  it.effect("discovers only global roots when no workspace is supplied", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const globalPath = yield* writeSkill(
+        path.join(input.userHome, ".gemini", "config", "skills", "global-review"),
+        "---\nname: global-review\ndescription: Review everywhere.\n---\n",
+      );
+      yield* writeSkill(
+        path.join(input.cwd, ".agents", "skills", "project-review"),
+        "---\nname: project-review\n---\n",
+      );
+
+      assert.deepEqual(
+        yield* discoverAntigravitySkills({
+          userHome: input.userHome,
+          profileDirectory: input.profileDirectory,
+        }),
+        [
+          {
+            name: "global-review",
+            description: "Review everywhere.",
+            path: globalPath,
+            scope: "user",
+            enabled: true,
+          },
+        ],
+      );
+    }),
+  );
+
+  // A profile config Scient cannot read leaves out only the profile's plugins.
+  it.effect("keeps other skills when the profile's plugin config is too large", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspace = yield* makeWorkspace();
+      const profileDirectory = path.join(workspace.userHome, "t3", "providers", "antigravity", "p");
+      const plugins = path.join(profileDirectory, "config", "plugins");
+      yield* writeSkill(
+        path.join(plugins, "demo", "skills", "demo-skill"),
+        "---\nname: demo-skill\ndescription: From demo.\n---\n",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(plugins, "demo", "plugin.json"),
+        JSON.stringify({ name: "demo" }),
+      );
+      yield* fileSystem.writeFileString(
+        path.join(profileDirectory, "config", "config.json"),
+        `{"padding":"${"x".repeat(1_000_000)}"}`,
+      );
+      yield* writeSkill(
+        path.join(workspace.cwd, ".agents", "skills", "review"),
+        "---\nname: review\ndescription: Project skill.\n---\n",
+      );
+      const input = { ...workspace, profileDirectory };
+
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills(input)).map((skill) => skill.name),
+        ["review"],
+      );
+    }),
+  );
+
   it.effect("hides a global plugin's skills once `agy plugin disable` turns it off", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -355,7 +355,7 @@ function AnnotationNotePopover(props: {
                   type="button"
                   variant="ghost"
                   size="sm-multiline"
-                  className="justify-start text-left"
+                  className="justify-start text-start"
                   onClick={() => {
                     props.onChooseCitation(choice);
                     quote(choice.citationKey);

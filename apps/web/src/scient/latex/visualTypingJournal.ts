@@ -53,6 +53,18 @@ export function createVisualTypingJournal(key: string) {
     tail = result;
     return result;
   };
+  // Remove this writer's record; onlyClean leaves pending input in place.
+  const retire = (onlyClean: boolean) =>
+    enqueue(async () => {
+      if (!owned || (onlyClean && owned.pending)) return true;
+      const accepted = await indexedDbDocumentInputs.replace(keyFor(key), owned.token);
+      if (accepted) {
+        owned = undefined;
+        baseline = undefined;
+        document = undefined;
+      } else notify(key);
+      return accepted;
+    });
   return {
     checkpoint(baseSource: string, doc: DocumentNode): Promise<boolean> {
       return enqueue(async () => {
@@ -113,30 +125,12 @@ export function createVisualTypingJournal(key: string) {
       });
     },
     discard(): Promise<boolean> {
-      return enqueue(async () => {
-        if (!owned) return true;
-        const accepted = await indexedDbDocumentInputs.replace(keyFor(key), owned.token);
-        if (accepted) {
-          owned = undefined;
-          baseline = undefined;
-          document = undefined;
-        } else notify(key);
-        return accepted;
-      });
+      return retire(false);
     },
     release(): Promise<boolean> {
-      return enqueue(async () => {
-        // Closing/renaming releases warm clean data. Unconverted input remains
-        // recoverable even when the editor can no longer finish its conversion.
-        if (!owned || owned.pending) return true;
-        const accepted = await indexedDbDocumentInputs.replace(keyFor(key), owned.token);
-        if (accepted) {
-          owned = undefined;
-          baseline = undefined;
-          document = undefined;
-        } else notify(key);
-        return accepted;
-      });
+      // Closing/renaming releases warm clean data. Unconverted input remains
+      // recoverable even when the editor can no longer finish its conversion.
+      return retire(true);
     },
   };
 }

@@ -29,7 +29,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-export const MAX_ANNOTATIONS_PER_PDF = 5_000;
+const MAX_ANNOTATIONS_PER_PDF = 5_000;
 const MAX_HISTORY_PER_ANNOTATION = 10;
 const MAX_SEEN_PATHS = 16;
 const MAX_LISTED_FILES = 10_000;

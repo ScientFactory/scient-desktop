@@ -148,7 +148,7 @@ type NavigateToThread = (input: {
   };
 }) => Promise<void>;
 
-export function userFacingForkError(error: unknown, resolve: MessageResolver = m): string {
+function userFacingForkError(error: unknown, resolve: MessageResolver = m): string {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("not a supported image attachment")) {
     return resolve(
@@ -371,6 +371,9 @@ export function useScientThreadFork({
   // The options the open fork card just checked. Submitting from it uses them
   // once instead of checking again; the server checks the fork itself anyway.
   const checkedOptions = useRef<{ key: string; options: ForkOptions; at: number } | null>(null);
+  /** Shows an error on the fork card for one fork point; callers have checked the origin. */
+  const cardError = (key: string, message: string) =>
+    setErrorUpdate({ threadId: originId!, environmentId: environmentId!, key, message });
 
   const resolveOptions = async (source: ForkSource): Promise<ForkOptions> => {
     if (!originId || !environmentId) throw new Error("The original conversation is unavailable.");
@@ -403,12 +406,7 @@ export function useScientThreadFork({
     if (!supported) {
       if (!current()) return;
       setPreview({ key, options: null, checking: false, locked: false });
-      setErrorUpdate({
-        threadId: originId,
-        environmentId,
-        key,
-        message: m(UNSUPPORTED_FORK_MESSAGE),
-      });
+      cardError(key, m(UNSUPPORTED_FORK_MESSAGE));
       return;
     }
     try {
@@ -444,12 +442,7 @@ export function useScientThreadFork({
     } catch (error) {
       if (current()) {
         setPreview({ key, options: null, checking: false, locked: false });
-        setErrorUpdate({
-          threadId: originId,
-          environmentId,
-          key,
-          message: userFacingForkError(error),
-        });
+        cardError(key, userFacingForkError(error));
       }
     }
   };
@@ -476,12 +469,10 @@ export function useScientThreadFork({
     const fromCard = options.fromCard === true;
     if (!supported) {
       if (fromCard)
-        setErrorUpdate({
-          threadId: originId,
-          environmentId,
-          key: forkAttemptKey(environmentId, originId, sourceKey(source)),
-          message: m(UNSUPPORTED_FORK_MESSAGE),
-        });
+        cardError(
+          forkAttemptKey(environmentId, originId, sourceKey(source)),
+          m(UNSUPPORTED_FORK_MESSAGE),
+        );
       else
         toastManager.add({
           type: "error",
@@ -649,11 +640,9 @@ export function useScientThreadFork({
               /* Keep corrupt/unavailable storage untouched. */
             }
             if (fromCard) {
-              setErrorUpdate({
-                threadId: originId,
-                environmentId,
+              cardError(
                 key,
-                message: pending?.ready
+                pending?.ready
                   ? m(
                       msg(
                         "The fork is ready. Retry to open it; this will not create another conversation.",
@@ -665,7 +654,7 @@ export function useScientThreadFork({
                         ? [m(msg("Retry to resume this same fork; your draft is saved."))]
                         : []),
                     ].join(" "),
-              });
+              );
               setPreview((current) =>
                 current?.key === key ? { ...current, locked: pending !== null } : current,
               );
@@ -702,16 +691,14 @@ export function useScientThreadFork({
     );
     if (outcome === null && mounted.current && activeOrigin.current === originKey) {
       if (fromCard) {
-        setErrorUpdate({
-          threadId: originId,
-          environmentId,
-          key: forkAttemptKey(environmentId, originId, sourceKey(source)),
-          message: m(
+        cardError(
+          forkAttemptKey(environmentId, originId, sourceKey(source)),
+          m(
             msg(
               "A fork is already being prepared from this conversation. Wait for it to finish, then retry.",
             ),
           ),
-        });
+        );
         return "not-accepted";
       }
       toastManager.add({

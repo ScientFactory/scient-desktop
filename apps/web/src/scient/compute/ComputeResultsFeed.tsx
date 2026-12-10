@@ -39,6 +39,7 @@ import { isTerminalAnalysisRunStatus } from "../analysis/analysisRunUiState";
 import { PersistedRunOutput } from "./ComputeBatchResults";
 import { ComputeRunParameters, ComputeTruncatedText } from "./ComputeTruncatedText";
 import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import type { ComputeFeedEntry } from "./computeFeedModel";
 import { ComputeQuoteActions, computeRunPlace } from "./ComputeQuoteActions";
 import { usePendingComputeQuote } from "./computeQuoteReveal";
@@ -218,7 +219,7 @@ function ComputeHistoryEntry(props: {
             </ScientTooltip>
           ) : null}
           <ChevronRight
-            className="invisible col-start-4 size-3.5 text-muted-foreground group-hover/history-row:visible group-focus-within/history-row:visible group-data-open/history-row:visible group-data-open/history-row:rotate-90"
+            className="invisible col-start-4 size-3.5 text-muted-foreground group-hover/history-row:visible group-focus-within/history-row:visible group-data-open/history-row:visible group-data-open/history-row:rotate-90 rtl:-scale-x-100 rtl:group-data-open/history-row:scale-x-100"
             aria-hidden
           />
         </CollapsibleTrigger>
@@ -283,7 +284,7 @@ function FileHistoryStop(props: {
   readonly cwd: string;
   readonly run: Extract<ComputeFeedEntry, { kind: "batch" }>["run"];
 }) {
-  const cancel = useCancelComputeBatchRun();
+  const cancel = useCancelComputeBatchRun(m);
   return (
     <ComputeStopButton
       labeled

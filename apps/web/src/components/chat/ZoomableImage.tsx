@@ -181,6 +181,9 @@ export function ZoomableImage({
     <div className={cn("min-w-0", overlay && "relative")} style={{ marginTop: toolbarOffset }}>
       <div
         ref={attachViewport}
+        // SCIENT-FORK: the zoom anchor and drag pan use a left-to-right scroll offset, so the
+        // viewport scrolls left to right in any interface direction.
+        dir="ltr"
         role="region"
         aria-label={gt`${{ name }}, zoomable image`}
         aria-description={gt`Click to zoom in or return to fit. Pinch or Ctrl+scroll to zoom, scroll or drag to pan. Use Enter to toggle zoom, plus or minus to zoom, and 0 to fit.`}

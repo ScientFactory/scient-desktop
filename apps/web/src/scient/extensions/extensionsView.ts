@@ -8,6 +8,7 @@ import {
   type DiscoverCatalog,
   type DiscoverEntry,
   ExtensionCategory,
+  isCodexRemoteCatalogPlugin,
   type McpServerConfig,
   type McpServerTransport,
   supportsScientClaudePlugins,
@@ -36,6 +37,7 @@ import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUt
 import { m, type MessageResolver } from "../../i18n/messages";
 import { normalizeSearchText } from "../../lib/utils";
 import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
+import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import { parseUrl } from "@t3tools/shared/url";
 
 /** Shown after a row's name; healthy entries show nothing. `msg()` strings. */
@@ -66,6 +68,7 @@ export const SKIP_REASON_LABELS: Readonly<Record<ExtensionDeliverySkipReason, st
   "agent-deselected": msg("Not chosen for this agent"),
   "transport-unsupported": msg("Not supported by this agent"),
   "name-collision": msg("Name taken by the agent's own server"),
+  "same-service": msg("Same service already provided by another server"),
   "native-servers-unknown": msg("Agent's own servers couldn't be checked"),
   "registration-failed": msg("The agent couldn't connect it"),
 };
@@ -161,6 +164,8 @@ export function connectorSourceLabel(
       return curated ? resolve(msg("Scient catalog")) : "MCP Registry";
     case "url":
       return resolve(curated ? msg("Scient catalog") : msg("Added by URL"));
+    case "catalog":
+      return resolve(msg("Scient catalog"));
     case "plugin":
       return resolve(msg`Plugin ${{ name: pluginName ?? source.pluginId }}`);
     case "local":
@@ -222,12 +227,12 @@ export function isCatalogOnlyEntry(entry: DiscoverEntry): boolean {
 }
 
 /**
- * What `connectors.add` targets for an entry's remote: registry entries by
- * name and version, curated-only entries by their URL.
+ * What `connectors.add` targets for an entry's remote: registry entries by name and version,
+ * curated-only entries by catalog name, whose address the server takes from its own catalog.
  */
 export function entryAddTarget(entry: DiscoverEntry, url: string): ConnectorAddInput["target"] {
   return isCatalogOnlyEntry(entry)
-    ? { type: "url", url }
+    ? { type: "catalog", name: entry.name, url }
     : { type: "registry", name: entry.name, version: entry.version, url };
 }
 
@@ -385,13 +390,10 @@ export function workspaceLabel(cwd: string): string {
   return parts.at(-1) ?? cwd;
 }
 
-const LOOPBACK_HOSTS: Readonly<Record<string, true>> = {
-  "127.0.0.1": true,
-  localhost: true,
-  "[::1]": true,
-};
-
-/** `https://…`, or plain `http://` only to a loopback host the user typed. */
+/**
+ * An http or https address. Which hosts may use plain http is the environment server's call: it
+ * resolves names where they run and allows local and private addresses the user typed.
+ */
 export function validateConnectorUrl(raw: string, resolve: MessageResolver = m): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the server URL."));
@@ -401,9 +403,8 @@ export function validateConnectorUrl(raw: string, resolve: MessageResolver = m):
   } catch {
     return resolve(msg("Enter a full URL, for example https://mcp.example.com/mcp."));
   }
-  if (url.protocol === "https:") return null;
-  if (url.protocol === "http:" && LOOPBACK_HOSTS[url.hostname] === true) return null;
-  return resolve(msg("Use an https:// URL. Plain http:// is allowed only for this computer."));
+  if (url.protocol === "https:" || url.protocol === "http:") return null;
+  return resolve(msg("Use an https:// URL, or http:// for a server on this computer or network."));
 }
 
 const HTTP_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -426,8 +427,22 @@ export function callbackOriginOf(httpBaseUrl: string | null): string | null {
   }
 }
 
-/** OpenAI's host-coupled Codex plugins, which only Codex can run, all come from this marketplace. */
-const CODEX_HOST_MARKETPLACE = "openai-bundled";
+/**
+ * Whether Scient Agent `agent` loads Codex's plugin `id` (`<name>@<marketplace>`) from a Codex home
+ * it reads: never OpenAI's host-coupled bundled ones, which only Codex can run, and those from
+ * Codex's online catalogs, which Codex keeps out of its `config.toml`, only when it reads the list
+ * of them Scient gives it.
+ */
+export function scientAgentLoadsCodexPlugin(
+  agent: Pick<ServerProvider, "usesCodexPlugins" | "usesCodexRemotePlugins">,
+  id: string,
+): boolean {
+  return (
+    agent.usesCodexPlugins === true &&
+    !id.endsWith("@openai-bundled") &&
+    (agent.usesCodexRemotePlugins === true || !isCodexRemoteCatalogPlugin(id))
+  );
+}
 
 /** The Codex home a Codex instance installs plugins into, or the one a Scient Agent reads. */
 function codexPluginHome(provider: Pick<ServerProvider, "pluginHomes">): string | undefined {
@@ -481,17 +496,17 @@ function codexPluginAudience(
   providers: ReadonlyArray<ServerProvider>,
 ): ExtensionAudience | undefined {
   const home = codexPluginHome(provider);
-  return !id?.endsWith(`@${CODEX_HOST_MARKETPLACE}`) &&
-    providers.some(
-      (agent) =>
-        agent.driver === "scient" &&
-        agent.usesCodexPlugins === true &&
-        sameHome(agent.pluginHomes?.codex, home),
-    )
+  return providers.some(
+    (agent) =>
+      agent.driver === "scient" &&
+      sameHome(agent.pluginHomes?.codex, home) &&
+      (id === undefined ? agent.usesCodexPlugins === true : scientAgentLoadsCodexPlugin(agent, id)),
+  )
     ? {
         layer: "codex",
         ownerInstanceId: provider.instanceId,
         ...(home ? { pluginHome: home } : {}),
+        ...(id !== undefined && isCodexRemoteCatalogPlugin(id) ? { remoteCatalog: true } : {}),
       }
     : undefined;
 }
@@ -602,6 +617,7 @@ export function audienceReaches(audience: ExtensionAudience, provider: ServerPro
         provider.instanceId === audience.ownerInstanceId ||
         (provider.driver === "scient" &&
           provider.usesCodexPlugins === true &&
+          (audience.remoteCatalog !== true || provider.usesCodexRemotePlugins === true) &&
           sameHome(provider.pluginHomes?.codex, audience.pluginHome))
       );
     case "agent":
@@ -900,23 +916,11 @@ export function splitCommandLine(text: string): ReadonlyArray<string> | null {
 }
 
 /**
- * The agents sent the environment's settings servers; the rest take connectors only. Some take
- * URL servers only in certain sessions, like an agent whose connector support is conditional.
+ * Whether an agent is sent this settings server. Some take URL servers only in certain sessions,
+ * like an agent whose connector support is conditional; those are listed for it.
  */
-const SETTINGS_SERVER_DRIVERS: ReadonlySet<string> = new Set([
-  "acpRegistry",
-  "antigravity",
-  "claudeAgent",
-  "codex",
-  "cursor",
-  "droid",
-  "fx",
-  "grok",
-  "kiro",
-  "opencode",
-]);
-
-export const takesSettingsServers = (driver: string) => SETTINGS_SERVER_DRIVERS.has(driver);
+export const takesSettingsServer = (driver: string, server: McpServerConfig) =>
+  settingsServerReachesDriver(driver, server.transport, { acpSupportsHttp: true });
 
 /** Whether removing a settings server also deletes a key Scient stores for it. */
 export function settingsServerHasStoredKey({ transport }: McpServerConfig): boolean {

@@ -13,6 +13,7 @@ import { useState, type ReactElement } from "react";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
+import { withoutBidiControls } from "../../textDirection";
 import {
   getThemeDefinition,
   singleAppearanceOf,
@@ -209,6 +210,7 @@ function ThemeLibraryCard({
                                 : gt`Use dark variant, currently ${{ label: selected.option.label }}`
                           }
                           aria-pressed={isActive}
+                          // oxlint-disable-next-line t3code/no-physical-direction-classes -- centred by the translateX(-50%) in style
                           className="absolute left-1/2 top-2 z-20 flex size-14 items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-5 focus-visible:outline-foreground/60"
                           data-radial-trigger={mode}
                           style={{
@@ -233,7 +235,7 @@ function ThemeLibraryCard({
                             />
                           ) : null}
                           {isActive ? (
-                            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm">
+                            <span className="pointer-events-none absolute -bottom-0.5 -end-0.5 flex size-4 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm">
                               {mode === "light" ? (
                                 <SunIcon className="size-2.5" />
                               ) : (
@@ -245,6 +247,7 @@ function ThemeLibraryCard({
                       </ThemeVariantTooltip>
                       <span
                         className="pointer-events-none absolute bottom-0 left-1/2 inline-flex max-w-24 -translate-x-1/2 items-center gap-1 text-2xs font-medium text-foreground"
+                        // oxlint-disable-next-line t3code/no-physical-direction-classes -- follows its button, which sits rootOffsetX px from the physical centre (translateX above)
                         style={{ marginLeft: rootOffsetX }}
                       >
                         <span className="truncate">{selected.option.label}</span>
@@ -282,6 +285,7 @@ function ThemeLibraryCard({
                                   }
                                   aria-pressed={optionIsActive}
                                   className={cn(
+                                    // oxlint-disable-next-line t3code/no-physical-direction-classes -- centred by the translate(-50%) in style
                                     "absolute left-1/2 top-1 z-30 flex size-7 items-center justify-center rounded-full bg-background shadow-sm outline-none transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                                     optionIsActive
                                       ? "ring-2 ring-inset ring-ring"
@@ -339,7 +343,7 @@ function ThemeLibraryCard({
                         : gt`Use ${{ label: theme.label }} theme`
                   }
                   aria-pressed={isActive}
-                  className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+                  className="min-w-0 cursor-pointer truncate rounded-sm text-start text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
@@ -705,8 +709,8 @@ export function ThemeLibrary({
       panes={
         mode === "system"
           ? [
-              { clip: "left", colors: wireframeColors("light") },
-              { clip: "right", colors: wireframeColors("dark") },
+              { clip: "start", colors: wireframeColors("light") },
+              { clip: "end", colors: wireframeColors("dark") },
             ]
           : [{ colors: wireframeColors(mode === "dark" ? "dark" : "light") }]
       }
@@ -781,7 +785,7 @@ export function ThemeLibrary({
             openThemeEditor({
               editingThemeId: null,
               seedThemeId: null,
-              seedName: gt`${{ label: standardTheme.label }} copy`,
+              seedName: withoutBidiControls(gt`${{ label: standardTheme.label }} copy`),
               initialAppearance,
             })
           }
@@ -801,7 +805,7 @@ export function ThemeLibrary({
               openThemeEditor({
                 editingThemeId: null,
                 seedThemeId: maintainerTheme.id,
-                seedName: gt`${{ label: maintainerTheme.label }} copy`,
+                seedName: withoutBidiControls(gt`${{ label: maintainerTheme.label }} copy`),
                 initialAppearance,
               })
             }
@@ -825,7 +829,7 @@ export function ThemeLibrary({
               openThemeEditor({
                 editingThemeId: null,
                 seedThemeId: environmentTheme.id,
-                seedName: gt`${{ label: environmentTheme.label }} copy`,
+                seedName: withoutBidiControls(gt`${{ label: environmentTheme.label }} copy`),
                 initialAppearance,
               })
             }
@@ -849,7 +853,7 @@ export function ThemeLibrary({
             openThemeEditor({
               editingThemeId: null,
               seedThemeId: customTheme.id,
-              seedName: gt`${{ label: customTheme.label }} copy`,
+              seedName: withoutBidiControls(gt`${{ label: customTheme.label }} copy`),
               initialAppearance,
             })
           }
@@ -986,7 +990,7 @@ export function ThemeLibrary({
                     htmlFor={checkboxId}
                     key={customTheme.id}
                   >
-                    <span className="absolute right-2 top-2 inline-grid size-5 grid-cols-1 sm:size-4">
+                    <span className="absolute end-2 top-2 inline-grid size-5 grid-cols-1 sm:size-4">
                       <input
                         checked={checked}
                         className="col-start-1 row-start-1 size-full appearance-none rounded-sm border border-input bg-background outline-none checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring checked:focus-visible:inset-ring-3 checked:focus-visible:inset-ring-background dark:not-checked:bg-input/32 forced-colors:appearance-auto"

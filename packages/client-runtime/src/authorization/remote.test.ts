@@ -9,9 +9,7 @@ import {
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
   resolveRemoteDpopWebSocketConnectionUrl,
-  resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
-import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
@@ -179,39 +177,6 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("mints a websocket url that targets the rpc route with a short-lived ticket", () =>
-    Effect.gen(function* () {
-      const fetch = recordedFetch(
-        Response.json(
-          {
-            ticket: "ws-ticket",
-            expiresAt: "2026-05-01T12:05:00.000Z",
-          },
-          { status: 200 },
-        ),
-      );
-
-      const url = yield* resolveRemoteWebSocketConnectionUrl({
-        wsBaseUrl: "wss://remote.example.com/",
-        httpBaseUrl: "https://remote.example.com/",
-        bearerToken: "bearer-token",
-        clientMetadata: {
-          surface: "mobile",
-          appVersion: "1.2.3",
-          deviceType: "mobile",
-          os: "Android",
-          osMajorVersion: 15,
-          deviceModel: "Pixel 9",
-        },
-        connectionMethod: "relay",
-      }).pipe(provideRemoteHttp(fetch.fetchFn));
-
-      expect(url).toBe(
-        "wss://remote.example.com/ws?wsTicket=ws-ticket&clientSurface=mobile&clientAppVersion=1.2.3&clientDeviceType=phone&clientOs=Android&clientOsMajorVersion=15&clientDeviceModel=Pixel+9&connectionMethod=relay",
-      );
-    }),
-  );
-
   it.effect("binds a DPoP client's rpc ticket to its key and proves the upgrade", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
@@ -246,25 +211,6 @@ describe("remote environment authorization", () => {
       expect(url).toBe(
         "wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
       );
-    }),
-  );
-
-  it.effect("requests the audience route even without a fallback proof", () =>
-    Effect.gen(function* () {
-      const fetch = recordedFetch(
-        Response.json({ ticket: "media-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
-      );
-      yield* issueRemoteDpopWebSocketTicket({
-        httpBaseUrl: "https://remote.example.com/",
-        accessToken: "dpop-access-token",
-        dpopProof: "media-proof",
-        use: "media",
-      }).pipe(provideRemoteHttp(fetch.fetchFn));
-      expectFetchCall(fetch.calls, 1, {
-        url: "https://remote.example.com/api/auth/websocket-ticket/media",
-        method: "POST",
-        headers: { dpop: "media-proof" },
-      });
     }),
   );
 
@@ -313,55 +259,6 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  // SCIENT-FORK:START — both auth modes must leave identity capabilities unread.
-  it.effect.each(["bearer", "dpop"] as const)(
-    "does not collect owner identities during %s authentication",
-    (method) =>
-      Effect.gen(function* () {
-        const fetch = recordedFetch(
-          Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
-        );
-
-        const endpoint = {
-          wsBaseUrl: "wss://remote.example.com/",
-          httpBaseUrl: "https://remote.example.com/",
-        };
-        const connection =
-          method === "bearer"
-            ? resolveRemoteWebSocketConnectionUrl({ ...endpoint, bearerToken: "bearer-token" })
-            : resolveRemoteDpopWebSocketConnectionUrl({
-                ...endpoint,
-                accessToken: "access-token",
-                createProof: () => Effect.succeed("dpop-proof"),
-              });
-        const url = new URL(
-          yield* connection.pipe(
-            provideRemoteHttp(fetch.fetchFn),
-            Effect.provideService(
-              ClientCapabilities.CloudSession,
-              ClientCapabilities.CloudSession.of({
-                identity: Effect.die("Unexpected telemetry account read"),
-                clerkToken: Effect.die("Unexpected Connect credential read"),
-              }),
-            ),
-            Effect.provideService(ClientCapabilities.AnalyticsDevice, {
-              id: Effect.die("Unexpected analytics device read"),
-            }),
-          ),
-        );
-
-        expect(url.searchParams.get("wsTicket")).toBe("ws-ticket");
-        expect(url.searchParams.has("clientOwner")).toBe(false);
-        expect(url.searchParams.has("clientDevice")).toBe(false);
-        expectFetchCall(fetch.calls, 1, {
-          url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
-          method: "POST",
-          headers:
-            method === "bearer"
-              ? { authorization: "Bearer bearer-token" }
-              : { authorization: "DPoP access-token", dpop: "dpop-proof" },
-        });
-      }),
-  );
-  // SCIENT-FORK:END
+  // SCIENT-FORK: Scient sends no owner or device identity, so T3's hashed-identity check is
+  // replaced by remote.scient.test.ts.
 });

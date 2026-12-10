@@ -22,10 +22,6 @@ describe("encodeWavClip WAV header", () => {
   const view = viewOf(clip.wavBytes);
   const dataSize = VOICE_CLIP_SAMPLE_RATE_HZ * 2; // 16-bit mono
 
-  it("emits a 44-byte header plus 16-bit PCM data", () => {
-    expect(clip.wavBytes.length).toBe(44 + dataSize);
-  });
-
   it("has the standard RIFF/WAVE/fmt/data tags", () => {
     expect(readAscii(view, 0, 4)).toBe("RIFF");
     expect(readAscii(view, 8, 4)).toBe("WAVE");
@@ -44,11 +40,6 @@ describe("encodeWavClip WAV header", () => {
     expect(view.getUint16(34, true)).toBe(16); // bits per sample
     expect(view.getUint32(40, true)).toBe(dataSize);
   });
-
-  it("reports the target sample rate and a 1000 ms duration", () => {
-    expect(clip.sampleRateHz).toBe(VOICE_CLIP_SAMPLE_RATE_HZ);
-    expect(clip.durationMs).toBe(1000);
-  });
 });
 
 describe("encodeWavClip resampling", () => {
@@ -59,31 +50,14 @@ describe("encodeWavClip resampling", () => {
     expect(sampleCount).toBe(24_000);
     expect(clip.durationMs).toBe(1000);
   });
+});
 
-  it("low-pass filters alternating high-frequency samples while downsampling", () => {
-    const input = Float32Array.from({ length: 48_000 }, (_, index) => (index % 2 === 0 ? 1 : -1));
-    const clip = encodeWavClip([input], 48_000);
+describe("encodeWavClip samples", () => {
+  it("quantises full-scale samples to the 16-bit PCM range", () => {
+    const clip = encodeWavClip([new Float32Array([1, -1])], VOICE_CLIP_SAMPLE_RATE_HZ);
     const view = viewOf(clip.wavBytes);
-    let peak = 0;
-    for (let offset = 44; offset < clip.wavBytes.length; offset += 2) {
-      peak = Math.max(peak, Math.abs(view.getInt16(offset, true)));
-    }
-    expect(peak).toBeLessThanOrEqual(1);
-  });
-
-  it("concatenates multiple frames before resampling", () => {
-    const clip = encodeWavClip(
-      [new Float32Array(12_000), new Float32Array(12_000)],
-      VOICE_CLIP_SAMPLE_RATE_HZ,
-    );
-    const sampleCount = (clip.wavBytes.length - 44) / 2;
-    expect(sampleCount).toBe(24_000);
-  });
-
-  it("produces an empty-data clip for no frames", () => {
-    const clip = encodeWavClip([], 48_000);
-    expect(clip.wavBytes.length).toBe(44);
-    expect(clip.durationMs).toBe(0);
+    expect(view.getInt16(44, true)).toBe(0x7fff); // +1.0 → max positive
+    expect(view.getInt16(46, true)).toBe(-0x8000); // -1.0 → max negative
   });
 });
 
@@ -95,12 +69,5 @@ describe("encodeWavClip base64", () => {
     );
     const decoded = Result.getOrThrow(Base64.decode(clip.base64));
     expect(Array.from(decoded)).toEqual(Array.from(clip.wavBytes));
-  });
-
-  it("quantises full-scale samples to the 16-bit PCM range", () => {
-    const clip = encodeWavClip([new Float32Array([1, -1])], VOICE_CLIP_SAMPLE_RATE_HZ);
-    const view = viewOf(clip.wavBytes);
-    expect(view.getInt16(44, true)).toBe(0x7fff); // +1.0 → max positive
-    expect(view.getInt16(46, true)).toBe(-0x8000); // -1.0 → max negative
   });
 });

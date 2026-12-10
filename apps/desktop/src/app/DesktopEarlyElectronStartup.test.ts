@@ -4,9 +4,6 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   restoreEarlyLinuxDeviceScaleFactor,
-  // SCIENT-FORK:START desktop-state-isolation
-  resolveEarlyLinuxElectronOptions,
-  // SCIENT-FORK:END desktop-state-isolation
   resolveEarlyLinuxPasswordStorePreference,
   resolveLinuxDisableFeaturesSwitch,
 } from "./DesktopEarlyElectronStartup.ts";
@@ -30,22 +27,6 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(preference, "kwallet6");
   });
 
-  it("accepts JSONC in the early desktop settings file", () => {
-    const preference = resolveEarlyLinuxPasswordStorePreference({
-      // SCIENT-FORK:START desktop-state-isolation
-      env: { SCIENT_NEXT_HOME: "/home/user/.scient-next-test" },
-      // SCIENT-FORK:END desktop-state-isolation
-      homeDirectory: "/home/user",
-      joinPath,
-      readFileString: () => `{
-        // manually edited setting
-        "linuxPasswordStore": "gnome-libsecret",
-      }`,
-    });
-
-    assert.equal(preference, "gnome-libsecret");
-  });
-
   it("falls back to auto when the early settings document is missing or invalid", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: {},
@@ -58,80 +39,6 @@ describe("DesktopEarlyElectronStartup", () => {
 
     assert.equal(preference, "auto");
   });
-
-  // SCIENT-FORK:START desktop-state-isolation
-
-  // regression: 6f04a5cffb fix(desktop): Niri/Hyprland - Linux secret storage backend (#2916)
-  it("preserves absolute root paths when resolving early settings", () => {
-    const preference = resolveEarlyLinuxPasswordStorePreference({
-      env: { SCIENT_NEXT_HOME: "/" },
-      homeDirectory: "/home/user",
-      joinPath,
-      readFileString: (path) => {
-        assert.equal(path, "/userdata/desktop-settings.json");
-        return JSON.stringify({ linuxPasswordStore: "kwallet6" });
-      },
-    });
-
-    assert.equal(preference, "kwallet6");
-  });
-
-  // regression: 6f04a5cffb fix(desktop): Niri/Hyprland - Linux secret storage backend (#2916)
-  it("resolves the early linux Electron switches", () => {
-    const options = resolveEarlyLinuxElectronOptions({
-      env: {
-        SCIENT_NEXT_HOME: "/home/user/.scient-next-test",
-        XDG_CURRENT_DESKTOP: "niri",
-        VITE_DEV_SERVER_URL: "http://127.0.0.1:5173",
-      },
-      homeDirectory: "/home/user",
-      joinPath,
-      readFileString: (path) => {
-        assert.equal(path, "/home/user/.scient-next-test/scient-next-dev/desktop-settings.json");
-        return JSON.stringify({ linuxPasswordStore: "auto" });
-      },
-    });
-
-    assert.deepEqual(options, {
-      isDevelopment: true,
-      linuxDesktopEntryName: "scient-next-dev.desktop",
-      passwordStore: "gnome-libsecret",
-    });
-  });
-
-  it("keeps implicit development state under the candidate development root", () => {
-    const preference = resolveEarlyLinuxPasswordStorePreference({
-      env: {
-        VITE_DEV_SERVER_URL: "http://127.0.0.1:5173",
-      },
-      homeDirectory: "/home/user",
-      joinPath,
-      readFileString: (path) => {
-        assert.equal(path, "/home/user/.scient-next/scient-next-dev/desktop-settings.json");
-        return JSON.stringify({ linuxPasswordStore: "kwallet" });
-      },
-    });
-
-    assert.equal(preference, "kwallet");
-  });
-
-  it("treats whitespace-only candidate home as unconfigured in development", () => {
-    const preference = resolveEarlyLinuxPasswordStorePreference({
-      env: {
-        SCIENT_NEXT_HOME: "   ",
-        VITE_DEV_SERVER_URL: "http://127.0.0.1:5173",
-      },
-      homeDirectory: "/home/user",
-      joinPath,
-      readFileString: (path) => {
-        assert.equal(path, "/home/user/.scient-next/scient-next-dev/desktop-settings.json");
-        return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
-      },
-    });
-
-    assert.equal(preference, "gnome-libsecret");
-  });
-  // SCIENT-FORK:END desktop-state-isolation
 
   describe("resolveLinuxDisableFeaturesSwitch", () => {
     const hyprland = { XDG_CURRENT_DESKTOP: "Hyprland", XDG_SESSION_TYPE: "wayland" };
@@ -159,54 +66,26 @@ describe("DesktopEarlyElectronStartup", () => {
       readHyprctlVersionJson: hyprctlVersion("0.48.1"),
     };
 
-    it.each(["0.48.0", "0.50.1"])("disables the color manager on Hyprland %s", (version) => {
+    it.each(["0.48.0"])("disables the color manager on Hyprland %s", (version) => {
       assert.equal(
         resolveLinuxDisableFeaturesSwitch({
           ...brokenHyprland,
           readHyprctlVersionJson: hyprctlVersion(version),
         }),
-        "WaylandWpColorManagerV1",
+        "FontDataServiceLinux,WaylandWpColorManagerV1",
       );
     });
 
-    it.each([
-      { label: "case-insensitive desktop tokens", env: { XDG_CURRENT_DESKTOP: "foo:HYPRLAND" } },
-      {
-        label: "XDG_SESSION_DESKTOP when XDG_CURRENT_DESKTOP is unset",
-        env: { XDG_SESSION_DESKTOP: "hyprland" },
-      },
-    ])("detects Hyprland via $label", ({ env }) => {
+    it("disables the font data service on every Linux session, keeping the user's list", () => {
+      const session = { ...brokenHyprland, env: {}, ozonePlatform: "x11" };
+      assert.equal(resolveLinuxDisableFeaturesSwitch(session), "FontDataServiceLinux");
       assert.equal(
-        resolveLinuxDisableFeaturesSwitch({ ...brokenHyprland, env }),
-        "WaylandWpColorManagerV1",
+        resolveLinuxDisableFeaturesSwitch({ ...session, disableFeatures: "Foo" }),
+        "Foo,FontDataServiceLinux",
       );
-    });
-
-    it.each([
-      {
-        label: "a stale Hyprland signature in KDE",
-        env: { XDG_CURRENT_DESKTOP: "KDE", HYPRLAND_INSTANCE_SIGNATURE: "abc_123" },
-      },
-      {
-        label: "resolved X11 in a Wayland session",
-        ozonePlatform: "x11",
-        env: { ...hyprland, WAYLAND_DISPLAY: "wayland-1" },
-      },
-      { label: "a missing platform", ozonePlatform: null },
-      { label: "an unrelated platform", ozonePlatform: "headless" },
-      { label: "already disabled features", disableFeatures: "Vulkan, WaylandWpColorManagerV1" },
-      { label: "an explicitly enabled feature", enableFeatures: "Vulkan,WaylandWpColorManagerV1" },
-      {
-        label: "a feature enabled with trial parameters",
-        enableFeatures: "*WaylandWpColorManagerV1<Study.Group:mode/strict",
-      },
-    ])("skips the Hyprland probe for $label", (overrides) => {
-      assert.isNull(
-        resolveLinuxDisableFeaturesSwitch({
-          ...brokenHyprland,
-          ...overrides,
-          readHyprctlVersionJson: () => assert.fail("hyprctl should not run"),
-        }),
+      assert.equal(
+        resolveLinuxDisableFeaturesSwitch({ ...session, enableFeatures: "FontDataServiceLinux" }),
+        null,
       );
     });
   });
@@ -218,23 +97,6 @@ describe("Linux device scale persistence failures", () => {
     homeDirectory: "/home/user",
     joinPath: NodePath.posix.join,
   };
-
-  it.each(["0", "Infinity", "garbage"])("ignores invalid persisted scale %j", (value) => {
-    const applied: Array<[string, string]> = [];
-    const writes: Array<string> = [];
-    restoreEarlyLinuxDeviceScaleFactor({
-      ...input,
-      commandLine: {
-        hasSwitch: () => false,
-        getSwitchValue: () => "",
-        appendSwitch: (name, scale) => applied.push([name, scale]),
-      },
-      readFileString: () => value,
-      writeFileString: (_path, contents) => writes.push(contents),
-    });
-    assert.deepEqual(applied, []);
-    assert.deepEqual(writes, []);
-  });
 
   it("keeps startup available with default scaling when saved state cannot be read", () => {
     const applied: Array<[string, string]> = [];
@@ -250,31 +112,6 @@ describe("Linux device scale persistence failures", () => {
       },
       writeFileString: () => {},
     });
-    assert.deepEqual(applied, []);
-  });
-
-  it("keeps an explicit scale when saving it fails, without falling back to saved state", () => {
-    const applied: Array<[string, string]> = [];
-    const reads: Array<string> = [];
-    const writes: Array<string> = [];
-    restoreEarlyLinuxDeviceScaleFactor({
-      ...input,
-      commandLine: {
-        hasSwitch: () => true,
-        getSwitchValue: () => "1",
-        appendSwitch: (name, value) => applied.push([name, value]),
-      },
-      readFileString: (path) => {
-        reads.push(path);
-        return "1.75";
-      },
-      writeFileString: (_path, value) => {
-        writes.push(value);
-        throw new Error("EACCES");
-      },
-    });
-    assert.deepEqual(writes, ["1"]);
-    assert.deepEqual(reads, []);
     assert.deepEqual(applied, []);
   });
 });

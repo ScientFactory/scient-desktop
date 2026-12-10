@@ -11,8 +11,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { EnvironmentFilePath, type ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useLocale } from "gt-react";
 import {
   ArrowDownIcon,
@@ -33,10 +32,6 @@ import { Sheet, SheetPopup, SheetHeader, SheetTitle } from "../../components/ui/
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { languageLabel } from "../../lib/languageLabel";
 import { listRecordingNotes, transcriptionCommand } from "../../rpc/transcription";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { assetEnvironment } from "../../state/assets";
-import { useEnvironmentHttpBaseUrl } from "../../state/environments";
-import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useClientSettings } from "../../hooks/useSettings";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import { AskRecordingButton } from "./AskRecordingButton";
@@ -47,8 +42,9 @@ import { RecordingSelect } from "./RecordingSelect";
 import { recordingTime, segmentDirection, transcriptParagraphs } from "./recordingPresentation";
 import { fileName, type Recording } from "./recordingTypes";
 import { TranscribeDialog } from "./TranscribeDialog";
+import { useRecordingMediaUrl } from "./useRecordingMediaUrl";
 import { useRecordingRead } from "./useRecordingRead";
-import { andFinally, fail } from "../../lib/compilerSafe";
+import { andFinally } from "../../lib/compilerSafe";
 
 export function RecordingView({
   recording,
@@ -81,32 +77,11 @@ export function RecordingView({
   const media = useRef<HTMLMediaElement | null>(null);
   const [playingTime, setPlayingTime] = useState(match?.time ?? 0);
   const pendingMatch = useRef(match?.time);
-  const baseUrl = useEnvironmentHttpBaseUrl(project.environmentId);
-  const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
   // A media link expires; a player that outlives it asks for a fresh one and resumes in place.
-  const [mediaRefresh, setMediaRefresh] = useState(0);
   const resumeAfterRefresh = useRef(false);
-  const mediaQuery = useRecordingRead(
-    baseUrl && !current.job.transcriptOnly ? current.job.source : "",
-    async () => {
-      const request = {
-        environmentId: project.environmentId,
-        input: {
-          resource: {
-            _tag: "environment-file" as const,
-            path: EnvironmentFilePath.make(current.job.source),
-            access: "exact" as const,
-          },
-        },
-      };
-      // The link is cached per file; after it expired, ask the server for a new one.
-      if (mediaRefresh > 0) appAtomRegistry.refresh(assetEnvironment.createUrl(request));
-      const result = await createAssetUrl(request);
-      if (result._tag === "Failure") fail(gt`Could not open the recording`);
-      return resolveAssetUrl(baseUrl!, result.value.relativeUrl);
-    },
-    undefined,
-    mediaRefresh,
+  const mediaQuery = useRecordingMediaUrl(
+    project,
+    current.job.transcriptOnly ? undefined : current.job.source,
   );
   const revision = useRecordingRead(
     current.job.id,
@@ -368,7 +343,10 @@ export function RecordingView({
         </Button>
         <div className="min-w-0 flex-1">
           <h1 className="text-base font-medium">
-            <MiddleTruncate value={recordingTitle(current.job.source, title)} />
+            <MiddleTruncate
+              value={recordingTitle(current.job.source, title)}
+              valueDirection="auto"
+            />
           </h1>
           <p className="truncate text-xs text-muted-foreground">
             {project.title}
@@ -496,7 +474,7 @@ export function RecordingView({
                 onStale={(wasPlaying) => {
                   pendingMatch.current = playingTime;
                   resumeAfterRefresh.current = wasPlaying;
-                  setMediaRefresh((value) => value + 1);
+                  mediaQuery.renew();
                 }}
                 time={playingTime}
                 onTime={(time) => {

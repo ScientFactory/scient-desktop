@@ -704,7 +704,12 @@ describe("CI workflow decisions", () => {
     expect(install).toBeGreaterThan(-1);
     expect(nodeTests).toBeGreaterThan(install);
     const test = workflow.jobs.test!.steps!.find((step) => step.name === "Test")!;
-    expect(test.env).toBeUndefined();
+    // T3's client wire benchmark writes its report from the test step.
+    expect(test.env).toEqual({
+      T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH:
+        "${{ runner.temp }}/t3code-client-wire-benchmark.md",
+      T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: "${{ runner.temp }}/client-wire-benchmark.json",
+    });
     expect(test.run).toContain(
       "vp run --parallel --concurrency-limit 4 ${{ matrix.packages }} test ${{ matrix.args }} 2>&1",
     );

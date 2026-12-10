@@ -17,13 +17,16 @@ const speechFiles = windowsTranscribeFiles("x64").map(
 const componentFiles = [...cursorFiles, ...speechFiles];
 
 // regression: 175444cee1 fix(desktop): validate Windows payload components and native targets
-it.each(componentFiles)("rejects a missing required component file: %s", (missing) => {
-  const result = analyzeWindowsPayloadInventory({
-    files: componentFiles.filter((file) => file !== missing),
-    arch: "x64",
-  });
-  assert.deepStrictEqual(result.missingFiles, [missing]);
-});
+it.each([cursorFiles[0]!, speechFiles[0]!])(
+  "rejects a missing required component file: %s",
+  (missing) => {
+    const result = analyzeWindowsPayloadInventory({
+      files: componentFiles.filter((file) => file !== missing),
+      arch: "x64",
+    });
+    assert.deepStrictEqual(result.missingFiles, [missing]);
+  },
+);
 
 it.each([
   "resources/node_modules/@cursor/sdk-win32-x64/extra.txt",

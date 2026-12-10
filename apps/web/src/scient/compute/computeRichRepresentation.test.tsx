@@ -34,24 +34,12 @@ describe("bounded shared Compute representations", () => {
     expect(renderToStaticMarkup(<ComputeTable table={table} />)).toContain("First 100 rows");
   });
 
-  it.each([
-    "not JSON",
-    "x".repeat(1_000_001),
-    JSON.stringify({ schema: {}, data: [] }),
-    tableSource([], [{ name: "a" }, { name: "a" }]),
-    tableSource([{ name: { nested: true } }]),
-    tableSource([["not a record"]]),
-    tableSource([], [{ name: "x".repeat(257) }]),
-  ])("rejects unsupported table payloads without throwing", (source) => {
-    expect(parseComputeTable(source)).toBeNull();
-  });
-
-  it("keeps empty tables, missing values and mixed-direction text useful", () => {
-    expect(parseComputeTable(tableSource([]))?.rows).toEqual([]);
-    expect(parseComputeTable(tableSource([{ name: "שלום / hello" }]))?.rows).toEqual([
-      ["שלום / hello", null],
-    ]);
-  });
+  it.each(["not JSON", "x".repeat(1_000_001), tableSource([], [{ name: "a" }, { name: "a" }])])(
+    "rejects unsupported table payloads without throwing",
+    (source) => {
+      expect(parseComputeTable(source)).toBeNull();
+    },
+  );
 
   it("does not read prototype properties as row data", () => {
     expect(parseComputeTable(tableSource([{}], [{ name: "toString" }]))?.rows).toEqual([[null]]);

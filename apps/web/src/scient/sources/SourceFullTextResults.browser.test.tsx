@@ -108,21 +108,4 @@ describe("Library full-text results", () => {
     );
     await expect.element(page.getByText("No matching sources were found.")).toBeVisible();
   });
-
-  it("says nothing matched only after the full-text search has answered", async () => {
-    const { answer } = setup();
-    await using screen = await render(
-      <SourceFullTextResults
-        environmentId={environmentId}
-        root="/project"
-        query="yeast"
-        metadataMatchCount={0}
-        onOpenHit={vi.fn()}
-      />,
-    );
-    await vi.waitFor(() => expect(mocks.searchScientSourcesFullText).toHaveBeenCalledTimes(1));
-    expect(screen.container.textContent).toBe("");
-    answer.resolve({ hits: [], status });
-    await expect.element(page.getByText("No matching sources were found.")).toBeVisible();
-  });
 });

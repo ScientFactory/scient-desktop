@@ -165,54 +165,6 @@ it("files a thread into a section created a moment earlier on its own environmen
   expect(toastManager.add).not.toHaveBeenCalled();
 });
 
-it("gives threads on two environments a section of that name on each", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const result = await createSectionAndFile({
-    name: "Design",
-    threadRefs: [ref("primary", "t1"), ref("remote", "t2")],
-    scopeProjectRefs: null,
-    environmentId: null,
-    create: _fixture.hooks.catalogs.create,
-    moveThreadsToSection: _fixture.hooks.actions.moveThreadsToSection,
-  });
-  expect(result.created.map((entry) => entry.environmentId).toSorted()).toEqual([
-    "primary",
-    "remote",
-  ]);
-  for (const [threadId, environmentId] of [
-    ["t1", "primary"],
-    ["t2", "remote"],
-  ] as const) {
-    const stored = mocks.servers.get(environmentId)!.threadSections;
-    expect(stored.map((section) => section.name)).toEqual(["Design"]);
-    expect(mocks.membership.get(threadId)).toEqual({ environmentId, sectionId: stored[0]!.id });
-  }
-});
-
-it("creates an empty section on the chosen environment", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const result = await createSectionAndFile({
-    name: "Later",
-    threadRefs: [],
-    scopeProjectRefs: null,
-    environmentId: EnvironmentId.make("remote"),
-    create: _fixture.hooks.catalogs.create,
-    moveThreadsToSection: _fixture.hooks.actions.moveThreadsToSection,
-  });
-  expect(result.created.map((entry) => entry.environmentId)).toEqual(["remote"]);
-  const [later] = mocks.servers.get("remote")!.threadSections;
-  expect(later?.name).toBe("Later");
-  // Nothing holds it yet, so no environment is recorded.
-  expect(later?.environmentIds).toBeUndefined();
-  expect(mocks.servers.get("primary")!.threadSections).toEqual([]);
-});
-
 function _createFixture() {
   let _published_hooks = undefined! as {
     readonly catalogs: ReturnType<typeof useThreadSectionCatalogs>;

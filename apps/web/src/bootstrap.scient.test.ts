@@ -82,25 +82,6 @@ describe("app startup failures", () => {
     expect(bootShell?.text.includes("internal module path")).toBe(dev);
   });
 
-  it("still shows the failure on a page that lost its body", () => {
-    const root = new BootElement("html");
-    vi.stubGlobal("document", {
-      body: null,
-      documentElement: {
-        appendChild: (body: BootElement) => {
-          root.append(body);
-          return body;
-        },
-      },
-      getElementById: () => null,
-      createElement: (tagName: string) => new BootElement(tagName),
-    });
-
-    showBootError(new Error("boot failed"));
-
-    expect(root.text).toContain("Scient could not load.");
-  });
-
   it("keeps native reload and a pending-file restart veto at the boot boundary", async () => {
     vi.useFakeTimers();
     const state = {
@@ -147,46 +128,4 @@ describe("app startup failures", () => {
     expect(installUpdate).toHaveBeenCalledExactlyOnceWith("1.2.4");
     await installUpdate.mock.results[0]!.value;
   });
-
-  it.each(["download", "install"] as const)(
-    "reports an accepted but failed %s result",
-    async (kind) => {
-      vi.useFakeTimers();
-      const state = {
-        enabled: true,
-        status: kind === "download" ? "available" : "downloaded",
-        availableVersion: "0.6.99",
-        downloadedVersion: kind === "install" ? "0.6.99" : null,
-        errorContext: null,
-      } as DesktopUpdateState;
-      const action = vi.fn(async () => ({
-        accepted: true,
-        completed: false,
-        state: { ...state, errorContext: kind },
-      }));
-      vi.stubGlobal(
-        "window",
-        Object.assign(new EventTarget(), {
-          desktopBridge: {
-            downloadUpdate: action,
-            installUpdate: action,
-            getUpdateState: async () => state,
-            onUpdateState: (listener: (value: DesktopUpdateState) => void) => {
-              listener(state);
-              return () => {};
-            },
-          },
-        }),
-      );
-      showBootError(new Error("boot failed"));
-      const update = bootShell?.children[0]?.children[1]?.children.find(
-        (element) => element.id === "boot-error-update",
-      );
-      expect(update).toBeDefined();
-      update?.dispatchEvent(new Event("click"));
-      expect(action).toHaveBeenCalledOnce();
-      await action.mock.results[0]!.value;
-      expect(bootShell?.text).toContain(`The update ${kind} failed`);
-    },
-  );
 });

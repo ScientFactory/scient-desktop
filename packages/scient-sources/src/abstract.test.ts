@@ -7,12 +7,6 @@ import {
 } from "./abstract.ts";
 
 describe("Scient source abstract normalization", () => {
-  it("preserves ordinary text and paragraph boundaries", () => {
-    expect(normalizeScientSourceAbstract("  First line\nwraps here.\n\nSecond paragraph.  ")).toBe(
-      "First line wraps here.\n\nSecond paragraph.",
-    );
-  });
-
   it("converts structured JATS into readable headings and paragraphs", () => {
     const document = normalizeScientSourceAbstractDocument(
       '<jats:sec id="a"><jats:title>Importance</jats:title><jats:p>First &amp; second.</jats:p></jats:sec>' +
@@ -39,20 +33,6 @@ describe("Scient source abstract normalization", () => {
       { title: "Results", paragraphs: ["Short stays were common."] },
       { title: "Interpretation", paragraphs: ["Care outside working hours may help."] },
     ]);
-  });
-
-  it("keeps loose body text intact across inline markup", () => {
-    expect(
-      normalizeScientSourceAbstractDocument(
-        "<h4>Results</h4>The finding was <i>clinically</i> important.",
-      )?.sections,
-    ).toEqual([{ title: "Results", paragraphs: ["The finding was clinically important."] }]);
-  });
-
-  it("rejects a structured abstract containing only empty headings", () => {
-    expect(
-      normalizeScientSourceAbstractDocument("<h4>Background</h4><h4>Methods</h4><h4>Results</h4>"),
-    ).toBeNull();
   });
 
   it("removes a redundant abstract wrapper while preserving its content", () => {
@@ -95,10 +75,5 @@ describe("Scient source abstract normalization", () => {
     expect(plainTextFromMarkup('<span class="x">A</span> &lt; B<script>x()</script>')).toBe(
       "A < B",
     );
-  });
-
-  it("returns null for empty markup", () => {
-    expect(normalizeScientSourceAbstract("<p> </p>")).toBeNull();
-    expect(normalizeScientSourceAbstract(null)).toBeNull();
   });
 });

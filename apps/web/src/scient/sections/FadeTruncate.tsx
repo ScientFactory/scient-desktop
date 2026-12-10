@@ -25,7 +25,8 @@ export function FadeTruncate(props: { readonly text: string; readonly className?
       ref={observe}
       className={cn(
         "min-w-0 overflow-hidden whitespace-nowrap",
-        overflowing && "[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)]",
+        overflowing &&
+          "ltr:[mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] rtl:[mask-image:linear-gradient(to_left,black_calc(100%-1.5rem),transparent)]",
         props.className,
       )}
     >

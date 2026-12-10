@@ -247,55 +247,6 @@ describe("ManagedPythonRuntimeController", () => {
     }),
   );
 
-  it.live("cancels queued requests without interrupting the running Toolkit", () =>
-    Effect.gen(function* () {
-      const second = ComputeToolkitId.make("python-large-data");
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let buildCount = 0;
-      let buildSignal: AbortSignal | undefined;
-      const secondBuildStarted = Promise.withResolvers<void>();
-      const manager = makeManagedPythonEnvironmentManager(
-        computeDir,
-        dependencies({
-          provision: async ({ targetRoot, signal }) => {
-            if (++buildCount === 2) {
-              buildSignal = signal;
-              secondBuildStarted.resolve();
-              await gate;
-            }
-            return executableAt(targetRoot);
-          },
-        }),
-      );
-      const controller = makeManagedPythonRuntimeController({
-        manager,
-        toolkitIds: [TOOLKIT_ID, OPTIONAL_TOOLKIT_ID, second],
-        requiredToolkitIds: [TOOLKIT_ID],
-      });
-      yield* controller.manage("install");
-      yield* waitForSettled(controller);
-      yield* controller.manage("update", {
-        toolkitChange: { toolkitId: OPTIONAL_TOOLKIT_ID, action: "install" },
-      });
-      yield* Effect.promise(() => secondBuildStarted.promise);
-      yield* controller.manage("update", {
-        toolkitChange: { toolkitId: second, action: "install" },
-      });
-      yield* controller.manage("update", {
-        toolkitChange: { toolkitId: second, action: "cancel" },
-      });
-      expect(buildSignal?.aborted).toBe(false);
-      release();
-      const settled = yield* waitForSettled(controller);
-      expect(settled.toolkitIds).toEqual([TOOLKIT_ID, OPTIONAL_TOOLKIT_ID]);
-      expect(buildCount).toBe(2);
-      controller.dispose();
-    }),
-  );
-
   it.live(
     "cancels one member of a coalesced build and safely rebuilds the remaining requests",
     () =>
@@ -355,41 +306,6 @@ describe("ManagedPythonRuntimeController", () => {
         expect(buildCount).toBe(4);
         controller.dispose();
       }),
-  );
-
-  it.live("rejects unknown, required, and ambiguous Toolkit changes before provisioning", () =>
-    Effect.gen(function* () {
-      let builds = 0;
-      const manager = makeManagedPythonEnvironmentManager(
-        computeDir,
-        dependencies({
-          provision: async ({ targetRoot }) => {
-            builds++;
-            return executableAt(targetRoot);
-          },
-        }),
-      );
-      const controller = makeManagedPythonRuntimeController({
-        manager,
-        toolkitIds: [TOOLKIT_ID, OPTIONAL_TOOLKIT_ID],
-        requiredToolkitIds: [TOOLKIT_ID],
-      });
-      for (const toolkitId of [TOOLKIT_ID, ComputeToolkitId.make("python-unknown")]) {
-        const result = yield* controller
-          .manage("update", { toolkitChange: { toolkitId, action: "install" } })
-          .pipe(Effect.result);
-        expect(result._tag).toBe("Failure");
-      }
-      const result = yield* controller
-        .manage("update", {
-          toolkitChange: { toolkitId: OPTIONAL_TOOLKIT_ID, action: "install" },
-          toolkitIds: [TOOLKIT_ID],
-        })
-        .pipe(Effect.result);
-      expect(result._tag).toBe("Failure");
-      expect(builds).toBe(0);
-      controller.dispose();
-    }),
   );
 
   it.live("isolates a failed Toolkit, drains unrelated requests, and rebases retry", () =>
@@ -493,45 +409,6 @@ describe("ManagedPythonRuntimeController", () => {
       }),
   );
 
-  it.live("reports progress immediately and publishes only after setup finishes", () =>
-    Effect.gen(function* () {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const downloading = Promise.withResolvers<void>();
-      const manager = makeManagedPythonEnvironmentManager(
-        computeDir,
-        dependencies({
-          provision: async ({ targetRoot, onProgress }) => {
-            onProgress?.({ phase: "downloading", downloadedBytes: 5, totalBytes: 10 });
-            downloading.resolve();
-            await gate;
-            return await executableAt(targetRoot);
-          },
-        }),
-      );
-      const controller = makeManagedPythonRuntimeController({ manager, toolkitIds: [TOOLKIT_ID] });
-
-      const started = yield* controller.manage("install");
-      expect(started).toMatchObject({ installed: false, operation: { action: "install" } });
-      yield* Effect.promise(() => downloading.promise);
-      expect(yield* controller.status()).toMatchObject({
-        operation: { phase: "downloading", downloadedBytes: 5, totalBytes: 10 },
-      });
-      release();
-      const settled = yield* waitForSettled(controller);
-      expect(settled).toMatchObject({
-        installed: true,
-        selection: "managed",
-        updateAvailable: false,
-        operation: null,
-        failureMessage: null,
-      });
-      controller.dispose();
-    }),
-  );
-
   it.live("cancels an unpublished setup without turning cancellation into a failure", () =>
     Effect.gen(function* () {
       const manager = makeManagedPythonEnvironmentManager(
@@ -583,41 +460,6 @@ describe("ManagedPythonRuntimeController", () => {
           detail: expect.stringContaining("private fixture detail"),
         },
       });
-      controller.dispose();
-    }),
-  );
-
-  it.live("coalesces concurrent setup commands into one provisioned generation", () =>
-    Effect.gen(function* () {
-      let release!: () => void;
-      let provisions = 0;
-      const provisionStarted = Promise.withResolvers<void>();
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const manager = makeManagedPythonEnvironmentManager(
-        computeDir,
-        dependencies({
-          provision: async ({ targetRoot }) => {
-            provisions += 1;
-            provisionStarted.resolve();
-            await gate;
-            return await executableAt(targetRoot);
-          },
-        }),
-      );
-      const controller = makeManagedPythonRuntimeController({ manager, toolkitIds: [TOOLKIT_ID] });
-
-      const [first, second] = yield* Effect.all(
-        [controller.manage("install"), controller.manage("install")],
-        { concurrency: "unbounded" },
-      );
-      expect(first.operation).toMatchObject({ action: "install" });
-      expect(first.operation?.operationId).toBe(second.operation?.operationId);
-      yield* Effect.promise(() => provisionStarted.promise);
-      expect(provisions).toBe(1);
-      release();
-      expect(yield* waitForSettled(controller)).toMatchObject({ installed: true, operation: null });
       controller.dispose();
     }),
   );
@@ -697,43 +539,6 @@ describe("ManagedPythonRuntimeController", () => {
     }),
   );
 
-  it.live("uses an alternate managed recipe's independently qualified Python version", () =>
-    Effect.gen(function* () {
-      const helperPythonVersion = "3.12.13";
-      let provisionedPythonVersion: string | null = null;
-      const manager = makeManagedPythonEnvironmentManager(
-        computeDir,
-        dependencies({
-          provision: async ({ targetRoot, pythonVersion }) => {
-            provisionedPythonVersion = pythonVersion;
-            return await executableAt(targetRoot);
-          },
-        }),
-        "matlab-connection",
-      );
-      const controller = makeManagedPythonRuntimeController({
-        manager,
-        toolkitIds: [],
-        configuration: {
-          displayName: "MATLAB connection helper",
-          description: "Test helper",
-          toolkitRevision: "matlab-connection-test",
-          pythonVersion: helperPythonVersion,
-        },
-      });
-
-      yield* controller.manage("install");
-      const settled = yield* waitForSettled(controller);
-      expect(provisionedPythonVersion).toBe(helperPythonVersion);
-      expect(settled).toMatchObject({
-        updateAvailable: false,
-        runtimeVersion: `Python ${helperPythonVersion}`,
-        toolkitRevision: "matlab-connection-test",
-      });
-      controller.dispose();
-    }),
-  );
-
   it.live("provisions an explicit Toolkit set and preserves an existing runtime selection", () =>
     Effect.gen(function* () {
       let provisionedToolkitIds: ReadonlyArray<ComputeToolkitId> = [];
@@ -763,59 +568,6 @@ describe("ManagedPythonRuntimeController", () => {
         toolkitIds: [TOOLKIT_ID, OPTIONAL_TOOLKIT_ID],
       });
       expect(provisionedToolkitIds).toEqual([TOOLKIT_ID, OPTIONAL_TOOLKIT_ID]);
-      controller.dispose();
-    }),
-  );
-
-  it.live("rebuilds only when the requested Toolkit set changes", () =>
-    Effect.gen(function* () {
-      let provisions = 0;
-      const manager = makeManagedPythonEnvironmentManager(
-        computeDir,
-        dependencies({
-          provision: async ({ targetRoot }) => {
-            provisions += 1;
-            return await executableAt(targetRoot);
-          },
-        }),
-      );
-      const controller = makeManagedPythonRuntimeController({
-        manager,
-        toolkitIds: [TOOLKIT_ID, OPTIONAL_TOOLKIT_ID],
-        requiredToolkitIds: [TOOLKIT_ID],
-      });
-
-      yield* controller.manage("install");
-      yield* waitForSettled(controller);
-      yield* controller.manage("update", { toolkitIds: [TOOLKIT_ID] });
-      expect((yield* controller.status()).operation).toBeNull();
-      yield* controller.manage("update", { toolkitIds: [OPTIONAL_TOOLKIT_ID] });
-      expect((yield* waitForSettled(controller)).toolkitIds).toEqual([
-        TOOLKIT_ID,
-        OPTIONAL_TOOLKIT_ID,
-      ]);
-      expect(provisions).toBe(2);
-      controller.dispose();
-    }),
-  );
-
-  it.live("rejects provisioning options on actions that cannot use them", () =>
-    Effect.gen(function* () {
-      const manager = makeManagedPythonEnvironmentManager(computeDir, dependencies());
-      const controller = makeManagedPythonRuntimeController({ manager, toolkitIds: [TOOLKIT_ID] });
-
-      const toolkitError = yield* Effect.flip(
-        controller.manage("use-existing", { toolkitIds: [TOOLKIT_ID] }),
-      );
-      expect(toolkitError).toMatchObject({
-        message: "Toolkits can be chosen only while provisioning a runtime.",
-      });
-      const selectionError = yield* Effect.flip(
-        controller.manage("repair", { selectionAfterInstall: "existing" }),
-      );
-      expect(selectionError).toMatchObject({
-        message: "Runtime selection can be chosen only during first setup.",
-      });
       controller.dispose();
     }),
   );

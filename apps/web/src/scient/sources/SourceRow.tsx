@@ -214,7 +214,7 @@ export function SourceRow(props: {
       }}
     >
       {row.selection.size > 0 ? (
-        <span className="ml-1 flex shrink-0">
+        <span className="ms-1 flex shrink-0">
           <Checkbox
             checked={row.selection.has(record.sourceId)}
             aria-label={gt`Select ${{ title: record.title ?? gt`Untitled source` }}`}
@@ -249,7 +249,7 @@ export function SourceRow(props: {
           <SourceProvenance record={record} row={row} />
         </TooltipPopup>
       </Tooltip>
-      <div className="mr-1 flex shrink-0 items-center gap-1">
+      <div className="me-1 flex shrink-0 items-center gap-1">
         <span className="flex w-3 shrink-0 items-center justify-center">
           {record.readingStatus === "unread" ? (
             <ScientTooltip content={m(LIBRARY_LABELS.unread)}>

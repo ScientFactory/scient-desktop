@@ -5,6 +5,9 @@ import type { ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
+import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
+// SCIENT-FORK: Scient renders a finished reply block by block (ChatMarkdown).
+import { shiftReadAloudOffsets } from "../../scient/markdown/scientReadAloudOffsets";
 
 export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string;
 
@@ -25,6 +28,7 @@ interface Rendered {
 const rendered = new Map<string, Rendered>();
 let cachedChars = 0;
 let nextRendererId = 0;
+const addSpeechOffsets = rehypeSpeechOffsets();
 
 // A short block still holds a whole element tree.
 const ENTRY_OVERHEAD_CHARS = 200;
@@ -67,8 +71,13 @@ export function createMarkdownRenderer({
     }
   };
 
-  const parse = (text: string): Rendered => {
-    const key = keyPrefix + text;
+  // SCIENT-FORK:START — `offset` is where the block starts in its message: read aloud's ranges
+  // are message offsets, so a block's parse is cached per offset.
+  const cacheKey = (text: string, offset: number) =>
+    offset === 0 ? keyPrefix + text : `${keyPrefix}${offset}\u0000${text}`;
+  const parse = (text: string, offset = 0): Rendered => {
+    const key = cacheKey(text, offset);
+    // SCIENT-FORK:END
     const cached = rendered.get(key);
     if (cached !== undefined) {
       // Refresh its place in the eviction order.
@@ -77,6 +86,9 @@ export function createMarkdownRenderer({
       return cached;
     }
     const tree = wordsHast(text, markdown);
+    addSpeechOffsets(tree);
+    // SCIENT-FORK: see `cacheKey`.
+    if (offset !== 0) shiftReadAloudOffsets(tree, offset);
     prepare(tree);
     return { tree };
   };
@@ -94,8 +106,10 @@ export function createMarkdownRenderer({
         passKeys: true,
         passNode: true,
       })),
-    remember(text: string, entry: Rendered) {
-      const key = keyPrefix + text;
+    // SCIENT-FORK:START — see `cacheKey`.
+    remember(text: string, entry: Rendered, offset = 0) {
+      const key = cacheKey(text, offset);
+      // SCIENT-FORK:END
       if (!rendered.has(key)) remember(key, entry);
     },
   };

@@ -88,7 +88,7 @@ export const ensureQueuedMessageBudget = Effect.fn("ensureQueuedMessageBudget")(
           }),
       ),
     );
-    total += new TextEncoder().encode(serialized).byteLength;
+    total += Buffer.byteLength(serialized, "utf8");
     // Count each reference, as the protected queue document does. Metadata
     // cannot establish disk usage: a stored attachment may have changed size.
     for (const attachment of message.attachments) {

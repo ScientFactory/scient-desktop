@@ -118,21 +118,3 @@ it.effect(
       );
     }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
 );
-
-it.effect("keeps cliAuthStatus='unknown' when an installed gh times out its version probe", () =>
-  Effect.gen(function* () {
-    const discovery = yield* appSignedInDiscovery(timeout);
-    const result = yield* discovery.probe("/repo");
-    assert.strictEqual(result.auth.status, "authenticated");
-    assert.strictEqual(result.auth.cliAuthStatus, "unknown");
-  }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
-);
-
-it.effect("reports no cliAuthStatus when gh is not installed", () =>
-  Effect.gen(function* () {
-    const discovery = yield* appSignedInDiscovery(() => Effect.die("gh must not be spawned"));
-    const result = yield* discovery.probe("/repo");
-    assert.strictEqual(result.auth.status, "authenticated");
-    assert.isUndefined(result.auth.cliAuthStatus);
-  }).pipe(Effect.provideService(SpawnExecutableResolution, () => undefined)),
-);

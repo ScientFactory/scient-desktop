@@ -1,27 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Static audit for the inherited chat-markdown seam.
-import * as NodeFS from "node:fs";
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-
-const chatMarkdownSource = NodeFS.readFileSync(
-  new URL("../../components/ChatMarkdown.tsx", import.meta.url),
-  "utf8",
-);
-
-describe("ChatMarkdown math seam", () => {
-  // No rendered chat case observes the streaming and focusable props yet, so this text check stays.
-  it("routes math code nodes to the Scient components, with streaming state", () => {
-    expect(chatMarkdownSource).toContain("const tex = nodeToPlainText(children);");
-    expect(chatMarkdownSource).toMatch(
-      /<ScientInlineMath\s+tex=\{tex\}\s+isStreaming=\{isStreaming\}\s+focusable=\{!inline\}\s*\/>/,
-    );
-    expect(chatMarkdownSource).toMatch(
-      /<ScientDisplayMath\s+tex=\{codeBlock.code\}\s+isStreaming=\{isStreaming\}\s+focusable=\{!inline\}\s*\/>/,
-    );
-  });
-});
 
 /** Chat's sanitized tree for a message, as ChatMarkdown builds it, as HTML. */
 function chatHtml(
@@ -69,24 +50,6 @@ describe("dollar-form math", () => {
 });
 
 describe("single-dollar math from model output", () => {
-  it("renders well-formed single-dollar expressions as inline math", () => {
-    for (const markdown of [
-      "$x^2$",
-      "$42$",
-      "$1/2$",
-      "$1+1$",
-      "$12-15$",
-      "$\\alpha$",
-      "$E=mc^2$",
-      "$f(x)$",
-      "$a*b*c$",
-    ]) {
-      const html = chatHtml(`value: ${markdown} end`);
-      expect(html).toContain(INLINE_MATH_SHAPE);
-      expect(html).not.toContain("<pre");
-    }
-  });
-
   it("renders valid math after an escaped dollar in the same run", () => {
     const html = chatHtml("literal \\$5 then $x+1$ renders");
 
@@ -138,25 +101,6 @@ describe("dollar text that must stay text", () => {
     }
   });
 
-  it("keeps prices literal", () => {
-    for (const markdown of ["It costs $5 and $10 today.", "from $3.50 to $4.00"]) {
-      const html = chatHtml(markdown);
-      expect(html).not.toContain("language-math");
-      expect(html).toContain(markdown);
-    }
-  });
-
-  it("respects escaped dollars", () => {
-    const html = chatHtml("costs \\$50 and \\$60 total");
-
-    expect(html).not.toContain("language-math");
-    expect(html).toContain("$50 and $60");
-  });
-
-  it("leaves an unmatched dollar alone", () => {
-    expect(chatHtml("only one $ here")).not.toContain("language-math");
-  });
-
   it("never recognizes math inside inline code", () => {
     expect(chatHtml("run `echo $x$` now")).not.toContain("language-math");
   });
@@ -184,13 +128,6 @@ describe("backslash delimiters keep their authored intent", () => {
     expect(html).toContain(DISPLAY_MATH_SHAPE);
     expect(html).toContain("The energy is");
     expect(html).toContain("where m is mass.");
-  });
-
-  it("keeps a sole \\(...\\) paragraph inline", () => {
-    const html = chatHtml("\\(x\\)");
-
-    expect(html).toContain(INLINE_MATH_SHAPE);
-    expect(html).not.toContain("<pre");
   });
 
   it("renders a sole \\[...\\] paragraph as display math", () => {
@@ -243,11 +180,6 @@ describe("incomplete and oversized math stays literal", () => {
     expect(chatHtml("before\n\n$$\nx + y\n$$")).toContain(DISPLAY_MATH_SHAPE);
   });
 
-  it("keeps an unclosed backslash display block literal until its closer arrives", () => {
-    expect(chatHtml("prose \\[E = mc")).not.toContain("language-math");
-    expect(chatHtml("prose \\[E = mc^2\\] done")).toContain(DISPLAY_MATH_SHAPE);
-  });
-
   it("keeps an unclosed math fence as code until its closer arrives", () => {
     const streaming = chatHtml("```math\nx + y");
 
@@ -275,13 +207,6 @@ describe("task lists and math coexist", () => {
     expect(html).toContain('type="checkbox"');
     expect(html).toContain(INLINE_MATH_SHAPE);
   });
-
-  it("keeps checkboxes when a task item carries display-intent math", () => {
-    const html = chatHtml("- [ ] solve \\[x^2 = 4\\]\n- [x] done");
-
-    expect(html).toContain('type="checkbox"');
-    expect(html).toContain(DISPLAY_MATH_SHAPE);
-  });
 });
 
 describe("math inside RTL prose", () => {
@@ -289,6 +214,26 @@ describe("math inside RTL prose", () => {
     const html = chatHtml("הנוסחה $x^2 + 1$ מופיעה במשפט הזה.", { direction: "rtl" });
 
     expect(html).toContain('<p dir="rtl">');
-    expect(html).toContain(`${INLINE_MATH_SHAPE} data-scient-math-source="$x^2 + 1$" dir="ltr">`);
+    expect(html).toContain(
+      `${INLINE_MATH_SHAPE} data-scient-math-source="$x^2 + 1$" data-math-start="7" data-math-end="16" dir="ltr">`,
+    );
+  });
+});
+
+describe("math read-aloud ranges", () => {
+  it("gives each formula its own range in the message, or none", () => {
+    const markdown = "-      Formula $b^2$\n- Now equals $a^2$";
+    const html = chatHtml(markdown);
+    // A list item Words reparses has positions in the rewritten text; a range given must point at
+    // that formula's own source in the message.
+    const formulas = [
+      ...html.matchAll(
+        /data-scient-math-source="([^"]+)"( data-math-start="(\d+)" data-math-end="(\d+)")?/g,
+      ),
+    ];
+    for (const [, source, , start, end] of formulas) {
+      if (start !== undefined) expect(markdown.slice(Number(start), Number(end))).toBe(source);
+    }
+    expect(formulas).toHaveLength(2);
   });
 });

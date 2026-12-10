@@ -11,6 +11,7 @@ import { IssuedFilesRevocationLive } from "./agent/sessionFiles.ts";
 import * as AccountKeyLinks from "./keyLinks.ts";
 import * as KeptAgentKeys from "./keptAgentKeys.ts";
 import { scheduledRunGateLayer } from "./taskPins.ts";
+import * as WhatsAppCodeSource from "./whatsappCodeSource.ts";
 import * as TextGeneratorKeys from "./textGeneratorKeys.ts";
 
 export const AccountVaultLive = AccountVault.layer;
@@ -29,4 +30,5 @@ export const ScientAccountsLayerLive = Layer.mergeAll(
   KeptAgentKeys.layer,
   TextGeneratorKeys.serveLayer,
   scheduledRunGateLayer,
+  WhatsAppCodeSource.layer,
 ).pipe(Layer.provideMerge(AccountsLayerLive));

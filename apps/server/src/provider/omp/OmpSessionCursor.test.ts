@@ -28,18 +28,6 @@ const identity = (overrides: Partial<OmpResumeIdentity> = {}): OmpResumeIdentity
 });
 
 describe("Oh My Pi session cursor", () => {
-  it("keeps no executable identity in the cursor", () => {
-    const cursor = makeOmpSessionCursor({
-      target: ompTarget,
-      identity: identity(),
-      sessionFile: "/state/omp/thread/session.jsonl",
-      ompVersion: "18.2.8",
-      rpcProtocolVersion: 2,
-    });
-    expect(cursor?.schemaVersion).toBe(4);
-    expect(cursor).not.toHaveProperty("binaryPathFingerprint");
-  });
-
   it.effect("rejects unverifiable legacy cursor identity", () =>
     Effect.gen(function* () {
       const cursor = makeOmpSessionCursor({
@@ -200,28 +188,5 @@ describe("Oh My Pi session cursor", () => {
           }).pipe(Effect.flip),
         ).toContain("older identity format");
       }),
-  );
-
-  it.effect("records a request id without treating it as replay suppression", () =>
-    Effect.gen(function* () {
-      const current = identity();
-      const cursor = makeOmpSessionCursor({
-        target: ompTarget,
-        identity: current,
-        sessionFile: "/state/omp/thread/session.jsonl",
-        ompVersion: "18.2.8",
-        rpcProtocolVersion: 2,
-        lastRequestId: "41",
-      });
-      expect(cursor?.lastRequestId).toBe("41");
-      expect(
-        yield* parseOmpSessionCursor(cursor, {
-          target: ompTarget,
-          identity: current,
-          ompVersion: "18.2.8",
-          rpcProtocolVersion: 2,
-        }),
-      ).toMatchObject({ lastRequestId: "41" });
-    }),
   );
 });

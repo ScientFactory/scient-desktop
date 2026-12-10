@@ -349,26 +349,6 @@ describe("backing up the Library", () => {
     expect(await checkScientLibraryBackup(result.path)).toMatchObject({ outcome: "complete" });
   });
 
-  it("leaves out a file removed while it was being copied", async () => {
-    const { root, library, destination, removed } = await fixture();
-    const entry = NodePath.join(root, "trash", `${removed.sourceId}.json`);
-    const { lstat } = await vi.importActual<typeof NodeFSP>("node:fs/promises");
-    // The Trash is emptied after the copy saw the entry and before it opened it.
-    using _removal = vi.spyOn(NodeFSP, "lstat").mockImplementation((async (
-      path: Parameters<typeof lstat>[0],
-      options?: Parameters<typeof lstat>[1],
-    ) => {
-      const stats = await lstat(path, options);
-      if (path === entry) await NodeFSP.rm(entry);
-      return stats;
-    }) as typeof lstat);
-    const result = await backUpScientLibrary({ library, destination });
-    if (result.outcome !== "backed-up") throw new Error(`Not backed up: ${result.outcome}`);
-
-    expect(result.counts.trashed).toBe(1);
-    expect(await checkScientLibraryBackup(result.path)).toMatchObject({ outcome: "complete" });
-  });
-
   it("removes the folders stopped backups left, and only those", async () => {
     const { library, destination } = await fixture();
     const partial = (id: string) =>

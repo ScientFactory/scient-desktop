@@ -5,8 +5,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
-  ComputeRuntimeError,
+  computeRuntimeError,
   REQUIRED_COMPUTE_CAPABILITIES,
+  type ComputeRuntimeError,
   type ComputeLanguageAdapter,
 } from "@scientfactory/compute";
 import { ExecutionRunId } from "@scientfactory/execution";
@@ -30,7 +31,7 @@ import { ScientificRuntimePreferences } from "./ScientificRuntimePreferences.ts"
 import { makeMatlabConnectionHelper } from "./MatlabConnectionHelper.ts";
 import { ComputeRecipeNetwork, makeComputeRecipeSource } from "./ComputeRecipeSource.ts";
 import { resolveManagedPythonSpecPath } from "./ManagedPythonProvisioner.ts";
-import { sanitizeComputeEnvironment } from "./ComputeEnvironmentPolicy.ts";
+import { sanitizeHostEnvironment } from "./ComputeEnvironmentPolicy.ts";
 import type { ComputeRuntimeBinding } from "./ComputeSessionService.ts";
 import { makeComputeBridgeTransport } from "./ComputeBridgeTransport.ts";
 import {
@@ -77,21 +78,8 @@ const HostProbeResult = Schema.Struct({
 type HostProbeResult = typeof HostProbeResult.Type;
 const decodeHostProbe = Schema.decodeUnknownSync(HostProbeResult);
 
-function runtimeError(message: string, cause?: unknown): ComputeRuntimeError {
-  return new ComputeRuntimeError({
-    operation: "discover",
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
-}
-
-function definedEnvironment(environment: NodeJS.ProcessEnv): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(environment).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
-}
+const runtimeError = (message: string, cause?: unknown) =>
+  computeRuntimeError("discover", message, cause);
 
 export function pathIsInside(directory: string, candidate: string): boolean {
   const relative = NodePath.relative(NodePath.resolve(directory), NodePath.resolve(candidate));
@@ -161,7 +149,7 @@ export const makeMatlabEngineInspector = Effect.fn("makeMatlabEngineInspector")(
 ) {
   const processes = yield* ExecutionProcess;
   const hostEnvironment = yield* HostProcess.Environment;
-  const { environment } = sanitizeComputeEnvironment(definedEnvironment(hostEnvironment));
+  const { environment } = sanitizeHostEnvironment(hostEnvironment);
   const runCounter = yield* Ref.make(0);
 
   const probeHost = Effect.fn("probeMatlabEngineHost")(function* (
@@ -348,7 +336,7 @@ export const matlabRuntimeBinding: Effect.Effect<
   const arch = yield* HostProcess.Architecture;
   const recipeNetwork = yield* ComputeRecipeNetwork;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
-  const { environment } = sanitizeComputeEnvironment(definedEnvironment(hostEnvironment));
+  const { environment } = sanitizeHostEnvironment(hostEnvironment);
   const helper = yield* Effect.tryPromise({
     try: async () => {
       const specDirectory = await resolveManagedPythonSpecPath(

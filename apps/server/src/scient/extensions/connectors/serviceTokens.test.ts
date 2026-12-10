@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { extractServiceToken, tokenUrl } from "./serviceTokens.ts";
+import { extractServiceToken } from "./serviceTokens.ts";
 
 // A Moodle-shaped launch answer: base64 of "<site hash>:::<token>:::<private token>".
 const payload = Buffer.from(
@@ -41,13 +41,4 @@ describe("extractServiceToken", () => {
     const broken = Buffer.from("only-one-part").toString("base64");
     expect(extractServiceToken(launch, { location: `app://token=${broken}` })).toBeUndefined();
   });
-});
-
-it("fills the nonce wherever the address put it", () => {
-  expect(tokenUrl(launch, "abc123")).toBe(
-    "https://lms.example.test/2026/admin/tool/mobile/launch.php?service=app&passport=abc123",
-  );
-  expect(tokenUrl({ ...launch, url: "https://lms.example.test/t/%7Bnonce%7D" }, "abc123")).toBe(
-    "https://lms.example.test/t/abc123",
-  );
 });

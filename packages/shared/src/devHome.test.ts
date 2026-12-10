@@ -6,13 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 
-// SCIENT-FORK:START
-import {
-  resolveGitWorktreePath,
-  resolveWorktreeScientDevHome,
-  resolveWorktreeT3Home,
-} from "./devHome.ts";
-// SCIENT-FORK:END
+import { resolveGitWorktreePath, resolveWorktreeT3Home } from "./devHome.ts";
 
 const makeRepo = (
   kind:
@@ -61,20 +55,6 @@ describe("resolveGitWorktreePath", () => {
       assert.equal(yield* resolveGitWorktreePath(nested), undefined);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-
-  it.effect("reports a submodule as not a linked worktree", () =>
-    Effect.gen(function* () {
-      const { nested } = yield* makeRepo("submodule");
-      assert.equal(yield* resolveGitWorktreePath(nested), undefined);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("finds a worktree of a bare repository", () =>
-    Effect.gen(function* () {
-      const { root, nested } = yield* makeRepo("bare-repo-worktree");
-      assert.equal(yield* resolveGitWorktreePath(nested), NodePath.resolve(root));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
 });
 
 describe("resolveWorktreeT3Home", () => {
@@ -87,16 +67,3 @@ describe("resolveWorktreeT3Home", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
-// SCIENT-FORK:START
-
-describe("resolveWorktreeScientDevHome", () => {
-  it.effect("answers with .scient-next before the dev runner creates it", () =>
-    Effect.gen(function* () {
-      const { root, nested } = yield* makeRepo("worktree");
-      const home = yield* resolveWorktreeScientDevHome(nested);
-      assert.equal(home, NodePath.join(NodePath.resolve(root), ".scient-next"));
-      assert.isFalse(NodeFS.existsSync(home ?? ""));
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-});
-// SCIENT-FORK:END

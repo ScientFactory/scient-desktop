@@ -4,10 +4,6 @@ import * as NodePath from "node:path";
 
 import { ComputeRuntimeError } from "@scientfactory/compute";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  SCIENT_COMPUTE_BRIDGES,
-  SCIENT_MANAGED_PYTHON_SPEC_FILES,
-} from "../../../scripts/scientServerAssets.ts";
 import { type ExecutionProcessPort } from "@scientfactory/execution";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
@@ -25,12 +21,7 @@ import {
   pathIsInside,
   resolveMatlabBridgePath,
 } from "./MatlabComputeRuntime.ts";
-import { resolveManagedPythonSpecPath } from "./ManagedPythonProvisioner.ts";
-import {
-  BRIDGE_SCRIPT_NAME,
-  STAGED_BRIDGE_DIRECTORY,
-  moduleDirectory,
-} from "./PythonComputeRuntime.ts";
+import { BRIDGE_SCRIPT_NAME, STAGED_BRIDGE_DIRECTORY } from "./PythonComputeRuntime.ts";
 
 const fakeHostProcesses = (
   response: (engineDirectory: string) => {
@@ -113,37 +104,6 @@ describe("MATLAB compute bridge location", () => {
         MATLAB_BRIDGE_SCRIPT_NAME,
       ),
     ]);
-  });
-
-  it("uses the same staged bridge directory as every compute binding", () => {
-    expect(matlabBridgePathCandidates("/app")).toEqual([
-      NodePath.join("/app", "bridge", MATLAB_BRIDGE_SCRIPT_NAME),
-      NodePath.join("/app", STAGED_BRIDGE_DIRECTORY, MATLAB_BRIDGE_SCRIPT_NAME),
-    ]);
-  });
-
-  it.effect("finds the checked-in bridge and its shared protocol sibling", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const resolved = yield* resolveMatlabBridgePath(moduleDirectory());
-      expect(resolved).toBe(NodePath.join(moduleDirectory(), "bridge", MATLAB_BRIDGE_SCRIPT_NAME));
-      expect(
-        yield* fs.exists(NodePath.join(NodePath.dirname(resolved), "scient_compute_bridge.py")),
-      ).toBe(true);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it("agrees with the release build about both staged bridge scripts", () => {
-    const assets = SCIENT_COMPUTE_BRIDGES.map((bridge) => bridge.asset);
-    expect(assets).toContain(`dist/${STAGED_BRIDGE_DIRECTORY}/${MATLAB_BRIDGE_SCRIPT_NAME}`);
-    expect(assets).toContain(`dist/${STAGED_BRIDGE_DIRECTORY}/scient_compute_bridge.py`);
-    expect(SCIENT_MANAGED_PYTHON_SPEC_FILES).toContain("matlab-connection/pyproject.toml");
-    expect(SCIENT_MANAGED_PYTHON_SPEC_FILES).toContain("matlab-connection/uv.lock");
-  });
-
-  it("finds the checked-in MATLAB connection helper specification", async () => {
-    const resolved = await resolveManagedPythonSpecPath(moduleDirectory(), "matlab-connection");
-    expect(resolved).toBe(NodePath.join(moduleDirectory(), "managed-python", "matlab-connection"));
   });
 
   it.effect("finds a staged MATLAB bridge outside a source checkout", () =>

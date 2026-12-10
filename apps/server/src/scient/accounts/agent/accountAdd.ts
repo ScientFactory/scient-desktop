@@ -28,6 +28,7 @@ import {
   accountSecretRequestId,
   type AccountSecretKind,
 } from "@t3tools/shared/scientAccountSecretRequest";
+import { withNeedEnded } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import { searchUniversities } from "../../papers/universityDirectory.ts";
 import { continueWaitingPapers } from "../../papers/getPaper.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
@@ -51,6 +52,11 @@ type Input = Schema.Schema.Type<
 const MAX_VALUE = 65_536;
 const fail = (message: string) => new AccountsError({ reason: "unavailable", message });
 const host = (site: string) => site.replace(/^https:\/\//, "").replace(/:\d+$/, "");
+const accessOffAnswer = () => ({
+  status: "unavailable" as const,
+  message:
+    "Agent access to Accounts is off. The user can turn it on in Settings → Accounts & secrets.",
+});
 
 /** An Off account the agent needs: the person's card may turn it on for agents. */
 const turnedOn = Effect.fn("AccountsAgent.turnedOn")(function* (
@@ -143,7 +149,7 @@ export const askInCard = Effect.fn("AccountsAgent.askInCard")(function* (
     Effect.tapError(() => accounts.recordCard(requestId, "failed")),
     Effect.onInterrupt(() => accounts.recordCard(requestId, "failed")),
   );
-  yield* accounts.clearNeedsYou(needId).pipe(Effect.ignore);
+  yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "answered"), Effect.ignore);
   return { status: "saved" as const, value, requestId };
 });
 
@@ -183,12 +189,7 @@ export const askForAccountKey = Effect.fn("AccountsAgent.askForKey")(function* (
 ) {
   const accounts = yield* AccountsService;
   const session = yield* accounts.forSession(scope);
-  if (!session.agentAccess)
-    return {
-      status: "unavailable" as const,
-      message:
-        "Agent access to Accounts is off. The user can turn it on in Settings → Accounts & secrets.",
-    };
+  if (!session.agentAccess) return accessOffAnswer();
   const given = input.value?.trim();
   if (
     given !== undefined &&
@@ -405,12 +406,7 @@ export const addSignIn = Effect.fn("AccountsAgent.addSignIn")(function* (
 ) {
   const accounts = yield* AccountsService;
   const session = yield* accounts.forSession(scope);
-  if (!session.agentAccess)
-    return {
-      status: "unavailable" as const,
-      message:
-        "Agent access to Accounts is off. The user can turn it on in Settings → Accounts & secrets.",
-    };
+  if (!session.agentAccess) return accessOffAnswer();
   if (scope.unattended)
     return {
       status: "unavailable" as const,
@@ -516,12 +512,7 @@ export const askForLoginSecret = Effect.fn("AccountsAgent.askForLoginSecret")(fu
 ) {
   const accounts = yield* AccountsService;
   const session = yield* accounts.forSession(scope);
-  if (!session.agentAccess)
-    return {
-      status: "unavailable" as const,
-      message:
-        "Agent access to Accounts is off. The user can turn it on in Settings → Accounts & secrets.",
-    };
+  if (!session.agentAccess) return accessOffAnswer();
   if (scope.unattended || scope.projectId === undefined)
     return {
       status: "unavailable" as const,

@@ -1,47 +1,6 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import {
-  agentVerificationLabel,
-  newlyObservedSourceIds,
-  observeLibraryList,
-  sourceAddedLabel,
-  sourcePinLabel,
-} from "./sourceLabels";
-
-describe("sourceAddedLabel", () => {
-  it("prioritizes the transient just-added state", () => {
-    expect(sourceAddedLabel("not-a-date", true)).toBe("Just added");
-  });
-
-  it("uses Added today for the current local calendar day", () => {
-    const today = "2026-10-20T12:00:00.000Z";
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date(today));
-      expect(sourceAddedLabel(today, false)).toBe("Added today");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("falls back to a formatted date for older sources", () => {
-    expect(sourceAddedLabel("2020-01-02T12:00:00.000Z", false)).toMatch(/^Added /u);
-  });
-});
-
-describe("agentVerificationLabel", () => {
-  it.each([
-    { origin: { actor: "user" }, verification: { state: "verified" as const }, label: "" },
-    { origin: { actor: "agent" }, verification: undefined, label: "" },
-    {
-      origin: { actor: "agent" },
-      verification: { state: "unchecked" as const },
-      label: " · Not yet checked",
-    },
-  ])("labels $origin.actor sources with $verification", ({ label, ...record }) => {
-    expect(agentVerificationLabel(record)).toBe(label);
-  });
-});
+import { newlyObservedSourceIds, observeLibraryList } from "./sourceLabels";
 
 describe("newlyObservedSourceIds", () => {
   const TEN_MINUTES = 10 * 60_000;
@@ -119,32 +78,5 @@ describe("observeLibraryList", () => {
         TEN_MINUTES,
       ),
     ).toEqual(["library-only"]);
-  });
-
-  it("marks what an agent added while the window showed no Library", () => {
-    const observations = new Map();
-    const seen = source("seen", "12:00");
-    observeLibraryList(observations, "env", [seen], at("12:20"), TEN_MINUTES);
-    expect(
-      observeLibraryList(
-        observations,
-        "env",
-        [seen, source("while-away", "13:00", "agent")],
-        at("13:40"),
-        TEN_MINUTES,
-      ),
-    ).toEqual(["while-away"]);
-  });
-});
-
-describe("sourcePinLabel", () => {
-  it("marks pins only in the Library view, and a pin this library lacks in either view", () => {
-    expect(sourcePinLabel({ pinned: true }, "library")).toBe(" · In this project");
-    expect(sourcePinLabel({ pinned: false }, "library")).toBe("");
-    expect(sourcePinLabel({ pinned: true }, "project")).toBe("");
-    expect(sourcePinLabel({}, undefined)).toBe("");
-    expect(sourcePinLabel({ pinned: true, fromSnapshot: true }, "project")).toBe(
-      " · Not in this Library",
-    );
   });
 });

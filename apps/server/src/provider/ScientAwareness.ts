@@ -22,13 +22,13 @@ Put standalone deliverables in project files and link them instead of preview UR
 For questions about Scient itself, read its help pages, listed at https://scientfactory.com/docs/index.json.`;
 
 /** Upstream's browser rules in Scient's copy, with each tool named as this provider sees it. */
-const buildScientBrowserAwareness = (tools: ScientToolProjection): string =>
+export const buildScientBrowserAwareness = (tools: ScientToolProjection): string =>
   scientAgentCopy(T3_CODE_BROWSER_TOOL_INSTRUCTIONS)
     .trim()
     .replaceAll(
       /`(preview_[\w*]+)`/g,
       (_match, name: `preview_${string}`) => `\`${tools.name(name)}\``,
-    );
+    ) + (tools.browserNote === undefined ? "" : ` ${tools.browserNote}`);
 
 /** Included only when the session may build project documents. */
 const buildScientDocumentAwareness = (tools: ScientToolProjection): string => `## Scient PDF builds

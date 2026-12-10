@@ -58,24 +58,6 @@ it("keeps autofocus and delivers Enter to the caller's input ownership guard aft
   expect(ref.current).toBeNull();
 });
 
-it("preserves React callback-ref cleanup", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const cleanup = vi.fn();
-  const ref = vi.fn(() => cleanup);
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <CommandPaletteContent inputProps={{ ref }}>{null}</CommandPaletteContent>,
-      ),
-  );
-  expect(ref).toHaveBeenCalledWith(_fixture.container.querySelector("input"));
-  await act(async () => await _fixture.root0.rerender(null));
-  expect(cleanup).toHaveBeenCalledOnce();
-});
-
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

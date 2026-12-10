@@ -30,17 +30,14 @@ import {
   AssistedSetupUpdateStatus,
   ProviderSetupIcon,
 } from "./AssistedProviderSetup";
-import {
-  cancelAntigravitySignIn,
-  startAntigravitySignIn,
-  startReviewedAntigravityRuntimeAction,
-  updateAntigravityRuntime,
-} from "./antigravityLifecycleActions";
+import { startAntigravitySignIn, updateAntigravityRuntime } from "./antigravityLifecycleActions";
 import {
   externalProviderUpdate,
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
+  runProviderSetupAction,
+  startReviewedProviderRuntimeAction,
 } from "./providerLifecycleActions";
 import {
   cancelRuntimeActionLabel,
@@ -53,6 +50,7 @@ import {
   providerLifecycleFailureMessage,
   providerRuntimeComputerLabel,
 } from "./providerConnectionPresentation";
+import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import { ProviderAccountManagementLink } from "./ProviderAccountManagementLink";
 import {
   ProviderAuthorizationCodeDisclosure,
@@ -62,6 +60,7 @@ import { DiagnosticsSettingsLink } from "./DiagnosticsSettingsLink";
 import { providerSignInPageState, useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 
 type PendingAction =
   | "install"
@@ -127,11 +126,15 @@ export function AntigravityInlineSetup(props: {
   readonly displayName: string;
   readonly managedRuntimePresentedExternally?: boolean;
   readonly onRepairSucceeded?: () => void;
+  /** In the setup dialog no banner reports a failed sign-in, so this does. */
+  readonly reportsSignInFailure?: boolean;
 }) {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const gt = useGT();
   const messages = useMessages();
+  // Health checks only initialize, so this is when a started session last verified the sign-in.
+  const lastVerifiedAt = useRelativeTimeState(props.provider.auth.lastVerifiedAt ?? null);
   const [copiedInstallCommand, setCopiedInstallCommand] = useState(false);
   const [authorizationCode, setAuthorizationCode] = useState("");
   const [authorizationResponseExpanded, setAuthorizationResponseExpanded] = useState(false);
@@ -314,7 +317,7 @@ export function AntigravityInlineSetup(props: {
   };
 
   const runtimeAction = async (action: "install" | "repair") => {
-    const provider = await startReviewedAntigravityRuntimeAction(props.controller, action);
+    const provider = await startReviewedProviderRuntimeAction(props.controller, action);
     if (
       action === "repair" &&
       provider.connection?.runtime?.operation?.action === "repair" &&
@@ -334,36 +337,25 @@ export function AntigravityInlineSetup(props: {
     signInInvocation.current = null;
     return activeConnectionOperation
       ? run("cancel-sign-in", () =>
-          cancelAntigravitySignIn(props.controller, activeConnectionOperation.operationId),
+          props.controller.cancelConnection(activeConnectionOperation.operationId),
         )
       : Promise.resolve();
   };
 
   const submitCode = async () => {
     if (!activeConnectionOperation || authorizationCode.trim().length === 0) return;
-    setLocalError(null);
-    setPendingAction("submit-code");
-    let actionFailure: { readonly cause: unknown } | undefined;
-    try {
-      try {
+    await runProviderSetupAction(
+      { setPending: setPendingAction, setError: setLocalError },
+      "submit-code",
+      gt`Scient could not return the sign-in response to Antigravity.`,
+      async () => {
         await props.controller.submitAuthorizationCode(
           activeConnectionOperation.operationId,
           authorizationCode,
         );
         setAuthorizationCode("");
-      } catch (error) {
-        setLocalError(
-          providerLifecycleFailureMessage(
-            error,
-            gt`Scient could not return the sign-in response to Antigravity.`,
-          ),
-        );
-      }
-    } catch (cause) {
-      actionFailure = { cause };
-    }
-    setPendingAction(null);
-    if (actionFailure) throw actionFailure.cause;
+      },
+    );
   };
 
   const runtimeDiagnostics = (
@@ -734,26 +726,33 @@ export function AntigravityInlineSetup(props: {
       usesCredentials || props.provider.message?.includes("Gemini API-key mode")
         ? props.provider.message
         : null;
-    const signInGuidance =
-      (failedAfterSignIn ? (
-        usesCredentials ? (
-          <T>
-            Your credentials were accepted. Try again, or check <DiagnosticsSettingsLink /> if it
-            keeps failing.
-          </T>
-        ) : (
-          <T>
-            Your Google account is connected. Try again, or check <DiagnosticsSettingsLink /> if it
-            keeps failing.
-          </T>
-        )
-      ) : (
-        signInError
-      )) ??
-      configurationWarning ??
-      (usesCredentials
-        ? gt`Connect with the credentials in the provider settings.`
-        : gt`Sign in with your existing Gemini subscription. Scient never sees your password.`);
+    const signInGuidance = (
+      <ProviderSignInStatusBody
+        failureText={
+          failedAfterSignIn ? (
+            usesCredentials ? (
+              <T>
+                Your credentials were accepted. Try again, or check <DiagnosticsSettingsLink /> if
+                it keeps failing.
+              </T>
+            ) : (
+              <T>
+                Your Google account is connected. Try again, or check <DiagnosticsSettingsLink /> if
+                it keeps failing.
+              </T>
+            )
+          ) : undefined
+        }
+        localError={failedAfterSignIn ? null : localError}
+        provider={props.provider}
+        reportsSignInFailure={props.reportsSignInFailure}
+      >
+        {configurationWarning ??
+          (usesCredentials
+            ? gt`Connect with the credentials in the provider settings.`
+            : gt`Sign in with your existing Gemini subscription. Scient never sees your password.`)}
+      </ProviderSignInStatusBody>
+    );
     const canInstallManaged =
       !props.managedRuntimePresentedExternally && (runtime?.actions.includes("install") ?? false);
     return (
@@ -862,6 +861,10 @@ export function AntigravityInlineSetup(props: {
     );
   }
 
+  const lastVerified =
+    lastVerifiedAt.status === "relative"
+      ? gt`Last verified ${{ time: lastVerifiedAt.label }}.`
+      : null;
   return (
     <AssistedSetupStatusFrame
       accountAction={props.accountAction}
@@ -882,6 +885,7 @@ export function AntigravityInlineSetup(props: {
               is connected.
             </T>
           )}
+          {lastVerified ? ` ${lastVerified}` : null}
         </>
       }
       title={gt`Antigravity is ready`}

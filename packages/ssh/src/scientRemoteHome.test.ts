@@ -10,12 +10,7 @@ import { afterEach, assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 
-import {
-  buildRemoteScientHomeMigrationScript,
-  buildScientHomeCheckStep,
-  REMOTE_SCIENT_HOME_MIGRATION_SCRIPT,
-  SCIENT_HOME_MIGRATION_REQUIRED,
-} from "./scientRemoteHome.ts";
+import { REMOTE_SCIENT_HOME_MIGRATION_SCRIPT } from "./scientRemoteHome.ts";
 
 const STATE_KEY = "0123456789abcdef";
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
@@ -200,14 +195,6 @@ function assertEmptyNewHome(host: Host) {
 }
 
 describe("Scient remote home migration", () => {
-  it("creates an empty home when there is nothing to copy", async () => {
-    const host = makeHost();
-    const result = await runMigration(host);
-    assert.equal(result.code, 0, result.stderr);
-    assertEmptyNewHome(host);
-    assert.isFalse(NodeFS.existsSync(host.legacy));
-  });
-
   it("copies a Scient-owned ~/.t3 state directory once and leaves ~/.t3 in place", async () => {
     const host = makeHost();
     writeLegacyHome(host, SCIENT_LEDGER, { keepOpen: true });
@@ -458,17 +445,4 @@ describe("Scient remote home migration", () => {
       }
     },
   );
-
-  it("defers the copy to its own step, only for runners that have Node", () => {
-    assert.equal(buildScientHomeCheckStep(true), "");
-    const check = buildScientHomeCheckStep(false);
-    assert.include(
-      check,
-      'if [ ! -e "$DEFAULT_SERVER_HOME" ] && [ -f "$HOME/.t3/userdata/statev2.sqlite" ]; then',
-    );
-    assert.include(check, `printf '%s\\n' '${SCIENT_HOME_MIGRATION_REQUIRED}'`);
-    const step = buildRemoteScientHomeMigrationScript("ensure_remote_node_path() { :; }");
-    assert.include(step, 'node --no-warnings - "$HOME/.t3" "$DEFAULT_SERVER_HOME" "$1"');
-    assert.include(step, REMOTE_SCIENT_HOME_MIGRATION_SCRIPT.trimEnd());
-  });
 });

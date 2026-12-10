@@ -31,7 +31,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     if (key === "--") continue;
-    if (!["--base", "--head", "--snapshot", "--upstream-ref", "--format"].includes(key)) {
+    if (!["--base", "--head", "--snapshot", "--upstream-ref", "--format", "--seam"].includes(key)) {
       throw new Error(`Unsupported argument: ${key}`);
     }
     const value = argv[++i];
@@ -552,7 +552,8 @@ export function inspectScientSeams(
     const args = parseArgs(argv);
     ctx = context(cwd, args, resources);
     ctx.diffs = readDiffs(ctx);
-    const checks = names.map((name) => {
+    // `--seam <name>` runs one seam's check alone, as the per-seam package scripts do.
+    const checks = (args["--seam"] ? [args["--seam"]] : names).map((name) => {
       try {
         if (name === "test-placement") return testPlacement(ctx);
         if (!Object.hasOwn(definitions, name)) throw new Error(`Unknown seam: ${name}`);

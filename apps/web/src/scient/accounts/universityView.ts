@@ -1,14 +1,20 @@
 import {
   ACCOUNTS_PROTOCOL_2,
   type AccountsSnapshot,
+  type AccountSignInEnd,
   type AccountSummary,
   type UniversitySignOut,
 } from "@t3tools/contracts";
-import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
+import {
+  signedOutOnPurpose,
+  signInHoldEnds,
+  signInHourOf,
+  signsInAlone,
+} from "@t3tools/shared/scientAccountSignIn";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { universitiesOf } from "@t3tools/shared/scientPaperLinks";
 import { universityGroups, type UniversityGroup } from "@t3tools/shared/scientUniversityGroups";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 export type UniversityStatus =
   | "signing-in"
@@ -20,9 +26,10 @@ export type UniversityStatus =
   | "signed-out"
   | "sign-out-unfinished"
   | "unclear"
+  | "ready"
   | "sign-in-needed";
 
-export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string>> = {
+export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string | Msg>> = {
   "signing-in": msg("Signing in…"),
   "signed-in": msg("Signed in"),
   "needs-you": msg("Needs you"),
@@ -32,6 +39,7 @@ export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string>
   "signed-out": msg("Signed out"),
   "sign-out-unfinished": msg("Sign-out unfinished"),
   unclear: msg("Couldn't check"),
+  ready: msg({ context: "university sign-in status: Scient can sign in by itself" })`Ready`,
   "sign-in-needed": msg("Sign in needed"),
 };
 
@@ -41,19 +49,78 @@ export const UNIVERSITY_STATUS_LABELS: Readonly<Record<UniversityStatus, string>
  */
 export function universityStatus(
   group: UniversityGroup,
-  snapshot: Pick<AccountsSnapshot, "attempts" | "signInEnds" | "universitySignOuts">,
+  snapshot: Pick<
+    AccountsSnapshot,
+    | "attempts"
+    | "signInEnds"
+    | "universitySignOuts"
+    | "renewAutomatically"
+    | "signInFactors"
+    | "signInHours"
+  > &
+    Partial<Pick<AccountsSnapshot, "accounts">>,
   pressed: { readonly lastEnd: string | undefined } | undefined,
   unclear: boolean,
+  nowMs = Date.now(),
 ): UniversityStatus {
   if (signingIn(group, snapshot)) return "signing-in";
   if (pressed && pressed.lastEnd === lastEndOf(group, snapshot)) return "signing-in";
   if (group.rows.some(({ signIn }) => signIn?.state === "signed-in")) return "signed-in";
-  const ended = recentEnd(group, snapshot);
-  if (ended) return ended;
+  const ended = recentEndOf(group, snapshot);
+  // Only the row Sign in goes through: Ready says that press, or a paper, would sign in alone.
+  const ready = readyToSignIn(signInRow(group), snapshot, nowMs);
+  // A failure gives way to Ready once its hold has lifted; it stays beside it (`readySession`).
+  if (ended && !(ready && holdLifted(group, ended, nowMs))) return ended.outcome;
   if (group.rows.every(({ signIn }) => signedOutOnPurpose(signIn)))
     return openSignOut(group, snapshot) ? "sign-out-unfinished" : "signed-out";
+  if (ready) return "ready";
   return unclear ? "unclear" : "sign-in-needed";
 }
+
+/** A failed attempt whose hold on signing in alone has passed (`signInHoldEnds`). */
+function holdLifted(group: UniversityGroup, end: AccountSignInEnd, nowMs: number) {
+  if (end.outcome !== "failed") return false;
+  const row = group.rows.find(({ accountId }) => accountId === end.accountId);
+  const lifts = row && signInHoldEnds(row);
+  return lifts !== undefined && lifts <= nowMs;
+}
+
+/** Beside "Ready", the press's failure it outlived, else what the university's session last showed. */
+export const readySession = (
+  group: UniversityGroup,
+  snapshot: Pick<AccountsSnapshot, "signInEnds">,
+): UniversityStatus =>
+  recentEnd(group, snapshot) === "failed"
+    ? "failed"
+    : group.rows.some(({ signIn }) => signIn?.state === "signed-out")
+      ? "signed-out"
+      : "unclear";
+
+/** Scient can sign this row in by itself when a paper needs it (`signsInAlone`). */
+export const readyToSignIn = (
+  row: AccountSummary,
+  snapshot: Pick<AccountsSnapshot, "renewAutomatically" | "signInFactors" | "signInHours"> &
+    Partial<Pick<AccountsSnapshot, "accounts">>,
+  nowMs = Date.now(),
+) =>
+  signsInAlone(row, {
+    rows: snapshot.accounts ?? [row],
+    renewAutomatically: snapshot.renewAutomatically,
+    factor: snapshot.signInFactors?.[row.accountId],
+    siteBudget: signInHourOf(snapshot.signInHours, row.accountId, nowMs)?.block,
+    nowMs,
+  });
+
+/** When each hold on automatic sign-in lifts, a login's hour too: "Ready" may come back then. */
+export const holdEnds = (
+  snapshot: Partial<Pick<AccountsSnapshot, "accounts" | "signInHours">> | null | undefined,
+) => [
+  ...(snapshot?.accounts ?? []).flatMap((row) => {
+    const end = signInHoldEnds(row);
+    return end === undefined ? [] : [end];
+  }),
+  ...(snapshot?.signInHours ?? []).map(({ until }) => Date.parse(until)),
+];
 
 /**
  * A sign-in running on one of the university's rows. One kept at a second factor runs no more: it
@@ -83,12 +150,28 @@ export const unclearedHost = (op: UniversitySignOut | undefined) =>
  * university's state, so a copy signed in doesn't hide a sign-in that just failed on another.
  */
 export function recentEnd(group: UniversityGroup, snapshot: Pick<AccountsSnapshot, "signInEnds">) {
+  return recentEndOf(group, snapshot)?.outcome;
+}
+
+/** That latest end itself, with what the site said when it failed. */
+function recentEndOf(group: UniversityGroup, snapshot: Pick<AccountsSnapshot, "signInEnds">) {
   const end = (snapshot.signInEnds ?? [])
     .filter(({ accountId }) => group.rows.some((row) => row.accountId === accountId))
     .toSorted((a, b) => b.at.localeCompare(a.at))[0];
   // Only a look at that attempt's own row since it ended says more than the attempt.
   const seen = group.rows.find((row) => row.accountId === end?.accountId)?.signIn?.at;
-  return end && (seen === undefined || end.at >= seen) ? end.outcome : undefined;
+  return end && (seen === undefined || end.at >= seen) ? end : undefined;
+}
+
+/** What the site said to the person's last sign-in, when it failed: `host: “words”`. */
+export function failedSaying(
+  group: UniversityGroup,
+  snapshot: Pick<AccountsSnapshot, "signInEnds">,
+) {
+  const end = recentEndOf(group, snapshot);
+  return end?.outcome === "failed" && end.siteSaid
+    ? `${end.siteSaid.host}: “${end.siteSaid.text}”`
+    : undefined;
 }
 
 /**
@@ -130,6 +213,7 @@ export const shownUniversities = (
 /** A university waits for the person when no copy is signed in and they didn't sign out. */
 export const universityWaiting = (status: UniversityStatus) =>
   status !== "signed-in" &&
+  status !== "ready" &&
   status !== "signed-out" &&
   status !== "sign-out-unfinished" &&
   status !== "signing-in";

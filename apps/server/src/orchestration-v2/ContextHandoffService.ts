@@ -502,7 +502,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
 
     const prefix = `${section.label}:\n... `;
     const bodyBudget = remaining - prefix.length;
-    if (bodyBudget <= 0) continue;
+    if (bodyBudget <= 0) break;
 
     const initialStart = section.body.length - bodyBudget;
     let bodyStart = Math.max(0, initialStart);
@@ -527,11 +527,8 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
       bodyStart += 1;
     }
     const bodySuffix = section.body.slice(bodyStart).trimStart();
-    if (bodySuffix.length === 0) continue;
-
-    const suffix = `${prefix}${bodySuffix}`;
-    selected.unshift(suffix);
-    remaining -= suffix.length + 2;
+    if (bodySuffix.length > 0) selected.unshift(`${prefix}${bodySuffix}`);
+    break;
   }
   return [header, ...selected].join("\n\n");
 }
@@ -541,6 +538,20 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const historyBudget = handoffByteCap((yield* genericContextHandoffPolicy).tokenCap);
     const forceBytePolicy = (yield* ContextHandoffPolicyOverride) === "byte";
+    // SCIENT-FORK:START — defer Scient selection by immutable source membership.
+    const selectForcedHistory = (items: ReadonlyArray<ContextHandoffItem>, coverage: string) =>
+      !forceBytePolicy
+        ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
+        : selectHistory({
+            messages: items.flatMap((item) => {
+              const message =
+                "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
+              return message === null ? [] : [message];
+            }),
+            coverage,
+            budget: historyBudget,
+          });
+    // SCIENT-FORK:END
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
       function* (input: {
@@ -572,19 +583,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
         if (forceBytePolicy)
           yield* requireHistoryBodies(input.items, { ...input, fromProviderThreadIds: [] });
-        // SCIENT-FORK:START — defer Scient selection by immutable source membership.
-        const selected = !forceBytePolicy
-          ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
-          : selectHistory({
-              messages: input.items.flatMap((item) => {
-                const message =
-                  "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
-                return message === null ? [] : [message];
-              }),
-              coverage,
-              budget: historyBudget,
-            });
-        // SCIENT-FORK:END
+        // SCIENT-FORK: defer Scient selection by immutable source membership.
+        const selected = selectForcedHistory(input.items, coverage);
         return {
           id: handoffId,
           transferId: null,
@@ -610,10 +610,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }
             : {}),
           history: {
-            messages: forceBytePolicy ? selected.messages : [],
+            messages: selected.messages,
             coverage,
-            omittedItems: forceBytePolicy ? selected.omittedItems : 0,
-            omittedItemIds: forceBytePolicy ? selected.omittedItemIds : [],
+            omittedItems: selected.omittedItems,
+            omittedItemIds: selected.omittedItemIds,
           },
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
@@ -664,19 +664,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             ...input,
             threadId: input.targetThreadId,
           });
-        // SCIENT-FORK:START — defer Scient selection by immutable source membership.
-        const selected = !forceBytePolicy
-          ? { messages: [], omittedItems: 0, omittedItemIds: [], context: coverage }
-          : selectHistory({
-              messages: input.deltaItems.flatMap((item) => {
-                const message =
-                  "sourceOnly" in item ? null : historicalMessage(limitCommandOutput(item));
-                return message === null ? [] : [message];
-              }),
-              coverage,
-              budget: historyBudget,
-            });
-        // SCIENT-FORK:END
+        // SCIENT-FORK: defer Scient selection by immutable source membership.
+        const selected = selectForcedHistory(input.deltaItems, coverage);
         return {
           id: handoffId,
           transferId: input.transferId,
@@ -703,10 +692,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }
             : {}),
           history: {
-            messages: forceBytePolicy ? selected.messages : [],
+            messages: selected.messages,
             coverage,
-            omittedItems: forceBytePolicy ? selected.omittedItems : 0,
-            omittedItemIds: forceBytePolicy ? selected.omittedItemIds : [],
+            omittedItems: selected.omittedItems,
+            omittedItemIds: selected.omittedItemIds,
           },
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,

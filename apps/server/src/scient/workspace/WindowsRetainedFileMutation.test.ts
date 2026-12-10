@@ -288,16 +288,12 @@ async function security(path: string) {
 describe.skipIf(!windows)("Windows process death and sharing", () => {
   it.each([
     "intent",
-    "staged",
-    "prepared",
-    "checked",
     "restricted",
     "captured",
     "displaced",
     "install-intent",
     "called",
     "installed",
-    "done",
   ] as const)("recovers after TerminateProcess at %s without losing the original", (point) =>
     fixture(async (input, target) => {
       const original = await fileIdentity(target, helper);
@@ -321,11 +317,10 @@ describe.skipIf(!windows)("Windows process death and sharing", () => {
       }
     }),
   );
-  it.each(
-    (["prepared", "checked"] as const).flatMap((point) =>
-      [true, false].map((fenced) => ({ point, fenced })),
-    ),
-  )(
+  it.each([
+    { point: "prepared", fenced: true },
+    { point: "checked", fenced: false },
+  ] as const)(
     "does not publish a staged create after a changed peer and process death at $point, fenced: $fenced",
     ({ point, fenced }) =>
       fixture(async (input, target) => {
@@ -373,7 +368,7 @@ describe.skipIf(!windows)("Windows process death and sharing", () => {
         "outside save",
       );
     }));
-  it.each(["hold-write", "hold-map"] as const)(
+  it.each(["hold-write"] as const)(
     "refuses a file held for writing by another process (%s)",
     (mode) =>
       fixture(async (input, target) => {

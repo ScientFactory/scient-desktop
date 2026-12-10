@@ -457,7 +457,7 @@ const SCIENT_PULL_REQUEST_LINKING_INSTRUCTIONS =
   )?.[0] ?? "";
 
 /** Adapt only Scient-owned request copy; native records and matcher stay exact. */
-export function materializeScientMuseRequests(
+function materializeScientMuseRequests(
   transcript: ProviderReplayTranscript,
 ): ProviderReplayTranscript {
   return {

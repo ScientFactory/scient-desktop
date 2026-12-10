@@ -23,9 +23,8 @@ const authorizationUrl = () => {
 };
 const input = {
   authorizationUrl: authorizationUrl(),
-  // SCIENT-FORK:START
+  // SCIENT-FORK: Scient returns to its own app, never the hosted T3 origin.
   returnUrl: "http://127.0.0.1:3773/welcome#agents:remote-environment",
-  // SCIENT-FORK:END
   environmentId: EnvironmentId.make("remote-environment"),
   instanceId: ProviderInstanceId.make("work-codex"),
   flowId: "flow-one",
@@ -33,14 +32,6 @@ const input = {
 const callbackUrl = `http://127.0.0.1:54213/auth/callback?state=${"a".repeat(43)}&code=one-time-code&client_id=oaiapp_test`;
 
 describe("Codex desktop handoff", () => {
-  // SCIENT-FORK:START
-  it("opens Scient desktop through the scheme it registers", () => {
-    expect(codexAuthHandoffUrl(input)).toMatch(/^scient:\/\/auth\/codex\?request=/u);
-    expect(codexAuthHandoffUrl(input, true)).toMatch(/^scient-next-dev:\/\/auth\/codex\?request=/u);
-    const upstreamLink = codexAuthHandoffUrl(input).replace(/^scient:/u, "t3code:");
-    expect(readCodexAuthHandoff(upstreamLink, false)).toBeUndefined();
-  });
-  // SCIENT-FORK:END
   it("keeps the hosted return route, account, and environment with the code in a fragment", () => {
     expect(readCodexAuthHandoff(codexAuthHandoffUrl(input), false)).toEqual(input);
     const delivery = codexAuthDeliveryUrl(input, callbackUrl);
@@ -64,14 +55,6 @@ describe("Codex desktop handoff", () => {
         false,
       ),
     ).toBeUndefined();
-    // SCIENT-FORK:START
-    expect(
-      readCodexAuthHandoff(
-        codexAuthHandoffUrl({ ...input, returnUrl: "https://app.t3.codes/welcome" }),
-        false,
-      ),
-    ).toBeUndefined();
-    // SCIENT-FORK:END
     expect(
       readCodexAuthHandoff(
         codexAuthHandoffUrl({
@@ -103,12 +86,6 @@ describe("pasted Codex callback", () => {
 
   it("accepts a callback copied without its scheme", () => {
     expect(codexCallbackUrl(copied, redirectUri, state).toString()).toBe(callbackUrl);
-  });
-  it("accepts leading whitespace with or without a scheme", () => {
-    expect(codexCallbackUrl(` \t\n${callbackUrl}`, redirectUri, state).toString()).toBe(
-      callbackUrl,
-    );
-    expect(codexCallbackUrl(` \t\n${copied}`, redirectUri, state).toString()).toBe(callbackUrl);
   });
   it("still rejects a scheme-less callback for another address or sign-in", () => {
     expect(() =>

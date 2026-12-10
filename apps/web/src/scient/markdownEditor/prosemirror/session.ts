@@ -320,6 +320,14 @@ export class ScientProseMirrorSession {
     return documentPosition;
   }
 
+  /** Re-parse `source` and replace the editor state, keeping the plugins. */
+  private reproject(source: string): EditorState {
+    this.projection = createScientMarkdownProjection(source);
+    this.projectedBlockRanges = blockRanges(this.projection);
+    this.editorState = createEditorState(this.projection.document, this.editorState.plugins);
+    return this.editorState;
+  }
+
   setMode(mode: MarkdownDocumentMode): void {
     this.documentSession = setMarkdownDocumentMode(this.documentSession, mode);
   }
@@ -329,9 +337,7 @@ export class ScientProseMirrorSession {
     const nextSession = applyUserMarkdownSource(this.documentSession, source);
     if (nextSession === this.documentSession) return this.editorState;
     this.documentSession = nextSession;
-    this.projection = createScientMarkdownProjection(source);
-    this.projectedBlockRanges = blockRanges(this.projection);
-    this.editorState = createEditorState(this.projection.document, this.editorState.plugins);
+    this.reproject(source);
     const intent = beginMarkdownSave(nextSession);
     this.options.onUserSourceChange?.(source, intent);
     return this.editorState;
@@ -370,9 +376,7 @@ export class ScientProseMirrorSession {
     if (this.pending && sourceChanged) return false;
     this.documentSession = { ...snapshot, mode: this.documentSession.mode };
     if (!sourceChanged) return false;
-    this.projection = createScientMarkdownProjection(snapshot.draftSource);
-    this.projectedBlockRanges = blockRanges(this.projection);
-    this.editorState = createEditorState(this.projection.document, this.editorState.plugins);
+    this.reproject(snapshot.draftSource);
     return true;
   }
 
@@ -399,9 +403,7 @@ export class ScientProseMirrorSession {
     if (nextSession.conflict !== null) return "conflict";
     if (nextSession.draftSource === previousDraft) return "unchanged";
 
-    this.projection = createScientMarkdownProjection(nextSession.draftSource);
-    this.projectedBlockRanges = blockRanges(this.projection);
-    this.editorState = createEditorState(this.projection.document, this.editorState.plugins);
+    this.reproject(nextSession.draftSource);
     return "adopted";
   }
 
@@ -413,10 +415,7 @@ export class ScientProseMirrorSession {
         ? resolveMarkdownConflictWithDisk(this.documentSession)
         : resolveMarkdownConflictWithLocal(this.documentSession);
     if (resolution === "local") return this.editorState;
-    this.projection = createScientMarkdownProjection(this.documentSession.draftSource);
-    this.projectedBlockRanges = blockRanges(this.projection);
-    this.editorState = createEditorState(this.projection.document, this.editorState.plugins);
-    return this.editorState;
+    return this.reproject(this.documentSession.draftSource);
   }
 
   /** Keep the current document while adopting a host-provided disk snapshot as its CAS baseline. */
@@ -437,10 +436,7 @@ export class ScientProseMirrorSession {
       editVersion: this.documentSession.editVersion + 1,
       conflict: null,
     };
-    this.projection = createScientMarkdownProjection(input.source);
-    this.projectedBlockRanges = blockRanges(this.projection);
-    this.editorState = createEditorState(this.projection.document, this.editorState.plugins);
-    return this.editorState;
+    return this.reproject(input.source);
   }
 
   applyTransaction(transaction: Transaction, origin: ScientMarkdownTransactionOrigin): EditorState {

@@ -100,7 +100,7 @@ export const installRunningWorkReader = Effect.gen(function* () {
   readAtQuit = () => runPromise(readRunningWork);
 });
 
-export function quitPrompt(count: number | null): { message: string; detail: string } | null {
+function quitPrompt(count: number | null): { message: string; detail: string } | null {
   if (count === 0) return null;
   if (count === null) {
     return {

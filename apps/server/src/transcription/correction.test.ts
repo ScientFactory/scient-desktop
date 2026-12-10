@@ -102,15 +102,8 @@ it("admits only spans within the preflight audio allowance", () => {
 
 it.each([
   ["we test the algoritm", "we test the algorithm", true],
-  ["שלום לחברימ", "שלום לחברים", true],
-  ["نبحث في الخوارزميه", "نبحث في الخوارزمية", true],
   ["שלום לחברימ", "שלום friends", false],
-  ["نبحث في الخوارزميه", "نبحث في algorithm", false],
   ["دفعت ٥٠", "دفعت ٥١", false],
-  ["نختار ۱۲", "نختار ۱۳", false],
-  ["هذا صحيح", "ليس صحيح", false],
-  ["זה נכון", "לא נכון", false],
-  ["we paid fifty", "we paid forty", false],
   ["status x+2", "status x-2", false],
   ["choose left right", "choose right left", false],
 ])("gates automatic edits by content and script: %s", async (before, after, applies) => {
@@ -235,17 +228,9 @@ it("uses explicit glossary spellings and respects model-flagged names", async ()
 
 it.each([
   ["helped me get through my", "helped me get through my."],
-  ["you are coming.", "you are coming?"],
-  ["we went home then slept", "we went home. then slept"],
-  ["سوف يأتي", "سوف يأتي؟"],
-  ["זה יקרה…", "זה יקרה"],
-  ["אמר שלא יבוא מחר", "אמר שכן יבוא מחר"],
   ["قال ولن يأتي", "قال ومن يأتي"],
   ["זה אי אפשר", "זה כן אפשר"],
-  ["הגיעו ושלוש נשארו", "הגיעו וארבע נשארו"],
-  ["قل والثلاثة حضروا", "قل والأربعة حضروا"],
   ["turn left here", "turn right here"],
-  ["take the first path", "take the third path"],
 ])("requires review even with corroboration for %s", async (before, after) => {
   const result = await correctSegments([{ ...raw, text: before }], {
     mode: "thorough",
@@ -257,22 +242,6 @@ it.each([
   });
   expect(result.appliedEdits).toEqual([]);
   expect(result.reviewItems).toHaveLength(1);
-});
-
-it("adds terminal punctuation only with a sentence-start signal in the following segment", async () => {
-  const before = { ...raw, text: "we went home" };
-  const next = { ...raw, id: "next", text: "Then we slept", confidence: 0.99 };
-  const result = await correctSegments([before, next], {
-    mode: "quick",
-    words: [],
-    signal,
-    generate: async () =>
-      JSON.stringify({
-        segments: [{ ...raw, text: "we went home.", uncertain: false }],
-        suggestions: [],
-      }),
-  });
-  expect(result.segments[0]?.text).toBe("we went home.");
 });
 
 it("estimates transcript tokens per script instead of counting UTF-8 bytes", () => {

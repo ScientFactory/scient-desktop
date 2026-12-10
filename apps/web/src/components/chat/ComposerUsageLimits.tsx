@@ -13,6 +13,7 @@ import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { LimitWindows, ResetCredits } from "../usage/UsageLimits";
 import { ComposerBanner } from "./ComposerBanner";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { ownDirectionProps } from "../../scient/bidi/interfaceDirection";
 
 function accountLabel(account: UsageLimitsReport["accounts"][number]): string {
   if (!account.instanceId) return account.label;
@@ -149,7 +150,9 @@ function UsageLimitsBannerBody({
                 </span>
               ) : null}
               {notice ? (
-                <span className="text-xs text-muted-foreground">{notice}</span>
+                <span {...ownDirectionProps(notice)} className="text-xs text-muted-foreground">
+                  {notice}
+                </span>
               ) : (
                 <LimitWindows
                   compact
@@ -181,7 +184,11 @@ function UsageLimitsBannerBody({
           );
         })}
         {report.notices.map((notice) => (
-          <span key={notice} className="text-xs text-muted-foreground">
+          <span
+            key={notice}
+            {...ownDirectionProps(notice)}
+            className="text-xs text-muted-foreground"
+          >
             {notice}
           </span>
         ))}

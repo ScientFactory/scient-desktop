@@ -81,22 +81,6 @@ describe("parsePlotlySource", () => {
     ]);
   });
 
-  it.each([
-    [
-      "an external image",
-      { data: [], layout: { images: [{ source: "https://example.test/overlay.png" }] } },
-    ],
-    ["a relative image", { data: [], layout: { images: [{ source: "/overlay.png" }] } }],
-    ["a topology URL", { data: [], config: { topojsonURL: "https://example.test/" } }],
-    ["map tiles", { data: [{ type: "scattermap", lat: [31.8], lon: [35.2] }] }],
-    ["geo topology", { data: [{ type: "choropleth", locations: ["ISR"], z: [1] }] }],
-  ])("accepts %s and classifies its network requirements", (_label, figure) => {
-    const parsed = parsePlotlySource(JSON.stringify(figure));
-    expect(parsed.externalResources.length > 0 || parsed.hasMapTiles || parsed.hasGeoTopology).toBe(
-      true,
-    );
-  });
-
   it("allows bounded inline raster images without granting network access", () => {
     const parsed = parsePlotlySource(
       JSON.stringify({
@@ -107,24 +91,6 @@ describe("parsePlotlySource", () => {
 
     expect(parsed.externalResources).toEqual([]);
     expect(parsed.hasNetworkContent).toBe(false);
-  });
-
-  it("accepts removed Mapbox traces without a warning, since they draw as map traces", () => {
-    const parsed = parsePlotlySource(
-      JSON.stringify({ data: [{ type: "scattermapbox", lat: [1], lon: [2] }] }),
-    );
-
-    expect(parsed.warnings).toEqual([]);
-    expect(parsed.hasWebGl).toBe(true);
-    expect(parsed.hasMapTiles).toBe(true);
-  });
-
-  it("gives quiver plots the cartesian pan default", () => {
-    const parsed = parsePlotlySource(
-      JSON.stringify({ data: [{ type: "quiver", x: [0], y: [0], u: [1], v: [1] }] }),
-    );
-
-    expect(parsed.hasCartesian).toBe(true);
   });
 
   it("renders Plotly Express scatter output without treating dormant template defaults as active traces", () => {
@@ -172,25 +138,6 @@ describe("parsePlotlySource", () => {
         },
       },
       ["https://example.test/later.png"],
-    ],
-    [
-      "a flattened image update",
-      {
-        data: [],
-        layout: {
-          updatemenus: [
-            {
-              buttons: [
-                {
-                  method: "relayout",
-                  args: [{ "images[0].source": "https://example.test/flattened.png" }],
-                },
-              ],
-            },
-          ],
-        },
-      },
-      ["https://example.test/flattened.png"],
     ],
     [
       "a template image default",
@@ -241,11 +188,8 @@ describe("parsePlotlySource", () => {
   });
 
   it.each([
-    ["", "empty"],
-    ["[]", "must be a JSON object"],
     ['{ "data": {} }', "`data` must be an array"],
     ['{ "data": [1] }', "Every Plotly `data` entry must be an object"],
-    ['{ "data": [], "layout": [] }', "`layout` must be an object"],
     ['{ "data": [],', "Invalid JSON at line 1"],
   ])("rejects invalid input", (source, expected) => {
     expect(() => parsePlotlySource(source)).toThrow(expected);

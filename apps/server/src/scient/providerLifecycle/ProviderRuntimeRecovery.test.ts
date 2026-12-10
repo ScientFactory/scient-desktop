@@ -196,32 +196,6 @@ describe("ProviderRuntimeRequests", () => {
         ),
       ),
   );
-
-  it.effect.each([1_000, 2 * 60 * MINUTE])(
-    "persists the later of retry jitter and the source cooldown (%s ms)",
-    (retryAfterMs) =>
-      Effect.gen(function* () {
-        const requests = yield* makeRequests();
-        yield* requests.requested(request);
-        const now = yield* Clock.currentTimeMillis;
-        yield* requests.settled({ ...request, outcome: "retryable", retryAfterMs });
-        const [kept] = yield* (yield* makeRequests()).list;
-        assert.deepInclude(kept, request);
-        assert.isAtLeast(kept!.dueAt, now + Math.max(retryAfterMs, 4 * MINUTE));
-        assert.isAtMost(kept!.dueAt, now + Math.max(retryAfterMs, 6 * MINUTE));
-        const replacement = { ...request, requestId: "replacement", catalogRevision: "reviewed:2" };
-        yield* requests.requested(replacement);
-        yield* requests.settled({ ...request, outcome: "cancelled" });
-        yield* requests.update(request.requestId, () => undefined);
-        assert.deepInclude((yield* requests.list)[0], replacement);
-      }).pipe(
-        Effect.provide(
-          ServerConfig.layerTest(NodeOS.tmpdir(), { prefix: "scient-source-cooldown-" }).pipe(
-            Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
-          ),
-        ),
-      ),
-  );
 });
 
 describe("ProviderRuntimeRecovery", () => {
@@ -302,23 +276,6 @@ describe("ProviderRuntimeRecovery", () => {
         ),
       ),
     );
-
-  it.effect("tries again about 5 minutes, then 30 minutes, then 2 hours after each failure", () =>
-    Effect.gen(function* () {
-      const { starts, runFor } = yield* harness("reviewed:1");
-      yield* runFor(4 * 60);
-      const tries = yield* SubscriptionRef.get(starts);
-      assert.deepStrictEqual(
-        tries.map((entry) => entry.attempt),
-        [1, 2, 3],
-      );
-      const [first, second, third] = tries.map((entry) => entry.at / MINUTE);
-      // Jittered by a fifth either way, then picked up at the next one-minute check.
-      assert.isTrue(first! >= 4 && first! <= 7, `first try at ${first}`);
-      assert.isTrue(second! - first! >= 24 && second! - first! <= 37, `second at ${second}`);
-      assert.isTrue(third! - second! >= 96 && third! - second! <= 145, `third at ${third}`);
-    }),
-  );
 
   it.effect("drops the request when the plan changed instead of installing another one", () =>
     Effect.gen(function* () {

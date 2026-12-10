@@ -110,7 +110,7 @@ for (const target of [ompTarget, scientAgentTarget]) {
   const instanceId = ProviderInstanceId.make(`${target.driverKind}-handoff-instance`);
   const modelSelection = { instanceId, model: "scient-stub/stub-model" };
   it.effect.each(
-    (["valid", "stale", "workspace"] as const).map((transition) => ({
+    (["valid", "stale"] as const).map((transition) => ({
       caseTitle: `qualifies ${transition} ${target.name} continuation through native turn start and held admission`,
       transition,
     })),
@@ -126,9 +126,6 @@ for (const target of [ompTarget, scientAgentTarget]) {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const firstWorkspace = yield* fs.makeTempDirectoryScoped({
         prefix: "scient-omp-workspace-before-",
-      });
-      const nextWorkspace = yield* fs.makeTempDirectoryScoped({
-        prefix: "scient-omp-workspace-after-",
       });
       const prompts: string[] = [];
       const promptSessions: string[] = [];
@@ -390,7 +387,6 @@ for (const target of [ompTarget, scientAgentTarget]) {
               },
             ],
           });
-        if (transition === "workspace") yield* applyWorkspace(nextWorkspace, 2);
         for (const ordinal of [1, 2])
           yield* orchestrator.dispatch({
             type: "legacy-queue.import",

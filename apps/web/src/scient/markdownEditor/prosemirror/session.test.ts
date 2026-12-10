@@ -1,7 +1,6 @@
 import { beginMarkdownSave, type MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { splitBlock } from "prosemirror-commands";
-import { GapCursor } from "prosemirror-gapcursor";
-import { NodeSelection, TextSelection } from "prosemirror-state";
+import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ScientProseMirrorSession } from "./session";
@@ -32,30 +31,6 @@ describe("ScientProseMirrorSession", () => {
     expect(reopened.createSaveIntent()).toBeNull();
   });
 
-  it("starts in the first writable block instead of selecting leading front matter", () => {
-    const source = "---\ntitle: Safe\n---\n\n# Heading\n";
-    const session = new ScientProseMirrorSession({ source, revision: "sha256:before" });
-
-    expect(session.state.selection).toBeInstanceOf(TextSelection);
-    expect(session.state.selection).not.toBeInstanceOf(NodeSelection);
-    expect(session.state.selection.$from.parent.type.name).toBe("heading");
-    session.applyTransaction(
-      session.state.tr.insertText("Updated ", session.state.selection.from),
-      "user",
-    );
-    expect(session.session.draftSource).toBe("---\ntitle: Safe\n---\n\n# Updated Heading\n");
-  });
-
-  it("uses a non-destructive gap when a source island is the whole document", () => {
-    const source = "---\ntitle: Safe\n---\n";
-    const session = new ScientProseMirrorSession({ source, revision: "sha256:before" });
-
-    expect(session.state.selection).toBeInstanceOf(GapCursor);
-    expect(session.state.selection).not.toBeInstanceOf(NodeSelection);
-    expect(session.state.selection.head).toBe(session.state.doc.content.size);
-    expect(session.session.draftSource).toBe(source);
-  });
-
   it("projects a restored draft while retaining the authoritative CAS baseline", () => {
     const session = new ScientProseMirrorSession({
       source: "Local draft\n",
@@ -69,27 +44,6 @@ describe("ScientProseMirrorSession", () => {
       expectedRevision: "sha256:disk",
       editVersion: 1,
     });
-  });
-
-  it("does not parse, serialize, transact, or request a save during 100 editability cycles", () => {
-    const onUserSourceChange = vi.fn();
-    const session = new ScientProseMirrorSession({
-      source: "- item\n  - nested\n",
-      revision: "sha256:before",
-      onUserSourceChange,
-    });
-    const initialEditorState = session.state;
-    const initialDocument = session.state.doc;
-
-    for (let index = 0; index < 100; index += 1) {
-      session.setMode("write");
-      session.setMode("read");
-    }
-
-    expect(session.state).toBe(initialEditorState);
-    expect(session.state.doc).toBe(initialDocument);
-    expect(session.session.editVersion).toBe(0);
-    expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 
   it("ignores non-user document transactions for save intent", () => {

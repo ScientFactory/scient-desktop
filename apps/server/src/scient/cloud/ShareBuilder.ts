@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Share builds draw the redaction id key with Node's crypto.
 import * as NodeCrypto from "node:crypto";
 
+import { snapshotAttachments } from "@scientfactory/conversation";
 import { CloudConversation, type SnapshotSidecar } from "@scientfactory/scient-cloud/api";
 import { DEFAULT_CLOUD_LIMITS } from "@scientfactory/scient-cloud/limits";
 import {
@@ -19,13 +20,7 @@ import * as Schema from "effect/Schema";
 import { AccountsService } from "../accounts/AccountsService.ts";
 import { ConversationSnapshotService } from "../conversationExport/ConversationSnapshotService.ts";
 import { ConversationExtras } from "./ConversationExtras.ts";
-import {
-  markAttachments,
-  readBounded,
-  sha256Hex,
-  snapshotAttachments,
-  withContentDigest,
-} from "./cloudAttachments.ts";
+import { markAttachments, readBounded, sha256Hex, withContentDigest } from "./cloudAttachments.ts";
 import { Redactor, redactSection } from "./shareRedaction.ts";
 
 /** A built share; `blobs` carry local file paths the HTTP layer turns into signed URLs. */

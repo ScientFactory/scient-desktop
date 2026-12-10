@@ -1,7 +1,18 @@
 import { AccountId, type AccountSummary } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 
-import { attemptKeys, signInChoiceLabels, signInsForTab } from "./scientAccountSignIn.ts";
+import {
+  attemptKeys,
+  automaticSignInBlocks,
+  type AutomaticSignInCaller,
+  refusalCounts,
+  signInChoiceLabels,
+  signInsForTab,
+  signsInAlone,
+} from "./scientAccountSignIn.ts";
+
+type SignInFacts = Parameters<typeof automaticSignInBlocks>[0];
 
 const id = (name: string) => AccountId.make(`acc_${name.padEnd(8, "_")}`);
 
@@ -108,5 +119,106 @@ describe("sign-in choices on a tab", () => {
     });
     const all = [...rows, vendor];
     expect(attemptKeys(all)(vendor)).toBe(attemptKeys(all)(rows[1]!));
+  });
+});
+
+describe("a refused password", () => {
+  const nowMs = Date.parse("2026-12-08T08:00:14.000Z");
+  const silent = { explicit: false, nowMs };
+  const worked = { verifiedAt: "2026-12-08T07:00:00.000Z" };
+  it("is doubted once while it worked lately, on any copy, and counts the next time", () => {
+    expect(refusalCounts([worked], silent)).toBe(false);
+    expect(refusalCounts([{}, worked], silent)).toBe(false);
+    expect(refusalCounts([worked, { doubtedAt: "2026-12-08T07:30:00.000Z" }], silent)).toBe(true);
+  });
+  it("counts at once when it never worked, worked long ago, or the page said it refused", () => {
+    expect(refusalCounts([undefined], silent)).toBe(true);
+    expect(refusalCounts([{}], silent)).toBe(true);
+    expect(refusalCounts([{ verifiedAt: "2026-10-01T07:00:00.000Z" }], silent)).toBe(true);
+    expect(refusalCounts([worked], { explicit: true, nowMs })).toBe(true);
+  });
+});
+
+describe("signing in alone", () => {
+  it("answers a recorded 2FA step only while its key is still saved", () => {
+    const context = { renewAutomatically: true, factor: "totp" as const, nowMs: 0 };
+    const withKey = {
+      ...row("lab", {}),
+      secrets: { password: {}, totp: {} },
+    } as unknown as AccountSummary;
+    expect(signsInAlone(withKey, { ...context, rows: [withKey] })).toBe(true);
+    const keyCleared = row("lab", {});
+    expect(signsInAlone(keyCleared, { ...context, rows: [keyCleared] })).toBe(false);
+    expect(signsInAlone(keyCleared, { ...context, factor: "none", rows: [keyCleared] })).toBe(true);
+  });
+});
+
+describe("the one rule for automatic sign-ins", () => {
+  const nowMs = Date.parse("2026-12-08T12:00:00.000Z");
+  const ago = (minutes: number) =>
+    DateTime.formatIso(DateTime.makeUnsafe(nowMs - minutes * 60_000));
+  const blocks = (
+    caller: AutomaticSignInCaller,
+    facts: Partial<Parameters<typeof automaticSignInBlocks>[0]> = {},
+  ) =>
+    automaticSignInBlocks({
+      account: {},
+      newest: undefined,
+      oneSession: false,
+      renewAutomatically: true,
+      caller,
+      nowMs,
+      ...facts,
+    });
+
+  it("lets every caller sign in a login nothing holds", () => {
+    for (const caller of ["tab", "attended", "unattended"] as const)
+      expect(blocks(caller, { newest: { state: "signed-out", at: ago(1) } })).toEqual([]);
+  });
+
+  it("holds a refusal for everyone; a step that needs someone only with nobody there", () => {
+    const refused = {
+      secrets: { password: { refusedAt: ago(90) } },
+    } as unknown as SignInFacts["account"];
+    for (const caller of ["tab", "attended", "unattended"] as const)
+      expect(blocks(caller, { account: refused })).toEqual(["password-rejected"]);
+    const waiting = { newest: { state: "needs-you" as const, at: ago(5) } };
+    expect(blocks("unattended", waiting)).toEqual(["needs-you"]);
+    expect(blocks("tab", waiting)).toEqual([]);
+    expect(blocks("attended", waiting)).toEqual([]);
+    // A failure lifts after its half hour, for every caller at once.
+    const failed = { state: "failed" as const, at: ago(20) };
+    expect(blocks("tab", { newest: failed })).toEqual(["failed"]);
+    expect(blocks("tab", { newest: { ...failed, at: ago(31) } })).toEqual([]);
+  });
+
+  it("keeps one session from the tab and nobody-there callers; an agent in a chat asks", () => {
+    expect(blocks("tab", { oneSession: true })).toEqual(["one-session"]);
+    expect(blocks("unattended", { oneSession: true })).toEqual(["one-session"]);
+    expect(blocks("attended", { oneSession: true })).toEqual([]);
+  });
+
+  it("stops every caller with the switch off or after the person's own sign-out", () => {
+    const signedOut = {
+      account: { signIn: { state: "signed-out" as const, at: ago(1), by: "action" as const } },
+    };
+    for (const caller of ["tab", "attended", "unattended"] as const) {
+      expect(blocks(caller, { renewAutomatically: false })).toEqual(["renewal-off"]);
+      expect(blocks(caller, signedOut)).toEqual(["signed-out"]);
+    }
+  });
+
+  it("shares the site's hour between the tab and nobody-there callers, in order", () => {
+    expect(blocks("unattended", { siteBudget: "site-busy" })).toEqual(["site-busy"]);
+    expect(blocks("tab", { siteBudget: "site-failed" })).toEqual(["site-failed"]);
+    expect(blocks("attended", { siteBudget: "site-failed" })).toEqual([]);
+    expect(
+      blocks("unattended", {
+        newest: { state: "limited", at: ago(5) },
+        oneSession: true,
+        renewAutomatically: false,
+        siteBudget: "site-failed",
+      }),
+    ).toEqual(["limited", "one-session", "renewal-off", "site-failed"]);
   });
 });

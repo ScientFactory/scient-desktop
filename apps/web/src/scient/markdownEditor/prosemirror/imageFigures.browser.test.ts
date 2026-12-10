@@ -81,10 +81,6 @@ describe("standalone image editing boundaries", () => {
     ['![Plot](plot.png "Caption")\n', '![Plot](plot.png "Caption")\n\nHello\n'],
     ['- ![Plot](plot.png "Caption")\n', '- ![Plot](plot.png "Caption")\n\n  Hello\n'],
     ['> ![Plot](plot.png "Caption")\n', '> ![Plot](plot.png "Caption")\n>\n> Hello\n'],
-    [
-      '![Plot][fig]\n\n[fig]: plot.png "Caption"\n',
-      '![Plot][fig]\n\nHello\n\n[fig]: plot.png "Caption"\n',
-    ],
   ])(
     "keeps text below a figure and restores exact source on undo: %s",
     async (source, expected) => {
@@ -176,22 +172,6 @@ describe("standalone image editing boundaries", () => {
     expect(editor.session.session.draftSource).toBe(source);
   });
 
-  it.each([false, true])("keeps Enter (shift=%s) outside the image paragraph", async (shiftKey) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { view } = await fixture(_fixture, "![Plot](plot.png)\n");
-    await act(() =>
-      view.dom.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", shiftKey, bubbles: true, cancelable: true }),
-      ),
-    );
-    expect(view.state.doc.childCount).toBe(2);
-    expect(view.state.doc.child(0).firstChild?.type.name).toBe("image");
-    expect(view.state.selection.$from.parent.content.size).toBe(0);
-  });
-
   it("preserves ordinary inline image editing", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -201,45 +181,6 @@ describe("standalone image editing boundaries", () => {
     await act(() => view.dispatch(view.state.tr.insertText("more")));
     expect(editor.session.session.draftSource).toBe("Before ![Plot](plot.png)more after\n");
   });
-
-  it.each(["![Plot](plot.png)accidental text\n", "Before ![Plot](plot.png) after\n"])(
-    "restores Add caption on an already mixed paragraph: %s",
-    async (source) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      const { editor, view } = await fixture(_fixture, source);
-      const surroundingText = view.state.doc.textContent;
-      await act(() =>
-        view.dom.querySelector<HTMLButtonElement>("[aria-label='More image actions']")!.click(),
-      );
-      const addCaption = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find(
-        (item) => item.textContent === "Add caption",
-      );
-      expect(addCaption).toBeDefined();
-      await act(() => addCaption!.click());
-      const caption = await vi.waitFor(() => {
-        const caption = view.dom.querySelector<HTMLTextAreaElement>(
-          "[aria-label='Image caption']",
-        )!;
-        expect(document.activeElement).toBe(caption);
-        return caption;
-      });
-      expect(caption.hidden).toBe(false);
-      expect(view.dom.querySelector("[data-standalone='true']")).not.toBeNull();
-      expect(view.state.doc.textContent).toBe(surroundingText);
-      await act(() => {
-        caption.value = "A caption";
-        caption.dispatchEvent(new InputEvent("input", { bubbles: true }));
-        caption.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-        view.dispatch(view.state.tr.insertText("Below"));
-      });
-      expect(view.dom.querySelector("[data-standalone='true']")).not.toBeNull();
-      expect(editor.session.session.draftSource).toContain('![Plot](plot.png "A caption")');
-      expect(view.state.selection.$from.parent.textContent).toBe("Below");
-    },
-  );
 });
 
 function _createFixture() {

@@ -112,13 +112,12 @@ export type AntigravityInstalledPlugin = ServerProviderPlugin & {
 
 const entryId = (name: string, marketplace: string) => `${name}@${marketplace}`;
 
-export const ANTIGRAVITY_NOT_CLI =
-  "Update Antigravity in this agent's settings to add its plugins.";
-export const ANTIGRAVITY_CUSTOM_NOT_CLI =
+const ANTIGRAVITY_NOT_CLI = "Update Antigravity in this agent's settings to add its plugins.";
+const ANTIGRAVITY_CUSTOM_NOT_CLI =
   "This agent's custom Antigravity runtime can't add plugins. Point its path at agy, or clear it in this agent's settings.";
-export const ANTIGRAVITY_NO_CLI_RELEASE =
+const ANTIGRAVITY_NO_CLI_RELEASE =
   "This agent's Antigravity runtime can't add plugins, and Scient has no agy CLI release to switch it to yet. Check for an update in this agent's settings.";
-export const ANTIGRAVITY_SYSTEM_NOT_CLI =
+const ANTIGRAVITY_SYSTEM_NOT_CLI =
   "The Antigravity runtime installed on this computer can't add plugins. Choose Use Scient-managed in this agent's settings to add them.";
 /** Why a runtime that is not the agy CLI can't add plugins, by where it came from. */
 const notCliReason = (executable: AntigravityExecutable) =>

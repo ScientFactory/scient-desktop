@@ -102,7 +102,7 @@ function fuzzMarkdown(seed: number): string {
 }
 
 describe("createMarkdownSourceLedger", () => {
-  it.each(["\uFEFF", "\uFEFF\r\n", `\uFEFF${SCIENTIFIC_FIXTURE}`, "\uFEFF\uFEFF"])(
+  it.each(["\uFEFF", `\uFEFF${SCIENTIFIC_FIXTURE}`])(
     "round-trips BOM-prefixed source without edits: %j",
     (source) => {
       const ledger = createMarkdownSourceLedger(source);

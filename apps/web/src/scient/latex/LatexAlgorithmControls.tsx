@@ -1,23 +1,11 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useContext, useId, type ReactNode } from "react";
+import { useContext } from "react";
 import { useEditorState, type NodeViewProps } from "@tiptap/react";
-import {
-  MenuCheckboxItem,
-  MenuRadioGroup,
-  MenuSeparator,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-} from "~/components/ui/menu";
-import {
-  DockCommandItem,
-  DockCommandRadioItem,
-  DockMenu,
-  dockButtonClass,
-} from "../writing/dockChrome";
-import { LatexReferenceLabelControl } from "./LatexReferenceLabelControl";
+import { MenuCheckboxItem, MenuSeparator } from "~/components/ui/menu";
+import { DockCommandItem, DockMenu, dockButtonClass } from "../writing/dockChrome";
+import { LatexFooterLabel } from "./LatexFooterLabel";
+import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexAuthoringContext, useLatexActionNotice } from "./latexObjectAuthoring";
-import { latexLabelInventory } from "./latexLabelAuthoring";
 import { algorithmStepSelection, type AlgorithmStepOperation } from "./latexAlgorithmEditing";
 import { applyAlgorithmStepEdit } from "./latexAlgorithmCommands";
 
@@ -38,24 +26,6 @@ const blocks = [
   { value: "Loop", label: msg({ context: "algorithm step" })`Loop` },
 ];
 
-function AlgorithmSubmenu(props: { label: string; disabled?: boolean; children: ReactNode }) {
-  const id = useId();
-  return (
-    <MenuSub>
-      <MenuSubTrigger id={id} disabled={props.disabled}>
-        {props.label}
-      </MenuSubTrigger>
-      <MenuSubPopup
-        data-writing-menu-owner={id}
-        data-dock-command-scope="latex"
-        data-keybinding-capture=""
-      >
-        {props.children}
-      </MenuSubPopup>
-    </MenuSub>
-  );
-}
-
 /** Compact algorithm commands use the same menus and selection ownership as figures and tables. */
 export function LatexAlgorithmControls({
   node,
@@ -74,7 +44,6 @@ export function LatexAlgorithmControls({
   const messages = useMessages();
   const context = useContext(LatexAuthoringContext);
   const report = useLatexActionNotice();
-  const labels = latexLabelInventory(context.source);
   const active = useEditorState({
     editor,
     selector: ({ editor }) => {
@@ -130,7 +99,7 @@ export function LatexAlgorithmControls({
         commandScope="latex"
         disabled={!editable}
       >
-        <AlgorithmSubmenu
+        <LatexFooterSubmenu
           label={gt({ context: "insert algorithm step" })`Insert`}
           disabled={!selection}
         >
@@ -145,8 +114,8 @@ export function LatexAlgorithmControls({
               {messages(option.label)}
             </DockCommandItem>
           ))}
-        </AlgorithmSubmenu>
-        <AlgorithmSubmenu
+        </LatexFooterSubmenu>
+        <LatexFooterSubmenu
           label={gt({ context: "wrap algorithm steps in a block" })`Wrap`}
           disabled={!selection}
         >
@@ -155,14 +124,14 @@ export function LatexAlgorithmControls({
               {messages(option.label)}
             </DockCommandItem>
           ))}
-        </AlgorithmSubmenu>
+        </LatexFooterSubmenu>
         <DockCommandItem
           disabled={!selection || selection.first !== selection.last}
           onClick={() => run("comment")}
         >
           {active?.comment ? gt`Edit comment` : gt`Add comment`}
         </DockCommandItem>
-        <AlgorithmSubmenu label={gt`Add branch`} disabled={selection?.condition == null}>
+        <LatexFooterSubmenu label={gt`Add branch`} disabled={selection?.condition == null}>
           <DockCommandItem
             disabled={!selection || selection.elseAt >= 0}
             onClick={() => run("else")}
@@ -172,7 +141,7 @@ export function LatexAlgorithmControls({
           <DockCommandItem onClick={() => run("elseif")}>
             <T context="algorithm else-if branch">Else if</T>
           </DockCommandItem>
-        </AlgorithmSubmenu>
+        </LatexFooterSubmenu>
         <MenuSeparator />
         <DockCommandItem disabled={!selection?.up} onClick={() => run("up")}>
           <T>Move up</T>
@@ -200,19 +169,13 @@ export function LatexAlgorithmControls({
           <T>Line numbers</T>
         </MenuCheckboxItem>
         {floating && (
-          <AlgorithmSubmenu label={gt`Placement`}>
-            <MenuRadioGroup value={placement}>
-              {placements.map((option) => (
-                <DockCommandRadioItem
-                  key={option.value}
-                  value={option.value}
-                  onClick={() => property({ placement: option.value })}
-                >
-                  {option.label}
-                </DockCommandRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </AlgorithmSubmenu>
+          <LatexFooterSubmenu label={gt`Placement`}>
+            <LatexRadioChoices
+              value={placement}
+              options={placements}
+              onChoose={(value) => property({ placement: value })}
+            />
+          </LatexFooterSubmenu>
         )}
       </DockMenu>
       {floating && (
@@ -227,21 +190,12 @@ export function LatexAlgorithmControls({
         </button>
       )}
       {floating && captioned && (
-        <LatexReferenceLabelControl
+        <LatexFooterLabel
           label={gt`Algorithm reference label`}
-          allowEmpty
           value={label}
           draftKey={draftKey && `${draftKey}:label`}
-          commitOn="blur"
           disabled={!editable}
-          isAvailable={(value) =>
-            !value || value === label || !labels.targets.some((target) => target.key === value)
-          }
-          onCommit={(value, fieldId) => {
-            if (value === label) return;
-            if (label && value && context.renameLabel) context.renameLabel(label, value, fieldId);
-            else property({ label: value });
-          }}
+          onCommit={(value) => property({ label: value })}
         />
       )}
     </>

@@ -92,15 +92,4 @@ describe("applyDirection", () => {
     ]);
     expect(applyDirection(english, "auto").rtlDocument).toBe(false);
   });
-
-  it("keeps a footnote's paragraph first and marks its text in the calling direction", () => {
-    const note: PandocNode = { t: "Note", c: [para(textInlines("Checked numerically."))] };
-    const document = doc([para([...textInlines("טענה"), note])]);
-    applyDirection(document, "ltr");
-    const noteBlocks = note.c as Array<PandocNode>;
-    expect(noteBlocks[0]!.t).toBe("Para");
-    const span = (noteBlocks[0]!.c as Array<PandocNode>)[0]!;
-    expect(span.t).toBe("Span");
-    expect(attrValue(span, "dir")).toBe("ltr");
-  });
 });

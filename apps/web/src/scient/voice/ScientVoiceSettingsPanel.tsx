@@ -3,6 +3,7 @@ import { VoiceLanguagePicker } from "./VoiceLanguagePicker";
 import { CloudDictationSettings } from "./cloudDictation";
 import { DictationChoices } from "./DictationChoices";
 import { DictationInputSettings } from "../../components/settings/DictationInputSettings";
+import { ReadAloudSettingsSection } from "../../components/settings/ReadAloudSettingsSection";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { RecordingDefaultsSettings } from "./RecordingDefaultsSettings";
@@ -397,6 +398,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
       ) : null}
       <DictationInputSettings />
       <WordsSettingsSection />
+      <ReadAloudSettingsSection />
       {environmentId ? (
         <SettingsSection id="voice-agents" title={gt`Agents`}>
           <TranscriptionPrivacy environmentId={environmentId} />

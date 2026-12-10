@@ -41,6 +41,27 @@ function resolveComparisonBase({ event, head, cwd = process.cwd() }) {
   return comparisonBase(event, parents);
 }
 
+/**
+ * The paths that differ between this run's comparison base and `GITHUB_SHA`, read with local Git.
+ * No rename detection, so a moved file counts by its old path too. Throws when either revision is
+ * unknown or Git fails; the calling gate then runs its lanes.
+ */
+function readChangedPaths() {
+  const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  const head = process.env.GITHUB_SHA;
+  const base = resolveComparisonBase({ event, head });
+  if (![base, head].every((sha) => typeof sha === "string" && /^[a-f0-9]{40,64}$/.test(sha)))
+    throw new Error("Missing immutable diff bounds");
+  const paths = execFileSync(
+    "git",
+    ["diff", "--name-only", "--no-renames", "-z", base, head, "--"],
+    { encoding: "utf8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+  )
+    .split("\0")
+    .filter(Boolean);
+  return { base, head, paths };
+}
+
 if (require.main === module) {
   // Prints the base for this run, or nothing when it cannot be established.
   try {
@@ -54,4 +75,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { comparisonBase, resolveComparisonBase };
+module.exports = { comparisonBase, readChangedPaths, resolveComparisonBase };

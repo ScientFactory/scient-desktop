@@ -18,9 +18,9 @@ export function ComputeCitationHoverCard({
     <Tooltip>
       <TooltipTrigger render={trigger} aria-describedby={popupId} />
       <TooltipPopup side="top" className="max-w-72" role="tooltip" id={popupId}>
-        <span className="flex min-w-0 flex-col gap-0.5 py-0.5 text-left">
+        <span className="flex min-w-0 flex-col gap-0.5 py-0.5 text-start">
           <span className="font-medium text-foreground">{computeCitationPlaceLabel(citation)}</span>
-          <span className="mt-0.5 line-clamp-2 border-l-2 border-border pl-1.5 font-mono text-2xs text-muted-foreground">
+          <span className="mt-0.5 line-clamp-2 border-s-2 border-border ps-1.5 font-mono text-2xs text-muted-foreground">
             {excerpt}
           </span>
         </span>

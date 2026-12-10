@@ -9,13 +9,14 @@ const MAX_PREAMBLE_PACKAGES = 40;
 /** One level of includes, and only the first few: this is a head start, not a scan. */
 const MAX_PREAMBLE_INCLUDES = 8;
 /** What a CTAN package may be called; anything else is not asked for. */
-const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+export const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 /**
  * `\usepackage[margin=1in]{geometry}` and `\RequirePackage{etoolbox}`, with
  * the option group — which may itself contain braces and commas — skipped.
  */
-const PACKAGE_PATTERN = /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}/gu;
+export const PACKAGE_LOAD_PATTERN =
+  /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}/gu;
 /**
  * `\input{sections/intro}` and `\include{appendix}`. `\input sections/intro`
  * without braces is legal plain TeX and deliberately not read: it is rare in
@@ -49,7 +50,7 @@ export function stripLatexComments(source: string): string {
 export function latexPreamblePackages(source: string): ReadonlyArray<string> {
   const names: string[] = [];
   const seen = new Set<string>();
-  for (const match of stripLatexComments(source).matchAll(PACKAGE_PATTERN)) {
+  for (const match of stripLatexComments(source).matchAll(PACKAGE_LOAD_PATTERN)) {
     for (const raw of (match[1] ?? "").split(",")) {
       const name = raw.trim();
       if (name.length === 0 || !PACKAGE_NAME_PATTERN.test(name)) continue;

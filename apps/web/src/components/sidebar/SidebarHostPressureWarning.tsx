@@ -90,10 +90,10 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           align="start"
         >
           <TriangleAlertIcon />
-          <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
+          <span className="me-5 min-w-0 truncate">{pillTitle}</span>
         </SharedTooltipTrigger>
         {/* Same default as mobile's swipe; the popover still offers every duration. */}
-        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
+        <span className="absolute inset-y-0 end-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
           <Button
             variant="ghost-warning"
             size="icon-tiny"
@@ -149,7 +149,7 @@ function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   if (groups.size > 1) return gt`${{ count }} machines need attention`;
   switch ([...groups][0]!) {
     case "memory":
-      return gt`Memory is slowing agents on ${{ count }} machines`;
+      return gt`${{ count }} machines are low on memory`;
     case "disk":
       return gt`${{ count }} machines are almost out of disk space`;
     default:
@@ -160,9 +160,7 @@ function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
 function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string {
   switch (kind) {
     case "memory":
-      return name === null
-        ? gt`Memory is slowing agents down`
-        : gt`Memory is slowing agents on ${{ name }}`;
+      return name === null ? gt`Low on memory` : gt`${{ name }} is low on memory`;
     case "disk":
       return name === null
         ? gt`Almost out of disk space`

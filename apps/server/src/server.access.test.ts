@@ -2,7 +2,6 @@
 import { initializeScientProject } from "@scientfactory/project-init";
 import { importScientSource } from "@scientfactory/scient-sources/store";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "node:crypto";
 import { VcsExecutableUnavailableError, VcsProcessSpawnError } from "@t3tools/contracts";
@@ -22,40 +21,29 @@ import {
 import { assert, it } from "@effect/vitest";
 import { assertInclude } from "@effect/vitest/utils";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
 import { HttpBody, HttpClient } from "effect/http";
 import { vi } from "vite-plus/test";
-import { resolveAvailableEditorsForConfig, resolveFileManagerRevealKindForConfig } from "./ws.ts";
 import {
   NodeHttpServerTest,
-  NodeHttpServerTestWithWsDeflate,
   appendSessionCookieToWsUrl,
-  assertBrowserApiCorsPreflightHeaders,
-  assertBrowserApiCorsResponseHeaders,
   bootstrapBrowserSession,
   buildAppUnderTest,
-  crossOriginClientOrigin,
   defaultDesktopBootstrapToken,
   defaultModelSelection,
   exchangeAccessToken,
   extractSessionTokenFromSetCookie,
   fetchEffect,
-  getAuthenticatedBearerSessionToken,
   getAuthenticatedSessionCookieHeader,
   getHttpServerUrl,
-  getPairedClientCredential,
   getWsServerUrl,
   jsonRequestBody,
   nativeAdmissionInstance,
-  parseSessionCookieFromWsUrl,
   readAuthAccessSnapshot,
   responseJsonEffect,
   testEnvironmentDescriptor,
@@ -110,76 +98,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect("preserves authentication and real RPC for the current WebSocket protocol", () =>
-      Effect.gen(function* () {
-        const app = yield* buildAppUnderTest();
-        const authenticate = vi.spyOn(app.auth, "authenticateWebSocketUpgrade");
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            authenticate.mockRestore();
-          }),
-        );
-        const url = new URL(yield* getHttpServerUrl("/ws"));
-        url.searchParams.set(
-          ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-          ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-        );
-        const response = yield* fetchEffect(url.toString());
-        const body = yield* responseJsonEffect<{
-          readonly _tag: string;
-          readonly code: string;
-          readonly reason: string;
-          readonly traceId: string;
-        }>(response);
-        assert.equal(response.status, 401);
-        assert.equal(body._tag, "EnvironmentAuthInvalidError");
-        assert.equal(body.code, "auth_invalid");
-        assert.equal(body.reason, "missing_credential");
-        assert.isString(body.traceId);
-        assert.equal(authenticate.mock.calls.length, 1);
-
-        const config = yield* Effect.scoped(
-          withWsRpcClient(yield* getWsServerUrl("/ws"), (client) =>
-            client[WS_METHODS.serverGetConfig]({}),
-          ),
-        );
-        assert.equal(config.environment.environmentId, testEnvironmentDescriptor.environmentId);
-        assert.equal(config.auth.policy, "desktop-managed-local");
-        assert.equal(authenticate.mock.calls.length, 2);
-        assert.equal(yield* app.v2.eventSink.latestSequence(), 0);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("negotiates permessage-deflate with clients that offer it", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-
-        const { cookie, url } = parseSessionCookieFromWsUrl(
-          yield* getWsServerUrl("/ws", { credential: yield* getPairedClientCredential }),
-        );
-        const openSocket = (perMessageDeflate: boolean) =>
-          Effect.acquireRelease(
-            Effect.callback<NodeWS.WebSocket, Error>((resume) => {
-              const socket = new NodeWS.WebSocket(url, {
-                perMessageDeflate,
-                ...(cookie ? { headers: { cookie } } : {}),
-              });
-              socket.on("open", () => resume(Effect.succeed(socket)));
-              socket.on("error", (error) => resume(Effect.fail(error)));
-            }),
-            (socket) => Effect.sync(() => socket.close()),
-          );
-
-        const compressed = yield* openSocket(true);
-        // The ws client records the negotiated extension only when the server's
-        // 101 response accepted the offer.
-        assert.include(compressed.extensions, "permessage-deflate");
-
-        const plain = yield* openSocket(false);
-        assert.notInclude(plain.extensions, "permessage-deflate");
-      }).pipe(Effect.scoped, Effect.provide(NodeHttpServerTestWithWsDeflate)),
-    );
-
     it.effect("does not allow management-only access tokens to operate the environment", () =>
       Effect.gen(function* () {
         yield* buildAppUnderTest();
@@ -228,264 +146,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect("includes CORS headers on remote auth success responses", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-
-        const origin = crossOriginClientOrigin;
-        const { response: tokenResponse, body: tokenBody } = yield* exchangeAccessToken(
-          defaultDesktopBootstrapToken,
-          {
-            headers: { origin },
-          },
-        );
-
-        assert.equal(tokenResponse.status, 200);
-        assertBrowserApiCorsResponseHeaders(tokenResponse.headers);
-        assert.equal(tokenBody.token_type, "Bearer");
-        assert.equal(typeof tokenBody.access_token, "string");
-
-        const sessionUrl = yield* getHttpServerUrl("/api/auth/session");
-        const sessionResponse = yield* fetchEffect(sessionUrl, {
-          headers: {
-            authorization: `Bearer ${tokenBody.access_token ?? ""}`,
-            origin,
-          },
-        });
-        const sessionBody = yield* responseJsonEffect<{
-          readonly authenticated: boolean;
-          readonly sessionMethod?: string;
-        }>(sessionResponse);
-
-        assert.equal(sessionResponse.status, 200);
-        assertBrowserApiCorsResponseHeaders(sessionResponse.headers);
-        assert.equal(sessionBody.authenticated, true);
-        assert.equal(sessionBody.sessionMethod, "bearer-access-token");
-
-        const wsTicketUrl = yield* getHttpServerUrl("/api/auth/websocket-ticket");
-        const wsTicketResponse = yield* fetchEffect(wsTicketUrl, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${tokenBody.access_token ?? ""}`,
-            origin,
-          },
-        });
-        const wsTicketBody = yield* responseJsonEffect<{
-          readonly ticket: string;
-        }>(wsTicketResponse);
-
-        assert.equal(wsTicketResponse.status, 200);
-        assertBrowserApiCorsResponseHeaders(wsTicketResponse.headers);
-        assert.equal(typeof wsTicketBody.ticket, "string");
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
     it.effect(
-      "responds to remote auth websocket-ticket preflight requests with authorization CORS headers",
+      "issues single-use pairing credentials only to signed-in sessions, while the desktop bootstrap stays reusable",
       () =>
         Effect.gen(function* () {
           yield* buildAppUnderTest();
 
-          const wsTicketUrl = yield* getHttpServerUrl("/api/auth/websocket-ticket");
-          const response = yield* fetchEffect(wsTicketUrl, {
-            method: "OPTIONS",
-            headers: {
-              origin: crossOriginClientOrigin,
-              "access-control-request-method": "POST",
-              "access-control-request-headers": "authorization",
-            },
+          const unauthenticated = yield* HttpClient.post("/api/auth/pairing-token", {
+            body: yield* HttpBody.json({}),
           });
+          assert.equal(unauthenticated.status, 401);
 
-          assert.equal(response.status, 204);
-          assertBrowserApiCorsPreflightHeaders(response.headers);
+          const response = yield* HttpClient.post("/api/auth/pairing-token", {
+            headers: {
+              cookie: yield* getAuthenticatedSessionCookieHeader(),
+            },
+            body: yield* HttpBody.json({}),
+          });
+          const body = (yield* response.json) as {
+            readonly credential: string;
+            readonly expiresAt: string;
+          };
+          assert.equal(response.status, 200);
+          assert.isTrue(body.credential.length > 0);
+          assert.equal(typeof body.expiresAt, "string");
+
+          const bootstrapResult = yield* bootstrapBrowserSession(body.credential);
+          assert.equal(bootstrapResult.response.status, 200);
+          const reusedResult = yield* bootstrapBrowserSession(body.credential);
+          assert.equal(reusedResult.response.status, 401);
+
+          // The desktop-bootstrap grant is delivered over trusted IPC at backend
+          // launch and must stay claimable after a renderer refresh.
+          assert.equal((yield* bootstrapBrowserSession()).response.status, 200);
+          assert.equal((yield* bootstrapBrowserSession()).response.status, 200);
         }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("allows credentialed cloud link proof preflights from the configured dev UI", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({
-          config: { devUrl: new URL(crossOriginClientOrigin) },
-        });
-
-        const linkProofUrl = yield* getHttpServerUrl("/api/connect/link-proof");
-        const response = yield* fetchEffect(linkProofUrl, {
-          method: "OPTIONS",
-          headers: {
-            origin: crossOriginClientOrigin,
-            "access-control-request-method": "POST",
-            "access-control-request-headers": "content-type",
-          },
-        });
-
-        assert.equal(response.status, 204);
-        assertBrowserApiCorsPreflightHeaders(response.headers, {
-          origin: crossOriginClientOrigin,
-          credentials: true,
-        });
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("allows configured development origins through ServerConfig", () =>
-      Effect.gen(function* () {
-        const tailnetOrigin = "https://host.example.ts.net";
-        yield* buildAppUnderTest({
-          config: {
-            devUrl: new URL(crossOriginClientOrigin),
-            devAllowedOrigins: [tailnetOrigin],
-          },
-        });
-
-        const sessionUrl = yield* getHttpServerUrl("/api/auth/session");
-        const response = yield* fetchEffect(sessionUrl, {
-          method: "OPTIONS",
-          headers: {
-            origin: tailnetOrigin,
-            "access-control-request-method": "GET",
-            "access-control-request-headers": "content-type",
-          },
-        });
-
-        assert.equal(response.status, 204);
-        assertBrowserApiCorsPreflightHeaders(response.headers, {
-          origin: tailnetOrigin,
-          credentials: true,
-        });
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("allows credentialed preflights from both desktop origins in development", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({
-          config: { devUrl: new URL(crossOriginClientOrigin) },
-        });
-
-        const sessionUrl = yield* getHttpServerUrl("/api/auth/session");
-        for (const desktopOrigin of ["scient://app", "scient-next-dev://app"]) {
-          const response = yield* fetchEffect(sessionUrl, {
-            method: "OPTIONS",
-            headers: {
-              origin: desktopOrigin,
-              "access-control-request-method": "GET",
-              "access-control-request-headers": "content-type",
-            },
-          });
-
-          assert.equal(response.status, 204, desktopOrigin);
-          assertBrowserApiCorsPreflightHeaders(response.headers, {
-            origin: desktopOrigin,
-            credentials: true,
-          });
-        }
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("includes CORS headers on remote websocket-ticket auth failures", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-
-        const wsTicketUrl = yield* getHttpServerUrl("/api/auth/websocket-ticket");
-        const response = yield* fetchEffect(wsTicketUrl, {
-          method: "POST",
-          headers: {
-            origin: crossOriginClientOrigin,
-          },
-        });
-        const body = yield* responseJsonEffect<{
-          readonly _tag?: string;
-          readonly code?: string;
-          readonly reason?: string;
-          readonly traceId?: string;
-        }>(response);
-
-        assert.equal(response.status, 401);
-        assertBrowserApiCorsResponseHeaders(response.headers);
-        assert.equal(body._tag, "EnvironmentAuthInvalidError");
-        assert.equal(body.code, "auth_invalid");
-        assert.equal(body.reason, "missing_credential");
-        assert.equal(typeof body.traceId, "string");
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("issues authenticated one-time pairing credentials for additional clients", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-
-        const response = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: yield* getAuthenticatedSessionCookieHeader(),
-          },
-          body: yield* HttpBody.json({}),
-        });
-        const body = (yield* response.json) as {
-          readonly credential: string;
-          readonly expiresAt: string;
-        };
-
-        assert.equal(response.status, 200);
-        assert.equal(typeof body.credential, "string");
-        assert.isTrue(body.credential.length > 0);
-        assert.equal(typeof body.expiresAt, "string");
-
-        const bootstrapResult = yield* bootstrapBrowserSession(body.credential);
-        assert.equal(bootstrapResult.response.status, 200);
-
-        const reusedResult = yield* bootstrapBrowserSession(body.credential);
-        assert.equal(reusedResult.response.status, 401);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("issues pairing credentials for bearer sessions with access management scope", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-
-        const bearerToken = yield* getAuthenticatedBearerSessionToken();
-        const response = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            authorization: `Bearer ${bearerToken}`,
-          },
-          body: yield* HttpBody.json({ label: "Hosted web" }),
-        });
-        const body = (yield* response.json) as {
-          readonly credential: string;
-          readonly label?: string;
-        };
-
-        assert.equal(response.status, 200);
-        assert.isTrue(body.credential.length > 0);
-        assert.equal(body.label, "Hosted web");
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("rejects pairing credentials with an empty scope grant", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-
-        const response = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: yield* getAuthenticatedSessionCookieHeader(),
-          },
-          body: yield* HttpBody.json({ scopes: [] }),
-        });
-        const body = (yield* response.json) as {
-          readonly code: string;
-          readonly reason: string;
-        };
-
-        assert.equal(response.status, 400);
-        assert.equal(body.code, "invalid_request");
-        assert.equal(body.reason, "invalid_scope");
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("rejects unauthenticated pairing credential requests", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-
-        const response = yield* HttpClient.post("/api/auth/pairing-token", {
-          body: yield* HttpBody.json({}),
-        });
-        assert.equal(response.status, 401);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
     it.effect(
@@ -613,7 +308,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.scoped, Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect("lists and revokes pairing links for access management sessions", () =>
+    it.effect("separates access inventory reads from credential management writes", () =>
       Effect.gen(function* () {
         yield* buildAppUnderTest({
           config: {
@@ -622,85 +317,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         });
 
         const ownerCookie = yield* getAuthenticatedSessionCookieHeader();
-        const createdResponse = yield* HttpClient.post("/api/auth/pairing-token", {
+        const issueScopedSession = Effect.fnUntraced(function* (
+          scope: "access:read" | "access:write",
+        ) {
+          const pairingResponse = yield* HttpClient.post("/api/auth/pairing-token", {
+            headers: {
+              cookie: ownerCookie,
+            },
+            body: yield* HttpBody.json({ scopes: [scope] }),
+          });
+          assert.equal(pairingResponse.status, 200);
+          const pairingBody = (yield* pairingResponse.json) as {
+            readonly credential: string;
+          };
+          return yield* getAuthenticatedSessionCookieHeader(pairingBody.credential);
+        });
+
+        const readCookie = yield* issueScopedSession("access:read");
+        const readInventory = yield* readAuthAccessSnapshot({ cookie: readCookie });
+        const readWriteResponse = yield* HttpClient.post("/api/auth/pairing-token", {
           headers: {
-            cookie: ownerCookie,
+            cookie: readCookie,
           },
           body: yield* HttpBody.json({}),
         });
-        const createdBody = (yield* createdResponse.json) as {
-          readonly id: string;
-          readonly credential: string;
-        };
-
-        const { pairingLinks: listedLinks } = yield* readAuthAccessSnapshot({
-          cookie: ownerCookie,
-        });
-
-        const revokeResponse = yield* HttpClient.post("/api/auth/pairing-links/revoke", {
-          headers: {
-            cookie: ownerCookie,
-            "content-type": "application/json",
-          },
-          body: HttpBody.text(jsonRequestBody({ id: createdBody.id }), "application/json"),
-        });
-        const revokedBootstrap = yield* bootstrapBrowserSession(createdBody.credential);
-
-        assert.equal(createdResponse.status, 200);
-        assert.isTrue(listedLinks.some((entry) => entry.id === createdBody.id));
-        assert.equal(revokeResponse.status, 200);
-        assert.equal(revokedBootstrap.response.status, 401);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("rejects pairing credential requests without access management scope", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({
-          config: {
-            host: "0.0.0.0",
-          },
-        });
-
-        // The default grant includes access management; a narrower link must not.
-        const ownerResponse = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: yield* getAuthenticatedSessionCookieHeader(),
-          },
-          body: yield* HttpBody.json({
-            scopes: AuthStandardClientScopes.filter((scope) => scope !== "access:write"),
-          }),
-        });
-        const ownerBody = (yield* ownerResponse.json) as {
-          readonly credential: string;
-        };
-        assert.equal(ownerResponse.status, 200);
-
-        const pairedSessionCookie = yield* getAuthenticatedSessionCookieHeader(
-          ownerBody.credential,
-        );
-        const pairedResponse = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: pairedSessionCookie,
-          },
-          body: yield* HttpBody.json({}),
-        });
-        const pairedBody = (yield* pairedResponse.json) as {
-          readonly _tag: string;
-          readonly code: string;
+        const readWriteBody = (yield* readWriteResponse.json) as {
           readonly requiredScope: string;
-          readonly traceId: string;
         };
 
-        assert.equal(pairedResponse.status, 403);
-        assert.equal(pairedBody._tag, "EnvironmentScopeRequiredError");
-        assert.equal(pairedBody.code, "insufficient_scope");
-        assert.equal(pairedBody.requiredScope, "access:write");
-        assert.equal(typeof pairedBody.traceId, "string");
+        const writeCookie = yield* issueScopedSession("access:write");
+        const writeListError = yield* Effect.flip(readAuthAccessSnapshot({ cookie: writeCookie }));
+
+        assert.isAbove(readInventory.clientSessions.length, 0);
+        assert.equal(readWriteResponse.status, 403);
+        assert.equal(readWriteBody.requiredScope, "access:write");
+        assert.equal(writeListError._tag, "EnvironmentAuthorizationError");
+        if (writeListError._tag === "EnvironmentAuthorizationError") {
+          assert.equal(writeListError.requiredScope, "access:read");
+        }
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
     it.effect(
-      "lists paired clients and revokes other sessions while keeping the administrator",
+      "revokes pairing links, and other client sessions while keeping the administrator",
       () =>
         Effect.gen(function* () {
           yield* buildAppUnderTest({
@@ -710,6 +369,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           });
 
           const ownerCookie = yield* getAuthenticatedSessionCookieHeader();
+          const linkResponse = yield* HttpClient.post("/api/auth/pairing-token", {
+            headers: { cookie: ownerCookie },
+            body: yield* HttpBody.json({}),
+          });
+          assert.equal(linkResponse.status, 200);
+          const link = (yield* linkResponse.json) as {
+            readonly id: string;
+            readonly credential: string;
+          };
+          const { pairingLinks } = yield* readAuthAccessSnapshot({ cookie: ownerCookie });
+          assert.isTrue(pairingLinks.some((entry) => entry.id === link.id));
+          const revokeLinkResponse = yield* HttpClient.post("/api/auth/pairing-links/revoke", {
+            headers: {
+              cookie: ownerCookie,
+              "content-type": "application/json",
+            },
+            body: HttpBody.text(jsonRequestBody({ id: link.id }), "application/json"),
+          });
+          assert.equal(revokeLinkResponse.status, 200);
+          assert.equal((yield* bootstrapBrowserSession(link.credential)).response.status, 401);
+
           const pairingTokenUrl = yield* getHttpServerUrl("/api/auth/pairing-token");
           const ownerPairingResponse = yield* fetchEffect(pairingTokenUrl, {
             method: "POST",
@@ -794,161 +474,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect("separates access inventory reads from credential management writes", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({
-          config: {
-            host: "0.0.0.0",
-          },
-        });
-
-        const ownerCookie = yield* getAuthenticatedSessionCookieHeader();
-        const issueScopedSession = Effect.fnUntraced(function* (
-          scope: "access:read" | "access:write",
-        ) {
-          const pairingResponse = yield* HttpClient.post("/api/auth/pairing-token", {
-            headers: {
-              cookie: ownerCookie,
-            },
-            body: yield* HttpBody.json({ scopes: [scope] }),
-          });
-          assert.equal(pairingResponse.status, 200);
-          const pairingBody = (yield* pairingResponse.json) as {
-            readonly credential: string;
-          };
-          return yield* getAuthenticatedSessionCookieHeader(pairingBody.credential);
-        });
-
-        const readCookie = yield* issueScopedSession("access:read");
-        const readInventory = yield* readAuthAccessSnapshot({ cookie: readCookie });
-        const readWriteResponse = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: readCookie,
-          },
-          body: yield* HttpBody.json({}),
-        });
-        const readWriteBody = (yield* readWriteResponse.json) as {
-          readonly requiredScope: string;
-        };
-
-        const writeCookie = yield* issueScopedSession("access:write");
-        const writeListError = yield* Effect.flip(readAuthAccessSnapshot({ cookie: writeCookie }));
-
-        assert.isAbove(readInventory.clientSessions.length, 0);
-        assert.equal(readWriteResponse.status, 403);
-        assert.equal(readWriteBody.requiredScope, "access:write");
-        assert.equal(writeListError._tag, "EnvironmentAuthorizationError");
-        if (writeListError._tag === "EnvironmentAuthorizationError") {
-          assert.equal(writeListError.requiredScope, "access:read");
-        }
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
     // SCIENT-FORK:START — Library mutations recheck the operate grant at the server.
-    it.effect("rejects adding sources by identifier from a read-only session", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest();
-        const reader = yield* exchangeAccessToken(defaultDesktopBootstrapToken, {
-          scope: "orchestration:read",
-        });
-        assert.equal(reader.response.status, 200);
-        const response = yield* HttpClient.post("/api/scient/sources/identifiers/add", {
-          headers: { authorization: `Bearer ${reader.body.access_token ?? ""}` },
-          body: yield* HttpBody.json({ root: "/synthetic/project", entries: ["10.1000/abc.123"] }),
-        });
-        assert.deepInclude(yield* response.json, {
-          code: "insufficient_scope",
-          requiredScope: "orchestration:operate",
-        });
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("answers a library-mode Sources route through the server's own layers", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({ scientSourcesBackend: "library" });
-        const fileSystem = yield* FileSystem.FileSystem;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-move-status-" });
-        yield* fileSystem.makeDirectory(`${root}/.scient/sources/records`, { recursive: true });
-        yield* fileSystem.writeFileString(`${root}/.scient/sources/records/v1.json`, "{}\n");
-        const reader = yield* exchangeAccessToken(defaultDesktopBootstrapToken, {
-          scope: "orchestration:read",
-        });
-        const response = yield* HttpClient.post("/api/scient/sources/move/status", {
-          headers: { authorization: `Bearer ${reader.body.access_token ?? ""}` },
-          body: yield* HttpBody.json({ root }),
-        });
-        // A project server answers nothing-to-move; the library reads the server's state folder.
-        assert.deepEqual(yield* response.json, { state: "waiting" });
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("marks a library server's overview and answers a repeated move back", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({ scientSourcesBackend: "library" });
-        const fileSystem = yield* FileSystem.FileSystem;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-move-back-" });
-        yield* Effect.promise(async () => {
-          await initializeScientProject({ root });
-          await importScientSource({
-            root,
-            operationId: NodeCrypto.randomUUID(),
-            candidate: {
-              sourceKey: "move-back",
-              type: "article",
-              customType: null,
-              title: "A study that comes back",
-              creators: [],
-              issuedRaw: null,
-              issuedYear: 2026,
-              identifiers: [],
-              abstract: null,
-              containerTitle: null,
-              publisher: null,
-              volume: null,
-              issue: null,
-              pages: null,
-              language: null,
-              url: null,
-              tags: [],
-              externalReferences: [],
-              fieldProvenance: [],
-              pdfAvailable: false,
-              pdfFileName: null,
-              pdfAttachmentCount: 0,
-            },
-          });
-        });
-        const owner = { cookie: yield* getAuthenticatedSessionCookieHeader() };
-        const post = (path: string, body: object) =>
-          Effect.gen(function* () {
-            const response = yield* HttpClient.post(path, {
-              headers: owner,
-              body: yield* HttpBody.json(body),
-            });
-            return (yield* response.json) as Record<string, unknown>;
-          });
-
-        // Not moved yet: the project's own store, which has no scopes, on a library server.
-        const before = yield* post("/api/scient/sources/overview", { root });
-        assert.equal(before.libraryBackend, true);
-        assert.notProperty(before, "scopes");
-        // The change moves the project in first, then moves it back.
-        const movedBack = yield* post("/api/scient/sources/organize", {
-          root,
-          change: { action: "move-back" },
-        });
-        assert.equal(movedBack.outcome, "moved-back");
-        assert.deepEqual(
-          yield* post("/api/scient/sources/organize", { root, change: { action: "move-back" } }),
-          { outcome: "not-moved" },
-        );
-        const after = yield* post("/api/scient/sources/overview", { root });
-        assert.equal(after.libraryBackend, true);
-        assert.notProperty(after, "scopes");
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("serves the personal note only to a session that may change the Library", () =>
+    it.effect("keeps Library changes and the personal note to sessions that may operate", () =>
       Effect.gen(function* () {
         yield* buildAppUnderTest({ scientSourcesBackend: "library" });
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1016,81 +543,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const asReader = yield* post("/api/scient/sources/detail", readOnly, { root, sourceId });
         assert.equal(asReader.title, "A moved study");
         assert.notInclude(JSON.stringify(asReader), "MY-OWN-NOTE");
-        assert.deepInclude(
-          yield* post("/api/scient/sources/personal-note/update", readOnly, {
-            root,
-            sourceId,
-            expectedRevision: 2,
-            note: null,
-          }),
-          { code: "insufficient_scope", requiredScope: "orchestration:operate" },
-        );
+        for (const [path, body] of [
+          [
+            "/api/scient/sources/personal-note/update",
+            { root, sourceId, expectedRevision: 2, note: null },
+          ],
+          ["/api/scient/sources/identifiers/add", { root, entries: ["10.1000/abc.123"] }],
+        ] as const) {
+          assert.deepInclude(
+            yield* post(path, readOnly, body),
+            { code: "insufficient_scope", requiredScope: "orchestration:operate" },
+            path,
+          );
+        }
       }).pipe(Effect.provide(NodeHttpServerTest)),
     );
     // SCIENT-FORK:END
 
-    it.effect("revokes an individual paired client session", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({
-          config: {
-            host: "0.0.0.0",
-          },
-        });
-
-        const ownerCookie = yield* getAuthenticatedSessionCookieHeader();
-        const pairingResponse = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: ownerCookie,
-          },
-          body: yield* HttpBody.json({}),
-        });
-        const pairingBody = (yield* pairingResponse.json) as {
-          readonly credential: string;
-        };
-        const pairedSessionCookie = yield* getAuthenticatedSessionCookieHeader(
-          pairingBody.credential,
-        );
-
-        const { clientSessions: clients } = yield* readAuthAccessSnapshot({ cookie: ownerCookie });
-        const pairedSessionId = clients.find((entry) => !entry.current)?.sessionId;
-        assert.isDefined(pairedSessionId);
-
-        const revokeResponse = yield* HttpClient.post("/api/auth/clients/revoke", {
-          headers: {
-            cookie: ownerCookie,
-            "content-type": "application/json",
-          },
-          body: HttpBody.text(jsonRequestBody({ sessionId: pairedSessionId }), "application/json"),
-        });
-        const pairedClientPairingResponse = yield* HttpClient.post("/api/auth/pairing-token", {
-          headers: {
-            cookie: pairedSessionCookie,
-          },
-          body: yield* HttpBody.json({}),
-        });
-
-        assert.equal(revokeResponse.status, 200);
-        assert.equal(pairedClientPairingResponse.status, 401);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("allows reusing the desktop bootstrap credential", () =>
-      Effect.gen(function* () {
-        // The desktop-bootstrap grant is delivered over trusted IPC at
-        // backend launch and needs to stay claimable after a renderer
-        // refresh, so it's intentionally reusable (unlike user-facing
-        // one-time pairing credentials).
-        yield* buildAppUnderTest();
-
-        const first = yield* bootstrapBrowserSession();
-        const second = yield* bootstrapBrowserSession();
-
-        assert.equal(first.response.status, 200);
-        assert.equal(second.response.status, 200);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("accepts websocket rpc handshake with a bootstrapped browser session cookie", () =>
+    it.effect("accepts the WebSocket session from a cookie but not from the query string", () =>
       Effect.gen(function* () {
         yield* buildAppUnderTest();
 
@@ -1099,10 +569,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         assert.equal(bootstrapResponse.status, 200);
         assert.isDefined(cookie);
 
-        const wsUrl = appendSessionCookieToWsUrl(
-          yield* getWsServerUrl("/ws", { authenticated: false }),
-          cookie?.split(";")[0] ?? "",
+        const unauthenticatedWsUrl = yield* getWsServerUrl("/ws", { authenticated: false });
+        const sessionToken = extractSessionTokenFromSetCookie(cookie ?? "");
+        const queryError = yield* Effect.flip(
+          Effect.scoped(
+            withWsRpcClient(
+              `${unauthenticatedWsUrl}&token=${encodeURIComponent(sessionToken)}`,
+              (client) => client[WS_METHODS.serverGetConfig]({}),
+            ),
+          ),
         );
+        assert.equal(queryError._tag, "RpcClientError");
+        assertInclude(String(queryError), "SocketOpenError");
+
+        const wsUrl = appendSessionCookieToWsUrl(unauthenticatedWsUrl, cookie?.split(";")[0] ?? "");
         const response = yield* Effect.scoped(
           withWsRpcClient(wsUrl, (client) => client[WS_METHODS.serverGetConfig]({})),
         );
@@ -1253,131 +733,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 
-    it.effect("withholds projects created from a name while the Scient gate is off", () =>
-      Effect.gen(function* () {
-        const gitCalls: Array<string> = [];
-        const app = yield* buildAppUnderTest({
-          layers: {
-            gitVcsDriver: {
-              readConfigValue: () => Effect.succeed(null),
-              execute: (input) =>
-                Effect.sync(() => {
-                  gitCalls.push(input.args.join(" "));
-                  return {
-                    exitCode: ChildProcessSpawner.ExitCode(0),
-                    stdout: "",
-                    stderr: "",
-                    stdoutTruncated: false,
-                    stderrTruncated: false,
-                  };
-                }),
-            },
-          },
-        });
-
-        yield* Effect.scoped(
-          withWsRpcClient(yield* getWsServerUrl("/ws"), (client) =>
-            Effect.gen(function* () {
-              const config = yield* client[WS_METHODS.serverGetConfig]({});
-
-              assert.isUndefined(config.newProjectsRoot);
-
-              const created = yield* Effect.flip(
-                client[WS_METHODS.projectsCreateNew]({ name: "Pinball Stats" }),
-              );
-              assert.include(String(created.message), "not available");
-            }),
-          ),
-        );
-        assert.equal(yield* app.v2.eventSink.latestSequence(), 0);
-        assert.deepEqual((yield* app.v2.threads.getShellSnapshot()).threads, []);
-        assert.deepEqual(gitCalls, []);
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
     // SCIENT-FORK:END
-
-    it.effect("advertises the usable file manager and its reveal label", () =>
-      Effect.gen(function* () {
-        yield* buildAppUnderTest({
-          layers: {
-            externalLauncher: {
-              resolveAvailableEditors: () => Effect.succeed(["file-manager"]),
-              resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
-            },
-          },
-        });
-
-        const { cookie } = yield* bootstrapBrowserSession();
-        const wsUrl = appendSessionCookieToWsUrl(
-          yield* getWsServerUrl("/ws", { authenticated: false }),
-          cookie?.split(";")[0] ?? "",
-        );
-        const response = yield* Effect.scoped(
-          withWsRpcClient(wsUrl, (client) => client[WS_METHODS.serverGetConfig]({})),
-        );
-
-        assert.deepEqual(response.availableEditors, ["file-manager"]);
-        assert.equal(response.shellRevealInFileManager, true);
-        assert.equal(response.shellRevealInFileManagerKind, "file-explorer");
-      }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
-
-    it.effect("does not block server config when editor discovery never resolves", () =>
-      Effect.gen(function* () {
-        const discoveryInterrupted = yield* Deferred.make<void>();
-        const responseFiber = yield* resolveAvailableEditorsForConfig(
-          Effect.never.pipe(
-            Effect.onInterrupt(() => Deferred.succeed(discoveryInterrupted, undefined)),
-          ),
-        ).pipe(Effect.forkChild);
-
-        yield* TestClock.adjust(Duration.seconds(5));
-
-        const availableEditors = yield* Fiber.join(responseFiber);
-        yield* Deferred.await(discoveryInterrupted);
-        assert.deepEqual(availableEditors, []);
-      }),
-    );
-
-    it.effect(
-      "does not block server config when file manager reveal discovery never resolves",
-      () =>
-        Effect.gen(function* () {
-          const discoveryInterrupted = yield* Deferred.make<void>();
-          const responseFiber = yield* resolveFileManagerRevealKindForConfig(
-            Effect.never.pipe(
-              Effect.onInterrupt(() => Deferred.succeed(discoveryInterrupted, undefined)),
-            ),
-          ).pipe(Effect.forkChild);
-
-          yield* TestClock.adjust(Duration.seconds(5));
-
-          const revealKind = yield* Fiber.join(responseFiber);
-          yield* Deferred.await(discoveryInterrupted);
-          assert.isUndefined(revealKind);
-        }),
-    );
-
-    it.effect(
-      "rejects websocket rpc handshake when a session token is only provided via query string",
-      () =>
-        Effect.gen(function* () {
-          yield* buildAppUnderTest();
-
-          const { cookie } = yield* bootstrapBrowserSession();
-          assert.isDefined(cookie);
-          const sessionToken = extractSessionTokenFromSetCookie(cookie ?? "");
-          const wsUrl = `${yield* getWsServerUrl("/ws", { authenticated: false })}&token=${encodeURIComponent(sessionToken)}`;
-
-          const error = yield* Effect.flip(
-            Effect.scoped(
-              withWsRpcClient(wsUrl, (client) => client[WS_METHODS.serverGetConfig]({})),
-            ),
-          );
-
-          assert.equal(error._tag, "RpcClientError");
-          assertInclude(String(error), "SocketOpenError");
-        }).pipe(Effect.provide(NodeHttpServerTest)),
-    );
   },
 );

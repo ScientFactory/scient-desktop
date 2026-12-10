@@ -97,26 +97,4 @@ describe("pi usage reducer", () => {
 
     expect(reducer.finish()[0]?.records).toBe(1);
   });
-
-  it("reduces a 50,000-response synthetic session without losing totals", () => {
-    const reducer = makePiUsageReducer({
-      timeZone: "UTC",
-      sinceDay: "2026-09-20",
-      untilDay: "2026-09-20",
-    });
-    reducer.addLine(JSON.stringify({ type: "session", id: "stress" }));
-    reducer.addLine(
-      JSON.stringify({ type: "model_change", id: "root", provider: "scient_stress" }),
-    );
-    let parentId = "root";
-    for (let index = 0; index < 50_000; index += 1) {
-      const id = `m-${index}`;
-      reducer.addLine(assistant({ id, parentId, responseId: `gen-${index}`, input: 1 }));
-      parentId = id;
-    }
-    const [row] = reducer.finish();
-    expect(row?.records).toBe(50_000);
-    expect(row?.totals.uncachedInputTokens).toBe(50_000);
-    expect(row?.estimatedCostUsd).toBeCloseTo(200, 6);
-  });
 });

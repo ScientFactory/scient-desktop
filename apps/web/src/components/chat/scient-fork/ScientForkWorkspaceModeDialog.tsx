@@ -36,27 +36,23 @@ export type ScientForkSource =
   // SCIENT-FORK: the running turn, with the work it has done so far.
   | "running-turn";
 
+const forkSourceCopy: Record<ScientForkSource, string> = {
+  "latest-response": msg("Fork from the latest response"),
+  "this-response": msg("Fork from this response"),
+  "this-message": msg("Fork and edit this message"),
+  "new-chat": msg("Continue in a new chat"),
+  "running-turn": msg("Fork with work in progress"),
+};
+
 /** One title for every fork; a one-line subtitle says where it starts. */
-export function scientForkDialogCopy(
+function scientForkDialogCopy(
   source: ScientForkSource,
   resolve: MessageResolver = m,
 ): {
   readonly title: string;
   readonly description: string;
 } {
-  const title = resolve(msg("Fork this chat"));
-  switch (source) {
-    case "latest-response":
-      return { title, description: resolve(msg("Fork from the latest response")) };
-    case "this-response":
-      return { title, description: resolve(msg("Fork from this response")) };
-    case "this-message":
-      return { title, description: resolve(msg("Fork and edit this message")) };
-    case "new-chat":
-      return { title, description: resolve(msg("Continue in a new chat")) };
-    case "running-turn":
-      return { title, description: resolve(msg("Fork with work in progress")) };
-  }
+  return { title: resolve(msg("Fork this chat")), description: resolve(forkSourceCopy[source]) };
 }
 
 export type ForkWorktreeUnavailableReason =

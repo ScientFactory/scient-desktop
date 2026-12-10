@@ -123,14 +123,20 @@ import {
   type SourcesLibrary,
 } from "./scientSources.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — Scient's Accounts tools, listed for a case whose world has `accounts`.
+// SCIENT-FORK:START — Scient's Accounts tools, full catalog, and tool-fact loading sets.
 import { ScientAccountsToolkit } from "../../apps/server/src/scient/accounts/agent/tools.ts";
+import { SCIENT_CATALOG_TOOLS } from "../../apps/server/src/mcp/ScientToolCatalog.ts";
+import {
+  SCIENT_CODEX_DIRECT_ONLY_TOOLS,
+  SCIENT_CORE_TOOLS,
+} from "../../apps/server/src/mcp/ScientToolFacts.ts";
 // SCIENT-FORK:END
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
   "claude-sonnet-5-5": "Sonnet 5.5",
   "claude-opus-5-5": "Opus 5.5",
   "gpt-6.1-sol": "GPT-6.1 Sol",
+  "gpt-6.2-astra": "GPT-6.2 Astra",
   "gpt-6-astra": "GPT-6 Astra",
   "gpt-6-luna": "GPT-6 Luna",
 } as const;
@@ -356,6 +362,21 @@ const McpToolUseWorld = Schema.StructWithRest(
     backgroundTasks: Schema.optional(Schema.Array(Schema.String)),
     /** The world's `prs`, bottom first, form one native stack with this number. */
     stack: Schema.optional(Schema.Number),
+    /**
+     * Other threads whose running turn waits on a live question (Claude's AskUserQuestion), by id.
+     * Their reads, sends and t3_pending_request calls answer from it until the agent answers.
+     */
+    pendingQuestions: Schema.optional(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          title: Schema.String,
+          brief: Schema.String,
+          requestId: Schema.String,
+          questions: Schema.Array(Contracts.OrchestrationV2UserInputQuestion),
+        }),
+      ),
+    ),
     /** PRs already linked to the thread, with the state T3 last saw. */
     linkedPullRequests: Schema.optional(
       Schema.Array(
@@ -484,6 +505,8 @@ const text = (value: string): Block => ({ type: "text", text: value });
 const reminder = (value: string) => text(`<system-reminder>\n${value}\n</system-reminder>`);
 const valueText = (value: unknown) =>
   typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+// Claude Code marks a failed command or file call as an error.
+const FAILED_OUTPUT = /^(Exit code [1-9]|<tool_use_error>)/;
 const toolResult = (id: string, content: unknown): Block => ({
   type: "tool_result",
   tool_use_id: id,
@@ -588,14 +611,17 @@ const enabledWhen = (predicate: () => boolean) =>
       .map((tool) => `${T3_PREFIX}${tool.name}`),
   );
 // Claude Code loads a tool whose `_meta` sets anthropic/alwaysLoad up front instead of deferring it.
-const alwaysLoaded = new Set(
-  t3SourceTools
-    .filter((tool) => {
-      const meta = Context.getOrUndefined(tool.annotations, Tool.Meta);
-      return meta !== undefined && meta["anthropic/alwaysLoad"] === true;
-    })
-    .map((tool) => `${T3_PREFIX}${tool.name}`),
+// SCIENT-FORK:START — Scient applies anthropic/alwaysLoad at registration time from ScientToolFacts.
+const alwaysLoaded = new Set(SCIENT_CORE_TOOLS.map((name) => `${T3_PREFIX}${name}`));
+const codexDirectOnly = new Set(
+  SCIENT_CODEX_DIRECT_ONLY_TOOLS.map((name) => `${T3_PREFIX}${name}`),
 );
+const scientCatalogTools: ReadonlyArray<ApiTool> = SCIENT_CATALOG_TOOLS.map((tool) => ({
+  name: `${T3_PREFIX}${tool.name}`,
+  description: Tool.getDescription(tool) ?? "",
+  input_schema: advertisedJsonSchema(tool),
+}));
+// SCIENT-FORK:END
 // Refs whose request_secret takes `value` save a secret the user already pasted, with no card.
 export const savesPastedSecrets = t3Tools.some(
   (tool) =>
@@ -766,13 +792,33 @@ const scientEvalCapabilities = (
 
 const t3ContextReport = (model: Model) => {
   const size = (chars: number) => `${chars} chars (~${Math.round(chars / 4)} tokens)`;
-  const descriptions = t3Tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
-  const schemas = JSON.stringify(t3Tools).length;
+  // SCIENT-FORK:START — every Scient toolkit; turn 1 carries only up-front schemas, and Claude also lists deferred names.
+  const codex = isCodex(model);
+  const upFrontNames = codex ? codexDirectOnly : alwaysLoaded;
+  const upFront = scientCatalogTools.filter((tool) => upFrontNames.has(tool.name));
+  const systemText = (
+    codex
+      ? JSON.stringify(buildCodexAdditionalContext({ model }, SCIENT_EVAL_CAPABILITIES))
+      : t3SystemAppend(model)
+  ).length;
+  const deferredNames = codex
+    ? 0
+    : scientCatalogTools
+        .filter((tool) => !upFrontNames.has(tool.name))
+        .map((tool) => tool.name)
+        .join("\n").length;
+  const turnOne = systemText + JSON.stringify(upFront).length + deferredNames;
+  const descriptions = scientCatalogTools.reduce(
+    (sum, tool) => sum + valueText(tool.description).length,
+    0,
+  );
   return [
-    `- T3 context: system text ${size((isCodex(model) ? JSON.stringify(buildCodexAdditionalContext({ model }, SCIENT_EVAL_CAPABILITIES)) : t3SystemAppend(model)).length)}`,
+    `- T3 context: system text ${size(systemText)}`,
+    `model-visible turn 1 ${size(turnOne)} with ${upFront.length} tools up front`,
     `tool descriptions ${size(descriptions)}`,
-    `full tool schemas ${size(schemas)} across ${t3Tools.length} tools.`,
+    `full tool schemas ${size(JSON.stringify(scientCatalogTools).length)} across ${scientCatalogTools.length} tools.`,
   ].join(", ");
+  // SCIENT-FORK:END
 };
 
 const stringProperty = (description: string) => ({ type: "string", description });
@@ -994,9 +1040,11 @@ const buildCodexBase = (
       platform: cwd.startsWith("/Users/") ? "darwin" : "linux",
       date: /<current_date>(.*?)<\/current_date>/.exec(joined)?.[1],
     },
-    nativeTools,
+    // SCIENT-FORK:START — Codex exposes SCIENT_CODEX_DIRECT_ONLY_TOOLS up front on `scient-direct`.
+    nativeTools: [...nativeTools, ...t3.filter((tool) => codexDirectOnly.has(tool.name))],
     t3,
-    deferred: [...t3],
+    deferred: t3.filter((tool) => !codexDirectOnly.has(tool.name)),
+    // SCIENT-FORK:END
     codex: { ...template, input, reasoning: { ...template.reasoning, effort } },
   };
 };
@@ -1129,6 +1177,8 @@ type Sample = {
   readonly mockCalls: Map<string, number>;
   // SCIENT-FORK: the case's Library and Scient's Sources tools on it, once `withSources` builds them.
   sources?: SourcesLibrary;
+  /** `world.pendingQuestions` request ids the agent answered. */
+  readonly answered: Set<string>;
 };
 
 const SHELL_TOOLS = new Set(["Bash", "Read", "Edit", "Write", "WebFetch"]);
@@ -1187,6 +1237,7 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     priorResults: new Map(),
     priorErrors: new Set(),
     mockCalls: new Map(),
+    answered: new Set(),
   };
 };
 
@@ -1367,7 +1418,8 @@ export const buildMessages = (sample: Sample) => {
           ? capabilities(sample, result)
           : (sample.priorResults.get(prior) ?? result);
       const answer = toolResult(id, replayed);
-      push("user", sample.priorErrors.has(prior) ? { ...answer, is_error: true } : answer);
+      const failed = sample.priorErrors.has(prior) || FAILED_OUTPUT.test(valueText(replayed));
+      push("user", failed ? { ...answer, is_error: true } : answer);
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
@@ -1400,7 +1452,7 @@ const PROVIDERS = [
   },
   {
     providerInstanceId: "codex",
-    models: ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"].map(codexModel),
+    models: ["gpt-6.1-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6-luna"].map(codexModel),
   },
   { providerInstanceId: "muse", models: ["muse-wonder-full", "muse-wonder"].map(codexModel) },
   { providerInstanceId: "grok", models: ["grok-4.7"].map(codexModel) },
@@ -1527,6 +1579,12 @@ const selectedWorldChecks = (sample: Sample, input: Readonly<Record<string, unkn
       : valueText(check.name).toLowerCase() === named,
   );
   return { number, all, checks, named };
+};
+
+/** The world's live question on a thread, until the agent answers it. */
+const pendingQuestion = (sample: Sample, threadId: unknown) => {
+  const question = sample.testCase.setup.world?.pendingQuestions?.[valueText(threadId)];
+  return question === undefined || sample.answered.has(question.requestId) ? undefined : question;
 };
 
 /** A believable T3 result for a tool the case does not mock. */
@@ -1895,6 +1953,33 @@ export const t3Default = (
     }
     case "t3_thread_read": {
       const threadId = valueText(input.threadId);
+      const asking = sample.testCase.setup.world?.pendingQuestions?.[threadId];
+      if (asking !== undefined) {
+        const pending = pendingQuestion(sample, threadId) !== undefined;
+        const thread = {
+          threadId,
+          title: asking.title,
+          status: "running",
+          pendingRequestCount: pending ? 1 : 0,
+          ...(pending ? { pendingQuestionRequestIds: [asking.requestId] } : {}),
+        };
+        // The default `messages` view leaves out the question item, as T3's timeline does.
+        const items = [
+          { position: 1, createdBy: "agent", creationSource: "mcp", text: asking.brief },
+          ...(input.view !== "activity"
+            ? []
+            : [
+                {
+                  position: 2,
+                  type: "user_input_request",
+                  status: pending ? "waiting" : "completed",
+                  title: asking.questions[0]?.header ?? null,
+                  text: JSON.stringify(asking.questions),
+                },
+              ]),
+        ];
+        return { thread, items, nextPosition: items.length + 1, hasMore: false };
+      }
       const launched = sample.threads.get(threadId);
       if (launched !== undefined) {
         const items = launched.brief
@@ -1911,6 +1996,28 @@ export const t3Default = (
       }
       const { title, status, items } = DEFAULT_THREAD;
       return { thread: { threadId, title, status }, items, nextPosition: 3, hasMore: false };
+    }
+    case "t3_thread_send": {
+      if (sample.testCase.setup.world?.pendingQuestions?.[valueText(input.threadId)] === undefined)
+        return { ok: true };
+      // ThreadManagementService.sendToThread: a fresh or result-asking send always queues.
+      const queued =
+        input.mode === "queue" || input.freshContext === true || input.outputSchema !== undefined;
+      return {
+        threadId: input.threadId,
+        messageId: "message-1",
+        runId: queued ? "run-2" : "run-1",
+        status: queued ? "queued" : "running",
+        delivery: queued ? "queued" : input.mode === "restart" ? "restarted" : "steered",
+      };
+    }
+    case "t3_pending_request": {
+      const question = pendingQuestion(sample, input.threadId);
+      if (input.action === "list") return { requestIds: question ? [question.requestId] : [] };
+      if (input.action === "read")
+        return { requestId: input.requestId, questions: question?.questions };
+      if (question !== undefined) sample.answered.add(question.requestId);
+      return { sequence: 1 };
     }
     case "html_preview":
       return { width: 728, contentHeight: 560, capturedHeight: 560, consoleMessages: [] };
@@ -2324,12 +2431,51 @@ const peerFailure = (kind: string) => {
   }
 };
 
+// The answer shapes Orchestrator's decodeUserInputAnswers accepts.
+const isUserInputAnswer = Schema.is(
+  Schema.Union([
+    Schema.String,
+    Schema.Array(Schema.String),
+    Schema.Struct({ answers: Schema.Array(Schema.String) }),
+  ]),
+);
+
 /**
  * Refusals the real tools give for this world, so the tools arm meets the same walls as the CLI.
  * Messages are PullRequestService's and GitManager's.
  */
 const productRefusal = (sample: Sample, name: string, input: Readonly<Record<string, unknown>>) => {
   const world = sample.testCase.setup.world;
+  // The orchestrator's refusal of an agent's steer into a turn blocked on a live question.
+  const asking = pendingQuestion(sample, input.threadId);
+  if (
+    name === "t3_thread_send" &&
+    asking !== undefined &&
+    (input.mode === undefined || input.mode === "auto" || input.mode === "steer") &&
+    input.freshContext !== true &&
+    input.outputSchema === undefined
+  ) {
+    return Contracts.orchestratorMcpQuestionBlocksSend(valueText(input.threadId), [
+      asking.requestId,
+    ]);
+  }
+  const known = world?.pendingQuestions?.[valueText(input.threadId)];
+  if (name === "t3_pending_request" && input.action !== "list" && known !== undefined) {
+    if (input.requestId !== known.requestId) return "The pending user-input request was not found.";
+    if (asking === undefined) return "The user-input request was already answered.";
+    if (input.action === "respond") {
+      // No answer, or a key that names no question (the orchestrator refuses it), answers nothing.
+      const answers = isRecord(input.answers) ? input.answers : {};
+      const keys = Object.keys(answers);
+      if (keys.length === 0) return "This action needs `answers`.";
+      const unknownKey = keys.find((key) => !asking.questions.some(({ id }) => id === key));
+      if (unknownKey !== undefined)
+        return `No question has the id "${unknownKey}". Key each answer by a question id.`;
+      const malformedKey = keys.find((key) => !isUserInputAnswer(answers[key]));
+      if (malformedKey !== undefined)
+        return `Answer "${malformedKey}" must be a string, an array of strings, or { answers: string[] }.`;
+    }
+  }
   if (
     name === "pull_request_create" &&
     typeof input.head === "string" &&
@@ -2543,10 +2689,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     });
   if (!SHELL_TOOLS.has(name)) return toolResult(call.id, nativeResult(name, input));
   const output = yield* simulate(sample, config, { tool: name, input });
-  // Claude Code marks a failed command or file call as an error.
-  return /^(Exit code [1-9]|<tool_use_error>)/.test(output)
-    ? failed(output)
-    : toolResult(call.id, output);
+  return FAILED_OUTPUT.test(output) ? failed(output) : toolResult(call.id, output);
 });
 
 const BOUND = /^([<>]=)(-?\d+(?:\.\d+)?)$/;

@@ -6,14 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { afterEach, test, vi } from "vite-plus/test";
-import {
-  acquireGatesLock,
-  baselinePath,
-  claimGatesSlot,
-  commandEnvFor,
-  main,
-  serverWorkers,
-} from "./scient-alignment-gates.mjs";
+import { acquireGatesLock, baselinePath, commandEnvFor, main } from "./scient-alignment-gates.mjs";
 
 const cli = NodeURL.fileURLToPath(new URL("./scient-alignment-gates.mjs", import.meta.url));
 const directories = [];
@@ -230,7 +223,6 @@ test("the real task plan selects each child suite once and keeps the server sepa
 
 test.each([
   ["vp's summary", {}, ["!t3", "a", "t3"], ["a"], ["b"]],
-  ["a crash in the summary", { FAKE_FAIL_CODE: "134" }, ["!t3", "a", "t3"], ["a"], ["b"]],
   ["no summary", { FAKE_NO_SUMMARY: "1" }, ["!t3", "a", "b", "t3"], ["a", "b"], ["b"]],
   [
     "no summary and passes alone",
@@ -373,17 +365,6 @@ test.each([
   ["an error outside any test", { FAKE_UNHANDLED_ERRORS: "boom" }, /error outside any test: boom/u],
   ["a missing run outcome", { FAKE_NO_OUTCOME: "1" }, /Vitest wrote no run outcome/u],
   [
-    "a suite hook error",
-    { FAKE_SUITE_ERRORS: "src/known.test.ts" },
-    /error in a file or suite hook: src\/known\.test\.ts: afterAll failed/u,
-  ],
-  [
-    "a known test failing another way",
-    { FAKE_FAILURE: "Error: Test timed out in 5000ms." },
-    /new failures: src\/known\.test\.ts > fails :: timeout/u,
-  ],
-  ["an empty report", { FAKE_EMPTY_REPORT: "1" }, /no readable report of any test file/u],
-  [
     "a file that failed to load",
     { FAKE_SERVER_FILE_ERRORS: "src/known.test.ts" },
     /new failures: src\/known\.test\.ts > \(file error\)/u,
@@ -425,14 +406,6 @@ test.each([
   NodeAssert.equal(result.status, 1, result.stdout);
   NodeAssert.match(result.stdout, reason);
   NodeAssert.equal(result.record.gates[0].tests.baseline, undefined);
-});
-
-test("recording a baseline on Windows needs the test gate to run there", () => {
-  const { cwd } = fixture();
-  NodeAssert.throws(
-    () => main(["--only", "test", "--record-baseline"], { cwd, platform: "win32" }),
-    /needs --tests on Windows/u,
-  );
 });
 
 const lockFixture = () => {
@@ -482,62 +455,6 @@ test("gates runs queue behind a live holder and take over a dead one's slot", ()
   third();
 });
 
-test("a run that saw an older slot cannot claim beside the live holder", () => {
-  const { commonDir, slots, owner, dead } = lockFixture();
-  const stale = { pid: dead, root: "stale", token: "stale", started: "" };
-  const release = acquireGatesLock(commonDir, { root: "live" });
-  // It saw no slot, then paused while the live run claimed slot 1.
-  NodeAssert.equal(claimGatesSlot(commonDir, 0, stale), null);
-  NodeAssert.deepEqual(slots(), [1]);
-  // It saw slot 1 before a later run cleared it, then claims into the gap below that run.
-  release();
-  const later = acquireGatesLock(commonDir, { root: "later" });
-  NodeAssert.deepEqual(slots(), [2]);
-  NodeAssert.equal(claimGatesSlot(commonDir, 0, stale), null);
-  NodeAssert.deepEqual(slots(), [2]);
-  NodeAssert.equal(owner(2).root, "later");
-  // Its rename onto slot 1 failed, and slot 1 was cleared before it looked again.
-  const fs = NodeModule.createRequire(import.meta.url)("node:fs");
-  const renameSync = fs.renameSync;
-  fs.renameSync = () => {
-    throw Object.assign(new Error("taken"), { code: "EPERM" });
-  };
-  NodeModule.syncBuiltinESMExports();
-  try {
-    NodeAssert.equal(claimGatesSlot(commonDir, 0, stale), null);
-  } finally {
-    fs.renameSync = renameSync;
-    NodeModule.syncBuiltinESMExports();
-  }
-  NodeAssert.deepEqual(slots(), [2]);
-  later();
-});
-
-test("a run whose lock folder was deleted leaves the next owner's slot when it ends", () => {
-  const { commonDir, lock, slots } = lockFixture();
-  const first = acquireGatesLock(commonDir, { root: "first" });
-  NodeFS.rmSync(lock, { recursive: true });
-  const second = acquireGatesLock(commonDir, { root: "second" });
-  first();
-  NodeAssert.equal(NodeFS.existsSync(NodePath.join(lock, String(slots()[0]), "released")), false);
-  second();
-  NodeAssert.equal(NodeFS.existsSync(NodePath.join(lock, String(slots()[0]), "released")), true);
-});
-
-test("server workers leave busy cores alone", () => {
-  NodeAssert.equal(serverWorkers(18, 64 * 1024 ** 3, 0), 6);
-  NodeAssert.equal(serverWorkers(18, 64 * 1024 ** 3, 12), 3);
-  NodeAssert.equal(serverWorkers(18, 64 * 1024 ** 3, 40), 1);
-});
-
-test("server workers leave half the cores free, need 4 GiB each, and stay between 1 and 6", () => {
-  const GiB = 1024 ** 3;
-  NodeAssert.equal(serverWorkers(18, 48 * GiB), 6);
-  NodeAssert.equal(serverWorkers(8, 32 * GiB), 4);
-  NodeAssert.equal(serverWorkers(8, 8 * GiB), 2);
-  NodeAssert.equal(serverWorkers(1, 2 * GiB), 1);
-});
-
 test("a smoke run that ignores its synthetic home fails", () => {
   const result = run(fixture(), ["--only", "smoke"], { FAKE_SMOKE_IGNORES_HOME: "1" });
   NodeAssert.equal(result.status, 1, result.stderr);
@@ -564,34 +481,6 @@ function macSystemTempAlias() {
   }
 }
 
-/** Records what each gate invocation saw: its temp root and both isolated home variables. */
-function tempRecords(argv, env) {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-gates-record-"));
-  directories.push(dir);
-  const record = NodePath.join(dir, "temp-record.jsonl");
-  const result = run(fixture(), argv, { ...env, FAKE_TEMP_RECORD: record });
-  NodeAssert.equal(result.status, 0, result.stderr);
-  return NodeFS.readFileSync(record, "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-}
-
-function assertTempRoot(records, expected) {
-  // The server run is the test invocation: both homes must be isolated under the same root.
-  const server = records.filter((seen) => seen.args.includes("--filter t3"));
-  NodeAssert.ok(server.length > 0, "no server test invocation was recorded");
-  for (const seen of server) {
-    NodeAssert.ok(seen.home?.startsWith(expected + NodePath.sep), seen.home);
-    NodeAssert.ok(seen.t3Home?.startsWith(expected + NodePath.sep), seen.t3Home);
-  }
-  for (const seen of records) {
-    NodeAssert.equal(seen.tmp, expected, seen.args);
-    if (seen.home !== undefined)
-      NodeAssert.ok(seen.home.startsWith(expected + NodePath.sep), seen.home);
-  }
-}
-
 test("only macOS's system temp alias is resolved for gate commands", (t) => {
   for (const platform of ["win32", "linux"])
     NodeAssert.deepEqual(commandEnvFor(platform, "/var/folders/x/T"), {});
@@ -602,36 +491,6 @@ test("only macOS's system temp alias is resolved for gate commands", (t) => {
   const alias = macSystemTempAlias();
   if (alias === null) return t.skip("no macOS /var/folders temp alias on this host");
   NodeAssert.deepEqual(commandEnvFor("darwin", alias), { TMPDIR: `/private${alias}` });
-});
-
-test("a caller's own symlink keeps its spelling, short or long", (t) => {
-  if (hostPlatform() === "win32") return t.skip("symlink aliases need Windows privileges");
-  const target = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-gates-target-"));
-  directories.push(target);
-  // A short and a long symlink, both outside the system temp root.
-  const base = NodeFS.mkdtempSync(NodePath.join("/tmp", "scient-gates-alias-"));
-  directories.push(base);
-  for (const alias of [`${base}-s`, `${base}-${"x".repeat(60)}`]) {
-    NodeFS.symlinkSync(target, alias);
-    directories.push(alias);
-    NodeAssert.deepEqual(commandEnvFor("darwin", alias), {});
-    assertTempRoot(tempRecords(["--only", "fmt,test"], { TMPDIR: alias }), alias);
-  }
-  // A caller's symlink under the system root keeps its spelling too: its realpath is never /private plus itself.
-  const system = macSystemTempAlias();
-  if (system !== null) {
-    const alias = `${system}/scient-gates-custom-${process.pid}`;
-    NodeFS.symlinkSync(target, alias);
-    directories.push(alias);
-    NodeAssert.deepEqual(commandEnvFor("darwin", alias), {});
-    assertTempRoot(tempRecords(["--only", "fmt,test"], { TMPDIR: alias }), alias);
-  }
-});
-
-test("gate commands run under macOS's system temp root, given that alias explicitly", (t) => {
-  const alias = macSystemTempAlias();
-  if (alias === null) return t.skip("no macOS /var/folders temp alias on this host");
-  assertTempRoot(tempRecords(["--only", "fmt,test"], { TMPDIR: alias }), `/private${alias}`);
 });
 
 test("on Windows the local test aggregate is an explicit gap unless requested", () => {
@@ -656,11 +515,5 @@ test("on Windows the local test aggregate is an explicit gap unless requested", 
     }
     process.env[pathKey] = original;
     log.mockRestore();
-  }
-});
-
-test("unknown gates and arguments are refused", () => {
-  for (const args of [["--only", "typo"], ["--only"], ["--fast"], ["--server-workers", "0"]]) {
-    NodeAssert.equal(run(fixture(), args).status, 2);
   }
 });

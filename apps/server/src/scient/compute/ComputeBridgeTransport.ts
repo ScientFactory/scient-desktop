@@ -19,7 +19,6 @@ import {
   type ComputeOutput,
   type ComputeRequestId,
   type ComputeRuntimeIdentity,
-  type ComputeRuntimePackageEvidence,
   type ComputeTransport,
   type ComputeTransportEvent,
   type ComputeTransportOpenRequest,
@@ -49,9 +48,14 @@ import {
   validateBridgeSequence,
   type BridgeMessage,
   type DisplayPayload,
+  type ErrorPayload,
   type ExecutionCompletePayload,
+  type HelloAckPayload,
   type KernelPortsPayload,
+  type KernelReadyPayload,
   type TablePayload,
+  type VariablesPayload,
+  type WarningPayload,
 } from "./BridgeProtocol.ts";
 import { inspectComputeStaticImage } from "./ComputeStaticImage.ts";
 
@@ -95,6 +99,8 @@ export interface ComputeBridgeTransportOptions {
    */
   readonly maxEventQueueBytes?: number;
 }
+
+type OutputEvent = Extract<ComputeTransportEvent, { readonly _tag: "output" }>;
 
 interface WeightedEvent {
   readonly event: ComputeTransportEvent;
@@ -595,6 +601,34 @@ export function makeComputeBridgeTransport(
 
       const timestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
+      /** Emit one output of `message`'s request; most outputs carry no image or resources. */
+      const emitOutput = (
+        message: BridgeMessage,
+        output: ComputeOutput,
+        attachments: Pick<OutputEvent, "image" | "resources"> = { image: null, resources: [] },
+      ) =>
+        emit({
+          _tag: "output",
+          requestId: message.requestId,
+          generation: message.generation,
+          output,
+          ...attachments,
+        });
+
+      /** Tell the user part of `message`'s output was not kept, and why. */
+      const emitTruncated = (message: BridgeMessage, detail: string) =>
+        timestamp.pipe(
+          Effect.flatMap((observedAt) =>
+            emitOutput(message, {
+              _tag: "system",
+              sequence: message.sequence,
+              observedAt,
+              event: "output-truncated",
+              detail,
+            }),
+          ),
+        );
+
       const mapBridgeMessage = Effect.fn("ComputeBridgeTransport.mapBridgeMessage")(function* (
         message: BridgeMessage,
       ) {
@@ -628,19 +662,12 @@ export function makeComputeBridgeTransport(
 
           case "stream": {
             const payload = message.payload as { stream: "stdout" | "stderr"; text: string };
-            yield* emit({
-              _tag: "output",
-              requestId: message.requestId,
-              generation: message.generation,
-              output: {
-                _tag: "stream",
-                sequence: message.sequence,
-                observedAt: yield* timestamp,
-                stream: payload.stream,
-                text: payload.text,
-              },
-              image: null,
-              resources: [],
+            yield* emitOutput(message, {
+              _tag: "stream",
+              sequence: message.sequence,
+              observedAt: yield* timestamp,
+              stream: payload.stream,
+              text: payload.text,
             });
             break;
           }
@@ -649,37 +676,17 @@ export function makeComputeBridgeTransport(
             const payload = message.payload as DisplayPayload;
             if ("kind" in payload) {
               if (payload.kind === "clear-output") {
-                yield* emit({
-                  _tag: "output",
-                  requestId: message.requestId,
-                  generation: message.generation,
-                  output: {
-                    _tag: "clear-output",
-                    sequence: message.sequence,
-                    observedAt: yield* timestamp,
-                    wait: payload.wait,
-                  },
-                  image: null,
-                  resources: [],
+                yield* emitOutput(message, {
+                  _tag: "clear-output",
+                  sequence: message.sequence,
+                  observedAt: yield* timestamp,
+                  wait: payload.wait,
                 });
                 break;
               }
               const materialized = materializeRichDisplay(payload);
               if (typeof materialized === "string") {
-                yield* emit({
-                  _tag: "output",
-                  requestId: message.requestId,
-                  generation: message.generation,
-                  output: {
-                    _tag: "system",
-                    sequence: message.sequence,
-                    observedAt: yield* timestamp,
-                    event: "output-truncated",
-                    detail: materialized,
-                  },
-                  image: null,
-                  resources: [],
-                });
+                yield* emitTruncated(message, materialized);
                 break;
               }
               const common = {
@@ -705,46 +712,22 @@ export function makeComputeBridgeTransport(
                         ...common,
                         displayId: payload.displayId,
                       };
-              yield* emit({
-                _tag: "output",
-                requestId: message.requestId,
-                generation: message.generation,
-                output,
+              yield* emitOutput(message, output, {
                 image: null,
                 resources: materialized.resources,
               });
               if (materialized.warning !== null) {
-                yield* emit({
-                  _tag: "output",
-                  requestId: message.requestId,
-                  generation: message.generation,
-                  output: {
-                    _tag: "system",
-                    sequence: message.sequence,
-                    observedAt: yield* timestamp,
-                    event: "output-truncated",
-                    detail: materialized.warning,
-                  },
-                  image: null,
-                  resources: [],
-                });
+                yield* emitTruncated(message, materialized.warning);
               }
               break;
             }
             if (payload.mediaType === "text/plain") {
-              yield* emit({
-                _tag: "output",
-                requestId: message.requestId,
-                generation: message.generation,
-                output: {
-                  _tag: "stream",
-                  sequence: message.sequence,
-                  observedAt: yield* timestamp,
-                  stream: "stdout",
-                  text: payload.text,
-                },
-                image: null,
-                resources: [],
+              yield* emitOutput(message, {
+                _tag: "stream",
+                sequence: message.sequence,
+                observedAt: yield* timestamp,
+                stream: "stdout",
+                text: payload.text,
               });
               break;
             }
@@ -753,20 +736,7 @@ export function makeComputeBridgeTransport(
                 ? decodePngPayload(payload.data)
                 : decodeSvgPayload(payload.data);
             if (typeof imageBytes === "string") {
-              yield* emit({
-                _tag: "output",
-                requestId: message.requestId,
-                generation: message.generation,
-                output: {
-                  _tag: "system",
-                  sequence: message.sequence,
-                  observedAt: yield* timestamp,
-                  event: "output-truncated",
-                  detail: imageBytes,
-                },
-                image: null,
-                resources: [],
-              });
+              yield* emitTruncated(message, imageBytes);
               break;
             }
             const dimensions =
@@ -774,11 +744,9 @@ export function makeComputeBridgeTransport(
                 ? inspectComputeStaticImage("image/png", imageBytes)
                 : null;
             const hash = NodeCrypto.createHash("sha256").update(imageBytes).digest("hex");
-            yield* emit({
-              _tag: "output",
-              requestId: message.requestId,
-              generation: message.generation,
-              output: {
+            yield* emitOutput(
+              message,
+              {
                 _tag: "image",
                 sequence: message.sequence,
                 observedAt: yield* timestamp,
@@ -789,18 +757,13 @@ export function makeComputeBridgeTransport(
                 height: dimensions?.height ?? null,
                 origin: { _tag: "runtime-display" },
               },
-              image: { bytes: imageBytes },
-              resources: [],
-            });
+              { image: { bytes: imageBytes }, resources: [] },
+            );
             break;
           }
 
           case "error": {
-            const payload = message.payload as {
-              name: string;
-              value: string;
-              traceback: string[];
-            };
+            const payload = message.payload as ErrorPayload;
             yield* emit({
               _tag: "runtime-error",
               sequence: message.sequence,
@@ -813,23 +776,13 @@ export function makeComputeBridgeTransport(
           }
 
           case "warning": {
-            const payload = message.payload as {
-              code: "output-truncated" | "input-unsupported" | "runtime-warning";
-              detail: string | null;
-            };
-            yield* emit({
-              _tag: "output",
-              requestId: message.requestId,
-              generation: message.generation,
-              output: {
-                _tag: "system",
-                sequence: message.sequence,
-                observedAt: yield* timestamp,
-                event: payload.code,
-                detail: payload.detail,
-              },
-              image: null,
-              resources: [],
+            const payload = message.payload as WarningPayload;
+            yield* emitOutput(message, {
+              _tag: "system",
+              sequence: message.sequence,
+              observedAt: yield* timestamp,
+              event: payload.code,
+              detail: payload.detail,
             });
             break;
           }
@@ -1091,12 +1044,7 @@ export function makeComputeBridgeTransport(
               { type: "hello-ack", generation: request.generation },
               yield* remainingStartupMs,
             );
-            const ackPayload = ack.payload as {
-              ownerToken: string;
-              pid: number;
-              platform: string;
-              capabilities: ComputeCapability[];
-            };
+            const ackPayload = ack.payload as HelloAckPayload;
             if (ackPayload.ownerToken !== ownerToken) {
               return yield* transportError("handshake", "Owner token mismatch.");
             }
@@ -1128,14 +1076,7 @@ export function makeComputeBridgeTransport(
               { type: "kernel-ready", generation: request.generation },
               yield* remainingStartupMs,
             );
-            const payload = ready.payload as {
-              kernelPid: number | null;
-              languageId: string;
-              languageVersion: string;
-              protocolVersion: number;
-              capabilities: ComputeCapability[];
-              packageEvidence?: ComputeRuntimePackageEvidence;
-            };
+            const payload = ready.payload as KernelReadyPayload;
             if (payload.protocolVersion !== COMPUTE_PROTOCOL_VERSION) {
               return yield* transportError("handshake", "Kernel protocol version mismatch.");
             }
@@ -1280,50 +1221,50 @@ export function makeComputeBridgeTransport(
           ),
         );
 
-      const inspectVariables: ComputeChannel["inspectVariables"] = (variablesRequest) =>
+      /**
+       * Variables and table reads share one shape: refuse while the runtime is busy or changing
+       * generation, and hold `inspectingVariables` for the round trip.
+       */
+      const inspectNamespace = <A>(
+        operation: "variables" | "table",
+        inspectRequest: {
+          readonly requestId: ComputeRequestId;
+          readonly expectedGeneration: ComputeSessionGeneration;
+        },
+        command: {
+          readonly type: "inspect-variables" | "inspect-table";
+          readonly payload: unknown;
+        },
+        timeoutMs: number,
+        decode: (message: BridgeMessage) => Effect.Effect<A, ComputeTransportError>,
+      ) =>
         commandGate.withPermits(1)(
           Effect.suspend(() => {
             if (MutableRef.get(transitioning)) {
-              return Effect.fail(
-                transportError("variables", "The runtime is changing generation."),
-              );
+              return Effect.fail(transportError(operation, "The runtime is changing generation."));
             }
             if (MutableRef.get(activeRequestId) !== null) {
-              return Effect.fail(transportError("variables", "An execution is already active."));
+              return Effect.fail(transportError(operation, "An execution is already active."));
             }
             MutableRef.set(inspectingVariables, true);
-            return ensureGeneration("variables", variablesRequest.expectedGeneration).pipe(
+            return ensureGeneration(operation, inspectRequest.expectedGeneration).pipe(
               Effect.andThen(
                 requestResponse(
-                  "variables",
+                  operation,
                   {
-                    type: "inspect-variables",
-                    payload: {},
-                    generation: variablesRequest.expectedGeneration,
-                    requestId: variablesRequest.requestId,
+                    ...command,
+                    generation: inspectRequest.expectedGeneration,
+                    requestId: inspectRequest.requestId,
                   },
                   {
-                    type: "variables",
-                    generation: variablesRequest.expectedGeneration,
-                    requestId: variablesRequest.requestId,
+                    type: operation,
+                    generation: inspectRequest.expectedGeneration,
+                    requestId: inspectRequest.requestId,
                   },
-                  DEFAULT_VARIABLES_TIMEOUT_MS,
+                  timeoutMs,
                 ),
               ),
-              Effect.flatMap((message) => {
-                const payload = message.payload as {
-                  variables: ComputeVariableSnapshot["variables"];
-                  truncated: boolean;
-                  error: string | null;
-                };
-                return payload.error === null
-                  ? Effect.succeed({
-                      generation: variablesRequest.expectedGeneration,
-                      variables: payload.variables,
-                      truncated: payload.truncated,
-                    } satisfies ComputeVariableSnapshot)
-                  : Effect.fail(transportError("variables", payload.error));
-              }),
+              Effect.flatMap(decode),
               Effect.ensuring(
                 Effect.sync(() => {
                   MutableRef.set(inspectingVariables, false);
@@ -1333,55 +1274,45 @@ export function makeComputeBridgeTransport(
           }),
         );
 
+      const inspectVariables: ComputeChannel["inspectVariables"] = (variablesRequest) =>
+        inspectNamespace(
+          "variables",
+          variablesRequest,
+          { type: "inspect-variables", payload: {} },
+          DEFAULT_VARIABLES_TIMEOUT_MS,
+          (message) => {
+            const payload = message.payload as VariablesPayload;
+            return payload.error === null
+              ? Effect.succeed({
+                  generation: variablesRequest.expectedGeneration,
+                  variables: payload.variables,
+                  truncated: payload.truncated,
+                } satisfies ComputeVariableSnapshot)
+              : Effect.fail(transportError("variables", payload.error));
+          },
+        );
+
       const inspectTable: ComputeChannel["inspectTable"] = (tableRequest) =>
-        commandGate.withPermits(1)(
-          Effect.suspend(() => {
-            if (MutableRef.get(transitioning)) {
-              return Effect.fail(transportError("table", "The runtime is changing generation."));
-            }
-            if (MutableRef.get(activeRequestId) !== null) {
-              return Effect.fail(transportError("table", "An execution is already active."));
-            }
-            MutableRef.set(inspectingVariables, true);
-            return ensureGeneration("table", tableRequest.expectedGeneration).pipe(
-              Effect.andThen(
-                requestResponse(
-                  "table",
-                  {
-                    type: "inspect-table",
-                    payload: {
-                      name: tableRequest.name,
-                      query: tableRequest.query,
-                      ...(tableRequest.profile === undefined
-                        ? {}
-                        : { profile: tableRequest.profile }),
-                    },
-                    generation: tableRequest.expectedGeneration,
-                    requestId: tableRequest.requestId,
-                  },
-                  {
-                    type: "table",
-                    generation: tableRequest.expectedGeneration,
-                    requestId: tableRequest.requestId,
-                  },
-                  DEFAULT_TABLE_TIMEOUT_MS,
-                ),
-              ),
-              Effect.flatMap((message) => {
-                const payload = message.payload as TablePayload;
-                return payload.table === null
-                  ? Effect.fail(
-                      transportError("table", payload.error ?? "The table could not be read."),
-                    )
-                  : Effect.succeed(payload.table);
-              }),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  MutableRef.set(inspectingVariables, false);
-                }),
-              ),
-            );
-          }),
+        inspectNamespace(
+          "table",
+          tableRequest,
+          {
+            type: "inspect-table",
+            payload: {
+              name: tableRequest.name,
+              query: tableRequest.query,
+              ...(tableRequest.profile === undefined ? {} : { profile: tableRequest.profile }),
+            },
+          },
+          DEFAULT_TABLE_TIMEOUT_MS,
+          (message) => {
+            const payload = message.payload as TablePayload;
+            return payload.table === null
+              ? Effect.fail(
+                  transportError("table", payload.error ?? "The table could not be read."),
+                )
+              : Effect.succeed(payload.table);
+          },
         );
 
       const restart: ComputeChannel["restart"] = (restartRequest) =>

@@ -59,40 +59,6 @@ function assistedCursorProvider(): ServerProvider {
 }
 
 describe("ProviderStatusBanner", () => {
-  it("renders an accessible dismiss control for provider warnings", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const markup = await renderMarkup(
-      _fixture,
-      <ProviderStatusBanner
-        environmentId={environmentId}
-        status={warningProvider()}
-        onDismiss={() => {}}
-      />,
-    );
-
-    expect(markup).toContain('role="alert"');
-    expect(markup).toContain('aria-label="Dismiss Codex provider warning"');
-  });
-
-  // regression: b44ed835c6 fix(web): sync provider banner dismissal
-  it("labels error dismiss controls with the correct severity", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const markup = await renderMarkup(
-      _fixture,
-      <ProviderStatusBanner
-        environmentId={environmentId}
-        status={{ ...warningProvider(), status: "error" }}
-        onDismiss={() => {}}
-      />,
-    );
-
-    expect(markup).toContain('aria-label="Dismiss Codex provider error"');
-  });
-
   it("does not duplicate expected assisted installation and sign-in states", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

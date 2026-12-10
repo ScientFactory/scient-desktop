@@ -522,17 +522,8 @@ const CONFLICT_MARKER =
 
 /**
  * Conservative publication guard: even a lone marker or separator needs attention.
- * The bare adapter emits standard markers; callers importing shorter configured
- * markers must supply that size as well. Longer markers are always detected.
+ * Standard and longer markers are detected.
  */
-export function hasConflictMarkers(text: string, markerSize = 7): boolean {
-  if (!Number.isSafeInteger(markerSize) || markerSize < 1) {
-    throw new RangeError("A conflict marker size must be a positive integer.");
-  }
-  if (markerSize >= 7) return CONFLICT_MARKER.test(text);
-  const remaining = new RegExp(
-    `^(?:<{${markerSize},}(?:[ \\t].*)?|>{${markerSize},}(?:[ \\t].*)?|\\|{${markerSize},}(?:[ \\t].*)?|={${markerSize},}[ \\t]*)\\r?$`,
-    "mu",
-  );
-  return remaining.test(text);
+export function hasConflictMarkers(text: string): boolean {
+  return CONFLICT_MARKER.test(text);
 }

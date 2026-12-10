@@ -32,14 +32,20 @@ export function createExtensionsAtoms<R, E>(
   });
   const changesOf = ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
     changes({ environmentId, input: {} });
+  /** Re-read on every change; kept a minute after its last reader leaves. */
+  const liveQuery = { staleTimeMs: 30_000, idleTtlMs: 60_000, refreshTrigger: changesOf } as const;
+  /** Discover reads change rarely: fresh, and kept, for ten minutes. */
+  const discoverQuery = {
+    staleTimeMs: 10 * 60_000,
+    idleTtlMs: 10 * 60_000,
+    refreshTrigger: changesOf,
+  } as const;
 
   /** Connectors (with where each is available), Scient plugins and agent support. */
   const inventory = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:extensions:list",
     tag: WS_METHODS.extensionsList,
-    staleTimeMs: 30_000,
-    idleTtlMs: 60_000,
-    refreshTrigger: changesOf,
+    ...liveQuery,
   });
 
   const refreshInventory = (
@@ -82,9 +88,7 @@ export function createExtensionsAtoms<R, E>(
     deliveryReceipt: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:extensions:delivery-receipt",
       tag: WS_METHODS.extensionsDeliveryReceipt,
-      staleTimeMs: 30_000,
-      idleTtlMs: 60_000,
-      refreshTrigger: changesOf,
+      ...liveQuery,
     }),
     /** Curated home-page sections; `installedConnectorId` follows the change feed. */
     discoverCatalog: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -92,9 +96,7 @@ export function createExtensionsAtoms<R, E>(
       tag: WS_METHODS.extensionsDiscoverCatalog,
       execute: (input) =>
         request(WS_METHODS.extensionsDiscoverCatalog, { ...input, knownCategories }),
-      staleTimeMs: 10 * 60_000,
-      idleTtlMs: 10 * 60_000,
-      refreshTrigger: changesOf,
+      ...discoverQuery,
     }),
     /** One curated or registry entry by exact name, whether or not any preview lists it. */
     discoverEntry: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -102,9 +104,7 @@ export function createExtensionsAtoms<R, E>(
       tag: WS_METHODS.extensionsDiscoverEntry,
       execute: (input) =>
         request(WS_METHODS.extensionsDiscoverEntry, { ...input, knownCategories }),
-      staleTimeMs: 10 * 60_000,
-      idleTtlMs: 10 * 60_000,
-      refreshTrigger: changesOf,
+      ...discoverQuery,
     }),
     /** One registry page per `{ query, category, cursor }`; the server caches registry reads. */
     discoverPage: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -112,9 +112,7 @@ export function createExtensionsAtoms<R, E>(
       tag: WS_METHODS.extensionsDiscoverSearch,
       execute: (input) =>
         request(WS_METHODS.extensionsDiscoverSearch, { ...input, knownCategories }),
-      staleTimeMs: 10 * 60_000,
-      idleTtlMs: 10 * 60_000,
-      refreshTrigger: changesOf,
+      ...discoverQuery,
     }),
     brandIcon: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:extensions:brand-icon",
@@ -135,9 +133,7 @@ export function createExtensionsAtoms<R, E>(
     pluginKeys: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:extensions:plugin-keys",
       tag: WS_METHODS.extensionsPluginKeys,
-      staleTimeMs: 30_000,
-      idleTtlMs: 60_000,
-      refreshTrigger: changesOf,
+      ...liveQuery,
     }),
     bindPluginKey: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:extensions:bind-plugin-key",
@@ -152,16 +148,12 @@ export function createExtensionsAtoms<R, E>(
     pluginContents: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:extensions:plugin-contents",
       tag: WS_METHODS.extensionsPluginContents,
-      staleTimeMs: 30_000,
-      idleTtlMs: 60_000,
-      refreshTrigger: changesOf,
+      ...liveQuery,
     }),
     skillDocument: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:extensions:skill-document",
       tag: WS_METHODS.extensionsSkillDocument,
-      staleTimeMs: 30_000,
-      idleTtlMs: 60_000,
-      refreshTrigger: changesOf,
+      ...liveQuery,
     }),
     providerStoreEntry: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:extensions:provider-store-entry",

@@ -6,10 +6,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-// SCIENT-FORK:START — the kept service onboarding offer.
-import type { PlatformError } from "effect/PlatformError";
-import * as Terminal from "effect/Terminal";
-// SCIENT-FORK:END
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -18,7 +14,6 @@ import * as ServiceProtection from "../cloud/serviceProtection.ts";
 import { compareExactServiceVersions, SERVICE_ENV_FILE } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveCliCommand, resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 
@@ -157,9 +152,9 @@ export function formatServiceChange(
   result: Extract<ServiceReconcileResult, { readonly changed: true }>,
 ): string {
   if (result.plan.handedOff === true) {
-    return `Service update to t3@${packageJson.version} queued. This session will disconnect.\nLog: ${result.plan.logPath}`;
+    return `Service update to Scient ${packageJson.version} queued. This session will disconnect.\nLog: ${result.plan.logPath}`;
   }
-  return `Service ${result.previouslyInstalled ? "updated" : "installed"} · t3@${packageJson.version}\nLog: ${result.plan.logPath}`;
+  return `Service ${result.previouslyInstalled ? "updated" : "installed"} · Scient ${packageJson.version}\nLog: ${result.plan.logPath}`;
 }
 
 const MEMORY_CONTROLLER_DISABLED =
@@ -173,13 +168,13 @@ function formatProtection(
     !protection.memoryControllerAvailable
       ? `  Memory protection: unavailable, ${MEMORY_CONTROLLER_DISABLED}`
       : protection.unprotected === undefined
-        ? `  Memory protection: on${protection.setByProtect ? " (t3 service protect)" : ""}`
-        : `  Memory protection: off, ${protection.unprotected} grants none. Run \`t3 service protect\`.`,
+        ? `  Memory protection: on${protection.setByProtect ? " (scient service protect)" : ""}`
+        : `  Memory protection: off, ${protection.unprotected} grants none. Run \`scient service protect\`.`,
     ...(protection.oomScoreAdj === undefined ? [] : [`  OOM score: ${protection.oomScoreAdj}`]),
   ];
 }
 
-export function formatServiceStatus(
+function formatServiceStatus(
   status: BootService.BootServiceStatus,
   cliVersion: string,
   repairCommand?: string,
@@ -214,17 +209,17 @@ export function formatServiceStatus(
   ) {
     return [
       "Scient service",
-      `  Status: installed · t3@${installedVersion} (newer than this t3@${cliVersion} CLI)`,
+      `  Status: installed · Scient ${installedVersion} (newer than this Scient ${cliVersion} CLI)`,
       `  Unit: ${status.unitPath}`,
       `  Logs: ${status.logPath}`,
       ...formatProtection(protection),
       ...problems,
-      `  Next: Use a Scient CLI matching t3@${installedVersion} to repair it, or pass \`--allow-downgrade\` explicitly.`,
+      `  Next: Use a Scient CLI matching Scient ${installedVersion} to repair it, or pass \`--allow-downgrade\` explicitly.`,
     ].join("\n");
   }
   return [
     "Scient service",
-    `  Status: ${status.current ? `installed · t3@${installedVersion}` : "needs an update or repair"}`,
+    `  Status: ${status.current ? `installed · Scient ${installedVersion}` : "needs an update or repair"}`,
     `  Unit: ${status.unitPath}`,
     `  Logs: ${status.logPath}`,
     ...formatProtection(protection),
@@ -260,7 +255,7 @@ const serviceReconcileFlags = {
 
 const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
   Command.withDescription(
-    "Install Scient as a background service for this user. `t3 up` also chooses how your other devices reach it.",
+    "Install Scient as a background service for this user. `scient up` also chooses how your other devices reach it.",
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -269,7 +264,7 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
           yield* Console.log(
-            `Scient service is already installed with t3@${packageJson.version} (${yield* resolveEntryPath}).`,
+            `Scient service is already installed with Scient ${packageJson.version} (${yield* resolveEntryPath}).`,
           );
           return;
         }
@@ -294,7 +289,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed) {
           yield* Console.log(
-            `Scient service is already using t3@${packageJson.version} (${yield* resolveEntryPath}).`,
+            `Scient service is already using Scient ${packageJson.version} (${yield* resolveEntryPath}).`,
           );
           return;
         }
@@ -306,7 +301,7 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
 
 const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe(
   Command.withDescription(
-    "Restart the background service. Picks up a version installed by `t3 update` that was not restarted at the time.",
+    "Restart the background service. Picks up a version installed by `scient update` that was not restarted at the time.",
   ),
   Command.withHandler((flags) =>
     runServiceCommand(
@@ -316,7 +311,7 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
         const status = yield* service.status;
         const outcome = yield* service.restart;
         const onVersion =
-          status.installedVersion === undefined ? "" : ` on t3@${status.installedVersion}`;
+          status.installedVersion === undefined ? "" : ` on Scient ${status.installedVersion}`;
         yield* Console.log(
           outcome === "restarted"
             ? `Restarted the Scient service${onVersion}.`
@@ -419,7 +414,7 @@ const serviceProtectCommand = Command.make("protect", {
       // Before resolving config, which creates Scient directories that root would then own.
       if ((yield* HostProcess.UserId) === 0) {
         return yield* Console.log(
-          "Run `t3 service protect` as the user that runs Scient, without sudo. It asks for sudo when it needs root.",
+          "Run `scient service protect` as the user that runs Scient, without sudo. It asks for sudo when it needs root.",
         );
       }
       return yield* runServiceCommand(
@@ -456,7 +451,7 @@ const serviceProtectCommand = Command.make("protect", {
             if (!(yield* confirm(flags.yes, "Remove Scient service protection?"))) return;
             yield* ServiceProtection.removeProtection(installed);
             return yield* Console.log(
-              "Removed Scient service protection. The server's OOM score returns to normal after `t3 service restart`.",
+              "Removed Scient service protection. The server's OOM score returns to normal after `scient service restart`.",
             );
           }
 
@@ -465,7 +460,7 @@ const serviceProtectCommand = Command.make("protect", {
               "Keeps Scient running when agents fill this machine's memory:",
               "  - reserves memory for the Scient server, so the kernel takes memory from agents first",
               "  - makes the out-of-memory killer pick agents before the server",
-              "It adds systemd drop-in files and changes nothing else. Undo with `t3 service protect --undo`.",
+              "It adds systemd drop-in files and changes nothing else. Undo with `scient service protect --undo`.",
             ].join("\n"),
           );
           const names = remote.map((unit) => unit.replace(/\.service$/, "")).join(" and ");
@@ -496,116 +491,14 @@ const serviceProtectCommand = Command.make("protect", {
           yield* ServiceProtection.applyProtection(plan);
           yield* Console.log(
             memoryController
-              ? "Protected Scient. Memory protection applies now; the server takes its OOM score after `t3 service restart`. Undo with `t3 service protect --undo`."
-              : "Protected Scient's OOM score; the server takes it after `t3 service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `t3 service protect --undo`.",
+              ? "Protected Scient. Memory protection applies now; the server takes its OOM score after `scient service restart`. Undo with `scient service protect --undo`."
+              : "Protected Scient's OOM score; the server takes it after `scient service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `scient service protect --undo`.",
           );
         }).pipe(Effect.provide(ProcessRunner.layer)),
       );
     }),
   ),
 );
-
-// SCIENT-FORK:START — `t3 up` replaced this offer upstream; the dormant connect keeps it.
-export type ServiceOnboardingOutcome = "ready" | "pending" | "skipped";
-
-const offerInheritedServiceDuringOnboarding = Effect.gen(function* () {
-  const service = yield* BootService.BootService;
-  const status = yield* service.status;
-  const { supported, installed, current } = status;
-  if (!supported) {
-    return "skipped" as const;
-  }
-  if (installed && current) {
-    yield* Console.log("Scient is already set up to run in the background on this machine.");
-    return "ready" as const;
-  }
-  for (const problem of status.problems ?? []) {
-    yield* Console.warn(`[${problem}] ${BootService.formatBootServiceProblem(problem)}`);
-  }
-  if (
-    installed &&
-    status.installedVersion !== undefined &&
-    compareExactServiceVersions(status.installedVersion, packageJson.version) > 0
-  ) {
-    yield* Console.log(
-      `A newer t3@${status.installedVersion} background service is installed. Leaving it unchanged.`,
-    );
-    return "skipped" as const;
-  }
-  // Both streams must be terminals: with stdout redirected the prompt is
-  // invisible and the command would hang waiting on it.
-  if (!(process.stdin.isTTY && process.stdout.isTTY)) {
-    yield* Console.log(
-      "Not a terminal, so background setup was skipped. Run `t3 service install` to set it up.",
-    );
-    return "skipped" as const;
-  }
-  const platform = yield* HostProcess.Platform;
-  const wanted = yield* Prompt.run(
-    Prompt.Confirm({
-      message: installed
-        ? "The installed Scient service needs an update or repair. Update it now?"
-        : platform === "darwin"
-          ? "Run Scient in the background whenever you log in to this Mac? " +
-            "It stays reachable through T3 Connect while you are logged in."
-          : "Run Scient in the background whenever this machine boots? " +
-            "It stays reachable through T3 Connect even after you log out.",
-      initial: true,
-    }),
-  );
-  if (!wanted) {
-    return "skipped" as const;
-  }
-  const result = yield* reconcileService();
-  if (result.changed) {
-    yield* Console.log(
-      result.plan.handedOff === true
-        ? formatServiceChange(result)
-        : `Background service ${result.previouslyInstalled ? "updated" : "installed"}. Logs: ${result.plan.logPath}`,
-    );
-  }
-  return result.changed && result.plan.handedOff === true
-    ? ("pending" as const)
-    : ("ready" as const);
-});
-
-// Keep service installation out of the candidate's dependency graph even
-// though the dormant implementation has a distinct Scient identity. A
-// selected-user cloud route must not mutate service lifecycle state.
-export const offerServiceDuringOnboarding = SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled
-  ? Console.log(
-      "Background service setup is disabled while this candidate's safety envelope is enabled.",
-    ).pipe(Effect.as("skipped" as const))
-  : offerInheritedServiceDuringOnboarding;
-
-const reportServiceSetupFailure = (error: { readonly message: string }) =>
-  Console.warn(`Background setup did not finish: ${error.message}`).pipe(
-    Effect.as("skipped" as const),
-  );
-
-export const recoverServiceOnboardingOffer = <R>(
-  offer: Effect.Effect<
-    ServiceOnboardingOutcome,
-    BootService.BootServiceError | PlatformError | Terminal.QuitError,
-    R
-  >,
-) =>
-  offer.pipe(
-    Effect.catchTags({
-      QuitError: () => Effect.succeed("skipped" as const),
-      BootServiceUnsupportedError: (error) =>
-        Console.log(`Skipping background setup: ${error.message}`).pipe(
-          Effect.as("skipped" as const),
-        ),
-      BootServiceCommandError: reportServiceSetupFailure,
-      BootServiceInstallError: reportServiceSetupFailure,
-      BootServicePrerequisiteError: reportServiceSetupFailure,
-      BootServiceUpdatePendingError: reportServiceSetupFailure,
-      BootServiceDowngradeRefusedError: reportServiceSetupFailure,
-      PlatformError: reportServiceSetupFailure,
-    }),
-  );
-// SCIENT-FORK:END
 
 export const serviceCommand = Command.make("service").pipe(
   Command.withDescription("Manage the Scient background service."),

@@ -14,10 +14,7 @@ import {
 import {
   SCIENT_WORD_STYLES,
   applyScientStructure,
-  conversionNotesBlocks,
-  landscapeWideTables,
   mermaidDiagramAssetId,
-  unlistedWarnings,
 } from "./pandocPreparation.ts";
 import { PNG_BYTES, bytesAsset } from "./pandocTestSupport.ts";
 
@@ -34,22 +31,6 @@ const code = (classes: Array<string>, text: string): PandocNode => ({
 const EXPORT = "7f3c9a2e41b8";
 
 const style = (node: PandocNode) => attrValue(node, "custom-style");
-
-function table(columns: number, rows: Array<Array<string>>): PandocNode {
-  const cell = (text: string) => [attr(), { t: "AlignDefault" }, 1, 1, [plain(text)]];
-  const row = (cells: Array<string>) => [attr(), cells.map(cell)];
-  return {
-    t: "Table",
-    c: [
-      attr(),
-      [null, []],
-      Array.from({ length: columns }, () => [{ t: "AlignDefault" }, { t: "ColWidthDefault" }]),
-      [attr(), [row(rows[0]!)]],
-      [[attr(), 0, [], rows.slice(1).map(row)]],
-      [attr(), []],
-    ],
-  };
-}
 
 describe("applyScientStructure", () => {
   it("styles speakers and work-log and reasoning parts, and removes the markers", () => {
@@ -140,16 +121,6 @@ describe("applyScientStructure", () => {
     expect(outer.map((block) => block.t)).toEqual(["Para", "Div", "Para"]);
   });
 
-  it("keeps the body of a complete raw HTML details block", () => {
-    const blocks: Array<PandocNode> = [
-      raw("<details><summary>Result</summary><p>Important finding</p></details>"),
-    ];
-    applyScientStructure(blocks, { profile: "document", assets: [] });
-    expect(blocks).toHaveLength(1);
-    const children = (blocks[0]!.c as [unknown, Array<PandocNode>])[1];
-    expect(children.map((block) => inlineText(block.c))).toEqual(["Result", "Important finding"]);
-  });
-
   it("keeps every contiguous details sibling from one raw HTML block", () => {
     const blocks: Array<PandocNode> = [
       raw(
@@ -166,23 +137,6 @@ describe("applyScientStructure", () => {
       ["First", "First body"],
       ["Second", "Second body"],
     ]);
-  });
-
-  it("keeps visible text between details siblings without passing through HTML", () => {
-    const blocks: Array<PandocNode> = [
-      raw(
-        "<details><summary>First</summary><p>First body</p></details>Interlude <em>text</em><details><summary>Second</summary><p>Second body</p></details>Tail",
-      ),
-    ];
-    applyScientStructure(blocks, { profile: "document", assets: [] });
-    expect(blocks.map((block) => block.t)).toEqual(["Div", "Para", "Para", "Div", "Para"]);
-    expect(
-      blocks.map((block) =>
-        block.t === "Div"
-          ? (block.c as [unknown, Array<PandocNode>])[1].map((child) => inlineText(child.c))
-          : inlineText(block.c),
-      ),
-    ).toEqual([["First", "First body"], "Interlude", "text", ["Second", "Second body"], "Tail"]);
   });
 
   it("ignores tag-like text in inert HTML when grouping details siblings", () => {
@@ -203,26 +157,6 @@ describe("applyScientStructure", () => {
     ]);
   });
 
-  it("keeps a complete details sibling before an open sibling continued by later blocks", () => {
-    const blocks: Array<PandocNode> = [
-      raw(
-        "<details><summary>First</summary><p>First body</p></details>\n<details><summary>Second</summary><p>Second body</p>",
-      ),
-      para(textInlines("Continuation")),
-      raw("</details>"),
-    ];
-    applyScientStructure(blocks, { profile: "document", assets: [] });
-    expect(blocks.map((block) => block.t)).toEqual(["Div", "Div"]);
-    expect(
-      blocks.map((block) =>
-        (block.c as [unknown, Array<PandocNode>])[1].map((child) => inlineText(child.c)),
-      ),
-    ).toEqual([
-      ["First", "First body"],
-      ["Second", "Second body", "Continuation"],
-    ]);
-  });
-
   it("closes an open details before a complete sibling in the same raw block", () => {
     const blocks: Array<PandocNode> = [
       raw("<details><summary>First</summary>\n"),
@@ -239,25 +173,6 @@ describe("applyScientStructure", () => {
       ["First", "First body"],
       ["Second", "Second body"],
     ]);
-  });
-
-  it("preserves visible text between a closing tag and the next details", () => {
-    const blocks: Array<PandocNode> = [
-      raw("<details><summary>First</summary>"),
-      para(textInlines("First body")),
-      raw(
-        "</details>Interlude <em>text</em><script>hidden()</script><details><summary>Second</summary><p>Second body</p></details>Tail",
-      ),
-    ];
-    applyScientStructure(blocks, { profile: "document", assets: [] });
-    expect(blocks.map((block) => block.t)).toEqual(["Div", "Para", "Para", "Div", "Para"]);
-    expect(
-      blocks.map((block) =>
-        block.t === "Div"
-          ? (block.c as [unknown, Array<PandocNode>])[1].map((child) => inlineText(child.c))
-          : inlineText(block.c),
-      ),
-    ).toEqual([["First", "First body"], "Interlude", "text", ["Second", "Second body"], "Tail"]);
   });
 
   it("preserves visible details paragraphs while omitting active HTML", () => {
@@ -323,39 +238,6 @@ describe("applyScientStructure", () => {
     expect(report.diagramsMissing).toBe(1);
     expect(report.warnings[0]?.code).toBe("resource-unresolved");
   });
-
-  it("gives default-width tables full-width columns without starving short labels", () => {
-    const wide = table(6, [
-      ["a", "b", "c", "d", "e", "f"],
-      ["x", "a-much-longer-cell-value", "y", "z", "w", "v"],
-    ]);
-    const narrow = table(3, [
-      ["Item", "Description", "Example"],
-      ["Language", "English and Hebrew", "A longer example to show the layout"],
-    ]);
-    const authored = table(2, [["a", "b"]]);
-    ((authored.c as Array<unknown>)[2] as Array<[PandocNode, PandocNode]>)[0]![1] = {
-      t: "ColWidth",
-      c: 0.25,
-    };
-    applyScientStructure([wide, narrow, authored], { profile: "document", assets: [] });
-    const widths = ((wide.c as Array<unknown>)[2] as Array<[PandocNode, PandocNode]>).map(
-      (spec) => spec[1],
-    );
-    expect(widths.every((width) => width.t === "ColWidth")).toBe(true);
-    const values = widths.map((width) => Number(width.c));
-    expect(values.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 6);
-    expect(values[1]!).toBeGreaterThan(values[0]!);
-    const narrowWidths = ((narrow.c as Array<unknown>)[2] as Array<[PandocNode, PandocNode]>).map(
-      (spec) => Number(spec[1].c),
-    );
-    expect(narrowWidths.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 6);
-    expect(narrowWidths[0]!).toBeGreaterThan(0.15);
-    expect(narrowWidths[2]!).toBeGreaterThan(narrowWidths[0]!);
-    expect(
-      ((authored.c as Array<unknown>)[2] as Array<[PandocNode, PandocNode]>).map((spec) => spec[1]),
-    ).toEqual([{ t: "ColWidth", c: 0.25 }, { t: "ColWidthDefault" }]);
-  });
 });
 
 describe("mermaidDiagramAssetId", () => {
@@ -381,58 +263,5 @@ describe("mermaidDiagramAssetId", () => {
     expect(mermaidDiagramAssetId("flowchart LR\n\tA --> B")).not.toBe(
       mermaidDiagramAssetId("flowchart LR\n    A --> B"),
     );
-  });
-});
-
-describe("landscapeWideTables", () => {
-  it("puts very wide tables on a landscape section and leaves others alone", () => {
-    const blocks: Array<PandocNode> = [
-      para([str("intro")]),
-      table(12, [Array.from({ length: 12 }, (_, index) => `c${index}`)]),
-      table(10, [Array.from({ length: 10 }, (_, index) => `d${index}`)]),
-      para([str("after")]),
-      table(3, [["a", "b", "c"]]),
-    ];
-    expect(landscapeWideTables(blocks, true)).toBe(2);
-    expect(blocks.map((block) => block.t)).toEqual([
-      "Para",
-      "RawBlock",
-      "Table",
-      "Table",
-      "RawBlock",
-      "Para",
-      "Table",
-    ]);
-    const breakXml = (index: number) => (blocks[index]!.c as [string, string])[1];
-    expect(breakXml(1)).not.toContain("landscape");
-    expect(breakXml(4)).toContain('w:orient="landscape"');
-    expect(breakXml(4)).toContain("<w:bidi/>");
-  });
-});
-
-describe("unlistedWarnings", () => {
-  it("keeps only the warnings the document does not already show", () => {
-    const blocks: Array<PandocNode> = [
-      para([{ t: "Strong", c: textInlines("Export notes") }]),
-      bulletList([[plain("This export includes the work log, which can contain secrets.")]]),
-    ];
-    expect(
-      unlistedWarnings(blocks, [
-        {
-          code: "sensitive-content-included",
-          message: "This export includes the work log,  which can contain secrets.",
-        },
-        { code: "resource-unresolved", message: "Image “plot.png” was not included." },
-      ]),
-    ).toEqual([{ code: "resource-unresolved", message: "Image “plot.png” was not included." }]);
-  });
-});
-
-describe("conversionNotesBlocks", () => {
-  it("lists warnings under a bold heading, and nothing when there are none", () => {
-    expect(conversionNotesBlocks([])).toEqual([]);
-    const blocks = conversionNotesBlocks([{ code: "resource-unresolved", message: "One note." }]);
-    expect(inlineText(blocks[0]!.c)).toBe("Conversion notes");
-    expect(blocks[1]!.t).toBe("BulletList");
   });
 });

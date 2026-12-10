@@ -85,7 +85,7 @@ export function additionalWindowBounds(
 }
 
 /** Offsets a new window from the one it opens beside, wrapping to the work area's corner at its edge. */
-export function cascadeWindowBounds(source: Bounds, workAreas: readonly Bounds[]): Bounds {
+function cascadeWindowBounds(source: Bounds, workAreas: readonly Bounds[]): Bounds {
   const area = workAreaAt(
     { x: source.x + source.width / 2, y: source.y + source.height / 2 },
     workAreas,
@@ -108,11 +108,7 @@ export function cascadeWindowBounds(source: Bounds, workAreas: readonly Bounds[]
 }
 
 /** A window of `source`'s size under `point`, kept inside the work area the point is in. */
-export function windowBoundsAtPoint(
-  source: Bounds,
-  point: Point,
-  workAreas: readonly Bounds[],
-): Bounds {
+function windowBoundsAtPoint(source: Bounds, point: Point, workAreas: readonly Bounds[]): Bounds {
   const x = point.x - POINTER_INSET.x;
   const y = point.y - POINTER_INSET.y;
   const area = workAreaAt(point, workAreas);

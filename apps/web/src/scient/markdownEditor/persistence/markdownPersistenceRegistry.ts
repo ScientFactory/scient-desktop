@@ -225,6 +225,13 @@ class CheckpointAdmissionError extends Schema.TaggedError<CheckpointAdmissionErr
 
 const isCheckpointAdmissionError = Schema.is(CheckpointAdmissionError);
 
+/** An acknowledged rename that already landed at the path `key`. */
+function landedAt(intent: DocumentRenameIntent, key: string): boolean {
+  return (
+    intent.acknowledgement !== undefined && projectFileOperationKey(intent.destination) === key
+  );
+}
+
 export class MarkdownPersistenceRegistry {
   readonly generation = REGISTRY_GENERATION;
   private readonly entries = new Map<string, RegistryEntry>();
@@ -299,31 +306,39 @@ export class MarkdownPersistenceRegistry {
     };
   }
 
-  private publicationIo(
+  /** Whether `entry` is still registered at its path and still uses `transport`. */
+  private owns(entry: RegistryEntry, transport: MarkdownPersistenceTransport): boolean {
+    return (
+      entry.transport === transport &&
+      this.entries.get(projectFileOperationKey(entry.target)) === entry
+    );
+  }
+
+  /** The coordinator's I/O for a file reached through `transport`. */
+  private transportIo(
     getEntry: () => RegistryEntry,
     transport: MarkdownPersistenceTransport,
   ): Pick<
     DocumentPersistenceOptions,
-    "write" | "classifyFailure" | "persistAuthorizedCurrentReview"
+    | "write"
+    | "read"
+    | "readForReview"
+    | "classifyFailure"
+    | "describeAttention"
+    | "describeOutcome"
+    | "resolve"
+    | "persistAuthorizedCurrentReview"
   > {
     return {
       persistAuthorizedCurrentReview: async (snapshot) => {
         const entry = getEntry();
         const writer = entry.checkpoint;
-        if (
-          !writer ||
-          entry.transport !== transport ||
-          this.entries.get(projectFileOperationKey(entry.target)) !== entry
-        )
+        if (!writer || !this.owns(entry, transport))
           throw new CheckpointAdmissionError({
             message: "This reviewed current no longer owns its recovery journal.",
           });
         await writer.flushAuthorizedCurrentReview(snapshot);
-        if (
-          entry.checkpoint !== writer ||
-          entry.transport !== transport ||
-          this.entries.get(projectFileOperationKey(entry.target)) !== entry
-        )
+        if (entry.checkpoint !== writer || !this.owns(entry, transport))
           throw new CheckpointAdmissionError({
             message: "This reviewed current moved during durable admission.",
           });
@@ -336,27 +351,18 @@ export class MarkdownPersistenceRegistry {
             throw new Error("Durable file publication requires available recovery storage.");
           if (
             entry.renameIntent &&
-            (!entry.renameIntent.acknowledgement ||
-              projectFileOperationKey(entry.renameIntent.destination) !==
-                projectFileOperationKey(entry.target))
+            !landedAt(entry.renameIntent, projectFileOperationKey(entry.target))
           )
             throw new Error(
               "A pending rename must be acknowledged or reviewed before publishing source.",
             );
-          if (
-            entry.transport !== transport ||
-            this.entries.get(projectFileOperationKey(entry.target)) !== entry
-          )
+          if (!this.owns(entry, transport))
             throw new Error("This file publication no longer belongs to the current document.");
           const snapshot = this.checkpointSnapshot(entry);
           if (snapshot.publicationIntent !== intent)
             throw new Error("The file publication identity changed before admission.");
           await writer.flushPublication(snapshot);
-          if (
-            entry.checkpoint !== writer ||
-            entry.transport !== transport ||
-            this.entries.get(projectFileOperationKey(entry.target)) !== entry
-          )
+          if (entry.checkpoint !== writer || !this.owns(entry, transport))
             throw new Error("This file publication moved before durable admission.");
         } catch (cause) {
           throw new CheckpointAdmissionError({
@@ -371,17 +377,18 @@ export class MarkdownPersistenceRegistry {
       },
       classifyFailure: (error) =>
         isCheckpointAdmissionError(error) ? "terminal" : transport.classifyFailure(error),
+      read: transport.read,
+      ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
+      ...(transport.resolve ? { resolve: transport.resolve } : {}),
+      ...(transport.describeAttention ? { describeAttention: transport.describeAttention } : {}),
+      ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
     };
   }
 
   private async finishRenameReview(entry: RegistryEntry, accepted: boolean): Promise<boolean> {
     if (!accepted || !entry.renameIntent) return accepted;
     const intent = entry.renameIntent;
-    if (
-      intent.acknowledgement &&
-      projectFileOperationKey(intent.destination) === projectFileOperationKey(entry.target)
-    )
-      return accepted;
+    if (landedAt(intent, projectFileOperationKey(entry.target))) return accepted;
     try {
       if (!entry.checkpoint) return false;
       await entry.checkpoint.clearRename(this.checkpointSnapshot(entry), intent.mutationId);
@@ -504,8 +511,7 @@ export class MarkdownPersistenceRegistry {
           let draft: string | undefined;
           let conflict: MarkdownExternalConflict | undefined;
           const renameAtDestination =
-            checkpoint?.renameIntent?.acknowledgement &&
-            projectFileOperationKey(checkpoint.renameIntent.destination) === key;
+            checkpoint?.renameIntent != null && landedAt(checkpoint.renameIntent, key);
           const checkpointAttention =
             checkpoint?.attention &&
             (!renameAtDestination ||
@@ -591,9 +597,7 @@ export class MarkdownPersistenceRegistry {
     const reconcile = this.strategyFor(target);
     const renamePending =
       checkpoint?.renameIntent &&
-      (!checkpoint.renameIntent.acknowledgement ||
-        projectFileOperationKey(checkpoint.renameIntent.destination) !==
-          projectFileOperationKey(target))
+      !landedAt(checkpoint.renameIntent, projectFileOperationKey(target))
         ? checkpoint.renameIntent
         : null;
     const coordinator = new DocumentPersistenceCoordinator<DocumentPatchReconciliation>({
@@ -613,12 +617,7 @@ export class MarkdownPersistenceRegistry {
       source: initial.contents,
       revision: initial.revision,
       ...(draftSource === undefined ? {} : { draftSource }),
-      ...this.publicationIo(() => entry, transport),
-      read: transport.read,
-      ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
-      ...(transport.resolve ? { resolve: transport.resolve } : {}),
-      ...(transport.describeAttention ? { describeAttention: transport.describeAttention } : {}),
-      ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
+      ...this.transportIo(() => entry, transport),
       prepareExternalUpdate: (update) => {
         if (entry.pendingInput !== null) return "defer";
         const prepared = [...projections.values()].map((prepare) => prepare(update));
@@ -693,6 +692,9 @@ export class MarkdownPersistenceRegistry {
       active && this.entries.get(projectFileOperationKey(ownedEntry.target)) === ownedEntry;
     const guarded = (action: () => Promise<boolean>) =>
       isActive() ? action() : Promise.resolve(false);
+    // Refused while unconverted editor input holds the document.
+    const whenNoInput = (action: () => Promise<boolean>) =>
+      guarded(() => (ownedEntry.pendingInput === null ? action() : Promise.resolve(false)));
     const notifyInput = () => {
       this.changed(ownedEntry);
       for (const listener of ownedEntry.inputListeners) {
@@ -720,9 +722,8 @@ export class MarkdownPersistenceRegistry {
       },
       getPendingInput: () => ownedEntry.pendingInput,
       getRenameIntent: () =>
-        ownedEntry.renameIntent?.acknowledgement &&
-        projectFileOperationKey(ownedEntry.renameIntent.destination) ===
-          projectFileOperationKey(ownedEntry.target)
+        ownedEntry.renameIntent &&
+        landedAt(ownedEntry.renameIntent, projectFileOperationKey(ownedEntry.target))
           ? null
           : ownedEntry.renameIntent,
       canEditPendingInput: (editorOwner = token) =>
@@ -815,28 +816,14 @@ export class MarkdownPersistenceRegistry {
       noteFreshnessHint: (reason) => {
         if (isActive()) ownedEntry.coordinator.noteFreshnessHint(reason);
       },
-      flushNow: () =>
-        guarded(() =>
-          ownedEntry.pendingInput === null
-            ? ownedEntry.coordinator.flushNow()
-            : Promise.resolve(false),
-        ),
-      retry: () =>
-        guarded(() =>
-          ownedEntry.pendingInput === null
-            ? ownedEntry.coordinator.retry()
-            : Promise.resolve(false),
-        ),
+      flushNow: () => whenNoInput(() => ownedEntry.coordinator.flushNow()),
+      retry: () => whenNoInput(() => ownedEntry.coordinator.retry()),
       refresh: () => guarded(() => ownedEntry.coordinator.refresh()),
       noteMutationFailure: (error, mutationId) => {
         if (isActive()) ownedEntry.coordinator.noteMutationFailure(error, mutationId);
       },
       recreateMissingCurrent: () =>
-        guarded(() =>
-          ownedEntry.pendingInput === null
-            ? ownedEntry.coordinator.recreateMissingCurrent()
-            : Promise.resolve(false),
-        ),
+        whenNoInput(() => ownedEntry.coordinator.recreateMissingCurrent()),
       reviewUnchangedRefusal: (currentRevision) =>
         guarded(async () =>
           this.finishRenameReview(
@@ -858,23 +845,10 @@ export class MarkdownPersistenceRegistry {
           ),
         ),
       resolveWithLocal: (revision) =>
-        guarded(() =>
-          ownedEntry.pendingInput === null
-            ? ownedEntry.coordinator.resolveWithLocal(revision)
-            : Promise.resolve(false),
-        ),
-      resolveWithDisk: () =>
-        guarded(() =>
-          ownedEntry.pendingInput === null
-            ? ownedEntry.coordinator.resolveWithDisk()
-            : Promise.resolve(false),
-        ),
+        whenNoInput(() => ownedEntry.coordinator.resolveWithLocal(revision)),
+      resolveWithDisk: () => whenNoInput(() => ownedEntry.coordinator.resolveWithDisk()),
       resolveRestoredDraft: (choice) =>
-        guarded(() =>
-          ownedEntry.pendingInput === null
-            ? ownedEntry.coordinator.resolveRestoredDraft(choice)
-            : Promise.resolve(false),
-        ),
+        whenNoInput(() => ownedEntry.coordinator.resolveRestoredDraft(choice)),
       restoreRecovery: () =>
         isActive() && ownedEntry.pendingInput === null && ownedEntry.coordinator.restoreRecovery(),
       holdForRename: () =>
@@ -1065,16 +1039,10 @@ export class MarkdownPersistenceRegistry {
         if (!entry.coordinator.acknowledgeRecoveredRename(release, admitted.mutationId))
           return false;
         if (
-          !entry.coordinator.replaceIo(release, {
-            ...this.publicationIo(() => entry, transport),
-            read: transport.read,
-            ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
-            ...(transport.resolve ? { resolve: transport.resolve } : {}),
-            ...(transport.describeAttention
-              ? { describeAttention: transport.describeAttention }
-              : {}),
-            ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
-          })
+          !entry.coordinator.replaceIo(
+            release,
+            this.transportIo(() => entry, transport),
+          )
         )
           return false;
         committed = true;
@@ -1182,11 +1150,10 @@ export class MarkdownPersistenceRegistry {
       entry.coordinator.pendingOnlyForRename(),
     );
     if (
-      entry.renameIntent?.acknowledgement &&
+      entry.renameIntent &&
+      landedAt(entry.renameIntent, projectFileOperationKey(entry.target)) &&
       !entry.settlingRename &&
       entry.checkpoint &&
-      projectFileOperationKey(entry.renameIntent.destination) ===
-        projectFileOperationKey(entry.target) &&
       !snapshot.pending &&
       !snapshot.reading &&
       snapshot.error === null

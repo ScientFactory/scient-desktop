@@ -164,30 +164,14 @@ import {
 import { bringZoteroAnnotations } from "./ZoteroAnnotations.ts";
 import { recordZoteroSync, verifyZoteroItemOwner } from "./ZoteroSync.ts";
 import { scheduleSourceFullTextIndexing } from "./SourceFullText.ts";
+import { makeKeyedLane } from "./keyedLanes.ts";
 import {
   forgetSourceCategories,
   scheduleSourceCategorization,
   seedSourceCategories,
 } from "./SourceCategories.ts";
 
-const operationLanes = new Map<string, Promise<unknown>>();
-
-async function withOperationLane<A>(key: string, run: () => Promise<A>): Promise<A> {
-  const previous = operationLanes.get(key) ?? Promise.resolve();
-  let release: (() => void) | undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const tail = previous.catch(() => undefined).then(() => gate);
-  operationLanes.set(key, tail);
-  await previous.catch(() => undefined);
-  try {
-    return await run();
-  } finally {
-    release?.();
-    if (operationLanes.get(key) === tail) operationLanes.delete(key);
-  }
-}
+const withOperationLane = makeKeyedLane();
 
 /** With `groups`, a ready status lists the group libraries too; a failed listing lists none. */
 export async function inspectZoteroConnection(input: {
@@ -1085,7 +1069,7 @@ export async function revertSource(input: Parameters<typeof revertScientSource>[
  * Preflight judges as the final import does: the shared rule with the store's identity and current
  * Library decisions (`assess`), so an undone or held-back pair is never shown as already imported.
  */
-export async function assessSourcePreflightDuplicate(input: {
+async function assessSourcePreflightDuplicate(input: {
   readonly candidate: ScientSourceCandidate;
   readonly assess: (
     candidate: ScientSourceCandidate,

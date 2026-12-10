@@ -237,11 +237,7 @@ export function useReadingBookkeepingFrame({
   // Row size changes arrive many times per frame while an answer streams, and
   // new rows or state arrive on top of them. The position, unread and end
   // bookkeeping runs at most once per frame, with the latest state.
-  const handleScrollRef = useRef(handleScroll);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps handleScrollRef current with the latest handleScroll for the per-frame scheduler
-  useLayoutEffect(() => {
-    handleScrollRef.current = handleScroll;
-  });
+  const handleScrollStable = useStableCallback(handleScroll);
   // While the reader rests at the end of an idle thread, late layout (a
   // resized window, a diagram or image finishing its render) keeps the end of
   // the last message's text where it was. New rows, streaming, reveals, and
@@ -255,16 +251,11 @@ export function useReadingBookkeepingFrame({
     !restoringThreadPosition &&
     !anchoredEndSpace &&
     !disclosureToggleSettling;
-  const idleEndKeepingRef = useRef(idleEndKeeping);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps idleEndKeepingRef current with the latest idle end-keeping derivation for the frame scheduler
-  useLayoutEffect(() => {
-    idleEndKeepingRef.current = idleEndKeeping;
-  });
   const keepReadingEndInView = useStableCallback(() => {
     const resting = restingAtReadingEndRef.current;
     const list = listRef.current;
     const viewport = list?.getScrollableNode();
-    if (!idleEndKeepingRef.current || !resting || !list || !viewport) return;
+    if (!idleEndKeeping || !resting || !list || !viewport) return;
     const state = list.getState();
     // New rows grow below the reader and never move them; a frame with the
     // reader's own scrolling input is theirs, whatever else changed in it.
@@ -282,11 +273,6 @@ export function useReadingBookkeepingFrame({
     if (grown > 1) viewport.scrollTop += grown;
     // The refs are the caller's stable useRef objects; listing them changes nothing.
   });
-  const keepReadingEndInViewRef = useRef(keepReadingEndInView);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps keepReadingEndInViewRef current with the latest closure for the frame scheduler
-  useLayoutEffect(() => {
-    keepReadingEndInViewRef.current = keepReadingEndInView;
-  });
   // A finished restore leaves the reader where it placed them: record that at
   // once, so late layout in the very next frame is kept in view too (idle end
   // keeping needs where the reader rests, which the bookkeeping records).
@@ -295,15 +281,15 @@ export function useReadingBookkeepingFrame({
   useLayoutEffect(() => {
     const restored = restoringRef.current && !restoringThreadPosition;
     restoringRef.current = restoringThreadPosition;
-    if (restored) handleScrollRef.current();
-  }, [restoringThreadPosition]);
+    if (restored) handleScrollStable();
+  }, [restoringThreadPosition, handleScrollStable]);
   const bookkeepingFrameRef = useRef<number | null>(null);
   const handleScrollOnNextFrame: () => void = useStableCallback(() => {
     if (bookkeepingFrameRef.current !== null) return;
     bookkeepingFrameRef.current = requestAnimationFrame(() => {
       bookkeepingFrameRef.current = null;
-      keepReadingEndInViewRef.current();
-      handleScrollRef.current();
+      keepReadingEndInView();
+      handleScrollStable();
     });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the per-frame bookkeeping scheduler into the caller's shared ref

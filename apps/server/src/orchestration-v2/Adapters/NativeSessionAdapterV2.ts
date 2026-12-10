@@ -125,6 +125,14 @@ export type NativeToolRow = NativeToolRowItem extends infer Item
 
 const providerGoalsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderGoal));
 
+/** Background work a native agent waits on: its end starts the agent's next turn. */
+export interface NativeBackgroundJob {
+  readonly kind: "command" | "background_task";
+  readonly taskId: string;
+  readonly command?: string;
+  readonly description?: string;
+}
+
 /** Native process events, before either orchestration version's presentation mapping. */
 export type NativeSessionUpdate =
   | {
@@ -235,12 +243,21 @@ export type NativeSessionUpdate =
   | { readonly type: "question-resolved"; readonly id: string }
   | { readonly type: "native-thread"; readonly id: string; readonly resumeCursor?: unknown }
   | { readonly type: "model"; readonly model: string }
-  | { readonly type: "background"; readonly pending: boolean }
+  | {
+      readonly type: "background";
+      readonly pending: boolean;
+      /** The named work whose end wakes the agent; absent when the provider did not say, which keeps the last list. */
+      readonly jobs?: ReadonlyArray<NativeBackgroundJob>;
+    }
   /** SCIENT-FORK: the native goal changed; null when none is set. */
   | { readonly type: "goal"; readonly goal: OrchestrationV2ProviderGoal | null }
   /** SCIENT-FORK: the native agent turned plan mode on or off. */
   | { readonly type: "plan-mode"; readonly enabled: boolean }
   | { readonly type: "continuation-started" }
+  /** SCIENT-FORK: a model account's sign-in no longer works; the composer offers Reconnect for it. */
+  | { readonly type: "account-signed-out"; readonly account: string; readonly message: string }
+  /** SCIENT-FORK: a turn on a model account succeeded, so a Reconnect it showed is no longer needed. */
+  | { readonly type: "account-signed-in"; readonly account: string }
   | {
       readonly type: "terminal";
       readonly status: "completed" | "failed" | "cancelled";
@@ -415,6 +432,7 @@ export function makeNativeSessionAdapterV2(
           readonly afterWake: number;
         }[] = [];
         let backgroundPending = false;
+        let backgroundJobs: ReadonlyArray<NativeBackgroundJob> = [];
         // SCIENT-FORK: a native turn has started and not yet ended (OMP reports both).
         let nativeTurnOpen = false;
         let wakeOffered = false;
@@ -616,6 +634,21 @@ export function makeNativeSessionAdapterV2(
           providerSession = { ...providerSession, status, updatedAt: yield* DateTime.now };
           yield* publish({ type: "provider_session.updated", driver, providerSession });
         });
+        /** Records the turn's new state, then publishes it. */
+        const publishTurn = (
+          publish: typeof emit,
+          running: NonNullable<typeof active>,
+          patch: Partial<OrchestrationV2ProviderTurn>,
+        ) => {
+          running.turn = { ...running.turn, ...patch };
+          turns.set(running.turn.id, running.turn);
+          return publish({
+            type: "provider_turn.updated",
+            driver,
+            threadId: running.input.threadId,
+            providerTurn: running.turn,
+          });
+        };
         const settleRequest = Effect.fn("NativeSessionAdapterV2.settleRequest")(function* (
           pending: {
             request: OrchestrationV2RuntimeRequest;
@@ -672,7 +705,8 @@ export function makeNativeSessionAdapterV2(
                   ...(task.title ? { description: task.title } : {}),
                   ...(task.childThreadId ? { childThreadId: task.childThreadId } : {}),
                 })),
-                ...(backgroundPending && children.length === 0
+                ...backgroundJobs.map((job) => ({ ...job, awaited: true as const })),
+                ...(backgroundPending && children.length === 0 && backgroundJobs.length === 0
                   ? [
                       {
                         kind: "monitor" as const,
@@ -697,6 +731,7 @@ export function makeNativeSessionAdapterV2(
             settleSubagentSteps: "all" | "stopped" | "none" = "all",
           ) {
             backgroundPending = false;
+            backgroundJobs = [];
             if (clearWake) {
               for (const buffered of wake) buffered.charge.release();
               wake.length = 0;
@@ -817,8 +852,7 @@ export function makeNativeSessionAdapterV2(
               },
             });
           }
-          running.turn = {
-            ...running.turn,
+          yield* publishTurn(emit, running, {
             status,
             completedAt,
             // SCIENT-FORK: the requests the native agent reported during the turn.
@@ -831,13 +865,6 @@ export function makeNativeSessionAdapterV2(
                     running.usedSubagents === true,
                   ),
                 }),
-          };
-          turns.set(running.turn.id, running.turn);
-          yield* emit({
-            type: "provider_turn.updated",
-            driver,
-            threadId: running.input.threadId,
-            providerTurn: running.turn,
           });
           thread = {
             ...thread,
@@ -897,6 +924,24 @@ export function makeNativeSessionAdapterV2(
           eventPermit.withPermit(
             Effect.gen(function* () {
               if (budget.closed) return;
+              // SCIENT-FORK: for the session manager to mark the account; never run history.
+              if (update.type === "account-signed-out")
+                return yield* emitBatch(
+                  [
+                    {
+                      type: "authentication.invalidated",
+                      driver,
+                      message: update.message,
+                      account: update.account,
+                    },
+                  ],
+                  true,
+                );
+              if (update.type === "account-signed-in")
+                return yield* emitBatch(
+                  [{ type: "authentication.verified", driver, account: update.account }],
+                  true,
+                );
               // SCIENT-FORK: a native turn has started and not yet ended (OMP reports both).
               if (update.type === "continuation-started") nativeTurnOpen = true;
               else if (update.type === "terminal") nativeTurnOpen = false;
@@ -986,17 +1031,7 @@ export function makeNativeSessionAdapterV2(
                 }
                 if (update.type === "turn-entry") {
                   if (active === undefined) return;
-                  active.turn = {
-                    ...active.turn,
-                    nativeTurnRef: ref(update.entryId),
-                  };
-                  turns.set(active.turn.id, active.turn);
-                  yield* emit({
-                    type: "provider_turn.updated",
-                    driver,
-                    threadId: active.input.threadId,
-                    providerTurn: active.turn,
-                  });
+                  yield* publishTurn(emit, active, { nativeTurnRef: ref(update.entryId) });
                   return;
                 }
                 if (update.type === "model") {
@@ -1044,6 +1079,7 @@ export function makeNativeSessionAdapterV2(
                 if (update.type === "background") {
                   if (update.pending) {
                     backgroundPending = true;
+                    if (update.jobs) backgroundJobs = update.jobs;
                     // Capture pending ownership before the native terminal. Budget the
                     // idle monitor after that outcome, so overflow cannot rewrite it.
                     yield* publishBackgroundRoster(
@@ -1179,20 +1215,12 @@ export function makeNativeSessionAdapterV2(
                     );
                   }
                   if (active && update.tokenUsage) {
-                    active.turn = {
-                      ...active.turn,
+                    yield* publishTurn(emit, active, {
                       tokenUsage: {
                         ...active.turn.tokenUsage,
                         ...update.tokenUsage,
                         updatedAt: DateTime.formatIso(now),
                       },
-                    };
-                    turns.set(active.turn.id, active.turn);
-                    yield* emit({
-                      type: "provider_turn.updated",
-                      driver,
-                      threadId: active.input.threadId,
-                      providerTurn: active.turn,
                     });
                   }
                   // SCIENT-FORK:START — warming stopped, often long after the run's subscribers left:
@@ -1290,14 +1318,7 @@ export function makeNativeSessionAdapterV2(
                     update.type === "subagent" ||
                     update.type === "question")
                 ) {
-                  running.turn = { ...running.turn, nativeAcceptance: "unknown" };
-                  turns.set(running.turn.id, running.turn);
-                  yield* emit({
-                    type: "provider_turn.updated",
-                    driver,
-                    threadId: running.input.threadId,
-                    providerTurn: running.turn,
-                  });
+                  yield* publishTurn(emit, running, { nativeAcceptance: "unknown" });
                 }
                 if (update.type === "terminal") {
                   yield* finish(update);

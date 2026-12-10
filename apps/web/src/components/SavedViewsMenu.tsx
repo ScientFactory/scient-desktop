@@ -172,7 +172,7 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
                 />
               }
               label={view.name}
-              side="right"
+              side="inline-end"
             >
               {selectedView?.id === view.id && !modified ? (
                 <CheckIcon aria-hidden />

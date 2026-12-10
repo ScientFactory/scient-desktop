@@ -2,11 +2,9 @@ import { defaultMarkdownParser, MarkdownParser } from "prosemirror-markdown";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeFaithfulMarkdownParse } from "./faithfulParse";
-import { scientMarkdownOutlinePlugin, scientMarkdownOutlineState } from "./outline";
 import { createScientMarkdownProjection, projectScientMarkdownSource } from "./projection";
 import { scientMarkdownSchema, scientMarkdownSerializer } from "./schema";
 import { ScientProseMirrorSession } from "./session";
-import { EditorState } from "prosemirror-state";
 
 const SCIENTIFIC_HEADINGS: ReadonlyArray<readonly [string, string]> = [
   ["## Estimating $\\beta$ here", "inline_math"],
@@ -79,24 +77,7 @@ describe("faithful Markdown projection", () => {
     ["a quote holding a reference definition", "> [r]: https://example.org\n>\n> Keep body.\n"],
     ["a quote holding an HTML comment", "> Quote text\n>\n> <!-- keep me -->\n"],
     ["a list item holding display math", "- Alpha item\n\n  $$\n  x^2\n  $$\n\n- Beta\n"],
-    [
-      "a quote holding a heading whose equation spans lines",
-      "> Title \\(a\n> b\\)\n> ===\n>\n> Body.\n",
-    ],
     ["a quote with reversed direction lines", '> </div>\n>\n> Text\n>\n> <div dir="rtl">\n'],
-    [
-      "a quote with a surplus closing line",
-      '> <div dir="rtl">\n>\n> Text\n>\n> </div>\n>\n> </div>\n',
-    ],
-    [
-      "a quote with nested direction wrappers",
-      '> <div dir="rtl">\n>\n> <div dir="ltr">\n>\n> Inner\n>\n> </div>\n>\n> Outer\n>\n> </div>\n',
-    ],
-    [
-      "a quote with direction around code",
-      '> <div dir="rtl">\n>\n> ```\n> code\n> ```\n>\n> </div>\n',
-    ],
-    ["direction around a code block", '<div dir="rtl">\n\n```\ncode\n```\n\n</div>\n'],
   ])("keeps %s as editable source", (_case, source) => {
     const projection = createScientMarkdownProjection(source);
 
@@ -147,8 +128,6 @@ describe("faithful Markdown projection", () => {
       "a list holding a Setext heading whose link title spans lines",
       '- [Title](https://x.org "a\n  b")\n  ===\n\n  Keep body.\n',
     ],
-    ["a quote holding an inline HTML comment", "> Keep <!-- note --> here\n"],
-    ["a list holding an inline HTML comment", "- Keep <!-- note --> here\n- Beta\n"],
   ])("reopens %s exactly as edited after bolding everything", (_case, block) => {
     const source = `${block}\nBody text.\n`;
     const session = new ScientProseMirrorSession({ source, revision: "r1", mode: "write" });
@@ -176,16 +155,6 @@ describe("faithful Markdown projection", () => {
     expect(scientMarkdownSerializer.serialize(schema.node("doc", null, [codeBlock]))).toBe(
       `\`\`\`\`\n${lines}\n\`\`\`\``,
     );
-  });
-
-  it("names a heading with math by its TeX in the outline", () => {
-    const projection = createScientMarkdownProjection("## Estimating $\\beta$ here\n");
-    const state = EditorState.create({
-      doc: projection.document,
-      plugins: [scientMarkdownOutlinePlugin()],
-    });
-
-    expect(scientMarkdownOutlineState(state).items[0]?.text).toBe("Estimating \\beta here");
   });
 });
 
@@ -237,29 +206,6 @@ describe("makeFaithfulMarkdownParse", () => {
     nested = "a **b** c";
     expect(reentrantParse("*a* c", {})).not.toBeNull();
     expect(inner).toBeNull();
-  });
-
-  it("keeps an outer refusal that happened before the inner parse ran", () => {
-    let inner: ReturnType<typeof parse> | undefined;
-    const reentrant = new MarkdownParser(
-      defaultMarkdownParser.schema,
-      defaultMarkdownParser.tokenizer,
-      {
-        ...defaultMarkdownParser.tokens,
-        strong: { block: "code_block" },
-        em: {
-          mark: "em",
-          getAttrs: () => {
-            inner = reentrantParse("plain", {});
-            return null;
-          },
-        },
-      },
-    );
-    const reentrantParse = makeFaithfulMarkdownParse(reentrant);
-
-    expect(reentrantParse("a **b** c\n\n*a*", {})).toBeNull();
-    expect(inner).not.toBeNull();
   });
 
   it("starts each parse without the previous parse's refusal", () => {

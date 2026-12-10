@@ -167,8 +167,9 @@ const entriesOf = (folder: string) => NodeFSP.readdir(folder).catch(() => [] as 
 /** Moves every entry of `from` into `to`, keeping what `to` already has. */
 const moveInto = async (from: string, to: string, skip: ReadonlySet<string> = new Set()) => {
   await NodeFSP.mkdir(to, { recursive: true });
+  const kept = new Set(await entriesOf(to));
   for (const name of await entriesOf(from)) {
-    if (skip.has(name) || (await entriesOf(to)).includes(name)) continue;
+    if (skip.has(name) || kept.has(name)) continue;
     await NodeFSP.rename(NodePath.join(from, name), NodePath.join(to, name));
   }
 };

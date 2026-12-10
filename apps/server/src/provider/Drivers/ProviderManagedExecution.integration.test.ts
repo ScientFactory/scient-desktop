@@ -17,9 +17,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import { HttpClient } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -39,7 +38,6 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexDriver } from "./CodexDriver.ts";
 import { ClaudeDriver } from "./ClaudeDriver.ts";
-import { GrokDriver } from "../AppProviderDriverComposition.ts";
 import { layerConfigConsistentTestProviderHost } from "../testUtils/providerHost.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 
@@ -288,72 +286,6 @@ it.layer(testLayer)("Resolved driver native execution", (it) => {
                 }
                 assert.equal(launch.options.env?.CLAUDE_CONFIG_DIR, `${root}/claude-config`);
                 assert.equal(launch.options.env?.HOME, root);
-              }),
-            ),
-        },
-        {
-          caseTitle: `Grok uses the resolved ${mode} native ACP executable`,
-          run: () =>
-            Effect.scoped(
-              Effect.gen(function* () {
-                const cfg = yield* ServerConfig.ServerConfig;
-                const fs = yield* FileSystem.FileSystem;
-                const root = yield* fs.makeTempDirectoryScoped();
-                const launches: Array<{ command: string; env: NodeJS.ProcessEnv }> = [];
-                const spawner = ChildProcessSpawner.make((command) =>
-                  Effect.sync(() => {
-                    if (ChildProcess.isStandardCommand(command))
-                      launches.push({
-                        command: command.command,
-                        env: Object.fromEntries(
-                          Object.entries(command.options.env ?? {}).map(([name, value]) => [
-                            name,
-                            Redacted.isRedacted(value) ? Redacted.value(value) : value,
-                          ]),
-                        ),
-                      });
-                  }).pipe(Effect.andThen(Effect.die("Synthetic missing CLI"))),
-                );
-                const instance = yield* GrokDriver.create({
-                  instanceId: ProviderInstanceId.make(`grok-native-${mode}`),
-                  displayName: undefined,
-                  enabled: false,
-                  environment: [
-                    { name: "PATH", value: root, sensitive: false },
-                    { name: "HOME", value: root, sensitive: false },
-                    { name: "GROK_HOME", value: `${root}/grok-home`, sensitive: false },
-                  ],
-                  config: GrokDriver.defaultConfig(),
-                }).pipe(
-                  Effect.provideService(ServerConfig.ServerConfig, { ...cfg, mode }),
-                  Effect.provideService(HostProcess.Platform, "darwin"),
-                  Effect.provideService(HostProcess.Architecture, "arm64"),
-                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                );
-                launches.length = 0;
-                yield* instance.orchestrationAdapter
-                  .openSession({
-                    threadId: ThreadId.make(`grok-thread-${mode}`),
-                    providerSessionId: ProviderSessionId.make(`grok-session-${mode}`),
-                    configureMcp: false,
-                    modelSelection: { instanceId: instance.instanceId, model: "grok-code-fast-1" },
-                    runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
-                      runtimeMode: "full-access",
-                      interactionMode: "default",
-                      cwd: root,
-                    }),
-                  })
-                  .pipe(
-                    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                    Effect.exit,
-                  );
-                assert.lengthOf(launches, 1);
-                const launch = launches[0];
-                if (!launch) return yield* Effect.die("Missing native ACP launch");
-                if (mode === "desktop")
-                  assert.include(launch.command, `${cfg.baseDir}/provider-runtimes/grok/`);
-                else assert.equal(launch.command, "grok");
-                assert.equal(launch.env.GROK_HOME, `${root}/grok-home`);
               }),
             ),
         },

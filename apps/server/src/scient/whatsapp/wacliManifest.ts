@@ -63,7 +63,7 @@ export const WACLI_ALLOWED_HOSTS: ReadonlyArray<string> = [
   "objects.githubusercontent.com",
 ];
 
-export const WACLI_SOURCE_URL = `https://github.com/openclaw/wacli/archive/refs/tags/v${VERSION}.tar.gz`;
+const WACLI_SOURCE_URL = `https://github.com/openclaw/wacli/archive/refs/tags/v${VERSION}.tar.gz`;
 
 // Every archive holds LICENSE, README.md and the executable at its top level.
 export const WACLI_MANIFEST: WacliManifest = {

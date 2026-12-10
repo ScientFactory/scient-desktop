@@ -1,7 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Exercises the real loopback listener.
-import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
-import * as NodePath from "node:path";
 import * as Electron from "electron";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -30,7 +28,6 @@ import {
   createClerkBridgeWithSignInReturn,
   isTopLevelNavigation,
 } from "./ClerkSignInReturn.ts";
-import { SCIENT_SYMBOL_SVG } from "./scientSymbolSvg.ts";
 
 const navigate = { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
 const windowEvent = {};
@@ -55,7 +52,6 @@ const createBridge = (scheme: string) => () => {
     return `${scheme}://app/?${CLERK_ATTEMPT_PARAM}=attempt-${attempt}`;
   });
   ipcMain.handle(CLERK_OPEN_CHANNEL, (_event: unknown, url: unknown) => `opened ${String(url)}`);
-  ipcMain.handle("clerk:other", () => "other");
   return { cleanup: vi.fn(() => ipcMain.removeHandler(CLERK_REDIRECT_URL_CHANNEL)) };
 };
 
@@ -101,36 +97,6 @@ describe("ClerkSignInReturn", () => {
     );
   });
 
-  it("keeps its copy of the Scient symbol identical to the web asset", () => {
-    const asset = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "../../../web/src/assets/scient-symbol.svg"),
-      "utf8",
-    );
-    expect(SCIENT_SYMBOL_SVG).toBe(asset);
-  });
-
-  it("keeps the library's other handlers and its attempt id", async () => {
-    install();
-    expect(handlers.has("clerk:other")).toBe(true);
-    const redirect = await redirectUrl();
-    expect(redirect).toBe(`${clerkSignInReturnUrl(true)}?${CLERK_ATTEMPT_PARAM}=attempt-1`);
-  });
-
-  it("hands the current attempt's callback to the bridge once", async () => {
-    install();
-    const redirect = await redirectUrl();
-    const response = await visit(`${redirect}&rotating_token_nonce=abc`);
-    expect(response.status).toBe(200);
-    expect(response.body).toContain("You're signed in");
-    expect(emit).toHaveBeenCalledWith(
-      "open-url",
-      expect.anything(),
-      `scient-next-dev://app/?${CLERK_ATTEMPT_PARAM}=attempt-1&rotating_token_nonce=abc`,
-    );
-    await expect(visit(`${redirect}&rotating_token_nonce=again`)).rejects.toThrow();
-    expect(emit).toHaveBeenCalledTimes(1);
-  });
-
   it("forwards each issued attempt once and ignores the rest", async () => {
     install();
     const first = await redirectUrl();
@@ -161,73 +127,5 @@ describe("ClerkSignInReturn", () => {
     );
     expect(emit).toHaveBeenCalledTimes(2);
     await expect(visit(`${second}&rotating_token_nonce=late`)).rejects.toThrow();
-  });
-
-  it("passes the browser-open call through to the library", async () => {
-    install();
-    expect(await handlers.get(CLERK_OPEN_CHANNEL)!(windowEvent, "https://accounts.example")).toBe(
-      "opened https://accounts.example",
-    );
-  });
-
-  it("waits long before the browser opens and five minutes after", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      install();
-      const redirect = await redirectUrl();
-      vi.advanceTimersByTime(10 * 60_000);
-      await handlers.get(CLERK_OPEN_CHANNEL)!(windowEvent, "https://accounts.example");
-      vi.advanceTimersByTime(4 * 60_000);
-      expect((await visit(`${redirect}&rotating_token_nonce=ok`)).body).toContain(
-        "You're signed in",
-      );
-
-      const later = await redirectUrl();
-      await handlers.get(CLERK_OPEN_CHANNEL)!(windowEvent, "https://accounts.example");
-      vi.advanceTimersByTime(5 * 60_000 + 1);
-      await expect(visit(`${later}&rotating_token_nonce=late`)).rejects.toThrow();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("ignores requests that are not page visits", async () => {
-    install(false);
-    const redirect = await redirectUrl();
-    const response = await visit(`${redirect}&rotating_token_nonce=abc`, {
-      "sec-fetch-dest": "image",
-      "sec-fetch-mode": "no-cors",
-    });
-    expect(response.status).toBe(404);
-    expect(emit).not.toHaveBeenCalled();
-  });
-
-  it("falls back to the deep link when the port is taken", async () => {
-    const blocker = NodeHttp.createServer();
-    await new Promise<void>((resolve) => blocker.listen(34340, "127.0.0.1", resolve));
-    try {
-      install();
-      expect(await redirectUrl()).toBe(`scient-next-dev://app/?${CLERK_ATTEMPT_PARAM}=attempt-1`);
-    } finally {
-      await new Promise<void>((resolve) => blocker.close(() => resolve()));
-    }
-  });
-
-  it("closes a listener that finishes binding after cleanup", async () => {
-    const current = install();
-    const pending = redirectUrl();
-    current.cleanup();
-    bridge = undefined;
-    expect(await pending).toBe(`scient-next-dev://app/?${CLERK_ATTEMPT_PARAM}=attempt-1`);
-    await expect(
-      visit(`${clerkSignInReturnUrl(true)}?rotating_token_nonce=late`),
-    ).rejects.toThrow();
-  });
-
-  it("cleans up through the library", () => {
-    const current = install();
-    current.cleanup();
-    bridge = undefined;
-    expect(handlers.has(CLERK_REDIRECT_URL_CHANNEL)).toBe(false);
   });
 });

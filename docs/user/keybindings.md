@@ -147,8 +147,14 @@ does the same. Change these shortcuts in **Settings → Shortcuts** under
 or **Composer: Send and Start New Thread**. These bindings take priority over the
 send shortcut. Click the send button to use the configured follow-up behavior.
 
+In an idle thread, `mod+Enter` sends and opens the next thread in the list, or a new
+thread after the last one. If your send shortcut already requires `mod+Enter`, add
+`Shift`. Change it under **Composer: Send and Go to Next Thread**.
+
 When a thread has queued messages, `mod+Shift+Enter` sends the first one as a steer
-while a turn is running, or as a new turn when the thread is stopped. Change it under
+while a turn is running, or as a new turn when the thread is stopped. `Ctrl+Enter`
+does the same outside the terminal and other text inputs: on macOS also while typing
+in the composer, on Windows and Linux when the composer is empty. Change it under
 **Queue: Send First Queued Message** in Keybindings.
 
 Use `mod+shift+m` to choose a model and `mod+shift+h` to choose a host.
@@ -291,7 +297,7 @@ successful pick; its hover glow and badge preview the element and color family t
 first when it is closed.
 Available context keys are `terminalFocus`, `terminalOpen`, `previewFocus`,
 `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`,
-`draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isWeb`, and `isDesktop`.
+`draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isMac`, `isWeb`, and `isDesktop`.
 In a thread, `rightPanelOpen` is true while its right panel is open; the default
 `mod+t` uses it to open the panel's new-tab menu.
 `draftThreadRoute` is true on a draft thread, including a restored draft, until it is first sent.

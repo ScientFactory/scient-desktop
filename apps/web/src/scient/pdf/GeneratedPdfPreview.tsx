@@ -33,7 +33,7 @@ function updateActionPresentation(relation: HtmlPdfSourceRelation, resolve: Mess
   }
 }
 
-export function GeneratedPdfTitleRow(props: {
+function GeneratedPdfTitleRow(props: {
   readonly title: string;
   readonly relation: HtmlPdfSourceRelation | undefined;
   readonly onRequestUpdate: () => void;

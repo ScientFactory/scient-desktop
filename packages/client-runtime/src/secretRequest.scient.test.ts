@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  accountCardLabel,
-  accountCardOutcome,
-  secretRequestDisplay,
-  secretRequestPrivacyNote,
-} from "./secretRequest.ts";
+import { secretRequestDisplay, secretRequestPrivacyNote } from "./secretRequest.ts";
 
 describe("Accounts secret cards", () => {
   it("say the key is kept in Accounts only for the Accounts tool's cards, and not kept otherwise", () => {
@@ -28,26 +23,5 @@ describe("Accounts secret cards", () => {
     expect(secretRequestDisplay({ id: ordinary, secretStatus: "saved" }, "local")).toMatchObject({
       label: "Sent to this agent only, not kept in Accounts",
     });
-  });
-});
-
-describe("an Accounts card's end", () => {
-  it("says Saved only once Accounts kept it, and tells a timeout from a cancel", () => {
-    const id = "turn-item:secret-request:thread-1:run-1%3Ascient-account%3Akey%3Aabc";
-    const cards = [{ requestId: "scient-account:key:abc", outcome: "timed_out" as const }];
-    expect(accountCardLabel({ id, secretStatus: "saved" }, undefined)).toBe("Saving…");
-    expect(
-      accountCardLabel({ id, secretStatus: "cancelled" }, accountCardOutcome({ cards }, id)),
-    ).toBe("Timed out");
-    // Saving… only while Accounts is keeping it; an outcome no longer kept reads as ended.
-    const saved = (snapshot: Parameters<typeof accountCardOutcome>[0]) =>
-      accountCardLabel({ id, secretStatus: "saved" }, accountCardOutcome(snapshot, id));
-    expect(saved({ cards: [], cardsSettling: ["scient-account:key:abc"] })).toBe("Saving…");
-    expect(saved({ cards: [], cardsSettling: [] })).toBe("Ended");
-    // A server that doesn't say which cards are settling: as before.
-    expect(saved({ cards: [] })).toBe("Saving…");
-    expect(
-      accountCardLabel({ id: "turn-item:secret-request:t:x", secretStatus: "saved" }, "saved"),
-    ).toBeUndefined();
   });
 });

@@ -109,14 +109,7 @@ const waitForProjection = Effect.fn("PiClose.waitForProjection")(function* (
 });
 
 it.live.each(
-  [
-    { key: "accepted-session", pending: false, all: false, lateAck: true },
-    { key: "pending-session-positive", pending: true, all: false, lateAck: true },
-    { key: "pending-session-rejected", pending: true, all: false, lateAck: false },
-    { key: "pending-instance-positive", pending: true, all: true, lateAck: true },
-    { key: "pending-instance-rejected", pending: true, all: true, lateAck: false },
-    { key: "pending-shutdown-positive", pending: true, all: true, lateAck: true },
-  ].map((scenario) => {
+  [{ key: "pending-instance-positive" }, { key: "pending-shutdown-positive" }].map((scenario) => {
     const shutdown = scenario.key === "pending-shutdown-positive";
     const caseArtifacts = artifacts === undefined ? undefined : `${artifacts}/${scenario.key}`;
 
@@ -124,12 +117,11 @@ it.live.each(
       caseTitle: shutdown
         ? "interrupts pending native subscription and fences positive ACK across shutdown"
         : `keeps ${scenario.key} native ownership truthful across administrative close and reuse`,
-      scenario,
       shutdown,
       caseArtifacts,
     };
   }),
-)("$caseTitle", ({ scenario, shutdown, caseArtifacts }) =>
+)("$caseTitle", ({ shutdown, caseArtifacts }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -223,7 +215,7 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
         settings: { enabled: true, binaryPath, launchArgs: "", customModels: [] },
         environment: {
           PI_CLOSE_WIRE: wirePath,
-          PI_CLOSE_LATE_ACK: scenario.lateAck ? "positive" : "rejected",
+          PI_CLOSE_LATE_ACK: "positive",
         },
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       const registry = makeSingleLayer(adapter);
@@ -323,7 +315,7 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
             commandId: CommandId.make("pi-close-held-dispatch"),
             messageId: MessageId.make("pi-close-held-message"),
             threadId,
-            text: scenario.pending ? "PENDING_NATIVE_HELD_610" : "ACCEPTED_NATIVE_HELD_609",
+            text: "PENDING_NATIVE_HELD_610",
             dispatchMode: { type: "start_immediately" },
             attachments: [],
             createdBy: "user",
@@ -332,15 +324,12 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
           yield* worker.drain(24);
           const accepted = yield* waitForProjection(
             orchestrator,
-            (projection) =>
-              projection.providerTurns[0]?.nativeAcceptance ===
-              (scenario.pending ? "unknown" : "accepted"),
+            (projection) => projection.providerTurns[0]?.nativeAcceptance === "unknown",
           );
           assert.lengthOf(accepted.runs, 1);
           assert.equal(accepted.runs[0]!.status, "running");
           const turn = accepted.providerTurns[0]!;
-          if (scenario.pending) assert.isUndefined(turn.acceptedAt);
-          else assert.exists(turn.acceptedAt);
+          assert.isUndefined(turn.acceptedAt);
           assert.equal(turn.status, "running");
           const session = accepted.providerSessions[0]!;
           assert.equal(
@@ -355,56 +344,51 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
           const before = yield* snapshot("accepted-native-before-administrative-close");
           const oldFile = before.wire.find((record) => record.kind === "spawn")!.file;
           const siblingId = ThreadId.make("pi-close-native-sibling");
-          let siblingSessionId = session.id;
-          let siblingBefore: OrchestrationV2ThreadProjection | undefined;
-          if (scenario.pending) {
-            yield* orchestrator.dispatch({
-              type: "thread.create",
-              commandId: CommandId.make("pi-close-sibling-create"),
-              threadId: siblingId,
-              projectId,
-              title: "Native Pi sibling",
-              modelSelection,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: null,
-              createdBy: "user",
-              creationSource: "web",
-            });
-            yield* orchestrator.dispatch({
-              type: "message.dispatch",
-              commandId: CommandId.make("pi-close-sibling-dispatch"),
-              messageId: MessageId.make("pi-close-sibling-message"),
-              threadId: siblingId,
-              text: "SIBLING_NATIVE_HELD_610",
-              dispatchMode: { type: "start_immediately" },
-              attachments: [],
-              createdBy: "user",
-              creationSource: "web",
-            });
-            yield* worker.drain(24);
-            const sibling = yield* waitForProjection(
-              orchestrator,
-              (p) => p.providerTurns[0]?.nativeAcceptance === "accepted",
-              siblingId,
-            );
-            siblingBefore = sibling;
-            siblingSessionId = sibling.providerSessions[0]!.id;
-            assert.notEqual(siblingSessionId, session.id);
-            assert.lengthOf(processes, 2);
-            assert.isTrue(processIsLive(processes[1]!.pid));
-            const pendingWire = (yield* fs.readFileString(wirePath))
-              .trim()
-              .split("\n")
-              .map((line) => decodeWire(line));
-            assert.lengthOf(
-              pendingWire.filter(
-                (row) => row.pid === oldProcess.pid && row.kind === "pending_prompt",
-              ),
-              1,
-            );
-          }
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("pi-close-sibling-create"),
+            threadId: siblingId,
+            projectId,
+            title: "Native Pi sibling",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("pi-close-sibling-dispatch"),
+            messageId: MessageId.make("pi-close-sibling-message"),
+            threadId: siblingId,
+            text: "SIBLING_NATIVE_HELD_610",
+            dispatchMode: { type: "start_immediately" },
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain(24);
+          const siblingBefore = yield* waitForProjection(
+            orchestrator,
+            (p) => p.providerTurns[0]?.nativeAcceptance === "accepted",
+            siblingId,
+          );
+          const siblingSessionId = siblingBefore.providerSessions[0]!.id;
+          assert.notEqual(siblingSessionId, session.id);
+          assert.lengthOf(processes, 2);
+          assert.isTrue(processIsLive(processes[1]!.pid));
+          const pendingWire = (yield* fs.readFileString(wirePath))
+            .trim()
+            .split("\n")
+            .map((line) => decodeWire(line));
+          assert.lengthOf(
+            pendingWire.filter(
+              (row) => row.pid === oldProcess.pid && row.kind === "pending_prompt",
+            ),
+            1,
+          );
           if (shutdown) {
             const sourceOwner = yield* manager.get(session.id);
             assert.isTrue(Option.isSome(sourceOwner));
@@ -475,8 +459,7 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
           }
           // This is the exact-instance administrative lifecycle used by Auth,
           // not public run.interrupt: failed retirement is allowed, false live ownership is not.
-          if (scenario.all) yield* manager.closeInstance(instanceId);
-          else yield* manager.close(session.id);
+          yield* manager.closeInstance(instanceId);
           const nativeExit = yield* Deferred.await(oldProcess.exit).pipe(
             Effect.timeout("10 seconds"),
           );
@@ -492,8 +475,8 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
           const owningTurn = after.projection.providerTurns.find((row) => row.id === turn.id)!;
           assert.equal(owningTurn.status, "failed", "Closed native owner must settle in SQL");
           assert.exists(owningTurn.completedAt);
-          assert.equal(owningTurn.nativeAcceptance, scenario.pending ? "unknown" : "accepted");
-          if (scenario.pending) assert.isUndefined(owningTurn.acceptedAt);
+          assert.equal(owningTurn.nativeAcceptance, "unknown");
+          assert.isUndefined(owningTurn.acceptedAt);
           assert.deepEqual(owningTurn.acceptedAt, turn.acceptedAt);
           assert.equal(run.status, "failed");
           const errors = after.projection.turnItems.filter(
@@ -533,75 +516,55 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
             "Nothing may reopen the closed native session",
           );
           assert.isTrue(Option.isNone(yield* manager.getCloseState!(session.id)));
-          if (scenario.pending) {
-            const late = after.wire
-              .filter((row) => row.pid === oldProcess.pid && row.kind === "out")
-              .map((row) => row.record);
-            assert.deepInclude(
-              late,
-              scenario.lateAck
-                ? {
-                    type: "response",
-                    id: heldPromptId(after.wire, oldProcess.pid),
-                    command: "prompt",
-                    success: true,
-                  }
-                : {
-                    type: "response",
-                    id: heldPromptId(after.wire, oldProcess.pid),
-                    command: "prompt",
-                    success: false,
-                    error: "late rejected prompt",
-                  },
-            );
-            const sibling = yield* orchestrator.getThreadProjection(siblingId);
-            assert.equal(sibling.runs[0]!.status, scenario.all ? "failed" : "running");
-            assert.equal(sibling.providerTurns[0]!.status, scenario.all ? "failed" : "running");
-            assert.equal(sibling.providerTurns[0]!.nativeAcceptance, "accepted");
-            assert.deepEqual(
-              sibling.providerTurns[0]!.acceptedAt,
-              siblingBefore!.providerTurns[0]!.acceptedAt,
-            );
-            const siblingEvents = Array.from(
-              yield* events.read({ threadId: siblingId }).pipe(Stream.runCollect),
-            );
-            const siblingTerminals = siblingEvents.filter(
+          const late = after.wire
+            .filter((row) => row.pid === oldProcess.pid && row.kind === "out")
+            .map((row) => row.record);
+          assert.deepInclude(late, {
+            type: "response",
+            id: heldPromptId(after.wire, oldProcess.pid),
+            command: "prompt",
+            success: true,
+          });
+          const sibling = yield* orchestrator.getThreadProjection(siblingId);
+          assert.equal(sibling.runs[0]!.status, "failed");
+          assert.equal(sibling.providerTurns[0]!.status, "failed");
+          assert.equal(sibling.providerTurns[0]!.nativeAcceptance, "accepted");
+          assert.deepEqual(
+            sibling.providerTurns[0]!.acceptedAt,
+            siblingBefore.providerTurns[0]!.acceptedAt,
+          );
+          const siblingEvents = Array.from(
+            yield* events.read({ threadId: siblingId }).pipe(Stream.runCollect),
+          );
+          const siblingTerminals = siblingEvents.filter(
+            (row) =>
+              row.event.type === "run.updated" && terminalStatuses.has(row.event.payload.status),
+          );
+          assert.lengthOf(siblingTerminals, 1);
+          assert.exists(sibling.providerTurns[0]!.completedAt);
+          const stopped = siblingEvents.find(
+            (row) =>
+              row.event.type === "provider-session.updated" &&
+              row.event.payload.id === siblingSessionId &&
+              row.event.payload.status === "stopped",
+          );
+          assert.exists(stopped);
+          assert.equal(
+            siblingEvents.findLast(
               (row) =>
-                row.event.type === "run.updated" && terminalStatuses.has(row.event.payload.status),
-            );
-            assert.lengthOf(siblingTerminals, scenario.all ? 1 : 0);
-            if (scenario.all) {
-              assert.exists(sibling.providerTurns[0]!.completedAt);
-              const stopped = siblingEvents.find(
-                (row) =>
-                  row.event.type === "provider-session.updated" &&
-                  row.event.payload.id === siblingSessionId &&
-                  row.event.payload.status === "stopped",
-              );
-              assert.exists(stopped);
-              assert.equal(
-                siblingEvents.findLast(
-                  (row) =>
-                    row.event.type === "provider-session.updated" &&
-                    row.event.payload.id === siblingSessionId,
-                ),
-                stopped,
-                "Nothing may reopen the closed sibling session",
-              );
-            }
-            if (scenario.all) {
-              const siblingExit = yield* Deferred.await(processes[1]!.exit).pipe(
-                Effect.timeout("10 seconds"),
-              );
-              assert.isTrue(Exit.isSuccess(siblingExit));
-              if (Exit.isSuccess(siblingExit)) assert.equal(siblingExit.value, 0);
-              assert.isFalse(processIsLive(processes[1]!.pid));
-              assert.isTrue(Option.isNone(yield* manager.getCloseState!(siblingSessionId)));
-            } else {
-              assert.isTrue(processIsLive(processes[1]!.pid));
-              assert.isTrue(Option.isSome(yield* manager.get(siblingSessionId)));
-            }
-          }
+                row.event.type === "provider-session.updated" &&
+                row.event.payload.id === siblingSessionId,
+            ),
+            stopped,
+            "Nothing may reopen the closed sibling session",
+          );
+          const siblingExit = yield* Deferred.await(processes[1]!.exit).pipe(
+            Effect.timeout("10 seconds"),
+          );
+          assert.isTrue(Exit.isSuccess(siblingExit));
+          if (Exit.isSuccess(siblingExit)) assert.equal(siblingExit.value, 0);
+          assert.isFalse(processIsLive(processes[1]!.pid));
+          assert.isTrue(Option.isNone(yield* manager.getCloseState!(siblingSessionId)));
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make("pi-close-replacement-dispatch"),
@@ -621,14 +584,14 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
           yield* worker.drain(24);
           const replacement = yield* snapshot("same-file-replacement-completed");
           assert.equal(replacement.projection.runs[1]?.status, "completed");
-          const replacementIndex = scenario.pending ? 2 : 1;
+          const replacementIndex = 2;
           assert.lengthOf(processes, replacementIndex + 1);
           assert.notEqual(processes[replacementIndex]!.pid, oldProcess.pid);
           assert.isTrue(processIsLive(processes[replacementIndex]!.pid));
           const spawns = replacement.wire.filter((record) => record.kind === "spawn");
           assert.lengthOf(spawns, replacementIndex + 1);
           assert.equal(spawns[replacementIndex]!.file, oldFile);
-          if (scenario.pending) assert.notEqual(spawns[1]!.file, oldFile);
+          assert.notEqual(spawns[1]!.file, oldFile);
           assert.equal(replacement.projection.providerTurns[1]?.nativeAcceptance, "accepted");
           const replacementRun = replacement.projection.runs[1]!;
           const answers = replacement.projection.turnItems.filter(

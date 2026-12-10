@@ -1,8 +1,8 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { EnvironmentId, type AccountsQualifyCase } from "@t3tools/contracts";
 import type { AtomRegistry } from "effect/reactivity";
 
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 
 declare global {
   interface Window {
@@ -17,14 +17,11 @@ declare global {
 export function offerRemoteQualification(registry: AtomRegistry.AtomRegistry) {
   if (!import.meta.env.DEV || !window.desktopBridge?.accounts?.qualifySessionCopy) return;
   window.scientQualifyRemoteSessions = async (environmentId) => {
-    const result = await runAtomCommand(
+    const result = await runQuietly(
       registry,
       accountsState.sessionsQualify,
-      {
-        environmentId: EnvironmentId.make(environmentId),
-        input: {},
-      },
-      { reportFailure: false },
+      EnvironmentId.make(environmentId),
+      {},
     );
     return result._tag === "Success" ? result.value : null;
   };

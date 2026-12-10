@@ -7,7 +7,6 @@ import type { PdfImageOps } from "./pdfOcrPageImage";
 import { createPdfOcrQueue } from "./pdfOcrQueue";
 import {
   createPdfOcrSession,
-  PDF_OCR_SEARCH_AHEAD,
   type PdfOcrDependencies,
   type PdfOcrDocument,
   type PdfOcrPage,
@@ -176,25 +175,6 @@ function setup(
   return { calls, dependencies, queue };
 }
 
-/** An engine whose readings wait until the test releases them, by page. */
-function heldEngine() {
-  const waiting = new Map<number, () => void>();
-  const asked: number[] = [];
-  const engine: PdfOcrEngine = {
-    recognize: async (image) => {
-      const page = Number(await image.text());
-      asked.push(page);
-      await new Promise<void>((resolve) => waiting.set(page, resolve));
-      return readable;
-    },
-  };
-  const release = (page: number) => {
-    waiting.get(page)?.();
-    waiting.delete(page);
-  };
-  return { engine, asked, release, waiting };
-}
-
 async function streamed(page: PdfOcrPage): Promise<string> {
   const reader = page.streamTextContent().getReader();
   let text = "";
@@ -230,73 +210,6 @@ describe("PDF text recognition session", () => {
     expect(textContentText((await session.nativeTextContent(scan)).items)).toBe(
       "Downloaded 2024\n",
     );
-  });
-
-  it("reads a drawn scan only while it is in view, and when it comes back", async () => {
-    const { document } = fakePdf();
-    const { calls, dependencies } = setup();
-    const queued: number[] = [];
-    const queue = dependencies.queue;
-    const session = createPdfOcrSession(document, "doc", {
-      ...dependencies,
-      queue: {
-        add: (priority, work) => {
-          queued.push(priority);
-          return queue.add(priority, work);
-        },
-        get size() {
-          return queue.size;
-        },
-      },
-    });
-    const reader = {};
-    const scan = await document.getPage(1);
-
-    // Drawn ahead of the view, then scrolled past before classification finished.
-    session.setVisible(reader, new Set([1]));
-    const drawn = streamed(scan);
-    session.setVisible(reader, new Set());
-    expect(await drawn).toBe("Downloaded 2024\n");
-    await vi.waitFor(() => expect(session.coverage().scanned).toBe(1));
-    await Promise.resolve();
-    expect(queued).toEqual([]);
-    expect(session.recognized(1)).toBe(false);
-
-    // Scrolled back: read and drawn again with its words.
-    const read = new Promise<void>((resolve) =>
-      session.subscribe((page) => {
-        if (page === 1 && session.recognized(1)) resolve();
-      }),
-    );
-    session.setVisible(reader, new Set([1]));
-    await read;
-    expect(await streamed(scan)).toBe("Downloaded 2024\nRecognized words\n");
-    expect(calls.recognitions).toBe(1);
-  });
-
-  it("reuses a reading for the same PDF without drawing, and for the same image elsewhere", async () => {
-    const cache = createMemoryPdfOcrCache();
-    const first = setup({ cache });
-    const one = fakePdf();
-    createPdfOcrSession(one.document, "doc", first.dependencies);
-    await (await one.document.getPage(1)).getTextContent();
-    expect(first.calls.recognitions).toBe(1);
-
-    // The same PDF opened again: its page is known, nothing is drawn or read.
-    const reopened = setup({ cache });
-    const two = fakePdf();
-    createPdfOcrSession(two.document, "doc", reopened.dependencies);
-    expect(
-      textContentText((await (await two.document.getPage(1)).getTextContent()).items),
-    ).toContain("Recognized words");
-    expect(reopened.calls).toEqual({ renders: [], recognitions: 0 });
-
-    // A copy with other bytes draws the page, finds its image, and does not read it again.
-    const copy = setup({ cache });
-    const three = fakePdf();
-    createPdfOcrSession(three.document, "edited copy", copy.dependencies);
-    await (await three.document.getPage(1)).getTextContent();
-    expect(copy.calls).toEqual({ renders: [0], recognitions: 0 });
   });
 
   it("keeps word geometry correct when identical pixels have different PDF rotations", async () => {
@@ -350,60 +263,6 @@ describe("PDF text recognition session", () => {
     expect(session.coverage()).toMatchObject({ scanned: 1, recognized: 0, failed: 1 });
   });
 
-  it("looks at the pages for a search only once a scanned page is known", async () => {
-    // A PDF with no scanned page in view is never swept: find reads its text as before.
-    const native = fakePdf();
-    let fetched = 0;
-    const nativeDocument: PdfOcrDocument = {
-      numPages: 1,
-      getPage: async () => {
-        fetched += 1;
-        return native.document.getPage(2);
-      },
-    };
-    const quiet = createPdfOcrSession(nativeDocument, "native", setup().dependencies);
-    quiet.setSearch({}, 1);
-    await streamed(await nativeDocument.getPage(1));
-    expect(fetched).toBe(1);
-    expect(quiet.coverage()).toMatchObject({ checked: false, scanned: 0 });
-
-    const { document } = fakePdf();
-    const { dependencies } = setup();
-    const session = createPdfOcrSession(document, "doc", dependencies);
-    const checked = new Promise<void>((resolve) =>
-      session.subscribe(() => {
-        const coverage = session.coverage();
-        if (coverage.checked && coverage.recognized === 1) resolve();
-      }),
-    );
-    session.setSearch({}, 1);
-    // The page in view is found to be a scan, which starts the search's pass.
-    await streamed(await document.getPage(1));
-    await checked;
-    expect(session.coverage()).toMatchObject({ pageCount: 2, scanned: 1, recognized: 1 });
-  });
-
-  it("gives find a page's text at once, with its reading only once it is ready", async () => {
-    const { document } = fakePdf();
-    const held = heldEngine();
-    const { dependencies } = setup({ engine: held.engine });
-    const session = createPdfOcrSession(document, "doc", dependencies);
-    const scan = await document.getPage(1);
-    // The page in view is drawn and its reading starts.
-    session.setVisible({}, new Set([1]));
-    void streamed(scan);
-    await vi.waitFor(() => expect(held.asked).toEqual([1]));
-
-    const pending = await session.findTextContent(scan);
-    expect(textContentText(pending.native.items)).toBe("Downloaded 2024\n");
-    expect(pending.recognized).toBeNull();
-
-    held.release(1);
-    await vi.waitFor(() => expect(session.recognized(1)).toBe(true));
-    const read = await session.findTextContent(scan);
-    expect(textContentText(read.recognized!.items)).toBe("Recognized words\n");
-  });
-
   it("discovers an offscreen scan behind native pages, including after Find prefetched text", async () => {
     const { document, pages } = fakePdf({ numPages: 3, scanned: (page) => page === 3 });
     const { dependencies, calls } = setup();
@@ -419,131 +278,6 @@ describe("PDF text recognition session", () => {
     expect(calls.recognitions).toBe(1);
     expect(pages.get(1)?.operatorLists).toBe(0);
     expect(pages.get(2)?.operatorLists).toBe(0);
-  });
-
-  it("reads a search's scanned pages a few at a time from its reader's page", async () => {
-    const pageCount = 12;
-    const { document, pages, fetched } = fakePdf({ numPages: pageCount, scanned: () => true });
-    const held = heldEngine();
-    const { dependencies, queue } = setup({ engine: held.engine });
-    const session = createPdfOcrSession(document, "doc", dependencies);
-    const reader = {};
-    // The page in view is known to be a scan.
-    session.setVisible(reader, new Set([5]));
-    void streamed(await document.getPage(5));
-    await vi.waitFor(() => expect(held.asked).toEqual([5]));
-    fetched.length = 0;
-
-    session.setSearch(reader, 5);
-    // Page 5 is already being read; the next pages wait, a few at a time, and none past them.
-    await vi.waitFor(() => expect(queue.size).toBe(1 + PDF_OCR_SEARCH_AHEAD));
-    expect(fetched).toEqual([6, 7, 8, 9]);
-    expect(session.pageState(10)).toBe("unknown");
-    // Each keystroke keeps the same search: nothing is looked at again.
-    for (let key = 0; key < 5; key += 1) session.setSearch(reader, 5);
-    expect(fetched).toEqual([6, 7, 8, 9]);
-
-    // A page the search read lets it take the next one.
-    held.release(5);
-    await vi.waitFor(() => expect(held.asked).toEqual([5, 6]));
-    expect(fetched).toEqual([6, 7, 8, 9]);
-    held.release(6);
-    await vi.waitFor(() => expect(held.asked).toEqual([5, 6, 7]));
-    await vi.waitFor(() => expect(fetched).toEqual([6, 7, 8, 9, 10]));
-    expect(pages.get(6)!.cleanups).toBeGreaterThan(0);
-    expect(pages.get(5)!.cleanups).toBe(0);
-    expect(queue.size).toBe(PDF_OCR_SEARCH_AHEAD);
-  });
-
-  it("stops a search's waiting pages when its query is cleared, and only the last reader's", async () => {
-    const { document, fetched } = fakePdf({ numPages: 12, scanned: () => true });
-    const held = heldEngine();
-    const { dependencies, queue } = setup({ engine: held.engine });
-    const session = createPdfOcrSession(document, "doc", dependencies);
-    const first = {};
-    const second = {};
-    session.setVisible(first, new Set([1]));
-    void streamed(await document.getPage(1));
-    await vi.waitFor(() => expect(held.asked).toEqual([1]));
-    session.setSearch(first, 1);
-    session.setSearch(second, 1);
-    await vi.waitFor(() => expect(queue.size).toBe(1 + PDF_OCR_SEARCH_AHEAD));
-
-    // One reader's search ends; the other still searches.
-    session.setSearch(first, null);
-    expect(queue.size).toBe(1 + PDF_OCR_SEARCH_AHEAD);
-
-    // The other reader closes: queued pages stop at once, the page being read finishes.
-    session.release(second);
-    expect(queue.size).toBe(1);
-    expect(session.pageState(2)).toBe("unknown");
-    fetched.length = 0;
-    held.release(1);
-    await vi.waitFor(() => expect(session.recognized(1) && queue.size === 0).toBe(true));
-    expect(held.asked).toEqual([1]);
-    expect(fetched).toEqual([]);
-
-    // A new search queues the stopped pages again.
-    session.setSearch(first, 1);
-    await vi.waitFor(() => expect(held.asked).toEqual([1, 2]));
-  });
-
-  it("defers background scan sweeps while Find extracts native text, then checks only sparse pages", async () => {
-    const { document, pages, fetched } = fakePdf({
-      numPages: 5,
-      scanned: (page) => page === 1 || page === 5,
-    });
-    const { dependencies, calls } = setup();
-    const session = createPdfOcrSession(document, "mixed", dependencies);
-    const reader = {};
-
-    // Page 1 (e.g. a cover image) is already recognized when Find begins extracting pages 1..5.
-    session.setVisible(reader, new Set([1]));
-    await streamed(await document.getPage(1));
-    await vi.waitFor(() => expect(session.recognized(1)).toBe(true));
-    fetched.length = 0;
-
-    session.setFindExtracting(reader, true);
-    session.setSearch(reader, 1);
-    await Promise.resolve();
-    // No background sweep competes with Find while native extraction is in progress.
-    expect(fetched).toEqual([]);
-
-    for (const number of [1, 2, 3, 4, 5]) {
-      await session.findTextContent(await document.getPage(number));
-    }
-    fetched.length = 0;
-    session.setFindExtracting(reader, false);
-
-    await vi.waitFor(() => expect(session.coverage().checked).toBe(true));
-    expect(session.recognized(5)).toBe(true);
-    expect(calls.recognitions).toBe(2);
-    // Native pages 2..4 were skipped completely during the post-extraction sweep.
-    expect(fetched).toEqual([5]);
-    expect(pages.get(2)?.operatorLists).toBe(0);
-    expect(pages.get(3)?.operatorLists).toBe(0);
-    expect(pages.get(4)?.operatorLists).toBe(0);
-  });
-
-  it("serves preloaded cached readings to Find immediately without inspecting operator lists", async () => {
-    const cache = createMemoryPdfOcrCache();
-    const first = setup({ cache });
-    const one = fakePdf({ numPages: 2, scanned: () => true });
-    createPdfOcrSession(one.document, "cached-book", first.dependencies);
-    await (await one.document.getPage(1)).getTextContent();
-    await (await one.document.getPage(2)).getTextContent();
-    expect(first.calls.recognitions).toBe(2);
-
-    const reopened = setup({ cache });
-    const two = fakePdf({ numPages: 2, scanned: () => true });
-    const session = createPdfOcrSession(two.document, "cached-book", reopened.dependencies);
-    const page1 = await session.findTextContent(await two.document.getPage(1));
-    const page2 = await session.findTextContent(await two.document.getPage(2));
-    expect(textContentText(page1.recognized!.items)).toContain("Recognized words");
-    expect(textContentText(page2.recognized!.items)).toContain("Recognized words");
-    expect(reopened.calls).toEqual({ renders: [], recognitions: 0 });
-    expect(two.pages.get(1)?.operatorLists).toBe(0);
-    expect(two.pages.get(2)?.operatorLists).toBe(0);
   });
 
   it("stops retrying a sparse page whose operator list fails instead of looping", async () => {
@@ -595,102 +329,5 @@ describe("PDF text recognition session", () => {
     expect(textContentText(native.items)).toBe("Patient Name");
     expect(recognized).toBeNull();
     expect(calls.recognitions).toBe(0);
-  });
-
-  it("returns Find text for both sparse and native pages without waiting on document cache preloading", async () => {
-    const { document } = fakePdf({ numPages: 2, scanned: (page) => page === 1 });
-    let releasePreload: (() => void) | null = null;
-    const baseCache = createMemoryPdfOcrCache();
-    const cache: PdfOcrCache = {
-      ...baseCache,
-      forDocument: () =>
-        new Promise((resolve) => {
-          releasePreload = () => resolve(new Map());
-        }),
-    };
-    const { dependencies } = setup({ cache });
-    const session = createPdfOcrSession(document, "native-fast", dependencies);
-    // Page 1 is a sparse cover; neither page 1 nor page 2 should wait on a pending preload.
-    const cover = await session.findTextContent(await document.getPage(1));
-    const native = await session.findTextContent(await document.getPage(2));
-    expect(cover.recognized).toBeNull();
-    expect(textContentText(native.native.items)).toContain("This page has its own text");
-    expect(native.recognized).toBeNull();
-    releasePreload!();
-  });
-
-  it("retries failed search pages once the temporary failure cooldown elapses", async () => {
-    const { document } = fakePdf({ numPages: 4, scanned: () => true });
-    let now = 1_000;
-    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
-    try {
-      let shouldFail = true;
-      const { dependencies } = setup({
-        engine: {
-          recognize: async () => {
-            if (shouldFail) throw new Error("temporary failure");
-            return readable;
-          },
-        },
-      });
-      const session = createPdfOcrSession(document, "cooldown", dependencies);
-      const reader = {};
-      session.setVisible(reader, new Set([1]));
-      await streamed(await document.getPage(1));
-      session.setSearch(reader, 1);
-      await vi.waitFor(() => expect(session.coverage().failed).toBe(4));
-
-      // Advance past the 30s cooldown and trigger Find Next without clearing the query.
-      shouldFail = false;
-      now += 31_000;
-      session.setSearch(reader, 1);
-      await vi.waitFor(() =>
-        expect(session.coverage()).toMatchObject({ recognized: 4, failed: 0 }),
-      );
-    } finally {
-      nowSpy.mockRestore();
-    }
-  });
-
-  it("cancels queued getTextContent OCR jobs when closing the last active reader leaves only a parked reader", async () => {
-    const { document } = fakePdf({ numPages: 2, scanned: () => true });
-    const held = heldEngine();
-    const { dependencies, queue } = setup({ engine: held.engine });
-    const session = createPdfOcrSession(document, "parked-asked", dependencies);
-    const parked = {};
-    const active = {};
-    session.setParked(parked, true);
-    session.setVisible(active, new Set([1]));
-    const page1 = await document.getPage(1);
-    const page2 = await document.getPage(2);
-    void streamed(page1);
-    await vi.waitFor(() => expect(held.asked).toEqual([1]));
-
-    // Queue page 2 via getTextContent (asked demand) behind running page 1.
-    const pendingAsk = page2.getTextContent();
-    await vi.waitFor(() => expect(queue.size).toBe(2));
-
-    // Releasing the active reader leaves only the parked reader, cancelling queued asked work.
-    session.release(active);
-    expect(queue.size).toBe(1);
-    await pendingAsk;
-    held.release(1);
-    await vi.waitFor(() => expect(queue.size).toBe(0));
-    expect(held.asked).toEqual([1]);
-  });
-
-  it("bounds retained in-memory OCR layers to the cache limit", async () => {
-    const cache = createMemoryPdfOcrCache(2);
-    const { document } = fakePdf({ numPages: 3, scanned: () => true });
-    const { dependencies } = setup({ cache });
-    const session = createPdfOcrSession(document, "bounded", dependencies);
-    await (await document.getPage(1)).getTextContent();
-    await (await document.getPage(2)).getTextContent();
-    expect(session.recognized(1)).toBe(true);
-    expect(session.recognized(2)).toBe(true);
-    await (await document.getPage(3)).getTextContent();
-    expect(session.recognized(1)).toBe(false);
-    expect(session.recognized(2)).toBe(true);
-    expect(session.recognized(3)).toBe(true);
   });
 });

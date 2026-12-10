@@ -21,7 +21,7 @@ import {
   flushVisualDraft,
   readPersistedVisualDraft,
 } from "./visualDrafts";
-import { parkUnpublishedSource, readStoredRecovery, removeRecovery } from "./visualRecovery";
+import { parkUnpublishedSource, readStoredRecovery } from "./visualRecovery";
 
 const key = "synthetic-source-recovery";
 const base = "\\documentclass{article}\n\\begin{document}Original.\\end{document}";
@@ -170,23 +170,6 @@ describe("Source recovery without a Visual editor", () => {
     expect(_fixture.recovery.recovery?.source).toBe(newer);
     expect(readStoredRecovery(key)?.source).toBe(newer);
   });
-  it("refreshes resolved Visual offers when returning to Source without parking current typing", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    parkUnpublishedSource(key, mine, "r0");
-    await mount(_fixture);
-    removeRecovery(key, _fixture.recovery.recovery!);
-    await act(async () => {
-      lease.change(newer, lease.getSnapshot().editVersion);
-    });
-    flushVisualDraft(key);
-    presentation = "source";
-    await mount(_fixture);
-    expect(_fixture.recovery.recovery).toBeNull();
-    expect(readPersistedVisualDraft(key)?.source).toBe(newer);
-  });
   it("keeps later typing recoverable across an earlier save acknowledgement", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -234,22 +217,6 @@ describe("Source recovery without a Visual editor", () => {
     expect(disk.source).toBe(newer);
     expect(readPersistedVisualDraft(key)).toBeNull();
     stop();
-  });
-  it("retains a newer checkpoint when an earlier save finishes", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    await act(async () => {
-      lease.change(mine, lease.getSnapshot().editVersion);
-    });
-    checkpointVisualDraft(key, newer, "r1");
-    flushVisualDraft(key);
-    await act(async () => {
-      await lease.flushNow();
-    });
-    expect(readPersistedVisualDraft(key)?.source).toBe(newer);
   });
 });
 

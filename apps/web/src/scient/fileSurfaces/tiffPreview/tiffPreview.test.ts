@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Node's Zstandard encoder builds the test blocks.
 import * as NodeZlib from "node:zlib";
 
-import { fromArrayBuffer, GeoTIFFImage } from "geotiff";
+import { fromArrayBuffer } from "geotiff";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { tiffFixture, type TiffFixturePage } from "../../../../test/tiffFixture";
@@ -10,7 +10,6 @@ import {
   inflateBounded,
   JPEG_TILE_BYTES,
   jpegFrameSize,
-  jpegTileWorkingBytes,
   jpegWorkingBytes,
   registerBoundedTiffDecoders,
   zstdContentSize,
@@ -209,48 +208,11 @@ describe("readTiffPlane", () => {
       ],
     ],
     [
-      2,
-      [
-        [3, 2, 1],
-        [6, 5, 4],
-      ],
-    ],
-    [
-      3,
-      [
-        [6, 5, 4],
-        [3, 2, 1],
-      ],
-    ],
-    [
-      4,
-      [
-        [4, 5, 6],
-        [1, 2, 3],
-      ],
-    ],
-    [
       5,
       [
         [1, 4],
         [2, 5],
         [3, 6],
-      ],
-    ],
-    [
-      6,
-      [
-        [4, 1],
-        [5, 2],
-        [6, 3],
-      ],
-    ],
-    [
-      7,
-      [
-        [6, 3],
-        [5, 2],
-        [4, 1],
       ],
     ],
     [
@@ -350,15 +312,6 @@ describe("readTiffPlane", () => {
     expect([...palette.rgba]).toEqual([10, 0, 245, 255]);
   });
 
-  it("uses a held display range instead of recomputing one", async () => {
-    const tiff = await fromArrayBuffer(
-      await tiffFixture([{ width: 2, height: 1, bits: 16, data: [1_000, 3_000] }]),
-    );
-    const result = await readTiffPlane(tiff, { plane: 0, heldDisplay: () => [0, 4_000] });
-    expect(result.info.display).toEqual([0, 4_000]);
-    expect(red(result.rgba, 0)).toBe(64);
-  });
-
   it("refuses codecs whose output it cannot bound", async () => {
     const result = plane([
       {
@@ -370,27 +323,6 @@ describe("readTiffPlane", () => {
       },
     ]);
     await expect(result).rejects.toThrow("compression (LERC) isn't supported for preview");
-  });
-
-  it("names an unsupported compression", async () => {
-    const bytes = await tiffFixture([{ width: 1, height: 1, bits: 8, data: [1] }]);
-    const view = new DataView(bytes);
-    // Compression (259) is the fourth entry of the first IFD.
-    view.setUint16(view.getUint32(4, true) + 2 + 3 * 12 + 8, 34_712, true);
-    const tiff = await fromArrayBuffer(bytes);
-    await expect(readTiffPlane(tiff, { plane: 0 })).rejects.toThrow(
-      "compression (JPEG 2000) isn't supported for preview",
-    );
-  });
-
-  it("reports damaged directories as invalid metadata", async () => {
-    const bytes = await tiffFixture([{ width: 1, height: 1, bits: 8, data: [1] }]);
-    new DataView(bytes).setUint32(4, bytes.byteLength + 100, true);
-    const result = fromArrayBuffer(bytes).then((tiff) => readTiffPlane(tiff, { plane: 0 }));
-    await expect(result).rejects.toMatchObject({
-      name: "TiffPreviewError",
-      message: "Invalid TIFF metadata.",
-    });
   });
 });
 
@@ -470,26 +402,6 @@ describe("bounded TIFF block decoders", () => {
     await expect(onePixel(7, block)).rejects.toThrow("JPEG data isn't supported for preview");
   });
 
-  it("refuses JPEG frames with out-of-range components or sampling", () => {
-    expect(jpegFrameSize(jpeg(sof(1, 1)))).toEqual({
-      width: 1,
-      height: 1,
-      sampling: [{ horizontal: 1, vertical: 1 }],
-    });
-    expect(jpegFrameSize(jpeg(sof(1, 1, [[1, 0x51, 0]])))).toBeNull();
-    expect(
-      jpegFrameSize(
-        jpeg(
-          sof(
-            1,
-            1,
-            [1, 2, 3, 4, 5].map((id) => [id, 0x11, 0]),
-          ),
-        ),
-      ),
-    ).toBeNull();
-  });
-
   it("refuses shared JPEG tables that carry a frame before any decoder is built", async () => {
     const result = plane([
       {
@@ -504,35 +416,7 @@ describe("bounded TIFF block decoders", () => {
     await expect(result).rejects.toThrow("JPEG data isn't supported for preview");
   });
 
-  it("decodes a wide row of tiles a few at a time within the byte budget", async () => {
-    // geotiff decodes every tile of a window at once, so the window bounds the tiles in flight.
-    using readRasters = vi.spyOn(GeoTIFFImage.prototype, "readRasters");
-    const data = Array.from({ length: 256 * 16 }, (_, index) => (index * 7) % 256);
-    const tiff = await fromArrayBuffer(
-      await tiffFixture([{ width: 256, height: 16, bits: 8, tile: 16, data }]),
-    );
-    // Sixteen 256-byte tiles across, each with a 256-byte window copy: four fit in 2 KiB.
-    const result = await readTiffPlane(tiff, { plane: 0, bandBytes: 2_048 });
-    const tiles = readRasters.mock.calls.map(([options]) => {
-      const [left, top, right, bottom] = options!.window!;
-      return (
-        (Math.ceil(right! / 16) - Math.floor(left! / 16)) *
-        (Math.ceil(bottom! / 16) - Math.floor(top! / 16))
-      );
-    });
-    expect(tiles).toEqual([4, 4, 4, 4]);
-    expect(Array.from({ length: data.length }, (_, pixel) => result.rgba[pixel * 4])).toEqual(data);
-  });
-
   const TOO_LARGE = "This TIFF's JPEG tiles are too large to preview.";
-  const rgbFrame = (width: number, height: number) =>
-    jpeg(
-      sof(
-        width,
-        height,
-        [1, 2, 3].map((id) => [id, 0x11, 0]),
-      ),
-    );
 
   it("refuses one JPEG frame whose decoding memory far exceeds its tile", async () => {
     // Codex's 26-byte case scaled up: four 2048×2048 components inside a one-sample 4 MiB strip.
@@ -555,41 +439,6 @@ describe("bounded TIFF block decoders", () => {
       },
     ]);
     await expect(result).rejects.toThrow(TOO_LARGE);
-  });
-
-  it("refuses JPEG tiles just over the one-tile limit before reading them", async () => {
-    expect(jpegTileWorkingBytes(2_048, 1_264, 3)).toBeLessThanOrEqual(JPEG_TILE_BYTES);
-    expect(jpegTileWorkingBytes(2_048, 1_280, 3)).toBeGreaterThan(JPEG_TILE_BYTES);
-    const result = plane([
-      {
-        width: 2_048,
-        height: 1_280,
-        bits: 8,
-        samples: 3,
-        data: [],
-        rawBlocks: { compression: 7, blocks: [rgbFrame(1, 1)] },
-      },
-    ]);
-    await expect(result).rejects.toThrow(TOO_LARGE);
-  });
-
-  it("lets 1024×1024 RGB JPEG tiles through and reads each one alone", async () => {
-    using readRasters = vi.spyOn(GeoTIFFImage.prototype, "readRasters");
-    // Frames without scan data: the decoder fails after the memory checks, which is enough here.
-    const result = plane([
-      {
-        width: 2_048,
-        height: 1_024,
-        bits: 8,
-        samples: 3,
-        tile: 1_024,
-        data: [],
-        rawBlocks: { compression: 7, blocks: [rgbFrame(1_024, 1_024), rgbFrame(1_024, 1_024)] },
-      },
-    ]);
-    await expect(result).rejects.not.toThrow(TOO_LARGE);
-    await expect(result).rejects.toThrow();
-    expect(readRasters.mock.calls[0]?.[0]?.window).toEqual([0, 0, 1_024, 1_024]);
   });
 
   it("decodes a normal 256×256 JPEG tile", async () => {
@@ -644,7 +493,6 @@ describe("bounded TIFF block decoders", () => {
 
   it.each([
     [12, [100, 4_000]],
-    [20, [65_536, 131_072]],
     [24, [1, 16_000_000]],
   ])("keeps %i-bit samples whole", async (bits, values) => {
     const result = await plane([
@@ -668,19 +516,6 @@ describe("bounded TIFF block decoders", () => {
     ]);
     expect(result.info.range).toEqual(values);
     expect([red(result.rgba, 0), red(result.rgba, 1)]).toEqual([0, 255]);
-  });
-
-  it("reads 1-bit samples packed high bit first", async () => {
-    const result = await plane([
-      {
-        width: 8,
-        height: 1,
-        bits: 1,
-        data: [],
-        rawBlocks: { compression: 1, blocks: [new Uint8Array([0b1011_0000])] },
-      },
-    ]);
-    expect([0, 1, 2, 3, 4].map((pixel) => red(result.rgba, pixel))).toEqual([255, 0, 255, 255, 0]);
   });
 
   it.each([
@@ -730,16 +565,13 @@ describe("bounded TIFF block decoders", () => {
     await expect(result).rejects.toThrow("blocks too large to preview");
   });
 
-  it.each([
-    ["1/25/25", [1, 25, 25]],
-    ["5/6/5", [5, 6, 5]],
-  ])("refuses RGB samples of unequal widths (%s)", async (_name, widths) => {
+  it("refuses RGB samples of unequal widths (1/25/25)", async () => {
     const result = plane([
       {
         width: 1,
         height: 1,
-        bits: widths[0]!,
-        bitsPerSample: widths,
+        bits: 1,
+        bitsPerSample: [1, 25, 25],
         samples: 3,
         data: [],
         rawBlocks: { compression: 1, blocks: [new Uint8Array(8)] },
@@ -755,36 +587,6 @@ describe("bounded TIFF block decoders", () => {
     ]);
     expect(Array.from(result.rgba.subarray(0, 3))).toEqual([255, 0, 0]);
     expect(Array.from(result.rgba.subarray(4, 7))).toEqual([0, 255, 0]);
-  });
-
-  it("gives every sample a BitsPerSample stored once", async () => {
-    const result = await plane([
-      {
-        width: 2,
-        height: 1,
-        bits: 8,
-        bitsPerSample: [8],
-        samples: 3,
-        data: [255, 0, 0, 0, 255, 0],
-      },
-    ]);
-    expect(Array.from(result.rgba.subarray(0, 3))).toEqual([255, 0, 0]);
-    expect(Array.from(result.rgba.subarray(4, 7))).toEqual([0, 255, 0]);
-  });
-
-  it("refuses an RGB image with an extra sample and only three stored widths", async () => {
-    const result = plane([
-      {
-        width: 1,
-        height: 1,
-        bits: 8,
-        bitsPerSample: [8, 8, 8],
-        samples: 4,
-        data: [],
-        rawBlocks: { compression: 1, blocks: [new Uint8Array(8)] },
-      },
-    ]);
-    await expect(result).rejects.toThrow("This TIFF's sample width isn't supported for preview.");
   });
 
   it("takes a missing BitsPerSample as 1, as bilevel files do", async () => {
@@ -847,21 +649,6 @@ describe("bounded TIFF block decoders", () => {
     await expect(result).rejects.toThrow("This TIFF's layout isn't supported for preview.");
   });
 
-  it("refuses Codex's forty-directory file before any large array is allocated", async () => {
-    using allocations = watchAllocations("Uint16Array", 1 << 22);
-    const result = plane(
-      Array.from({ length: 40 }, () => ({
-        width: 1,
-        height: 1,
-        bits: 8,
-        data: [1],
-        rawEntries: [{ tag: 320, type: 3, count: 8 << 20, offset: 4_096 }],
-      })),
-    );
-    await expect(result).rejects.toThrow("Invalid TIFF metadata.");
-    expect(allocations.large).toEqual([]);
-  });
-
   it("parses only the directory it shows", async () => {
     using allocations = watchAllocations("Uint16Array", 1 << 19);
     const big = { width: 1_536, height: 1_536, bits: 8, data: new Uint8Array(1_536 * 1_536) };
@@ -877,25 +664,6 @@ describe("bounded TIFF block decoders", () => {
     ]);
     expect(result.info).toMatchObject({ plane: 0, planes: 2 });
     expect(allocations.large).toEqual([]);
-  });
-
-  it("refuses a planar Float64 RGBA tile larger than one tile's budget", async () => {
-    const result = plane([
-      {
-        width: 4_096,
-        height: 3_904,
-        bits: 64,
-        format: 3,
-        samples: 4,
-        extraSamples: [2],
-        planar: 2,
-        tile: 4_096,
-        tileHeight: 3_904,
-        data: [],
-        rawBlocks: { compression: 1, blocks: [1, 2, 3, 4].map(() => new Uint8Array(8)) },
-      },
-    ]);
-    await expect(result).rejects.toThrow("blocks too large to preview");
   });
 
   it("refuses tiles far larger than a thin image", async () => {

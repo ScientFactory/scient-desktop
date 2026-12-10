@@ -7,7 +7,7 @@ import * as HostProcess from "./HostProcess.ts";
 import { securityDescriptorRefusal, type WindowsUser } from "./windowsSecurityDescriptor.ts";
 
 /** How long one native check (PowerShell's permission check, a capability inquiry) may run. */
-export const NATIVE_CHECK_DEADLINE_MS = 10_000;
+const NATIVE_CHECK_DEADLINE_MS = 10_000;
 /** A native check stopped by its own deadline: it neither passed nor refused. */
 // @effect-diagnostics-next-line extendsNativeError:off -- Plain-Promise validation; callers test it with instanceof.
 export class NativeCheckDeadlineError extends Error {

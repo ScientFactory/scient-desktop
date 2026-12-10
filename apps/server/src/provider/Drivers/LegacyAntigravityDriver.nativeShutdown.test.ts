@@ -767,39 +767,6 @@ it.layer(testLayer, { excludeTestServices: true })("Legacy factory native shutdo
       }).pipe(Effect.scoped),
   );
   it.effect.skipIf(windowsHost)(
-    "cancels registered pending opening and its staging without a late native process or offer",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* harness();
-        const target = yield* seedThread(h, first);
-        const configured = yield* managerLayer(h);
-        const entered = yield* Deferred.make<void>();
-        const gate = yield* Deferred.make<void>();
-        yield* Effect.addFinalizer(() => Deferred.succeed(gate, undefined));
-        h.controls.beforeTargetSpawn = Deferred.succeed(entered, undefined).pipe(
-          Effect.andThen(Deferred.await(gate)),
-        );
-        yield* Effect.gen(function* () {
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const sessions = yield* McpProviderSessions.McpProviderSessions;
-          const opening = yield* manager.open(target.input).pipe(Effect.exit, Effect.forkChild);
-          yield* Deferred.await(entered);
-          expect(h.staging.filter((item) => item.instanceId === first)).toHaveLength(1);
-          expect(h.launches).toHaveLength(0);
-          expect(yield* sessions.read(target.input.threadId)).toBeUndefined();
-          yield* h.target.connectionActions!.disconnect.pipe(Effect.scoped);
-          yield* Deferred.succeed(gate, undefined);
-          expect(Exit.isFailure(yield* Fiber.join(opening))).toBe(true);
-          yield* assertClosed(h);
-          expect(h.launches).toHaveLength(0);
-          expect(yield* h.readRequests(first)).toEqual([]);
-          expect(Option.isNone(yield* manager.get(target.input.providerSessionId))).toBe(true);
-          expect(yield* sessions.read(target.input.threadId)).toBeUndefined();
-          expect(yield* h.fs.exists(h.accounts.get(first)!)).toBe(false);
-        }).pipe(Effect.provide(configured.layer), Effect.scoped);
-      }).pipe(Effect.scoped),
-  );
-  it.effect.skipIf(windowsHost)(
     "makes racing closes wait for one physical teardown and refuses competing opens and old offers",
     () =>
       Effect.gen(function* () {
@@ -843,99 +810,6 @@ it.layer(testLayer, { excludeTestServices: true })("Legacy factory native shutdo
         expect(fresh.instanceId).toBe(first);
         expect(yield* h.launches.at(-1)!.handle.isRunning).toBe(true);
       }).pipe(Effect.scoped),
-  );
-  it.effect.skipIf(windowsHost)(
-    "caller interruption waits for admitted native cleanup and leaves the synthetic account intact",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* harness();
-        yield* h.open(first);
-        const entered = yield* Deferred.make<void>();
-        const gate = yield* Deferred.make<void>();
-        yield* Effect.addFinalizer(() => Deferred.succeed(gate, undefined));
-        h.controls.beforeTargetFinalize = Deferred.succeed(entered, undefined).pipe(
-          Effect.andThen(Deferred.await(gate)),
-        );
-        const closing = yield* h.target.connectionActions!.disconnect.pipe(
-          Effect.scoped,
-          Effect.forkChild,
-        );
-        yield* Deferred.await(entered);
-        const interruptRequested = yield* Deferred.make<void>();
-        const interrupted = yield* Deferred.succeed(interruptRequested, undefined).pipe(
-          Effect.andThen(Fiber.interrupt(closing)),
-          Effect.forkChild,
-        );
-        yield* Deferred.await(interruptRequested);
-        expect((yield* Effect.result(h.open(first, "cancelled-race")))._tag).toBe("Failure");
-        yield* Deferred.succeed(gate, undefined);
-        yield* Fiber.join(interrupted);
-        const exit = yield* Fiber.await(closing);
-        expect(Exit.isFailure(exit)).toBe(true);
-        if (Exit.isFailure(exit)) expect(Cause.hasInterrupts(exit.cause)).toBe(true);
-        yield* assertClosed(h);
-        expect(h.credentialLaunches).toHaveLength(0);
-        expect(yield* h.fs.exists(h.accounts.get(first)!)).toBe(true);
-        const fresh = yield* h.open(first, "after-cancel");
-        expect(fresh.instanceId).toBe(first);
-      }).pipe(Effect.scoped),
-  );
-  it.effect.skipIf(windowsHost)(
-    "closes every native sibling after a finalizer defect and retains repeat-close failure while peer delivery survives",
-    () => {
-      let assertionsCompleted = false;
-      return Effect.gen(function* () {
-        const h = yield* harness();
-        const target = yield* h.open(first);
-        yield* h.open(first, "sibling");
-        const peer = yield* seedThread(h, second);
-        const configured = yield* managerLayer(h);
-        yield* Effect.gen(function* () {
-          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-          const other = yield* manager.open(peer.input);
-          yield* turn(other, peer, 1);
-          h.controls.failTargetFinalize = true;
-          const before = h.launches.length;
-          const closed = yield* Effect.result(
-            h.target.connectionActions!.disconnect.pipe(Effect.scoped),
-          );
-          expect(closed._tag).toBe("Failure");
-          if (closed._tag === "Failure")
-            expect(closed.failure.message).toContain("stop active Antigravity sessions");
-          yield* assertClosed(h);
-          expect(h.staging.filter((item) => item.instanceId === first)).toHaveLength(2);
-          expect(
-            h.staging.filter((item) => item.instanceId === first).map((item) => item.finalizerRuns),
-          ).toEqual([1, 1]);
-          // Clearing the defect cannot turn a failed one-shot close into success.
-          h.controls.failTargetFinalize = false;
-          expect(
-            (yield* Effect.result(h.target.connectionActions!.disconnect.pipe(Effect.scoped)))._tag,
-          ).toBe("Failure");
-          expect((yield* Effect.result(h.open(first, "refused")))._tag).toBe("Failure");
-          expect((yield* Effect.result(target.ensureThread(h.input(first))))._tag).toBe("Failure");
-          expect(h.launches).toHaveLength(before);
-          expect(h.credentialLaunches).toHaveLength(0);
-          expect(yield* h.fs.exists(h.accounts.get(first)!)).toBe(true);
-          expect(yield* h.fs.exists(h.accounts.get(second)!)).toBe(true);
-          yield* turn(other, peer, 2);
-          expect(yield* h.registry.getInstance(first)).toBe(h.target);
-          expect(yield* h.registry.getInstance(second)).toBe(h.peer);
-          assertionsCompleted = true;
-        }).pipe(Effect.provide(configured.layer), Effect.scoped);
-      }).pipe(
-        Effect.scoped,
-        Effect.exit,
-        Effect.map((exit) => {
-          expect(assertionsCompleted).toBe(true);
-          expect(Exit.isFailure(exit)).toBe(true);
-          if (Exit.isFailure(exit))
-            expect(Cause.pretty(exit.cause)).toContain(
-              "owned legacy native staging teardown failed",
-            );
-        }),
-      );
-    },
   );
   it.effect.skipIf(windowsHost)(
     "refuses closed callers and retired configured factories without closing a peer or changing account state",

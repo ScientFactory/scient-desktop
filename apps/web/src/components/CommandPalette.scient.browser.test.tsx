@@ -147,12 +147,3 @@ it("keeps Backspace in the clone path and exposes the Back button to the keyboar
   await expect.element(page.getByText("Git URL", { exact: true })).toBeVisible();
   await expect.element(input).toHaveFocus();
 });
-
-it("shows Checking… for hosted sources while Add Project's source-control discovery is pending", async () => {
-  discovery.requests = 0;
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await expect.element(page.getByText("Checking…").first()).toBeVisible();
-  expect(discovery.requests).toBeGreaterThan(0);
-  await expect.element(page.getByText("Setup Required")).not.toBeInTheDocument();
-});

@@ -8,8 +8,31 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
+import { useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+
+/**
+ * Final focus for a dialog that opens programmatically: its invoking control, else the dialog
+ * that held that control, else the default.
+ */
+export function useOpenerFinalFocus(): () => HTMLElement | true {
+  const [opener] = useState(() => {
+    if (typeof document === "undefined" || typeof HTMLElement === "undefined") return null;
+    const control = document.activeElement;
+    return control instanceof HTMLElement &&
+      control !== document.body &&
+      control !== document.documentElement
+      ? { control, dialog: control.closest<HTMLElement>("[data-slot=dialog-popup]") }
+      : null;
+  });
+  return () =>
+    opener?.control.isConnected
+      ? opener.control
+      : opener?.dialog?.isConnected
+        ? opener.dialog
+        : true;
+}
 
 /**
  * A status line with what to try when an agent does not list an attached model. The other

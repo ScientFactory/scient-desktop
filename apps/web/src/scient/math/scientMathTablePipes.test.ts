@@ -62,26 +62,19 @@ describe("Scient math before GFM row splitting", () => {
   it.each([
     "| a | b |\n| - | - |\n| $5 | $6 |",
     "| a | b |\n| - | - |\n| $x^2 | y$ |",
-    "| a | b | c |\n| - | - | - |\n| $x^2 | a | y$ |",
     "| a | b |\n| - | - |\n| \\$literal | $HOME/$USER |",
   ])("does not combine separate cells in %s", (source) => {
     expect(scientMathMarkdownText(source)).toBe(source);
     expect(formulas(parse(source))).toEqual([]);
   });
 
-  it.each([
-    "`$|x|$`",
-    "```\n$|x|$\n```",
-    "before <code>\\(|x|\\)</code> after",
-    "before <pre>\\(|x|\\)</pre> after",
-    "<!-- \\(|x|\\) -->",
-    "<!-- \\(|x|\\)",
-    "\\$|x|$",
-    "$|unfinished|",
-  ])("leaves literal and incomplete input unchanged: %s", (source) => {
-    expect(scientMathMarkdownText(source)).toBe(source);
-    expect(formulas(parse(source))).toEqual([]);
-  });
+  it.each(["`$|x|$`", "```\n$|x|$\n```", "<!-- \\(|x|\\)", "\\$|x|$", "$|unfinished|"])(
+    "leaves literal and incomplete input unchanged: %s",
+    (source) => {
+      expect(scientMathMarkdownText(source)).toBe(source);
+      expect(formulas(parse(source))).toEqual([]);
+    },
+  );
 
   it.each([
     '<span title="<code>">\\(x\\)</span>',

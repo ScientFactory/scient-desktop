@@ -290,6 +290,7 @@ function WordTextLayer(props: {
             role={span.link ? "link" : undefined}
             tabIndex={span.link ? 0 : undefined}
             aria-label={span.title}
+            // oxlint-disable-next-line t3code/no-physical-direction-classes -- a picture of a document page, placed from its top left
             className="absolute origin-top-left"
             style={{
               left: `${span.left * 100}%`,

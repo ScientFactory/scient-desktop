@@ -165,11 +165,7 @@ export const reserveGeneratedImagePublication = (attachmentsDir: string, attachm
       const runPromise = Effect.runPromiseWith(yield* Effect.context());
       const arbitration = yield* AttachmentFileArbitration;
       const path = yield* randomUuidV4;
-      const directory = NodePath.join(
-        NodePath.dirname(attachmentsDir),
-        "attachment-file-use",
-        NodeCrypto.createHash("sha256").update(attachmentId.toLowerCase()).digest("hex"),
-      );
+      const directory = reservationDirectory(NodePath.dirname(attachmentsDir), attachmentId);
       yield* arbitration
         .withPermit(
           Effect.promise(async () => {

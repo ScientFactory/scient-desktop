@@ -120,9 +120,7 @@ export function scientInitializeOpenedProject(
   initializeProjectWithFeedback: ScientProjectInitialization["initializeProjectWithFeedback"],
   target: { readonly environmentId: EnvironmentId; readonly root: string },
 ): void {
-  if (initializeProject) {
-    void initializeProjectWithFeedback(target);
-  }
+  if (initializeProject) void initializeProjectWithFeedback(target);
 }
 
 /** Tells the user a new project is saved but not yet in the sidebar. */
@@ -187,10 +185,7 @@ export function recordScientProjectAdded(
       initializationState: initializeProject ? "missing" : "unknown",
     },
   });
-  recordScientAnalytics(analyticsConnection, {
-    name: "thread.created",
-    properties: { creationSource: "new" },
-  });
+  recordScientThreadCreated(environmentId);
 }
 
 interface AddProjectBrowseScopeState {

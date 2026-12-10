@@ -9,8 +9,7 @@ import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 
 /**
- * Words the panel shows only on a personal Library. A source is "in this project", never pinned:
- * `libraryLabels.test.ts` keeps "pin" out of every one of them.
+ * Words the panel shows only on a personal Library. A source is "in this project", never pinned.
  */
 export const LIBRARY_LABELS = {
   scopes: { project: msg("This project"), library: msg("My Library") } satisfies Record<

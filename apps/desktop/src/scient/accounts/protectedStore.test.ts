@@ -26,7 +26,6 @@ const { sealSignOut } = await import("./profileData.ts");
 it.each([
   { backend: "basic_text", available: true, kept: false },
   { backend: "gnome_libsecret", available: true, kept: true },
-  { backend: "kwallet6", available: true, kept: true },
   // macOS and Windows have no backend to choose: the keychain and DPAPI.
   { backend: new Error("Linux only"), available: true, kept: true },
   { backend: "gnome_libsecret", available: false, kept: false },

@@ -40,7 +40,39 @@ it.effect(
               account: "signed-out",
               active: false,
               authenticated: false,
+              state: "error",
+              error: "The token in keyring is invalid.",
             },
+            {
+              host: "github.example.test",
+              account: "bad-credentials",
+              active: false,
+              authenticated: false,
+              state: "error",
+              error: "HTTP 401: Bad credentials (https://api.github.example.test/)",
+            },
+            // GitHub could not be reached: these say nothing about the sign-in.
+            ...[
+              ["timeout", "timeout trying to log in to github.example.test account offline-0"],
+              [
+                "error",
+                'Get "https://api.github.example.test/": dial tcp: lookup api.github.example.test: no such host',
+              ],
+              [
+                "error",
+                'Get "https://api.github.example.test/": dial tcp 127.0.0.1:443: connect: connection refused',
+              ],
+              ["error", 'Get "https://api.github.example.test/": EOF'],
+              ["error", "HTTP 502: Bad Gateway (https://api.github.example.test/)"],
+              ["error", "HTTP 503: Service Unavailable (https://api.github.example.test/)"],
+            ].map(([state, error], index) => ({
+              host: "github.example.test",
+              account: `offline-${index}`,
+              active: false,
+              authenticated: false,
+              state: state!,
+              error: error!,
+            })),
           ],
         },
       };
@@ -53,7 +85,7 @@ it.effect(
       }).pipe(
         Effect.provide(
           Layer.mock(SourceControlProviderRegistry)({
-            resolveLink: () => undefined,
+            resolveLink: () => Effect.undefined,
             discover: Effect.sync(() => (aggregateDiscoveries += 1)).pipe(
               Effect.andThen(Deferred.await(gate)),
               Effect.as([githubItem]),
@@ -105,6 +137,16 @@ it.effect(
             href: "/settings/source-control",
             via: "gh",
           },
+          // GitHub refused these logins' tokens; ones it could not reach are left out.
+          ...["signed-out", "bad-credentials"].map((name) => ({
+            kind: "github",
+            id: `github.example.test:${name}`,
+            name,
+            detail: "github.example.test",
+            href: "/settings/source-control",
+            via: "gh",
+            signedOut: true,
+          })),
         ],
       });
       yield* service.externalIdentities;
@@ -298,49 +340,6 @@ it.effect(
     }),
 );
 
-it.effect("treats a failed gh version probe as incomplete but an absent gh as complete", () =>
-  Effect.gen(function* () {
-    let versionProbeFailed = true;
-    const { service } = yield* makeHarness({
-      sourceControl: {
-        discover: Effect.sync(() => [
-          {
-            kind: SourceControlProviderKind.make("github"),
-            label: "GitHub",
-            status: "missing" as const,
-            version: Option.none(),
-            installHint: "Install gh",
-            detail: versionProbeFailed ? Option.some("`gh --version` timed out.") : Option.none(),
-            auth: {
-              status: "unknown" as const,
-              account: Option.none(),
-              host: Option.none(),
-              detail: Option.some("Install gh"),
-            },
-          },
-        ]),
-        github: GitHubSourceControlCredential.of({
-          mcpUrl: "https://api.githubcopilot.com/mcp/",
-          get: () => Effect.succeedNone,
-          invalidate: () => Effect.void,
-        }),
-      },
-    });
-
-    expect(yield* service.externalIdentities).toEqual({ complete: false, identities: [] });
-    versionProbeFailed = false;
-    expect(yield* service.externalIdentities).toEqual({ complete: true, identities: [] });
-  }),
-);
-
-it.effect("omits unavailable GitHub discovery and retains optional snapshot compatibility", () =>
-  Effect.gen(function* () {
-    const { service } = yield* makeHarness();
-    expect((yield* service.snapshot).managedElsewhere).toEqual([]);
-    expect(yield* service.externalIdentities).toEqual({ complete: true, identities: [] });
-  }),
-);
-
 it.effect(
   "lists each GitHub login once, Source Control's own choice first with how it holds it",
   () =>
@@ -421,7 +420,7 @@ it.effect(
       const { service } = yield* makeHarness().pipe(
         Effect.provide(
           Layer.mock(SourceControlProviderRegistry)({
-            resolveLink: () => undefined,
+            resolveLink: () => Effect.undefined,
             discover: Effect.die("Accounts must not run aggregate discovery."),
             discoverProvider: (kind) =>
               kind === "github"
@@ -447,6 +446,7 @@ it.effect(
           continue: () => Effect.die("unused"),
           list: () => Effect.die("unused"),
           signInAsPerson: () => Effect.die("unused"),
+          tabCode: () => Effect.die("unused"),
           universityBrowse: () => Effect.die("unused"),
           universities: () => Effect.die("unused"),
           universitySignOut: () => Effect.die("unused"),

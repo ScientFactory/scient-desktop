@@ -1,9 +1,5 @@
 /** Test support for Pi adapter replay tests and extension-source fixtures. */
-export {
-  PI_PROVIDER,
-  piContinuationRequestsIfProvided,
-  type PiAdapterV2Options,
-} from "./server/adapter.ts";
+export { PI_PROVIDER, type PiAdapterV2Options } from "./server/adapter.ts";
 export {
   makePiRpcConnection,
   parsePiModelSlug,

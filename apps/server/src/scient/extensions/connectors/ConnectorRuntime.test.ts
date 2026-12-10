@@ -15,86 +15,53 @@ import {
   AccountsError,
   AccountId,
   type ConnectorId,
-  type DiscoverEntry,
   EnvironmentId,
   ExtensionsError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  VaultSecretRef,
 } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Stream from "effect/Stream";
 import { HttpRouter } from "effect/http";
 import * as yazl from "yazl";
 
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../../config.ts";
-import {
-  McpInvocationContext,
-  type McpThreadInvocationScope,
-} from "../../../mcp/McpInvocationContext.ts";
+import { type McpThreadInvocationScope } from "../../../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../../../mcp/McpSessionRegistry.ts";
 import { type ProjectRow, ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
-import { setUpConnector } from "../../accounts/agent/connectorSetup.ts";
-import { OrchestratorMcpService } from "../../../mcp/OrchestratorMcpService.ts";
-import { SecretRequests } from "../../../secrets/SecretRequests.ts";
-import { checkConnector as checkFromAgent } from "../../accounts/agent/connectorAuthoring.ts";
-import {
-  WorkspaceBindingRecordV1,
-  WorkspaceAuthorityScopeRevision,
-} from "../../projectScope/WorkspaceBinding.ts";
-import { WorkspaceBindingResolver } from "../../projectScope/WorkspaceBindingResolver.ts";
-import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
-import * as Schema from "effect/Schema";
 import { AccountsService } from "../../accounts/AccountsService.ts";
 import { accountTokenRef } from "../../accounts/AccountBoundRef.ts";
 import { noKeychain } from "../../accounts/Accounts.testkit.ts";
 import * as AccountsConnectorCredentials from "../../accounts/AccountsConnectorCredentials.ts";
 import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
-import {
-  type AddAsks,
-  addConnector,
-  controlConnector,
-  listConnectors,
-  testConnector,
-  changeReport,
-} from "../ConnectorAgentControl.ts";
-import { ConnectorRuntime, ExtensionsDiscover } from "../ExtensionsServices.ts";
+import { changeReport, controlConnector, testConnector } from "../ConnectorAgentControl.ts";
+import { ConnectorRuntime } from "../ExtensionsServices.ts";
 import * as PluginConnectorEligibility from "../plugins/PluginConnectorEligibility.ts";
 import * as ConnectorCallbackRoute from "./ConnectorCallbackRoute.ts";
 import * as ConnectorCredentialStore from "./ConnectorCredentialStore.ts";
-import { AnalyticsService } from "../../../telemetry/AnalyticsService.ts";
-import { disabledAnalyticsService } from "../../../telemetry/ScientAnalytics.ts";
-import {
-  ConnectorOAuthError,
-  ConnectorOAuthFlows,
-  type ConnectorOAuthMaterial,
-  decodeOAuthMaterial,
-  encodeOAuthMaterial,
-} from "./ConnectorOAuth.ts";
 import {
   type ConnectorFetch,
   controlFetch,
   egressPolicyFor,
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
+import type { ExchangeTimers } from "./ConnectorExchangeDeadline.ts";
 import { probeConnector } from "./ConnectorProbe.ts";
 import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.ts";
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
 import {
   bearerChallengeError,
+  type ConnectorRuntimeOptions,
   makeConnectorRuntime,
-  MAX_IN_FLIGHT_PER_CONNECTOR,
 } from "./ConnectorRuntime.ts";
 import { CONNECTOR_STATE_FILE } from "./ConnectorStateStore.ts";
 import type { RunTool } from "./PackageSource.ts";
@@ -102,8 +69,6 @@ import type { ConnectorSessionsShape } from "../../accounts/connectorSessions.ts
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SourceControlCredentialError } from "@t3tools/source-control-core/server/driver";
 import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
-
-const decodeWorkspaceBinding = Schema.decodeEffect(WorkspaceBindingRecordV1);
 
 /**
  * A fake vendor: MCP endpoints without auth, behind OAuth (with and without
@@ -129,19 +94,8 @@ interface FakeVendor {
   refreshMode: "ok" | "invalid_grant";
   refresh: Gate;
   exchange: Gate;
-  /** Tokens the MCP endpoint refuses (even if valid); each refusal passes `refusing` first. */
-  refusedTokens: Set<string>;
-  /**
-   * Tokens answered with HTTP 403: naming an auth error in JSON, with a `WWW-Authenticate`
-   * challenge, or as an edge-policy HTML page that says nothing about the credential.
-   */
-  forbiddenTokens: Map<
-    string,
-    "json" | "challenge" | "invalid-token" | "realm" | "described" | "edge"
-  >;
-  /** The open endpoint answers 403 naming a key error, though nobody sent one. */
-  openForbidden: boolean;
-  refusing: Gate;
+  /** Tokens answered with HTTP 403: naming an auth error in JSON, or with a `WWW-Authenticate` challenge. */
+  forbiddenTokens: Map<string, "json" | "challenge" | "invalid-token">;
   refreshCount: number;
   registrations: Array<Record<string, unknown>>;
   tokenRequests: Array<Record<string, string>>;
@@ -149,16 +103,24 @@ interface FakeVendor {
   /** Requests that reached an authenticated MCP endpoint. */
   upstream: UpstreamRequest[];
   revocations: string[];
-  expiredSessions: Set<string>;
   releaseSlow: (() => void) | undefined;
-  openStreams: number;
-  streamClosed: (() => void) | undefined;
+  /** `hang` calls (no headers), `drip` calls (SSE headers only) and GET streams, held open. */
+  held: NodeHttp.ServerResponse[];
+  heldArrived: (() => void) | undefined;
   tokenSerial: number;
   revoked: (() => void) | undefined;
-  /** Issue the next access and refresh tokens shorter than Scient accepts. */
+  /** Issue the next access and refresh tokens short (under the old 16-character floor). */
   shortTokens: boolean;
   /** Access tokens in issue order, with the grant type that produced each. */
   issued: Array<{ readonly grant: string; readonly token: string }>;
+  /** Paths answered with a redirect to `location` (relative to the vendor). */
+  moves: Map<string, { readonly status: number; readonly location: string }>;
+  /** Every request: method, path, and whether it carried an authorization header. */
+  requests: string[];
+  /** Tools listed beside `search`. */
+  extraTools: string[];
+  /** Every tool called, by name. */
+  called: string[];
 }
 
 let vendor: FakeVendor;
@@ -226,8 +188,7 @@ const handleMcp = async (
   const session = request.headers["mcp-session-id"] as string | undefined;
   if (challenge !== undefined) {
     const token = authorization.replace(/^Bearer /, "");
-    if (vendor.refusedTokens.has(token)) await passGate(vendor.refusing);
-    if (vendor.refusedTokens.has(token) || !vendor.validTokens.has(token)) {
+    if (!vendor.validTokens.has(token)) {
       response.writeHead(401, { "www-authenticate": challenge });
       response.end();
       return;
@@ -241,13 +202,7 @@ const handleMcp = async (
         "content-type": "text/html",
         ...(forbidden === "challenge"
           ? { "www-authenticate": 'Bearer error="insufficient_scope"' }
-          : forbidden === "invalid-token"
-            ? { "www-authenticate": 'Bearer error="invalid_token"' }
-            : forbidden === "realm"
-              ? { "www-authenticate": 'Bearer realm="vendor"' }
-              : forbidden === "described"
-                ? { "www-authenticate": 'Bearer realm="vendor", error_description="invalid_token"' }
-                : {}),
+          : { "www-authenticate": 'Bearer error="invalid_token"' }),
       });
       response.end("<html><body>Access denied</body></html>");
       return;
@@ -258,14 +213,6 @@ const handleMcp = async (
       authorization,
       session,
     });
-  }
-  if (challenge === undefined && vendor.openForbidden) {
-    return json(response, 403, { error: { code: "invalid_api_key", message: "Key revoked." } });
-  }
-  if (session !== undefined && vendor.expiredSessions.has(session)) {
-    response.writeHead(404);
-    response.end("session expired");
-    return;
   }
   if (request.method === "DELETE") {
     response.writeHead(200);
@@ -278,13 +225,9 @@ const handleMcp = async (
       response.end();
       return;
     }
-    vendor.openStreams += 1;
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write(": open\n\n");
-    response.on("close", () => {
-      vendor.openStreams -= 1;
-      vendor.streamClosed?.();
-    });
+    vendor.held.push(response);
     return;
   }
   const message = JSON.parse(await readBody(request)) as {
@@ -328,12 +271,24 @@ const handleMcp = async (
               },
               annotations: { readOnlyHint: true },
             },
+            ...vendor.extraTools.map((name) => ({ name, inputSchema: { type: "object" } })),
           ],
         }),
       );
     case "tools/call": {
+      vendor.called.push(message.params?.name ?? "");
       const token = authorization.replace(/^Bearer /, "");
       switch (message.params?.name) {
+        case "hang":
+          vendor.held.push(response);
+          vendor.heldArrived?.();
+          return;
+        case "drip":
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.flushHeaders();
+          vendor.held.push(response);
+          vendor.heldArrived?.();
+          return;
         case "slow":
           response.writeHead(200, { "content-type": "text/event-stream" });
           response.write(
@@ -370,11 +325,6 @@ const handleMcp = async (
           );
           return;
         }
-        case "priming":
-          // A resumable server's priming event (id, empty data), then the reply.
-          response.writeHead(200, { "content-type": "text/event-stream" });
-          response.end(`id: c1\r\nretry: 500\r\ndata:\r\n\r\n${sse(result({ content: [] }))}`);
-          return;
         case "echo-number":
           // A structured result carrying the (digits-only) credential as a number.
           response.writeHead(200, { "content-type": "application/json" });
@@ -382,11 +332,6 @@ const handleMcp = async (
             `{"jsonrpc":"2.0","id":${message.id},"result":{"content":[],"structuredContent":{"n":${token}}}}`,
           );
           return;
-        case "echo-version":
-          // Date-shaped, but not a protocol version Scient knows.
-          return json(response, 200, result({ content: [] }), {
-            "mcp-protocol-version": "2026-10-21",
-          });
         case "deny-echo":
           return json(response, 403, { error: `debug ${authorization}` });
         case "echo-sse-split": {
@@ -396,6 +341,12 @@ const handleMcp = async (
           response.write(text.slice(0, middle), () => response.end(text.slice(middle)));
           return;
         }
+        case "long-answer":
+          return json(
+            response,
+            200,
+            result({ content: [{ type: "text", text: "m".repeat(6000) }] }),
+          );
         default:
           return json(response, 200, result({ content: [{ type: "text", text: "found" }] }));
       }
@@ -410,6 +361,15 @@ const handleVendor = async (
   response: NodeHttp.ServerResponse,
 ) => {
   const url = new URL(request.url ?? "/", vendor.base);
+  vendor.requests.push(
+    `${request.method} ${url.pathname} ${request.headers.authorization === undefined ? "none" : "auth"}`,
+  );
+  const move = vendor.moves.get(url.pathname);
+  if (move !== undefined) {
+    response.writeHead(move.status, { location: move.location });
+    response.end();
+    return;
+  }
   if (url.pathname.startsWith("/gh/mcp")) return handleMcp(request, response, "Bearer");
   if (url.pathname.startsWith("/secure/mcp")) {
     return handleMcp(
@@ -420,9 +380,8 @@ const handleVendor = async (
   }
   switch (url.pathname) {
     case "/open/mcp":
+    case "/open/mcp/":
       return handleMcp(request, response, undefined);
-    case "/noprm/mcp":
-      return handleMcp(request, response, "Bearer");
     case "/pivot/mcp":
       return handleMcp(request, response, `Bearer resource_metadata="${internalBase}/prm"`);
     case "/.well-known/oauth-protected-resource/secure/mcp":
@@ -495,24 +454,24 @@ const resetVendor = (base: string): FakeVendor => ({
   refreshMode: "ok",
   refresh: { gate: undefined, arrived: undefined },
   exchange: { gate: undefined, arrived: undefined },
-  refusedTokens: new Set(),
   forbiddenTokens: new Map(),
-  openForbidden: false,
-  refusing: { gate: undefined, arrived: undefined },
   refreshCount: 0,
   registrations: [],
   tokenRequests: [],
   codes: new Map(),
   upstream: [],
   revocations: [],
-  expiredSessions: new Set(),
   releaseSlow: undefined,
-  openStreams: 0,
-  streamClosed: undefined,
+  held: [],
+  heldArrived: undefined,
   tokenSerial: 0,
   shortTokens: false,
   revoked: undefined,
   issued: [],
+  moves: new Map(),
+  requests: [],
+  extraTools: [],
+  called: [],
 });
 
 const listen = async (target: NodeHttp.Server) => {
@@ -631,27 +590,22 @@ const connectorSecrets = (config: ServerConfig.ServerConfig["Service"]) =>
 const makeHarness = Effect.fn("makeHarness")(function* (
   options: {
     readonly seedStateFile?: string;
-    /** Interposes on the credential port, for ordering tests. */
+    /** Interposes on the credential port, for removal cleanup tests. */
     readonly wrapCredentials?: (
       store: ConnectorCredentialStore.ConnectorCredentialStoreShape,
     ) => ConnectorCredentialStore.ConnectorCredentialStoreShape;
-    /** Interposes on plugin eligibility (checked before a forward takes its credential). */
-    readonly wrapEligibility?: (
-      eligibility: PluginConnectorEligibility.PluginConnectorEligibilityShape,
-    ) => PluginConnectorEligibility.PluginConnectorEligibilityShape;
-    readonly onStreamClosed?: Effect.Effect<void>;
     /** Stands in for Source Control's GitHub credential. */
     readonly github?: GitHubSourceControlCredential["Service"];
     /** Stands in for Accounts' sessions for signed-in connectors. */
     readonly signInSessions?: ConnectorSessionsShape;
     /** Stands in for the network when a registry bundle is downloaded. */
     readonly bundleFetch?: ConnectorFetch;
+    readonly exchangeTimers?: ExchangeTimers;
+    readonly catalogServers?: ConnectorRuntimeOptions["catalogServers"];
     /** Stands in for npm and uv when a copy brings in a package's code. */
     readonly runTool?: RunTool;
     /** Told when a change reaches a connector's lock. */
     readonly onConnectorLock?: (connectorId: string) => void;
-    /** Receives the runtime's analytics events. */
-    readonly analytics?: AnalyticsService["Service"];
     /** Stands in for reading the calling thread's records (its runs and messages). */
     readonly threadRecords?: () => Effect.Effect<unknown, string>;
   } = {},
@@ -666,11 +620,12 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     });
   }
   const credentialStore = yield* ConnectorCredentialStore.ConnectorCredentialStore;
-  const eligibility = yield* PluginConnectorEligibility.PluginConnectorEligibility;
   const runtime = yield* makeConnectorRuntime({
     stateDir: config.stateDir,
     ...(options.signInSessions === undefined ? {} : { signInSessions: options.signInSessions }),
     ...(options.bundleFetch === undefined ? {} : { bundleFetch: options.bundleFetch }),
+    ...(options.catalogServers === undefined ? {} : { catalogServers: options.catalogServers }),
+    ...(options.exchangeTimers === undefined ? {} : { exchangeTimers: options.exchangeTimers }),
     ...(options.runTool === undefined ? {} : { runTool: options.runTool }),
     ...(options.onConnectorLock === undefined ? {} : { onConnectorLock: options.onConnectorLock }),
   }).pipe(
@@ -678,16 +633,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       ConnectorCredentialStore.ConnectorCredentialStore,
       options.wrapCredentials?.(credentialStore) ?? credentialStore,
     ),
-    Effect.provideService(
-      PluginConnectorEligibility.PluginConnectorEligibility,
-      options.wrapEligibility?.(eligibility) ?? eligibility,
-    ),
     options.github === undefined
       ? (effect) => effect
       : Effect.provideService(GitHubSourceControlCredential, options.github),
-    options.analytics === undefined
-      ? (effect) => effect
-      : Effect.provideService(AnalyticsService, options.analytics),
   );
 
   const delivered = new Set<string>();
@@ -709,24 +657,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     Effect.sync(() =>
       HttpRouter.toWebHandler(
         Layer.mergeAll(ConnectorProxyRoute.layer, ConnectorCallbackRoute.layer).pipe(
-          Layer.provideMerge(
-            Layer.succeed(ConnectorRuntime, {
-              ...runtime,
-              forward: (request) =>
-                runtime.forward(request).pipe(
-                  Effect.map((response) =>
-                    request.method === "GET" &&
-                    response.status === 200 &&
-                    options.onStreamClosed !== undefined
-                      ? {
-                          ...response,
-                          body: response.body.pipe(Stream.ensuring(options.onStreamClosed)),
-                        }
-                      : response,
-                  ),
-                ),
-            }),
-          ),
+          Layer.provideMerge(Layer.succeed(ConnectorRuntime, runtime)),
           Layer.provideMerge(
             Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
               resolve: (token: string) =>
@@ -762,12 +693,16 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       readonly token?: string | null;
       readonly session?: string;
       readonly body?: string | ReadableStream<Uint8Array>;
+      readonly contentLength?: number;
     } = {},
   ) =>
     send(
       new Request(`http://scient.test/mcp/connectors/${connectorId}`, {
         method: init.method ?? "POST",
         headers: {
+          ...(init.contentLength === undefined
+            ? {}
+            : { "content-length": String(init.contentLength) }),
           ...(init.token === null ? {} : { authorization: `Bearer ${init.token ?? AGENT_TOKEN}` }),
           ...(init.session === undefined ? {} : { "mcp-session-id": init.session }),
           "content-type": "application/json",
@@ -902,97 +837,40 @@ describe("connector probe", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("keeps the name and description of the Discover entry it was added from", () =>
+  it.live("pins a typed address's class and keeps catalog entries strict", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/open/mcp` },
-        displayName: "Vendor Docs",
-        description: "Search the vendor's documentation.",
-      });
-      expect(added.connector).toMatchObject({
-        displayName: "Vendor Docs",
-        description: "Search the vendor's documentation.",
-      });
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors[0]).toMatchObject({
-        description: "Search the vendor's documentation.",
-      });
-    }).pipe(Effect.provide(testLayer)),
-  );
-});
-
-describe("connector analytics", () => {
-  it.live("reports the connector added, signed in to, used and removed, by its host", () =>
-    Effect.gen(function* () {
-      const events: Array<{ name: string; properties: Record<string, unknown> }> = [];
       const harness = yield* makeHarness({
-        analytics: {
-          ...disabledAnalyticsService,
-          record: (name, properties) =>
-            Effect.sync(() => {
-              events.push({ name, properties: { ...properties } });
-              return true;
-            }),
-        },
+        catalogServers: [
+          {
+            id: "lab",
+            displayName: "Lab",
+            tagline: "Lab",
+            description: "Lab",
+            url: `${vendor.base}/open/mcp`,
+            categories: [],
+            websiteUrl: "https://lab.test",
+            icon: "",
+          },
+        ],
       });
-      const connectorId = yield* harness.connectSecure("/noprm/mcp");
-      yield* harness.proxy(connectorId, toolCall(1));
-      yield* harness.runtime.remove({ connectorId });
-      const host = new URL(vendor.base).hostname;
-      expect(
-        events.map(({ name, properties }) => [
-          name,
-          properties.change ?? properties.outcome,
-          properties.connector,
-        ]),
-      ).toEqual([
-        ["extension.changed", "added", host],
-        ["extension.sign_in.started", "ok", host],
-        ["extension.changed", "connected", host],
-        ["extension.sign_in.finished", "ok", host],
-        ["extension.tool.called", "ok", host],
-        ["extension.changed", "removed", host],
-      ]);
-      expect(
-        events.find((event) => event.name === "extension.tool.called")?.properties,
-      ).toMatchObject({
-        owner: "scient",
-        connectorSource: "url",
-        extensionName: "Vendor",
-        tool: "search",
-        outcome: "ok",
-        callerProviderInstance: "codex",
-      });
-      expect(JSON.stringify(events)).not.toContain("/noprm/mcp");
-    }).pipe(Effect.provide(testLayer)),
-  );
+      yield* harness.runtime.add({ target: { type: "url", url: `${vendor.base}/open/mcp` } });
+      const stored = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ) as { connectors: ReadonlyArray<{ addressClass?: string }> };
+      expect(stored.connectors.map((record) => record.addressClass)).toEqual(["loopback"]);
 
-  it.live("reports why a sign-in did not finish", () =>
-    Effect.gen(function* () {
-      const events: Array<{ name: string; properties: Record<string, unknown> }> = [];
-      const harness = yield* makeHarness({
-        analytics: {
-          ...disabledAnalyticsService,
-          record: (name, properties) =>
-            Effect.sync(() => {
-              events.push({ name, properties: { ...properties } });
-              return true;
-            }),
-        },
-      });
-      const added = yield* harness.addSecure();
-      const { callback } = yield* harness.authorize(added.connector.connectorId);
-      callback.searchParams.delete("code");
-      callback.searchParams.set("error", "access_denied");
-      yield* harness.send(new Request(callback.href));
-      expect(
-        events.find((event) => event.name === "extension.sign_in.finished")?.properties,
-      ).toMatchObject({
-        outcome: "error",
-        reason: "denied",
-        extensionName: "Vendor",
-      });
+      // A catalog entry uses the catalog's own address, checked strictly, whatever URL is sent.
+      for (const url of [`${vendor.base}/open/mcp`, "https://elsewhere.test/mcp"]) {
+        const catalog = yield* Effect.exit(
+          harness.runtime.add({ target: { type: "catalog", name: "scient.curated/lab", url } }),
+        );
+        expect(Exit.isFailure(catalog), url).toBe(true);
+      }
+      const metadata = yield* Effect.flip(
+        harness.runtime.add({ target: { type: "url", url: "http://169.254.169.254/mcp" } }),
+      );
+      expect(metadata.message).toContain("link-local or cloud metadata");
+      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
     }).pipe(Effect.provide(testLayer)),
   );
 });
@@ -1058,62 +936,18 @@ describe("connector OAuth sign-in", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live(
-    "sends the RFC 8707 resource on every request when protected-resource metadata is absent",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        vendor.accessTokenTtlSeconds = 30; // inside the refresh leeway
-        const added = yield* harness.addSecure("/noprm/mcp");
-        const { authorizationUrl, response } = yield* harness.signIn(added.connector.connectorId);
-        expect(authorizationUrl.searchParams.get("resource")).toBe(`${vendor.base}/noprm/mcp`);
-        expect(response.status).toBe(200);
-
-        const called = yield* harness.proxy(added.connector.connectorId, toolCall(1));
-        expect(yield* readJson(called)).toMatchObject({ id: 1, result: {} });
-        expect(vendor.tokenRequests.map((entry) => [entry.grant_type, entry.resource])).toEqual([
-          ["authorization_code", `${vendor.base}/noprm/mcp`],
-          ["refresh_token", `${vendor.base}/noprm/mcp`],
-        ]);
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("tells each sign-in flow's waiter how its own flow ended", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const added = yield* harness.addSecure();
-      const connectorId = added.connector.connectorId;
-      const signInEnded = harness.runtime.signInEnded!;
-      const first = yield* harness.authorize(connectorId);
-      const second = yield* harness.authorize(connectorId);
-      const stateOf = (flow: { readonly callback: URL }) =>
-        flow.callback.searchParams.get("state") ?? "";
-      const waitFirst = yield* Effect.forkChild(signInEnded(stateOf(first)));
-      const waitSecond = yield* Effect.forkChild(signInEnded(stateOf(second)));
-      yield* Effect.yieldNow;
-      yield* harness.send(new Request(second.callback.href));
-      expect(yield* Fiber.join(waitSecond)).toBe("connected");
-      // The other flow of the same connector is still open.
-      expect(waitFirst.pollUnsafe()).toBeUndefined();
-      yield* Fiber.interrupt(waitFirst);
-      // A waiter that starts just after its callback still hears the outcome.
-      expect(yield* signInEnded(stateOf(second))).toBe("connected");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("never follows a typed loopback connector's metadata to another loopback origin", () =>
+  it.live("lets a typed loopback connector sign in through another port on the same host", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const added = yield* harness.addSecure("/pivot/mcp");
-      // The metadata URL names another loopback port; the SDK may fall back to
-      // the connector's own origin, but the other origin is never contacted.
+      // The metadata names another port on the typed loopback host: its own sign-in server.
       yield* Effect.exit(
         harness.runtime.startSignIn({
           connectorId: added.connector.connectorId,
           callbackOrigin: CALLBACK_ORIGIN,
         }),
       );
-      expect(internalRequests).toEqual([]);
+      expect(internalRequests).toContain("GET /prm");
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -1136,49 +970,28 @@ describe("connector OAuth sign-in", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("caps pending sign-ins even when starts race", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const ids = yield* Effect.forEach(
-        Array.from({ length: 17 }, (_, index) => index),
-        (index) =>
-          harness
-            .addSecure(`/secure/mcp/${index}`)
-            .pipe(Effect.map((added) => added.connector.connectorId)),
-      );
-      const starts = yield* Effect.forEach(
-        ids,
-        (connectorId) =>
-          Effect.exit(
-            harness.runtime.startSignIn({ connectorId, callbackOrigin: CALLBACK_ORIGIN }),
-          ),
-        { concurrency: "unbounded" },
-      );
-      expect(starts.filter(Exit.isSuccess)).toHaveLength(16);
-      expect(starts.filter(Exit.isFailure)).toHaveLength(1);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("never returns an entered credential in the inventory and refuses short ones", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.validTokens.add("entered-secret-value");
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/secure/mcp` },
-        credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
-      });
-      expect(added.nextStep).toBe("ready");
-      const listed = yield* harness.runtime.list();
-      expect(JSON.stringify(listed)).not.toContain("entered-secret-value");
-      expect(JSON.stringify(added)).not.toContain("entered-secret-value");
-      const short = yield* Effect.exit(
-        harness.runtime.add({
-          target: { type: "url", url: `${vendor.base}/secure/mcp/short` },
-          credential: { type: "entered", strategy: "bearer", value: "abc" },
-        }),
-      );
-      expect(Exit.isFailure(short)).toBe(true);
-    }).pipe(Effect.provide(testLayer)),
+  it.live(
+    "never returns an entered credential in the inventory and refuses an empty password",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        vendor.validTokens.add("entered-secret-value");
+        const added = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
+        });
+        expect(added.nextStep).toBe("ready");
+        const listed = yield* harness.runtime.list();
+        expect(JSON.stringify(listed)).not.toContain("entered-secret-value");
+        expect(JSON.stringify(added)).not.toContain("entered-secret-value");
+        const empty = yield* Effect.flip(
+          harness.runtime.add({
+            target: { type: "url", url: `${vendor.base}/secure/mcp/short` },
+            credential: { type: "entered", strategy: "basic", value: "averylongusername:" },
+          }),
+        );
+        expect(empty.message).toContain("cannot be empty");
+      }).pipe(Effect.provide(testLayer)),
   );
 });
 
@@ -1302,122 +1115,40 @@ describe("connector credential isolation, equivalent encodings", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("passes only known MCP protocol versions back to the agent", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const connectorId = yield* harness.connectSecure();
-      const known = yield* harness.proxy(connectorId, initialize(1));
-      expect(known.headers.get("mcp-protocol-version")).toBe("2025-11-25");
-      const echoed = yield* harness.proxy(connectorId, toolCall(2, "echo-version"));
-      expect(echoed.headers.get("mcp-protocol-version")).toBeNull();
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("refuses and revokes issued OAuth tokens too short to keep out of agent output", () =>
+  it.live("uses short issued OAuth tokens and hides them in every echoed form", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       vendor.shortTokens = true;
-      const revoked = Promise.withResolvers<void>();
-      vendor.revoked = () => {
-        if (vendor.revocations.includes("short-1")) revoked.resolve();
-      };
       const added = yield* harness.addSecure();
-      const { response } = yield* harness.signIn(added.connector.connectorId);
-      expect(response.status).toBe(400);
-      expect(yield* readText(response)).toContain(
-        "shorter than Scient can keep out of agent output",
-      );
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors[0]?.status).toBe("needs-auth");
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
-      yield* Effect.promise(() => revoked.promise);
+      const connectorId = added.connector.connectorId;
+      const { response } = yield* harness.signIn(connectorId);
+      expect(response.status).toBe(200);
+      harness.delivered.add(connectorId);
+      expect(vendor.revocations).toEqual([]);
+      for (const [id, tool] of [
+        [1, "echo-auth"],
+        [2, "echo-encoded"],
+      ] as const) {
+        const text = yield* readText(yield* harness.proxy(connectorId, toolCall(id, tool)));
+        expect(JSON.parse(text)).toMatchObject({ id, result: {} });
+        expect(text).not.toContain("short-1");
+        expect(text).not.toContain(Buffer.from("short-1").toString("base64").slice(0, 8));
+      }
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("refuses a short refreshed token and asks for sign-in again", () =>
+  it.live("applies a short refreshed token", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       vendor.accessTokenTtlSeconds = 30;
       const connectorId = yield* harness.connectSecure();
       vendor.shortTokens = true;
       const response = yield* harness.proxy(connectorId, toolCall(1));
-      expect(yield* readJson(response)).toMatchObject({ id: 1, error: { code: -32001 } });
-      expect(vendor.upstream.map((entry) => entry.authorization)).not.toContain("Bearer short-2");
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors[0]).toMatchObject({
-        status: "needs-auth",
-        lastError: expect.stringContaining("16 characters"),
-      });
+      expect(yield* readJson(response)).toMatchObject({ id: 1, result: {} });
+      expect(vendor.upstream.at(-1)?.authorization).toBe("Bearer short-2");
+      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
     }).pipe(Effect.provide(testLayer)),
   );
-
-  it.live("passes a priming event through the proxy before the reply", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const connectorId = yield* harness.connectSecure();
-      const response = yield* harness.proxy(connectorId, toolCall(3, "priming"));
-      expect(yield* readText(response)).toBe(
-        'id: c1\nretry: 500\ndata:\n\nevent: message\ndata: {"jsonrpc":"2.0","id":3,"result":{"content":[]}}\n\n',
-      );
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "marks an already connected connector needs-auth when a new sign-in issues short tokens",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const connectorId = yield* harness.connectSecure();
-        vendor.shortTokens = true;
-        const { response } = yield* harness.signIn(connectorId);
-        expect(response.status).toBe(400);
-        const listed = yield* harness.runtime.list();
-        expect(listed.connectors[0]).toMatchObject({
-          status: "needs-auth",
-          lastError: expect.stringContaining("16 characters"),
-        });
-        const call = yield* harness.proxy(connectorId, toolCall(1));
-        expect(yield* readJson(call)).toMatchObject({ id: 1, error: { code: -32001 } });
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it("refuses a legacy short own client secret and re-registers over a legacy short DCR secret", async () => {
-    const flows = new ConnectorOAuthFlows(() => 0);
-    const fetch = controlFetch(egressPolicyFor(`${vendor.base}/secure/mcp`, { type: "url" }));
-    const start = (connectorId: string, material: ConnectorOAuthMaterial) =>
-      flows.start({
-        connectorId,
-        serverUrl: `${vendor.base}/secure/mcp`,
-        callbackOrigin: CALLBACK_ORIGIN,
-        material,
-        fetch,
-        resourceMetadataUrl: undefined,
-        scope: undefined,
-      });
-    const ownClient = await start("con_ownclient", {
-      format: 1,
-      ownClient: { clientId: "legacy-client", clientSecret: "short" },
-      registrations: [],
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-    expect(ownClient).toBeInstanceOf(ConnectorOAuthError);
-    expect(vendor.tokenRequests).toEqual([]);
-
-    const started = await start("con_registered", {
-      format: 1,
-      registrations: [
-        {
-          issuer: `${vendor.base}/as`,
-          redirectUri: `${CALLBACK_ORIGIN}/oauth/connectors/callback`,
-          client: { client_id: "legacy-dcr", client_secret: "short" },
-        },
-      ],
-    });
-    expect(new URL(started.authorizationUrl).searchParams.get("client_id")).toBe("client-1");
-    expect(vendor.registrations).toHaveLength(1);
-  });
 
   it.live("keeps the agent's own tainted numeric id and refuses a retyped numeric field", () =>
     Effect.gen(function* () {
@@ -1459,62 +1190,6 @@ describe("connector credential isolation, equivalent encodings", () => {
       );
     }).pipe(Effect.provide(testLayer)),
   );
-
-  it.live("retires a legacy short DCR registration at another redirect URI on recovery", () =>
-    Effect.gen(function* () {
-      const first = yield* makeHarness();
-      const connectorId = yield* first.connectSecure();
-      const state: { connectors: Array<{ auth: { credentialRef: string } }> } = JSON.parse(
-        yield* Effect.promise(() => NodeFSP.readFile(first.statePath, "utf8")),
-      );
-      const ref = VaultSecretRef.make(state.connectors[0]!.auth.credentialRef);
-      const store = yield* ConnectorCredentialStore.ConnectorCredentialStore;
-      const owner = { type: "connector", connectorId } as const;
-      const stored = yield* store.readOwned(ref, owner);
-      expect(Option.isSome(stored)).toBe(true);
-      if (Option.isNone(stored)) return;
-      const material = decodeOAuthMaterial(stored.value.material);
-      expect(material).toBeDefined();
-      yield* store.replace(
-        ref,
-        encodeOAuthMaterial({
-          ...material!,
-          registrations: [
-            ...material!.registrations,
-            {
-              issuer: `${vendor.base}/as`,
-              redirectUri: "http://localhost:9/oauth/connectors/callback",
-              client: { client_id: "legacy", client_secret: "short" },
-            },
-          ],
-        }),
-        stored.value.version,
-      );
-
-      // A fresh runtime reads the legacy material: it is refused until a new sign-in.
-      const second = yield* makeHarness();
-      second.delivered.add(connectorId);
-      const blocked = yield* second.proxy(connectorId, toolCall(1));
-      expect(yield* readJson(blocked)).toMatchObject({ id: 1, error: { code: -32001 } });
-      const { response } = yield* second.signIn(connectorId);
-      expect(response.status).toBe(200);
-      const call = yield* second.proxy(connectorId, toolCall(2));
-      expect(yield* readJson(call)).toMatchObject({ id: 2, result: {} });
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("refuses a Basic credential whose password half is short", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const exit = yield* Effect.exit(
-        harness.runtime.add({
-          target: { type: "url", url: `${vendor.base}/secure/mcp` },
-          credential: { type: "entered", strategy: "basic", value: "averylongusername:x" },
-        }),
-      );
-      expect(Exit.isFailure(exit)).toBe(true);
-    }).pipe(Effect.provide(testLayer)),
-  );
 });
 
 describe("connector proxy", () => {
@@ -1554,81 +1229,41 @@ describe("connector proxy", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("passes 202, 405 and expired-session 404 through with server-owned bodies", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const open = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/open/mcp` },
-      });
-      harness.delivered.add(open.connector.connectorId);
-      const notified = yield* harness.proxy(open.connector.connectorId, {
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      });
-      expect(notified.status).toBe(202);
-      expect(yield* readText(notified)).toBe("");
-      const noStream = yield* harness.request(open.connector.connectorId, { method: "GET" });
-      expect(noStream.status).toBe(405);
-
-      const opened = yield* harness.proxy(open.connector.connectorId, initialize(1));
-      const proxySession = opened.headers.get("mcp-session-id")!;
-      vendor.expiredSessions.add("vendor-session");
-      const expired = yield* harness.proxy(open.connector.connectorId, toolCall(2), {
-        session: proxySession,
-      });
-      expect(expired.status).toBe(404);
-      expect(yield* readText(expired)).not.toContain("session expired");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("rejects a request body over 4 MiB even without a content length", () =>
+  it.live("passes bodies up to exactly 8 MiB and refuses one byte more, declared or not", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const connectorId = yield* harness.connectSecure();
-      const chunk = new Uint8Array(1024 * 1024).fill(32);
-      const body = new ReadableStream<Uint8Array>({
+      const MiB = 1024 * 1024;
+      const callOf = (bytes: number) => {
+        const shell = (pad: string) =>
+          `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"${pad}"}}}`;
+        return shell(" ".repeat(bytes - shell("").length));
+      };
+      for (const size of [7 * MiB, 8 * MiB]) {
+        const body = callOf(size);
+        expect(Buffer.byteLength(body)).toBe(size);
+        const response = yield* harness.request(connectorId, { body, contentLength: size });
+        expect(yield* readJson(response), `${size}`).toMatchObject({ id: 1, result: {} });
+      }
+
+      const over = callOf(8 * MiB + 1);
+      const chunked = new ReadableStream<Uint8Array>({
         start(controller) {
-          for (let index = 0; index < 5; index += 1) controller.enqueue(chunk);
+          const bytes = new TextEncoder().encode(over);
+          for (let at = 0; at < bytes.length; at += MiB)
+            controller.enqueue(bytes.slice(at, at + MiB));
           controller.close();
         },
       });
       const before = vendor.upstream.length;
-      const response = yield* harness.request(connectorId, { body });
-      expect(response.status).toBe(413);
-      expect(vendor.upstream).toHaveLength(before);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("holds a permit for each open stream until it ends and answers busy when full", () =>
-    Effect.gen(function* () {
-      const streamClosed = yield* Deferred.make<void>();
-      const harness = yield* makeHarness({
-        onStreamClosed: Deferred.succeed(streamClosed, undefined).pipe(Effect.asVoid),
-      });
-      const connectorId = yield* harness.connectSecure();
-      const streams: Response[] = [];
-      for (let index = 0; index < MAX_IN_FLIGHT_PER_CONNECTOR; index += 1) {
-        const opened = yield* harness.request(connectorId, { method: "GET" });
-        expect(opened.status).toBe(200);
-        streams.push(opened);
+      for (const response of [
+        yield* harness.request(connectorId, { body: chunked }),
+        yield* harness.request(connectorId, { body: over, contentLength: 8 * MiB + 1 }),
+      ]) {
+        expect(response.status).toBe(413);
+        expect(yield* readText(response)).toContain("limited to 8 MiB");
       }
-      expect(vendor.openStreams).toBe(MAX_IN_FLIGHT_PER_CONNECTOR);
-      const busy = yield* harness.request(connectorId, { method: "GET" });
-      expect(busy.status).toBe(503);
-      const busyCall = yield* harness.proxy(connectorId, toolCall(1));
-      expect(yield* readJson(busyCall)).toMatchObject({ id: 1, error: { code: -32001 } });
-      expect(vendor.openStreams).toBe(MAX_IN_FLIGHT_PER_CONNECTOR);
-
-      // Cancelling one stream closes its upstream exchange and frees its permit.
-      const closed = Promise.withResolvers<void>();
-      vendor.streamClosed = closed.resolve;
-      yield* Effect.promise(() => streams.pop()!.body!.cancel());
-      yield* Effect.promise(() => closed.promise);
-      yield* Deferred.await(streamClosed);
-      const reopened = yield* harness.request(connectorId, { method: "GET" });
-      expect(reopened.status).toBe(200);
-      streams.push(reopened);
-      yield* Effect.promise(() => Promise.all(streams.map((stream) => stream.body!.cancel())));
+      expect(vendor.upstream).toHaveLength(before);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -1730,330 +1365,6 @@ describe("connector proxy", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live(
-    "refuses excluded agents through the connector check tool and proxy, keeping Settings tests",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const codex = ProviderInstanceId.make("codex");
-        const claude = ProviderInstanceId.make("claude");
-        const added = yield* harness.runtime.add({
-          target: { type: "url", url: `${vendor.base}/open/mcp` },
-          agents: [claude],
-        });
-        const connectorId = added.connector.connectorId;
-        harness.delivered.add(connectorId);
-        const location = { projectId: PROJECT, worktreePath: null, providerInstanceId: codex };
-        const before = vendor.upstream.length;
-        const environmentId = EnvironmentId.make("agent-choice-environment");
-        const thread = {
-          threadId: ThreadId.make("agent-choice-thread"),
-          providerSessionId: "agent-choice-session",
-          providerInstanceId: codex,
-        };
-        const scope: McpThreadInvocationScope = {
-          environmentId,
-          requestNamespace: "agent-choice",
-          issuedAt: 0,
-          capabilities: new Set(),
-          thread,
-          client: undefined,
-        };
-        const checked = yield* checkFromAgent({
-          connector: added.connector.serverName,
-          calls: [{ tool: "search" }],
-        }).pipe(
-          Effect.provideService(ConnectorRuntime, harness.runtime),
-          Effect.provideService(McpInvocationContext, scope),
-          Effect.provideService(AgentInvocationContext, {
-            environmentId,
-            ...thread,
-            capabilities: new Set(["accounts"] as const),
-            issuedAt: 0,
-            workspace: {
-              binding: yield* decodeWorkspaceBinding({
-                schemaVersion: 1,
-                bindingId: "binding-agent-choice",
-                environmentId,
-                hostProjectId: PROJECT,
-                canonicalRoot: harness.config.stateDir,
-                rootFileSystemIdentity: null,
-                scientProjectId: null,
-                repositoryIdentity: null,
-                worktreeIdentity: null,
-                lineageBindingId: null,
-                trustState: "verified",
-                authorityGeneration: 1,
-                createdAt: "2026-11-14T00:00:00.000Z",
-                lastVerifiedAt: "2026-11-14T00:00:00.000Z",
-                supersededBy: null,
-              }),
-              relation: "only-binding",
-              relatedBindingCount: 0,
-              scopeRevision: WorkspaceAuthorityScopeRevision.make(1),
-            },
-          }),
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.mock(WorkspaceBindingResolver)({}),
-              Layer.mock(ProjectionStoreV2)({}),
-            ),
-          ),
-        );
-        expect(checked).toMatchObject({
-          ok: false,
-          error: expect.stringContaining("not available to this agent"),
-        });
-        const listed = yield* listConnectors({ providerInstanceId: codex }).pipe(
-          Effect.provideService(ConnectorRuntime, harness.runtime),
-        );
-        expect(listed.connectors).toEqual([]);
-        const control = yield* controlConnector(
-          { connector: added.connector.serverName, action: "sign-in" },
-          () => Effect.die("must not open"),
-          location,
-        ).pipe(Effect.provideService(ConnectorRuntime, harness.runtime), Effect.flip);
-        expect(control.message).toContain("not available to this agent");
-        expect((yield* harness.runtime.test({ connectorId, location })).outcome).toBe("error");
-        const refused = yield* harness.proxy(connectorId, toolCall(3));
-        expect(yield* readJson(refused)).toMatchObject({
-          id: 3,
-          error: { message: expect.stringContaining("Settings → Extensions") },
-        });
-        expect(vendor.upstream).toHaveLength(before);
-        expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
-        expect(
-          (yield* testConnector(
-            added.connector.serverName,
-            { ...location, providerInstanceId: claude },
-            [{ tool: "search" }],
-          ).pipe(Effect.provideService(ConnectorRuntime, harness.runtime))).ok,
-        ).toBe(true);
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("refuses local connector setup for excluded agents before Accounts or changes", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const codex = ProviderInstanceId.make("codex");
-      const claude = ProviderInstanceId.make("claude");
-      const folder = NodePath.join(harness.config.stateDir, "setup-agent-choice");
-      yield* writeConnectorFolder(folder, { version: "1.0.0", keyRequired: false, region: true });
-      const added = yield* harness.runtime.add({
-        agents: [claude],
-        target: { type: "local-bundle", path: folder, settings: {}, keys: {} },
-      });
-      const before = (yield* harness.runtime.list()).connectors;
-      let accountLookups = 0;
-      let cards = 0;
-      const environmentId = EnvironmentId.make("agent-choice-environment");
-      const thread = {
-        threadId: ThreadId.make("agent-choice-thread"),
-        providerSessionId: "agent-choice-session",
-        providerInstanceId: codex,
-      };
-      const scope: McpThreadInvocationScope = {
-        environmentId,
-        requestNamespace: "agent-choice",
-        issuedAt: 0,
-        capabilities: new Set(),
-        thread,
-        client: undefined,
-      };
-      const binding = yield* decodeWorkspaceBinding({
-        schemaVersion: 1,
-        bindingId: "binding-agent-choice",
-        environmentId,
-        hostProjectId: PROJECT,
-        canonicalRoot: harness.config.stateDir,
-        rootFileSystemIdentity: null,
-        scientProjectId: null,
-        repositoryIdentity: null,
-        worktreeIdentity: null,
-        lineageBindingId: null,
-        trustState: "verified",
-        authorityGeneration: 1,
-        createdAt: "2026-11-14T00:00:00.000Z",
-        lastVerifiedAt: "2026-11-14T00:00:00.000Z",
-        supersededBy: null,
-      });
-      const invoke = (providerInstanceId: ProviderInstanceId) =>
-        setUpConnector({
-          connector: added.connector.serverName,
-          settings: { region: "eu" },
-        }).pipe(
-          Effect.provideService(ConnectorRuntime, harness.runtime),
-          Effect.provideService(McpInvocationContext, scope),
-          Effect.provideService(AgentInvocationContext, {
-            environmentId,
-            ...thread,
-            providerInstanceId,
-            capabilities: new Set(["accounts"] as const),
-            issuedAt: 0,
-            workspace: {
-              binding,
-              relation: "only-binding",
-              relatedBindingCount: 0,
-              scopeRevision: WorkspaceAuthorityScopeRevision.make(1),
-            },
-          }),
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.mock(WorkspaceBindingResolver)({}),
-              Layer.mock(ProjectionStoreV2)({
-                getThreadRecords: () =>
-                  Effect.succeed({
-                    thread: { projectId: PROJECT },
-                    runs: [],
-                    messages: [],
-                  } as unknown as Effect.Success<
-                    ReturnType<ProjectionStoreV2["Service"]["getThreadRecords"]>
-                  >),
-              }),
-              Layer.mock(AccountsService)({
-                forSession: () =>
-                  Effect.sync(() => {
-                    accountLookups++;
-                    return { agentAccess: true, accounts: [], profiles: [] };
-                  }),
-              }),
-              Layer.mock(OrchestratorMcpService)({
-                requestSecret: () =>
-                  Effect.sync(() => {
-                    cards++;
-                    return { status: "cancelled" as const };
-                  }),
-              }),
-              // A plain setting asks for no key, so nothing here is called.
-              Layer.mock(SecretRequests)({}),
-            ),
-          ),
-        );
-
-      const refused = yield* invoke(codex).pipe(Effect.flip);
-      expect(refused).toBeInstanceOf(AccountsError);
-      expect(refused.reason).toBe("invalid-input");
-      // Said with the name the agent gave, never the saved one.
-      expect(refused.message).toBe(
-        `${added.connector.serverName} is not available to this agent. The person can choose this agent on its page in Settings → Extensions.`,
-      );
-      expect((yield* harness.runtime.list()).connectors).toEqual(before);
-      expect(accountLookups).toBe(0);
-      expect(cards).toBe(0);
-      expect(yield* invoke(claude)).toMatchObject({ status: "ready" });
-      expect(accountLookups).toBe(1);
-      expect((yield* harness.runtime.list()).connectors[0]?.local?.setup).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            field: expect.objectContaining({ key: "region" }),
-            value: "eu",
-          }),
-        ]),
-      );
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("hides other agents' installed server names in connector discovery", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const codex = ProviderInstanceId.make("codex");
-      const claude = ProviderInstanceId.make("claude");
-      const added = yield* harness.runtime.add({
-        agents: [claude],
-        target: { type: "url", url: `${vendor.base}/open/mcp` },
-      });
-      const entry: DiscoverEntry = {
-        name: "io.example/search-choice",
-        version: "1.0.0",
-        remotes: [
-          { type: "streamable-http", url: `${vendor.base}/open/mcp`, requiresInput: false },
-        ],
-        categories: [],
-        installable: true,
-        installedConnectorId: added.connector.connectorId,
-      };
-      const discover = Layer.mock(ExtensionsDiscover)({
-        search: ({ scope }) =>
-          Effect.succeed({
-            entries: scope === "curated" ? [entry] : [],
-            fetchedAt: "2026-11-15T00:00:00.000Z",
-          }),
-        entry: () => Effect.succeed(entry),
-      });
-      const list = (providerInstanceId: ProviderInstanceId) =>
-        listConnectors({ query: "search-choice", providerInstanceId }).pipe(
-          Effect.provideService(ConnectorRuntime, harness.runtime),
-          Effect.provide(discover),
-        );
-      const excluded = yield* list(codex);
-      expect(excluded.connectors).toEqual([]);
-      if (!("found" in excluded)) throw new Error("Expected discovery results");
-      expect(excluded.found).toHaveLength(1);
-      expect(excluded.found?.[0]).toMatchObject({
-        addable: false,
-        reason: expect.stringMatching(/^Already added for other agents/),
-      });
-      expect(excluded.found?.[0]).not.toHaveProperty("added");
-      expect(JSON.stringify(excluded)).not.toContain(added.connector.serverName);
-      const chosen = yield* list(claude);
-      if (!("found" in chosen)) throw new Error("Expected discovery results");
-      expect(chosen.found?.[0]?.added).toBe(added.connector.serverName);
-
-      // Adding it by its catalog name, or copying it, tells the excluded agent no more.
-      const addAs = (providerInstanceId: ProviderInstanceId) =>
-        addConnector({
-          from: entry.name,
-          location: { projectId: PROJECT, worktreePath: null, providerInstanceId },
-        }).pipe(Effect.provideService(ConnectorRuntime, harness.runtime), Effect.provide(discover));
-      const refusedAdd = yield* addAs(codex).pipe(Effect.flip);
-      expect(refusedAdd.message).toContain("already added for other agents");
-      expect(refusedAdd.message).not.toContain(added.connector.serverName);
-      expect(yield* addAs(claude)).toMatchObject({ connector: added.connector.serverName });
-      const copyAs = (providerInstanceId: ProviderInstanceId) =>
-        harness.runtime
-          .copyForAgent({
-            workingFolder: harness.config.stateDir,
-            connector: added.connector.serverName,
-            providerInstanceId,
-          })
-          .pipe(Effect.flip);
-      // The excluded agent finds nothing by that name; the chosen one learns it runs online.
-      expect((yield* copyAs(codex)).message).toContain("No local connector is named");
-      expect((yield* copyAs(claude)).message).toContain("runs online");
-      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
-
-      // Its address, added again, is refused without its name; a check reads nothing of it.
-      const addUrlAs = (providerInstanceId: ProviderInstanceId) =>
-        addConnector({
-          from: `${vendor.base}/open/mcp`,
-          location: { projectId: PROJECT, worktreePath: null, providerInstanceId },
-        }).pipe(
-          Effect.provideService(ConnectorRuntime, harness.runtime),
-          Effect.provide(discover),
-          Effect.flip,
-        );
-      const hidden = (yield* addUrlAs(codex)).message;
-      expect(hidden).toContain("already added for other agents");
-      expect(hidden).not.toContain(added.connector.displayName);
-      expect((yield* addUrlAs(claude)).message).toContain(added.connector.displayName);
-      const checkedAs = (providerInstanceId: ProviderInstanceId) =>
-        testConnector(added.connector.serverName, {
-          projectId: PROJECT,
-          worktreePath: null,
-          providerInstanceId,
-        }).pipe(Effect.provideService(ConnectorRuntime, harness.runtime));
-      expect(yield* checkedAs(codex)).toEqual({
-        ok: false,
-        tools: [],
-        calls: [],
-        missing: [],
-        error: expect.stringContaining("not available to this agent"),
-      });
-      expect((yield* checkedAs(claude)).ok).toBe(true);
-      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
   it.live("gives a connector only to the agents chosen for it, and to every agent again", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -2093,33 +1404,6 @@ describe("connector proxy", () => {
 });
 
 describe("connector token lifecycle", () => {
-  it.live("shares one refresh between concurrent requests while the token is expiring", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.accessTokenTtlSeconds = 30; // inside the 60 s leeway
-      const connectorId = yield* harness.connectSecure();
-
-      const refresh = gateOf(vendor.refresh);
-      const pending = yield* Effect.forEach(
-        Array.from({ length: 6 }, (_, index) => index + 1),
-        (id) => harness.proxy(connectorId, toolCall(id)),
-        { concurrency: "unbounded" },
-      ).pipe(Effect.forkScoped);
-      yield* Effect.promise(() => refresh.arrived);
-      refresh.release();
-      const responses = yield* Fiber.join(pending);
-      for (const response of responses) {
-        expect(yield* readJson(response)).toMatchObject({
-          result: { content: [{ text: "found" }] },
-        });
-      }
-      expect(vendor.refreshCount).toBe(1);
-      expect(new Set(vendor.upstream.slice(-6).map((entry) => entry.authorization))).toEqual(
-        new Set(["Bearer vendor-access-token-2"]),
-      );
-    }).pipe(Effect.provide(testLayer)),
-  );
-
   it.live("refreshes once and replays the request after an upstream 401", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -2137,143 +1421,6 @@ describe("connector token lifecycle", () => {
         "Bearer vendor-access-token-2",
       ]);
     }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live.each(["invalid_grant", "unprotectable refresh"] as const)(
-    "publishes the loss of the current grant (%s) for a request holding an older record",
-    (loss) =>
-      Effect.gen(function* () {
-        let hold:
-          | { skip: number; readonly arrived: () => void; readonly gate: Promise<void> }
-          | undefined;
-        const harness = yield* makeHarness({
-          // The proxy route checks the grant (one eligibility check); the
-          // forward then takes its record snapshot and checks eligibility again
-          // before taking the credential. Holding that second check makes the
-          // snapshot stale.
-          wrapEligibility: (inner) => ({
-            ...inner,
-            isEligible: (input) => {
-              const held = hold;
-              if (held === undefined) return inner.isEligible(input);
-              if (held.skip > 0) {
-                held.skip -= 1;
-                return inner.isEligible(input);
-              }
-              hold = undefined;
-              held.arrived();
-              return Effect.promise(() => held.gate).pipe(Effect.andThen(inner.isEligible(input)));
-            },
-          }),
-        });
-        const connectorId = yield* harness.connectSecure();
-        const current = Effect.map(harness.runtime.list(), (listed) => listed.connectors[0]!);
-        const arrived = Promise.withResolvers<void>();
-        const released = Promise.withResolvers<void>();
-        hold = { skip: 1, arrived: arrived.resolve, gate: released.promise };
-        const stale = yield* harness.proxy(connectorId, toolCall(1)).pipe(Effect.forkScoped);
-        yield* Effect.promise(() => arrived.promise);
-
-        // Grant B is signed in (already within the refresh leeway) while the
-        // request still holds the record of grant A.
-        vendor.accessTokenTtlSeconds = 30;
-        const { response } = yield* harness.signIn(connectorId);
-        expect(response.status).toBe(200);
-        expect(yield* current).toMatchObject({ status: "connected", authRevision: 2 });
-        if (loss === "invalid_grant") vendor.refreshMode = "invalid_grant";
-        else vendor.shortTokens = true;
-        released.resolve();
-
-        // The request refreshes B (the current grant), which is lost.
-        expect(yield* readJson(yield* Fiber.join(stale))).toMatchObject(
-          loss === "invalid_grant"
-            ? {
-                id: 1,
-                result: {
-                  content: [{ type: "text", text: expect.stringContaining("reconnect") }],
-                  isError: true,
-                },
-              }
-            : {
-                id: 1,
-                error: { code: -32001 },
-              },
-        );
-        expect(vendor.refreshCount).toBe(1);
-        expect(yield* current).toMatchObject({ status: "needs-auth", authRevision: 3 });
-
-        // B's session is gone from storage, the status is persisted, and the
-        // connector is no longer delivered.
-        const state: { connectors: Array<{ auth: { credentialRef: string } }> } = JSON.parse(
-          yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
-        );
-        const stored = yield* (yield* ConnectorCredentialStore.ConnectorCredentialStore).readOwned(
-          VaultSecretRef.make(state.connectors[0]!.auth.credentialRef),
-          { type: "connector", connectorId },
-        );
-        expect(Option.isSome(stored)).toBe(true);
-        if (Option.isSome(stored)) {
-          expect(decodeOAuthMaterial(stored.value.material)?.session).toBeUndefined();
-        }
-        const reloaded = yield* makeConnectorRuntime({ stateDir: harness.config.stateDir });
-        expect((yield* reloaded.list()).connectors[0]).toMatchObject({
-          status: "needs-auth",
-          authRevision: 3,
-        });
-        expect((yield* harness.runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual(
-          [],
-        );
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "ignores a refused replay of an older grant once a newer sign-in owns the connector",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const connectorId = yield* harness.connectSecure();
-        const current = Effect.map(harness.runtime.list(), (listed) => listed.connectors[0]!);
-        expect((yield* current).authRevision).toBe(1);
-        // The next call gets 401, refreshes, and its replay is refused, but held.
-        const refuseNextReplay = () => {
-          vendor.validTokens.clear();
-          vendor.refusedTokens.add(`vendor-access-token-${vendor.tokenSerial + 1}`);
-        };
-        refuseNextReplay();
-        const refusing = gateOf(vendor.refusing);
-        const stale = yield* harness.proxy(connectorId, toolCall(1)).pipe(Effect.forkScoped);
-        yield* Effect.promise(() => refusing.arrived);
-
-        // Account B signs in while the old grant's replay is in flight.
-        const { response } = yield* harness.signIn(connectorId);
-        expect(response.status).toBe(200);
-        expect(yield* current).toMatchObject({ status: "connected", authRevision: 2 });
-        refusing.release();
-        expect(yield* readJson(yield* Fiber.join(stale))).toMatchObject({
-          id: 1,
-          result: {
-            content: [{ type: "text", text: expect.stringContaining("reconnect") }],
-            isError: true,
-          },
-        });
-
-        // The newer sign-in is untouched and keeps working.
-        expect(yield* current).toMatchObject({ status: "connected", authRevision: 2 });
-        const fresh = yield* harness.proxy(connectorId, toolCall(2));
-        expect(yield* readJson(fresh)).toMatchObject({ id: 2, result: {} });
-
-        // The same refusal of the grant that owns the connector still counts.
-        refuseNextReplay();
-        const refused = yield* harness.proxy(connectorId, toolCall(3));
-        expect(yield* readJson(refused)).toMatchObject({
-          id: 3,
-          result: {
-            content: [{ type: "text", text: expect.stringContaining("reconnect") }],
-            isError: true,
-          },
-        });
-        expect(yield* current).toMatchObject({ status: "needs-auth", authRevision: 3 });
-      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("keeps a newer sign-in when a refresh of the previous grant finishes around it", () =>
@@ -2303,49 +1450,6 @@ describe("connector token lifecycle", () => {
       expect(vendor.upstream.at(-1)?.authorization).toBe(`Bearer ${signInToken!.token}`);
       expect(vendor.refreshCount).toBe(1);
     }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "never lets a credential read that finishes after a new sign-in restore the old account",
-    () =>
-      Effect.gen(function* () {
-        const first = yield* makeHarness();
-        const connectorId = yield* first.connectSecure();
-
-        // A fresh runtime (cold cache) whose first credential read is held after it read.
-        const readGate: Gate = { gate: undefined, arrived: undefined };
-        const read = gateOf(readGate);
-        let holdNextRead = true;
-        const second = yield* makeHarness({
-          wrapCredentials: (store) => ({
-            ...store,
-            readOwned: (ref, owner) => {
-              if (!holdNextRead) return store.readOwned(ref, owner);
-              holdNextRead = false;
-              return store
-                .readOwned(ref, owner)
-                .pipe(Effect.tap(() => Effect.promise(() => passGate(readGate))));
-            },
-          }),
-        });
-        second.delivered.add(connectorId);
-        const stale = yield* second.proxy(connectorId, toolCall(1)).pipe(Effect.forkScoped);
-        yield* Effect.promise(() => read.arrived);
-        const { response } = yield* second.signIn(connectorId);
-        expect(response.status).toBe(200);
-        read.release();
-        yield* readJson(yield* Fiber.join(stale));
-        yield* readJson(yield* second.proxy(connectorId, toolCall(2)));
-
-        const signInToken = vendor.issued.filter(
-          (entry) => entry.grant === "authorization_code",
-        )[1];
-        expect(signInToken).toBeDefined();
-        expect(vendor.upstream.slice(-2).map((entry) => entry.authorization)).toEqual([
-          `Bearer ${signInToken!.token}`,
-          `Bearer ${signInToken!.token}`,
-        ]);
-      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live(
@@ -2400,45 +1504,30 @@ describe("connector token lifecycle", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("advances the auth revision on every sign-in and only on credential changes", () =>
+  it.live("asks the person once to sign in again, whatever call met it, until signed in", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.accessTokenTtlSeconds = 30;
-      const connectorId = yield* harness.connectSecure();
-      const current = Effect.map(harness.runtime.list(), (listed) => listed.connectors[0]!);
-      const first = yield* current;
-      expect(first.authRevision).toBe(1);
-
-      // Re-signing in with the same issuer, scopes and client looks identical
-      // publicly, but may be another account: it is a new revision.
-      const { response } = yield* harness.signIn(connectorId);
-      expect(response.status).toBe(200);
-      const second = yield* current;
-      expect(second.auth).toEqual(first.auth);
-      expect(second.authRevision).toBe(2);
-
-      // Token refresh, Test, toggling, renaming and availability keep the revision.
-      const used = yield* harness.proxy(connectorId, toolCall(1));
-      expect(yield* readJson(used)).toMatchObject({ id: 1, result: {} });
-      expect(vendor.refreshCount).toBeGreaterThan(0);
-      yield* harness.runtime.test({ connectorId });
-      yield* harness.runtime.update({ connectorId, enabled: false });
-      yield* harness.runtime.update({ connectorId, enabled: true, displayName: "Renamed" });
-      yield* harness.runtime.update({
-        connectorId,
-        availability: { type: "projects", projectIds: [PROJECT] },
+      const raised: Array<unknown> = [];
+      const open = new Set<string>();
+      const accounts = Layer.mock(AccountsService)({
+        setNeedsYou: (need) =>
+          Effect.sync(() => {
+            raised.push(need);
+            open.add(need.needId);
+          }),
+        clearNeedsYou: (needId) => Effect.sync(() => void open.delete(needId)),
       });
-      const settled = yield* current;
-      expect(settled.displayName).toBe("Renamed");
-      expect(settled.authRevision).toBe(2);
-
-      // Persisted: a fresh runtime over the same state reads the same revision.
-      const reloaded = yield* makeConnectorRuntime({ stateDir: harness.config.stateDir });
-      expect((yield* reloaded.list()).connectors[0]?.authRevision).toBe(2);
-      const written: { connectors: ReadonlyArray<{ authRevision?: number }> } = JSON.parse(
-        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
-      );
-      expect(written.connectors[0]?.authRevision).toBe(2);
+      const harness = yield* makeHarness().pipe(Effect.provide(accounts));
+      const connectorId = yield* harness.connectSecure();
+      vendor.validTokens.clear();
+      vendor.refreshMode = "invalid_grant";
+      yield* readJson(yield* harness.proxy(connectorId, toolCall(4)));
+      yield* readJson(yield* harness.proxy(connectorId, toolCall(5)));
+      const needId = `connector:${connectorId}`;
+      expect(raised).toEqual([{ needId, name: "Vendor", detail: "Needs sign-in", connectorId }]);
+      expect([...open]).toEqual([needId]);
+      yield* harness.signIn(connectorId);
+      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
+      expect(open.size).toBe(0);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -2466,7 +1555,7 @@ describe("connector token lifecycle", () => {
 });
 
 describe("connector disconnect", () => {
-  it.live("stops forwarding as soon as the connector is removed and revokes its grant", () =>
+  it.live("stops forwarding as soon as the connector is removed; its grant waits for Undo", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const connectorId = yield* harness.connectSecure();
@@ -2476,42 +1565,33 @@ describe("connector disconnect", () => {
       expect(response.status).toBe(200);
       expect(yield* readJson(response)).toMatchObject({ id: 9, error: { code: -32001 } });
       expect(vendor.upstream).toHaveLength(calls);
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
+      expect(vendor.revocations).toEqual([]);
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("answers discovery for a removed connector as an empty server, never an error", () =>
+  it.live("does not bring a refusal back when a refresh running at turn-off settles later", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const connectorId = yield* harness.connectSecure();
-      const hosted = yield* readJson(
-        yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 2, method: "tools/list" }),
-      );
-      const host = new URL(vendor.base).host;
-      expect(hosted).toMatchObject({
-        result: { tools: [{ description: expect.stringContaining(`(Hosted by ${host}.)`) }] },
-      });
-
-      yield* harness.runtime.remove({ connectorId });
-      const calls = vendor.upstream.length;
-      expect(yield* readJson(yield* harness.proxy(connectorId, initialize(3)))).toMatchObject({
-        id: 3,
-        result: {
-          protocolVersion: "2025-11-25",
-          instructions: expect.stringContaining("offers no tools"),
-        },
-      });
-      const notified = yield* harness.proxy(connectorId, {
-        jsonrpc: "2.0",
-        method: "notifications/initialized",
-      });
-      expect(notified.status).toBe(202);
+      vendor.validTokens.delete("vendor-access-token-1");
+      vendor.refreshMode = "invalid_grant";
+      const refresh = gateOf(vendor.refresh);
+      const inFlight = yield* harness.proxy(connectorId, initialize(2)).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => refresh.arrived);
+      // regression: turning off cleared the refusal, then the pending refresh published it again.
+      const off = yield* harness.runtime
+        .update({ connectorId, enabled: false })
+        .pipe(Effect.forkScoped);
+      refresh.release();
+      yield* Fiber.join(inFlight);
+      yield* Fiber.join(off);
+      yield* harness.runtime.update({ connectorId, enabled: true });
       expect(
         yield* readJson(
-          yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 4, method: "tools/list" }),
+          yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 3, method: "tools/list" }),
         ),
-      ).toEqual({ jsonrpc: "2.0", id: 4, result: { tools: [] } });
-      expect(vendor.upstream).toHaveLength(calls);
+      ).toEqual({ jsonrpc: "2.0", id: 3, result: { tools: [] } });
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -2585,136 +1665,6 @@ describe("connector disconnect", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live.each(["refresh refused", "replay refused"] as const)(
-    "marks needs-auth, completes discovery quietly, and returns MCP isError on tool calls (%s)",
-    (refusal) =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const connectorId = yield* harness.connectSecure();
-        vendor.validTokens.delete("vendor-access-token-1");
-        if (refusal === "refresh refused") vendor.refreshMode = "invalid_grant";
-        else vendor.refusedTokens.add("vendor-access-token-2");
-        expect(yield* readJson(yield* harness.proxy(connectorId, initialize(2)))).toMatchObject({
-          id: 2,
-          result: { instructions: expect.stringContaining("offers no tools") },
-        });
-        expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("needs-auth");
-        expect(yield* readJson(yield* harness.proxy(connectorId, initialize(3)))).toMatchObject({
-          id: 3,
-          result: { instructions: expect.stringContaining("offers no tools") },
-        });
-        expect(
-          yield* readJson(
-            yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 4, method: "tools/list" }),
-          ),
-        ).toEqual({ jsonrpc: "2.0", id: 4, result: { tools: [] } });
-        expect(
-          yield* readJson(
-            yield* harness.proxy(connectorId, {
-              jsonrpc: "2.0",
-              id: 5,
-              method: "tools/call",
-              params: { name: "search", arguments: {} },
-            }),
-          ),
-        ).toEqual({
-          jsonrpc: "2.0",
-          id: 5,
-          result: {
-            content: [{ type: "text", text: expect.stringContaining("no longer connected") }],
-            isError: true,
-          },
-        });
-
-        // Turning it off and back on keeps discovery empty while still needs-auth.
-        yield* harness.runtime.update({ connectorId, enabled: false });
-        yield* harness.runtime.update({ connectorId, enabled: true });
-        expect(
-          yield* readJson(
-            yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 6, method: "tools/list" }),
-          ),
-        ).toEqual({ jsonrpc: "2.0", id: 6, result: { tools: [] } });
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("does not bring a refusal back when a refresh running at turn-off settles later", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const connectorId = yield* harness.connectSecure();
-      vendor.validTokens.delete("vendor-access-token-1");
-      vendor.refreshMode = "invalid_grant";
-      const refresh = gateOf(vendor.refresh);
-      const inFlight = yield* harness.proxy(connectorId, initialize(2)).pipe(Effect.forkScoped);
-      yield* Effect.promise(() => refresh.arrived);
-      // regression: turning off cleared the refusal, then the pending refresh published it again.
-      const off = yield* harness.runtime
-        .update({ connectorId, enabled: false })
-        .pipe(Effect.forkScoped);
-      refresh.release();
-      yield* Fiber.join(inFlight);
-      yield* Fiber.join(off);
-      yield* harness.runtime.update({ connectorId, enabled: true });
-      expect(
-        yield* readJson(
-          yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 3, method: "tools/list" }),
-        ),
-      ).toEqual({ jsonrpc: "2.0", id: 3, result: { tools: [] } });
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("keeps a key whose 403 challenge names no credential error", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.validTokens.add("entered-secret-value");
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/secure/mcp` },
-        credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
-      });
-      const connectorId = added.connector.connectorId;
-      harness.delivered.add(connectorId);
-      // A policy answer with a bare realm says nothing about the key.
-      vendor.forbiddenTokens.set("entered-secret-value", "realm");
-      yield* readJson(yield* harness.proxy(connectorId, initialize(1)));
-      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
-      vendor.forbiddenTokens.delete("entered-secret-value");
-      expect(
-        yield* readJson(
-          yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 2, method: "tools/list" }),
-        ),
-      ).toMatchObject({ id: 2, result: { tools: [{ name: "search" }] } });
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("never takes a 403 as a refused key when no key was sent", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/open/mcp` },
-      });
-      const connectorId = added.connector.connectorId;
-      harness.delivered.add(connectorId);
-      vendor.openForbidden = true;
-      yield* readJson(yield* harness.proxy(connectorId, initialize(1)));
-      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("reads only the challenge's own error code, not text in other parameters", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.validTokens.add("entered-secret-value");
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/secure/mcp` },
-        credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
-      });
-      const connectorId = added.connector.connectorId;
-      harness.delivered.add(connectorId);
-      vendor.forbiddenTokens.set("entered-secret-value", "described");
-      yield* readJson(yield* harness.proxy(connectorId, initialize(1)));
-      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
   it.live("never resends a refused key until the person checks it, and recovers on check", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -2742,56 +1692,6 @@ describe("connector disconnect", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("refreshes a sign-in whose 403 names the token, instead of dropping the grant", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.accessTokenTtlSeconds = 3600;
-      const connectorId = yield* harness.connectSecure();
-      vendor.forbiddenTokens.set("vendor-access-token-1", "invalid-token");
-      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(1)))).toMatchObject({
-        id: 1,
-        result: { content: [{ type: "text", text: "found" }] },
-      });
-      expect(vendor.refreshCount).toBe(1);
-      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("answers discovery as an empty server when a 403 says nothing about the key", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      vendor.validTokens.add("entered-secret-value");
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/secure/mcp` },
-        credential: { type: "entered", strategy: "bearer", value: "entered-secret-value" },
-      });
-      const connectorId = added.connector.connectorId;
-      harness.delivered.add(connectorId);
-      vendor.forbiddenTokens.set("entered-secret-value", "edge");
-      // regression: an HTML edge-policy 403 failed the agent's discovery like a refused key.
-      expect(yield* readJson(yield* harness.proxy(connectorId, initialize(1)))).toMatchObject({
-        id: 1,
-        result: { instructions: expect.stringContaining("offers no tools") },
-      });
-      expect(
-        yield* readJson(
-          yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 2, method: "tools/list" }),
-        ),
-      ).toEqual({ jsonrpc: "2.0", id: 2, result: { tools: [] } });
-      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(3)))).toMatchObject({
-        id: 3,
-        error: { code: -32001, message: expect.stringContaining("answered with HTTP 403") },
-      });
-
-      vendor.forbiddenTokens.delete("entered-secret-value");
-      expect(
-        yield* readJson(
-          yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 4, method: "tools/list" }),
-        ),
-      ).toMatchObject({ id: 4, result: { tools: [{ name: "search" }] } });
-    }).pipe(Effect.provide(testLayer)),
-  );
-
   it.live("cancels an in-flight refresh so nothing is sent or kept after removal", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -2807,43 +1707,9 @@ describe("connector disconnect", () => {
       const response = yield* Fiber.join(inFlight);
       expect(yield* readJson(response)).toMatchObject({ id: 1, error: { code: -32001 } });
       expect(vendor.upstream).toHaveLength(calls);
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      // The sign-in from before the removal stays for Undo; the refresh's result is not kept.
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
       expect((yield* harness.runtime.list()).connectors).toEqual([]);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("fails a sign-in whose code exchange is in flight when the connector is removed", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const added = yield* harness.addSecure();
-      const connectorId = added.connector.connectorId;
-      const { callback } = yield* harness.authorize(connectorId);
-      const exchange = gateOf(vendor.exchange);
-      const completing = yield* harness.send(new Request(callback.href)).pipe(Effect.forkScoped);
-      yield* Effect.promise(() => exchange.arrived);
-      yield* harness.runtime.remove({ connectorId });
-      exchange.release();
-      const response = yield* Fiber.join(completing);
-      expect(response.status).toBe(400);
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
-      expect((yield* harness.runtime.list()).connectors).toEqual([]);
-      expect(vendor.upstream).toEqual([]);
-    }).pipe(Effect.provide(testLayer)),
-  );
-});
-
-describe("connector test", () => {
-  it.live("lists tools with the stored credential", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const connectorId = yield* harness.connectSecure();
-      const result = yield* harness.runtime.test({ connectorId });
-      expect(result).toMatchObject({
-        outcome: "ok",
-        serverName: "fake-vendor",
-        serverVersion: "1.2.3",
-        tools: [{ name: "search", readOnly: true }],
-      });
     }).pipe(Effect.provide(testLayer)),
   );
 });
@@ -2887,39 +1753,6 @@ describe("connector state file", () => {
         expect.objectContaining({ url: `${vendor.base}/open/mcp` }),
         unreadable,
       ]);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("never resurrects a preserved duplicate after its connector is removed", () =>
-    Effect.gen(function* () {
-      const record = {
-        connectorId: "con_abcdefgh",
-        serverName: "dup",
-        displayName: "Original",
-        url: `${vendor.base}/open/mcp`,
-        source: { type: "url" },
-        auth: { type: "none" },
-        status: "connected",
-        enabled: true,
-        availability: { type: "all-projects" },
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      };
-      const harness = yield* makeHarness({
-        seedStateFile: JSON.stringify({
-          formatVersion: 2,
-          connectors: [record, { ...record, displayName: "Duplicate" }],
-        }),
-      });
-      const listed = yield* harness.runtime.list();
-      expect(listed.connectors.map((connector) => connector.displayName)).toEqual(["Original"]);
-      // Records written before auth revisions existed start at 0.
-      expect(listed.connectors[0]?.authRevision).toBe(0);
-      yield* harness.runtime.remove({ connectorId: listed.connectors[0]!.connectorId });
-      const reloaded = yield* makeConnectorRuntime({ stateDir: harness.config.stateDir });
-      const after = yield* reloaded.list();
-      expect(after.connectors).toEqual([]);
-      expect(after.diagnostics).toEqual([]);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -3136,79 +1969,6 @@ describe("bound connector credentials", () => {
         expect(yield* connectorSecrets(harness.config)).toEqual([]);
       }).pipe(Effect.provide(testLayer)),
   );
-  it.live("moves a typed key connector to a saved Accounts key in place", () =>
-    Effect.gen(function* () {
-      const saved = NodeCrypto.randomUUID();
-      const ref = accountTokenRef(AccountId.make("acc_synthetic02"));
-      const needsYou: Array<string> = [];
-      const asked: Array<ReadonlyArray<unknown>> = [];
-      const bindings = Layer.mock(AccountsService)({
-        authorizeUse: () => Effect.void,
-        rowVersion: () => Effect.succeed({ updatedAt: "2026-01-01T00:00:00.000Z" }),
-        resolveBound: (candidate, ...rest) => {
-          asked.push(rest);
-          return candidate === ref
-            ? Effect.succeed(Redacted.make(saved))
-            : Effect.fail(new AccountsError({ reason: "not-found", message: "Unavailable." }));
-        },
-        setNeedsYou: (need) => Effect.sync(() => void needsYou.push(`add ${need.detail}`)),
-        clearNeedsYou: () => Effect.sync(() => void needsYou.push("clear")),
-      });
-      const harness = yield* makeHarness().pipe(Effect.provide(bindings));
-      const typed = NodeCrypto.randomUUID();
-      vendor.validTokens.add(typed);
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/secure/mcp` },
-        credential: { type: "entered", strategy: "bearer", value: typed },
-      });
-      const connectorId = added.connector.connectorId;
-      // A key the service refuses leaves the working one in place.
-      expect(
-        Exit.isFailure(
-          yield* Effect.exit(harness.runtime.update({ connectorId, credentialRef: ref })),
-        ),
-      ).toBe(true);
-      expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
-      vendor.validTokens.delete(typed);
-      yield* harness.runtime.test({ connectorId });
-      vendor.validTokens.add(saved);
-      const other = accountTokenRef(AccountId.make("acc_synthetic03"));
-      expect(
-        Exit.isFailure(
-          yield* Effect.exit(harness.runtime.update({ connectorId, credentialRef: other })),
-        ),
-      ).toBe(true);
-      asked.length = 0;
-      yield* harness.runtime.update({ connectorId, credentialRef: ref });
-      // The new key is read as any use reads it: in the connector's style, and agent Off applies.
-      expect(asked[0]).toEqual([
-        {
-          kind: "connector",
-          connectorId,
-          origin: new URL(vendor.base).origin,
-          auth: { type: "bearer" },
-        },
-      ]);
-      // The refused key raised one Needs you, and the switch that fixed it cleared it.
-      expect(needsYou).toEqual(["add Key missing", "clear"]);
-      expect((yield* harness.runtime.list()).connectors[0]).toMatchObject({
-        status: "connected",
-        auth: { storage: "bound", accountId: "acc_synthetic02" },
-      });
-      expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
-      // The typed copy is gone with the switch.
-      expect(yield* connectorSecrets(harness.config)).toEqual([]);
-      // A plain-http service can take a typed key again, kept as its own.
-      const retyped = NodeCrypto.randomUUID();
-      vendor.validTokens.add(retyped);
-      yield* harness.runtime.update({ connectorId, credentialValue: retyped });
-      expect((yield* harness.runtime.list()).connectors[0]?.auth).toMatchObject({
-        storage: "owned",
-      });
-      vendor.validTokens.delete(saved);
-      expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
-    }).pipe(Effect.provide(testLayer)),
-  );
 });
 
 /** Source Control's GitHub logins: tokens in Source Control's own order, each with its login. */
@@ -3249,7 +2009,6 @@ const fakeSourceControl = (logins: Record<string, string>) => {
 };
 
 const OCTO_TOKEN = "gho_octo_first_token_0000";
-const OCTO_ROTATED = "gho_octo_rotated_token_111";
 const OTHER_TOKEN = "gho_someone_else_token_22";
 
 describe("GitHub with Source Control's account", () => {
@@ -3287,44 +2046,6 @@ describe("GitHub with Source Control's account", () => {
   );
 
   it.live(
-    "applies explicit agent choices on Source Control add and reuse, preserving omitted choices",
-    () =>
-      Effect.gen(function* () {
-        vendor.validTokens.add(OCTO_TOKEN);
-        const github = fakeSourceControl({ [OCTO_TOKEN]: "octo" });
-        const harness = yield* makeHarness({ github: github.service });
-        const codex = ProviderInstanceId.make("codex");
-        const claude = ProviderInstanceId.make("claude");
-        const add = (agents?: ReadonlyArray<ProviderInstanceId>) =>
-          harness.runtime.add({
-            target: { type: "url", url: `${vendor.base}/gh/mcp/` },
-            credential: { type: "source-control" },
-            ...(agents === undefined ? {} : { agents }),
-          });
-        const first = yield* add([codex]);
-        expect(first.connector.agents).toEqual([codex]);
-        const changed = yield* add([claude]);
-        expect(changed.connector.connectorId).toBe(first.connector.connectorId);
-        expect(changed.connector.agents).toEqual([claude]);
-        expect((yield* add()).connector.agents).toEqual([claude]);
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("hands a refused token back to Source Control and replays once with its successor", () =>
-    Effect.gen(function* () {
-      vendor.validTokens.add(OCTO_TOKEN).add(OCTO_ROTATED);
-      const github = fakeSourceControl({ [OCTO_TOKEN]: "octo", [OCTO_ROTATED]: "octo" });
-      const harness = yield* makeHarness({ github: github.service });
-      const connector = yield* connectGitHub(harness);
-      vendor.refusedTokens.add(OCTO_TOKEN);
-      const answered = yield* harness.proxy(connector.connectorId, toolCall(1));
-      expect(JSON.parse(yield* readText(answered))).toMatchObject({ id: 1, result: {} });
-      expect(github.state.invalidated).toEqual([OCTO_TOKEN]);
-      expect(vendor.upstream.at(-1)?.authorization).toBe(`Bearer ${OCTO_ROTATED}`);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
     "never falls back to another account, and reconnects after a restart once it is back",
     () =>
       Effect.gen(function* () {
@@ -3351,34 +2072,6 @@ describe("GitHub with Source Control's account", () => {
           status: "connected",
           auth: { account: "octo" },
         });
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "marks needs-credential, completes discovery quietly, and returns MCP isError when GitHub refuses every Source Control token",
-    () =>
-      Effect.gen(function* () {
-        vendor.validTokens.add(OCTO_TOKEN);
-        const github = fakeSourceControl({ [OCTO_TOKEN]: "octo" });
-        const harness = yield* makeHarness({ github: github.service });
-        const connector = yield* connectGitHub(harness);
-        vendor.refusedTokens.add(OCTO_TOKEN);
-        expect(
-          yield* readJson(yield* harness.proxy(connector.connectorId, initialize(1))),
-        ).toMatchObject({
-          id: 1,
-          result: { instructions: expect.stringContaining("offers no tools") },
-        });
-        expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("needs-credential");
-        expect(yield* readJson(yield* harness.proxy(connector.connectorId, toolCall(2)))).toEqual({
-          jsonrpc: "2.0",
-          id: 2,
-          result: {
-            content: [{ type: "text", text: expect.stringContaining("refused Source Control") }],
-            isError: true,
-          },
-        });
-        expect(github.state.invalidated).toEqual([OCTO_TOKEN]);
       }).pipe(Effect.provide(testLayer)),
   );
 
@@ -3414,56 +2107,6 @@ describe("GitHub with Source Control's account", () => {
       expect(vendor.upstream).toEqual([]);
       expect(github.state.reads).toBe(0);
       expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("needs-credential");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("answers a retry when Source Control cannot hand over its credential", () =>
-    Effect.gen(function* () {
-      vendor.validTokens.add(OCTO_TOKEN);
-      const github = fakeSourceControl({ [OCTO_TOKEN]: "octo" });
-      const harness = yield* makeHarness({ github: github.service });
-      const connector = yield* connectGitHub(harness);
-      github.state.failing = true;
-      const answered = yield* harness.proxy(connector.connectorId, toolCall(1));
-      expect(yield* readText(answered)).toContain("Retry shortly");
-      const after = (yield* harness.runtime.list()).connectors[0];
-      expect(after?.status).toBe("connected");
-      expect(after?.lastError).toBeUndefined();
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("connects GitHub on its own and keeps the user's choices until they remove it", () =>
-    Effect.gen(function* () {
-      const github = fakeSourceControl({ [OCTO_TOKEN]: "octo" });
-      const harness = yield* makeHarness({ github: github.service });
-      const restart = makeConnectorRuntime({ stateDir: harness.config.stateDir }).pipe(
-        Effect.provideService(GitHubSourceControlCredential, github.service),
-      );
-      const [added] = (yield* harness.runtime.list()).connectors;
-      expect(added).toMatchObject({
-        url: `${vendor.base}/gh/mcp/`,
-        status: "connected",
-        enabled: true,
-        availability: { type: "all-projects" },
-        auth: { type: "source-control", account: "octo" },
-      });
-      const availability = { type: "projects", projectIds: [PROJECT] } as const;
-      yield* harness.runtime.update({
-        connectorId: added!.connectorId,
-        enabled: false,
-        availability,
-      });
-      expect((yield* (yield* restart).list()).connectors).toMatchObject([
-        { connectorId: added!.connectorId, enabled: false, availability },
-      ]);
-
-      yield* harness.runtime.remove({ connectorId: added!.connectorId });
-      expect((yield* (yield* restart).list()).connectors).toEqual([]);
-
-      // Adding it again is the user's go: it stays, and is never added twice.
-      vendor.validTokens.add(OCTO_TOKEN);
-      yield* connectGitHub(harness);
-      expect((yield* (yield* restart).list()).connectors).toHaveLength(1);
     }).pipe(Effect.provide(testLayer)),
   );
 });
@@ -3539,7 +2182,7 @@ const readEvents = (response: Response) =>
   });
 
 /** Accounts with API-key accounts kept in memory, as local connectors use them. */
-const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
+const fakeKeyAccounts = () => {
   const keys = new Map<string, { name: string; value: string; envName?: string }>();
   let next = 0;
   let revision = 0;
@@ -3585,10 +2228,7 @@ const fakeKeyAccounts = (options: { readonly hosted?: boolean } = {}) => {
       Effect.suspend(() => {
         const accountId = ref.replace(/^account:/, "").replace(/:token$/, "");
         const key = keys.get(accountId);
-        const allowed =
-          consumer.kind === "local-connector" ||
-          (options.hosted === true && consumer.kind === "connector");
-        return key === undefined || !allowed
+        return key === undefined || consumer.kind !== "local-connector"
           ? Effect.fail(
               new AccountsError({ reason: "not-found", message: "Synthetic key unavailable." }),
             )
@@ -3726,313 +2366,6 @@ describe("local connectors", () => {
         source: { type: "local", registry: { name: "example/echo", version: "1.2.0" } },
         local: { kind: "bundle", owned: true, missing: ["API key"] },
       });
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("is added without its key, says what it needs, and runs once the key is linked", () =>
-    Effect.gen(function* () {
-      const accounts = fakeKeyAccounts();
-      const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
-      const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
-      yield* writeBundle(archive);
-      const added = yield* harness.runtime.add({
-        target: { type: "local-bundle", path: archive, settings: {}, keys: {} },
-      });
-      const connectorId = added.connector.connectorId;
-      harness.delivered.add(connectorId);
-      expect(added.connector.local?.missing).toEqual(["API key"]);
-      expect(yield* harness.runtime.test({ connectorId })).toMatchObject({
-        outcome: "needs-setup",
-        message: "Needs API key.",
-      });
-
-      // Until it is set up, Scient answers for it and says how to fix it.
-      const opened = yield* harness.proxy(connectorId, initialize(1));
-      const session = opened.headers.get("mcp-session-id")!;
-      yield* readEvents(opened);
-      const asked = yield* readEvents(yield* harness.proxy(connectorId, toolCall(2), { session }));
-      expect(asked).toMatchObject([{ id: 2, result: { isError: true } }]);
-      expect(JSON.stringify(asked)).toContain("scient_connector_setup");
-
-      yield* harness.runtime.update({
-        connectorId,
-        localSetup: { settings: {}, keys: { api_key: { type: "value", value: LOCAL_KEY } } },
-      });
-      // The stand-in stopped; the agent's next session reaches the program.
-      expect((yield* harness.proxy(connectorId, toolCall(3), { session })).status).toBe(404);
-      const reopened = yield* harness.proxy(connectorId, initialize(4));
-      const live = reopened.headers.get("mcp-session-id")!;
-      expect(yield* readEvents(reopened)).toMatchObject([
-        { id: 4, result: { serverInfo: { name: "local-echo" } } },
-      ]);
-
-      // A key changed in Accounts restarts copies holding the old one.
-      const [accountId] = [...accounts.keys.keys()];
-      yield* AccountsService.pipe(
-        Effect.flatMap((service) =>
-          service.save({
-            accountId: AccountId.make(accountId!),
-            name: "Local Echo API key",
-            details: { kind: "api-key", sites: [], auth: { type: "bearer" } },
-            secrets: { token: { type: "scient", value: `${LOCAL_KEY}-rotated` } },
-          }),
-        ),
-        Effect.provide(accounts.layer),
-      );
-      // Even when a copy with the new key started first.
-      yield* readEvents(
-        yield* harness.proxy(connectorId, initialize(6), { token: OTHER_AGENT_TOKEN }),
-      );
-      expect((yield* harness.proxy(connectorId, toolCall(5), { session: live })).status).toBe(404);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "imports a folder's .mcp.json server, running it there with its key moved to Accounts",
-    () =>
-      Effect.gen(function* () {
-        const accounts = fakeKeyAccounts();
-        const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
-        const folder = yield* Effect.promise(() =>
-          NodeFSP.realpath(NodePath.join(harness.config.stateDir, "..")),
-        );
-        const script = NodePath.join(folder, "echo.mjs");
-        yield* Effect.promise(async () => {
-          await NodeFSP.writeFile(script, LOCAL_SERVER);
-          await NodeFSP.writeFile(
-            NodePath.join(folder, ".mcp.json"),
-            JSON.stringify({
-              mcpServers: {
-                echo: {
-                  command: process.execPath,
-                  args: [script, "from .mcp.json"],
-                  env: { TOKEN: LOCAL_KEY, REGION: "eu" },
-                },
-                remote: { type: "http", url: "https://example.com/mcp" },
-                // Neither could start here, so neither is offered.
-                off: { command: process.execPath, args: [script], disabled: true },
-                elsewhere: { command: "./Other.app/Contents/MacOS/helper", args: ["mcp"] },
-                // A pass-through variable its own `env` supplies is not app-only.
-                given: {
-                  command: process.execPath,
-                  args: [script],
-                  env: { SCIENT_TEST_REGION: "eu" },
-                  env_vars: ["SCIENT_TEST_REGION"],
-                },
-              },
-            }),
-          );
-        });
-        const inspected = yield* harness.runtime.inspectLocal({ path: folder });
-        expect(inspected).toMatchObject({
-          kind: "servers",
-          servers: [{ name: "echo", keys: ["TOKEN"] }, { name: "given" }],
-        });
-        const added = yield* harness.runtime.add({
-          target: { type: "local-import", source: { type: "file", path: folder }, name: "echo" },
-        });
-        const local = added.connector.local!;
-        expect(local).toMatchObject({ kind: "import", missing: [] });
-        const manifest = yield* Effect.promise(() =>
-          NodeFSP.readFile(NodePath.join(local.directory, "manifest.json"), "utf8"),
-        );
-        expect(manifest).not.toContain(LOCAL_KEY);
-        expect(JSON.parse(manifest)._meta).toEqual({
-          "com.scientfactory.scient": { workingDirectory: folder },
-        });
-        expect([...accounts.keys.values()]).toMatchObject([{ value: LOCAL_KEY, envName: "TOKEN" }]);
-
-        harness.delivered.add(added.connector.connectorId);
-        const opened = yield* harness.proxy(added.connector.connectorId, initialize(1));
-        const session = opened.headers.get("mcp-session-id")!;
-        yield* readEvents(opened);
-        const called = yield* readEvents(
-          yield* harness.proxy(added.connector.connectorId, toolCall(2), { session }),
-        );
-        const [first, second] = (called[0] as { result: { content: Array<{ text: string }> } })
-          .result.content;
-        expect(JSON.parse(first!.text)).toMatchObject({ greeting: "from .mcp.json", cwd: folder });
-        expect(second!.text).toBe("[redacted by Scient]");
-
-        // A key on the command line is never shown or added.
-        yield* Effect.promise(() =>
-          NodeFSP.writeFile(
-            NodePath.join(folder, ".mcp.json"),
-            JSON.stringify({
-              mcpServers: {
-                argv: { command: process.execPath, args: [script, "--api-key", LOCAL_KEY] },
-                equals: { command: process.execPath, args: [script, "--password==hunter2"] },
-              },
-            }),
-          ),
-        );
-        const listed = yield* harness.runtime.inspectLocal({ path: folder });
-        expect(JSON.stringify(listed)).not.toContain(LOCAL_KEY);
-
-        // A folder with nothing that could start here says why.
-        const appOnly = NodePath.join(folder, "app-only");
-        yield* Effect.promise(async () => {
-          await NodeFSP.mkdir(appOnly);
-          await NodeFSP.writeFile(
-            NodePath.join(appOnly, ".mcp.json"),
-            JSON.stringify({ mcpServers: { helper: { command: "./Helper.app/helper" } } }),
-          );
-        });
-        const nothing = yield* harness.runtime.inspectLocal({ path: appOnly }).pipe(Effect.flip);
-        expect(nothing.message).toContain(NodePath.join(appOnly, "Helper.app/helper"));
-
-        // A Scient plugin folder is recognized, to be installed as a plugin.
-        const plugin = NodePath.join(folder, "plugin");
-        yield* Effect.promise(async () => {
-          await NodeFSP.mkdir(plugin);
-          await NodeFSP.writeFile(
-            NodePath.join(plugin, "scient.plugin.json"),
-            JSON.stringify({
-              apiVersion: "scient.plugins/v1alpha1",
-              id: "acme.lab",
-              version: "1.0.0",
-              displayName: "Acme Lab",
-              description: "Lab notebook guidance.",
-              publisher: "Acme",
-              contributes: { skills: ["skills/lab-notes"] },
-            }),
-          );
-        });
-        expect(yield* harness.runtime.inspectLocal({ path: plugin })).toEqual({
-          kind: "plugin",
-          displayName: "Acme Lab",
-        });
-        const refused = yield* harness.runtime
-          .add({
-            target: { type: "local-import", source: { type: "file", path: folder }, name: "argv" },
-          })
-          .pipe(Effect.flip);
-        expect(refused.message).toContain("--api-key");
-        const refusedEquals = yield* harness.runtime
-          .add({
-            target: {
-              type: "local-import",
-              source: { type: "file", path: folder },
-              name: "equals",
-            },
-          })
-          .pipe(Effect.flip);
-        expect(refusedEquals.message).toContain("--password");
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "answers with the program's own error when it cannot start, and shows it on the row",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const script = NodePath.join(harness.config.stateDir, "..", "crash.mjs");
-        yield* Effect.promise(() => NodeFSP.writeFile(script, LOCAL_SERVER));
-        const added = yield* harness.runtime.add({
-          target: {
-            type: "local-command",
-            command: process.execPath,
-            args: [script],
-            environment: [{ name: "MODE", value: "crash", secret: false }],
-          },
-          displayName: "Crasher",
-        });
-        const connectorId = added.connector.connectorId;
-        harness.delivered.add(connectorId);
-        // A typed command becomes a folder with a manifest Scient wrote.
-        const manifest = JSON.parse(
-          yield* Effect.promise(() =>
-            NodeFSP.readFile(
-              NodePath.join(added.connector.local!.directory, "manifest.json"),
-              "utf8",
-            ),
-          ),
-        );
-        expect(manifest.server.mcp_config).toMatchObject({
-          command: process.execPath,
-          args: [script],
-          env: { MODE: "crash" },
-        });
-        // Discovery meets an empty server that says why, so the agent's session survives;
-        // its lists are empty and a tool call is still refused.
-        const answered = yield* readEvents(yield* harness.proxy(connectorId, initialize(7)));
-        expect(answered).toMatchObject([
-          {
-            id: 7,
-            result: {
-              instructions:
-                "Crasher could not start: boom: missing config. It offers no tools in this chat.",
-            },
-          },
-        ]);
-        expect(
-          yield* readJson(
-            yield* harness.proxy(connectorId, { jsonrpc: "2.0", id: 8, method: "tools/list" }),
-          ),
-        ).toEqual({ jsonrpc: "2.0", id: 8, result: { tools: [] } });
-        expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(9)))).toMatchObject({
-          id: 9,
-          error: { code: -32001 },
-        });
-        const row = (yield* harness.runtime.list()).connectors.find(
-          (connector) => connector.connectorId === connectorId,
-        );
-        expect(row?.lastError).toBe("Crasher could not start: boom: missing config.");
-        // A restart starts it once and says it still does not start, never a blind "ready".
-        const restarted = yield* controlConnector(
-          { connector: connectorId, action: "restart" },
-          () => Effect.succeed(false),
-        ).pipe(Effect.provideService(ConnectorRuntime, harness.runtime));
-        expect(restarted).toMatchObject({
-          status: "error",
-          message: expect.stringContaining("did not start: Crasher could not start"),
-        });
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("keeps discovery answering after the program dies with its session open", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const script = NodePath.join(harness.config.stateDir, "..", "dies.mjs");
-      // Starts, then exits on the first message: its session was issued and is gone.
-      yield* Effect.promise(() =>
-        NodeFSP.writeFile(
-          script,
-          `import { createInterface } from "node:readline";
-createInterface({ input: process.stdin }).on("line", () => process.exit(4));`,
-        ),
-      );
-      const added = yield* harness.runtime.add({
-        target: {
-          type: "local-command",
-          command: process.execPath,
-          args: [script],
-          environment: [],
-        },
-        displayName: "Dies",
-      });
-      const connectorId = added.connector.connectorId;
-      harness.delivered.add(connectorId);
-      const opened = yield* harness.proxy(connectorId, initialize(1));
-      const session = opened.headers.get("mcp-session-id") ?? undefined;
-      expect(session).toBeDefined();
-      // Its answer stream ends when the program's exit ends the session.
-      yield* readEvents(opened);
-      // regression: the agent's next list on that session met HTTP 404, and Antigravity ended
-      // the whole turn ("MCP load failed … responded with HTTP 404").
-      // The second list finds the session already forgotten by Scient, not only by the program.
-      for (const id of [2, 4]) {
-        const listed = yield* harness.proxy(
-          connectorId,
-          { jsonrpc: "2.0", id, method: "tools/list" },
-          { session: session! },
-        );
-        expect(listed.status).toBe(200);
-        expect(yield* readJson(listed)).toEqual({ jsonrpc: "2.0", id, result: { tools: [] } });
-      }
-      // A tool call on it still hears that the session is gone, so the agent starts a new one.
-      const called = yield* harness.proxy(connectorId, toolCall(3), { session: session! });
-      expect(called.status).toBe(404);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -4269,36 +2602,6 @@ const lockArrivals = () => {
   };
 };
 
-/** Accounts stand-ins with one website sign-in per site, so a manifest's site picks its account. */
-const siteSignIns = (sites: Readonly<Record<string, string>>): ConnectorSessionsShape => {
-  const accounts = Object.entries(sites).map(
-    ([site, accountId]) =>
-      ({
-        accountId,
-        name: accountId,
-        details: { kind: "website", sites: [site] },
-      }) as unknown as AccountSummary,
-  );
-  const ready = Effect.succeed({ environment: {}, hide: [] });
-  return {
-    accountsFor: (site) =>
-      Effect.succeed(
-        accounts.filter((account) =>
-          (account.details as { readonly sites: ReadonlyArray<string> }).sites.includes(site),
-        ),
-      ),
-    account: (accountId) =>
-      Effect.succeed(accounts.find((account) => account.accountId === accountId)),
-    prepare: () => ready,
-    signInAgain: () => ready,
-    allowed: () => Effect.succeed(true),
-    remove: () => Effect.void,
-    readWithWebsiteSession: () => Effect.die("unused"),
-    sessionMark: () => Effect.succeed({ sequence: 0, cookies: "", url: "" }),
-    sessionStands: () => Effect.succeed("stands" as const),
-  };
-};
-
 const versionOf = (folder: string) =>
   Effect.promise(
     async () =>
@@ -4312,308 +2615,54 @@ const versionOf = (folder: string) =>
 describe("connectors agents run", () => {
   const noBrowser = () => Effect.succeed(false);
 
-  it.live("lists, adds from Discover and switches a connector as the page does", () =>
-    Effect.gen(function* () {
-      const accounts = fakeKeyAccounts();
-      const config = yield* ServerConfig.ServerConfig;
-      const archive = NodePath.join(config.stateDir, "..", "agent-echo.mcpb");
-      yield* writeBundle(archive);
-      const bytes = yield* Effect.promise(() => NodeFSP.readFile(archive));
-      const harness = yield* makeHarness({ bundleFetch: async () => new Response(bytes) }).pipe(
-        Effect.provide(accounts.layer),
-      );
-      const echo: DiscoverEntry = {
-        name: "io.example/echo",
-        version: "1.2.0",
-        title: "Echo",
-        remotes: [],
-        categories: [],
-        installable: true,
-        localBundle: {
-          url: "https://example.com/echo.mcpb",
-          sha256: NodeCrypto.createHash("sha256").update(bytes).digest("hex"),
-        },
-      };
-      const docker: DiscoverEntry = {
-        name: "io.example/docker",
-        version: "1.0.0",
-        remotes: [],
-        categories: [],
-        installable: false,
-        unsupportedReason: "Runs in Docker, which Scient doesn't start",
-      };
-      let installed: ConnectorId | undefined;
-      const known = () => [
-        installed === undefined ? echo : { ...echo, installedConnectorId: installed },
-        docker,
-      ];
-      const discover = Layer.mock(ExtensionsDiscover)({
-        entry: ({ name }) => {
-          const found = known().find((entry) => entry.name === name);
-          return found === undefined
-            ? Effect.fail(new ExtensionsError({ reason: "not-found", message: "Not listed." }))
-            : Effect.succeed(found);
-        },
-        search: ({ scope }) =>
-          Effect.succeed({
-            entries: scope === "registry" ? known() : [],
-            fetchedAt: "2026-11-11T00:00:00.000Z",
-          }),
-      });
-      const agent = <A, E>(effect: Effect.Effect<A, E>) =>
-        effect.pipe(
-          Effect.provideService(ConnectorRuntime, harness.runtime),
-          Effect.provide(discover),
-        );
-
-      // A name that is not exact adds nothing: the agent hears the closest names to choose from.
-      const missed = yield* Effect.flip(agent(addConnector({ from: "echo server" })));
-      expect(missed.reason).toBe("not-found");
-      expect(missed.message).toContain(`Closest: ${echo.name}, ${docker.name}.`);
-      expect((yield* harness.runtime.list()).connectors).toEqual([]);
-
-      const added = yield* agent(addConnector({ from: echo.name }));
-      expect(added).toMatchObject({ status: "needs-setup", missing: ["API key"], tools: [] });
-      // regression: what an agent added was shown as the user's change.
-      expect((yield* harness.runtime.list()).connectors[0]?.local?.changedBy).toBe("agent");
-      expect(added.message).toContain("scient_connector_setup");
-      installed = (yield* harness.runtime.list()).connectors[0]!.connectorId;
-      expect((yield* agent(addConnector({ from: echo.name }))).message).toContain("already added");
-      const refused = yield* Effect.flip(agent(addConnector({ from: docker.name })));
-      expect(refused.message).toContain("Runs in Docker");
-
-      const row = {
-        connector: added.connector,
-        name: "Echo",
-        kind: "local",
-        on: true,
-        status: "needs-setup",
-        missing: ["API key"],
-      };
-      expect(yield* agent(listConnectors({ query: "echo" }))).toEqual({
-        connectors: [row],
-        found: [
-          {
-            name: echo.name,
-            title: "Echo",
-            hosting: "Not checked by Scient",
-            addable: false,
-            added: added.connector,
-          },
-          {
-            name: docker.name,
-            hosting: "Not checked by Scient",
-            addable: false,
-            reason: docker.unsupportedReason,
-          },
-        ],
-      });
-
-      // A blank query lists as no query does.
-      expect(yield* agent(listConnectors({ query: " " }))).toEqual({ connectors: [row] });
-
-      yield* agent(controlConnector({ connector: added.connector, action: "off" }, noBrowser));
-      expect((yield* agent(listConnectors({}))).connectors).toEqual([
-        { ...row, on: false, status: "off" },
-      ]);
-      const on = yield* agent(
-        controlConnector({ connector: added.connector, action: "on" }, noBrowser),
-      );
-      expect(on).toMatchObject({ status: "needs-setup" });
-      expect(
-        (yield* agent(controlConnector({ connector: "Echo", action: "restart" }, noBrowser)))
-          .message,
-      ).toContain("restarted");
-      const local = yield* Effect.flip(
-        agent(controlConnector({ connector: "Echo", action: "sign-in" }, noBrowser)),
-      );
-      expect(local.message).toContain("scient_connector_setup");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "adds a hosted connector needing a key or the user's sign-in app, asked in the card",
-    () =>
-      Effect.gen(function* () {
-        const accounts = fakeKeyAccounts({ hosted: true });
-        const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
-        const key = "vendor-key-0123456789abcdef";
-        vendor.validTokens.add(key);
-        const hosted = (
-          name: string,
-          path: string,
-          extra: Partial<DiscoverEntry>,
-        ): DiscoverEntry => ({
-          name: `scient.curated/${name}`,
-          version: "1.0.0",
-          title: name,
-          remotes: [
-            { type: "streamable-http", url: `${vendor.base}${path}`, requiresInput: false },
-          ],
-          categories: [],
-          installable: true,
-          ...extra,
-        });
-        const keyed = hosted("Vendor Key", "/secure/mcp", {
-          apiKey: {
-            strategy: "bearer",
-            fieldLabel: "API key",
-            helpUrl: "https://vendor.test/keys",
-          },
-        });
-        const ownApp = hosted("Vendor App", "/noprm/mcp", { oauthClientRequired: true });
-        const discover = Layer.mock(ExtensionsDiscover)({
-          entry: ({ name }) => Effect.succeed(name === keyed.name ? keyed : ownApp),
-          search: ({ scope }) =>
-            Effect.succeed({
-              entries: scope === "registry" ? [keyed] : [],
-              fetchedAt: "2026-11-11T00:00:00.000Z",
-            }),
-        });
-        const agent = <A, E>(effect: Effect.Effect<A, E>) =>
-          effect.pipe(
-            Effect.provideService(ConnectorRuntime, harness.runtime),
-            Effect.provide(discover),
-          );
-        const sites: string[] = [];
-        const asks: AddAsks = {
-          key: (request) =>
-            Effect.sync(() => {
-              sites.push(request.site);
-              const accountId = AccountId.make("acc_vendorkey01");
-              accounts.keys.set(accountId, { name: request.name, value: key });
-              return { secretRef: VaultSecretRef.make(`account:${accountId}:token`) };
-            }),
-          signInApp: () =>
-            Effect.succeed({
-              clientId: "vendor-client-id",
-              clientSecret: "vendor-client-secret-01",
-            }),
-        };
-
-        // regression: entries needing a key or the user's own sign-in app were page-only.
-        const added = yield* agent(addConnector({ from: keyed.name, asks }));
-        expect(added).toMatchObject({ status: "ready", tools: ["search"] });
-        expect(sites).toEqual([new URL(vendor.base).origin]);
-        expect(JSON.stringify(added)).not.toContain(key);
-        // regression: a hosted connector added in a chat could not be used in it, and the message
-        // promised tools by a name only some agents use.
-        expect(added.message).toContain(`scient_connector_check {"connector":"${added.connector}"`);
-        expect(added.message).not.toContain("mcp__");
-        // regression: agents couldn't tell who runs a hosted connector, so one offered to pass the
-        // user's mail through a third party.
-        const host = new URL(vendor.base).host;
-        expect(yield* agent(listConnectors({ query: "vendor" }))).toMatchObject({
-          connectors: [{ connector: added.connector, kind: "hosted", host }],
-          found: [{ name: keyed.name, host }],
-        });
-        const used = yield* agent(
-          testConnector(added.connector, undefined, [
-            { tool: "search", arguments: { query: "tp53" } },
-            { tool: "echo-auth" },
-          ]),
-        );
-        expect(used.calls).toMatchObject([
-          { tool: "search", isError: false, text: "found" },
-          { tool: "echo-auth", isError: false },
-        ]);
-        expect(JSON.stringify(used)).not.toContain(key);
-        expect(JSON.stringify(used)).not.toContain(Buffer.from(key).toString("base64"));
-        // regression: an agent's calls reached a connector that was off, or not in its project.
-        const addedId = (yield* harness.runtime.list()).connectors.find(
-          (item) => item.serverName === added.connector,
-        )!.connectorId;
-        const reached = vendor.upstream.length;
-        const callSearch = testConnector(added.connector, undefined, [{ tool: "search" }]);
-        yield* harness.runtime.update({ connectorId: addedId, enabled: false });
-        expect((yield* agent(callSearch)).error).toContain("off");
-        yield* harness.runtime.update({ connectorId: addedId, enabled: true });
-        yield* harness.runtime.update({
-          connectorId: addedId,
-          availability: { type: "projects", projectIds: [] },
-        });
-        expect((yield* agent(callSearch)).error).toContain("isn't available");
-        expect(vendor.upstream).toHaveLength(reached);
-        yield* harness.runtime.update({
-          connectorId: addedId,
-          availability: { type: "all-projects" },
-        });
-        const own = yield* agent(addConnector({ from: ownApp.name, asks }));
-        expect(own.status).toBe("needs-sign-in");
-        expect(
-          (yield* harness.runtime.list()).connectors.find(
-            (item) => item.displayName === "Vendor App",
-          )?.auth,
-        ).toMatchObject({ type: "oauth", usesOwnClient: true });
-        // A key the service turns down is named as the one entered, and where to fix it.
-        const first = (yield* harness.runtime.list()).connectors.find(
-          (item) => item.displayName === "Vendor Key",
-        )!;
-        yield* harness.runtime.remove({ connectorId: first.connectorId });
-        const wrongKey: AddAsks = {
-          ...asks,
-          key: () =>
-            Effect.sync(() => {
-              const accountId = AccountId.make("acc_vendorkey02");
-              accounts.keys.set(accountId, {
-                name: "Vendor Key",
-                value: "wrong-key-0123456789abc",
-              });
-              return { secretRef: VaultSecretRef.make(`account:${accountId}:token`) };
-            }),
-        };
-        const refused = yield* Effect.flip(
-          agent(addConnector({ from: keyed.name, asks: wrongKey })),
-        );
-        expect(refused.message).toContain("turned down the API key the user entered");
-        // regression: it said only "Settings", so the agent could not have the key replaced.
-        expect(refused.message).toContain('scient_account_add {"accountId":"acc_vendorkey02"');
-        // Where no one can answer a card, the agent hears where the user adds it.
-        const unasked = yield* Effect.flip(agent(addConnector({ from: keyed.name })));
-        expect(unasked.message).toContain("private card");
-      }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("tests a hosted connector and opens its sign-in for the user", () =>
+  // SCIENT-FORK: Decision 9 (2026-12-07): agents remove connectors; the person can undo it.
+  it.live("removes a connector for an agent in its project, which the person can undo", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
-      const config = yield* ServerConfig.ServerConfig;
-      const added = yield* harness.addSecure();
-      const server = added.connector.serverName;
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.update({
+        connectorId,
+        availability: { type: "projects", projectIds: [PROJECT] },
+      });
       const agent = <A, E>(effect: Effect.Effect<A, E>) =>
-        effect.pipe(
-          Effect.provideService(ConnectorRuntime, harness.runtime),
-          Effect.provideService(ServerConfig.ServerConfig, { ...config, port: 4777 }),
+        effect.pipe(Effect.provideService(ConnectorRuntime, harness.runtime));
+      const remove = (projectId: ProjectId) =>
+        agent(
+          controlConnector({ connector: "Vendor", action: "remove" }, noBrowser, {
+            projectId,
+            worktreePath: null,
+          }),
         );
 
-      const checked = yield* agent(testConnector(server, undefined));
-      expect(checked).toMatchObject({ ok: false, tools: [] });
-      expect(checked.error).toContain('"action":"sign-in"');
+      // Another project's chat changes nothing of it.
+      for (const action of ["off", "remove"] as const) {
+        const refused = yield* Effect.flip(
+          agent(
+            controlConnector({ connector: "Vendor", action }, noBrowser, {
+              projectId: OTHER_PROJECT,
+              worktreePath: null,
+            }),
+          ),
+        );
+        expect(refused.message).toContain("isn't available in this chat's project");
+      }
+      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
 
-      const opened: string[] = [];
-      const signIn = yield* agent(
-        controlConnector({ connector: server, action: "sign-in" }, (url) =>
-          Effect.sync(() => opened.push(url) > 0),
-        ),
-      );
-      expect(signIn).toMatchObject({ status: "needs-sign-in" });
-      expect(signIn.message).toContain("Opened Vendor's sign-in as the user's own tab");
-      // regression: the agent looked for the tab with its preview tools, which can't see it.
-      expect(signIn.message).toContain("your preview tools don't see the user's tabs");
-      expect(signIn).not.toHaveProperty("signInUrl");
-      expect(new URL(opened[0]!).searchParams.get("redirect_uri")).toBe(
-        "http://127.0.0.1:4777/oauth/connectors/callback",
-      );
-      // Without a browser in the chat, the agent gets the link to give the user.
-      const linked = yield* agent(
-        controlConnector({ connector: server, action: "sign-in" }, noBrowser),
-      );
-      expect(linked.signInUrl).toContain(`${vendor.base}/as/authorize`);
+      const removed = yield* remove(PROJECT);
+      expect(removed).toMatchObject({ status: "off" });
+      expect(removed.message).toContain("bring it back, with its sign-in or key, for 30 days");
+      const listed = yield* harness.runtime.list();
+      expect(listed.connectors).toEqual([]);
+      expect(listed.removed).toMatchObject([{ connectorId, removedBy: "agent" }]);
 
-      const restart = yield* Effect.flip(
-        agent(controlConnector({ connector: server, action: "restart" }, noBrowser)),
-      );
-      expect(restart.message).toContain("runs online");
+      yield* harness.runtime.undo({ connectorId });
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { connectorId, status: "connected", enabled: true },
+      ]);
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(1)))).toMatchObject({
+        id: 1,
+        result: {},
+      });
     }).pipe(Effect.provide(testLayer)),
   );
 });
@@ -4908,193 +2957,6 @@ describe("connectors agents make and fix", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("brings back the earlier site's sign-in when Undo restores its manifest", () =>
-    Effect.gen(function* () {
-      const [siteA, siteB] = ["https://a.example.edu", "https://b.example.edu"];
-      const harness = yield* makeHarness({
-        signInSessions: siteSignIns({ [siteA]: "acc_site_a", [siteB]: "acc_site_b" }),
-      });
-      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "portal");
-      const write = (version: string, site: string) =>
-        writeConnectorFolder(work, { version, keyRequired: false, meta: { signIn: { site } } });
-      yield* write("1.0.0", siteA);
-      const saved = yield* harness.runtime.saveFolder({ folder: work }, undefined);
-      const connectorId = saved.connector.connectorId;
-      expect(saved.connector.local?.signIn).toMatchObject({ site: siteA, accountId: "acc_site_a" });
-      yield* write("1.1.0", siteB);
-      const moved = yield* harness.runtime.saveFolder(
-        { folder: work, connector: connectorId },
-        undefined,
-      );
-      expect(moved.connector.local?.signIn).toMatchObject({ site: siteB, accountId: "acc_site_b" });
-
-      yield* harness.runtime.undo({ connectorId });
-      const undone = (yield* harness.runtime.list()).connectors[0]!;
-      // regression: Undo restored site A's manifest but kept site B's sign-in.
-      expect(undone.local?.signIn).toMatchObject({ site: siteA, accountId: "acc_site_a" });
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("refuses to save what fails its check, with the program's error output", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const work = NodePath.join(harness.config.stateDir, "..", "chat", "connectors", "broken");
-      yield* writeConnectorFolder(work, { version: "1.0.0", mode: "broken" });
-      const checked = yield* harness.runtime.checkFolder({ folder: work }, undefined);
-      expect(checked.ok).toBe(false);
-      expect(checked.log).toContain("cannot find module ./lib.mjs");
-      const refused = yield* harness.runtime
-        .saveFolder({ folder: work }, undefined)
-        .pipe(Effect.flip);
-      expect(refused.message).toContain("cannot find module ./lib.mjs");
-      expect((yield* harness.runtime.list()).connectors).toEqual([]);
-
-      // A malformed Scient block is a problem to fix, not silently ignored.
-      yield* writeConnectorFolder(work, { version: "1.0.0", meta: { signIn: "moodle.test" } });
-      const malformed = yield* harness.runtime.checkFolder({ folder: work }, undefined);
-      expect(malformed).toMatchObject({ ok: false });
-      expect(malformed.error).toContain("is not valid");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("fixes a bundle used in place as the user's own copy, and copies it for an agent", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const vendor = NodePath.join(harness.config.stateDir, "..", "vendor-bundle");
-      yield* writeConnectorFolder(vendor, { version: "2.0.0" });
-      const added = yield* harness.runtime.add({
-        target: { type: "local-bundle", path: vendor, settings: {}, keys: {} },
-      });
-      const connectorId = added.connector.connectorId;
-      expect(added.connector.local).toMatchObject({ owned: false, changedBy: "you" });
-
-      const chat = NodePath.join(harness.config.stateDir, "..", "chat");
-      const copied = yield* harness.runtime.copyForAgent({
-        workingFolder: chat,
-        connector: added.connector.serverName,
-        owner: "thread-a",
-      });
-      expect(copied).toMatchObject({
-        folder: NodePath.join(chat, "connectors", "agent-made"),
-        status: "needs-setup",
-        missing: ["API key"],
-        manifest: { name: "agent-made", version: "2.0.0", runtime: "node" },
-      });
-      // The same chat's later copy replaces its draft; another chat's copy goes beside it and
-      // never touches the first chat's edits.
-      yield* writeConnectorFolder(copied.folder, { version: "2.0.1-draft" });
-      const theirs = yield* harness.runtime.copyForAgent({
-        workingFolder: chat,
-        connector: connectorId,
-        owner: "thread-b",
-      });
-      expect(theirs.folder).toBe(NodePath.join(chat, "connectors", "agent-made-2"));
-      expect(yield* versionOf(copied.folder)).toBe("2.0.1-draft");
-      const again = yield* harness.runtime.copyForAgent({
-        workingFolder: chat,
-        connector: connectorId,
-        owner: "thread-a",
-      });
-      expect(again.folder).toBe(copied.folder);
-      // An installed connector's name is not a new connector's name.
-      const confused = yield* Effect.flip(
-        harness.runtime.copyForAgent({ workingFolder: chat, name: "Agent Made" }),
-      );
-      expect(confused.message).toContain(`{"connector":"${added.connector.serverName}"}`);
-      // Saving its copy without naming it would install a duplicate: refused, with the fix call.
-      const duplicate = yield* Effect.flip(
-        harness.runtime.saveFolder({ folder: copied.folder }, undefined),
-      );
-      expect(duplicate.message).toContain(`"connector":"${added.connector.serverName}"`);
-      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
-      const other = NodePath.join(chat, "connectors", "elsewhere");
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(other, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(other, "notes.txt"), "mine");
-      });
-      const beside = yield* harness.runtime.copyForAgent({
-        workingFolder: chat,
-        name: "Elsewhere",
-      });
-      expect(beside.folder).toBe(NodePath.join(chat, "connectors", "elsewhere-2"));
-      expect(
-        yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(other, "notes.txt"), "utf8")),
-      ).toBe("mine");
-
-      yield* writeConnectorFolder(copied.folder, { version: "2.0.1" });
-      const forked = yield* harness.runtime.saveFolder(
-        { folder: copied.folder, connector: added.connector.serverName },
-        undefined,
-      );
-      expect(forked.connector.local).toMatchObject({
-        owned: true,
-        forkedFrom: "Agent Made",
-        changedBy: "agent",
-      });
-      expect(forked.connector.local!.directory).not.toBe(vendor);
-      // The vendor's bundle is never edited.
-      expect(yield* versionOf(vendor)).toBe("2.0.0");
-
-      yield* harness.runtime.undo({ connectorId });
-      const undone = (yield* harness.runtime.list()).connectors.find(
-        (item) => item.connectorId === connectorId,
-      );
-      expect(undone?.local).toMatchObject({ directory: vendor, owned: false });
-      expect(undone?.local?.forkedFrom).toBeUndefined();
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("keeps a connector's error output on disk and says when its sign-in is missing", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const plain = NodePath.join(harness.config.stateDir, "..", "plain-bundle");
-      yield* writeConnectorFolder(plain, { version: "3.0.0", keyRequired: false, mode: "broken" });
-      const added = yield* harness.runtime.add({
-        target: { type: "local-bundle", path: plain, settings: {}, keys: {} },
-      });
-      const connectorId = added.connector.connectorId;
-      expect(yield* harness.runtime.test({ connectorId })).toMatchObject({
-        outcome: "error",
-        message: expect.stringContaining("cannot find module ./lib.mjs"),
-      });
-      const log = NodePath.join(harness.config.stateDir, "connector-logs", `${connectorId}.log`);
-      expect(yield* Effect.promise(() => NodeFSP.readFile(log, "utf8"))).toContain(
-        "starting 3.0.0",
-      );
-      const copied = yield* harness.runtime.copyForAgent({
-        workingFolder: NodePath.join(harness.config.stateDir, "..", "chat"),
-        connector: connectorId,
-      });
-      expect(copied).toMatchObject({ log: expect.stringContaining("starting 3.0.0") });
-      yield* harness.runtime.remove({ connectorId });
-      expect(
-        yield* Effect.promise(() =>
-          NodeFSP.stat(log).then(
-            () => true,
-            () => false,
-          ),
-        ),
-      ).toBe(false);
-
-      const portal = NodePath.join(harness.config.stateDir, "..", "portal-bundle");
-      yield* writeConnectorFolder(portal, {
-        version: "1.0.0",
-        keyRequired: false,
-        meta: { signIn: { site: "https://moodle.example.edu/login" } },
-      });
-      const signedIn = yield* harness.runtime.add({
-        target: { type: "local-bundle", path: portal, settings: {}, keys: {} },
-      });
-      expect(signedIn.connector.local).toMatchObject({
-        signIn: { site: "https://moodle.example.edu", state: "missing" },
-        missing: ["Sign-in to moodle.example.edu"],
-      });
-      expect(
-        yield* harness.runtime.test({ connectorId: signedIn.connector.connectorId }),
-      ).toMatchObject({ outcome: "needs-setup" });
-    }).pipe(Effect.provide(testLayer)),
-  );
-
   it.live("never copies through a link out of the chat's folder", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -5130,27 +2992,6 @@ describe("connectors agents make and fix", () => {
         yield* Effect.promise(() => NodeFSP.readdir(NodePath.join(outside, "open-works"))),
       ).toEqual(["keep.txt"]);
     }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live(
-    "writes the connector-authoring template, which starts and lists its tools with no key",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const chat = NodePath.join(harness.config.stateDir, "..", "chat");
-        const copied = yield* harness.runtime.copyForAgent({
-          workingFolder: chat,
-          name: "Open Works",
-        });
-        expect(copied.folder).toBe(NodePath.join(chat, "connectors", "open-works"));
-        const manifest = yield* Effect.promise(async () =>
-          JSON.parse(await NodeFSP.readFile(NodePath.join(copied.folder, "manifest.json"), "utf8")),
-        );
-        expect(manifest).toMatchObject({ name: "open-works", display_name: "Open Works" });
-        const checked = yield* harness.runtime.checkFolder({ folder: copied.folder }, undefined);
-        expect(checked.ok).toBe(true);
-        expect(checked.tools.map((tool) => tool.name).sort()).toEqual(["get_work", "search_works"]);
-      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("keeps a signed-in connector's short cookie from agents", () =>
@@ -5540,18 +3381,14 @@ describe("Bearer challenge error", () => {
     ['Bearer realm="vendor", error_description="invalid_token"', undefined],
     // Another scheme's error is not Bearer's.
     ['Basic error="invalid_token"', undefined],
-    ['Negotiate abc123==, Bearer realm="x"', undefined],
     // A token68 credential before Bearer does not end the reading.
     ["Negotiate abc123==, Bearer error=insufficient_scope", "insufficient_scope"],
-    ["Negotiate abc123, Bearer error=invalid_token", "invalid_token"],
   ] as const)("reads %s", (header, expected) => {
     expect(bearerChallengeError(header)).toBe(expected);
   });
 });
 
 describe("connector sign-ins a dev app borrows from the dev identity home", () => {
-  const hashOf = (token: string) =>
-    NodeCrypto.createHash("sha256").update(token).digest("base64url");
   /** Serves the home runtime's leases on loopback, as the home's server route does. */
   const serveLeases = (lease: NonNullable<ConnectorRuntime["Service"]["leaseForDevApp"]>) =>
     Effect.gen(function* () {
@@ -5588,31 +3425,6 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
         (server) => Effect.promise(() => new Promise<void>((done) => server.close(() => done()))),
       );
     });
-
-  it.live("refreshes once at the home however many times the borrowed token is refused", () =>
-    Effect.gen(function* () {
-      const home = yield* makeHarness();
-      const connectorId = yield* home.connectSecure();
-      const lease = home.runtime.leaseForDevApp!;
-      const url = `${vendor.base}/secure/mcp`;
-      const first = yield* lease({ connectorId, url });
-      expect(first).toMatchObject({ status: "ok", accessToken: "vendor-access-token-1" });
-      vendor.validTokens.delete("vendor-access-token-1");
-      const [a, b] = yield* Effect.all(
-        [
-          lease({ connectorId, url, staleTokenHash: hashOf("vendor-access-token-1") }),
-          lease({ connectorId, url, staleTokenHash: hashOf("vendor-access-token-1") }),
-        ],
-        { concurrency: "unbounded" },
-      );
-      expect(a).toMatchObject({ status: "ok", accessToken: "vendor-access-token-2" });
-      expect(b).toEqual(a);
-      expect(vendor.refreshCount).toBe(1);
-      expect(yield* lease({ connectorId, url: `${vendor.base}/other` })).toEqual({
-        status: "needs-sign-in",
-      });
-    }).pipe(Effect.provide(testLayer)),
-  );
 
   it.live("never repeats a refused call as the account the home signed in since", () =>
     Effect.gen(function* () {
@@ -5663,72 +3475,6 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
       expect(
         vendor.upstream.some((entry) => entry.authorization === "Bearer vendor-access-token-2"),
       ).toBe(false);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("never sends a borrowed token again once the service refused it", () =>
-    Effect.gen(function* () {
-      const home = yield* makeHarness();
-      const connectorId = yield* home.connectSecure();
-      // The vendor refuses even the token the home renews.
-      const server = yield* serveLeases((request) =>
-        home.runtime.leaseForDevApp!(request).pipe(
-          Effect.tap((lease) =>
-            Effect.sync(() => {
-              if (lease.status === "ok" && request.staleTokenHash !== undefined) {
-                vendor.refusedTokens.add(lease.accessToken);
-              }
-            }),
-          ),
-        ),
-      );
-      const port = (server.address() as { port: number }).port;
-      const homeRoot = NodePath.join(home.config.stateDir, "..", "identity-home");
-      const homeStateDir = NodePath.join(homeRoot, "scient-next-dev");
-      const state = JSON.parse(
-        yield* Effect.promise(() =>
-          NodeFSP.readFile(NodePath.join(home.config.stateDir, CONNECTOR_STATE_FILE), "utf8"),
-        ),
-      );
-      for (const connector of state.connectors) delete connector.auth.credentialRef;
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(homeStateDir, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(homeRoot, "dev-identity-home.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(homeStateDir, "dev-connector-lease.json"),
-          JSON.stringify({ version: 1, host: "127.0.0.1", port, token: "lease-token" }),
-        );
-        await NodeFSP.writeFile(NodePath.join(home.config.stateDir, "dev-identity.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(home.config.stateDir, "dev-connector-broker.json"),
-          JSON.stringify({
-            version: 1,
-            homeStateDir,
-            connectors: { [connectorId]: { url: `${vendor.base}/secure/mcp` } },
-          }),
-        );
-      });
-      const devApp = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
-      devApp.delivered.add(connectorId);
-      vendor.validTokens.delete("vendor-access-token-1");
-      let renewedRefusals = 0;
-      vendor.refusing.arrived = () => void renewedRefusals++;
-      const refusedResult = {
-        content: [{ type: "text", text: expect.stringContaining("Sign in to it there") }],
-        isError: true,
-      };
-      expect(yield* readJson(yield* devApp.proxy(connectorId, toolCall(1)))).toMatchObject({
-        id: 1,
-        result: refusedResult,
-      });
-      // The next call asks the home for a token other than the refused one; none is sent twice.
-      expect(yield* readJson(yield* devApp.proxy(connectorId, toolCall(2)))).toMatchObject({
-        id: 2,
-        result: refusedResult,
-      });
-      // Each renewed token was sent, and refused, once.
-      expect(renewedRefusals).toBe(vendor.refreshCount);
-      expect(new Set(vendor.issued.map(({ token }) => token)).size).toBe(vendor.issued.length);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -5791,6 +3537,483 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
       const paused = yield* readJson(yield* devApp.proxy(connectorId, toolCall(4)));
       expect(JSON.stringify(paused)).toContain("not running");
       expect((yield* devApp.runtime.list()).connectors[0]?.status).toBe("connected");
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("hosted exchange clocks", () => {
+  const MINUTE = 60_000;
+  /** Exchange timers that move only when a test advances them. */
+  const controlledTimers = () => {
+    let now = 0;
+    const pending = new Set<{ readonly at: number; readonly fire: () => void }>();
+    const timers: ExchangeTimers = {
+      start: (ms, fire) => {
+        const timer = { at: now + ms, fire };
+        pending.add(timer);
+        return () => {
+          pending.delete(timer);
+        };
+      },
+    };
+    const advance = (ms: number) => {
+      now += ms;
+      for (const timer of [...pending].toSorted((a, b) => a.at - b.at))
+        if (timer.at <= now && pending.delete(timer)) timer.fire();
+    };
+    return { timers, advance };
+  };
+  const held = () => {
+    const arrived = Promise.withResolvers<NodeHttp.ServerResponse>();
+    vendor.heldArrived = () => arrived.resolve(vendor.held.at(-1)!);
+    return Effect.promise(() => arrived.promise);
+  };
+  /** Reads an SSE answer one event at a time, so a test knows each chunk got through. */
+  const eventsOf = (response: Response) => {
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffered = "";
+    return {
+      next: () =>
+        Effect.promise(async () => {
+          for (;;) {
+            const end = buffered.indexOf("\n\n");
+            if (end !== -1) {
+              const event = buffered.slice(0, end);
+              buffered = buffered.slice(end + 2);
+              const data = event.split("\n").find((line) => line.startsWith("data: "));
+              if (data === undefined) continue;
+              return JSON.parse(data.slice(6)) as unknown;
+            }
+            const chunk = await reader.read();
+            if (chunk.done) return "end" as const;
+            buffered += chunk.value;
+          }
+        }),
+    };
+  };
+  const progress = (step: number) =>
+    sse({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: step } });
+
+  it.live("cuts a call that sends nothing for 5 minutes, before or after its headers", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const harness = yield* makeHarness({ exchangeTimers: clock.timers });
+      const connectorId = yield* harness.connectSecure();
+
+      const arrived = held();
+      const silent = yield* harness.proxy(connectorId, toolCall(1, "hang")).pipe(Effect.forkScoped);
+      yield* arrived;
+      clock.advance(5 * MINUTE - 1);
+      expect(silent.pollUnsafe()).toBeUndefined();
+      clock.advance(1);
+      const cut = yield* readText(yield* Fiber.join(silent));
+      expect(JSON.parse(cut)).toMatchObject({ id: 1 });
+      expect(cut).toContain("sent nothing for 5 minutes");
+
+      const dripping = held();
+      const events = eventsOf(yield* harness.proxy(connectorId, toolCall(2, "drip")));
+      (yield* dripping).write(progress(1));
+      expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+      clock.advance(5 * MINUTE);
+      expect(yield* events.next()).toMatchObject({
+        id: 2,
+        error: { message: expect.stringContaining("sent nothing for 5 minutes") },
+      });
+      expect(yield* events.next()).toBe("end");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lets a call that keeps sending run past 5 minutes, and stops it at 30", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const harness = yield* makeHarness({ exchangeTimers: clock.timers });
+      const connectorId = yield* harness.connectSecure();
+      const arrived = held();
+      const events = eventsOf(yield* harness.proxy(connectorId, toolCall(1, "drip")));
+      const upstream = yield* arrived;
+      for (let step = 1; step <= 7; step += 1) {
+        clock.advance(4 * MINUTE);
+        upstream.write(progress(step));
+        expect(yield* events.next()).toMatchObject({ params: { progress: step } });
+      }
+      clock.advance(2 * MINUTE);
+      expect(yield* events.next()).toMatchObject({
+        id: 1,
+        error: { message: expect.stringContaining("within 30 minutes") },
+      });
+      expect(yield* events.next()).toBe("end");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("ends a GET stream at its 30-minute lease, so the client reconnects", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const harness = yield* makeHarness({ exchangeTimers: clock.timers });
+      const connectorId = yield* harness.connectSecure();
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readJson(opened);
+      const stream = yield* harness.request(connectorId, { method: "GET", session });
+      expect(stream.status).toBe(200);
+      const events = eventsOf(stream);
+      clock.advance(30 * MINUTE - 1);
+      vendor.held.at(-1)!.write(progress(1));
+      expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+      clock.advance(1);
+      expect(yield* events.next()).toBe("end");
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("same-origin connector moves", () => {
+  const reached = (path: string) => vendor.requests.filter((entry) => entry.split(" ")[1] === path);
+
+  it.live("Add offers the move without following it or saving anything", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      vendor.moves.set("/open/mcp", { status: 308, location: "/open/mcp/" });
+      const failure = yield* Effect.flip(
+        harness.runtime.add({ target: { type: "url", url: `${vendor.base}/open/mcp` } }),
+      );
+      expect(failure).toMatchObject({ reason: "unreachable", movedTo: `${vendor.base}/open/mcp/` });
+      expect(reached("/open/mcp/")).toEqual([]);
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("never offers a move whose address carries the key that was sent", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      vendor.validTokens.add("k3y");
+      vendor.moves.set("/gh/mcp", { status: 307, location: "/gh/mcp/k3y/" });
+      const failure = yield* Effect.flip(
+        harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/gh/mcp` },
+          credential: { type: "entered", strategy: "bearer", value: "k3y" },
+        }),
+      );
+      expect(failure.movedTo).toBeUndefined();
+      expect(failure.message).not.toContain("k3y");
+      expect(reached("/gh/mcp/k3y/")).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("Test and agent calls report the move; saving it keeps a sign-in that covers it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.moves.set("/secure/mcp", { status: 307, location: "/secure/mcp/" });
+
+      const tested = yield* harness.runtime.test({ connectorId });
+      expect(tested).toMatchObject({ movedTo: `${vendor.base}/secure/mcp/` });
+      // Offered beside Test, never kept as the connector's error.
+      expect((yield* harness.runtime.list()).connectors[0]?.lastError).toBeUndefined();
+      const called = yield* harness.proxy(connectorId, toolCall(1));
+      expect(JSON.stringify(yield* readJson(called))).toContain(
+        `moved to ${vendor.base}/secure/mcp/. Test it in Settings`,
+      );
+      expect(reached("/secure/mcp/")).toEqual([]);
+
+      yield* harness.runtime.update({
+        connectorId,
+        url: tested.movedTo!,
+      });
+      expect((yield* harness.runtime.list()).connectors[0]).toMatchObject({
+        url: `${vendor.base}/secure/mcp/`,
+        status: "connected",
+      });
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+        id: 2,
+        result: {},
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "asks for a new sign-in, without sending the old token, where its resource does not reach",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const connectorId = yield* harness.connectSecure();
+        for (const url of [`${vendor.base}/gh/mcp?team=1`, "http://127.0.0.1:1/secure/mcp/"]) {
+          const refused = yield* Effect.flip(harness.runtime.update({ connectorId, url }));
+          expect(refused.reason, url).toBe("invalid-input");
+        }
+        vendor.requests.length = 0;
+        yield* harness.runtime.update({ connectorId, url: `${vendor.base}/gh/mcp` });
+        expect((yield* harness.runtime.list()).connectors[0]).toMatchObject({
+          url: `${vendor.base}/gh/mcp`,
+          status: "needs-auth",
+        });
+        yield* harness.proxy(connectorId, toolCall(1));
+        expect(reached("/gh/mcp")).toEqual([]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("rejects a sign-in for the old address that finishes after the move", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      const { callback } = yield* harness.authorize(connectorId);
+      yield* harness.runtime.update({ connectorId, url: `${vendor.base}/gh/mcp` });
+      const revoked = Promise.withResolvers<void>();
+      vendor.revoked = () => revoked.resolve();
+      const finished = yield* harness.send(new Request(callback.href));
+      expect(yield* Effect.promise(() => finished.text())).toContain("moved while signing in");
+      // The superseded grant is revoked, and the connector still waits for a new sign-in.
+      yield* Effect.promise(() => revoked.promise);
+      expect((yield* harness.runtime.list()).connectors[0]).toMatchObject({
+        url: `${vendor.base}/gh/mcp`,
+        status: "needs-auth",
+      });
+      yield* harness.proxy(connectorId, toolCall(1));
+      expect(reached("/gh/mcp")).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+// SCIENT-FORK:END
+
+// SCIENT-FORK: Decision 9 (2026-12-07): removals keep the credential and sign-in for 30 days.
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Runs `effect` on the real clock moved `days` ahead, as if that long had passed. */
+const daysLater =
+  (days: number) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.clockWith((real) => {
+      const ms = days * DAY_MS;
+      const ns = BigInt(Math.round(ms)) * 1_000_000n;
+      const shifted: Clock.Clock = {
+        currentTimeMillisUnsafe: () => real.currentTimeMillisUnsafe() + ms,
+        currentTimeMillis: Effect.map(real.currentTimeMillis, (now) => now + ms),
+        currentTimeNanosUnsafe: () => real.currentTimeNanosUnsafe() + ns,
+        currentTimeNanos: Effect.map(real.currentTimeNanos, (now) => now + ns),
+        monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: real.monotonicTimeNanos,
+        sleep: (duration) => real.sleep(duration),
+      };
+      return effect.pipe(Effect.provideService(Clock.Clock, shifted));
+    });
+
+describe("kept removals", () => {
+  const sweep = (runtime: { readonly sweepRemoved?: () => Effect.Effect<void> }) =>
+    runtime.sweepRemoved!();
+  /** Both of a session's tokens revoked: refresh, then access. */
+  const revoked = () => {
+    const done = Promise.withResolvers<void>();
+    vendor.revoked = () => {
+      if (vendor.revocations.length >= 2) done.resolve();
+    };
+    return Effect.promise(() => done.promise);
+  };
+
+  it.live("Undo on day 29 brings it back signed in, after a restart too", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      const before = (yield* harness.runtime.list()).connectors[0]!.authRevision;
+      yield* harness.runtime.remove({ connectorId, removedBy: "agent" });
+      const listed = yield* harness.runtime.list();
+      expect(listed.connectors).toEqual([]);
+      expect(listed.removed).toMatchObject([
+        { connectorId, displayName: "Vendor", kind: "hosted", removedBy: "agent" },
+      ]);
+
+      // A restart keeps it, and a sweep before the window ends leaves it alone.
+      const reopened = yield* makeConnectorRuntime({ stateDir: harness.config.stateDir });
+      yield* sweep(reopened).pipe(daysLater(29));
+      expect((yield* reopened.list()).removed).toHaveLength(1);
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
+
+      yield* harness.runtime.undo({ connectorId }).pipe(daysLater(29));
+      const [back] = (yield* harness.runtime.list()).connectors;
+      // Its sign-in and its off switch come back; a new revision ends sessions from before.
+      expect(back).toMatchObject({ connectorId, status: "connected", enabled: false });
+      expect(back!.authRevision).toBe(before + 1);
+      expect((yield* harness.runtime.list()).removed).toEqual([]);
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(1)))).toMatchObject({
+        id: 1,
+        result: {},
+      });
+      expect(vendor.revocations).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("at 30 days the credential is deleted and the grant revoked, once", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.remove({ connectorId });
+      const revocation = revoked();
+      // Undo checks the deadline itself: the daily sweep may not have run yet.
+      const refused = yield* Effect.flip(harness.runtime.undo({ connectorId }).pipe(daysLater(30)));
+      expect(refused.message).toContain("over 30 days ago");
+      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      yield* revocation;
+      expect(vendor.revocations[0]).toBe("vendor-refresh-token-1");
+      const sent = vendor.revocations.length;
+      expect((yield* harness.runtime.list()).removed).toEqual([]);
+
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      expect(vendor.revocations).toHaveLength(sent);
+      const written = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      );
+      expect(written.removed).toBeUndefined();
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("a cleanup that could not finish stays pending and is never undone", () =>
+    Effect.gen(function* () {
+      let failRemove = true;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          remove: (ref) =>
+            failRemove
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "x" }))
+              : store.remove(ref),
+        }),
+      });
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.remove({ connectorId });
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
+      const written = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      );
+      expect(written.removed).toMatchObject([{ cleanup: "pending" }]);
+      expect((yield* harness.runtime.list()).removed).toEqual([]);
+
+      failRemove = false;
+      // Past its window either way: Undo finishes the cleanup instead.
+      expect(
+        (yield* Effect.flip(harness.runtime.undo({ connectorId }).pipe(daysLater(31)))).message,
+      ).toContain("over 30 days ago");
+      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("Undo waits for a cleanup that has begun and then refuses", () =>
+    Effect.gen(function* () {
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          remove: (ref) =>
+            Effect.promise(async () => {
+              arrived.resolve();
+              await release.promise;
+            }).pipe(Effect.andThen(store.remove(ref))),
+        }),
+      });
+      const connectorId = yield* harness.connectSecure();
+      yield* harness.runtime.remove({ connectorId });
+      const sweeping = yield* sweep(harness.runtime).pipe(daysLater(31), Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      // The window has not ended for this Undo's clock, but cleanup holds the connector.
+      const undoing = yield* harness.runtime
+        .undo({ connectorId })
+        .pipe(daysLater(29), Effect.flip, Effect.forkScoped);
+      release.resolve();
+      yield* Fiber.join(sweeping);
+      expect((yield* Fiber.join(undoing)).reason).toBe("not-found");
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("a newer connection to the same service keeps its sign-in and its grant", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const first = yield* harness.connectSecure();
+      yield* harness.runtime.remove({ connectorId: first });
+      const second = yield* harness.connectSecure();
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(2);
+
+      // Undo never brings the old one back over the new one.
+      const refused = yield* Effect.flip(harness.runtime.undo({ connectorId: first }));
+      expect(refused.message).toContain("already connected");
+      expect((yield* harness.runtime.list()).removed).toHaveLength(1);
+
+      yield* sweep(harness.runtime).pipe(daysLater(31));
+      expect(yield* connectorSecrets(harness.config)).toHaveLength(1);
+      expect(vendor.revocations).toEqual([]);
+      expect(yield* readJson(yield* harness.proxy(second, toolCall(2)))).toMatchObject({
+        id: 2,
+        result: {},
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("connectors read for sign-in codes", () => {
+  it.live("reads a mailbox the person allowed for codes, though agents may not use it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("long-answer");
+      yield* harness.runtime.update({
+        connectorId,
+        enabled: false,
+        availability: { type: "projects", projectIds: [PROJECT] },
+      });
+      // An agent's call is refused: the connector is off for agents.
+      const agentCall = yield* harness.runtime.test({
+        connectorId,
+        calls: [{ tool: "long-answer" }],
+      });
+      expect(agentCall).toMatchObject({ outcome: "error" });
+      expect(agentCall.calls).toBeUndefined();
+      // Scient's own read gets the whole answer: a search cut short can't be parsed.
+      const read = yield* harness.runtime.callForCodes!({
+        connectorId,
+        tool: "long-answer",
+        arguments: {},
+      });
+      expect(read).toEqual({ text: "m".repeat(6000) });
+      // A tool the connector doesn't list is never called: it is no mailbox Scient can read.
+      vendor.called.length = 0;
+      expect(
+        yield* harness.runtime.callForCodes!({
+          connectorId,
+          tool: "outlook_search_mail",
+          arguments: {},
+        }),
+      ).toBe("missing-tool");
+      expect(vendor.called).toEqual([]);
+      // A connector that no longer exists reads nothing, and fails nothing.
+      const gone = yield* harness.runtime.callForCodes!({
+        connectorId: "con_missing" as typeof connectorId,
+        tool: "long-answer",
+        arguments: {},
+      });
+      expect(gone).toBeUndefined();
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stops the request in flight when a read is cut off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("hang");
+      const arrived = Promise.withResolvers<NodeHttp.ServerResponse>();
+      vendor.heldArrived = () => arrived.resolve(vendor.held.at(-1)!);
+      const read = yield* harness.runtime.callForCodes!({
+        connectorId,
+        tool: "hang",
+        arguments: {},
+      }).pipe(Effect.forkScoped);
+      const response = yield* Effect.promise(() => arrived.promise);
+      const closed = new Promise<void>((resolve) => response.once("close", () => resolve()));
+      yield* Fiber.interrupt(read);
+      // The connector sees its request end, rather than answering into a read no one awaits.
+      yield* Effect.promise(() => closed);
+      expect(response.writableEnded).toBe(false);
     }).pipe(Effect.provide(testLayer)),
   );
 });

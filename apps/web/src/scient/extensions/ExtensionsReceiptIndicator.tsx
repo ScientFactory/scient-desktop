@@ -310,8 +310,10 @@ export function ExtensionsReceiptIndicator({
                     data-skip-reason={reason}
                     className="flex items-baseline justify-between gap-3"
                   >
-                    <span className="truncate text-foreground">{entry.displayName}</span>
-                    <span className="shrink-0 text-muted-foreground">
+                    <span className="max-w-[45%] shrink-0 truncate text-foreground">
+                      {entry.displayName}
+                    </span>
+                    <span className="min-w-0 text-end text-muted-foreground">
                       {messages(SKIP_REASON_LABELS[reason])}
                     </span>
                   </li>
@@ -321,13 +323,13 @@ export function ExtensionsReceiptIndicator({
           ) : null}
           {ambientIssues.length > 0 ? (
             <Collapsible data-ambient-mcp-issues={ambientIssues.length}>
-              <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 text-left text-muted-foreground">
+              <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 text-start text-muted-foreground">
                 <T>
                   Optional servers not signed in: <Var>{ambientIssues.length}</Var>
                 </T>
                 <ChevronRightIcon
                   aria-hidden
-                  className="size-3 shrink-0 transition-transform group-data-[panel-open]:rotate-90"
+                  className="size-3 shrink-0 transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100 rtl:group-data-[panel-open]:scale-x-100"
                 />
               </CollapsibleTrigger>
               <CollapsiblePanel>

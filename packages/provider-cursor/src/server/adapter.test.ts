@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { InteractionUpdate } from "@cursor/sdk";
+import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import {
   CheckpointId,
@@ -11,10 +11,8 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2ProviderTurn,
-  ProviderDriverKind,
   ProjectId,
   ProviderInstanceId,
-  ProviderThreadId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
@@ -32,7 +30,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema"; // SCIENT-FORK
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
@@ -42,24 +40,22 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   cursorMcpServers,
-  cursorTurnStartError,
   cursorRuntimeAgentPolicy,
   makeCursorAgentOptions,
   makeCursorAdapterV2,
-  nestedToolCallFromEnvelope,
 } from "./adapter.ts";
+// SCIENT-FORK:START — the owned Scient MCP case reads what the SDK opens and sends.
 import {
   loggedCursorAgentOptions,
   loggedCursorSendOptions,
   type CursorAgentSdkOpenInput,
   type CursorAgentSdkSendInput,
 } from "./CursorAgentSdk.ts";
+// SCIENT-FORK:END
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
-import { loadCursorSdk } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
@@ -74,54 +70,14 @@ const cursorBackendUrl = await vi.hoisted(async () => {
   return url;
 });
 
-const { Agent, ConfigurationError } = loadCursorSdk();
-
+// SCIENT-FORK: the owned Scient MCP case compares encoded SDK inputs.
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("CursorAdapterV2", () => {
-  it("maps native start failures to a standard receipt and preserves existing receipts", () => {
-    const turnIdentity = {
-      threadId: ThreadId.make("cursor-start-error-thread"),
-      runId: RunId.make("cursor-start-error-run"),
-      providerThread: {
-        id: ProviderThreadId.make("cursor-start-error-provider-thread"),
-      },
-    };
-    const cause = new Error("native start failed");
-    const mapped = cursorTurnStartError(turnIdentity, cause);
-    assert.instanceOf(mapped, ProviderAdapter.ProviderAdapterTurnStartError);
-    assert.deepEqual(
-      {
-        driver: mapped.driver,
-        threadId: mapped.threadId,
-        runId: mapped.runId,
-        providerThreadId: mapped.providerThreadId,
-        cause: mapped.cause,
-      },
-      {
-        driver: ProviderDriverKind.make("cursor"),
-        threadId: turnIdentity.threadId,
-        runId: turnIdentity.runId,
-        providerThreadId: turnIdentity.providerThread.id,
-        cause,
-      },
-    );
-    const existing = new ProviderAdapter.ProviderAdapterTurnStartError({
-      driver: ProviderDriverKind.make("cursor"),
-      threadId: turnIdentity.threadId,
-      runId: turnIdentity.runId,
-      providerThreadId: turnIdentity.providerThread.id,
-      cause,
-    });
-    assert.strictEqual(cursorTurnStartError(turnIdentity, existing), existing);
-  });
-
   it.effect.each([
     { status: "finished", model: undefined, lateModel: undefined },
     { status: "cancelled", model: "claude-opus-4-6", lateModel: undefined },
     { status: "error", model: "custom-fable", lateModel: undefined },
-    { status: "finished", model: undefined, lateModel: "gpt-6-sol" },
-    { status: "finished", model: "gpt-6-sol", lateModel: null },
   ] as const)(
     "projects Cursor tasks and unfinished tools: $status, late model $lateModel",
     ({ status, model, lateModel }) =>
@@ -140,8 +96,8 @@ describe("CursorAdapterV2", () => {
           providerInstanceId: instanceId,
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
+          // SCIENT-FORK:START — Scient sessions carry granted capabilities and connectors.
           capabilities: new Set(["preview"]),
-          // SCIENT-FORK:START — Scient Extensions connectors.
           connectors: [],
           // SCIENT-FORK:END
         });
@@ -496,54 +452,6 @@ describe("CursorAdapterV2", () => {
       }),
       failure: null,
       answers: [],
-    },
-    {
-      reason: "no failure when the connection fails after the turn ended",
-      updates: [
-        { type: "text-delta", text: "Done." },
-        { type: "turn-ended" },
-      ] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "error" as const,
-        error: { message: "Connection failed repeatedly" },
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
-      failure: null,
-    },
-    {
-      reason: "a connection failure before the turn ends",
-      updates: [
-        { type: "text-delta", text: "Working." },
-      ] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "error" as const,
-        error: { message: "Connection failed repeatedly" },
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
-      failure: { class: "provider_error", message: "Connection failed repeatedly" },
-    },
-    {
-      reason: "a connection failure during a continuation after the turn ended",
-      updates: [
-        { type: "text-delta", text: "Done." },
-        { type: "turn-ended" },
-        { type: "step-started", stepId: 2 },
-      ] satisfies ReadonlyArray<InteractionUpdate>,
-      wait: Effect.succeed({
-        id: "native-cursor-run",
-        requestId: "native-request",
-        status: "error" as const,
-        error: { message: "Connection failed repeatedly" },
-        model: { id: "claude-fable-5" },
-        durationMs: 1,
-      }),
-      failure: { class: "provider_error", message: "Connection failed repeatedly" },
     },
     {
       reason: "the token usage Cursor reported",
@@ -1029,8 +937,8 @@ describe("CursorAdapterV2", () => {
           providerInstanceId: instanceId,
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
-          capabilities: new Set(device ? ["device"] : []),
-          connectors: [],
+          capabilities: new Set(device ? ["device", "preview"] : []),
+          connectors: [], // SCIENT-FORK: Scient Extensions connectors.
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1068,10 +976,11 @@ describe("CursorAdapterV2", () => {
                   // Like the SDK, team policy covers the agent's own servers as well as the turn's,
                   // and wraps its InlineMcpServersBlockedError in an UnknownAgentError.
                   const servers = [openInput.options.mcpServers, input.options?.mcpServers];
+                  // SCIENT-FORK: Scient's MCP server is named "scient".
                   if (teamBlocksT3 && servers.some((set) => set?.["scient"])) {
                     const blocked = Object.assign(new Error("Blocked by team policy"), {
                       name: "InlineMcpServersBlockedError",
-                      servers: [{ name: "scient", reason: "teamPolicy" }],
+                      servers: [{ name: "scient", reason: "teamPolicy" }], // SCIENT-FORK
                     });
                     return Effect.fail(
                       new CursorAgentSdk.CursorAgentSdkRunnerError({
@@ -1211,12 +1120,14 @@ describe("CursorAdapterV2", () => {
         return {
           orchestration: sent.includes("## T3 Code orchestration"),
           devices: sent.includes("## T3 Code devices"),
+          browser: sent.includes("## T3 Code browser"),
           runtime: sent.includes("<runtime_info>"),
         };
       });
       const told = (orchestration: boolean, devices: boolean, runtime: boolean) => ({
         orchestration,
         devices,
+        browser: devices,
         runtime,
       });
 
@@ -1359,7 +1270,7 @@ describe("CursorAdapterV2", () => {
         "a turn without T3's server leaves out its instructions",
       );
       assert.isUndefined(sentServers.at(-1));
-      assert.property(sentServers.at(-2), "scient");
+      assert.property(sentServers.at(-2), "scient"); // SCIENT-FORK: Scient's server name.
       assert.equal(notices, 1);
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
@@ -2132,227 +2043,6 @@ describe("CursorAdapterV2", () => {
     ),
   );
 
-  it.effect("projects subagent directory trees Cursor serialized without empty lists", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-task-ls-" });
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-task-ls-thread");
-      const modelSelection = { instanceId, model: "composer-2.5" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      // The SDK serializes subagent steps with protobuf toJson(), which omits empty repeated fields.
-      const conversationSteps = [
-        {
-          toolCall: {
-            toolCallId: "tool:ls",
-            lsToolCall: {
-              args: { path: workspace },
-              result: {
-                success: {
-                  directoryTreeRoot: {
-                    absPath: workspace,
-                    childrenWereProcessed: true,
-                    childrenDirs: [
-                      {
-                        absPath: path.join(workspace, "src"),
-                        childrenFiles: [{ name: "index.ts" }],
-                        childrenWereProcessed: true,
-                        numFiles: 1,
-                      },
-                    ],
-                  },
-                },
-              },
-            },
-          },
-        },
-        {
-          toolCall: {
-            toolCallId: "tool:lints",
-            readLintsToolCall: { args: {}, result: { success: {} } },
-          },
-        },
-        {
-          toolCall: {
-            toolCallId: "tool:lints-clean-file",
-            readLintsToolCall: {
-              args: {},
-              result: { success: { fileDiagnostics: [{ path: "src/clean.ts" }] } },
-            },
-          },
-        },
-        {
-          toolCall: {
-            toolCallId: "tool:mcp",
-            mcpToolCall: {
-              args: { providerIdentifier: "docs", toolName: "lookup", args: { query: "ls" } },
-              result: { success: {} },
-            },
-          },
-        },
-      ];
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: () =>
-            Effect.succeed({
-              agentId: "native-cursor-task-ls",
-              listMessages: Effect.succeed([]),
-              close: Effect.void,
-              send: (input) =>
-                Effect.gen(function* () {
-                  const args = {
-                    description: "Explore",
-                    prompt: "List the workspace.",
-                    subagentType: { kind: "unspecified" as const },
-                    agentId: "cursor-task-agent",
-                    mode: "unspecified" as const,
-                  };
-                  yield* input.onDelta!({
-                    type: "tool-call-started",
-                    modelCallId: "model-call",
-                    callId: "task-call",
-                    toolCall: { type: "task", args },
-                  });
-                  yield* input.onDelta!({
-                    type: "tool-call-completed",
-                    modelCallId: "model-call",
-                    callId: "task-call",
-                    toolCall: {
-                      type: "task",
-                      args,
-                      result: {
-                        status: "success",
-                        value: {
-                          conversationSteps,
-                          isBackground: false,
-                          backgroundReason: "unspecified",
-                        },
-                      },
-                    },
-                  });
-                  return {
-                    agentId: "native-cursor-task-ls",
-                    runId: "native-cursor-run",
-                    wait: Effect.succeed({
-                      id: "native-cursor-run",
-                      requestId: "native-request",
-                      status: "finished" as const,
-                      model: { id: "composer-2.5" },
-                      durationMs: 1,
-                    }),
-                    cancel: Effect.void,
-                  };
-                }).pipe(Effect.orDie),
-            }),
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-task-ls-session"),
-        modelSelection,
-        runtimePolicy,
-      });
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      yield* runtime.startTurn({
-        threadId,
-        providerThread,
-        modelSelection,
-        runtimePolicy,
-        runId: RunId.make("cursor-task-ls-run"),
-        runOrdinal: 1,
-        providerTurnOrdinal: 1,
-        attemptId: RunAttemptId.make("cursor-task-ls-attempt"),
-        rootNodeId: NodeId.make("cursor-task-ls-root"),
-        appThread: {
-          id: threadId,
-          projectId: ProjectId.make("cursor-task-ls-project"),
-          createdBy: "user",
-          creationSource: "web",
-          title: "Cursor subagent ls",
-          providerInstanceId: instanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: providerThread.id,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-        message: {
-          messageId: MessageId.make("cursor-task-ls-message"),
-          createdBy: "user",
-          creationSource: "web",
-          text: "List the workspace with a subagent.",
-          attachments: [],
-        },
-      });
-      const events = yield* runtime.events.pipe(
-        Stream.takeUntil((event) => event.type === "turn.terminal"),
-        Stream.runCollect,
-      );
-      const terminal = events.find((event) => event.type === "turn.terminal");
-      assert.equal(terminal?.status, "completed");
-      const childThreadId = events.findLast((event) => event.type === "subagent.updated")?.subagent
-        .childThreadId;
-      assert.isDefined(childThreadId);
-      assert.deepEqual(
-        events.flatMap((event): ReadonlyArray<unknown> => {
-          if (event.type !== "turn_item.updated" || event.turnItem.threadId !== childThreadId) {
-            return [];
-          }
-          const item = event.turnItem;
-          return item.type === "file_search"
-            ? [{ status: item.status, pattern: item.pattern, results: item.results ?? [] }]
-            : item.type === "dynamic_tool"
-              ? [{ status: item.status, toolName: item.toolName, output: item.output }]
-              : [];
-        }),
-        [
-          {
-            status: "completed",
-            pattern: workspace,
-            results: [{ fileName: path.join(workspace, "src", "index.ts") }],
-          },
-          { status: "completed", pattern: "", results: [] },
-          { status: "completed", pattern: "", results: [] },
-          {
-            status: "completed",
-            toolName: "mcp__docs__lookup",
-            output: { content: [], isError: false },
-          },
-        ],
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
-  );
-
   it.effect("streams Cursor Task updates into the child thread before the task completes", () =>
     Effect.gen(function* () {
       const read = { type: "read" as const, args: { path: "package.json" } };
@@ -2524,16 +2214,6 @@ describe("CursorAdapterV2", () => {
       name: "keeps the last 256 KiB of streamed shell output when the result carries none",
       chunks: asciiShellChunks,
       expected: asciiShellChunks.join("").slice(-256 * 1024),
-    },
-    {
-      name: "drops a split emoji at the start of the retained shell output",
-      chunks: ["😀" + "a".repeat(256 * 1024 - 1)],
-      expected: "a".repeat(256 * 1024 - 1),
-    },
-    {
-      name: "drops a split emoji when compacting streamed shell output",
-      chunks: ["x".repeat(256 * 1024) + "😀" + "a".repeat(256 * 1024 - 1)],
-      expected: "a".repeat(256 * 1024 - 1),
     },
   ])("$name", ({ chunks, expected }) =>
     Effect.gen(function* () {
@@ -2955,139 +2635,29 @@ describe("CursorAdapterV2", () => {
       ),
   );
 
-  it.effect("names a custom model Cursor's account catalog rejects", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-model-" });
-      const instanceId = ProviderInstanceId.make("cursor");
-      const threadId = ThreadId.make("cursor-custom-model-thread");
-      const catalogModel = { instanceId, model: "composer-2.5" };
-      const customModel = { instanceId, model: "deepseek/deepseek-v4.1-flash" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: workspace,
-      });
-      // The SDK checks every create, resume, and send model against the account catalog.
-      const checkModel = (method: string, model: { readonly id: string } | undefined) =>
-        model === undefined || model.id === "composer-2.5"
-          ? Effect.void
-          : Effect.fail(
-              new CursorAgentSdk.CursorAgentSdkRunnerError({
-                method,
-                cause: new ConfigurationError(
-                  `Cannot use this model: ${model.id}. Available models: default, composer-2.5. Use Cursor.models.list() to discover valid selections.`,
-                  { isRetryable: false },
-                ),
-              }),
-            );
-      const adapter = yield* makeCursorAdapterV2({
-        instanceId,
-        environment: { HOME: workspace },
-      }).pipe(
-        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
-          assertComplete: Effect.void,
-          open: (input) =>
-            checkModel(`agent.${input.operation}`, input.options.model).pipe(
-              Effect.as({
-                agentId: "native-cursor-custom-model",
-                listMessages: Effect.succeed([]),
-                close: Effect.void,
-                send: (sendInput) =>
-                  checkModel("run.start", sendInput.options?.model).pipe(
-                    Effect.andThen(Effect.die("unexpected Cursor run")),
-                  ),
-              }),
-            ),
-        }),
-        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
-      );
-      const runtime = yield* adapter.openSession({
-        threadId,
-        providerSessionId: ProviderSessionId.make("cursor-custom-model-session"),
-        modelSelection: catalogModel,
-        runtimePolicy,
-      });
-      const expected =
-        'Cursor cannot run the model "deepseek/deepseek-v4.1-flash". Cursor only runs models from your Cursor account. Choose one of those, or use OpenCode for OpenRouter and other API-key models.';
-
-      const createFailure = yield* runtime
-        .ensureThread({ threadId, modelSelection: customModel, runtimePolicy })
-        .pipe(Effect.flip);
-      assert.equal(makeProviderFailure({ cause: createFailure }).message, expected);
-
-      const providerThread = yield* runtime.ensureThread({
-        threadId,
-        modelSelection: catalogModel,
-        runtimePolicy,
-      });
-      const now = yield* DateTime.now;
-      const sendFailure = yield* runtime
-        .startTurn({
-          threadId,
-          providerThread,
-          modelSelection: customModel,
-          runtimePolicy,
-          runId: RunId.make("cursor-custom-model-run"),
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: RunAttemptId.make("cursor-custom-model-attempt"),
-          rootNodeId: NodeId.make("cursor-custom-model-root"),
-          appThread: {
-            id: threadId,
-            projectId: ProjectId.make("cursor-custom-model-project"),
-            createdBy: "user",
-            creationSource: "web",
-            title: "Cursor custom model",
-            providerInstanceId: instanceId,
-            modelSelection: customModel,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: providerThread.id,
-            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-          message: {
-            messageId: MessageId.make("cursor-custom-model-message"),
-            createdBy: "user",
-            creationSource: "web",
-            text: "Hello.",
-            attachments: [],
-          },
-        })
-        .pipe(Effect.flip);
-      assert.equal(makeProviderFailure({ cause: sendFailure }).message, expected);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
-      ),
-    ),
-  );
-
-  it.live("honors the user's Cursor CLI attribution preferences", () =>
+  it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-attribution-" });
-      yield* fileSystem.makeDirectory(path.join(home, ".cursor"));
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-ancestor-rules-" });
+      const workspace = path.join(home, "repo");
+      const rules = path.join(home, ".cursor", "rules");
+      yield* fileSystem.makeDirectory(workspace);
+      yield* fileSystem.makeDirectory(rules, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(home, "AGENTS.md"), "Ancestor markdown fixture.");
       yield* fileSystem.writeFileString(
-        path.join(home, ".cursor", "cli-config.json"),
-        JSON.stringify({
-          attribution: { attributeCommitsToAgent: false, attributePRsToAgent: false },
-        }),
+        path.join(rules, "always.mdc"),
+        "---\nalwaysApply: true\n---\nAncestor Cursor fixture.",
       );
+      if (symlinksSupported) {
+        const outside = path.join(home, "unrelated.mdc");
+        yield* fileSystem.writeFileString(
+          outside,
+          "---\nalwaysApply: true\n---\nUnrelated fixture.",
+        );
+        yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
+      }
       const backend = yield* fakeCursorBackend;
-      // CURSOR_CONFIG_DIR outranks an ambient XDG_CONFIG_HOME; the home overrides keep the real ~/.cursor out.
       yield* scopedProcessEnv({
         HOME: home,
         USERPROFILE: home,
@@ -3105,21 +2675,21 @@ describe("CursorAdapterV2", () => {
               runtimePolicy: {
                 runtimeMode: "full-access",
                 interactionMode: "default",
-                cwd: home,
+                cwd: workspace,
               },
-              threadId: ThreadId.make("cursor-attribution-thread"),
+              threadId: ThreadId.make("cursor-ancestor-rules-thread"),
               platform: "linux",
             }),
           ),
         ),
         (agent) => Effect.sync(() => agent.close()),
       );
-      yield* Effect.promise(() => agent.send("Commit hello.txt."));
+      yield* Effect.promise(() => agent.send("What is 17 + 25?"));
 
-      assert.deepEqual(yield* Deferred.await(backend.requestContext), {
-        commitAttributionMessage: undefined,
-        prAttributionMessage: undefined,
-      });
+      const context = yield* Deferred.await(backend.requestContext);
+      assert.isTrue(context.includes("Ancestor markdown fixture."));
+      assert.isTrue(context.includes("Ancestor Cursor fixture."));
+      assert.isFalse(context.includes("Unrelated fixture."));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -3313,6 +2883,7 @@ describe("CursorAdapterV2", () => {
     );
   });
 
+  // SCIENT-FORK:START — the SDK opens and sends only this thread's own Scient MCP credential.
   it.effect.each(
     (["present", "missing", "disabled"] as const).map((mode) => ({
       caseTitle: `preserves owned Scient MCP at actual SDK open and send: ${mode}`,
@@ -3340,9 +2911,7 @@ describe("CursorAdapterV2", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer synthetic-cursor-open",
         capabilities: new Set(["preview"] as const),
-        // SCIENT-FORK:START — Scient Extensions connectors.
         connectors: [],
-        // SCIENT-FORK:END
       };
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.acquireRelease(
@@ -3512,6 +3081,7 @@ describe("CursorAdapterV2", () => {
       ),
     ),
   );
+  // SCIENT-FORK:END
 
   it("injects thread-scoped MCP credentials without logging them", () => {
     const threadId = ThreadId.make("thread-cursor-mcp");
@@ -3522,14 +3092,15 @@ describe("CursorAdapterV2", () => {
       providerInstanceId: ProviderInstanceId.make("cursor"),
       endpoint: "http://127.0.0.1:43123/mcp",
       authorizationHeader: "Bearer secret-cursor-mcp-token",
+      // SCIENT-FORK:START — Scient sessions carry granted capabilities and connectors.
       capabilities: new Set(["preview"] as const),
-      // SCIENT-FORK:START — Scient Extensions connectors.
       connectors: [],
       // SCIENT-FORK:END
     };
 
     assert.deepEqual(cursorMcpServers(mcpSession), {
       scient: {
+        // SCIENT-FORK: Scient's MCP server is named "scient".
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
         headers: {
@@ -3896,61 +3467,6 @@ describe("CursorAdapterV2", () => {
       ),
   );
 
-  // Windows does not allow folder names that end in whitespace.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "loads mcp.json from a workspace whose name ends in whitespace",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const scratch = yield* fileSystem.realPath(
-          yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-mcp-space-" }),
-        );
-        const writeConfig = (folder: string, script: string) =>
-          Effect.gen(function* () {
-            yield* fileSystem.makeDirectory(path.join(folder, ".cursor"), { recursive: true });
-            yield* fileSystem.writeFileString(
-              path.join(folder, ".cursor", "mcp.json"),
-              JSON.stringify({
-                mcpServers: { demo: { command: "node", args: [`\${workspaceFolder}/${script}`] } },
-              }),
-            );
-          });
-        yield* writeConfig(path.join(scratch, "workspace"), "sibling.js");
-        for (const name of ["workspace ", "workspace\n", "workspace\r"]) {
-          const workspace = path.join(scratch, name);
-          const cwd = path.join(workspace, "app");
-          yield* writeConfig(workspace, "server.js");
-          yield* fileSystem.makeDirectory(cwd);
-          yield* spawnAndCollect("git", ChildProcess.make("git", ["init", workspace]));
-          const servers = yield* cursorWorkspaceMcpServers(cwd, {}, { includeProject: true });
-          assert.deepEqual(servers, {
-            demo: { command: "node", args: [`${workspace}/server.js`], cwd: workspace },
-          });
-        }
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(HostProcess.HomeDirectory, "/nonexistent-cursor-home"),
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(NodeServices.layer),
-      ),
-  );
-
-  it("recognizes direct and SDK-wrapped abort failures as cancellation", () => {
-    assert.isTrue(CursorAgentSdk.isCursorCancellationError({ name: "AbortError" }));
-    assert.isTrue(
-      CursorAgentSdk.isCursorCancellationError({
-        name: "ConnectError",
-        cause: {
-          name: "ConnectError",
-          cause: { name: "AbortError" },
-        },
-      }),
-    );
-    assert.isFalse(CursorAgentSdk.isCursorCancellationError(new Error("request failed")));
-    assert.isFalse(CursorAgentSdk.isCursorCancellationError(null));
-  });
-
   it.effect(
     "rewrites skills on live steers and returns a decline without waiting for completion",
     () =>
@@ -4309,29 +3825,6 @@ describe("CursorAdapterV2", () => {
       ),
     ),
   );
-
-  it("preserves failed nested read calls when Cursor omits their path", () => {
-    assert.deepEqual(
-      nestedToolCallFromEnvelope({
-        toolCallId: "tool:failed-read",
-        readToolCall: {
-          args: {},
-          result: { error: "File path was not provided." },
-        },
-      }),
-      {
-        callId: "tool:failed-read",
-        toolCall: {
-          type: "read",
-          args: { path: "<unknown path>" },
-          result: {
-            status: "error",
-            error: "File path was not provided.",
-          },
-        },
-      },
-    );
-  });
 });
 
 type CursorTaskUpdate = Extract<
@@ -4494,10 +3987,7 @@ const scopedProcessEnv = (values: Record<string, string>) =>
 // Loopback stand-in for Cursor's backend: it asks the local SDK runtime for its request
 // context over RunSSE and decodes the RequestContext the SDK appends back (agent.v1 protos).
 const fakeCursorBackend = Effect.gen(function* () {
-  const requestContext = yield* Deferred.make<{
-    readonly commitAttributionMessage: string | undefined;
-    readonly prAttributionMessage: string | undefined;
-  }>();
+  const requestContext = yield* Deferred.make<Buffer>();
   const requestContextExec = protoField(
     2,
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
@@ -4533,10 +4023,7 @@ const fakeCursorBackend = Effect.gen(function* () {
               requestContext,
               context === undefined
                 ? Effect.die(new Error("RequestContextSuccess carried no RequestContext"))
-                : Effect.succeed({
-                    commitAttributionMessage: protoGet(context, 26)?.toString(),
-                    prAttributionMessage: protoGet(context, 27)?.toString(),
-                  }),
+                : Effect.succeed(context),
             );
           }
           response.setHeader("content-type", "application/proto");

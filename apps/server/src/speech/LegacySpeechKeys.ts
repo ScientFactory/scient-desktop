@@ -15,21 +15,27 @@ export const legacySpeechDestinations = {
   openrouter: { origin: "https://openrouter.ai", model: null },
 } as const;
 
+export type LegacySpeechProvider = keyof typeof legacySpeechDestinations;
+
+export const isLegacySpeechProvider = (
+  provider: CloudSpeechProvider,
+): provider is LegacySpeechProvider => Object.hasOwn(legacySpeechDestinations, provider);
+
 export type LegacySpeechSource = string | SecretReference | { readonly accountId: AccountId };
 
 export class LegacySpeechKeys extends Context.Service<
   LegacySpeechKeys,
   {
     readonly get: (
-      provider: CloudSpeechProvider,
+      provider: LegacySpeechProvider,
     ) => Effect.Effect<LegacySpeechSource, CloudSpeechError>;
-    readonly hasKey: (provider: CloudSpeechProvider) => Effect.Effect<boolean, CloudSpeechError>;
+    readonly hasKey: (provider: LegacySpeechProvider) => Effect.Effect<boolean, CloudSpeechError>;
     readonly key: (
-      provider: CloudSpeechProvider,
+      provider: LegacySpeechProvider,
       accountId: AccountId,
     ) => Effect.Effect<Redacted.Redacted<string>, CloudSpeechError>;
     readonly set: (
-      provider: CloudSpeechProvider,
+      provider: LegacySpeechProvider,
       key: Redacted.Redacted<string> | SecretReference | null,
     ) => Effect.Effect<void, CloudSpeechError>;
   }
@@ -41,9 +47,9 @@ export const layer = Layer.effect(
     const settings = yield* ServerSettingsService;
     const accounts = yield* AccountsService;
     const mutex = yield* Semaphore.make(1);
-    const unreadable = (provider: CloudSpeechProvider) =>
+    const unreadable = (provider: LegacySpeechProvider) =>
       new CloudSpeechError({ provider, reason: "unreadable-key" });
-    const key = (provider: CloudSpeechProvider, accountId: AccountId) =>
+    const key = (provider: LegacySpeechProvider, accountId: AccountId) =>
       accounts.resolveSpeechKey(accountId, legacySpeechDestinations[provider].origin).pipe(
         Effect.map(({ token }) => token),
         Effect.mapError((error) =>
@@ -53,7 +59,7 @@ export const layer = Layer.effect(
         ),
       );
 
-    const hasKey = Effect.fn("LegacySpeechKeys.hasKey")(function* (provider: CloudSpeechProvider) {
+    const hasKey = Effect.fn("LegacySpeechKeys.hasKey")(function* (provider: LegacySpeechProvider) {
       const failed = () => unreadable(provider);
       const current = yield* settings.getSettings.pipe(Effect.mapError(failed));
       const source = current.cloudSpeechCredentials[provider];
@@ -72,7 +78,7 @@ export const layer = Layer.effect(
     });
 
     const transfer = Effect.fn("LegacySpeechKeys.transfer")(function* (
-      provider: CloudSpeechProvider,
+      provider: LegacySpeechProvider,
       current: ServerSettings,
       token: Redacted.Redacted<string>,
     ) {
@@ -100,7 +106,7 @@ export const layer = Layer.effect(
       return { accountId };
     });
 
-    const get = (provider: CloudSpeechProvider) =>
+    const get = (provider: LegacySpeechProvider) =>
       mutex.withPermit(
         Effect.gen(function* () {
           const current = yield* settings.getSettings.pipe(
@@ -125,7 +131,7 @@ export const layer = Layer.effect(
       );
 
     const set = (
-      provider: CloudSpeechProvider,
+      provider: LegacySpeechProvider,
       next: Redacted.Redacted<string> | SecretReference | null,
     ) =>
       mutex.withPermit(
@@ -146,11 +152,7 @@ export const layer = Layer.effect(
               return;
             }
             const accountId = current.legacySpeechAccountIds?.[provider];
-            if (
-              !next &&
-              accountId &&
-              typeof current.cloudSpeechCredentials[provider] === "string"
-            ) {
+            if (accountId) {
               yield* accounts.remove(accountId).pipe(
                 Effect.catchIf(
                   (error) => error.reason === "not-found",

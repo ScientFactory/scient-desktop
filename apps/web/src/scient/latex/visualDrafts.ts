@@ -66,7 +66,8 @@ export function flushVisualDraft(key: string): boolean {
   }
 }
 
-function readPersisted(key: string): Draft | null {
+/** The record in storage now, ignoring this window's unwritten checkpoint. */
+export function readPersistedVisualDraft(key: string): Draft | null {
   try {
     return getLocalStorageItem(storageKey(key), Draft);
   } catch {
@@ -94,7 +95,7 @@ function dropUnwritten(key: string): void {
 function occupiedByHeldDraft(key: string, incoming: Draft): boolean {
   const occupant = held.get(key);
   if (!occupant) return false;
-  const persisted = readPersisted(key);
+  const persisted = readPersistedVisualDraft(key);
   if (!persisted || !same(persisted, occupant)) {
     // No longer the record that was held: the slot follows the ordinary rules again.
     held.delete(key);
@@ -129,7 +130,7 @@ export function clearVisualDraft(key: string): void {
  */
 function clearMatching(key: string, matches: (draft: Draft) => boolean): boolean {
   const unwritten = drafts.get(key);
-  const persisted = readPersisted(key);
+  const persisted = readPersistedVisualDraft(key);
   const unwrittenMatches = unwritten !== undefined && matches(unwritten);
   const persistedMatches = persisted !== null && matches(persisted);
   if (unwrittenMatches) dropUnwritten(key);
@@ -151,7 +152,7 @@ export function discardVisualDraft(key: string, discarded: Draft): boolean {
  * someone's unsaved work.
  */
 export function storeVisualDraftInFreeSlot(key: string, draft: Draft): boolean {
-  const persisted = readPersisted(key);
+  const persisted = readPersistedVisualDraft(key);
   if (persisted && !same(persisted, draft)) return false;
   try {
     setLocalStorageItem(storageKey(key), draft, Draft);
@@ -159,11 +160,6 @@ export function storeVisualDraftInFreeSlot(key: string, draft: Draft): boolean {
   } catch {
     return false;
   }
-}
-
-/** The record in storage now, ignoring this window's unwritten checkpoint. */
-export function readPersistedVisualDraft(key: string): Draft | null {
-  return readPersisted(key);
 }
 
 /** A checkpoint already represented by accepted source can remain its live draft. */
@@ -182,13 +178,13 @@ export function adoptPersistedVisualDraft(key: string, draft: Draft): void {
 export function readVisualDraftForSource(key: string, source: string): Draft | null {
   const unwritten = drafts.get(key);
   if (unwritten?.source === source) return unwritten;
-  const persisted = readPersisted(key);
+  const persisted = readPersistedVisualDraft(key);
   return persisted?.source === source ? persisted : null;
 }
 
 /** Remove the persisted record only if it is still exactly `draft`; unwritten checkpoints stay. */
 export function removePersistedVisualDraft(key: string, draft: Draft): boolean {
-  const persisted = readPersisted(key);
+  const persisted = readPersistedVisualDraft(key);
   if (!persisted || !same(persisted, draft)) return false;
   return removePersisted(key);
 }

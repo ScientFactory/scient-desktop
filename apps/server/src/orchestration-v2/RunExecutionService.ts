@@ -273,11 +273,6 @@ function childTurnsContinue(terminal: RunTerminalOutcome): boolean {
   return terminal.status === "failed" && terminal.childTurnsContinue === true;
 }
 
-/** Launching runs still ingest running subagents; taking them over would duplicate events. */
-export function canRouteRelatedSubagent(status: OrchestrationV2Subagent["status"]): boolean {
-  return status === "completed";
-}
-
 function emptyOpenRunOwnedSubagentProjection(): OpenRunOwnedSubagentProjection {
   return {
     subagents: new Map(),
@@ -512,6 +507,8 @@ export function routeProviderEvent(
 
   switch (event.type) {
     case "authentication.invalidated":
+    // SCIENT-FORK: a model account's verified sign-in is the session manager's too.
+    case "authentication.verified":
       // Only the trusted session manager may mutate the instance auth overlay.
       return [false, state];
     case "provider_session.updated":
@@ -743,6 +740,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   >;
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
+  readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterV2TurnInput["readLatestProviderTurnOrdinal"];
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   // SCIENT-FORK: distinguish a duplicate child snapshot from creation refused after deletion.
   readonly isLiveThread?: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -2640,6 +2638,9 @@ export const layer: Layer.Layer<
                   ),
               }),
           ...(appContext.length === 0 ? {} : { appContext }),
+          ...(input.readLatestProviderTurnOrdinal === undefined
+            ? {}
+            : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
         };
         // Check after the context read: ingestion can settle the run while
         // it awaits. A failed ownership read fails the start below.

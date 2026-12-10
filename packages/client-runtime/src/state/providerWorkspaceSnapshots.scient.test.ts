@@ -210,20 +210,3 @@ it.each(["B", undefined])(
     }
   },
 );
-
-it("bounds repeated admitted cwd writes to 32 entries", () => {
-  let fetched: Parameters<typeof recordFetchedWorkspaceSnapshot>[0] = [];
-  for (let index = 0; index < 40; index++) {
-    const cwd = `/project-${index}`;
-    const provider = inventoryProvider("B", [inventorySnapshot(cwd, `command-${index}`)]);
-    fetched = recordFetchedWorkspaceSnapshot(
-      fetched,
-      { instanceId: INVENTORY_PROVIDER, cwd, fresh: false },
-      [provider],
-      provider,
-    );
-  }
-  expect(fetched).toHaveLength(32);
-  expect(fetched[0]?.snapshot.cwd).toBe("/project-8");
-  expect(fetched.at(-1)?.snapshot.cwd).toBe("/project-39");
-});

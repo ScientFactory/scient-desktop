@@ -32,6 +32,11 @@ Agents can check whether WhatsApp is connected, list chats, read a chat, search
 messages, find contacts, and send one text message to one chat. Send the first
 message to someone new from your phone.
 
+Agents on another machine [linked](./remote-access.md#link-another-environment)
+to this one with full access can do the same with this WhatsApp, and so can the
+threads they start here. Over a link with less access, agents there cannot reach
+it, and threads they start here can read it but not send.
+
 ## Stay linked or unlink
 
 Link once. Scient reconnects after a restart. The link can end if you remove the

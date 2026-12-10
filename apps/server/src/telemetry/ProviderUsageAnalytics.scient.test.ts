@@ -77,4 +77,28 @@ describe("Scient provider turn models", () => {
     expect(mixed).toMatchObject({ mainModel: "claude-opus-5-5", modelCount: 2 });
     expect(turnProperties("claudeAgent", "claude-opus-5-5")).not.toHaveProperty("modelCount");
   });
+
+  it("maps catalog aliases to their slug and never reports a file path", () => {
+    const catalog = [
+      {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        driver: "antigravity",
+        auth: { status: "authenticated" },
+        models: [
+          { slug: "gemini-4-neon", aliases: ["antigravity-default"], isCustom: false },
+          { slug: "gemini-4-hydrogen", isCustom: false },
+        ],
+      } as unknown as ServerProvider,
+    ];
+    expect(reportedModelLabel(catalog, "antigravity-default")).toBe("gemini-4-neon");
+    expect(reportedModelLabel(catalog, "gemini-4-neon-low")).toBe("gemini-4-neon");
+    expect(reportedModelLabel(catalog, "gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
+    for (const path of [
+      "~/models/qwen-coder.gguf",
+      "C:\\Users\\jane\\qwen-coder.gguf",
+      "../jane/qwen-coder.gguf",
+    ]) {
+      expect(reportedModelLabel(catalog, path)).toBe("other");
+    }
+  });
 });

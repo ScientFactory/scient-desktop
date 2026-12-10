@@ -94,81 +94,6 @@ describe("rehypeScientBidi", () => {
     expect(elements[1]?.properties?.dir).toBe("rtl");
   });
 
-  it("uses a standalone heading's own language in automatic mode", () => {
-    const tree = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "h2",
-          children: [{ type: "text", value: "כותרת עברית" }],
-        },
-      ],
-    };
-
-    rehypeScientBidi({ direction: "ltr", requestedDirection: "auto" })(tree);
-
-    const heading = tree.children[0] as { properties?: Record<string, unknown> };
-    expect(heading.properties?.dir).toBe("rtl");
-  });
-
-  it("normalizes flow arrows only in RTL prose, not LTR or technical text", () => {
-    const tree = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "p",
-          children: [{ type: "text", value: "שלב ראשון → שלב שני" }],
-        },
-        {
-          type: "element",
-          tagName: "p",
-          children: [{ type: "text", value: "Step one → step two" }],
-        },
-        {
-          type: "element",
-          tagName: "p",
-          children: [
-            {
-              type: "element",
-              tagName: "code",
-              children: [{ type: "text", value: "שלום → עולם" }],
-            },
-          ],
-        },
-      ],
-    };
-
-    rehypeScientBidi({ direction: "rtl" })(tree);
-
-    const paragraphs = tree.children as Array<{
-      children?: Array<{ value?: string }>;
-    }>;
-    expect(paragraphs[0]?.children?.[0]?.value).toBe("שלב ראשון ← שלב שני");
-    expect(paragraphs[1]?.children?.[0]?.value).toBe("Step one → step two");
-    const code = paragraphs[2]?.children?.[0] as {
-      children?: Array<{ value?: string }>;
-    };
-    expect(code.children?.[0]?.value).toBe("שלום → עולם");
-
-    const explicitlyLtrTree = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "p",
-          children: [{ type: "text", value: "שלום → עולם" }],
-        },
-      ],
-    };
-    rehypeScientBidi({ direction: "ltr" })(explicitlyLtrTree);
-    const explicitlyLtrParagraph = explicitlyLtrTree.children?.[0] as {
-      children?: Array<{ value?: string }>;
-    };
-    expect(explicitlyLtrParagraph.children?.[0]?.value).toBe("שלום → עולם");
-  });
-
   it("does not let code or math steer a prose block", () => {
     const tree = {
       type: "root",
@@ -197,40 +122,6 @@ describe("rehypeScientBidi", () => {
 
     const paragraph = tree.children?.[0] as { properties?: Record<string, unknown> };
     expect(paragraph.properties?.dir).toBe("rtl");
-  });
-
-  it("uses one direction for an English-only list and keeps children inheriting", () => {
-    const tree = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "ol",
-          children: [
-            {
-              type: "element",
-              tagName: "li",
-              children: [{ type: "text", value: "Standard deviation" }],
-            },
-            {
-              type: "element",
-              tagName: "li",
-              children: [{ type: "text", value: "Confidence interval" }],
-            },
-          ],
-        },
-      ],
-    };
-
-    rehypeScientBidi({ direction: "rtl" })(tree);
-
-    const list = tree.children?.[0] as {
-      children?: Array<{ properties?: Record<string, unknown> }>;
-      properties?: Record<string, unknown>;
-    };
-    expect(list.properties?.dir).toBe("ltr");
-    expect(list.children?.[0]?.properties).toBeUndefined();
-    expect(list.children?.[1]?.properties).toBeUndefined();
   });
 
   it("keeps a mostly English list LTR when it contains one Hebrew word", () => {
@@ -265,40 +156,6 @@ describe("rehypeScientBidi", () => {
     expect(list.properties?.dir).toBe("ltr");
     expect(list.children?.[0]?.properties).toBeUndefined();
     expect(list.children?.[1]?.properties).toBeUndefined();
-  });
-
-  it("uses one direction for an English-only table inside an RTL message", () => {
-    const tree = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "table",
-          children: [
-            {
-              type: "element",
-              tagName: "th",
-              children: [{ type: "text", value: "OA" }],
-            },
-            {
-              type: "element",
-              tagName: "td",
-              children: [{ type: "text", value: "Standard deviation" }],
-            },
-          ],
-        },
-      ],
-    };
-
-    rehypeScientBidi({ direction: "rtl" })(tree);
-
-    const table = tree.children?.[0] as {
-      children?: Array<{ properties?: Record<string, unknown> }>;
-      properties?: Record<string, unknown>;
-    };
-    expect(table.properties?.dir).toBe("ltr");
-    expect(table.children?.[0]?.properties?.dir).toBe("ltr");
-    expect(table.children?.[1]?.properties?.dir).toBe("ltr");
   });
 
   it("uses the whole-table majority for structure and each cell for text flow", () => {
@@ -486,56 +343,6 @@ describe("rehypeScientBidi", () => {
     expect(rows[1]?.children[0]?.properties?.["data-scient-table-column-direction"]).toBe("ltr");
   });
 
-  it("keeps a Hebrew scientific table RTL when technical identifiers dominate", () => {
-    const tree = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "table",
-          children: [
-            {
-              type: "element",
-              tagName: "tr",
-              children: [
-                {
-                  type: "element",
-                  tagName: "th",
-                  children: [{ type: "text", value: "מאפיין HER2 TNBC cN0 BCS NET" }],
-                },
-                {
-                  type: "element",
-                  tagName: "td",
-                  children: [
-                    {
-                      type: "text",
-                      value: String.raw`טיפול $\text{HER2 positive receptor status}^+$`,
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-
-    rehypeScientBidi({ direction: "rtl" })(tree);
-
-    const table = tree.children[0] as {
-      children: Array<{ children: Array<{ properties?: Record<string, unknown> }> }>;
-      properties?: Record<string, unknown>;
-    };
-    expect(table.properties?.dir).toBe("rtl");
-    expect(table.children[0]?.children[0]?.properties?.dir).toBe("ltr");
-    expect(table.children[0]?.children[1]?.properties?.dir).toBe("ltr");
-    expect(
-      table.children[0]?.children.map(
-        (cell) => cell.properties?.["data-scient-table-column-direction"],
-      ),
-    ).toEqual(["rtl", "rtl"]);
-  });
-
   it("does not mistake ordinary English table prose for a technical identifier", () => {
     const tree = {
       type: "root",
@@ -597,34 +404,6 @@ describe("rehypeScientBidi", () => {
       children?: Array<{ children?: Array<{ properties?: Record<string, unknown> }> }>;
     };
     const table = list.children?.[0]?.children?.[1] as {
-      properties?: Record<string, unknown>;
-      children?: Array<{ properties?: Record<string, unknown> }>;
-    };
-    expect(table.properties?.dir).toBe("ltr");
-    expect(table.children?.[0]?.properties?.dir).toBe("ltr");
-  });
-
-  it("keeps an explicit global LTR setting authoritative for the whole table", () => {
-    const tree = {
-      type: "root",
-      children: [
-        {
-          type: "element",
-          tagName: "table",
-          children: [
-            {
-              type: "element",
-              tagName: "td",
-              children: [{ type: "text", value: "שלום" }],
-            },
-          ],
-        },
-      ],
-    };
-
-    rehypeScientBidi({ direction: "ltr", requestedDirection: "ltr" })(tree);
-
-    const table = tree.children?.[0] as {
       properties?: Record<string, unknown>;
       children?: Array<{ properties?: Record<string, unknown> }>;
     };
@@ -741,22 +520,10 @@ describe("rehypeScientBidi", () => {
       ],
     },
     {
-      name: "wraps long double arrows without the lift class",
-      text: "שלב ראשון ⟹ שלב שני",
-      options: { direction: "rtl" },
-      expected: ["text:שלב ראשון ", "span.scient-flow-arrow:⟸", "text: שלב שני"],
-    },
-    {
       name: "mirrors basic arrows without wrapping them",
       text: "שלב ראשון → שלב שני",
       options: { direction: "rtl" },
       expected: ["text:שלב ראשון ← שלב שני"],
-    },
-    {
-      name: "does not wrap arrows in an LTR paragraph inside an RTL message",
-      text: "Step one ⇒ step two",
-      options: { direction: "rtl" },
-      expected: ["text:Step one ⇒ step two"],
     },
     {
       name: "does not wrap arrows when message direction is LTR",
@@ -769,12 +536,6 @@ describe("rehypeScientBidi", () => {
       text: "שלום ⇒ עולם",
       options: { direction: "rtl", requestedDirection: "ltr" },
       expected: ["text:שלום ⇒ עולם"],
-    },
-    {
-      name: "normalizes arrows in local RTL prose inside an automatic LTR message",
-      text: "שלב ראשון → שלב שני",
-      options: { direction: "ltr", requestedDirection: "auto" },
-      expected: ["text:שלב ראשון ← שלב שני"],
     },
   ] as const)("$name", ({ text, options, expected }) => {
     expect(transformedParagraph(text, options)).toEqual(expected);

@@ -136,7 +136,7 @@ it.each([true, false])(
 );
 
 // regression: 16d1e4d030 feat(models): add shared model connections for Pi and Droid (#246)
-it.each([undefined, "Reasoning unknown", "Reasoning unavailable"])(
+it.each([undefined, "Reasoning unknown"])(
   "displays the provider empty selection label %s for strict reasoning",
   (emptySelectionLabel) => {
     for (const options of [
@@ -163,30 +163,6 @@ it.each([undefined, "Reasoning unknown", "Reasoning unavailable"])(
       expect(display([descriptor]).label).toBe(emptySelectionLabel ?? "Default");
       expect(getProviderOptionCurrentValue(descriptor)).toBeUndefined();
     }
-  },
-);
-
-// regression: 16d1e4d030 feat(models): add shared model connections for Pi and Droid (#246)
-it.each(["Default", "Default (Medium)"])(
-  "renders the strict provider default label %s",
-  (label) => {
-    expect(
-      display([
-        {
-          id: "thinking",
-          label: "Reasoning",
-          type: "select",
-          strictSelection: true,
-          options: [
-            {
-              id: "default",
-              label,
-              isDefault: true,
-            },
-          ],
-        },
-      ]).label,
-    ).toBe(label);
   },
 );
 

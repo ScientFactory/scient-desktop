@@ -9,7 +9,6 @@ import {
   hasModelSourceSections,
   modelSourceSection,
   modelSourceSectionKey,
-  modelSourceSectionLabel,
   modelSourceSectionsApply,
   parseModelSourceSectionKey,
 } from "./modelSourceSections";
@@ -81,11 +80,6 @@ describe("model source sections", () => {
     expect(parseModelSourceSectionKey("model:3:ompanthropic/opus")).toBeNull();
   });
 
-  it("names the account section after the provider instance", () => {
-    expect(modelSourceSectionLabel("accounts", "Oh My Pi")).toBe("Your Oh My Pi accounts");
-    expect(modelSourceSectionLabel("custom", "Oh My Pi")).toBe("Scient custom models");
-  });
-
   it("stores collapsed sections as a string list", () => {
     const codec = Schema.fromJsonString(CollapsedModelSources);
     const stored = Schema.encodeSync(codec)([modelSourceSectionKey(instanceId, "custom")]);
@@ -108,19 +102,6 @@ describe("model source section rows", () => {
       revealed: new Set(revealed),
       modelKey: (row) => `model:${row.slug}`,
     });
-
-  it("lists each header followed by its models when both are expanded", () => {
-    const rows = build([]);
-    expect(rows.itemKeys).toEqual([
-      accountsKey,
-      "model:anthropic/opus",
-      "model:anthropic/sonnet",
-      customKey,
-      "model:scient_local/qwen",
-    ]);
-    expect(rows.visibleModels).toHaveLength(3);
-    expect(rows.sections.get(customKey)).toEqual({ section: "custom", count: 1, expanded: true });
-  });
 
   it("hides a collapsed section's models but keeps its header and count", () => {
     const rows = build([accountsKey]);

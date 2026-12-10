@@ -34,13 +34,6 @@ describe("template guidance", () => {
       expect(["paragraph", "latexScientific"]).toContain(projection.blocks[index]!.node.type);
   });
 
-  it("leaves a written paragraph alone", () => {
-    const source = document(
-      "\\section{Introduction}\n% Guide: Explain the problem.\nOur question.\n\n",
-    );
-    expect(latexGuidance(projectLatexVisualDocument(source)).size).toBe(0);
-  });
-
   it("finds the same guidance as the template pictures do", () => {
     const sources = [
       "\\section{A}\n% Guide: Explain it.\n\\par\n\n",

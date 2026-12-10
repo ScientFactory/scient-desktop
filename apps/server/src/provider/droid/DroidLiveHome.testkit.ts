@@ -125,7 +125,7 @@ const linuxTable: ProcessTable = {
   },
 };
 
-export const processTable = (platform: NodeJS.Platform): ProcessTable =>
+const processTable = (platform: NodeJS.Platform): ProcessTable =>
   platform === "darwin" ? darwinTable : linuxTable;
 
 /** macOS's kernel name keeps 16 characters; Linux lists the executable's full name. */
@@ -133,7 +133,7 @@ const namesExecutable = (name: string, executable: string) =>
   name.length >= 16 ? executable.startsWith(name) : name === executable;
 
 /** The processes of `executable` whose environment sets HOME to `home`, read after one listing. */
-export async function scanHome(
+async function scanHome(
   table: ProcessTable,
   home: string,
   executable: string,
@@ -155,7 +155,7 @@ export async function scanHome(
  * HOME is matched as one entry of `ps eww`'s space-separated environment, which shows only
  * printable ASCII as itself: a HOME with whitespace or anything else could match another's.
  */
-export const checkHome = (home: string) => {
+const checkHome = (home: string) => {
   if (!/^[\x21-\x7e]+$/.test(home))
     throw new Error(`A Droid live test's HOME must be printable ASCII without spaces: ${home}`);
 };
@@ -194,7 +194,7 @@ const isClean = (scan: Scan) => scan.users.length === 0 && !scan.uncertain;
  * still runs at the next. A scan the deadline interrupts never counts. After the deadline, what
  * still runs is killed and the HOME confirmed idle the same way, then it throws.
  */
-export async function waitUntilHomeIdle(
+async function waitUntilHomeIdle(
   home: string,
   deadline: AbortSignal,
   options: IdleOptions,

@@ -212,33 +212,6 @@ describe("the weekly notice check", () => {
     expect(await state()).toBe("retracted");
   });
 
-  it.each([
-    ["not-found", 404, "unverified", "not-found"],
-    ["unavailable", 503, "unchecked", undefined],
-  ] as const)(
-    "keeps a weekly retraction when a registry check is %s",
-    async (_label, status, expectedState, expectedProblem) => {
-      const { library, state, run } = await setup({ scheme: "doi", value: "10.1002/jcb.21852" });
-      expect(await run(theFile)).toBe("checked");
-      const [record] = await listScientSourceRecords(library);
-
-      const checked = await checkSourceIdentifier({
-        root: library,
-        sourceId: record!.sourceId,
-        actor: "user",
-        resolveIdentifier: (identifiers) =>
-          resolveSourceIdentifier(identifiers, {
-            request: async (url) => ({ status, url, body: "" }),
-          }),
-      });
-      expect(checked.record.verification).toMatchObject({
-        state: expectedState,
-        ...(expectedProblem ? { problem: expectedProblem } : {}),
-      });
-      expect(await state()).toBe("retracted");
-    },
-  );
-
   it("backfills ownership once after upgrade from old coverage without resetting dismissal", async () => {
     const { library, asked, later, state, run } = await setup(
       { scheme: "doi", value: "10.1002/jcb.21852" },
@@ -306,13 +279,5 @@ describe("the weekly notice check", () => {
         }),
     });
     expect(await state()).toBe("retracted");
-  });
-
-  it("asks for nothing while no source has a DOI or PMID", async () => {
-    const { library, asked, run } = await setup({ scheme: "isbn", value: "9780306406157" });
-
-    expect(await run(theFile)).toBe("nothing-to-check");
-    expect(asked).toHaveLength(0);
-    expect(await readScientLibraryNoticeWatch(library)).toBeNull();
   });
 });

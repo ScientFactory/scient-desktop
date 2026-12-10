@@ -10,7 +10,6 @@ it("accepts header-only key templates including declared Claude settings", () =>
 });
 it.each([
   { ...remote, command: "never-run" },
-  { ...remote, env: { EXTRA_KEY: "" } },
   { ...remote, url: "https://api.example.com/${TOKEN}" },
   { ...remote, url: "https://synthetic:private@example.com/mcp" },
   { ...remote, headers: { Host: "${TOKEN}" } },

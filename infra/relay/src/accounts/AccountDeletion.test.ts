@@ -111,24 +111,16 @@ describe("Clerk webhook", () => {
   });
 });
 
-const layerAccountDeletionTest = (
-  fakeDb: RelayDb.RelayDb["Service"],
-  calls: Array<string>,
-  emailEnabled = true,
-) =>
+const layerAccountDeletionTest = (fakeDb: RelayDb.RelayDb["Service"], calls: Array<string>) =>
   AccountDeletion.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        emailEnabled
-          ? Layer.mock(AccountEmails.AccountEmails, {
-              sendDeletionNotice: ({ to }) =>
-                to.startsWith("bounce")
-                  ? Effect.fail(
-                      new AccountEmails.AccountEmailFailed({ cause: new Error("rejected") }),
-                    )
-                  : Effect.sync(() => void calls.push(`notice ${to}`)),
-            })
-          : AccountEmails.layerDisabled,
+        Layer.mock(AccountEmails.AccountEmails, {
+          sendDeletionNotice: ({ to }) =>
+            to.startsWith("bounce")
+              ? Effect.fail(new AccountEmails.AccountEmailFailed({ cause: new Error("rejected") }))
+              : Effect.sync(() => void calls.push(`notice ${to}`)),
+        }),
         Layer.succeed(RelayDb.RelayDb, fakeDb),
         Layer.succeed(RelayDb.RelayTransactions, { withTransaction: (effect) => effect }),
         Layer.succeed(RelayConfiguration.RelayConfiguration, config),
@@ -169,25 +161,6 @@ const params = (condition: SQL | undefined) =>
   condition === undefined ? [] : dialect.sqlToQuery(condition).params;
 
 describe("AccountDeletion", () => {
-  // SCIENT-FORK:START — the relay can run with email sending disabled.
-  it.effect("stores no address for a deletion notice while sending is off", () => {
-    const inserted: Array<unknown> = [];
-    const fakeDb = {
-      insert: () => ({
-        values: (row: unknown) => ({
-          onConflictDoNothing: () => Effect.sync(() => void inserted.push(row)),
-        }),
-      }),
-    } as unknown as RelayDb.RelayDb["Service"];
-
-    return Effect.gen(function* () {
-      const accounts = yield* AccountDeletion.AccountDeletion;
-      yield* accounts.request({ userId: "user_1", notifyEmail: "primary@example.com" });
-      expect(inserted).toEqual([expect.objectContaining({ userId: "user_1", notifyEmail: null })]);
-    }).pipe(Effect.provide(layerAccountDeletionTest(fakeDb, [], false)));
-  });
-  // SCIENT-FORK:END
-
   it.effect(
     "tears down tunnels, then locks each environment identity before deleting its rows",
     () => {
@@ -245,6 +218,7 @@ describe("AccountDeletion", () => {
         const accounts = yield* AccountDeletion.AccountDeletion;
         yield* accounts.deleteAccount({ userId: "user_1" });
         expect(calls.filter((call) => !call.startsWith("select"))).toEqual([
+          "delete relay_host_requests user_1",
           "clear 0123456789abcdef",
           "deprovision env-shared",
           "deprovision env-own",

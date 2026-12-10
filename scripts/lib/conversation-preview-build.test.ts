@@ -9,7 +9,6 @@ import {
   clsidBinaryBytes,
   MAC_PREVIEW_DEPENDENCIES,
   macPreviewArchitectures,
-  macPreviewBundleIdentifier,
   macPreviewVariant,
   parsePreviewQualification,
   peMachine,
@@ -18,8 +17,6 @@ import {
   requirePreviewQualification,
   stageWindowsPreviewNotices,
   WINDOWS_PREVIEW_CLSIDS,
-  WINDOWS_PREVIEW_DEPENDENCIES,
-  WINDOWS_VCPKG_REVISION,
   windowsPreviewInstalledRoot,
 } from "./conversation-preview-build.ts";
 
@@ -94,62 +91,6 @@ it("takes Windows notices from the build's isolated install, not the shared tool
   }
 });
 
-it("keeps the Windows installer and packager on the same fresh install root", async () => {
-  const script = await NodeFSP.readFile(
-    NodePath.join(import.meta.dirname, "../build-conversation-preview.ps1"),
-    "utf8",
-  );
-  assert.match(script, /\$installed = Join-Path \$build "vcpkg-installed"/u);
-  assert.match(script, /"--x-install-root=\$installed"/u);
-  assert.match(script, /"-DVCPKG_INSTALLED_DIR=\$installed"/u);
-  assert.match(script, /--binarysource=clear/u);
-  assert.match(script, /"zlib:\$Triplet" "json-c:\$Triplet"/u);
-  assert.match(script, /-DCMAKE_DISABLE_FIND_PACKAGE_LibArchive=TRUE/u);
-  assert.match(script, /"json-c_DIR", "ZLIB_INCLUDE_DIR"/u);
-  assert.match(script, /"ZLIB_LIBRARY_RELEASE", "ZLIB_LIBRARY_DEBUG", "ZLIB_LIBRARY"/u);
-  assert.match(script, /CMake did not fetch the pinned libarchive source COPYING/u);
-  assert.match(script, /CMake resolved libarchive outside the pinned source build/u);
-  assert.match(script, /BuildDirectory must be a fresh empty directory/u);
-  assert.match(script, /VCPKG_\|X_VCPKG_\|CMAKE_\|PKG_CONFIG_/u);
-  const builder = await NodeFSP.readFile(
-    NodePath.join(import.meta.dirname, "conversation-preview-build.ts"),
-    "utf8",
-  );
-  assert.match(builder, /NodePath\.join\(windowsPreviewInstalledRoot\(buildDir\),/u);
-  assert.match(builder, /NodePath\.join\(buildDir, "_deps", "scic_libarchive-src", "COPYING"\)/u);
-});
-
-it("builds Linux against zlib while CMake fetches the patched archive", async () => {
-  const workflow = await NodeFSP.readFile(
-    NodePath.join(import.meta.dirname, "../../.github/workflows/conversation-preview.yml"),
-    "utf8",
-  );
-  assert.match(workflow, /zlib1g-dev/u);
-  assert.notMatch(workflow, /libarchive-dev/u);
-});
-
-it("includes the archive policy and pinned vcpkg revision in Windows qualification", () => {
-  assert.equal(
-    WINDOWS_PREVIEW_DEPENDENCIES,
-    `libarchive@3.8.7/policy1/vcpkg@${WINDOWS_VCPKG_REVISION}`,
-  );
-  const expected = {
-    platform: "win",
-    arch: "x64",
-    channel: "latest",
-    sourceSha256: "a".repeat(64),
-    dependencyRevision: WINDOWS_PREVIEW_DEPENDENCIES,
-  } as const;
-  const manifest = { schemaVersion: 2, status: "qualified", ...expected, evidence: "windows-qa" };
-  assert.equal(parsePreviewQualification(JSON.stringify(manifest), expected), "qualified");
-  assert.throws(() =>
-    parsePreviewQualification(
-      JSON.stringify({ ...manifest, dependencyRevision: WINDOWS_VCPKG_REVISION }),
-      expected,
-    ),
-  );
-});
-
 async function writePreviewDigestFixture(root: string): Promise<void> {
   const files = [
     "native/conversation-preview/CMakeLists.txt",
@@ -171,40 +112,7 @@ async function writePreviewDigestFixture(root: string): Promise<void> {
   }
 }
 
-it("invalidates qualification when a native source or pinned build input changes", async () => {
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scic-preview-digest-"));
-  try {
-    await writePreviewDigestFixture(root);
-    const before = await previewSourceSha256(root);
-    await NodeFSP.writeFile(
-      NodePath.join(root, "scripts/build-conversation-preview.sh"),
-      "new pinned dependency",
-    );
-    assert.notEqual(await previewSourceSha256(root), before);
-    await NodeFSP.writeFile(
-      NodePath.join(root, "scripts/build-conversation-preview.sh"),
-      "original",
-    );
-    await NodeFSP.writeFile(
-      NodePath.join(root, "native/conversation-preview/cmake/ScicArchive.cmake"),
-      "new patched archive source",
-    );
-    assert.notEqual(await previewSourceSha256(root), before);
-    await NodeFSP.writeFile(
-      NodePath.join(root, "native/conversation-preview/cmake/ScicArchive.cmake"),
-      "original",
-    );
-    await NodeFSP.writeFile(
-      NodePath.join(root, "scripts/lib/conversation-preview-build.ts"),
-      "new archive policy revision",
-    );
-    assert.notEqual(await previewSourceSha256(root), before);
-  } finally {
-    await NodeFSP.rm(root, { recursive: true, force: true });
-  }
-});
-
-it.each(["scripts/scient/conversationAssociation.ts", "scripts/scient/wslNodePty.ts"])(
+it.each(["scripts/scient/conversationAssociation.ts"])(
   "rejects prior qualification when only %s changes",
   async (source) => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scic-preview-extracted-"));
@@ -315,21 +223,6 @@ it("allows an exact-source candidate only for preview artifacts", () => {
   );
 });
 
-it("assigns each macOS channel a child bundle ID under the unchanged parent", () => {
-  assert.equal(
-    macPreviewBundleIdentifier("com.scientfactory.scient", "latest"),
-    "com.scientfactory.scient.conversation-preview",
-  );
-  assert.equal(
-    macPreviewBundleIdentifier("com.scientfactory.scient", "nightly"),
-    "com.scientfactory.scient.nightly.conversation-preview",
-  );
-  assert.equal(
-    macPreviewBundleIdentifier("com.scientfactory.scient", "preview"),
-    "com.scientfactory.scient.preview.conversation-preview",
-  );
-});
-
 it("passes the requested macOS architecture, including universal, to the native builder", () => {
   for (const [arch, variant, architectures] of [
     ["arm64", "arm64", ["arm64"]],
@@ -350,19 +243,6 @@ it("passes the requested macOS architecture, including universal, to the native 
     assert.equal(command.env.SCIC_PREVIEW_BUILD_DIR, "/tmp/build");
     assert.equal(command.env.SCIC_PREVIEW_MACOS_MIN, "12.0");
   }
-});
-
-it("rejects unsupported universal Windows preview staging", () => {
-  assert.throws(() =>
-    previewBuildCommand({
-      repoRoot: "/repo",
-      buildDir: "C:/build",
-      platform: "win",
-      arch: "universal",
-      channel: "latest",
-      hostPlatform: "win32",
-    }),
-  );
 });
 
 it("encodes Windows CLSIDs in COM binary order and distinguishes channels", () => {

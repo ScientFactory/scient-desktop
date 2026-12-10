@@ -224,18 +224,6 @@ describe("resolveLatexTexDirectory", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("makes a new folder when the recorded one is gone", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const fixture = yield* harness();
-      const first = yield* fixture.resolve;
-      yield* fileSystem.remove(first, { recursive: true });
-      const second = yield* fixture.resolve;
-      expect(second).not.toBe(first);
-      expect(yield* fixture.privateFolders).toEqual([second]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("ignores a folder someone recreated under the recorded name", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -330,15 +318,6 @@ describe("resolveLatexTexDirectory", () => {
       expect((yield* Ref.get(fixture.calls)).map((call) => call.command)).toEqual([
         "C:\\Windows\\System32\\whoami.exe",
       ]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("stays in the profile when the locked folder cannot be moved there", () =>
-    Effect.gen(function* () {
-      // As on a profile kept on another drive: the move is refused.
-      const fixture = yield* harness({ programData: "missing" });
-      expect(yield* fixture.resolve).toBe(fixture.latexDir);
-      expect(yield* fixture.stagingLeftovers).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

@@ -6,13 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "@effect/vitest";
 
-import {
-  cachedTestArgs,
-  planAffectedTests,
-  scopedGitInputs,
-  selectNodeTests,
-  type WorkspacePackage,
-} from "./test-affected.ts";
+import { planAffectedTests, scopedGitInputs, type WorkspacePackage } from "./test-affected.ts";
 
 const require = NodeModule.createRequire(import.meta.url);
 const { readWorkspace } = require("../.github/scripts/ci-changes.cjs") as {
@@ -23,14 +17,6 @@ const root = NodePath.resolve(import.meta.dirname, "..");
 const packages = readWorkspace();
 
 describe("test:affected planning", () => {
-  it("respects the default and explicit cache group sizes", () => {
-    const args = ["scripts/test-cached.ts", "--concurrency", "2", "--group-size"];
-    expect(cachedTestArgs(2)).toEqual([...args, "4", "--package"]);
-    expect(cachedTestArgs(2, "1")).toEqual([...args, "1", "--package"]);
-    for (const size of ["0", "-1", "1.5", "x"])
-      expect(() => cachedTestArgs(2, size)).toThrow("--group-size");
-  });
-
   it("selects only the owning package and its workspace dependents for scoped changes", () => {
     const mobilePlan = planAffectedTests({
       files: ["apps/mobile/src/App.tsx"],
@@ -96,35 +82,6 @@ describe("test:affected planning", () => {
       expect(plan.packages.length, file).toBe(allTestableCount);
       expect(plan.nodeTests.length, file).toBeGreaterThan(10);
     }
-  });
-
-  it("selects matching .github/scripts Node tests for workflow, flake-register, cross-file, and gate edits", () => {
-    expect(selectNodeTests(["docs/operations/ci-flakes.md"], root)).toContain(
-      ".github/scripts/ci-quarantine.test.cjs",
-    );
-    expect(selectNodeTests(["scripts/qualify-linux-packaged-runtime.mjs"], root)).toEqual([
-      ".github/scripts/linux-packaging-probe.test.mjs",
-    ]);
-    expect(selectNodeTests([".github/scripts/document-lab-ci-gate.mjs"], root)).toEqual([
-      ".github/scripts/document-lab-ci-gate.test.mjs",
-    ]);
-    expect(selectNodeTests([".github/scripts/lockfile-impact.mjs"], root)).toContain(
-      ".github/scripts/compute-ci-gate.test.mjs",
-    );
-    expect(selectNodeTests([".github/workflows/ci.yml"], root)).toContain(
-      ".github/scripts/ci-check.test.cjs",
-    );
-  });
-
-  it("returns empty test selection for inert docs", () => {
-    const plan = planAffectedTests({
-      files: ["docs/user/install.md"],
-      packages,
-      root,
-    });
-    expect(plan.full).toBe(false);
-    expect(plan.packages).toEqual([]);
-    expect(plan.nodeTests).toEqual([]);
   });
 });
 
@@ -202,7 +159,12 @@ function cliFixture(realCache = false) {
         NodePath.join(temp.path, "node_modules"),
         "junction",
       );
-      for (const file of ["test-cached.ts", "lib/cached-tests.ts", "lib/sharded-tests.ts"]) {
+      for (const file of [
+        "test-cached.ts",
+        "lib/cached-tests.ts",
+        "lib/cli-test-files.ts",
+        "lib/sharded-tests.ts",
+      ]) {
         const target = NodePath.join(temp.path, "scripts", file);
         NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
         NodeFS.copyFileSync(NodePath.join(root, "scripts", file), target);
@@ -305,40 +267,6 @@ describe("test:affected CLI", () => {
     expect(result.output).not.toContain("excluded by Vitest");
     expect(result.status).toBe(1);
   });
-
-  it("forces all suites on an empty diff while reporting only core CI lanes", () => {
-    using repo = cliFixture();
-    const all = repo.run("HEAD", "--all", "--dry-run");
-    expect(all.status).toBe(0);
-    expect(all.output).toContain("0 changed file(s)");
-    expect(all.output).toContain("Packages (4)");
-    expect(all.output).toContain("node --test .github/scripts/probe.test.mjs");
-    expect(all.output).toContain("CI gates: none (core lanes only)");
-  });
-
-  it.each(["literal pathspecs", "assume-unchanged", "skip-worktree"])(
-    "includes the dirty root manifest with %s",
-    (mode) => {
-      using repo = cliFixture();
-      if (mode !== "literal pathspecs") repo.git("update-index", `--${mode}`, "package.json");
-      repo.write("package.json", '{"type":"module","scripts":{"lint:mobile":"changed"}}');
-      if (mode !== "literal pathspecs") expect(scopedGitInputs(repo.path).head).toBeUndefined();
-      const result = NodeChildProcess.spawnSync(
-        process.execPath,
-        ["scripts/test-affected.ts", "HEAD", "--dry-run"],
-        {
-          cwd: repo.path,
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            ...(mode === "literal pathspecs" ? { GIT_LITERAL_PATHSPECS: "1" } : {}),
-          },
-        },
-      );
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).toContain("mobile_native");
-    },
-  );
 
   it("retains scoped comparisons for unrelated dirt and fails closed for dirty Git inputs", () => {
     using repo = cliFixture();

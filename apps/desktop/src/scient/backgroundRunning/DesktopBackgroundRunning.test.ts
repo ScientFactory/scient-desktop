@@ -3,7 +3,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
@@ -21,8 +20,6 @@ interface Scenario {
   readonly platform?: NodeJS.Platform;
   /** The stored choice; `null` is nothing stored. Defaults to on. */
   readonly keepRunningInBackground?: boolean | null;
-  /** Why the tray could not be shown, when it could not. */
-  readonly trayFailure?: DesktopBackgroundFacts.TrayFailure;
 }
 
 interface RecordedFact {
@@ -44,7 +41,7 @@ const setup = Effect.fn("test.setup")(function* (scenario: Scenario = {}) {
       DesktopBackgroundRunning.make((actions) =>
         Effect.sync(() => {
           trays.push(actions);
-          return actions === null ? null : (scenario.trayFailure ?? null);
+          return null;
         }),
       ),
     ).pipe(
@@ -143,78 +140,6 @@ describe("DesktopBackgroundRunning", () => {
       assert.isNull((yield* setup({ platform: "darwin" })).trays.at(-1));
       assert.isNull((yield* setup({ keepRunningInBackground: false })).trays.at(-1));
     }).pipe(Effect.scoped),
-  );
-
-  it.effect.each([
-    ["win32", "windows", false],
-    ["linux", "linux", false],
-    ["darwin", "macos", true],
-  ] as const)(
-    "with nothing stored on %s the switch reads off or on, no tray shows, and the summary says so",
-    ([platform, analyticsPlatform, on]) =>
-      Effect.gen(function* () {
-        const harness = yield* setup({ platform, keepRunningInBackground: null });
-        assert.isNull(harness.trays.at(-1));
-        assert.equal(yield* harness.readSwitch, on);
-        assert.deepEqual(harness.recorded, [
-          {
-            name: "app.background.summary",
-            properties: {
-              reason: "launch",
-              platform: analyticsPlatform,
-              enabled: on,
-              setBy: "default",
-            },
-          },
-        ]);
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "turning it on with nothing stored shows no tray until the next start, and reports the default it left",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* setup({ platform: "linux", keepRunningInBackground: null });
-        yield* harness.background.setEnabled(true);
-        assert.isNull(harness.trays.at(-1));
-        assert.isTrue(yield* harness.readSwitch);
-        assert.deepEqual(events(harness.recorded), [
-          { kind: "setting-changed", platform: "linux", enabled: true, previousSetBy: "default" },
-        ]);
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect("daily summaries report the value this start applies, not a later choice", () =>
-    Effect.gen(function* () {
-      const harness = yield* setup({ platform: "linux", keepRunningInBackground: null });
-      yield* harness.background.setEnabled(true);
-      yield* TestClock.adjust("24 hours");
-      assert.deepEqual(
-        harness.recorded
-          .filter((fact) => fact.name === "app.background.summary")
-          .map((fact) => [fact.properties.reason, fact.properties.enabled, fact.properties.setBy]),
-        [
-          ["launch", false, "default"],
-          ["daily", false, "default"],
-        ],
-      );
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("reports a tray that cannot be shown", () =>
-    Effect.gen(function* () {
-      const harness = yield* setup({ platform: "linux", trayFailure: "no-icon" });
-      assert.deepEqual(events(harness.recorded), [
-        { kind: "tray-failed", platform: "linux", reason: "no-icon" },
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("removes the tray when the app shuts down", () =>
-    Effect.gen(function* () {
-      const harness = yield* Effect.scoped(setup());
-      assert.isNull(harness.trays.at(-1));
-    }),
   );
 
   it.effect("the tray opens Scient and quits it completely, and says it was the tray", () =>

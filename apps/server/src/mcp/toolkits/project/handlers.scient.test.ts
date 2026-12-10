@@ -1,3 +1,30 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect } from "@effect/vitest";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../../../config.ts";
+import * as GitWorkflow from "../../../git/GitWorkflowService.ts";
+import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
+import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
+import * as Project from "../../../project/ProjectService.ts";
+import * as DocumentText from "../../../provider/DocumentText.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as ProjectHandlers from "./handlers.ts";
+import { ProjectToolkit } from "./tools.ts";
 import { assert, it } from "@effect/vitest";
 import { GitCommandError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -126,5 +153,121 @@ it.effect("a HEAD probe that never answers refuses the worktree default instead 
       yield* defaultWorktreeStrategy("/repo").pipe(Effect.provide(gitAnswering("commit"))),
       { type: "worktree", baseRef: "main" },
     );
+  }),
+);
+
+// regression: da6192a0125 unify managed scratch admission and allocation
+it.effect("refuses name-only projects through the real service while the Scient gate is off", () =>
+  Effect.gen(function* () {
+    const sourceThreadId = ThreadId.make("source-thread");
+    const createdProjectId = ProjectId.make("project:named");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const caller = {
+      id: sourceThreadId,
+      projectId: ProjectId.make("project:caller"),
+      providerInstanceId,
+      modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      activeRunId: "active-run",
+      archivedAt: null,
+      deletedAt: null,
+    } as OrchestrationV2ThreadShell;
+    const registered: Array<string> = [];
+    const createdProject = {
+      id: createdProjectId,
+      title: "Pinball Stats",
+      workspaceRoot: "/projects/pinball-stats",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-10-01T00:00:00.000Z",
+      updatedAt: "2026-10-01T00:00:00.000Z",
+      deletedAt: null,
+    };
+    const dependencies = Layer.mergeAll(
+      ServerSettings.layerTest(),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+      NodeCrypto.layer,
+      Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
+      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+        environmentId: EnvironmentId.make("environment"),
+        requestNamespace: "session",
+        thread: {
+          threadId: sourceThreadId,
+          providerSessionId: "session",
+          providerInstanceId,
+        },
+        client: undefined,
+        issuedAt: 0,
+        capabilities: new Set(["orchestration" as const]),
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: () => Effect.succeed(caller),
+      }),
+      Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+      Layer.mock(Project.ProjectService)({
+        create: (input) =>
+          Effect.sync(() => {
+            registered.push(input.workspaceRoot);
+            return { ...createdProject, id: input.projectId, workspaceRoot: input.workspaceRoot };
+          }),
+        getById: (projectId) =>
+          Effect.succeed(
+            projectId === createdProjectId ? Option.some(createdProject) : Option.none(),
+          ),
+      }),
+      Layer.mock(GitWorkflow.GitWorkflowService)({ repositoryRoot: () => Effect.succeed(null) }),
+      Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-named-project-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(ManagedProjectFolders.layer),
+          Layer.provide(dependencies),
+        ),
+      ),
+    );
+    const handle = (params: Parameters<typeof toolkit.handle<"scient_project_create">>[1]) =>
+      toolkit
+        .handle("scient_project_create", params)
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(ManagedProjectFolders.layer.pipe(Layer.provideMerge(dependencies))),
+        );
+
+    for (const extra of [{}, { scripts: [] }, { trackedFolders: [] }]) {
+      const result = yield* handle({ title: "Pinball Stats", ...extra });
+      expect(result.at(-1)?.result).toMatchObject({
+        code: "orchestration_error",
+        message: "Starting a project from just a name is not available on this environment.",
+      });
+    }
+    expect(registered).toEqual([]);
+
+    yield* handle({ title: "Existing", workspaceRoot: "/work/existing" });
+    expect(registered).toEqual(["/work/existing"]);
+
+    for (const extra of [
+      {
+        scripts: [
+          {
+            id: "setup",
+            name: "Setup",
+            command: "true",
+            icon: "configure" as const,
+            runOnWorktreeCreate: false,
+          },
+        ],
+      },
+      { defaultModelSelection: { instanceId: providerInstanceId, model: "gpt-5" } },
+    ]) {
+      const rejected = yield* handle({ title: "Configured", ...extra });
+      expect(rejected.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    }
   }),
 );

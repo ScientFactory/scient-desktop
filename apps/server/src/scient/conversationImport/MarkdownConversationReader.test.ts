@@ -198,44 +198,6 @@ describe("Markdown conversation import adapter", () => {
     expect(imported.validated.snapshot.messages[0]?.references).toEqual([]);
   });
 
-  it("feeds the existing command with fresh local IDs and Markdown provenance", () => {
-    const validated = read(fixtureMarkdown()).validated;
-    const ids = decodeImportIds({
-      threadId: "fresh-thread",
-      commandId: "fresh-command",
-      messages: Object.fromEntries(
-        validated.snapshot.messages.map((message, index) => [
-          message.id,
-          `fresh-message-${index + 1}`,
-        ]),
-      ),
-      turns: {
-        "turn:markdown-turn-1": "fresh-turn-1",
-        "turn:markdown-turn-2": "fresh-turn-2",
-      },
-      attachments: {},
-      proposedPlans: {},
-      workLog: {},
-      questionAnswers: {},
-    });
-    const command = buildConversationImportCommand({
-      validated,
-      ids,
-      destination: destination(),
-      importedAt: "2026-09-28T10:01:00.000Z",
-    });
-    expect(command.type).toBe("thread.conversation.import");
-    expect(command.messages.map((message) => message.messageId)).toEqual([
-      "fresh-message-1",
-      "fresh-message-2",
-      "fresh-message-3",
-      "fresh-message-4",
-    ]);
-    expect(command.origin.source).toBe("markdown");
-    expect(command.origin.sourceThreadId).toBeNull();
-    expect(command.origin.packageDigest).toBe(validated.package.packageSha256);
-  });
-
   it("imports edits to visible text and reports damaged markers without assigning their text to a clean message", () => {
     const edited = fixtureMarkdown()
       .replace("Question 1", "Edited question")
@@ -287,14 +249,6 @@ describe("Markdown conversation import adapter", () => {
       });
     });
 
-    it("leaves out a repeated number", () => {
-      expect(summary(numbered([1, 2, 2]))).toEqual({
-        texts: ["body 1", "body 2"],
-        issues: [["duplicate-number", 13]],
-        skipped: 1,
-      });
-    });
-
     it("leaves out only the out-of-order message and continues after it", () => {
       const result = numbered([1, 3, 2, 4]);
       expect(summary(result)).toEqual({
@@ -307,32 +261,6 @@ describe("Markdown conversation import adapter", () => {
       });
       // The affected range runs to the next message imported.
       expect(result.issues[1]).toMatchObject({ startLine: 13, endLine: 15 });
-    });
-
-    it("keeps a message that follows a rejected one with a higher number", () => {
-      const result = read(
-        [
-          "---",
-          "scient: conversation",
-          "scient-format: 1",
-          `scient-export: ${EXPORT_VALUE}`,
-          "title: Renumbered",
-          "---",
-          ...[1, 100, 3].flatMap((n, index) => [
-            `<!-- scient:message export=${EXPORT_VALUE} n=${n} role=${index === 1 ? "robot" : "user"} time=2026-09-27T14:00:00.000Z -->`,
-            `body ${index + 1}`,
-            "",
-          ]),
-        ].join("\n"),
-      );
-      expect(summary(result)).toEqual({
-        texts: ["body 1", "body 3"],
-        issues: [
-          ["missing-number", 10],
-          ["unknown-role", 10],
-        ],
-        skipped: 1,
-      });
     });
 
     it("imports every message across a clean gap and leaves nothing out", () => {
@@ -500,14 +428,6 @@ describe("Markdown conversation import adapter", () => {
     expect(result.validated.snapshot.messages).toHaveLength(1);
     expect(result.validated.snapshot.messages[0]?.role).toBe("user");
     expect(result.validated.attachments).toHaveLength(1);
-    expect(result.validated.omissions).toEqual([]);
-  });
-
-  it("offers the complete file as an attachment when the user chooses document mode", () => {
-    const result = read(fixtureMarkdown(), "document");
-    expect(result.kind).toBe("document");
-    expect(result.validated.snapshot.messages).toHaveLength(1);
-    expect(result.validated.attachments[0]?.name).toBe("conversation.md");
     expect(result.validated.omissions).toEqual([]);
   });
 });

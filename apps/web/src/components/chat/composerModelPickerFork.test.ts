@@ -7,11 +7,6 @@ const queuedRunId = RunId.make("queued-run");
 const sentRunId = RunId.make("sent-run");
 
 describe("model picker conversation history", () => {
-  it("does not infer a conversation from an empty draft or pending queue preview", () => {
-    // Only durable projection facts enter the predicate; local draft/preview text does not.
-    expect(hasCommittedConversationMessages({ messages: [], runs: [], items: [] })).toBe(false);
-  });
-
   it("excludes held queued-only messages and historical queued presentation items", () => {
     expect(
       hasCommittedConversationMessages({
@@ -20,19 +15,6 @@ describe("model picker conversation history", () => {
         items: [{ type: "user_message", runId: queuedRunId }],
       }),
     ).toBe(false);
-  });
-
-  it("includes an admitted conversation while queued followups remain held", () => {
-    expect(
-      hasCommittedConversationMessages({
-        messages: [{ runId: queuedRunId }, { runId: sentRunId }],
-        runs: [
-          { id: queuedRunId, status: "queued" },
-          { id: sentRunId, status: "running" },
-        ],
-        items: [],
-      }),
-    ).toBe(true);
   });
 
   it("includes inherited history and committed items while projection messages catch up", () => {

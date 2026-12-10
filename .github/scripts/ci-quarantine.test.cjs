@@ -654,7 +654,9 @@ test("steps that run despite an earlier failure say so in their workflow, wherev
   // In the parts where they do not apply they are skipped by their own condition, which does
   // not block a quarantined failure of the package tests before them.
   const row = {
-    ...readRegister(ROOT).rows[0],
+    owner: "CI",
+    quarantined: "2026-11-17",
+    expires: "2026-11-24",
     id: "part-1-test",
     job: "Test",
     step: "Test",

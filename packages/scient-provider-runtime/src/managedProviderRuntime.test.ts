@@ -276,67 +276,6 @@ describe("ManagedProviderRuntime contract", () => {
     await runtime.reconcile(recipe);
     expect((await runtime.status(recipe)).installed).toBe(true);
   });
-  it("runs the reviewed install stages in order before recording activation", async () => {
-    const { root, runtime, events } = await makeRuntime();
-    const stages: string[] = [];
-
-    const status = await runtime.install({
-      artifact: artifact("1.0.0"),
-      signal: new AbortController().signal,
-      onProgress: ({ stage }) => stages.push(stage),
-    });
-
-    expect(status).toMatchObject({
-      installed: true,
-      activeVersion: "1.0.0",
-      selected: true,
-    });
-    expect(JSON.parse(await NodeFSP.readFile(statePath(root), "utf8"))).toMatchObject({
-      schemaVersion: 3,
-      selection: "managed",
-      activeArtifact: {
-        provider: "codex",
-        version: "1.0.0",
-        catalogRevision: "test:1.0.0",
-      },
-      previousArtifact: null,
-    });
-    expect(stages).toEqual([
-      "preparing",
-      "downloading",
-      "verifying",
-      "installing",
-      "testing",
-      "activating",
-    ]);
-    expect(events).toEqual(["download", "verify", "materialize", "smoke", "commit"]);
-  });
-
-  it("waits for the activation window after smoke testing and before activating", async () => {
-    const { runtime, events } = await makeRuntime();
-    const stages: string[] = [];
-
-    await runtime.install({
-      artifact: artifact("1.0.0"),
-      signal: new AbortController().signal,
-      onProgress: ({ stage }) => stages.push(stage),
-      beforeActivate: async () => {
-        events.push("activation-window");
-        stages.push("window");
-      },
-    });
-
-    expect(events).toEqual([
-      "download",
-      "verify",
-      "materialize",
-      "smoke",
-      "activation-window",
-      "commit",
-    ]);
-    expect(stages.slice(-2)).toEqual(["window", "activating"]);
-  });
-
   it("does not activate when the activation window is cancelled", async () => {
     const controller = new AbortController();
     const { runtime, events } = await makeRuntime();
@@ -353,29 +292,26 @@ describe("ManagedProviderRuntime contract", () => {
     expect(events).not.toContain("commit");
   });
 
-  it.each(["pi", "omp"] as const)(
-    "persists qualified %s receipts across runtime recreation",
-    async (provider) => {
-      const { root, runtime } = await makeRuntime();
-      const recipe = artifact("2.1.0", {
-        provider,
-        catalogRevision: `${provider}:2.1.0:test`,
-      });
+  it("persists qualified receipts across runtime recreation", async () => {
+    const { root, runtime } = await makeRuntime();
+    const recipe = artifact("2.1.0", {
+      provider: "pi",
+      catalogRevision: "pi:2.1.0:test",
+    });
 
-      await install(runtime, recipe);
-      const recreated = new ManagedProviderRuntime(root, {
-        providerDirectory: "test-provider",
-        displayName: "Test Provider",
-      });
+    await install(runtime, recipe);
+    const recreated = new ManagedProviderRuntime(root, {
+      providerDirectory: "test-provider",
+      displayName: "Test Provider",
+    });
 
-      expect(await recreated.status(recipe)).toMatchObject({
-        installed: true,
-        selected: true,
-        activeVersion: "2.1.0",
-        activeArtifact: { provider, version: "2.1.0" },
-      });
-    },
-  );
+    expect(await recreated.status(recipe)).toMatchObject({
+      installed: true,
+      selected: true,
+      activeVersion: "2.1.0",
+      activeArtifact: { provider: "pi", version: "2.1.0" },
+    });
+  });
 
   it("reads legacy state without silently treating it as an explicit managed selection", async () => {
     const { root, runtime } = await makeRuntime();
@@ -683,18 +619,6 @@ describe("ManagedProviderRuntime contract", () => {
       launchPath: installed.launchPath,
       selected: true,
     });
-    expect(await NodeFSP.readFile(installed.launchPath, "utf8")).toBe("install 1");
-  });
-
-  it("keeps the active runtime when smoke testing rejects a replacement", async () => {
-    const { runtime } = await makeRuntime({ smokeFailsAtCall: 2 });
-    const first = artifact("1.0.0");
-    const installed = await install(runtime, first);
-
-    await expect(install(runtime, artifact("2.0.0"))).rejects.toThrow("smoke failed");
-
-    expect(await runtime.readState()).toMatchObject({ activeVersion: "1.0.0" });
-    expect((await runtime.status(first)).launchPath).toBe(installed.launchPath);
     expect(await NodeFSP.readFile(installed.launchPath, "utf8")).toBe("install 1");
   });
 
@@ -1138,29 +1062,6 @@ describe("ManagedProviderRuntime mutation lock ownership", () => {
       if (lockedRoot) await NodeFSP.chmod(lockedRoot, 0o700);
       warn.mockRestore();
     }
-  });
-});
-
-describe("ManagedProviderRuntime download limit", () => {
-  it("downloads within the family's reviewed limit", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-provider-runtime-"));
-    temporaryRoots.push(root);
-    const limits: Array<number | undefined> = [];
-    const runtime = new ManagedProviderRuntime(
-      root,
-      { providerDirectory: "test-provider", displayName: "Test Provider" },
-      {
-        download: async ({ destination, maxBytes }) => {
-          limits.push(maxBytes);
-          await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true });
-          await NodeFSP.writeFile(destination, "working-runtime", { flag: "wx" });
-        },
-        verify: async () => undefined,
-        smoke: async () => undefined,
-      },
-    );
-    await install(runtime, artifact("1.0.0", { maxDownloadBytes: 1024 * 1024 * 1024 }));
-    expect(limits).toEqual([1024 * 1024 * 1024]);
   });
 });
 

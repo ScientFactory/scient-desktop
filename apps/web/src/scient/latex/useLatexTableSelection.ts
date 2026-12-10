@@ -462,24 +462,21 @@ export function useLatexTableSelection(props: {
         else if (current.current.canClear) current.current.onClear(range);
       }
     };
-    root.addEventListener("pointerdown", pointerDown, true);
-    root.addEventListener("focusin", focused);
-    root.addEventListener("keydown", keydown, true);
-    root.addEventListener("copy", clipboard, true);
-    root.addEventListener("cut", clipboard, true);
-    document.addEventListener("pointerdown", outside, true);
+    const listeners = new AbortController();
+    const capture = { capture: true, signal: listeners.signal };
+    root.addEventListener("pointerdown", pointerDown, capture);
+    root.addEventListener("focusin", focused, { signal: listeners.signal });
+    root.addEventListener("keydown", keydown, capture);
+    root.addEventListener("copy", clipboard, capture);
+    root.addEventListener("cut", clipboard, capture);
+    document.addEventListener("pointerdown", outside, capture);
     props.editor.on("selectionUpdate", synchronize);
     props.editor.on("focus", synchronize);
     synchronize();
     return () => {
       session.dispose();
       stopDrag();
-      root.removeEventListener("pointerdown", pointerDown, true);
-      root.removeEventListener("focusin", focused);
-      root.removeEventListener("keydown", keydown, true);
-      root.removeEventListener("copy", clipboard, true);
-      root.removeEventListener("cut", clipboard, true);
-      document.removeEventListener("pointerdown", outside, true);
+      listeners.abort();
       props.editor.off("selectionUpdate", synchronize);
       props.editor.off("focus", synchronize);
     };

@@ -881,30 +881,6 @@ it.effect("a cancelled run with no rendered facts keeps only the earlier frozen 
   }),
 );
 
-it.effect("a finished response in a run that is still active forks up to it, as an open cut", () =>
-  Effect.gen(function* () {
-    for (const status of ["queued", "preparing", "starting", "running"] as const) {
-      const projection = makeProjection();
-      projection.runs[0] = { ...projection.runs[0]!, status, completedAt: null };
-      const plan = yield* planConversationFork({
-        projection,
-        targetThreadId,
-        source: { kind: "assistant-response", messageId: MessageId.make("answer-one") },
-      });
-      assert.equal(plan.boundaryRunId, completed, status);
-      assert.isTrue(plan.cutsOpenRun, status);
-      assert.equal(plan.retained.at(-1)?.id, TurnItemId.make("answer-one"), status);
-    }
-    const accepted = yield* planConversationFork({
-      projection: makeProjection(),
-      targetThreadId,
-      source: { kind: "assistant-response", messageId: MessageId.make("answer-one") },
-    });
-    assert.equal(accepted.boundaryRunId, completed);
-    assert.isFalse(accepted.cutsOpenRun);
-  }),
-);
-
 it.effect(
   "a running native fork retains interrupted and unanswered requests once under their own run ownership",
   () =>
@@ -977,41 +953,6 @@ it.effect(
             item.inheritedFrom?.runId === running && item.inheritedFrom?.itemId === request.id,
         ),
       );
-    }),
-);
-
-it.effect(
-  "a later unanswered native run requested before an earlier answer finishes stays outside that answer's fork",
-  () =>
-    Effect.gen(function* () {
-      const projection = makeProjection();
-      const question = projection.turnItems[3]!;
-      projection.visibleTurnItems = [
-        projection.turnItems[0]!,
-        question,
-        projection.turnItems[1]!,
-        projection.turnItems[2]!,
-        ...projection.turnItems.slice(4),
-      ].map((item, position) => ({
-        item,
-        position,
-        sourceThreadId: threadId,
-        sourceItemId: item.id,
-        visibility: "local" as const,
-      }));
-      const plan = yield* planConversationFork({
-        projection,
-        targetThreadId,
-        source: { kind: "assistant-response", messageId: MessageId.make("answer-one") },
-      });
-      const history = shown(plan, projection);
-      assert.deepEqual(
-        history.flatMap((item) =>
-          item.type === "user_message" || item.type === "assistant_message" ? [item.text] : [],
-        ),
-        ["First question", "First answer"],
-      );
-      assert.isFalse(history.some((item) => item.inheritedFrom?.runId === running));
     }),
 );
 

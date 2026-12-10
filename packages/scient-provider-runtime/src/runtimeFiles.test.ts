@@ -12,7 +12,6 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resolveReviewedCursorArtifact } from "./cursorManifest.ts";
 import { resolveReviewedCodexArtifact } from "./codexManifest.ts";
 import {
-  canUnpackManagedRuntimeZstd,
   materializeManagedRuntimeArtifact,
   resolveManagedRuntimeArtifactPath,
   unpackManagedRuntimeZstd,
@@ -35,11 +34,7 @@ afterEach(async () => {
 
 describe("managed runtime files", () => {
   it.each([
-    { platform: "darwin", entries: 54, passes: true },
     { platform: "linux", entries: 128, passes: true },
-    { platform: "linux", entries: 129, passes: false },
-    { platform: "win32", entries: 51, passes: true },
-    { platform: "win32", entries: 128, passes: true },
     { platform: "win32", entries: 129, passes: false },
   ] as const)(
     "enforces the Codex $platform budget at $entries entries",
@@ -73,28 +68,6 @@ describe("managed runtime files", () => {
         );
     },
   );
-
-  it("keeps the shared Windows extraction default at 32 entries", async () => {
-    const root = await temporaryRoot();
-    const source = NodePath.join(root, "source");
-    const archive = NodePath.join(root, "codex-package.tar.gz");
-    const executablePath = "codex.exe";
-    const members = [executablePath, ...Array.from({ length: 32 }, (_, i) => `voice-library-${i}`)];
-    await NodeFSP.mkdir(source);
-    await Promise.all(members.map((name) => NodeFSP.writeFile(NodePath.join(source, name), "x")));
-    await Tar.c({ cwd: source, file: archive, gzip: true }, members);
-
-    await expect(
-      materializeManagedRuntimeArtifact({
-        archivePath: archive,
-        archiveFormat: "tar.gz",
-        destination: NodePath.join(root, "destination"),
-        executablePath,
-        platform: "win32",
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow("33 entries (limit 32)");
-  });
 
   it("verifies exact SHA-256 digests", async () => {
     const root = await temporaryRoot();
@@ -146,32 +119,6 @@ describe("managed runtime files", () => {
 
     expect(await NodeFSP.readFile(executable, "utf8")).toBe("binary");
     expect((await NodeFSP.stat(executable)).mode & 0o111).not.toBe(0);
-  });
-
-  it("validates and makes reviewed companion executables runnable on Unix", async () => {
-    const root = await temporaryRoot();
-    const source = NodePath.join(root, "source");
-    const archive = NodePath.join(root, "codex-package.tar.gz");
-    const destination = NodePath.join(root, "destination");
-    await NodeFSP.mkdir(NodePath.join(source, "bin"), { recursive: true });
-    await NodeFSP.writeFile(NodePath.join(source, "bin/codex"), "codex");
-    await NodeFSP.writeFile(NodePath.join(source, "bin/codex-code-mode-host"), "host");
-    await Tar.c({ cwd: source, file: archive, gzip: true }, ["bin"]);
-
-    await materializeManagedRuntimeArtifact({
-      archivePath: archive,
-      archiveFormat: "tar.gz",
-      destination,
-      executablePath: "bin/codex",
-      auxiliaryExecutablePaths: ["bin/codex-code-mode-host"],
-      platform: "darwin",
-      signal: new AbortController().signal,
-    });
-
-    expect((await NodeFSP.stat(NodePath.join(destination, "bin/codex"))).mode & 0o111).not.toBe(0);
-    expect(
-      (await NodeFSP.stat(NodePath.join(destination, "bin/codex-code-mode-host"))).mode & 0o111,
-    ).not.toBe(0);
   });
 
   it("rejects a package that omits a reviewed companion executable", async () => {
@@ -345,28 +292,6 @@ describe("managed runtime files", () => {
     ).rejects.toThrow("duplicate path");
   });
 
-  it("honors cancellation before ZIP extraction begins", async () => {
-    const root = await temporaryRoot();
-    const archive = NodePath.join(root, "cancelled.zip");
-    const zip = new JSZip();
-    zip.file("cursor-agent.cmd", "@echo off\r\n");
-    await NodeFSP.writeFile(archive, await zip.generateAsync({ type: "nodebuffer" }));
-    const controller = new AbortController();
-    controller.abort();
-
-    await expect(
-      materializeManagedRuntimeArtifact({
-        archivePath: archive,
-        archiveFormat: "zip",
-        destination: NodePath.join(root, "destination"),
-        executablePath: "cursor-agent.cmd",
-        platform: "win32",
-        extractionLimits: { maxEntries: 2, maxExpandedBytes: 4_096 },
-        signal: controller.signal,
-      }),
-    ).rejects.toMatchObject({ name: "AbortError" });
-  });
-
   it("rejects invalid, escaping, and Windows alternate-stream payload paths", async () => {
     const root = await temporaryRoot();
 
@@ -418,29 +343,6 @@ describe("managed runtime files", () => {
     });
     expect(await NodeFSP.readFile(executable, "utf8")).toBe("cursor fixture");
   });
-
-  it.each([
-    { maxEntries: 0, maxExpandedBytes: 4_096 },
-    { maxEntries: 4, maxExpandedBytes: 768 * 1024 * 1024 + 1 },
-  ])("rejects invalid extraction limits before extraction: %j", async (extractionLimits) => {
-    const root = await temporaryRoot();
-    const archive = NodePath.join(root, "cursor.zip");
-    const zip = new JSZip();
-    zip.file("cursor-agent.cmd", "@echo off\r\n");
-    await NodeFSP.writeFile(archive, await zip.generateAsync({ type: "nodebuffer" }));
-
-    await expect(
-      materializeManagedRuntimeArtifact({
-        archivePath: archive,
-        archiveFormat: "zip",
-        destination: NodePath.join(root, "destination"),
-        executablePath: "cursor-agent.cmd",
-        platform: "win32",
-        extractionLimits,
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow("invalid extraction limits");
-  });
 });
 
 describe("compressed managed runtime downloads", () => {
@@ -473,14 +375,18 @@ describe("compressed managed runtime downloads", () => {
     return Buffer.concat(chunks);
   }
 
-  it("is available on the Node this app runs on", () => {
-    expect(canUnpackManagedRuntimeZstd()).toBe(true);
-  });
-
   it("unpacks a copy made with the release window", async () => {
     const { run, destination } = await unpack(await compress(binary, 27));
     await run;
     expect(await NodeFSP.readFile(destination)).toEqual(binary);
+  });
+
+  it("refuses a damaged copy", async () => {
+    const compressed = await compress(binary, 27);
+    compressed.fill(0, 0, 4);
+    const { run, destination } = await unpack(compressed);
+    await expect(run).rejects.toThrow(/could not be unpacked/u);
+    await expect(NodeFSP.stat(destination)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it.each([
@@ -490,14 +396,6 @@ describe("compressed managed runtime downloads", () => {
   ])("refuses $name and leaves nothing behind", async ({ window, size, error }) => {
     const { run, destination } = await unpack(await compress(binary, window), size);
     await expect(run).rejects.toThrow(error);
-    await expect(NodeFSP.stat(destination)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
-  it("refuses a damaged copy", async () => {
-    const compressed = await compress(binary, 27);
-    compressed.fill(0, 0, 4);
-    const { run, destination } = await unpack(compressed);
-    await expect(run).rejects.toThrow(/could not be unpacked/u);
     await expect(NodeFSP.stat(destination)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

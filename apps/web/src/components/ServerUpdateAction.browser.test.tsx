@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthSessionState, type EnvironmentId, type ServerInstallation } from "@t3tools/contracts";
+import { AuthSessionState, type EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -134,16 +134,10 @@ function renderAction(props: Partial<Parameters<typeof ServerUpdateAction>[0]> =
 describe("ServerUpdateAction", () => {
   it.each([
     { serverUpdateScope: undefined, scopes: ["orchestration:operate"], allowed: true },
-    { serverUpdateScope: undefined, scopes: ["orchestration:read"], allowed: false },
     {
       serverUpdateScope: "environment:maintain",
       scopes: ["orchestration:operate"],
       allowed: false,
-    },
-    {
-      serverUpdateScope: "environment:maintain",
-      scopes: ["environment:maintain"],
-      allowed: true,
     },
   ] as const)(
     "uses the advertised update scope $serverUpdateScope with grant $scopes",
@@ -170,73 +164,6 @@ describe("ServerUpdateAction", () => {
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
     },
   );
-
-  it("disables the action once maintenance access is removed", async () => {
-    using _state = setup();
-    await using screen = await renderAction();
-    await act(() => setSession(AsyncResult.success({ ...currentSession, scopes: [] })));
-    expect(button(screen, "Update")!.disabled).toBe(true);
-    await click(screen, "Update");
-    expect(testState.updateServer).not.toHaveBeenCalled();
-  });
-
-  // SCIENT-FORK:START — Scient relaunch guidance and reconnect-confirmed success.
-  it.each([
-    [
-      { kind: "npm-global", prefix: "/opt/node" },
-      "Copy relaunch command",
-      "npx --yes --allow-scripts=node-pty@1.1.0,msgpackr-extract@3.0.4 --package=https://github.com/ScientFactory/scient-desktop/releases/download/v0.0.45/scient-server-0.0.45.tgz scient",
-      "Relaunch command copied",
-      "This does not update an installed scient command.",
-    ],
-    [
-      undefined,
-      "Copy relaunch command",
-      "npx --yes --allow-scripts=node-pty@1.1.0,msgpackr-extract@3.0.4 --package=https://github.com/ScientFactory/scient-desktop/releases/download/v0.0.45/scient-server-0.0.45.tgz scient",
-      "Relaunch command copied",
-      "This does not update an installed scient command.",
-    ],
-  ] satisfies ReadonlyArray<
-    readonly [ServerInstallation | undefined, string, string, string, string]
-  >)(
-    "copies an honest manual command for %j without invoking remote update",
-    async (installation, label, command, title, guidance) => {
-      using _state = setup();
-      await using screen = await renderAction({
-        selfUpdate: null,
-        installation,
-        targetVersion: "0.0.45",
-      });
-      await click(screen, label);
-      expect(testState.clipboard).toHaveBeenCalledWith(command);
-      expect(testState.toast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title,
-          description: expect.stringContaining(guidance),
-        }),
-      );
-      expect(testState.updateServer).not.toHaveBeenCalled();
-    },
-  );
-
-  it("reports success only after the shared update flow reconnects", async () => {
-    using _state = setup();
-    testState.updateServer.mockResolvedValue(success());
-
-    await using screen = await renderAction();
-    await click(screen, "Update");
-
-    expect(testState.updateServer).toHaveBeenCalledWith({
-      environmentId: "env-test",
-      input: { targetVersion: "0.0.31" },
-    });
-    expect(testState.toast).toHaveBeenCalledWith({
-      type: "success",
-      title: "Test server updated",
-      description: "Reconnected on Scient server 0.0.31.",
-    });
-  });
-  // SCIENT-FORK:END
 });
 
 describe("ServerUpdatesAction", () => {

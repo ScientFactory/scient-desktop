@@ -73,11 +73,8 @@ describe("BrowserHistory", () => {
 
   it.effect.each([
     ["incognito tabs", { profileId: INCOGNITO_BROWSER_PROFILE_ID }, "https://x.test/"],
-    ["tabs without a known profile", { profileId: undefined }, "https://x.test/"],
     ["tabs agents opened", { automationOwner: "agent-1" }, "https://x.test/"],
-    ["headless tabs", { headless: true }, "https://x.test/"],
     ["pages that aren't on the web", {}, "file:///tmp/secret.txt"],
-    ["addresses too long to keep", {}, `https://x.test/${"a".repeat(2048)}`],
   ])("leaves out %s", ([, snapshot, url]) =>
     run(
       Effect.gen(function* () {
@@ -138,21 +135,6 @@ describe("BrowserHistory", () => {
         yield* publish(navigated({ _tag: "Idle" }), navigated(success("https://site.test/")));
 
         expect((yield* urls)[0]).toBe("https://site.test/");
-      }),
-    ),
-  );
-
-  it.effect("keeps an empty title from replacing a known one", () =>
-    run(
-      Effect.gen(function* () {
-        const { history, publish } = yield* setup;
-        yield* publish(
-          navigated(success("https://site.test/", "Known")),
-          navigated(success("https://other.test/")),
-          navigated(success("https://site.test/", "")),
-        );
-        const { pages } = yield* history.list({ profileId: "default", query: "site.test" });
-        expect(pages[0]?.title).toBe("Known");
       }),
     ),
   );

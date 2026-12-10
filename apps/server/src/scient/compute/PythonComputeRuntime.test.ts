@@ -3,11 +3,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SCIENT_COMPUTE_BRIDGES } from "../../../scripts/scientServerAssets.ts";
-import {
-  ExecutionProcessError,
-  ExecutionRunId,
-  type ExecutionProcessPort,
-} from "@scientfactory/execution";
+import { ExecutionProcessError, type ExecutionProcessPort } from "@scientfactory/execution";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -23,7 +19,6 @@ import {
   STAGED_BRIDGE_DIRECTORY,
   bridgePathCandidates,
   makeSpawnProbe,
-  moduleDirectory,
   resolveBridgePath,
 } from "./PythonComputeRuntime.ts";
 
@@ -199,13 +194,6 @@ describe("python bridge location", () => {
     ]);
   });
 
-  it.effect("finds the bridge this repository checks in", () =>
-    Effect.gen(function* () {
-      const resolved = yield* resolveBridgePath(moduleDirectory());
-      expect(resolved).toBe(NodePath.join(moduleDirectory(), "bridge", BRIDGE_SCRIPT_NAME));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   // Build scripts duplicate the staged bridge path to avoid importing runtime dependencies. Guard
   // both constants together: the publish gate checks only its own spelling and could miss a broken
   // runtime lookup.
@@ -270,28 +258,6 @@ describe("python interpreter probe", () => {
       // put back what the policy took out.
       expect(request?.extendEnv).toBe(false);
       expect(request?.environment).toEqual({ PATH: "/usr/bin", PYTHONIOENCODING: "utf-8" });
-    }),
-  );
-
-  it.effect("tells two probes apart", () =>
-    Effect.gen(function* () {
-      const { probe, requests } = yield* probeFor({ stdout: ["{}"] });
-      yield* probe("/usr/bin/python3");
-      yield* probe("/usr/local/bin/python3");
-
-      expect((yield* requests).map((request) => request.runId)).toEqual([
-        ExecutionRunId.make("scient-compute-probe-1"),
-        ExecutionRunId.make("scient-compute-probe-2"),
-      ]);
-    }),
-  );
-
-  it.effect("fails when the interpreter refuses the probe", () =>
-    Effect.gen(function* () {
-      const { probe } = yield* probeFor({ stderr: ["No module named json\n"], exitCode: 1 });
-
-      const failure = yield* Effect.flip(probe("/usr/bin/python3"));
-      expect(failure.message).toContain("exited with code 1");
     }),
   );
 

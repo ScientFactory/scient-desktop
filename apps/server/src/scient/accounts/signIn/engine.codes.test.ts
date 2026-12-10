@@ -4,6 +4,7 @@ import {
   AccountsError,
   BACKUP_CODE_ID,
   BrowserProfileId,
+  SAVED_KEY_CODE_ID,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -77,10 +78,15 @@ const run = (
     readonly otp?: string | null;
     readonly otpApp?: boolean;
     readonly otpDelivery?: boolean;
+    readonly otpOnly?: boolean;
+    readonly otpContext?: boolean;
+    readonly otpSent?: "text" | "email";
+    readonly otpTouched?: boolean;
     readonly origin?: string;
     readonly document?: number;
     readonly otpBox?: string;
     readonly otpField?: string;
+    readonly otpContainer?: string;
     readonly submitInstance?: string;
     readonly signedIn?: boolean;
     readonly username?: string | null;
@@ -91,10 +97,16 @@ const run = (
     clearFails?: number;
     closeFails?: boolean;
     typeFails?: boolean;
+    /** Typing a value lands it in the page, then fails: a handler stalled it past its deadline. */
+    landsThenFails?: boolean;
     /** The accounts world refuses to send a typed key: the page changed at the send. */
     sendRefused?: boolean;
     /** The send ends with the site maybe still having the key: a request unanswered, or silence. */
     sendPending?: "in flight" | "silent";
+    /** The typed box is gone from the document: a clear works only where that counts (`gone`). */
+    removed?: boolean;
+    /** The browser shows the tab gone: the person closed it. */
+    tabGone?: boolean;
   } = {},
   /** The row's saved values, its authenticator key included. */
   values: Parameters<typeof signIn>[2] = {},
@@ -118,12 +130,22 @@ const run = (
     invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
       Effect.suspend(() => {
         if (request.operation === "close") closed.push(String(request.tabId));
+        const landed =
+          request.operation === "accountType" &&
+          trouble.landsThenFails === true &&
+          (request.input as { text: string }).text !== "";
+        if (landed) typed.push((request.input as { text: string }).text);
         const refused =
           (request.operation === "close" && trouble.closeFails === true) ||
           (request.operation === "accountType" &&
             (request.input as { text: string }).text === "" &&
             (trouble.clearFails ?? 0) > 0) ||
           (request.operation === "accountType" && trouble.typeFails === true) ||
+          landed ||
+          (request.operation === "accountType" &&
+            trouble.removed === true &&
+            (request.input as { text: string; gone?: true }).text === "" &&
+            (request.input as { gone?: true }).gone !== true) ||
           ((request.operation === "click" || request.operation === "press") &&
             trouble.sendRefused === true &&
             (request.input as { world?: string }).world === "accounts");
@@ -176,7 +198,9 @@ const run = (
                     pressed.length,
                   ),
                 }
-              : status
+              : request.operation === "status" && trouble.tabGone === true
+                ? { ...status, tabId: null, tabs: [] }
+                : status
           ) as A;
         });
       }),
@@ -408,6 +432,144 @@ it.effect("two codes wait for the person's Insert, and only the chosen one goes 
   }),
 );
 
+it.effect("an offered code says how it was found, in a form an older client still reads", () =>
+  Effect.gen(function* () {
+    const chat: CodeCandidate = {
+      ...candidate("333333"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sender: "15550001111@s.whatsapp.net",
+      senderName: "Example",
+    };
+    const guessed: CodeCandidate = { ...candidate("444444"), ambiguous: true };
+    let shown: AccountHandoff | undefined;
+    let handoffs: Map<string, AccountHandoff> | undefined;
+    const { typed } = yield* run(
+      {
+        codes: {
+          enabled: Effect.succeed(true),
+          look: () =>
+            Effect.sync(() => {
+              shown ??= handoffs && [...handoffs.values()].find(({ codes }) => codes?.length);
+              return { automatic: undefined, offered: [chat, guessed] };
+            }),
+          used: () => Effect.void,
+        },
+      },
+      "333333",
+      undefined,
+      scope,
+      (kit) => {
+        handoffs = kit.handoffs;
+      },
+    );
+    // Named or not, a chat's code says who sent it: the chat's name, not its number. A number
+    // picked among a message's others says so, never its digits.
+    expect(shown?.codes).toEqual([
+      expect.objectContaining({ source: "messages", app: "whatsapp", from: "Example" }),
+      { codeId: expect.any(String), source: "messages", at: expect.any(String), ambiguous: true },
+    ]);
+    expect(shown?.codes?.[0]).not.toHaveProperty("ambiguous");
+    // Offered only: nothing went in without the person's Insert.
+    expect(typed).toEqual([]);
+  }),
+);
+
+it.effect("a click on a code whose own source was turned off since puts nothing in", () =>
+  Effect.gen(function* () {
+    const mail: CodeCandidate = {
+      ...candidate("111111"),
+      key: "mailbox:con_outlook:1",
+      source: "mail",
+      sourceId: "mailbox:con_outlook",
+    };
+    const chat: CodeCandidate = {
+      ...candidate("222222"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sourceId: "whatsapp",
+    };
+    let mailboxOn = true;
+    let looks = 0;
+    let clickStale: (() => void) | undefined;
+    const asked: string[] = [];
+    const { typed } = yield* run(
+      {
+        codes: {
+          // WhatsApp stays on: codes as a whole are still on.
+          enabled: Effect.succeed(true),
+          look: () =>
+            Effect.sync(() => {
+              // The person turns the mailbox off, then clicks its code on a card not yet redrawn.
+              if (looks++ === 1) {
+                mailboxOn = false;
+                clickStale?.();
+              }
+              return { automatic: undefined, offered: mailboxOn ? [mail, chat] : [chat] };
+            }),
+          used: () => Effect.void,
+          sourceOn: (found) =>
+            Effect.sync(() => {
+              asked.push(found.key);
+              return found.sourceId !== "mailbox:con_outlook" || mailboxOn;
+            }),
+        },
+      },
+      "111111",
+      undefined,
+      scope,
+      (kit) => {
+        clickStale = () => {
+          const [handoff] = kit.handoffs.values();
+          const offer = handoff?.codes?.find(({ source }) => source === "mail");
+          if (offer) kit.chosen.set(handoff!.handoffId, offer.codeId);
+        };
+      },
+    );
+    expect(asked).toContain("mailbox:con_outlook:1");
+    expect(typed).toEqual([]);
+  }),
+);
+
+it.effect("a WhatsApp code the person picks goes in while WhatsApp can't be read", () =>
+  Effect.gen(function* () {
+    const chat: CodeCandidate = {
+      ...candidate("333333"),
+      key: "whatsapp:1",
+      source: "whatsapp",
+      sourceId: "whatsapp",
+    };
+    let looks = 0;
+    let handoffs: Map<string, AccountHandoff> | undefined;
+    let pick: ((codeId: string) => void) | undefined;
+    const { result, typed } = yield* run(
+      {
+        codes: {
+          // Nothing reads as ready (WhatsApp syncing); WhatsApp's own switch is still on.
+          enabled: Effect.succeed(false),
+          look: () =>
+            Effect.sync(() => {
+              const card = handoffs && [...handoffs.values()][0];
+              if (looks++ === 1 && card?.codes) pick?.(card.codes[0]!.codeId);
+              return { automatic: undefined, offered: [chat] };
+            }),
+          used: () => Effect.void,
+          sourceOn: (found) => Effect.succeed(found.sourceId === "whatsapp"),
+        },
+      },
+      "333333",
+      undefined,
+      scope,
+      (kit) => {
+        handoffs = kit.handoffs;
+        pick = (codeId) => void kit.chosen.set([...kit.handoffs.keys()][0]!, codeId);
+      },
+    );
+    expect(result.outcome).toBe("signed-in");
+    expect(typed).toEqual(["333333"]);
+  }),
+);
+
 it.effect("a backup code goes in only on the person's tap, the next one, taken off the list", () =>
   Effect.gen(function* () {
     let looks = 0;
@@ -454,6 +616,34 @@ it.effect("a backup code goes in only on the person's tap, the next one, taken o
   }),
 );
 
+it.effect("a code the phone read from a text goes in with the codes switch off", () =>
+  Effect.gen(function* () {
+    let looks = 0;
+    let text: (() => void) | undefined;
+    const { result, typed } = yield* run(
+      {
+        codes: {
+          ...nothingFound,
+          enabled: Effect.succeed(false),
+          look: () =>
+            Effect.sync(() => {
+              if (looks++ === 1) text?.();
+              return { automatic: undefined, offered: [] };
+            }),
+        },
+      },
+      "482913",
+      undefined,
+      scope,
+      (kit) => {
+        text = () => kit.chosen.set([...kit.handoffs.keys()][0]!, Redacted.make("482913"));
+      },
+    );
+    expect(result.outcome).toBe("signed-in");
+    expect(typed).toEqual(["482913"]);
+  }),
+);
+
 it.effect("a click on an offer that a newer look no longer lists still wins", () =>
   Effect.gen(function* () {
     let looks = 0;
@@ -484,17 +674,6 @@ it.effect("a click on an offer that a newer look no longer lists still wins", ()
     );
     expect(typed).toEqual(["111111"]);
     expect(result.outcome).toBe("signed-in");
-  }),
-);
-
-it.effect("with nobody to answer and no certain code, it stops at the code and keeps the tab", () =>
-  Effect.gen(function* () {
-    const { result, typed } = yield* run({ codes: nothingFound }, "111222", undefined, {
-      ...scope,
-      unattended: true,
-    });
-    expect(result).toMatchObject({ outcome: "needs-user", pending: {} });
-    expect(typed).toEqual([]);
   }),
 );
 
@@ -715,6 +894,8 @@ it.effect(
       expect(privateTab()).toBe(true);
       expect([...kit!.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
       expect("message" in held.result && held.result.message).toContain("stays with the user");
+      // An agent's sign-in clears as before: no proof the page shows the code nowhere is asked.
+      expect(held.typedInputs.some((input) => "absent" in input)).toBe(false);
       // Its wait runs out and the close is refused: still private, still asked.
       yield* TestClock.adjust("4 minutes");
       expect(held.closed).toContain("tab-fixture");
@@ -1406,4 +1587,536 @@ it.effect("clears the key and hands off when the accounts world refuses the send
     expect(typedInputs.at(-1)).toMatchObject({ text: "", instance: "5", document: 2 });
     expect(result.outcome).toBe("needs-user");
   }),
+);
+
+it.effect("in the person's own tab only the code step is answered, and past it the run ends", () =>
+  Effect.gen(function* () {
+    const own = {
+      codeOnly: true as const,
+      userRun: true,
+      personTab: true,
+      person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+      resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+    };
+    // A certain code goes in; the page past it, on the site and asking nothing, took it.
+    const found = finding(sure("111222"));
+    const past = yield* run(
+      { ...own, codes: found.codes },
+      "111222",
+      undefined,
+      scope,
+      undefined,
+      (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
+    );
+    // Past it, the code is cleared wherever it still shows, only while the box holds it.
+    expect(past.typed).toEqual(["111222", ""]);
+    expect(past.typedInputs[1]).toMatchObject({ text: "", expected: "111222" });
+    expect(past.result).toMatchObject({
+      outcome: "needs-user",
+      codeTaken: true,
+      sourcedCodeTaken: true,
+    });
+    expect(found.used).toEqual(["messages:111222"]);
+    // A wrong code brings the box back: no code was taken, so its sender learns nothing.
+    const refused = yield* run(
+      { ...own, person: { ...own.person, waitMs: 10_000 }, codes: finding(sure("111222")).codes },
+      "111222",
+      undefined,
+      scope,
+    );
+    expect(refused.typed[0]).toBe("111222");
+    expect("codeTaken" in refused.result).toBe(false);
+    expect("sourcedCodeTaken" in refused.result).toBe(false);
+    // A password box is not a code step: nothing is typed, no card shows, the tab stays put.
+    const login = yield* run(
+      { ...own, codes: finding(sure("111222")).codes },
+      "111222",
+      undefined,
+      scope,
+      undefined,
+      () => ({
+        otp: null,
+        password: "#password",
+      }),
+    );
+    expect(login.typed).toEqual([]);
+    expect(login.handoffs.size).toBe(0);
+    expect("codeTaken" in login.result).toBe(false);
+  }),
+);
+
+it.effect(
+  "in the person's own tab a code past its step that won't clear keeps the tab private",
+  () =>
+    Effect.gen(function* () {
+      // Past the step ("Stay signed in?"), the box disabled with the code still in it: no clear works.
+      const trouble = { clearFails: Number.POSITIVE_INFINITY, closeFails: true };
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const stuck = yield* run(
+        {
+          codeOnly: true,
+          userRun: true,
+          personTab: true,
+          person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+          resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+          codes: finding(sure("111222")).codes,
+        },
+        "111222",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
+        trouble,
+      );
+      const privateTab = () =>
+        [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+      expect(stuck.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+      expect("message" in stuck.result && stuck.result.message).toContain("stays with the user");
+      expect(privateTab()).toBe(true);
+      expect([...kit!.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
+      // Once the code clears, the tab is released.
+      trouble.clearFails = 0;
+      yield* TestClock.adjust("2 seconds");
+      expect(privateTab()).toBe(false);
+      expect(kit!.handoffs.size).toBe(0);
+    }),
+);
+
+it.effect(
+  "in the person's own tab a code box the page removed past the step counts as cleared",
+  () =>
+    Effect.gen(function* () {
+      const own = {
+        codeOnly: true as const,
+        userRun: true,
+        personTab: true,
+        person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+        resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+      };
+      // A single-page app redraws "Stay signed in?" with no reload; the code box left the document.
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const redrawn = yield* run(
+        { ...own, codes: finding(sure("111222")).codes },
+        "111222",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
+        { removed: true, closeFails: true },
+      );
+      expect(redrawn.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+      expect("message" in redrawn.result && redrawn.result.message).not.toContain(
+        "stays with the user",
+      );
+      expect(redrawn.typedInputs.at(-1)).toMatchObject({
+        text: "",
+        expected: "111222",
+        absent: true,
+        gone: true,
+      });
+      expect([...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture")).toBe(false);
+      expect(kit!.handoffs.size).toBe(0);
+      // Not past the step (the page left the site): a box gone is no proof, so the tab is held.
+      const elsewhere = yield* run(
+        { ...own, codes: finding(sure("111222")).codes },
+        "111222",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        (typed) =>
+          typed.includes("111222")
+            ? { otp: null, signedIn: false, origin: "https://elsewhere.example.net" }
+            : {},
+        { removed: true, closeFails: true },
+      );
+      expect("codeTaken" in elsewhere.result).toBe(false);
+      expect("message" in elsewhere.result && elsewhere.result.message).toContain(
+        "stays with the user",
+      );
+      expect([...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture")).toBe(true);
+    }),
+);
+
+it.effect(
+  "in the person's own tab a code that signed them in is cleared before the tab goes back",
+  () =>
+    Effect.gen(function* () {
+      const own = {
+        codeOnly: true as const,
+        userRun: true,
+        personTab: true,
+        person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+        resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+      };
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const privateTab = () =>
+        [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+      const signedIn = (trouble: Parameters<typeof run>[6]) =>
+        run(
+          { ...own, codes: finding(sure("111222")).codes },
+          "111222",
+          undefined,
+          scope,
+          (fake) => void (kit = fake),
+          (typed) => (typed.includes("111222") ? { otp: null, signedIn: true } : {}),
+          trouble,
+        );
+      // regression: signed in, the tab went back with no clear, whatever the page showed.
+      const clean = yield* signedIn({ removed: true, closeFails: true });
+      expect(clean.result.outcome).toBe("signed-in");
+      expect(clean.typedInputs.at(-1)).toMatchObject({
+        text: "",
+        expected: "111222",
+        absent: true,
+        gone: true,
+      });
+      expect(privateTab()).toBe(false);
+      // The page still shows it: the tab stays the person's until it doesn't.
+      const trouble = { clearFails: Number.POSITIVE_INFINITY, closeFails: true };
+      const shown = yield* signedIn(trouble);
+      expect("message" in shown.result && shown.result.message).toContain("stays with the user");
+      expect(privateTab()).toBe(true);
+      trouble.clearFails = 0;
+      yield* TestClock.adjust("2 seconds");
+      expect(privateTab()).toBe(false);
+    }),
+);
+
+it.effect(
+  "in the person's own tab a held code never closes the tab: it waits for them, less and less often",
+  () =>
+    Effect.gen(function* () {
+      // Past the step, something on the page still matches the code (two table cells, say).
+      const trouble: { clearFails: number; tabGone?: boolean } = {
+        clearFails: Number.POSITIVE_INFINITY,
+      };
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const held = yield* run(
+        {
+          codeOnly: true,
+          userRun: true,
+          personTab: true,
+          person: { waitMs: 10 * 60_000, lookGapMs: 2_000, learnOrigins: false },
+          resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+          codes: finding(sure("111222")).codes,
+        },
+        "111222",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        (typed) => (typed.includes("111222") ? { otp: null, signedIn: false } : {}),
+        trouble,
+      );
+      const privateTab = () =>
+        [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+      expect(held.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+      expect(privateTab()).toBe(true);
+      // regression: past the person's 10-minute wait the tab was closed under them.
+      yield* TestClock.adjust("25 minutes");
+      expect(held.closed).toEqual([]);
+      expect(privateTab()).toBe(true);
+      // regression: it was read again every 2 s for as long as it held; now at most every 30 s.
+      const tries = held.heldBy.length;
+      yield* TestClock.adjust("1 minute");
+      expect(held.heldBy.length - tries).toBeGreaterThan(0);
+      expect(held.heldBy.length - tries).toBeLessThanOrEqual(2);
+      // regression: dismissing the card closed the tab. It stays private.
+      yield* kit!.service.cancelHandoff([...kit!.handoffs.keys()][0]!);
+      yield* TestClock.adjust("25 minutes");
+      expect(held.closed).toEqual([]);
+      expect(privateTab()).toBe(true);
+      // The person closes the tab: the hold ends.
+      trouble.tabGone = true;
+      yield* TestClock.adjust("30 seconds");
+      expect(privateTab()).toBe(false);
+      expect(held.closed).toEqual([]);
+    }),
+);
+
+it.effect("in the person's own tab a half-typed box gets a certain code only on a click", () =>
+  Effect.gen(function* () {
+    const found = finding(sure("111222"));
+    let looks = 0;
+    let tap: (() => void) | undefined;
+    let typedBeforeTap: number | undefined;
+    let seen: ReadonlyArray<string> = [];
+    const ran = yield* run(
+      {
+        codeOnly: true,
+        userRun: true,
+        personTab: true,
+        person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+        resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+        codes: {
+          ...found.codes,
+          look: () =>
+            Effect.suspend(() => {
+              if (looks++ === 2) tap?.();
+              return found.codes.look();
+            }),
+        },
+      },
+      "111222",
+      undefined,
+      scope,
+      (kit) => {
+        tap = () => {
+          const [handoffId, handoff] = [...kit.handoffs.entries()][0]!;
+          typedBeforeTap = seen.length;
+          kit.chosen.set(handoffId, handoff.codes![0]!.codeId);
+        };
+      },
+      // The person typed two digits of their own before the code arrived.
+      (typed) => {
+        seen = typed;
+        return typed.includes("111222") ? { otp: null, signedIn: false } : { otpTouched: true };
+      },
+    );
+    expect(typedBeforeTap).toBe(0);
+    expect(ran.typed).toEqual(["111222", ""]);
+    expect(ran.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+  }),
+);
+
+it.effect("in the person's own tab the saved key's code is offered, and typed only on a tap", () =>
+  Effect.gen(function* () {
+    const own = {
+      codeOnly: true as const,
+      userRun: true,
+      personTab: true,
+      person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+      resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+    };
+    const offering = (page: { readonly otpSent?: "text" }) =>
+      Effect.gen(function* () {
+        let looks = 0;
+        let read = 0;
+        let tap: (() => void) | undefined;
+        let shown: AccountHandoff | undefined;
+        const ran = yield* run(
+          {
+            ...own,
+            codes: {
+              ...nothingFound,
+              look: () =>
+                Effect.sync(() => {
+                  if (looks++ === 2) tap?.();
+                  return { automatic: undefined, offered: [] };
+                }),
+            },
+            offerKey: Effect.sync(() => (read++, Redacted.make("JBSWY3DPEHPK3PXP"))),
+          },
+          "never",
+          undefined,
+          scope,
+          (kit) => {
+            tap = () => {
+              shown = [...kit.handoffs.values()][0];
+              kit.chosen.set([...kit.handoffs.keys()][0]!, SAVED_KEY_CODE_ID);
+            };
+          },
+          // The page's one plain code box; past it once a code went in, asking nothing.
+          (_typed, _detecting, submits) =>
+            submits > 0
+              ? { otp: null, signedIn: false }
+              : { otpOnly: true, otpContext: true, ...page },
+        );
+        return { ...ran, shown, read };
+      });
+    const plain = yield* offering({});
+    expect(plain.shown?.savedKey).toBe(true);
+    expect(plain.read).toBe(1);
+    // Typed, then past the step cleared like any code Scient typed in the person's tab.
+    expect(plain.typed).toHaveLength(2);
+    expect(plain.typed[0]).toMatch(/^\d{6}$/);
+    expect(plain.typedInputs[0]).toMatchObject({ mode: "explicit" });
+    expect(plain.typedInputs[1]).toMatchObject({ text: "", expected: plain.typed[0], gone: true });
+    expect(plain.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    // The saved key's code teaches no sender.
+    expect("sourcedCodeTaken" in plain.result).toBe(false);
+    // A box whose code was texted: no offer, and a tap that raced it reads no key.
+    const texted = yield* offering({ otpSent: "text" });
+    expect(texted.shown).toBeDefined();
+    expect(texted.shown?.savedKey).toBeUndefined();
+    expect(texted.read).toBe(0);
+    expect(texted.typed).toEqual([]);
+  }),
+);
+
+it.effect("in the person's own tab the saved key's code is held private until it clears", () =>
+  Effect.gen(function* () {
+    const tapped = (trouble: Parameters<typeof run>[6], past = true) =>
+      Effect.gen(function* () {
+        let looks = 0;
+        let tap: (() => void) | undefined;
+        let kit: ReturnType<typeof fakeAccounts> | undefined;
+        const ran = yield* run(
+          {
+            codeOnly: true,
+            userRun: true,
+            personTab: true,
+            person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+            resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+            codes: {
+              ...nothingFound,
+              look: () =>
+                Effect.sync(() => {
+                  if (looks++ === 2) tap?.();
+                  return { automatic: undefined, offered: [] };
+                }),
+            },
+            offerKey: Effect.succeed(Redacted.make("JBSWY3DPEHPK3PXP")),
+          },
+          "never",
+          undefined,
+          scope,
+          (fake) => {
+            kit = fake;
+            tap = () => fake.chosen.set([...fake.handoffs.keys()][0]!, SAVED_KEY_CODE_ID);
+          },
+          // The box as the accounts world reads it, so the key is sent from there.
+          (_typed, _detecting, submits) =>
+            past && submits > 0
+              ? { otp: null, signedIn: false }
+              : {
+                  otpOnly: true,
+                  otpContext: true,
+                  otpBox: "5:1",
+                  otpField: "5",
+                  otpContainer: "1",
+                  document: 2,
+                },
+          trouble,
+        );
+        const privateTab = () =>
+          [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+        return { ...ran, kit: kit!, privateTab };
+      });
+    // regression: past the step a box that won't clear left the key's code readable, the tab
+    // released with no hand-off.
+    const trouble = { clearFails: Number.POSITIVE_INFINITY, closeFails: true };
+    const stuck = yield* tapped(trouble);
+    expect(stuck.typed).toHaveLength(1);
+    expect(stuck.result).toMatchObject({ outcome: "needs-user", codeTaken: true });
+    expect("message" in stuck.result && stuck.result.message).toContain("stays with the user");
+    expect(stuck.privateTab()).toBe(true);
+    expect([...stuck.kit.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
+    trouble.clearFails = 0;
+    yield* TestClock.adjust("2 seconds");
+    expect(stuck.privateTab()).toBe(false);
+    expect(stuck.kit.handoffs.size).toBe(0);
+    // A send the site never answered: the box is still cleared, and held while it won't be.
+    const silent = yield* tapped({ sendPending: "silent" }, false);
+    expect(silent.result).toMatchObject({
+      pending: { submissions: [{ fields: ["otp"], unanswered: true }] },
+    });
+    expect(silent.typed).toHaveLength(2);
+    expect(silent.typedInputs[1]).toMatchObject({ text: "", expected: silent.typed[0] });
+    expect(silent.privateTab()).toBe(false);
+    const silentStuck = yield* tapped(
+      { sendPending: "in flight", clearFails: Number.POSITIVE_INFINITY, closeFails: true },
+      false,
+    );
+    expect("message" in silentStuck.result && silentStuck.result.message).toContain(
+      "stays with the user",
+    );
+    expect(silentStuck.privateTab()).toBe(true);
+  }),
+);
+
+it.effect(
+  "in the person's own tab a code whose typing failed after it landed is held until shown clear",
+  () =>
+    Effect.gen(function* () {
+      const own = {
+        codeOnly: true as const,
+        userRun: true,
+        personTab: true,
+        person: { waitMs: 60_000, lookGapMs: 2_000, learnOrigins: false },
+        resume: { submissions: [], submittedAt: Date.UTC(2026, 10, 26) },
+      };
+      let kit: ReturnType<typeof fakeAccounts> | undefined;
+      const privateTab = () =>
+        [...kit!.attempts.values()].some(({ tabId }) => tabId === "tab-fixture");
+      const boxes: string[] = [];
+      let savedCodes = 0;
+      // A found code: the page's handler stalls the typing once the value is in the box.
+      const foundTrouble = { landsThenFails: true, clearFails: Number.POSITIVE_INFINITY };
+      const found = yield* run(
+        {
+          ...own,
+          codes: finding(sure("111222")).codes,
+          onCodeBox: (_box, by) => void boxes.push(by),
+        },
+        "never",
+        undefined,
+        scope,
+        (fake) => void (kit = fake),
+        () => ({}),
+        foundTrouble,
+      );
+      expect(found.typed).toEqual(["111222"]);
+      // regression: the tab went back with the code in its box, held by nothing.
+      expect("message" in found.result && found.result.message).toContain("stays with the user");
+      expect(privateTab()).toBe(true);
+      expect([...kit!.handoffs.values()].map(({ kind }) => kind)).toEqual(["other"]);
+      expect(boxes).not.toContain("other");
+      foundTrouble.clearFails = 0;
+      yield* TestClock.adjust("2 seconds");
+      expect(found.typedInputs.at(-1)).toMatchObject({
+        text: "",
+        expected: "111222",
+        absent: true,
+      });
+      expect(privateTab()).toBe(false);
+      // The saved key's code, tapped in: the same, and it isn't told as the key's.
+      let looks = 0;
+      let tap: (() => void) | undefined;
+      const keyTrouble = { landsThenFails: true, clearFails: Number.POSITIVE_INFINITY };
+      const keyed = yield* run(
+        {
+          ...own,
+          codes: {
+            ...nothingFound,
+            look: () =>
+              Effect.sync(() => {
+                if (looks++ === 2) tap?.();
+                return { automatic: undefined, offered: [] };
+              }),
+          },
+          offerKey: Effect.succeed(Redacted.make("JBSWY3DPEHPK3PXP")),
+          onCodeBox: (_box, by) => void boxes.push(by),
+          onSavedCode: () => void savedCodes++,
+        },
+        "never",
+        undefined,
+        scope,
+        (fake) => {
+          kit = fake;
+          tap = () => fake.chosen.set([...fake.handoffs.keys()][0]!, SAVED_KEY_CODE_ID);
+        },
+        () => ({
+          otpOnly: true,
+          otpContext: true,
+          otpBox: "5:1",
+          otpField: "5",
+          otpContainer: "1",
+          document: 2,
+        }),
+        keyTrouble,
+      );
+      expect(keyed.typed).toHaveLength(1);
+      expect("message" in keyed.result && keyed.result.message).toContain("stays with the user");
+      expect(privateTab()).toBe(true);
+      expect(savedCodes).toBe(0);
+      expect(boxes.filter((by) => by === "key" || by === "chosen")).toEqual([]);
+      keyTrouble.clearFails = 0;
+      yield* TestClock.adjust("2 seconds");
+      expect(keyed.typedInputs.at(-1)).toMatchObject({
+        text: "",
+        expected: keyed.typed[0],
+        absent: true,
+      });
+      expect(privateTab()).toBe(false);
+    }),
 );

@@ -27,9 +27,12 @@ function mayDefineFootnote(text: string): boolean {
  * The rendered preview's pieces of a file. Footnotes resolve only inside one piece, so a small
  * file that may define a footnote stays whole.
  */
-export function splitScientFileMarkdown(text: string): SplitMarkdown {
+export function splitScientFileMarkdown(
+  text: string,
+  options: { readonly math?: boolean } = {},
+): SplitMarkdown {
   if (text.length > WHOLE_FILE_MAX_CHARS || !mayDefineFootnote(text)) {
-    return splitMarkdown(text);
+    return splitMarkdown(text, undefined, options);
   }
   return { chunks: [{ text, lines: text.split("\n").length }], definitions: "" };
 }

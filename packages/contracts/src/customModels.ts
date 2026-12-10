@@ -3,16 +3,12 @@ import * as Schema from "effect/Schema";
 import { AccountId } from "./scient/accounts.ts";
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
-import { ModelReasoningMetadata } from "./modelReasoning.ts";
+import { ModelReasoningLevel, ModelReasoningMetadata } from "./modelReasoning.ts";
 
 export const CustomModelReasoningOverride = Schema.Struct({
   supported: Schema.Boolean,
-  levels: Schema.Array(
-    Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
-  ),
-  defaultLevel: Schema.optionalKey(
-    Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
-  ),
+  levels: Schema.Array(ModelReasoningLevel),
+  defaultLevel: Schema.optionalKey(ModelReasoningLevel),
 });
 
 const Label = TrimmedNonEmptyString.check(Schema.isMaxLength(256));

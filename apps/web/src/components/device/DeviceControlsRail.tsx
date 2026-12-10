@@ -32,6 +32,7 @@ import {
   MenuRadioItemIndicator,
 } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { preloadThreadPreviewMiniPlayer } from "../preview/ThreadPreviewMiniPlayerHost";
 import type { DeviceStreamHandle, DeviceViewControls } from "./DeviceStreamView";
 import type { DeviceControls } from "./useDeviceControls";
 // SCIENT-FORK:START — a device tab can open in a new window from its menu.
@@ -64,7 +65,7 @@ export function DeviceControlsRail(props: {
     <aside
       aria-label={gt`Device controls`}
       data-layout="rail"
-      className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-14 flex-col items-center gap-2 overflow-y-auto [justify-content:safe_center] py-3 pr-2 [scrollbar-width:none]"
+      className="pointer-events-none absolute inset-y-0 end-0 z-10 flex w-14 flex-col items-center gap-2 overflow-y-auto [justify-content:safe_center] py-3 pe-2 [scrollbar-width:none]"
     >
       <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-full border border-border/50 bg-background/80 p-2 shadow-sm [scrollbar-width:none]">
         <RailButton
@@ -228,7 +229,11 @@ export function DeviceControlsRail(props: {
             <MoreHorizontal />
           </MenuTrigger>
           <MenuPopup side={popupSide} align="end">
-            <MenuItem onClick={props.onFloat}>
+            <MenuItem
+              onPointerEnter={preloadThreadPreviewMiniPlayer}
+              onFocus={preloadThreadPreviewMiniPlayer}
+              onClick={props.onFloat}
+            >
               <PictureInPicture2 />
               <T>Float device over chat</T>
             </MenuItem>

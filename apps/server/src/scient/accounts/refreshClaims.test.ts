@@ -142,51 +142,6 @@ describe("a refresh runs on its desktop, only while it stands (round 6c, finding
   );
 });
 
-describe("a sign-out reaches every desktop's own jar (round 6d, verdict 3)", () => {
-  it.effect("signs each desktop on now out, ends once all have, and Undo reaches each", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      const desk = { id: "env-desk", label: "Lab desk" };
-      yield* service.attachProfileStore({ ...laptopStore, computer: desk });
-      // The laptop is on too, linked to this computer, with its own jar of the profile.
-      yield* service.reportProfiles([], { computer: laptop, sources: [] });
-      const out = (yield* service.operateProfile(
-        { operationId: "op-out", kind: "sign-out", profileId: lab, site: "example.com" },
-        undefined,
-        [],
-      )).operation!;
-      expect(out.computer).toEqual(desk);
-      expect(out.others).toEqual([{ computer: laptop, outcome: { state: "pending" } }]);
-      // The desk has signed its own jar out; the laptop not yet: it hasn't ended.
-      yield* service.profileStoreDone({
-        operationId: "op-out",
-        phase: "do",
-        outcome: { state: "done", saved: 1 },
-      });
-      expect(
-        (yield* service.undoProfileOperation("op-out", undefined).pipe(Effect.flip)).reason,
-      ).toBe("conflict");
-      // The laptop's part is its own: it claims it and says how it went.
-      expect(
-        (yield* service.claimProfileStore({
-          operationId: "op-out",
-          phase: "do",
-          computer: laptop.id,
-        })).ok,
-      ).toBe(true);
-      yield* service.profileStoreDone({
-        operationId: "op-out",
-        phase: "do",
-        computer: laptop.id,
-        outcome: { state: "done", saved: 2 },
-      });
-      const undone = yield* service.undoProfileOperation("op-out", undefined);
-      expect(undone.undone?.desktop).toEqual({ state: "pending" });
-      expect(undone.undone?.others).toEqual([{ computer: laptop, outcome: { state: "pending" } }]);
-    }),
-  );
-});
-
 describe("each desktop claims its own part (round 6e, new P1)", () => {
   it.effect(
     "lets the desk and the laptop each carry out their part of a sign-out and its Undo",

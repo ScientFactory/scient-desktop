@@ -14,6 +14,7 @@ import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persisten
 import { ScientMarkdownPersistenceNotice } from "~/scient/markdownEditor/ui/ScientMarkdownPersistenceNotice";
 import { useMarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceLease";
 import { projectEnvironment } from "~/state/projects";
+import { settleAfter } from "../sources/settleAfter";
 import { bibliographyPaths } from "./latexAuthoringModel";
 import { LatexSelect } from "./LatexSelect";
 import {
@@ -223,15 +224,6 @@ function draftSource(draft: EntryDraft) {
   return raw;
 }
 
-// React Compiler cannot lower finally inside a component's event handler.
-async function withSavingCleanup(save: () => Promise<void>, setSaving: (saving: boolean) => void) {
-  try {
-    await save();
-  } finally {
-    setSaving(false);
-  }
-}
-
 /** Document-scoped reference management; insertion remains in the writing menu. */
 export function LatexReferencesPanel(props: {
   open: boolean;
@@ -271,19 +263,22 @@ export function LatexReferencesPanel(props: {
   const updateFile = useStableCallback((file: BibliographyDocument) =>
     setFiles((current) => ({ ...current, [file.id]: file })),
   );
-  const documents = [
-    ...props.documents.filter(
-      (document) => manualBibliography(document.source).containers.length > 0,
-    ),
-    ...paths.slice(0, 24).flatMap((path) => (files[`bib:${path}`] ? [files[`bib:${path}`]!] : [])),
+  // A supplied document is parsed once: the manual parse that admits it also indexes it.
+  const indexed = [
+    ...props.documents.flatMap((document) => {
+      const manual = manualBibliography(document.source);
+      if (manual.containers.length === 0) return [];
+      return [
+        { document, parsed: document.kind === "bibtex" ? bibtexEntries(document.source) : manual },
+      ];
+    }),
+    // BibliographyFile publishes every file as kind "bibtex".
+    ...paths.slice(0, 24).flatMap((path) => {
+      const document = files[`bib:${path}`];
+      return document ? [{ document, parsed: bibtexEntries(document.source) }] : [];
+    }),
   ];
-  const indexed = documents.map((document) => ({
-    document,
-    parsed:
-      document.kind === "bibtex"
-        ? bibtexEntries(document.source)
-        : manualBibliography(document.source),
-  }));
+  const documents = indexed.map(({ document }) => document);
   const candidates = indexed.flatMap(({ document, parsed }) =>
     parsed.entries.map((entry) => ({ document, entry })),
   );
@@ -504,25 +499,28 @@ export function LatexReferencesPanel(props: {
     }
     setSaving(true);
     setNotice(null);
-    await withSavingCleanup(async () => {
-      try {
-        if (await target.apply(draft.original, next)) {
-          setDraft(null);
-          setRemoveConfirm(false);
-          props.onSaved();
-          setNotice(
-            remove
-              ? gt`Reference removed. Existing citations keep their keys.`
-              : gt`Reference saved.`,
-          );
-        } else
-          setNotice(
-            gt`The file changed before the reference was saved, or the save failed. Your entry draft is retained.`,
-          );
-      } catch {
-        setNotice(gt`Could not save this reference. Your draft is retained.`);
-      }
-    }, setSaving);
+    await settleAfter(
+      async () => {
+        try {
+          if (await target.apply(draft.original, next)) {
+            setDraft(null);
+            setRemoveConfirm(false);
+            props.onSaved();
+            setNotice(
+              remove
+                ? gt`Reference removed. Existing citations keep their keys.`
+                : gt`Reference saved.`,
+            );
+          } else
+            setNotice(
+              gt`The file changed before the reference was saved, or the save failed. Your entry draft is retained.`,
+            );
+        } catch {
+          setNotice(gt`Could not save this reference. Your draft is retained.`);
+        }
+      },
+      () => setSaving(false),
+    );
   };
   const change = (patch: Partial<EntryDraft>) => {
     setDraft((current) => current && { ...current, ...patch });

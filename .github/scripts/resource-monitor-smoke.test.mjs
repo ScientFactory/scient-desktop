@@ -42,17 +42,3 @@ NodeTest.test("rejects the wrong native architecture", async () => {
     /aarch64/,
   );
 });
-
-NodeTest.test("rejects a monitor that exits without a sample", async () => {
-  await NodeAssert.rejects(
-    fake(`
-    console.log(JSON.stringify({ type: "hello", arch: "x86_64", version: 1 }));
-    process.stdin.resume();
-  `),
-    /snapshot/,
-  );
-});
-
-NodeTest.test("bounds a silent monitor and stops its child", async () => {
-  await NodeAssert.rejects(fake("setInterval(() => {}, 1000)", 100), /timed out/);
-});

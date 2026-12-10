@@ -1,5 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque hand-off ids use the operating system CSPRNG.
-import type { AccountId, PreviewTabId, ThreadId } from "@t3tools/contracts";
+import type {
+  AccountId,
+  PreviewAutomationStatus,
+  PreviewTabId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -7,12 +12,17 @@ import * as Effect from "effect/Effect";
 import { AccountsService } from "../AccountsService.ts";
 
 const RETRY_MS = 2_000;
+/** A tab never closed is tried again less often the longer it holds, down to this. */
+const SLOWEST_RETRY_MS = 30_000;
+
+/** A targeted status shows its tab, or that it has none (`tabId: null`, no `tabs`). */
+export const showsTab = (status: PreviewAutomationStatus, tabId: PreviewTabId) =>
+  status.tabId === tabId || status.tabs?.some((tab) => tab.tabId === tabId) === true;
 
 /**
- * A tab that still holds something only the person may see stays private and theirs until
- * `settle` works: tried at once, then in the background every 2 s, with a hand-off asking them to
- * `reason`. When their wait is up it tries `close`; a close that fails changes nothing and the
- * wait starts again. Returns whether it settled at once.
+ * Keeps a tab private and the person's, with a hand-off asking them to `reason`, until `settle`
+ * works. With `close`: tried every 2 s, then `close` when their wait is up (a failed close waits
+ * again). Without (their own tab): only `settle` ends it, tried less often up to every 30 s.
  */
 export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(function* (input: {
   readonly tabId: PreviewTabId;
@@ -23,7 +33,7 @@ export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(func
   readonly reason: string;
   readonly waitMs: number;
   readonly settle: Effect.Effect<boolean>;
-  readonly close: Effect.Effect<boolean>;
+  readonly close?: Effect.Effect<boolean>;
   /** Shows the tab to the person when the hand-off appears. */
   readonly show: Effect.Effect<void>;
 }) {
@@ -57,21 +67,32 @@ export const keepPrivateUntil = Effect.fn("AccountsAgent.keepPrivateUntil")(func
     );
   });
   yield* publish;
-  const hold = Effect.gen(function* () {
-    for (;;) {
-      for (let poll = 0; poll < input.waitMs / RETRY_MS; poll++) {
-        yield* Effect.sleep(RETRY_MS);
-        if (yield* accounts.handoffCancelled(handoffId)) break;
-        if (yield* input.settle) return;
-      }
-      if (yield* input.close) return;
-      yield* publish;
-    }
-  }).pipe(
-    Effect.ensuring(
-      Effect.all([accounts.removeHandoff(handoffId), accounts.removeAttempt(attemptId)]),
+  const { close } = input;
+  const hold =
+    close === undefined
+      ? Effect.gen(function* () {
+          for (let retryMs = RETRY_MS; ; retryMs = Math.min(retryMs * 2, SLOWEST_RETRY_MS)) {
+            yield* Effect.sleep(retryMs);
+            if (yield* input.settle) return;
+          }
+        })
+      : Effect.gen(function* () {
+          for (;;) {
+            for (let poll = 0; poll < input.waitMs / RETRY_MS; poll++) {
+              yield* Effect.sleep(RETRY_MS);
+              if (yield* accounts.handoffCancelled(handoffId)) break;
+              if (yield* input.settle) return;
+            }
+            if (yield* close) return;
+            yield* publish;
+          }
+        });
+  yield* Effect.forkDetach(
+    hold.pipe(
+      Effect.ensuring(
+        Effect.all([accounts.removeHandoff(handoffId), accounts.removeAttempt(attemptId)]),
+      ),
     ),
   );
-  yield* Effect.forkDetach(hold);
   return false;
 });

@@ -18,7 +18,6 @@ import {
   deleteTrashedScientSource,
   importScientSource,
   listScientSourceRecords,
-  listScientSourceTrash,
   readScientSourceRecord,
   removeScientSource,
 } from "./store.ts";
@@ -261,27 +260,6 @@ describe("sources deleted for good", () => {
     // The live datasets disagree with it, so the pin stays on its snapshot as contradicted.
     expect(pinned?.resolution).toMatchObject({ kind: "unresolved", reason: "contradicted" });
     expect(await listed()).toEqual(live);
-  });
-
-  it("an old copy's trash does not bring back a deleted source or its PDF", async () => {
-    const { base, root, library, projectRoot } = await fixture();
-    const source = await add(projectRoot, "Trashed study");
-    const sha256 = await attach(projectRoot, source.sourceId, "trashed");
-    const record = (await readScientSourceRecord(projectRoot, source.sourceId))!;
-    await removeScientSource({
-      root: projectRoot,
-      sourceId: source.sourceId,
-      expectedRevision: record.revision,
-    });
-    const copy = NodePath.join(base, "copy");
-    await NodeFSP.cp(projectRoot, copy, { recursive: true });
-    await highlight(copy, sha256);
-    await runScientLibraryMove({ library, projectRoot, actor: "user" });
-    await emptyScientSourceTrash(library);
-
-    await runScientLibraryMove({ library, projectRoot: copy, actor: "user" });
-    expect((await listScientSourceTrash(library)).entries).toEqual([]);
-    expect(await inLibrary(root, sha256)).toBe(false);
   });
 
   it("a deleted source's PDF stays out of the library unless a kept source shares it", async () => {

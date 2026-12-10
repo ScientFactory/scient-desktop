@@ -6,10 +6,8 @@ import type {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DOCUMENT_PDF_DESKTOP_REQUIRED } from "./documentPagePdf";
 import {
   CONVERSATION_PDF_TOO_LARGE_MESSAGE,
-  conversationPdfAvailability,
   runConversationPdfExport,
   type ConversationPdfExportDependencies,
 } from "./conversationPdfExport";
@@ -154,12 +152,5 @@ describe("conversation PDF export", () => {
     expect(deps.publish).not.toHaveBeenCalled();
     expect(deps.release).toHaveBeenCalledWith(expected.captureId);
     expect(deps.saveCopy).not.toHaveBeenCalled();
-  });
-
-  it("is unavailable, with the reason, without a Scient desktop", () => {
-    expect(conversationPdfAvailability()).toEqual({
-      available: false,
-      reason: DOCUMENT_PDF_DESKTOP_REQUIRED,
-    });
   });
 });

@@ -10,6 +10,7 @@ import {
   type AccountSignInAttempt,
   type AccountSignInOutcome,
   type AccountSummary,
+  type AutomaticSignInBlock,
   type PreviewAutomationStatus,
   type PreviewEvent,
   type PreviewTabId,
@@ -17,6 +18,8 @@ import {
 } from "@t3tools/contracts";
 import {
   attemptKeys,
+  automaticSignInBlocks,
+  loginSignIn,
   signedOutOnPurpose,
   signInsForPage,
 } from "@t3tools/shared/scientAccountSignIn";
@@ -42,7 +45,6 @@ import {
   authorizationDecision,
   siteMatches as siteMatchesOrigin,
   signedInMomentsAgo,
-  signInHeld,
   siteLimiting,
 } from "../AccountDecisions.ts";
 import {
@@ -51,7 +53,13 @@ import {
   type AccountUseScope,
 } from "../AccountsService.ts";
 import { checkAccountNow } from "../checkAccounts.ts";
-import { MANAGED_DEVICE_MESSAGE, MANAGED_DEVICE_STEP } from "../signIn/decision.ts";
+import {
+  MANAGED_DEVICE_MESSAGE,
+  MANAGED_DEVICE_STEP,
+  SIGN_IN_LOOPED,
+  SIGN_IN_PAGE_BLANK,
+  SIGN_IN_PAGE_BROKEN,
+} from "../signIn/decision.ts";
 import {
   CODE_COMING,
   codeBoxes,
@@ -61,15 +69,29 @@ import {
   scientsCode,
 } from "../signInCodes.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
-import { signIn, type SignInOptions } from "../signIn/engine.ts";
+import { PROMPT_MOVED, signIn, type SignInOptions } from "../signIn/engine.ts";
 import { closeLeftovers, withSignInService } from "../signInTabs.ts";
 import { authorize } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
-import { keepPrivateUntil } from "../signIn/keepPrivate.ts";
+import { keepPrivateUntil, showsTab } from "../signIn/keepPrivate.ts";
 import { signedOutHere, signedOutSince } from "../signOuts.ts";
 import { signInCodes } from "./signInCodes.ts";
-import { notePage, type Pending, type Typed } from "./signInAttempts.ts";
+import { noteAttempt, notePage, type Pending, type Typed } from "./signInAttempts.ts";
 import { needsYou, personTimeLeft } from "./cardAllowance.ts";
+import {
+  accountCredential,
+  renewalOutcome,
+  renewalTrigger,
+  renewalTwoFactor,
+  signInSignal,
+  withAccountSignal,
+  withNeedEnded,
+  type AttemptCause,
+} from "../../../telemetry/AccountCredentialAnalytics.ts";
+import {
+  withCredentialAnalytics,
+  type CredentialEvents,
+} from "../../../telemetry/CredentialAnalytics.ts";
 
 const decodeDetection = Schema.decodeUnknownEffect(SignInDetection);
 const isAccountsError = Schema.is(AccountsError);
@@ -115,6 +137,10 @@ export interface SignInAttempt {
   readonly ended?: "cancelled" | "timed-out";
   /** It waits for a one-time code sent after this time. */
   readonly codeSince?: number;
+  /** The person's own failed sign-in: its last page and what that said, for them alone. */
+  readonly siteSaid?: { readonly host: string; readonly text: string };
+  /** Why Scient didn't sign in by itself, when the one rule stopped it before anything was typed. */
+  readonly block?: AutomaticSignInBlock;
 }
 
 export type SignInResult =
@@ -207,6 +233,15 @@ const nobodyToAsk = (caller: SignInCaller) =>
   caller.kind === "connector" ||
   (caller.kind === "agent" && caller.scope.unattended);
 
+/** What the site said last, which only the person's press or the login's fallback gets past. */
+const HOLDS: ReadonlySet<AutomaticSignInBlock> = new Set([
+  "limited",
+  "password-rejected",
+  "code-rejected",
+  "needs-you",
+  "failed",
+]);
+
 /** A person has fifteen minutes, looked at often enough to close a university's return at once. */
 const PERSON = { waitMs: 15 * 60_000, lookGapMs: 400 };
 const MOST_PENDING = 4;
@@ -295,14 +330,15 @@ const settle = Effect.fn("AccountsAgent.settleKept")(function* (key: string) {
   yield* endAttempt(kept.attemptId);
 });
 
-/** Ends the kept attempts of each tab the browser says closed, however it went. */
+/** Ends the kept attempts of each tab the browser says closed, however it went; forgets its codes. */
 export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
   PubSub.take(events).pipe(
     Effect.flatMap((event) =>
       event.type !== "closed"
         ? Effect.void
         : Effect.gen(function* () {
-            const { pending } = yield* (yield* AccountsService).signInAttempts;
+            const { pending, privateHistory } = yield* (yield* AccountsService).signInAttempts;
+            privateHistory.delete(event.tabId);
             for (const [key, kept] of pending) if (kept.tabId === event.tabId) yield* settle(key);
           }),
     ),
@@ -317,14 +353,10 @@ const stillOpen = Effect.fn("AccountsAgent.stillOpen")(function* (key: string) {
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, kept.tabId).pipe(
     Effect.option,
   );
-  if (Option.isNone(status) || shows(status.value, kept.tabId)) return true;
+  if (Option.isNone(status) || showsTab(status.value, kept.tabId)) return true;
   yield* settle(key);
   return false;
 });
-
-/** A targeted status shows its tab, or that it has none (`tabId: null`, no `tabs`). */
-const shows = (status: PreviewAutomationStatus, tabId: PreviewTabId) =>
-  status.tabId === tabId || status.tabs?.some((tab) => tab.tabId === tabId) === true;
 
 /**
  * A kept attempt past its age: its tab is closed first, and the attempt ends only once the browser
@@ -537,7 +569,71 @@ export function guardedSignIn(request: SignInRequest) {
   return run(request);
 }
 
-const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
+/** One `credential.renewal`; a stop before anything was sent (`sent: false`) is not an attempt. */
+export const recordRenewal = Effect.fn("AccountsAgent.recordRenewal")(function* (
+  account: AccountSummary,
+  fields: Omit<CredentialEvents["credential.renewal"], "attemptsLastHour">,
+  sent = true,
+) {
+  const credential = accountCredential(account);
+  if (credential === undefined) return;
+  const attempts = yield* (yield* AccountsService).signInAttempts;
+  const attemptsLastHour = noteAttempt(
+    attempts,
+    account.accountId,
+    yield* Clock.currentTimeMillis,
+    sent,
+  );
+  yield* withCredentialAnalytics((credentials) =>
+    credentials.record("credential.renewal", credential, { ...fields, attemptsLastHour }),
+  );
+});
+
+/** Why an attempt stopped, when its message says more than its outcome. */
+const attemptCause = (
+  message: string | undefined,
+  switchedOff: string,
+): AttemptCause | undefined => {
+  if (message === switchedOff) return "blocked_by_policy";
+  if (message === PROMPT_MOVED || message === SIGN_IN_LOOPED) return "site_changed";
+  if (message === SIGN_IN_PAGE_BROKEN || message === SIGN_IN_PAGE_BLANK) return "unreachable";
+  return undefined;
+};
+
+/** Refusals the one rule names that are renewal outcomes: the site's limit, the person's setting. */
+const REFUSED: Partial<
+  Record<AutomaticSignInBlock, CredentialEvents["credential.renewal"]["outcome"]>
+> = { limited: "limited", "renewal-off": "blocked_by_policy" };
+
+/**
+ * Each attempt, a fallback's included, names its caller to the row's analytics. A refusal before
+ * anything was sent is read from its closed `block`, and is no attempt.
+ */
+const attempt = (
+  request: Pick<SignInRequest, "page" | "caller" | "onTab" | "code">,
+  accountId: AccountId,
+  fallback = false,
+): Effect.Effect<SignInAttempt, AccountsError, Needs> =>
+  attemptOnce(request, accountId, fallback).pipe(
+    Effect.tap((result) =>
+      Effect.gen(function* () {
+        const outcome = result.block === undefined ? undefined : REFUSED[result.block];
+        if (outcome === undefined) return;
+        const account = (yield* (yield* AccountsService).snapshot).accounts.find(
+          (row) => row.accountId === accountId,
+        );
+        if (account !== undefined)
+          yield* recordRenewal(
+            account,
+            { trigger: renewalTrigger(request.caller), outcome },
+            false,
+          );
+      }),
+    ),
+    withAccountSignal(accountId, signInSignal(request.caller)),
+  );
+
+const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   request: Pick<SignInRequest, "page" | "caller" | "onTab" | "code">,
   accountId: AccountId,
   /** This attempt is the login's one fallback: another copy's password, after a refusal. */
@@ -546,17 +642,26 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const { caller } = request;
   const accounts = yield* AccountsService;
   const invocation = yield* AgentInvocationContext;
-  const { typed: typedIn, pending: pendingAttempts } = yield* accounts.signInAttempts;
+  const { typed: typedIn, pending: pendingAttempts, keptFailures } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
   const account = rows.find((row) => row.accountId === accountId);
   if (!account)
     return { outcome: "failed", message: "The account no longer exists." } satisfies SignInAttempt;
-  const keyOf = attemptKeys(rows);
-  const key = keyOf(account);
-  const newest = rows
-    .filter((row) => keyOf(row) === key)
-    .flatMap((row) => (row.signIn ? [row.signIn] : []))
-    .toSorted((a, b) => b.at.localeCompare(a.at))[0];
+  // The person presses again: the tab their last failure left open there has done its job,
+  // unless they have taken it elsewhere since.
+  const leftOpen = caller.kind === "person" ? keptFailures.get(accountId) : undefined;
+  if (leftOpen) {
+    keptFailures.delete(accountId);
+    const showing =
+      leftOpen.tabId === request.page?.tabId
+        ? undefined
+        : yield* tabUrl(leftOpen.invocation, leftOpen.tabId);
+    if (showing !== undefined && new URL(showing).origin === leftOpen.origin)
+      yield* closeTab(leftOpen.invocation, leftOpen.tabId);
+  }
+  const key = attemptKeys(rows)(account);
+  const username = account.details.kind === "website" ? account.details.username : undefined;
+  const { newest, oneSession } = loginSignIn(rows, account);
   const now = yield* Clock.currentTimeMillis;
   // During a limit Scient submits nothing; the person's own Sign in still opens the page by hand.
   const limiting = siteLimiting({ signIn: newest }, now);
@@ -564,6 +669,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     return {
       outcome: "limited",
       message: "The site is limiting access from this network. Try again in an hour.",
+      block: "limited",
     } satisfies SignInAttempt;
   const endedTooSoon =
     caller.kind === "connector"
@@ -586,13 +692,27 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       ? undefined
       : waiting;
   const attended = caller.kind === "agent" && !caller.scope.unattended;
+  // "Renew sign-ins automatically" off: only the person's own action signs in. A scheduled task's
+  // run, renewal or a connector waits for them in Needs you; an agent's add still opens for the
+  // person, typing nothing itself.
+  const governed = !personAction(caller);
+  const offAtStart = governed && !(yield* accounts.renewAutomatically);
+  // Every sign-in but the person's own press asks the one rule tab autofill asks too.
+  const blocks = userPress(caller)
+    ? []
+    : automaticSignInBlocks({
+        account,
+        newest,
+        oneSession,
+        renewAutomatically: !offAtStart,
+        caller: attended ? "attended" : "unattended",
+        nowMs: now,
+        siteBudget: yield* accounts.signInBudget(account.accountId),
+      });
   // A refused password waits for a new one (`signInHeld`); only the person's press, or this
   // login's one fallback to another copy, tries again.
-  const held =
-    !fallback &&
-    !userPress(caller) &&
-    !resume &&
-    signInHeld({ signIn: newest, secrets: account.secrets }, now, attended);
+  const hold = fallback || resume ? undefined : blocks.find((block) => HOLDS.has(block));
+  const held = hold !== undefined;
   // A person can still finish a held sign-in by hand; Scient types nothing into it.
   const handOver = held && attended;
   // Named, so whatever waits on this sign-in can ask the person for it.
@@ -601,14 +721,10 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: `${account.name}'s last sign-in didn't go through${newest?.detail ? ` (${newest.detail})` : ""}, so Scient won't repeat it by itself.`,
       accountId: account.accountId,
+      block: hold,
     } satisfies SignInAttempt;
   // One session per account: signing in by itself would end the person's own, so they choose.
-  if (
-    byItself(caller) &&
-    rows.some(
-      (row) => keyOf(row) === key && row.details.kind === "website" && row.details.oneSession,
-    )
-  ) {
+  if (blocks.includes("one-session")) {
     if (nobodyToAsk(caller))
       yield* accounts
         .setNeedsYou({
@@ -624,22 +740,22 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "needs-user",
       message: `${account.name} keeps one session, so Scient won't sign in by itself and end yours. Sign in when you're done there.`,
       accountId: account.accountId,
+      block: "one-session",
     } satisfies SignInAttempt;
   }
-  // Only the person's own Sign in brings back a university they signed out of.
-  if (caller.kind !== "person" && signedOutOnPurpose(account.signIn))
+  // Only the person's own Sign in brings back a university they signed out of, not their Check.
+  if (
+    blocks.includes("signed-out") ||
+    (caller.kind === "check" && signedOutOnPurpose(account.signIn))
+  )
     return {
       outcome: "needs-user",
       message: `${account.name} was signed out on purpose. Sign in from the Library to use it again.`,
       accountId: account.accountId,
+      block: "signed-out",
     } satisfies SignInAttempt;
-  // "Renew sign-ins automatically" off: only the person's own action signs in. A scheduled task's
-  // run, renewal or a connector waits for them in Needs you; an agent's add still opens for the
-  // person, typing nothing itself.
-  const governed = !personAction(caller);
   const switchedOff = `Renew sign-ins automatically is off, so Scient didn't sign in to ${account.name}.`;
-  const offAtStart = governed && !(yield* accounts.renewAutomatically);
-  if (offAtStart && caller.kind !== "person") {
+  if (blocks.includes("renewal-off")) {
     if (nobodyToAsk(caller))
       yield* accounts
         .setNeedsYou({
@@ -655,6 +771,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: switchedOff,
       accountId: account.accountId,
+      block: "renewal-off",
     } satisfies SignInAttempt;
   }
   // Noted before anything is sent: a sign-out from here on ends this sign-in, at every write.
@@ -665,12 +782,25 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: `You signed out of ${account.name}, so Scient won't sign back in by itself.`,
       accountId: account.accountId,
+      block: "signed-out",
     } satisfies SignInAttempt;
   const permitted = yield* mayType(caller, account, agentAccess);
   if (!permitted && caller.kind !== "person")
     return {
       outcome: "needs-user",
       message: `${account.name}'s access doesn't let Scient type its saved password here.`,
+    } satisfies SignInAttempt;
+  // The login's hour, as tab autofill keeps its own: its fallback or a resumed step goes on.
+  const hour = blocks.find((block) => block === "site-failed" || block === "site-busy");
+  if (hour && !fallback && !resume)
+    return {
+      outcome: "failed",
+      message:
+        hour === "site-failed"
+          ? `A sign-in to ${account.name}, or its site, failed within the hour, so Scient won't try again by itself yet.`
+          : `A sign-in to ${account.name} is still finishing, so Scient won't start another by itself.`,
+      accountId: account.accountId,
+      block: hour,
     } satisfies SignInAttempt;
   // A code the site may still be answering keeps its tab as it is: only the person starts over.
   if (
@@ -782,10 +912,37 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
   let typedKey = false;
   /** Every code box of the run and who filled it, apart from the one-shot notice. */
   const boxes = codeBoxes();
+  /** The last page the sign-in looked at: a failure keeps where it ended and what it said. */
+  let lastPage: Parameters<NonNullable<SignInOptions["onPage"]>>[0] | undefined;
+  let sawCodeBox = false;
+  /** When the run first met a code step, and the last code that went in: its source and arrival. */
+  let codeStepAt: number | undefined;
+  let delivered:
+    | { readonly source: "messages" | "whatsapp" | "mail" | "code"; readonly at: number }
+    | undefined;
+  const arrived = Clock.currentTimeMillis.pipe(
+    Effect.map((at) => void (delivered = { source: "code", at })),
+  );
   const options: SignInOptions = {
-    askCode: codes.askCode,
+    askCode: (asked) => codes.askCode(asked).pipe(Effect.tap(() => arrived)),
     // During a limit the person's sign-in is by hand: no code goes in without them.
-    ...(limiting ? {} : { codes: codes.codes }),
+    ...(limiting
+      ? {}
+      : {
+          codes: {
+            ...codes.codes,
+            used: (candidate) =>
+              codes.codes
+                .used(candidate)
+                .pipe(
+                  Effect.tap(() =>
+                    Effect.sync(
+                      () => void (delivered = { source: candidate.source, at: candidate.at }),
+                    ),
+                  ),
+                ),
+          },
+        }),
     // The login's one fallback, shared with another copy's password and a paper's other route.
     fallback: () => accounts.takeFallback(key),
     attemptId,
@@ -805,7 +962,13 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       : {}),
     ...(request.code === undefined || limiting ? {} : { agentCode: request.code }),
     // Offered on the hand-off; used only on the person's tap, whoever started the sign-in.
-    ...(limiting ? {} : { backupCode: accounts.takeBackupCode(account.accountId) }),
+    ...(limiting
+      ? {}
+      : {
+          backupCode: accounts
+            .takeBackupCode(account.accountId)
+            .pipe(Effect.tap((code) => (code === undefined ? Effect.void : arrived))),
+        }),
     ...(caller.kind === "person" && caller.reason
       ? { reason: caller.reason }
       : handOver
@@ -856,6 +1019,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       );
     },
     onPage: (page) => {
+      lastPage = page;
       const typed = typedIn.get(attemptId);
       if (!typed) return;
       if (page.fields) typed.fieldsSeen.set(page.origin, typed.seen);
@@ -888,17 +1052,20 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       typed.scientTyped.set(origin, [...passwords, Redacted.make(password)]);
     },
     onSavedCode: () => void (typedKey = true),
-    onCodeBox: boxes.note,
+    onCodeBox: (box, by) => {
+      sawCodeBox = true;
+      boxes.note(box, by);
+    },
     ...(offAtStart && caller.kind === "person" ? { handsOff: true } : {}),
-    onCodeStep: (kind) =>
-      Effect.suspend(() => {
-        if (kind === "sent") metCode = true;
-        if (!byItself(caller) || announced || noticed) return Effect.succeed(true);
-        noticed = true;
-        // Before Scient tries the code it can find, and as the site sends it. Not kept for the
-        // phone, nothing more is sent.
-        return tellPhone(scientsCode(account.name));
-      }),
+    onCodeStep: Effect.fn("AccountsAgent.onCodeStep")(function* (kind: "sent" | "ambiguous") {
+      codeStepAt ??= yield* Clock.currentTimeMillis;
+      if (kind === "sent") metCode = true;
+      if (!byItself(caller) || announced || noticed) return true;
+      noticed = true;
+      // Before Scient tries the code it can find, and as the site sends it. Not kept for the
+      // phone, nothing more is sent.
+      return yield* tellPhone(scientsCode(account.name));
+    }),
     personRefused: () => typedIn.get(attemptId)?.refusedBack === true,
   };
   const target = { type: "account", accountId: account.accountId } as const;
@@ -1019,6 +1186,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
               outcome: exit.value.outcome === "signed-in" ? "ok" : "error",
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
+              ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage, username)),
               ...(tabProfile === undefined ? {} : { profileId: BrowserProfileId.make(tabProfile) }),
               // Settled against the row the sign-in started from, inside the outcome's own write.
               version: account.updatedAt,
@@ -1058,6 +1226,31 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       noticeId,
       result.outcome === "signed-in" ? "signed-in" : "not-signed-in",
     );
+  const factor = "pending" in result ? result.pending?.factor : undefined;
+  // An agent's own code arrived with its call; when, nothing says.
+  const codeSource =
+    delivered?.source ??
+    (request.code !== undefined && sawCodeBox && !limiting ? ("code" as const) : undefined);
+  const twoFactor = renewalTwoFactor({
+    delivered: codeSource,
+    typedKey,
+    factor,
+    metCode,
+    sawCodeBox,
+    signedIn: result.outcome === "signed-in",
+  });
+  yield* recordRenewal(account, {
+    trigger: renewalTrigger(caller),
+    outcome: renewalOutcome(
+      result.outcome,
+      factor,
+      attemptCause("message" in result ? result.message : undefined, switchedOff),
+    ),
+    ...(twoFactor === undefined ? {} : { twoFactor }),
+    ...(delivered === undefined || codeStepAt === undefined
+      ? {}
+      : { codeWaitMs: Math.max(0, delivered.at - codeStepAt) }),
+  });
   if (!("tabId" in result)) return result;
   const other =
     !fallback && result.outcome === "password-rejected" && permitted && !handOver && !resume
@@ -1105,6 +1298,23 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     "signIn.route": routeKind(account),
     ...(finalHost ? { "signIn.finalHost": new URL(finalHost).host } : {}),
   });
+  // A failure the site explained shows those words with it; one it didn't keeps its tab open. A
+  // press an agent asked for keeps its tab too, its words shown to nobody.
+  const failure = result.outcome !== "signed-in" && result.outcome !== "needs-user";
+  const said = failure && personAction(caller) ? siteSaid(lastPage, username) : undefined;
+  if (
+    caller.kind === "person" &&
+    university &&
+    failure &&
+    said === undefined &&
+    !kept &&
+    finalUrl !== undefined
+  )
+    keptFailures.set(account.accountId, {
+      invocation,
+      tabId: result.tabId,
+      origin: new URL(finalUrl).origin,
+    });
   // The attempt stays registered until its tab closes, so the tab stays covered and closed to agents.
   const tidy =
     caller.kind !== "person"
@@ -1115,6 +1325,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
             discardUnfinished(account.accountId, caller.discardIfUnfinished),
             kept ||
             !university ||
+            (failure && said === undefined) ||
             (result.outcome === "needs-user" && !ended && !signInReturned(finalUrl))
               ? Effect.void
               : closeTab(invocation, result.tabId),
@@ -1137,9 +1348,11 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
       }),
     );
   const needId = `sign-in:${account.accountId}`;
-  if (result.outcome === "signed-in") yield* accounts.clearNeedsYou(needId).pipe(Effect.ignore);
+  if (result.outcome === "signed-in")
+    yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "answered"), Effect.ignore);
+  // The attempt it announced ended without needing the person: Scient withdraws the entry.
   else if ((announced || noticed) && result.outcome !== "needs-user")
-    yield* accounts.clearNeedsYou(needId).pipe(Effect.ignore);
+    yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "expired"), Effect.ignore);
   else if (result.outcome === "needs-user" && nobodyToAsk(caller)) {
     // A managed-device policy is the person's own browser's to pass; Sign in here can't.
     const managed = "message" in result && result.message === MANAGED_DEVICE_MESSAGE;
@@ -1166,6 +1379,7 @@ const attempt = Effect.fn("AccountsAgent.signInAttempt")(function* (
     ...(kept ? { pending: true as const, ...(kept.factor ? { factor: kept.factor } : {}) } : {}),
     ...(ended ? { ended } : {}),
     ...(kept?.code ? { codeSince: kept.submittedAt ?? (yield* Clock.currentTimeMillis) } : {}),
+    ...(said ? { siteSaid: said } : {}),
   } satisfies SignInAttempt;
 });
 
@@ -1235,6 +1449,49 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     ? ran
     : ({ ...ran, outcome: "needs-user", message: "Couldn't confirm the sign-in." } as A);
 });
+
+/**
+ * A page's words as kept: the person's own username, email addresses, and numbers of four or
+ * more digits in any script or seven or more in spaced or dashed groups (codes, phone or card
+ * numbers) blanked out, at most 200 characters.
+ */
+const redactedSaid = (text: string, username: string | undefined) => {
+  const name = username?.trim();
+  // A name of one or two characters would blank out ordinary words.
+  const named =
+    name && name.length >= 3
+      ? text.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "…")
+      : text;
+  return named
+    .replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[^\s@<>()"',;:]+/g, "…")
+    .replace(/\p{Nd}[\p{Nd} -]{5,}\p{Nd}|\p{Nd}{4,}/gu, "••••")
+    .trim()
+    .slice(0, 200);
+};
+
+/** Where a failed sign-in ended, for Activity: the page's origin, its verdict and its words. */
+const endedOn = (
+  page: { origin: string; refused: boolean; notice?: string | undefined } | undefined,
+  username: string | undefined,
+) => {
+  if (page === undefined || !URL.canParse(page.origin)) return {};
+  const said = page.notice ? redactedSaid(page.notice, username) : "";
+  return {
+    detail: new URL(page.origin).origin,
+    lastPage: { refused: page.refused, ...(said ? { said } : {}) },
+  };
+};
+
+/** What a failed sign-in's last page said on screen, and where, when it said anything. */
+const siteSaid = (
+  page: { origin: string; notice?: string | undefined } | undefined,
+  username: string | undefined,
+) => {
+  const text = page?.notice ? redactedSaid(page.notice, username) : "";
+  return page && text && URL.canParse(page.origin)
+    ? { host: new URL(page.origin).host, text }
+    : undefined;
+};
 
 /** Which way a sign-in went, for traces: OpenAthens, the directory's, a library link, or the site. */
 const routeKind = (account: AccountSummary) => {

@@ -74,12 +74,6 @@ describe("indexNotebook", () => {
     expect(JSON.parse(notebookBytes(edited).toString()).cells[0]).toEqual(notebook.cells[1]);
   });
 
-  it("indexes an empty file and rejects text that is not a notebook", () => {
-    expect(indexNotebook(Buffer.alloc(0)).cells).toEqual([]);
-    expect(() => indexNotebook(Buffer.from("[1, 2]"))).toThrow();
-    expect(() => indexNotebook(Buffer.from('{"a": "unterminated'))).toThrow();
-  });
-
   it("rejects mismatched brackets instead of looping", () => {
     expect(() => indexNotebook(Buffer.from('{"cells":[}}'))).toThrow();
     expect(() => indexNotebook(Buffer.from('{"cells":[1 2]}'))).toThrow();

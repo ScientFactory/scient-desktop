@@ -205,7 +205,7 @@ const AgentSpawnRow = memo(function AgentSpawnRow(
         aria-expanded={expanded}
         onClick={toggleExpanded}
         className={cn(
-          "flex cursor-pointer select-none rounded-md text-left transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          "flex cursor-pointer select-none rounded-md text-start transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
           props.scientMembers && "min-w-0",
         )}
       >

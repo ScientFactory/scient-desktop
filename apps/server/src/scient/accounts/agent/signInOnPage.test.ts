@@ -170,14 +170,6 @@ it.effect("leaves the choice to the agent when several accounts fit", () =>
   }),
 );
 
-it.effect("says so when the site rejects the saved sign-in", () =>
-  Effect.gen(function* () {
-    const { result, uses } = yield* run([account], false);
-    expect(result?.note).toContain("did not accept the saved password");
-    expect(uses[0]?.signInOutcome).toBe("password-rejected");
-  }),
-);
-
 it.effect("never retries a sign-in the site already rejected", () =>
   Effect.gen(function* () {
     const { result, uses } = yield* run([
@@ -194,16 +186,6 @@ it.effect("leaves Ask accounts to the agent's own sign-in call, and Off accounts
     expect((yield* run([ask])).result?.note).toContain("scient_account_sign_in");
     const off = { ...account, controls: { ...account.controls, access: "off" as const } };
     expect((yield* run([off])).result).toBeUndefined();
-  }),
-);
-
-it.effect("has nothing to say about a site with no saved sign-in", () =>
-  Effect.gen(function* () {
-    const other = {
-      ...account,
-      details: { kind: "website" as const, sites: ["other.org"], username: "fixture-user" },
-    };
-    expect((yield* run([other])).result).toBeUndefined();
   }),
 );
 

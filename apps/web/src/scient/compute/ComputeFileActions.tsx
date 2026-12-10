@@ -10,10 +10,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDown, LoaderCircle, Play, XIcon } from "lucide-react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { m } from "~/i18n/messages";
 import { Link } from "@tanstack/react-router";
 import {
   forwardRef,
@@ -70,6 +69,7 @@ import {
   SCIENTIFIC_PYTHON_TOOLKIT_ID,
   computeRuntimeSetupActionLabel,
 } from "./computeFileSurfaceModel";
+import { reportComputeFailure } from "./ComputeSessionControls";
 import {
   managedRuntimeOperationLabel,
   ManagedRuntimeNotice,
@@ -151,20 +151,6 @@ interface ComputeFileActionsProps {
   readonly onCellsSubmitted?: (
     runs: ReadonlyArray<{ readonly cellId: string; readonly execution: string }>,
   ) => void;
-}
-
-function reportFailure(
-  title: string,
-  result: { readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"] },
-) {
-  const error = squashAtomCommandFailure(result);
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title,
-      description: error instanceof Error ? error.message : m(msg("The compute operation failed.")),
-    }),
-  );
 }
 
 export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFileActionsProps>(
@@ -442,7 +428,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         return;
       }
       if (!isAtomCommandInterrupted(result)) {
-        reportFailure(gt`Unable to stop ${{ name: session.label }}`, result);
+        reportComputeFailure(gt`Unable to stop ${{ name: session.label }}`, result, messages);
       }
     };
 
@@ -456,7 +442,11 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       setRefreshing(false);
       if (result._tag !== "Success") {
         if (!isAtomCommandInterrupted(result))
-          reportFailure(gt`Unable to refresh ${{ language: languageName }}`, result);
+          reportComputeFailure(
+            gt`Unable to refresh ${{ language: languageName }}`,
+            result,
+            messages,
+          );
         return;
       }
       refreshSessions();
@@ -479,6 +469,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       return await (async () => {
         const result = await replaceComputeContextSession({
           contextId: target.contextId,
+          resolve: messages,
           expectedSession: target.session,
           replacementSessionId: ComputeSessionId.make(randomUUID()),
           getSession,
@@ -587,14 +578,13 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
       const currentBinding =
         props.contextId === undefined
           ? null
-          : (getComputeContext(props.contextId) ??
-            ensureComputeContext({
+          : ensureComputeContext({
               contextId: props.contextId,
               environmentId: props.environmentId,
               cwd: props.cwd,
               ownerKey: `${props.environmentId}:${props.cwd}:${props.relativePath}`,
               relativePath: props.relativePath,
-            }));
+            });
       if (
         currentBinding?.lifecycle === "closing" ||
         currentBinding?.lifecycle === "close-failed" ||
@@ -710,7 +700,11 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
             void confirmFailedStart(sessionId, requestedGeneration);
           }
           if (!isAtomCommandInterrupted(started))
-            reportFailure(gt`Unable to start ${{ language: languageName }}`, started);
+            reportComputeFailure(
+              gt`Unable to start ${{ language: languageName }}`,
+              started,
+              messages,
+            );
           refreshSessions();
           refreshRuntimeInspection();
           return;
@@ -734,6 +728,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
           ) {
             void stopComputeContext({
               contextId: props.contextId,
+              resolve: messages,
               stopSession,
               getSession,
             });
@@ -750,8 +745,8 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         return;
       }
 
-      const report = (failure: Parameters<typeof reportFailure>[1]) => {
-        reportFailure(gt`Unable to run ${{ language: languageName }}`, failure);
+      const report = (failure: Parameters<typeof reportComputeFailure>[1]) => {
+        reportComputeFailure(gt`Unable to run ${{ language: languageName }}`, failure, messages);
         refreshSessions();
       };
       if (slice.cells !== undefined) {
@@ -877,15 +872,13 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         matlabFileCapability?.runnableAsFile === false
       )
         return;
-      const parent =
-        getComputeContext(props.contextId) ??
-        ensureComputeContext({
-          contextId: props.contextId,
-          environmentId: props.environmentId,
-          cwd: props.cwd,
-          relativePath: props.relativePath,
-          ownerKey: props.contextId,
-        });
+      const parent = ensureComputeContext({
+        contextId: props.contextId,
+        environmentId: props.environmentId,
+        cwd: props.cwd,
+        relativePath: props.relativePath,
+        ownerKey: props.contextId,
+      });
       if (parent.lifecycle === "closing" || parent.lifecycle === "close-failed") return;
       const childId = createComputeContextId();
       const sessionId = ComputeSessionId.make(randomUUID());
@@ -947,7 +940,8 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
           ) {
             useComputeContextStore.getState().removeContext(childId);
           }
-          if (!isAtomCommandInterrupted(started)) reportFailure(gt`Unable to run fresh`, started);
+          if (!isAtomCommandInterrupted(started))
+            reportComputeFailure(gt`Unable to run fresh`, started, messages);
           return;
         }
         if (started.value.sessionId !== sessionId) {
@@ -967,7 +961,12 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
             generation: started.value.generation,
           })
         ) {
-          await stopComputeContext({ contextId: childId, stopSession, getSession });
+          await stopComputeContext({
+            contextId: childId,
+            resolve: messages,
+            stopSession,
+            getSession,
+          });
           return;
         }
         useComputeContextStore.getState().observeSession(childId, started.value);
@@ -1030,7 +1029,7 @@ export const ComputeFileActions = forwardRef<ComputeFileActionsHandle, ComputeFi
         });
         if (result._tag !== "Success") {
           if (!isAtomCommandInterrupted(result))
-            reportFailure(gt`Unable to stop this session`, result);
+            reportComputeFailure(gt`Unable to stop this session`, result, messages);
           return;
         }
         if (!isExactTerminalComputeSession(result.value, target.session))

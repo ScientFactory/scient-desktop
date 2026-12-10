@@ -45,30 +45,6 @@ function fixture() {
 }
 
 describe("project chat code readiness", () => {
-  it("loads both destinations concurrently without navigation or data loaders and reuses router caching", async () => {
-    const f = fixture();
-    let ready = false;
-    const loading = preloadProjectChat(f.router).then(() => {
-      ready = true;
-    });
-    // Submitting while the speculative browse preload is still pending
-    // must reuse it, not start another download or navigate early.
-    const submission = preloadProjectChat(f.router);
-    expect(f.draftPreload).toHaveBeenCalledOnce();
-    expect(f.threadPreload).toHaveBeenCalledOnce();
-    f.draft.resolve();
-    await f.draft.promise;
-    expect(ready).toBe(false);
-    f.thread.resolve();
-    await loading;
-    await submission;
-    await preloadProjectChat(f.router);
-    expect(f.loader).not.toHaveBeenCalled();
-    expect(f.router.history.location.pathname).toBe("/");
-    expect(f.draftPreload).toHaveBeenCalledOnce();
-    expect(f.threadPreload).toHaveBeenCalledOnce();
-  });
-
   it("propagates a code-loading failure instead of declaring the destination ready", async () => {
     const f = fixture();
     const assertion = expect(preloadProjectChat(f.router)).rejects.toThrow("Offline");

@@ -343,7 +343,7 @@ export function ProviderOnboardingPicker(props: {
                 </div>
               </aside>
 
-              <section className="flex min-w-0 flex-1 flex-col border-l border-border/70 bg-muted/40">
+              <section className="flex min-w-0 flex-1 flex-col border-s border-border/70 bg-muted/40">
                 {showHome ? (
                   <label className="flex h-11 shrink-0 items-center gap-2 border-b border-border/70 px-3">
                     <SearchIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
@@ -381,7 +381,7 @@ export function ProviderOnboardingPicker(props: {
                         return (
                           <button
                             key={definition.value}
-                            className="group flex min-h-10 w-full items-center gap-2.5 rounded-md px-2 text-left transition-colors hover:bg-foreground/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            className="group flex min-h-10 w-full items-center gap-2.5 rounded-md px-2 text-start transition-colors hover:bg-foreground/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                             onClick={() => {
                               setSelectedDriver(definition.value);
                               setQuery("");
@@ -525,7 +525,7 @@ function RailButton(props: {
       >
         <Icon aria-hidden className="size-5" />
         {props.active ? (
-          <span className="absolute -right-1 top-1/2 h-5 w-0.75 -translate-y-1/2 rounded-l-full bg-primary" />
+          <span className="absolute -end-1 top-1/2 h-5 w-0.75 -translate-y-1/2 rounded-s-full bg-primary" />
         ) : null}
       </button>
     </ScientTooltip>

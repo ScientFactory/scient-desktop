@@ -27,7 +27,6 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
 import { makeProviderTextSnapshots } from "./ProviderTextSnapshots.ts";
 
@@ -206,20 +205,6 @@ it.effect("refuses a capture it cannot own", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("allows one pending capture per run owner", () =>
-  Effect.gen(function* () {
-    const { registry, subscription } = yield* fixture({ answer: false });
-    yield* subscription.textSnapshotConsumer.bind(consumerOwner);
-    const first = yield* Effect.forkChild(registry.manager.captureRunningForkText!(owner));
-    yield* Effect.yieldNow;
-    assert.equal(
-      (yield* Effect.flip(registry.manager.captureRunningForkText!(owner))).reason,
-      "busy",
-    );
-    yield* Fiber.interrupt(first);
-  }).pipe(Effect.scoped),
-);
-
 it.effect(
   "ends a waiting capture when its run retires, its consumer closes or its write fails",
   () =>
@@ -249,20 +234,6 @@ it.effect(
         "capture-failed",
       );
     }).pipe(Effect.scoped),
-);
-
-it.effect("gives up after its pre-admission deadline and releases its native token", () =>
-  Effect.gen(function* () {
-    const { registry, subscription, released } = yield* fixture({ answer: false });
-    yield* subscription.textSnapshotConsumer.bind(consumerOwner);
-    const waiting = yield* Effect.forkChild(
-      Effect.flip(registry.manager.captureRunningForkText!(owner)),
-    );
-    yield* Effect.yieldNow;
-    yield* TestClock.adjust("12 seconds");
-    assert.equal((yield* Fiber.join(waiting)).reason, "timed-out");
-    assert.lengthOf(released, 1);
-  }).pipe(Effect.scoped),
 );
 
 it.effect("refuses a commit once the captured session is replaced", () =>

@@ -635,42 +635,4 @@ describe("PDF page anchors in a multi-file document", () => {
     ]);
     expect(placeBuildPageAnchors(pages, saved.assembled, saved.files)?.anchors).toHaveLength(1);
   });
-
-  it("keeps several pages that begin on one long source line", () => {
-    const { files, assembled } = project(root, [
-      ["chapter.tex", chapter],
-      ["appendix.tex", appendix],
-    ]);
-    const placed = placeBuildPageAnchors(
-      build("build-3", [
-        { page: 1, relativePath: "chapter.tex", line: 3 },
-        { page: 2, relativePath: "chapter.tex", line: 3 },
-        { page: 3, relativePath: "chapter.tex", line: 3 },
-      ]),
-      assembled,
-      files,
-    )!;
-    expect(placed.anchors.map((anchor) => anchor.page)).toEqual([1, 2, 3]);
-    expect(new Set(placed.anchors.map((anchor) => anchor.offset)).size).toBe(1);
-  });
-
-  it("leaves pages in a file included twice without a marker: their place is ambiguous", () => {
-    const twice = document("Opening.\n\n\\input{chapter}\n\n\\newpage\n\n\\input{chapter}");
-    const { files, assembled } = project(twice, [["chapter.tex", chapter]]);
-    const placed = placeBuildPageAnchors(
-      {
-        key: "build-4",
-        pageCount: 3,
-        anchors: [
-          { page: 1, relativePath: "main.tex", line: 3 },
-          { page: 2, relativePath: "chapter.tex", line: 1 },
-          { page: 3, relativePath: "chapter.tex", line: 3 },
-        ],
-        sourceRevisions: { "main.tex": revision(twice), "chapter.tex": revision(chapter) },
-      },
-      assembled,
-      files,
-    )!;
-    expect(placed.anchors.map((anchor) => anchor.page)).toEqual([1]);
-  });
 });

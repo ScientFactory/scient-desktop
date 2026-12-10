@@ -52,6 +52,12 @@ export const makeTurnItemBaseFields = (
         cursor: TrimmedNonEmptyString,
         itemCount: PositiveInt,
         lastOrdinal: NonNegativeInt,
+        /**
+         * Present when the deferred range omits assistant messages or subagents (checkpoint-only
+         * folds may omit a non-work row without setting it). The cursor independently encodes the
+         * expansion mode (`dt`) used when loading the deferred range.
+         */
+        deferredTurn: Schema.optionalKey(Schema.Literal(true)),
       }),
     ),
     toolNonExecutionKind: Schema.optional(Schema.String),
@@ -91,6 +97,7 @@ interface OrchestrationV2TurnItemBaseFields {
       readonly cursor: typeof TrimmedNonEmptyString;
       readonly itemCount: typeof PositiveInt;
       readonly lastOrdinal: typeof NonNegativeInt;
+      readonly deferredTurn: Schema.optionalKey<Schema.Literal<true>>;
     }>
   >;
   readonly toolNonExecutionKind: Schema.optional<typeof Schema.String>;
@@ -113,21 +120,6 @@ interface OrchestrationV2TurnItemBaseFields {
   readonly completedAt: Schema.NullOr<typeof Schema.DateTimeUtc>;
   readonly updatedAt: typeof Schema.DateTimeUtc;
 }
-
-/** Exact native Claude cursors are root assistant UUIDs, rather than native turn IDs. */
-export const OrchestrationV2ClaudeForkBoundaryEvidence = Schema.Struct({
-  kind: Schema.Literal("claude_root_assistant_uuid"),
-  sourceThreadId: ThreadId,
-  runId: RunId,
-  rootNodeId: NodeId,
-  assistantNodeId: NodeId,
-  assistantItemId: TurnItemId,
-  providerThreadId: ProviderThreadId,
-  providerTurnId: ProviderTurnId,
-  nativeMessageId: Schema.String.check(Schema.isUUID()),
-});
-export type OrchestrationV2ClaudeForkBoundaryEvidence =
-  typeof OrchestrationV2ClaudeForkBoundaryEvidence.Type;
 
 /** Inert presentation provenance; these origin IDs grant no execution ownership. */
 export const OrchestrationV2ForkInitialization = Schema.Struct({

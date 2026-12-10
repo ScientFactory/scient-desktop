@@ -6,7 +6,7 @@ import {
 } from "../presentation/presentationExport";
 import type { PlotlyViewController } from "./PlotlyView";
 
-export function plotlyFileBaseName(title: string | null): string {
+function plotlyFileBaseName(title: string | null): string {
   const normalizedTitle = title?.replace(/(?:\.plotly)?\.json$/i, "") ?? null;
   return presentationFileBaseName(normalizedTitle, "plotly-chart");
 }

@@ -11,7 +11,7 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
-import { Suspense, use, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, use, useEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { useComposerHandleContext } from "~/composerHandleContext";
@@ -52,6 +52,7 @@ import {
 } from "./mermaidRepair";
 import { useNearViewport } from "../presentation/useNearViewport";
 import {
+  VisualCardActionButton,
   VisualCardDetails,
   VisualCardToolbar,
   VisualCardMenuPopup,
@@ -89,38 +90,6 @@ function diagramErrorMessage(cause: unknown): string {
   return cause instanceof Error && cause.message.trim().length > 0
     ? cause.message
     : m(msg("This Mermaid source could not be rendered."));
-}
-
-function DiagramActionButton({
-  children,
-  disabled,
-  label,
-  onClick,
-}: {
-  readonly children: ReactNode;
-  readonly disabled?: boolean | undefined;
-  readonly label: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
-    </Tooltip>
-  );
 }
 
 export function MermaidDiagramCard({
@@ -374,13 +343,13 @@ export function MermaidDiagramCard({
           ) : null}
           <VisualCardToolbar label={gt`Diagram actions`}>
             {readyResult != null ? (
-              <DiagramActionButton
+              <VisualCardActionButton
                 disabled={activeAction != null}
                 label={gt`Expand diagram`}
                 onClick={() => setExpanded(true)}
               >
                 <Maximize2Icon className="size-3" strokeWidth={1.5} />
-              </DiagramActionButton>
+              </VisualCardActionButton>
             ) : null}
 
             <Menu>
@@ -498,15 +467,15 @@ export function MermaidDiagramCard({
             aria-label={gt`Diagram recovery`}
           >
             {composerRef !== null && citationSource !== null ? (
-              <DiagramActionButton
+              <VisualCardActionButton
                 onClick={handleAskToFix}
                 disabled={repairRequest === null}
                 label={gt`Ask agent to fix`}
               >
                 <MessageSquareIcon className="size-3" strokeWidth={1.5} />
-              </DiagramActionButton>
+              </VisualCardActionButton>
             ) : null}
-            <DiagramActionButton
+            <VisualCardActionButton
               onClick={handleCopyRepair}
               disabled={repairRequest === null || activeAction !== null}
               label={gt`Copy error and source`}
@@ -516,14 +485,14 @@ export function MermaidDiagramCard({
               ) : (
                 <CopyIcon className="size-3" strokeWidth={1.5} />
               )}
-            </DiagramActionButton>
-            <DiagramActionButton
+            </VisualCardActionButton>
+            <VisualCardActionButton
               onClick={() => setRetryVersion((version) => version + 1)}
               disabled={!resultIsCurrent}
               label={gt`Retry diagram`}
             >
               <RefreshCwIcon className="size-3" strokeWidth={1.5} />
-            </DiagramActionButton>
+            </VisualCardActionButton>
           </div>
         </div>
       ) : readyResult !== null ? (

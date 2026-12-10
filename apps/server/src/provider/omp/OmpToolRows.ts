@@ -4,6 +4,7 @@
  * with its sources. Every other tool stays a generic row, and so does any call with images.
  */
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
+import { isRecord } from "effect-omp-rpc/schema";
 
 import type { NativeToolRow } from "../../orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
 
@@ -13,9 +14,6 @@ const MAX_TEXT_BYTES = 256 * 1024;
 const MAX_RUNNING_TEXT_BYTES = 4096;
 const MAX_SEARCH_RESULTS = 20;
 const MAX_SNIPPET_LENGTH = 500;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const string = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;

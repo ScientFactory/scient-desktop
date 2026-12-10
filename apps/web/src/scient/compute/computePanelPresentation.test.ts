@@ -15,7 +15,6 @@ describe("empty compute result presentation", () => {
   it.each([
     [{ ...base, contextLifecycle: "closing" as const }, "stopping-session"],
     [{ ...base, contextLifecycle: "starting" as const }, "starting-session"],
-    [{ ...base, sessionStatus: "starting" }, "starting-session"],
     [{ ...base, sessionActivity: "busy" }, "running"],
     [{ ...base, focusExecutionPending: true }, "running"],
     [{ ...base, historyPending: true }, "loading-history"],

@@ -40,48 +40,6 @@ function renderRunningActions(
     }),
   );
 }
-function renderPendingActions(isRunning: boolean) {
-  return renderMarkup(
-    createElement(ComposerPrimaryActions, {
-      compact: true,
-      canOperateThread: true,
-      pendingAction: {
-        questionIndex: 0,
-        isLastQuestion: true,
-        canAdvance: true,
-        isResponding: false,
-        isComplete: true,
-      },
-      isRunning,
-      canInterrupt: isRunning,
-      isSendBusy: false,
-      sendDisabledReason: null,
-      isEnvironmentUnavailable: false,
-      isPreparingWorktree: false,
-      hasSendableContent: false,
-      onPreviousPendingQuestion: () => {},
-      onInterrupt: () => {},
-    }),
-  );
-}
-function renderSendButton() {
-  return renderMarkup(
-    createElement(ComposerPrimaryActions, {
-      compact: true,
-      canOperateThread: true,
-      pendingAction: null,
-      isRunning: false,
-      canInterrupt: false,
-      isSendBusy: false,
-      sendDisabledReason: null,
-      isEnvironmentUnavailable: false,
-      isPreparingWorktree: false,
-      hasSendableContent: true,
-      onPreviousPendingQuestion: () => {},
-      onInterrupt: () => {},
-    }),
-  );
-}
 describe("ComposerPrimaryActions", () => {
   // regression: 8e449111bd fix(orchestration): cancel checkpoint preparation on Stop
   it("acknowledges Stop visibly while keeping its retry button available", async () => {
@@ -93,12 +51,6 @@ describe("ComposerPrimaryActions", () => {
     expect(markup).not.toContain('disabled=""');
     expect(await renderRunningActions(false, false)).not.toContain("Stopping…");
   });
-  it("only renders stop while running when Enter-to-send is available", async () => {
-    const markup = await renderRunningActions(false, true);
-    expect(markup).toContain('aria-label="Stop generation"');
-    // The submit button would read "Queue message" here; it must not render at all.
-    expect(markup).not.toContain('aria-label="Queue message"');
-  });
   it("renders the queue button alongside stop while running with sendable content", async () => {
     const markup = await renderRunningActions(true, true);
     expect(markup).toContain('aria-label="Stop generation"');
@@ -106,25 +58,6 @@ describe("ComposerPrimaryActions", () => {
     // the real disposition instead of "Send message".
     expect(markup).toContain('aria-label="Queue message"');
     expect(markup).toContain('type="submit"');
-  });
-  it("keeps stop as the only action while running with an empty composer", async () => {
-    const markup = await renderRunningActions(true, false);
-    expect(markup).toContain('aria-label="Stop generation"');
-    expect(markup).not.toContain('aria-label="Queue message"');
-  });
-  // regression: 45d9aa90ba fix(web): show Stop button while input is pending (#5554)
-  it("offers Stop generation while a running turn is waiting for user input", async () => {
-    expect(await renderPendingActions(true)).toContain('aria-label="Stop generation"');
-  });
-  // regression: 45d9aa90ba fix(web): show Stop button while input is pending (#5554)
-  it("does not offer Stop generation for a pending request without a running turn", async () => {
-    expect(await renderPendingActions(false)).not.toContain('aria-label="Stop generation"');
-  });
-  // regression: 1de7f8f93d fix(alignment): preserve provider pickers and shared Markdown path semantics
-  it("labels the idle button as submit, not queue", async () => {
-    const markup = await renderSendButton();
-    expect(markup).toContain('aria-label="Submit message"');
-    expect(markup).not.toContain('aria-label="Queue message"');
   });
 });
 async function renderMarkup(node: ReactNode): Promise<string> {

@@ -8,9 +8,7 @@ import type {
 
 import type { PreparedConnection } from "../connection/model.ts";
 
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
+import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 
 /**
  * Client for a computer's Scient Cloud surface: its cloud copy status and switch, enrollment,
@@ -36,15 +34,11 @@ const call = Effect.fnUntraced(function* <A, E, R>(
   endpoint: Endpoint,
   timeoutMs: number,
   request: Parameters<
-    typeof executeAuthenticatedEnvironmentHttpRequest<"scientCloud", A, E, R>
+    typeof executeScientEnvironmentHttpRequest<"scientCloud", A, E, R>
   >[0]["request"],
 ) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls[endpoint](),
     timeoutMs,

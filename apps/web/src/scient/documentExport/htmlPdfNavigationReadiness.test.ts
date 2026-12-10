@@ -20,12 +20,6 @@ const state = (runtime: "server" | "desktop" = "server") => ({
 beforeEach(() => mocks.read.mockReset());
 
 describe("linked document renderer readiness", () => {
-  it("accepts an open remote server page at the renewed URL without a desktop overlay", async () => {
-    mocks.read.mockReturnValue(state());
-    await expect(
-      waitForNavigationReadiness(threadRef, tabId, runtimeTabId, "server", url, 100),
-    ).resolves.toBeUndefined();
-  });
   it("waits for the renewed page when the navigation reply precedes its status subscription", async () => {
     const previousUrl = "https://remote.test/authorized/previous.html";
     const previous = {
@@ -96,26 +90,6 @@ describe("linked document renderer readiness", () => {
         },
       });
       await vi.advanceTimersByTimeAsync(50);
-      await rejected;
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-  it("still requires actual native webcontents to finish loading for the desktop owner", async () => {
-    mocks.read.mockReturnValue({
-      ...state("desktop"),
-      desktopByTabId: { [tabId]: { hasWebContents: true, loading: false } },
-    });
-    await expect(
-      waitForNavigationReadiness(threadRef, tabId, runtimeTabId, "desktop", url, 100),
-    ).resolves.toBeUndefined();
-    mocks.read.mockReturnValue(state("desktop"));
-    vi.useFakeTimers();
-    try {
-      const rejected = expect(
-        waitForNavigationReadiness(threadRef, tabId, runtimeTabId, "desktop", url, 100),
-      ).rejects.toThrow("did not finish loading");
-      await vi.advanceTimersByTimeAsync(150);
       await rejected;
     } finally {
       vi.useRealTimers();

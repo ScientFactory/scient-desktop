@@ -11,7 +11,6 @@ import { vi } from "vite-plus/test";
 import { cslJsonItem, formatBibliography } from "./bibliography/index.ts";
 import { editableMetadataFromRecord } from "./editable.ts";
 import { resolveScientProjectSources } from "./libraryInstanceMap.ts";
-import { changeScientLibraryReview, refreshScientLibraryReviewSnapshot } from "./libraryReviews.ts";
 import { withScientFileLock, withScientLibraryLock } from "./libraryLock.ts";
 import { mergeScientLibrarySources } from "./libraryMerge.ts";
 import { ensureScientLibrary, scientLibraryLocation, scientLibraryRootFor } from "./libraryRoot.ts";
@@ -747,41 +746,6 @@ describe("project pins", () => {
     }
   });
 
-  it("keeps a snapshot's explicitly empty detail map known through hydration and repinning", async () => {
-    const base = await fixture();
-    const author = await newLibrary(base, "author");
-    const projectRoot = await newProject(base);
-    const record = await addRecord(author.library, "known-empty");
-    await pinScientLibrarySource({
-      projectRoot,
-      library: author.library,
-      sourceId: record.sourceId,
-      actor: "user",
-    });
-    const collaborator = await newLibrary(base, "collaborator");
-    await resolveScientProjectPins({
-      projectRoot,
-      library: collaborator.library,
-      mode: "write",
-      actor: "user",
-    });
-    await refreshScientProjectPinSnapshots({ projectRoot, library: collaborator.library });
-    const hydrated = (await listScientSourceRecords(collaborator.library))[0]!;
-    const repinnedProject = await newProject(base, "repinned");
-    await pinScientLibrarySource({
-      projectRoot: repinnedProject,
-      library: collaborator.library,
-      sourceId: hydrated.sourceId,
-      actor: "user",
-    });
-    for (const root of [projectRoot, repinnedProject]) {
-      expect((await readScientProjectPins(root))[0]?.work.more).toEqual({});
-      expect(
-        await listScientProjectPinnedWorks({ projectRoot: root, library: null }),
-      ).toMatchObject([{ incompleteSnapshot: false }]);
-    }
-  });
-
   it("never re-creates a removed work, even when the instance map is lost", async () => {
     const base = await fixture();
     const { root, library } = await newLibrary(base, "state");
@@ -1170,56 +1134,6 @@ describe("pins of works with thousands of authors", () => {
     expect(work.incompleteCreatorRoles).toEqual(["author"]);
   });
 
-  it("keeps the whole author count through a record hydrated from the cut copy", async () => {
-    const base = await fixture();
-    const { author, projectRoot, record } = await legacyPin(base);
-    const created = await changeScientLibraryReview({
-      projectRoot,
-      library: author.library,
-      change: { action: "create-review", title: "Trials" },
-      actor: "user",
-    });
-    const reviewId = created.reviewId!;
-    await changeScientLibraryReview({
-      projectRoot,
-      library: author.library,
-      change: { action: "add-sources", reviewId, sourceIds: [record.sourceId] },
-      actor: "user",
-    });
-    await refreshScientProjectPinSnapshots({ projectRoot, library: author.library });
-    const reviewEntry = async () =>
-      JSON.parse(
-        await NodeFSP.readFile(
-          NodePath.join(projectRoot, ".scient", "library", "reviews", `${reviewId}.works.json`),
-          "utf8",
-        ),
-      ).records[record.sourceId];
-    expect((await reviewEntry()).creatorCount).toBe(7_992);
-
-    const collaborator = await newLibrary(base, "collaborator");
-    await resolveScientProjectPins({
-      projectRoot,
-      library: collaborator.library,
-      mode: "write",
-      actor: "agent",
-    });
-    const [hydrated] = await listScientSourceRecords(collaborator.library);
-    expect(hydrated?.creators).toHaveLength(256);
-
-    await refreshScientProjectPinSnapshots({ projectRoot, library: collaborator.library });
-    await refreshScientLibraryReviewSnapshot({
-      projectRoot,
-      library: collaborator.library,
-      reviewId,
-    });
-    expect(await storedWork(projectRoot)).toMatchObject({
-      creators: consortium.slice(0, 256),
-      creatorCount: 7_992,
-      incompleteCreatorRoles: ["author"],
-    });
-    expect((await reviewEntry()).creatorCount).toBe(7_992);
-  });
-
   it("cites a pin's full author list over a shortened record that begins the same", async () => {
     const base = await fixture();
     const { projectRoot } = await legacyPin(base);
@@ -1279,34 +1193,6 @@ describe("pins of works with thousands of authors", () => {
     const written = JSON.parse(await NodeFSP.readFile(pinsPath(projectRoot), "utf8"));
     expect(written.pins).toContainEqual(unreadable);
     expect(written.pins).toHaveLength(3);
-  });
-
-  it("serves a pin from its copy when its full list is too long for a record", async () => {
-    const base = await fixture();
-    const { projectRoot } = await legacyPin(base);
-    const larger = Array.from({ length: 18_000 }, (_, index) => ({
-      ...ada,
-      givenName: `Author ${index + 1}`,
-    }));
-    const file = JSON.parse(await NodeFSP.readFile(pinsPath(projectRoot), "utf8"));
-    file.pins[0].work.creators = larger;
-    await NodeFSP.writeFile(pinsPath(projectRoot), `${JSON.stringify(file, null, 2)}\n`);
-    const collaborator = await newLibrary(base, "collaborator");
-
-    const [resolved] = await resolveScientProjectPins({
-      projectRoot,
-      library: collaborator.library,
-      mode: "write",
-      actor: "agent",
-    });
-    expect(resolved?.resolution).toMatchObject({ kind: "unresolved", reason: "no-match" });
-    expect(await listScientSourceRecords(collaborator.library)).toEqual([]);
-    const [work] = await listScientProjectPinnedWorks({
-      projectRoot,
-      library: collaborator.library,
-    });
-    expect(work).toMatchObject({ from: "snapshot", incompleteSnapshot: false });
-    expect(work?.record.creators).toEqual(larger);
   });
 
   it("keeps the whole author count over a short record listing more names than the copy", async () => {

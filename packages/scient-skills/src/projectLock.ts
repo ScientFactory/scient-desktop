@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import { readScientProjectIdentity } from "@scientfactory/project-init";
 
-import { SCIENT_SKILLS_LOCK_FILE, type SkillReleaseRef } from "./model.ts";
+import { compareStrings, SCIENT_SKILLS_LOCK_FILE, type SkillReleaseRef } from "./model.ts";
 
 const MAX_LOCK_BYTES = 1024 * 1024;
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/u;
@@ -16,9 +16,6 @@ const SEMVER_PATTERN = new RegExp(
   "u",
 );
 const ID_PATTERN = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/u;
-
-const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 export interface ProjectSkillLock {
   readonly formatVersion: 1;

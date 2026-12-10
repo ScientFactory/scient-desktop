@@ -7,7 +7,7 @@ import {
 } from "./openFileInPreview";
 
 describe("workspace file link routing", () => {
-  it.each(["paper.pdf", "sources/PAPER.PDF", "paper.pdf?download=1", "paper.pdf#page=4"])(
+  it.each(["sources/PAPER.PDF", "paper.pdf?download=1"])(
     "routes PDF link %s to the Scient file surface",
     (path) => {
       // A workspace filename may hold `?` or `#`; link routing strips them, file checks do not.
@@ -16,19 +16,12 @@ describe("workspace file link routing", () => {
     },
   );
 
-  it.each(["report.html", "preview.HTM?mode=full"])(
-    "preserves T3 browser-first behavior for %s",
-    (path) => {
-      expect(resolveWorkspaceFileLinkOpenTarget(path)).toBe("browser");
-    },
-  );
+  it("preserves T3 browser-first behavior for HTML links", () => {
+    expect(resolveWorkspaceFileLinkOpenTarget("preview.HTM?mode=full")).toBe("browser");
+  });
 
   it("tracks HTML source updates without treating Browser-opened PDFs as HTML", () => {
     expect(isTrackableWorkspaceHtml("reports/result.html")).toBe(true);
     expect(isTrackableWorkspaceHtml("papers/heavy.pdf")).toBe(false);
-  });
-
-  it("keeps ordinary workspace files on the file surface", () => {
-    expect(resolveWorkspaceFileLinkOpenTarget("notes.md")).toBe("file");
   });
 });

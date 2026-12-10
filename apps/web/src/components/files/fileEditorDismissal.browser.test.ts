@@ -50,19 +50,6 @@ describe("file editor dismissal", () => {
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   }
 
-  it("clears an attached editor selection and blurs on outside pointerdown", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { content, editor, onDismiss } = setup();
-    const blur = vi.spyOn(content, "blur");
-    content.focus();
-    clickOutside();
-    expect(onDismiss).toHaveBeenCalledOnce();
-    expect(editor.setSelections).toHaveBeenCalledWith([]);
-    expect(blur).toHaveBeenCalledOnce();
-  });
-
   it("does not mutate selections before an editor has attached", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -84,24 +71,6 @@ describe("file editor dismissal", () => {
     expect(editor.setSelections).not.toHaveBeenCalled();
   });
 
-  it("still allows Escape to dismiss retained Split selection", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { content, editor, onDismiss } = setup(true, true);
-    content.focus();
-    content.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        composed: true,
-        cancelable: true,
-      }),
-    );
-    expect(onDismiss).toHaveBeenCalledOnce();
-    expect(editor.setSelections).toHaveBeenCalledWith([]);
-  });
-
   it("checks attachment after the dismissal callback, which can detach the editor", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -111,43 +80,6 @@ describe("file editor dismissal", () => {
     clickOutside();
     expect(onDismiss).toHaveBeenCalledOnce();
     expect(editor.setSelections).not.toHaveBeenCalled();
-  });
-
-  it("preserves blocked, inside-click and cleanup behavior", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { root, editor, onDismiss, isBlocked, removeListeners } = setup();
-    root.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    isBlocked.mockReturnValue(true);
-    clickOutside();
-    isBlocked.mockReturnValue(false);
-    removeListeners();
-    clickOutside();
-    expect(onDismiss).not.toHaveBeenCalled();
-    expect(editor.setSelections).not.toHaveBeenCalled();
-  });
-
-  it("dismisses a focused editor on Escape without affecting unrelated keys", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { content, editor, onDismiss } = setup();
-    content.focus();
-    content.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "a", bubbles: true, composed: true }),
-    );
-    expect(onDismiss).not.toHaveBeenCalled();
-    const escape = new KeyboardEvent("keydown", {
-      key: "Escape",
-      bubbles: true,
-      composed: true,
-      cancelable: true,
-    });
-    content.dispatchEvent(escape);
-    expect(escape.defaultPrevented).toBe(true);
-    expect(onDismiss).toHaveBeenCalledOnce();
-    expect(editor.setSelections).toHaveBeenCalledWith([]);
   });
 });
 

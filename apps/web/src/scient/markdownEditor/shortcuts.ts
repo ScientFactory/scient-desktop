@@ -41,15 +41,32 @@ function orderedBindings(
   return [primary, ...definition.bindings.filter((binding) => binding !== primary)];
 }
 
+/** Whether `markdown.<id>` is a user-configurable keyboard command. */
+function isConfigurable(id: ScientMarkdownShortcutId, platform: string): boolean {
+  return surfaceCommands(isMacPlatform(platform)).some(
+    (command) => command.id === "markdown." + id,
+  );
+}
+
+/** The configured single-chord bindings of `markdown.<id>`. */
+function configuredBindings(
+  id: ScientMarkdownShortcutId,
+  mac?: boolean,
+): readonly KeybindingShortcut[] {
+  return commandKeys("markdown." + id, mac)
+    .filter((key) => !key.includes(" "))
+    .flatMap((key) => {
+      const binding = parseKeybindingShortcut(key.replaceAll("plus", "+"));
+      return binding ? [binding] : [];
+    });
+}
+
 /** One source of truth for tooltip text and assistive shortcut metadata. */
 export function scientMarkdownShortcut(
   id: ScientMarkdownShortcutId,
   platform = runtimePlatform(),
 ): ScientMarkdownShortcutPresentation {
-  const configurable = surfaceCommands(isMacPlatform(platform)).some(
-    (command) => command.id === "markdown." + id,
-  );
-  if (configurable) return presentCommandKeys("markdown." + id, platform);
+  if (isConfigurable(id, platform)) return presentCommandKeys("markdown." + id, platform);
   const definition = SHORTCUTS[id];
   const bindings = orderedBindings(definition, platform);
   const primary = bindings[0]!;
@@ -60,6 +77,15 @@ export function scientMarkdownShortcut(
   };
 }
 
+const PROSEMIRROR_KEY_NAMES: ReadonlyMap<string, string> = new Map([
+  ["enter", "Enter"],
+  ["escape", "Escape"],
+  ["arrowup", "ArrowUp"],
+  ["arrowdown", "ArrowDown"],
+  ["arrowleft", "ArrowLeft"],
+  ["arrowright", "ArrowRight"],
+]);
+
 function prosemirrorKeyName(binding: KeybindingShortcut): string {
   const modifiers: string[] = [];
   if (binding.modKey) modifiers.push("Mod");
@@ -67,36 +93,15 @@ function prosemirrorKeyName(binding: KeybindingShortcut): string {
   if (binding.ctrlKey) modifiers.push("Ctrl");
   if (binding.altKey) modifiers.push("Alt");
   if (binding.shiftKey) modifiers.push("Shift");
-  const key =
-    binding.key === "enter"
-      ? "Enter"
-      : binding.key === "escape"
-        ? "Escape"
-        : binding.key === "arrowup"
-          ? "ArrowUp"
-          : binding.key === "arrowdown"
-            ? "ArrowDown"
-            : binding.key === "arrowleft"
-              ? "ArrowLeft"
-              : binding.key === "arrowright"
-                ? "ArrowRight"
-                : binding.key;
-  return [...modifiers, key].join("-");
+  return [...modifiers, PROSEMIRROR_KEY_NAMES.get(binding.key) ?? binding.key].join("-");
 }
 
 /** Key names consumed by `prosemirror-keymap`, derived from the same UI catalog. */
 export function scientMarkdownKeymapNames(id: ScientMarkdownShortcutId): readonly string[] {
-  const configurable = surfaceCommands(isMacPlatform(runtimePlatform())).some(
-    (command) => command.id === "markdown." + id,
-  );
-  if (configurable)
-    return commandKeys("markdown." + id)
-      .filter((key) => !key.includes(" "))
-      .flatMap((key) => {
-        const binding = parseKeybindingShortcut(key.replaceAll("plus", "+"));
-        return binding ? [prosemirrorKeyName(binding)] : [];
-      });
-  return SHORTCUTS[id].bindings.map(prosemirrorKeyName);
+  const bindings = isConfigurable(id, runtimePlatform())
+    ? configuredBindings(id)
+    : SHORTCUTS[id].bindings;
+  return bindings.map(prosemirrorKeyName);
 }
 
 const CODE_ALIASES: Readonly<Record<string, string>> = {
@@ -148,16 +153,8 @@ export function matchesScientMarkdownShortcut(
   id: ScientMarkdownShortcutId,
   platform = runtimePlatform(),
 ): boolean {
-  const configurable = surfaceCommands(isMacPlatform(platform)).some(
-    (command) => command.id === "markdown." + id,
-  );
-  const bindings = configurable
-    ? commandKeys("markdown." + id, isMacPlatform(platform))
-        .filter((key) => !key.includes(" "))
-        .flatMap((key) => {
-          const binding = parseKeybindingShortcut(key.replaceAll("plus", "+"));
-          return binding ? [binding] : [];
-        })
+  const bindings = isConfigurable(id, platform)
+    ? configuredBindings(id, isMacPlatform(platform))
     : SHORTCUTS[id].bindings;
   return bindings.some((binding) => matchesBinding(event, binding, platform));
 }

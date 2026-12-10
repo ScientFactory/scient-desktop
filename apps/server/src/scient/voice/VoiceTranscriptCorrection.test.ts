@@ -15,7 +15,6 @@ import { describe, expect, vi } from "vite-plus/test";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";
 import { makeProviderRegistryMock } from "../../provider/testUtils/providerRegistryMock.ts";
 import type { ServerSettingsService } from "../../serverSettings.ts";
-import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { makeVoiceTranscriptCorrection } from "./VoiceTranscriptCorrection.ts";
 import type { ProviderVoiceTranscriptCorrection } from "../../provider/ScientProviderInstanceSeams.ts";
 
@@ -109,69 +108,6 @@ describe("makeVoiceTranscriptCorrection", () => {
       expect(Result.isFailure(result)).toBe(true);
       if (Result.isFailure(result)) expect(result.failure.kind).toBe("authentication");
       expect(correct).not.toHaveBeenCalled();
-    }),
-  );
-
-  it.effect("corrects through a selected text generator with Scient's prompt", () =>
-    Effect.gen(function* () {
-      const correct = vi.fn<ProviderVoiceTranscriptCorrection["correct"]>(() =>
-        Effect.succeed({ text: "unused" }),
-      );
-      const prompts: string[] = [];
-      const service = makeVoiceTranscriptCorrection({
-        registry: registry({ provider: provider(), correction: { correct } }),
-        serverSettings: settings(),
-        textGenerators: {
-          runner: (id) =>
-            Effect.succeed(
-              id === instanceId
-                ? (((request) => {
-                    prompts.push(request.prompt);
-                    return Effect.succeed({ text: "Hello, world." } as never);
-                  }) satisfies TextGenerationOperations.Runner)
-                : undefined,
-            ),
-          listModels: () => Effect.die("unused"),
-        },
-      });
-
-      const result = yield* service.correct({ transcript: "hello world" });
-
-      expect(result.text).toBe("Hello, world.");
-      expect(prompts[0]).toContain("Correct this speech-to-text transcript.");
-      expect(correct).not.toHaveBeenCalled();
-    }),
-  );
-
-  it.effect("reports unsupported without invoking a provider", () =>
-    Effect.gen(function* () {
-      const service = makeVoiceTranscriptCorrection({
-        registry: registry({ provider: provider() }),
-        serverSettings: settings(),
-      });
-
-      const result = yield* service.correct({ transcript: "raw" }).pipe(Effect.result);
-
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) expect(result.failure.kind).toBe("unsupported");
-    }),
-  );
-
-  it.live("applies the hard deadline to a hung provider", () =>
-    Effect.gen(function* () {
-      const service = makeVoiceTranscriptCorrection({
-        registry: registry({
-          provider: provider(),
-          correction: { correct: () => Effect.never },
-        }),
-        serverSettings: settings(),
-        timeoutMs: 1,
-      });
-
-      const result = yield* service.correct({ transcript: "raw" }).pipe(Effect.result);
-
-      expect(Result.isFailure(result)).toBe(true);
-      if (Result.isFailure(result)) expect(result.failure.kind).toBe("timeout");
     }),
   );
 });

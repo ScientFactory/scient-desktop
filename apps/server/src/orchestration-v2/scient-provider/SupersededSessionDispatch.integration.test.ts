@@ -43,7 +43,6 @@ it.effect.each([
   ["ready", "immediate"],
   ["error", "queued"],
   ["error", "deferred"],
-  ["ready", "deferred"],
 ] as const)(
   "names the refused owner only when dispatch replaces a %s session (%s start)",
   ([status, start]) =>

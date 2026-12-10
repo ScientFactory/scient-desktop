@@ -1,32 +1,27 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  buildScientNewThreadLink,
-  parseScientNewThreadLink,
-  parseScientThreadLinkPrompt,
-  scientPromptLinkAppPath,
-} from "./scientPromptLinks.ts";
+import { parseThreadLinkPrompt } from "./promptLinksCopy.ts";
+import { buildScientNewThreadLink, scientPromptLinkAppPath } from "./scientPromptLinks.ts";
 
 describe("Scient prompt-link producer and consumer", () => {
-  it("round-trips a draft and model context without a hosted authority", () => {
+  it("builds an app link that carries the draft and model context without a hosted authority", () => {
     const prompt = "Review β results & methods\nDo not send yet";
     const link = buildScientNewThreadLink({
       prompt,
-      repository: { owner: "ScientFactory", name: "scient-desktop" },
+      repository: {
+        host: "github.com",
+        path: "ScientFactory/scient-desktop",
+        url: "https://github.com/ScientFactory/scient-desktop",
+      },
       provider: "scient",
       model: "research",
     });
-    expect(link.startsWith("scient://new?")).toBe(true);
     const path = scientPromptLinkAppPath(link);
     expect(path).not.toBeNull();
-    expect(parseScientNewThreadLink(new URL(path!, "https://app.invalid").search)).toEqual({
-      ok: true,
-      value: {
-        kind: "new",
-        prompt: { text: prompt, hiddenCharacters: 0 },
-        repository: { owner: "ScientFactory", name: "scient-desktop" },
-        provider: "scient",
-        model: "research",
-      },
+    expect(Object.fromEntries(new URL(path!, "https://app.invalid").searchParams)).toEqual({
+      prompt,
+      repo: "ScientFactory/scient-desktop",
+      provider: "scient",
+      model: "research",
     });
   });
 
@@ -50,12 +45,12 @@ describe("Scient prompt-link producer and consumer", () => {
   });
 
   it("keeps hidden-character refusal and prompt-only review errors branded Scient", () => {
-    expect(parseScientNewThreadLink("?prompt=%E2%80%8B")).toEqual({
+    expect(parseThreadLinkPrompt("?prompt=%E2%80%8B")).toEqual({
       ok: false,
       error:
         "This prompt had only hidden characters, so it may be malicious. Scient did not open it.",
     });
-    expect(parseScientThreadLinkPrompt("?prompt=a%E2%80%8Bb")).toEqual({
+    expect(parseThreadLinkPrompt("?prompt=a%E2%80%8Bb")).toEqual({
       ok: true,
       value: { text: "ab", hiddenCharacters: 1 },
     });

@@ -25,6 +25,9 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+// SCIENT-FORK: a dialog opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import { usePortalContainer } from "./portal-container";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
 
@@ -68,7 +71,9 @@ function useDialogActionInitialFocus() {
   return { popupRef, initialFocus };
 }
 
-const DialogPortal = DialogPrimitive.Portal;
+function DialogPortal(props: DialogPrimitive.Portal.Props) {
+  return <DialogPrimitive.Portal container={usePortalContainer()} {...props} />;
+}
 
 function DialogTrigger(props: DialogPrimitive.Trigger.Props) {
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
@@ -129,7 +134,6 @@ function DialogPopup({
   // SCIENT-FORK:END
   padding = "default",
   gap = "default",
-  backdropClassName,
   layer = "default",
   ...props
 }: DialogPrimitive.Popup.Props & {
@@ -146,9 +150,7 @@ function DialogPopup({
   // SCIENT-FORK:END
   padding?: "default" | "none";
   gap?: "default" | "none";
-  /** Allows feature-owned dialogs to tune the shared backdrop without replacing it. */
-  backdropClassName?: string;
-  /** A viewer opened from a menu or preview card must sit above its opener. */
+  /** A viewer opened from a menu or preview card must sit above its opener, and below the quit hint. */
   layer?: "default" | "above-popovers";
 }) {
   const isViewer = variant !== "default";
@@ -200,15 +202,14 @@ function DialogPopup({
   // macOS has no CSS window-controls overlay, so use the platform titlebar height.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   return (
-    <DialogPortal>
+    <DialogPortal
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
       {showBackdrop ? (
         <DialogBackdrop
-          className={cn(
-            isViewer && "z-[60]",
-            layer === "above-popovers" && "z-[150]",
-            backdropClassName,
-          )}
+          className={cn(isViewer && "z-[60]", layer === "above-popovers" && "z-[145]")}
           variant={variant}
         />
       ) : null}
@@ -221,7 +222,7 @@ function DialogPopup({
           isViewer &&
             mediaControlsPlacement === "inside" &&
             "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",
-          layer === "above-popovers" && "z-[150]",
+          layer === "above-popovers" && "z-[145]",
         )}
         style={
           isViewer

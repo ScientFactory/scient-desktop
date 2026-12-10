@@ -138,6 +138,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.accountsProfileRetire]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionsSeen]: AuthSettingsWriteScope,
   [WS_METHODS.accountsKeepTyped]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsTabCode]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionsQualify]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionsReceive]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionsApplied]: AuthSettingsWriteScope,
@@ -160,6 +161,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
+  [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
+  [WS_METHODS.mcpGatewaySignInComplete]: AuthProvidersManageScope,
+  [WS_METHODS.mcpGatewaySignOut]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   // SCIENT-FORK: an Antigravity plugin sign-in takes the same grant as an MCP sign-in.
   [WS_METHODS.pluginSignInOpen]: AuthProvidersManageScope,

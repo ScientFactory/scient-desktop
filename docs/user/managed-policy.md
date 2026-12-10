@@ -130,6 +130,11 @@ Each key under `settings` is a setting's path in the server's `settings.json`, s
 `storageCleanup.logsAfterDays`. Run `scient policy settings` to list every path a policy can manage,
 with its default.
 
+Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. Scient stops reading,
+waiting on, or interrupting threads through those links and stops checking whether linked machines
+are reachable. You can still unlink and revoke access. Saved links work again after you remove the
+policy and restart Scient, if the links are still valid and linked environments are on.
+
 - `"locked": false` sets a default. It applies wherever the user has not chosen a value of their
   own, and users can change it.
 - `"locked": true` sets the value. Users and agents cannot change it, in Settings or in a project's
@@ -281,7 +286,7 @@ that routes Claude through Amazon Bedrock or a base URL for a company gateway. `
 `launchArgs` work only for providers that have those settings. With `"locked": true`, users cannot
 change the fields you set. With `"locked": false`, the fields fill in only what the user left
 empty. A `codex` entry that is locked, or any `codex` entry under `maxRuntimeMode`, also rules out
-[Connect with ChatGPT](./providers-codex.md#connect-with-chatgpt), since that runtime would skip
+[Connect a ChatGPT account](./providers-codex.md#connect-a-chatgpt-account), since that runtime would skip
 your fields. In the same way, an `opencode` entry like that rules out a server URL, so OpenCode
 starts the binary you set.
 

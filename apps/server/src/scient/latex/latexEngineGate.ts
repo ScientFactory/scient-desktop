@@ -4,7 +4,7 @@
  * branches, and refusing conditional pdfLaTeX-compatible templates would be dishonest.
  */
 
-import { stripLatexComments } from "./latexPreamble.ts";
+import { PACKAGE_LOAD_PATTERN, stripLatexComments } from "./latexPreamble.ts";
 import type { LatexEngine, LatexToolchainKind } from "./latexCommand.ts";
 
 /** Engines incompatible with the default pdfLaTeX lane. */
@@ -47,14 +47,6 @@ const SUPPORTED_VERDICT: LatexEngineSupported = { supported: true };
 const MAGIC_COMMENT_PATTERN =
   /^\s*%+\s*!\s*TEX\s+(?:program|TS-program)\s*=\s*([A-Za-z]+)(?=\s|$)/iu;
 
-/**
- * `\usepackage{fontspec}`, `\RequirePackage[no-math]{unicode-math}`, and a
- * package named among others in the same group. The option group — which may
- * itself carry braces and commas — is skipped, matching `latexPreamble.ts`'s
- * own package pattern.
- */
-const PACKAGE_LOAD_PATTERN = /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^{}]*)\}/gu;
-
 /** Packages pdfLaTeX cannot process at all, regardless of what they are asked to do. */
 const ENGINE_ONLY_PACKAGES: ReadonlySet<string> = new Set(["fontspec", "unicode-math"]);
 
@@ -86,7 +78,6 @@ function requiredEngineForToken(token: string): LatexRequiredEngine | null {
 function hasEngineConditional(text: string): boolean {
   const stripped = stripLatexComments(text);
   if (ENGINE_CONDITIONAL_PATTERN.test(stripped)) return true;
-  PACKAGE_LOAD_PATTERN.lastIndex = 0;
   for (const match of stripped.matchAll(PACKAGE_LOAD_PATTERN)) {
     const names = (match[1] ?? "").split(",").map((name) => name.trim().toLowerCase());
     if (names.some((name) => ENGINE_GUARD_PACKAGES.has(name))) return true;
@@ -95,7 +86,6 @@ function hasEngineConditional(text: string): boolean {
 }
 
 function packageLoadVerdict(text: string): LatexEngineUnsupported | null {
-  PACKAGE_LOAD_PATTERN.lastIndex = 0;
   for (const match of stripLatexComments(text).matchAll(PACKAGE_LOAD_PATTERN)) {
     const names = (match[1] ?? "").split(",").map((name) => name.trim());
     const hit = names.find((name) => ENGINE_ONLY_PACKAGES.has(name));

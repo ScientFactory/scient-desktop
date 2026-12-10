@@ -25,9 +25,9 @@ import { ProjectCloneTracker } from "../../project/ProjectCloneTracker.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import {
   ConversationImporter,
-  ConversationImporterError,
   ConversationImportSettleError,
   conversationImportDestination,
+  importerError,
   sameConversationImportDestination,
   type ConversationImportCompletion,
   type ConversationImportLease,
@@ -53,9 +53,6 @@ type Receipt =
   | { readonly _tag: "absent" };
 
 const isSettleError = Schema.is(ConversationImportSettleError);
-
-const importerError = (reason: ConversationImporterError["reason"], detail: string) =>
-  new ConversationImporterError({ reason, detail });
 
 function completionOf(
   journal: ConversationImportJournal,

@@ -33,6 +33,27 @@ function jobErrorResponse(error: Jobs.TranscriptionError) {
   }[error.code];
   return HttpServerResponse.jsonUnsafe({ code: error.code, message: error.detail }, { status });
 }
+function authFailureResponse(
+  request: HttpServerRequest.HttpServerRequest,
+  failure: unknown,
+  bodies: { readonly internal: object; readonly unauthorized: object },
+) {
+  if (EnvironmentAuth.isServerAuthInternalError(failure))
+    return HttpServerResponse.jsonUnsafe(bodies.internal, { status: 500 });
+  const response = HttpServerResponse.jsonUnsafe(bodies.unauthorized, { status: 401 });
+  return /^DPoP /i.test(request.headers.authorization ?? "")
+    ? HttpServerResponse.setHeader(response, "www-authenticate", "DPoP")
+    : response;
+}
+const readJsonBody = <A, E, R>(
+  request: HttpServerRequest.HttpServerRequest,
+  decodeBody: (input: unknown) => Effect.Effect<A, E, R>,
+) =>
+  request.json.pipe(
+    Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(32 * 1024)),
+    Effect.flatMap(decodeBody),
+    Effect.result,
+  );
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
@@ -46,21 +67,11 @@ export const layer = Layer.unwrap(
         yield* annotateEnvironmentRequest("transcription.jobs");
         const startTime = yield* Clock.currentTimeNanos;
         const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.result);
-        if (session._tag === "Failure") {
-          if (EnvironmentAuth.isServerAuthInternalError(session.failure)) {
-            return HttpServerResponse.jsonUnsafe(
-              { code: "io", message: "Could not verify the session." },
-              { status: 500 },
-            );
-          }
-          const response = HttpServerResponse.jsonUnsafe(
-            { code: "unauthorized", message: "Authentication required." },
-            { status: 401 },
-          );
-          return /^DPoP /i.test(request.headers.authorization ?? "")
-            ? HttpServerResponse.setHeader(response, "www-authenticate", "DPoP")
-            : response;
-        }
+        if (session._tag === "Failure")
+          return authFailureResponse(request, session.failure, {
+            internal: { code: "io", message: "Could not verify the session." },
+            unauthorized: { code: "unauthorized", message: "Authentication required." },
+          });
         const endTime = yield* Clock.currentTimeNanos;
         const handle = Effect.gen(function* () {
           const scopes = session.success.scopes;
@@ -77,11 +88,7 @@ export const layer = Layer.unwrap(
               { status: 403 },
             );
           }
-          const parsed = yield* request.json.pipe(
-            Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(32 * 1024)),
-            Effect.flatMap(decode),
-            Effect.result,
-          );
+          const parsed = yield* readJsonBody(request, decode);
           if (parsed._tag === "Failure")
             return HttpServerResponse.jsonUnsafe(
               { code: "invalid-input", message: "Invalid transcription request." },
@@ -116,24 +123,17 @@ export const enginesLayer = Layer.unwrap(
         const request = yield* HttpServerRequest.HttpServerRequest;
         yield* annotateEnvironmentRequest("transcription.engines");
         const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.result);
-        if (session._tag === "Failure") {
-          if (EnvironmentAuth.isServerAuthInternalError(session.failure))
-            return HttpServerResponse.jsonUnsafe({ code: "io" }, { status: 500 });
-          const response = HttpServerResponse.jsonUnsafe({ code: "unauthorized" }, { status: 401 });
-          return /^DPoP /i.test(request.headers.authorization ?? "")
-            ? HttpServerResponse.setHeader(response, "www-authenticate", "DPoP")
-            : response;
-        }
+        if (session._tag === "Failure")
+          return authFailureResponse(request, session.failure, {
+            internal: { code: "io" },
+            unauthorized: { code: "unauthorized" },
+          });
         if (
           !session.success.scopes.includes(AuthSettingsWriteScope) ||
           !session.success.scopes.includes(AuthProvidersManageScope)
         )
           return HttpServerResponse.jsonUnsafe({ code: "forbidden" }, { status: 403 });
-        const parsed = yield* request.json.pipe(
-          Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(32 * 1024)),
-          Effect.flatMap(decodeEngineRequest),
-          Effect.result,
-        );
+        const parsed = yield* readJsonBody(request, decodeEngineRequest);
         if (parsed._tag === "Failure")
           return HttpServerResponse.jsonUnsafe({ code: "invalid-input" }, { status: 400 });
         const result = yield* engines.execute(parsed.success).pipe(Effect.result);
@@ -168,14 +168,11 @@ export const notesLayer = Layer.unwrap(
         const request = yield* HttpServerRequest.HttpServerRequest;
         yield* annotateEnvironmentRequest("transcription.notes");
         const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.result);
-        if (session._tag === "Failure") {
-          if (EnvironmentAuth.isServerAuthInternalError(session.failure))
-            return HttpServerResponse.jsonUnsafe({ code: "io" }, { status: 500 });
-          const response = HttpServerResponse.jsonUnsafe({ code: "unauthorized" }, { status: 401 });
-          return /^DPoP /i.test(request.headers.authorization ?? "")
-            ? HttpServerResponse.setHeader(response, "www-authenticate", "DPoP")
-            : response;
-        }
+        if (session._tag === "Failure")
+          return authFailureResponse(request, session.failure, {
+            internal: { code: "io" },
+            unauthorized: { code: "unauthorized" },
+          });
         const scopes = session.success.scopes;
         if (
           !scopes.includes(AuthFilesystemReadScope) ||
@@ -184,11 +181,7 @@ export const notesLayer = Layer.unwrap(
         ) {
           return HttpServerResponse.jsonUnsafe({ code: "forbidden" }, { status: 403 });
         }
-        const input = yield* request.json.pipe(
-          Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(32 * 1024)),
-          Effect.flatMap(decodeNotesRequest),
-          Effect.result,
-        );
+        const input = yield* readJsonBody(request, decodeNotesRequest);
         if (input._tag === "Failure")
           return HttpServerResponse.jsonUnsafe({ code: "invalid-input" }, { status: 400 });
         const result = yield* Notes.execute(input.success).pipe(

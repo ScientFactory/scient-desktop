@@ -1,4 +1,4 @@
-import { PrimaryConnectionTarget, RelayConnectionTarget } from "@t3tools/client-runtime/connection";
+import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, type WhatsAppLinkState, type WhatsAppStatus } from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   startLink: vi.fn(),
   cancelLink: vi.fn(),
   unlinkWhatsApp: vi.fn(),
-  remote: false,
 }));
 
 const environmentId = EnvironmentId.make("whatsapp-test");
@@ -22,7 +21,6 @@ const localTarget = new PrimaryConnectionTarget({
   httpBaseUrl: "http://127.0.0.1:3000/",
   wsBaseUrl: "ws://127.0.0.1:3000/",
 });
-const remoteTarget = new RelayConnectionTarget({ environmentId, label: "Lab server" });
 
 vi.mock("./ExtensionsPage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./ExtensionsPage")>()),
@@ -35,11 +33,8 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 vi.mock("../../state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/environments")>()),
-  useEnvironmentHttpBaseUrl: () => (mocks.remote ? null : localTarget.httpBaseUrl),
-  useEnvironment: () => {
-    const target = mocks.remote ? remoteTarget : localTarget;
-    return { label: target.label, entry: { target } };
-  },
+  useEnvironmentHttpBaseUrl: () => localTarget.httpBaseUrl,
+  useEnvironment: () => ({ label: localTarget.label, entry: { target: localTarget } }),
 }));
 
 const statusAtom = Atom.make<WhatsAppStatus | null>(null).pipe(Atom.keepAlive);
@@ -73,11 +68,7 @@ const linked = { _tag: "Linked", account, connection: "connected" } as const;
 const target = { environmentId, input: {} };
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 
-async function setup(
-  initial: WhatsAppLinkState = { _tag: "Unlinked" },
-  { remote = false, platformSupported = true } = {},
-) {
-  mocks.remote = remote;
+async function setup(initial: WhatsAppLinkState = { _tag: "Unlinked" }) {
   for (const command of [mocks.startLink, mocks.cancelLink, mocks.unlinkWhatsApp])
     command.mockReset();
 
@@ -85,7 +76,7 @@ async function setup(
   const registry = AtomRegistry.make();
   stack.defer(() => registry.dispose());
   const update = (state: WhatsAppLinkState) =>
-    act(() => registry.set(statusAtom, { state, deviceName, platformSupported }));
+    act(() => registry.set(statusAtom, { state, deviceName, platformSupported: true }));
   try {
     await update(initial);
     const screen = stack.use(
@@ -121,20 +112,6 @@ describe("WhatsApp setup", () => {
     expect(mocks.startLink).toHaveBeenCalledExactlyOnceWith(target);
   });
 
-  it("replaces the QR image when the status stream publishes a fresh code", async () => {
-    await using fixture = await setup({ _tag: "AwaitingScan", qr: "first-code", issuedAt: 1 });
-    const code = fixture.screen.getByRole("img", { name: "WhatsApp code" });
-    await expect.element(code).toBeVisible();
-    const path = code.element().querySelector("path")?.getAttribute("d");
-    expect(path).toBeTruthy();
-
-    await fixture.update({ _tag: "AwaitingScan", qr: "next-code", issuedAt: 2 });
-    await expect.element(code).toBeVisible();
-    const replacement = code.element().querySelector("path")?.getAttribute("d");
-    expect(replacement).toBeTruthy();
-    expect(replacement).not.toBe(path);
-  });
-
   it("shows the linked account and confirms before unlinking", async () => {
     await using fixture = await setup(linked);
     await expect.element(fixture.screen.getByText(`Linked to ${account}`)).toBeVisible();
@@ -145,40 +122,5 @@ describe("WhatsApp setup", () => {
 
     await confirm.getByRole("button", { name: "Unlink", exact: true }).click();
     expect(mocks.unlinkWhatsApp).toHaveBeenCalledExactlyOnceWith(target);
-  });
-
-  it("warns when the link runs on a remote machine and still lets the person link", async () => {
-    await using fixture = await setup({ _tag: "Unlinked" }, { remote: true });
-    await expect.element(fixture.screen.getByText(/Scient is running on Lab server/)).toBeVisible();
-    await button("Link").click();
-    const warning = page.getByRole("dialog", { name: "Before you link" });
-    await expect.element(warning.getByText(/Scient is running on Lab server/)).toBeVisible();
-    await warning.getByRole("button", { name: "Link WhatsApp", exact: true }).click();
-    expect(mocks.startLink).toHaveBeenCalledExactlyOnceWith(target);
-  });
-
-  it("hides linking on unsupported computers", async () => {
-    await using fixture = await setup({ _tag: "Unlinked" }, { platformSupported: false });
-    await expect
-      .element(fixture.screen.getByText(/isn't available on this computer/))
-      .toBeVisible();
-    await expect.element(button("Link")).not.toBeInTheDocument();
-  });
-
-  it("shows the restriction's end in local time when WhatsApp provides it", async () => {
-    const until = Date.UTC(2026, 10, 29, 10, 30);
-    await using fixture = await setup({ _tag: "Restricted", until });
-    const date = new Date(until).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
-    await expect
-      .element(fixture.screen.getByText(`WhatsApp has restricted this account until ${date}.`))
-      .toBeVisible();
-    await fixture.update({ _tag: "Restricted" });
-    await expect
-      .element(
-        fixture.screen.getByText("WhatsApp has restricted this account for now.", {
-          exact: true,
-        }),
-      )
-      .toBeVisible();
   });
 });

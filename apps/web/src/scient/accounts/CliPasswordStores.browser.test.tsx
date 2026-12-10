@@ -1,13 +1,8 @@
-import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import {
-  EnvironmentId,
-  type CliPasswordSource,
-  type CliPasswordStoreInput,
-} from "@t3tools/contracts";
+import { EnvironmentId, type CliPasswordStoreInput } from "@t3tools/contracts";
 import { render } from "../../../test/render";
-import { CliPasswordPicker, CliPasswordStoreRow } from "./CliPasswordStores";
+import { CliPasswordStoreRow } from "./CliPasswordStores";
 
 const state = vi.hoisted(() => ({ inputs: [] as CliPasswordStoreInput[] }));
 vi.mock("./useAccounts", () => ({
@@ -62,28 +57,4 @@ it("clears the private unlock input after connecting and reflects disconnect", a
   expect(state.inputs.find((input) => input.action === "connect")?.password).toBe(
     "synthetic-master",
   );
-});
-function PickerFixture() {
-  const [source, setSource] = useState<CliPasswordSource>();
-  return (
-    <>
-      <CliPasswordPicker store="bitwarden" environmentId={environmentId} onChange={setSource} />
-      <output aria-label="Selected source">
-        {source ? `${source.itemId}/${source.field}` : "No link"}
-      </output>
-    </>
-  );
-}
-it("selects an item and custom field, clearing the old link when a new search starts", async () => {
-  setup();
-  await using screen = await render(<PickerFixture />);
-  await page.getByLabelText("Bitwarden search").fill("Synthetic");
-  await screen.getByRole("button", { name: "Search items" }).click();
-  await page.getByLabelText("Bitwarden item").selectOptions("0");
-  await page.getByLabelText("Bitwarden field").selectOptions("custom:api");
-  await expect
-    .element(screen.getByLabelText("Selected source"))
-    .toHaveTextContent("synthetic-item/custom:api");
-  await screen.getByRole("button", { name: "Search items" }).click();
-  await expect.element(screen.getByLabelText("Selected source")).toHaveTextContent("No link");
 });

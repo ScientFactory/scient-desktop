@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -139,6 +140,8 @@ export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
+    /** Like scratchRoot, but waits out failed Git checks until Git answers. */
+    readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly folderForThread: (input: {
@@ -245,6 +248,12 @@ function describeCommitFailure(stderr: string): string {
   return lines.at(-1) ?? "Git could not make the first commit.";
 }
 
+const settledProbeRetry = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(1))),
+  ),
+);
+
 const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabled: boolean }) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -319,22 +328,22 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
           );
         },
       ),
-      Effect.catchCause((cause) =>
-        Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(Result.fail(unavailable())),
-      ),
     ),
+    // A failed git check (say, a timeout on a busy machine) is not an answer; ask again next time.
     (exit) =>
       Exit.isSuccess(exit) && Result.isSuccess(exit.value) ? Duration.infinity : Duration.zero,
   );
-  const scratchProbe = probe.pipe(
-    Effect.filterOrElse(Result.isFailure, (root) =>
-      verifyScratchRoot.pipe(Effect.map((plain) => (plain ? root : Result.fail(unavailable())))),
-    ),
-    Effect.catchCause((cause) =>
-      Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(Result.fail(unavailable())),
-    ),
-    Effect.onInterrupt(() => invalidate),
-  );
+  const checkedProbe = (probing: typeof probe) =>
+    probing.pipe(
+      Effect.filterOrElse(Result.isFailure, (root) =>
+        verifyScratchRoot.pipe(Effect.map((plain) => (plain ? root : Result.fail(unavailable())))),
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(Result.fail(unavailable())),
+      ),
+      Effect.onInterrupt(() => invalidate),
+    );
+  const scratchProbe = checkedProbe(probe);
   // A symlinked scratch folder lets the No project live at either the link or its target.
   const scratchProjectRoot = (root: string) =>
     fileSystem.realPath(root).pipe(
@@ -347,13 +356,15 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
       ),
       Effect.orElseSucceed(() => root),
     );
-  const scratchRoot = scratchProbe.pipe(
-    Effect.flatMap((probed) =>
-      Result.isSuccess(probed)
-        ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
-        : Effect.succeedNone,
-    ),
-  );
+  const rootFromProbe = (probed: Result.Result<string, ScratchUnavailableError>) =>
+    Result.isSuccess(probed)
+      ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
+      : Effect.succeedNone;
+  const scratchRoot = scratchProbe.pipe(Effect.flatMap(rootFromProbe));
+  // Waits out failed Git checks until Git answers; a refusal is an answer.
+  const settledScratchRoot = checkedProbe(
+    probe.pipe(Effect.retry({ schedule: settledProbeRetry })),
+  ).pipe(Effect.flatMap(rootFromProbe));
 
   // SCIENT-FORK:END
 
@@ -553,7 +564,9 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
     if (!options.namedProjectsEnabled) return yield* new NamedProjectUnavailableError();
     // SCIENT-FORK:END
     const workspaceRoot = yield* claimNamedFolder(input.name);
-    const removeFolder = fileSystem.remove(workspaceRoot, { recursive: true }).pipe(Effect.ignore);
+    const removeFolder = fileSystem
+      .remove(workspaceRoot, { recursive: true })
+      .pipe(Effect.ignoreCause);
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(
         Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),
@@ -572,13 +585,17 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
       })
       .pipe(
-        // Re-check ownership before deleting rejected creations; interruption after commit or conflicts can leave an owner.
-        Effect.tapError((error) =>
-          error._tag === "ProjectConflictError"
+        // Re-check ownership (deleted projects included) before removing the folder; interruption after commit can leave an owner.
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit) ||
+          Option.exists(
+            Cause.findErrorOption(exit.cause),
+            (error) => error._tag === "ProjectConflictError",
+          )
             ? Effect.void
-            : projects.getByWorkspaceRoot(workspaceRoot).pipe(
+            : projects.getByWorkspaceRoot(workspaceRoot, { includeDeleted: true }).pipe(
                 Effect.flatMap((owner) => (Option.isNone(owner) ? removeFolder : Effect.void)),
-                Effect.ignore,
+                Effect.ignoreCause,
               ),
         ),
         Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
@@ -592,6 +609,7 @@ const make = Effect.fnUntraced(function* (options: { readonly namedProjectsEnabl
 
   return ManagedProjectFolders.of({
     scratchRoot,
+    settledScratchRoot,
     ensureScratchProject,
     isScratchProject,
     folderForThread,

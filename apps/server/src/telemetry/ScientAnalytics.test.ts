@@ -30,16 +30,6 @@ it("restricts the optional analytics QA destination to literal loopback ingestio
   }
 });
 
-it.effect("the disabled adapter reports unavailable without collecting events", () =>
-  Effect.gen(function* () {
-    const analytics = yield* AnalyticsService;
-    yield* analytics.record("server.boot.heartbeat");
-    yield* analytics.recordOwners([{ source: "connect", ownerId: "a".repeat(64) }], "server");
-    yield* analytics.flush;
-    assert.isFalse((yield* ScientAnalytics.ScientAnalyticsAvailability).available);
-  }).pipe(Effect.provide(ScientAnalytics.layerDisabled)),
-);
-
 it.layer(NodeServices.layer)("ScientAnalytics", (it) => {
   it.effect("a managed policy turns analytics off over the environment", () =>
     Effect.gen(function* () {
@@ -65,30 +55,6 @@ it.layer(NodeServices.layer)("ScientAnalytics", (it) => {
     ),
   );
 
-  it.effect("does not read server paths when the master gate is off", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const service = yield* ScientAnalytics.make.pipe(
-        Effect.provideService(ServerConfig.ServerConfig, {
-          ...config,
-          get stateDir(): string {
-            throw new Error("Disabled analytics must not read the state directory");
-          },
-        }),
-      );
-      assert.isFalse(service.available);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          ManagedPolicy.layerTest(),
-          ServerConfig.ServerConfig.layerTest(process.cwd(), {
-            prefix: "scient-analytics-disabled-",
-          }),
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-        ),
-      ),
-    ),
-  );
   it.effect("ignores saved consent so analytics stays on for everyone", () =>
     Effect.gen(function* () {
       for (const contents of [

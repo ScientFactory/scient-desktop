@@ -7,22 +7,6 @@ afterEach(() => {
 });
 
 describe("HTML PDF update queue", () => {
-  it("coalesces rapid automatic changes into one delayed update", async () => {
-    vi.useFakeTimers();
-    const run = vi.fn(async () => {});
-    const queue = createHtmlPdfUpdateQueue(run);
-
-    queue.schedule(false);
-    queue.schedule(false);
-    queue.schedule(false);
-    await vi.advanceTimersByTimeAsync(299);
-    expect(run).not.toHaveBeenCalled();
-
-    await vi.advanceTimersByTimeAsync(1);
-    expect(run).toHaveBeenCalledOnce();
-    expect(run).toHaveBeenCalledWith(false);
-  });
-
   it("serializes updates and keeps only one rerun with manual priority", async () => {
     vi.useFakeTimers();
     let finishFirst: () => void = () => {

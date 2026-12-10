@@ -1,14 +1,12 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { render as renderUi } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
-import type { ModelEsque } from "./providerIconUtils";
 const favoritesAtom = Atom.make<
   ReadonlyArray<{
     provider: ProviderInstanceId;
@@ -49,72 +47,40 @@ function providerEntry(instanceId: string, driver: string) {
   return deriveProviderInstanceEntries([provider])[0]!;
 }
 
-// Returns the trigger's visible text, which is what the user reads before opening the picker.
-async function triggerText(node: ReactNode, inspectMarkup = false) {
-  await using screen = await renderUi(node);
-  return inspectMarkup
-    ? screen.container.innerHTML
-    : (screen.container.querySelector("button")?.textContent ?? "");
-}
-function renderPicker(input: {
-  instanceId: string;
-  driver: string;
-  model: string;
-  options: ReadonlyArray<ModelEsque>;
-  includeEntry?: boolean;
-  triggerLabel?: string;
-  iconOnly?: boolean;
-  inspectMarkup?: boolean;
-}) {
-  const instanceId = ProviderInstanceId.make(input.instanceId);
-  const entry = providerEntry(input.instanceId, input.driver);
-  return triggerText(
-    <ProviderModelPicker
-      environmentId={null}
-      activeInstanceId={instanceId}
-      model={input.model}
-      lockedProvider={null}
-      instanceEntries={input.includeEntry === false ? [] : [entry]}
-      modelOptionsByInstance={new Map([[instanceId, input.options]])}
-      onInstanceModelChange={() => {}}
-      {...(input.triggerLabel
-        ? {
-            triggerLabel: input.triggerLabel,
-          }
-        : {})}
-      {...(input.iconOnly
-        ? {
-            iconOnly: true,
-          }
-        : {})}
-    />,
-    input.inspectMarkup,
-  );
-}
-
 describe("ProviderModelPicker", () => {
-  // regression: 56f111fc99 fix(voice): center footer presentation and keep waveforms live
-  it("retains the provider icon and accessible model name while voice hides picker details", async () => {
-    const markup = await renderPicker({
-      instanceId: "codex",
-      driver: "codex",
-      model: "gpt-5",
-      iconOnly: true,
-      inspectMarkup: true,
-      options: [
-        {
-          slug: "gpt-5",
-          name: "GPT 5",
-          providerCostLabel: "2x",
-          isUnavailable: true,
-        },
-      ],
-    });
-    expect(markup).toContain('aria-label="GPT 5 (Unavailable)"');
-    const trigger = new DOMParser().parseFromString(markup, "text/html").body;
-    expect(trigger.querySelector("[data-chat-provider-model-picker-label]")).toBeNull();
-    expect(trigger.querySelector("[data-composer-control-chevron]")).toBeNull();
-    expect(markup).not.toContain(">2x<");
-    expect(markup).not.toContain(">Unavailable<");
+  // A short name that starts with a number ("6 Luna" for GPT-6 Luna, "GPT" shown by the logo)
+  // keeps its order in a right-to-left interface: the number stays before the word.
+  it("keeps a model name that starts with a number in order right to left", async () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    document.documentElement.dir = "rtl";
+    try {
+      await using screen = await renderUi(
+        <ProviderModelPicker
+          environmentId={null}
+          activeInstanceId={instanceId}
+          model="gpt-6-luna"
+          lockedProvider={null}
+          instanceEntries={[providerEntry("codex", "codex")]}
+          modelOptionsByInstance={
+            new Map([
+              [instanceId, [{ slug: "gpt-6-luna", name: "GPT-6 Luna", shortName: "6 Luna" }]],
+            ])
+          }
+          onInstanceModelChange={() => {}}
+        />,
+      );
+      const label = screen.container.querySelector("[data-chat-provider-model-picker-label]")!;
+      const text = label.firstChild!;
+      expect(text.textContent).toBe("6 Luna");
+      const rangeLeft = (start: number, end: number) => {
+        const range = document.createRange();
+        range.setStart(text, start);
+        range.setEnd(text, end);
+        return range.getBoundingClientRect().left;
+      };
+      expect(rangeLeft(0, 1)).toBeLessThan(rangeLeft(2, 6));
+    } finally {
+      document.documentElement.removeAttribute("dir");
+    }
   });
 });

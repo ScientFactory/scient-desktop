@@ -5,6 +5,7 @@ import { formatShortcutLabel } from "~/keybindings";
 import { isMacPlatform } from "~/lib/utils";
 
 import { commandKeys } from "./preferences";
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
 
 /** How a shortcut is shown next to a command, and announced by assistive technology. */
 export interface ShortcutPresentation {
@@ -73,15 +74,14 @@ export function presentCommandKeys(commandId: string, platform: string): Shortcu
   return {
     display: keys
       .map((key) =>
-        key
-          .split(" ")
-          .map((stroke) => {
+        arrowSequence(
+          key.split(" ").map((stroke) => {
             const binding = parseKeybindingShortcut(stroke.replaceAll("plus", "+"));
             if (!binding) return stroke;
             const label = formatShortcutLabel(binding, platform);
             return isMacPlatform(platform) ? compactMacKeyLabel(label, binding.key) : label;
-          })
-          .join(" → "),
+          }),
+        ),
       )
       .join(" / "),
     ariaKeyShortcuts: keys

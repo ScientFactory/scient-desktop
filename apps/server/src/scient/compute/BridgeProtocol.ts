@@ -215,6 +215,7 @@ export const KernelReadyPayload = Schema.Struct({
   capabilities: Schema.Array(ComputeCapability),
   packageEvidence: Schema.optional(ComputeRuntimePackageEvidence),
 });
+export type KernelReadyPayload = typeof KernelReadyPayload.Type;
 
 export const ExecutePayload = Schema.Struct({
   code: Schema.String.check(Schema.isMaxLength(MaxCodeLength), utf8Bound(MaxCodeLength)),

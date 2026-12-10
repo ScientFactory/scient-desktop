@@ -44,7 +44,6 @@ export const makeMuseManagedRuntimeResolution = Effect.fn("MuseManagedRuntime.ma
         qualifyMuseManagedRuntime({ executablePath, signal, environment: input.environment }),
       configuredRuntimeProbeAllowed: input.settings.enabled,
       managedInstallationAllowed: input.managedInstallationAllowed,
-      systemToManagedSwitchAllowed: true,
       sourceLabel: "Official Meta Muse Code stable release",
       managedInstallationLimitation: "Managed Muse installation requires a local desktop host.",
       diagnosticsHomePath: input.environment.HOME ?? input.environment.USERPROFILE ?? null,

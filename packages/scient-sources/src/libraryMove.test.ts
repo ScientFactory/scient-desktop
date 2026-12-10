@@ -27,7 +27,6 @@ import {
   restoreScientProjectPreMoveArchive,
   runScientLibraryMove,
   scientLibraryMoveInternals,
-  scientLibraryMoveStatusLines,
   ScientLibraryMoveCrash,
   type ScientLibraryMoveFaults,
   type ScientLibraryMoveJournal,
@@ -418,25 +417,6 @@ describe("the move", () => {
       ),
     ).toBe("v1 references.bib\n");
     expect((await readScientLibraryMoveState({ library, projectRoot: project })).moved).toBe(true);
-  });
-
-  it("says to commit the change only when git tracks .scient/sources", async () => {
-    const { library, project } = await seededMove();
-    const tracked = await runScientLibraryMove({
-      library,
-      projectRoot: project,
-      actor: "user",
-      gitTracked: async () => true,
-    });
-    expect(scientLibraryMoveStatusLines(tracked.journal)).toContain(
-      "The Library moved out of this project. Commit the change to stop storing PDFs in git.",
-    );
-    const other = await seededMove();
-    const untracked = await move(other.library, other.project);
-    expect(scientLibraryMoveStatusLines(untracked.journal, other.library.root)).toEqual([
-      `Your Library is in ${other.library.root}.`,
-      `A copy of this project's sources from before the move is kept in .scient/library/retained-before-library/${untracked.journal!.runId}.`,
-    ]);
   });
 
   it("does nothing on a project with no v1 store, and writes no journal", async () => {
@@ -1591,29 +1571,6 @@ describe("the library lock during a move", () => {
       restoredPdfs: 1,
     });
     expect(await readScientSourceRecord(project, a.sourceId)).not.toBeNull();
-    expect(
-      await exists(
-        NodePath.join(project, ".scient/sources/files/sha256", sha256.slice(0, 2), `${sha256}.pdf`),
-      ),
-    ).toBe(true);
-  });
-
-  it("the move back copies its PDFs with the library lock free", async () => {
-    const { library, project, sha256 } = await seededMove();
-    await move(library, project);
-    const pause = pauseAtFirstFileCopy();
-    const movingBack = moveScientProjectBackIntoProject({
-      library,
-      projectRoot: project,
-      actor: "user",
-      faults: { beforeFileCopy: pause.beforeFileCopy },
-    });
-    await pause.reached;
-    expect(await withScientLibraryLock(library.root, async () => "held", { timeoutMs: 0 })).toBe(
-      "held",
-    );
-    pause.release();
-    expect(await movingBack).toMatchObject({ outcome: "moved-back", restoredPdfs: 1 });
     expect(
       await exists(
         NodePath.join(project, ".scient/sources/files/sha256", sha256.slice(0, 2), `${sha256}.pdf`),

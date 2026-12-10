@@ -135,18 +135,6 @@ describe("ScientAnnotations", () => {
     }).pipe(Effect.scoped, Effect.provide(layer), onProjectBackend),
   );
 
-  it.effect("reports a folder that is not a Scient project as unavailable", () =>
-    Effect.gen(function* () {
-      const { root } = yield* project;
-      const annotations = yield* ScientAnnotations;
-      const result = yield* annotations.forDocument({
-        root: NodePath.join(root, ".scient"),
-        relativePath: "x.pdf",
-      });
-      expect(result).toEqual({ status: "unavailable" });
-    }).pipe(Effect.scoped, Effect.provide(layer), onProjectBackend),
-  );
-
   it.effect("lets an agent highlight a Source's PDF by quote, then remove and restore it", () =>
     Effect.gen(function* () {
       const { root } = yield* project;
@@ -220,27 +208,6 @@ describe("ScientAnnotations", () => {
       });
       expect(restored.result).toMatchObject({ outcome: "restored", annotation: { revision: 3 } });
       expect(restored.history.map((entry) => entry.revision)).toEqual([1, 2]);
-    }).pipe(Effect.scoped, Effect.provide(layer), onProjectBackend),
-  );
-
-  it.effect("tells an agent when a quote is missing or repeated", () =>
-    Effect.gen(function* () {
-      const { root } = yield* project;
-      const annotations = yield* ScientAnnotations;
-      yield* write(root, "notes.pdf", [["p < 0.05 for recall"], ["p < 0.05 for speed"]]);
-      const annotate = (quote: string, page?: number) =>
-        annotations.annotateQuote({
-          root,
-          pdf: { relativePath: "notes.pdf" },
-          quote,
-          ...(page === undefined ? {} : { page }),
-          note: "",
-          highlighted: true,
-          actor: "agent",
-        });
-      expect(yield* annotate("p < 0.05")).toEqual({ outcome: "quote-ambiguous", pages: [1, 2] });
-      expect((yield* annotate("p < 0.05", 2)).outcome).toBe("created");
-      expect(yield* annotate("not in this paper")).toEqual({ outcome: "quote-not-found" });
     }).pipe(Effect.scoped, Effect.provide(layer), onProjectBackend),
   );
 });

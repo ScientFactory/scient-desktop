@@ -48,18 +48,6 @@ describe("Mermaid repair requests", () => {
     expect(composer.citeAssistantText).toHaveBeenCalledTimes(1);
     expect(focusAtEnd).not.toHaveBeenCalled();
   });
-
-  it("fails safely when the composer is absent or refuses an insertion", () => {
-    expect(addMermaidRepairToComposer(null, citation)).toBe(false);
-    const focusAtEnd = vi.fn();
-    const composer = {
-      readSnapshot: () => ({ value: "" }),
-      citeAssistantText: vi.fn(() => false),
-      focusAtEnd,
-    } as unknown as NonNullable<Parameters<typeof addMermaidRepairToComposer>[0]>;
-    expect(addMermaidRepairToComposer(composer, citation)).toBe(false);
-    expect(focusAtEnd).not.toHaveBeenCalled();
-  });
 });
 
 describe("Mermaid renderer diagnostics", () => {

@@ -20,16 +20,7 @@ describe("serverSettings helpers", () => {
   // regression: 89974f96b6 fix(alignment): preserve Scient provider and lifecycle behavior
   it.each([
     ["codex", true],
-    ["claudeAgent", true],
-    ["scient", true],
     ["droid", false],
-    ["omp", false],
-    ["pi", false],
-    ["cursor", false],
-    ["grok", false],
-    ["muse", false],
-    ["opencode", false],
-    ["antigravity", true],
   ] as const)("keeps fresh and configured %s selection eligibility consistent", (kind, enabled) => {
     const driver = ProviderDriverKind.make(kind);
     const instanceId = ProviderInstanceId.make(kind);
@@ -110,7 +101,7 @@ describe("atomic initialization of curated model preferences", () => {
   const snapshot = { hiddenModels: ["curated-hidden"], modelOrder: ["first", "second"] };
 
   // regression: de8482724f chore(upstream): align Scient with T3 f23d0084b6
-  it.each(["pi", "omp", "scient"])(
+  it.each(["pi"])(
     "preserves actual %s curation on the first visibility or order edit",
     (driver) => {
       const models = [

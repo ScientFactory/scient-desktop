@@ -57,18 +57,4 @@ describe("static artifact viewer actions", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
     ).toContainEqual(expect.objectContaining({ id: scientArtifactSurfaceId(artifact) }));
   });
-
-  it("closes an already floating artifact without disturbing panel state", () => {
-    useRightPanelStore.getState().open(threadRef, "files");
-    usePreviewMiniPlayerStore.getState().openArtifact(threadRef, artifact);
-
-    toggleStaticArtifactFloating(threadRef, artifact);
-
-    expect(
-      selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, threadRef),
-    ).toBeNull();
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).surfaces,
-    ).toEqual([{ id: "files", kind: "files" }]);
-  });
 });

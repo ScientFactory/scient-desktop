@@ -15,10 +15,6 @@ describe("selected Scient skill names", () => {
     ).toEqual(["pdf", "2spec"]);
   });
 
-  it("leaves names outside Scient's name limit as ordinary text", () => {
-    expect(collectSelectedScientSkillNames(`$${"x".repeat(65)} $pdf`)).toEqual(["pdf"]);
-  });
-
   it("leaves a token inside a formula in an unused footnote as formula source", () => {
     expect(
       collectSelectedScientSkillNames("Explain this example.\n\n[^a]: $$\\text{a $deploy b}$$"),

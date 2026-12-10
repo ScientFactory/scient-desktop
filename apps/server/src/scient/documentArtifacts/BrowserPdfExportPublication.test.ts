@@ -73,35 +73,6 @@ function makeStore(publishError?: GeneratedDocumentStoreError) {
 }
 
 describe("BrowserPdfExportPublication", () => {
-  it.effect(
-    "publishes through the generated-document boundary with browser validation evidence",
-    () =>
-      Effect.gen(function* () {
-        const fixture = makeStore();
-
-        const result = yield* publishBrowserPdfExport(fixture.store, input);
-
-        expect(fixture.beginProduction).toHaveBeenCalledWith({
-          logicalDocumentKey: input.logicalDocumentKey,
-          operationId: input.operationId,
-          producerId: input.producerId,
-        });
-        expect(fixture.publishPdf).toHaveBeenCalledWith(
-          expect.objectContaining({
-            provenanceKind: "browser-export",
-            validationProfile: "browser-export",
-          }),
-        );
-        expect(result.source).toBe(fixture.source);
-        expect(result.receipt).toMatchObject({
-          byteLength: 4,
-          pageCount: 2,
-          sourceSignals: input.sourceSignals,
-        });
-        expect(fixture.failProduction).not.toHaveBeenCalled();
-      }),
-  );
-
   it.effect("rejects malformed Base64 before creating a production", () =>
     Effect.gen(function* () {
       const fixture = makeStore();

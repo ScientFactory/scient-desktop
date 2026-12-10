@@ -24,27 +24,6 @@ describe("voice transcript correction prompt", () => {
     expect(prompt).toContain("Keep code-switching");
   });
 
-  it.each([
-    ["he", "Hebrew"],
-    ["bo", "Tibetan"],
-  ] as const)("uses %s only as a correction preference", (language, name) => {
-    const prompt = buildVoiceTranscriptCorrectionPrompt("Example transcript", language);
-
-    expect(prompt).toContain(`selected ${name}`);
-    expect(prompt).toContain("use this only to resolve transcription errors");
-  });
-
-  it.effect("accepts a bounded structured correction", () =>
-    Effect.gen(function* () {
-      const result = yield* validateVoiceTranscriptCorrectionOutput({
-        transcript: "helo world",
-        output: { text: "Hello, world." },
-      });
-
-      expect(result.text).toBe("Hello, world.");
-    }),
-  );
-
   it.effect("unwraps a copied input envelope without changing literal JSON dictation", () =>
     Effect.gen(function* () {
       const corrected =

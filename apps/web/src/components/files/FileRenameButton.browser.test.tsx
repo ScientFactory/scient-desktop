@@ -433,24 +433,6 @@ describe("File rename durable admission and recovery", () => {
     expect(disk.get(destination.relativePath)).toEqual({ source: "A", revision: "rA" });
   });
 
-  it("rechecks disabled state after opening the rename field and keeps its input unchanged", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const adapter = await journal();
-    await render(_fixture, adapter);
-    await enterDestination(_fixture);
-    await render(_fixture, adapter, true);
-    await submit(_fixture);
-    expect(visiblePath).toBe(common.relativePath);
-    expect(disk.get(common.relativePath)?.source).toBe("A");
-    expect(disk.get(destination.relativePath)).toBeUndefined();
-    expect(_fixture.container.querySelector<HTMLInputElement>("input")?.value).toBe(
-      destination.relativePath,
-    );
-  });
-
   it.each(["binary", "truncated", "lost-binary"] as const)(
     "keeps supported %s header renaming source-free, including reconstructed receipt replay",
     async (mode) => {

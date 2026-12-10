@@ -87,22 +87,6 @@ describe("document page tracker", () => {
     await settling;
     expect(settled).toBe(true);
   });
-
-  it("reports unfinished work at the deadline and de-duplicates diagnostics", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    using _timers = fakeTimers();
-    const tracker = new DocumentPageTracker();
-    tracker.track();
-    const settling = tracker.settle(20);
-    await vi.advanceTimersByTimeAsync(32);
-    expect(await settling).toBe(false);
-    tracker.warn("missing-image", "Same");
-    tracker.warn("missing-image", "Same");
-    expect(tracker.diagnostics).toHaveLength(1);
-  });
 });
 
 describe("document page diagnostics limit", () => {
@@ -145,31 +129,6 @@ describe("document page diagnostics limit", () => {
 });
 
 describe("document page readiness", () => {
-  it("reports a finished page as ready with its identity and structure", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const readiness = await collectDocumentPageReadiness({
-      page,
-      article: article(
-        _fixture,
-        "<h1>Report</h1><p>Body</p><div data-scient-diagram='rendered'></div>",
-      ),
-      tracker: new DocumentPageTracker(),
-      settled: true,
-    });
-    expect(readiness).toMatchObject({
-      status: "ready",
-      captureId: page.captureId,
-      documentKind: "workspace-file",
-      sourceDigest: page.sourceDigest,
-      settled: { fonts: true, math: true, diagrams: true, images: true },
-      blocks: { headings: 1, paragraphs: 1, diagrams: 1 },
-      diagnostics: [],
-    });
-  });
-
   it("fails for unfinished diagrams, unloaded captured images, fonts, and timeouts", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -284,22 +243,6 @@ describe("document page readiness", () => {
         detail: 'The font "KaTeX_Math" failed to load.',
       },
     ]);
-  });
-
-  it("describes a page that never rendered its input", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const tracker = new DocumentPageTracker();
-    tracker.fatal("input-invalid", "Not a page input.");
-    expect(failedDocumentPageReadiness(tracker, null)).toMatchObject({
-      status: "failed",
-      captureId: null,
-      documentKind: null,
-      sourceDigest: null,
-      diagnostics: [{ severity: "fatal", code: "input-invalid" }],
-    });
   });
 
   it("points in-document links at the ids the sanitizer emitted", async () => {

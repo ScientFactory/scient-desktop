@@ -50,11 +50,18 @@ export function mathMarkdownCopySource(tex: string, displayMode: boolean): strin
   return displayMode ? `$$\n${tex}\n$$\n\n` : `$$${tex}$$`;
 }
 
+/** Where a chat formula was written in its message; read aloud tints it while saying it. */
+export interface ScientMathReadAloudRange {
+  readonly start: number;
+  readonly end: number;
+}
+
 interface ScientMathProps {
   tex: string;
   displayMode: boolean;
   isStreaming: boolean;
   focusable: boolean;
+  readAloudRange?: ScientMathReadAloudRange | undefined;
 }
 
 // SCIENT-FORK:START — shared clipboard metadata and keyboard access stay on the Scient surface.
@@ -82,12 +89,15 @@ function mathSurfaceProps(
   displayMode: boolean,
   scrollable: boolean,
   resolve: MessageResolver,
+  readAloudRange: ScientMathReadAloudRange | undefined,
 ) {
   return {
     className: displayMode ? "scient-math-display" : "scient-math-inline",
     dir: "ltr" as const,
     "data-markdown-math": displayMode ? "display" : "inline",
     "data-markdown-copy": mathMarkdownCopySource(tex, displayMode),
+    "data-math-start": readAloudRange?.start,
+    "data-math-end": readAloudRange?.end,
     role: scrollable ? "group" : undefined,
     tabIndex: scrollable ? 0 : undefined,
     "aria-label": scrollable
@@ -99,10 +109,15 @@ function mathSurfaceProps(
 }
 
 /** Loading and unsupported TeX retain the same atomic source-copy surface. */
-function ScientMathLiteral({ tex, displayMode, focusable }: Omit<ScientMathProps, "isStreaming">) {
+function ScientMathLiteral({
+  tex,
+  displayMode,
+  focusable,
+  readAloudRange,
+}: Omit<ScientMathProps, "isStreaming">) {
   const { ref, scrollable, resolve } = useMathOverflow<HTMLElement>(focusable, tex);
   return (
-    <code ref={ref} {...mathSurfaceProps(tex, displayMode, scrollable, resolve)}>
+    <code ref={ref} {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange)}>
       {`$$${tex}$$`}
     </code>
   );
@@ -113,20 +128,22 @@ function ScientMathHtml({
   tex,
   displayMode,
   focusable,
+  readAloudRange,
 }: Omit<ScientMathProps, "isStreaming"> & { html: string }) {
   const { ref, scrollable, resolve } = useMathOverflow<HTMLSpanElement>(focusable, html);
   // KaTeX's escaped, untrusted-command-disabled output is the only injected markup.
   return (
     <span
       ref={ref}
-      {...mathSurfaceProps(tex, displayMode, scrollable, resolve)}
+      {...mathSurfaceProps(tex, displayMode, scrollable, resolve, readAloudRange)}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
 }
 // SCIENT-FORK:END
 
-function UncachedScientMath({ displayMode, isStreaming, tex, focusable }: ScientMathProps) {
+function UncachedScientMath({ isStreaming, ...props }: ScientMathProps) {
+  const { tex, displayMode } = props;
   const runtime = use(getScientKatexRuntimePromise());
   // Streaming prefixes stay outside the cache. Settled math, including failed
   // parses, shares one bounded result with editor validation.
@@ -135,13 +152,14 @@ function UncachedScientMath({ displayMode, isStreaming, tex, focusable }: Scient
     : renderCachedScientMath(runtime, tex, displayMode);
 
   if (html === null) {
-    return <ScientMathLiteral tex={tex} displayMode={displayMode} focusable={focusable} />;
+    return <ScientMathLiteral {...props} />;
   }
-  return <ScientMathHtml html={html} tex={tex} displayMode={displayMode} focusable={focusable} />;
+  return <ScientMathHtml html={html} {...props} />;
 }
 
-function ScientMath({ displayMode, isStreaming, tex, focusable }: ScientMathProps) {
-  const literal = <ScientMathLiteral tex={tex} displayMode={displayMode} focusable={focusable} />;
+function ScientMath({ isStreaming, ...props }: ScientMathProps) {
+  const { tex, displayMode } = props;
+  const literal = <ScientMathLiteral {...props} />;
 
   const cacheKey = `${displayMode}:${tex}`;
   const cachedHtml = isStreaming ? null : renderedMathCache.get(cacheKey);
@@ -149,53 +167,42 @@ function ScientMath({ displayMode, isStreaming, tex, focusable }: ScientMathProp
     return cachedHtml.html === null ? (
       literal
     ) : (
-      <ScientMathHtml
-        html={cachedHtml.html}
-        tex={tex}
-        displayMode={displayMode}
-        focusable={focusable}
-      />
+      <ScientMathHtml html={cachedHtml.html} {...props} />
     );
   }
 
   return (
     <RenderErrorBoundary resetKeys={[tex]} fallback={literal}>
       <Suspense fallback={literal}>
-        <UncachedScientMath
-          displayMode={displayMode}
-          isStreaming={isStreaming}
-          tex={tex}
-          focusable={focusable}
-        />
+        <UncachedScientMath isStreaming={isStreaming} {...props} />
       </Suspense>
     </RenderErrorBoundary>
   );
 }
 
-export function ScientInlineMath({
-  tex,
-  isStreaming = false,
-  focusable = true,
-}: {
+interface ScientMathElementProps {
   tex: string;
   isStreaming?: boolean;
   focusable?: boolean;
-}) {
+  readAloudRange?: ScientMathReadAloudRange | undefined;
+}
+
+export function ScientInlineMath({
+  isStreaming = false,
+  focusable = true,
+  ...props
+}: ScientMathElementProps) {
   return (
-    <ScientMath tex={tex} displayMode={false} isStreaming={isStreaming} focusable={focusable} />
+    <ScientMath displayMode={false} isStreaming={isStreaming} focusable={focusable} {...props} />
   );
 }
 
 export function ScientDisplayMath({
-  tex,
   isStreaming = false,
   focusable = true,
-}: {
-  tex: string;
-  isStreaming?: boolean;
-  focusable?: boolean;
-}) {
+  ...props
+}: ScientMathElementProps) {
   return (
-    <ScientMath tex={tex} displayMode={true} isStreaming={isStreaming} focusable={focusable} />
+    <ScientMath displayMode={true} isStreaming={isStreaming} focusable={focusable} {...props} />
   );
 }

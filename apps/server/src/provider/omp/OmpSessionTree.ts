@@ -4,6 +4,7 @@
  */
 import * as Effect from "effect/Effect";
 import type { OmpRpcClient } from "effect-omp-rpc/client";
+import { isRecord } from "effect-omp-rpc/schema";
 
 interface Entry {
   readonly id: string;
@@ -18,9 +19,6 @@ interface Listing {
 }
 
 type Command = OmpRpcClient["command"];
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const decodeListing = (data: unknown): Listing | undefined => {
   if (!isRecord(data) || !Array.isArray(data.entries)) return undefined;

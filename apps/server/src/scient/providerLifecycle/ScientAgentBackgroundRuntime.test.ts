@@ -11,7 +11,6 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
@@ -21,7 +20,7 @@ import { ProcessRunner } from "../../processRunner.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { ProviderRuntimeManager, type ProviderRuntimeOutcome } from "./ProviderRuntimeManager.ts";
-import { firstPickState, make, parseMeteredOutput } from "./ScientAgentBackgroundRuntime.ts";
+import { make, parseMeteredOutput } from "./ScientAgentBackgroundRuntime.ts";
 
 import {
   backgroundRuntimeAction,
@@ -165,57 +164,13 @@ describe("parseMeteredOutput", () => {
   });
 });
 
-describe("firstPickState", () => {
-  it("says whether the agent was ready, still downloading, failed or never started", () => {
-    assert.deepStrictEqual(
-      firstPickState({
-        ...scientAgent({ source: "scient_managed", managedVersion: "0.1.6" }),
-        installed: true,
-      }),
-      { state: "ready" },
-    );
-    const operation = {
-      operationId: "runtime-1",
-      action: "install" as const,
-      startedAt: "2026-11-13T00:00:00.000Z",
-      message: "Downloading.",
-      background: true,
-    };
-    assert.deepStrictEqual(
-      firstPickState(
-        scientAgent({
-          operation: {
-            ...operation,
-            status: "downloading",
-            finishedAt: null,
-            downloadedBytes: 64,
-            totalBytes: 100,
-          },
-        }),
-      ),
-      { state: "in_progress", percent: 64 },
-    );
-    assert.deepStrictEqual(
-      firstPickState(
-        scientAgent({
-          operation: { ...operation, status: "failed", finishedAt: "2026-11-13T00:01:00.000Z" },
-        }),
-      ),
-      { state: "failed" },
-    );
-    assert.deepStrictEqual(firstPickState(scientAgent()), { state: "not_started" });
-  });
-});
-
 describe("ScientAgentBackgroundRuntime", () => {
-  // The record lives in memory, so the loop's only waits are the clock and the counted calls.
+  // The record lives in memory, so the loop's only wait is the clock.
   const harness = (outcomes: ReadonlyArray<ProviderRuntimeOutcome>) =>
     Effect.gen(function* () {
-      const starts = yield* SubscriptionRef.make<ReadonlyArray<number>>([]);
       const record = yield* SubscriptionRef.make<string | null>(null);
-      const events = yield* Ref.make<ReadonlyArray<string>>([]);
       const queue = [...outcomes];
-      const service = yield* make().pipe(
+      yield* make().pipe(
         Effect.provide(
           Layer.mergeAll(
             Layer.mock(ProviderRegistry)({
@@ -234,15 +189,10 @@ describe("ScientAgentBackgroundRuntime", () => {
                   catalogRevision: "reviewed:1",
                   message: "Install.",
                 }),
-              startInBackground: (input) =>
-                SubscriptionRef.update(starts, (all) => [...all, input.attempt]).pipe(
-                  Effect.as(queue.shift() ?? "succeeded"),
-                ),
+              startInBackground: () => Effect.succeed(queue.shift() ?? "succeeded"),
             }),
             Layer.mock(ProcessRunner)({}),
-            Layer.mock(AnalyticsService)({
-              record: (event) => Ref.update(events, (all) => [...all, event]).pipe(Effect.as(true)),
-            }),
+            Layer.mock(AnalyticsService)({}),
             Layer.succeed(
               ScientAgentRuntimePolicy,
               ScientAgentRuntimePolicy.of({
@@ -271,24 +221,8 @@ describe("ScientAgentBackgroundRuntime", () => {
         ref: SubscriptionRef.SubscriptionRef<A>,
         done: (value: A) => boolean,
       ) => SubscriptionRef.changes(ref).pipe(Stream.filter(done), Stream.runHead, Effect.asVoid);
-      return { service, starts, record, events, awaitValue };
+      return { record, awaitValue };
     });
-
-  it.effect("installs quietly a minute after launch and backs off after a failure", () =>
-    Effect.gen(function* () {
-      const { starts, record, awaitValue } = yield* harness(["failed", "succeeded"]);
-      yield* TestClock.adjust("59 seconds");
-      assert.deepStrictEqual(yield* SubscriptionRef.get(starts), []);
-      yield* TestClock.adjust("1 second");
-      yield* awaitValue(record, (text) => text?.includes('"count":1') === true);
-      assert.deepStrictEqual(yield* SubscriptionRef.get(starts), [1]);
-      yield* TestClock.adjust("4 minutes");
-      assert.deepStrictEqual(yield* SubscriptionRef.get(starts), [1]);
-      yield* TestClock.adjust("1 minute");
-      yield* awaitValue(starts, (all) => all.length === 2);
-      assert.deepStrictEqual(yield* SubscriptionRef.get(starts), [1, 2]);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
 
   it.effect("remembers that the user cancelled a background install", () =>
     Effect.gen(function* () {
@@ -298,15 +232,6 @@ describe("ScientAgentBackgroundRuntime", () => {
       assert.deepStrictEqual(JSON.parse((yield* SubscriptionRef.get(record))!), {
         userStopped: true,
       });
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("records the first pick once per installation", () =>
-    Effect.gen(function* () {
-      const { service, events } = yield* harness([]);
-      yield* service.observePick(INSTANCE);
-      yield* service.observePick(INSTANCE);
-      assert.deepStrictEqual(yield* Ref.get(events), ["provider.runtime.first_pick"]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

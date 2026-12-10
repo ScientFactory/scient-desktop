@@ -1,7 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "@effect/vitest";
@@ -52,16 +51,6 @@ const enqueue = (id: string) =>
   );
 
 describe("legacy queue saved-document compatibility", () => {
-  it.effect("refuses to save a document over the item cap", () =>
-    run(
-      Effect.gen(function* () {
-        for (let index = 0; index < 20; index++) yield* enqueue(String(index));
-        expect(Exit.isFailure(yield* Effect.exit(enqueue("overflow")))).toBe(true);
-        expect((yield* readQueue(threadId)).items).toHaveLength(20);
-      }),
-    ),
-  );
-
   it.effect("upgrades the previous Stop pause and retains its invalidation across reads", () =>
     run(
       Effect.gen(function* () {

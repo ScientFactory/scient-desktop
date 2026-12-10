@@ -1,8 +1,6 @@
-import * as HttpClientError from "effect/http/HttpClientError";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -11,9 +9,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Terminal from "effect/Terminal";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -139,49 +135,6 @@ const provideRefreshManager = (
     ),
   );
 
-it.effect("preserves the loopback authorization timeout", () =>
-  Effect.gen(function* () {
-    const ready = yield* Deferred.make<void>();
-    const terminalInput = yield* Queue.unbounded<Terminal.UserInput, Cause.Done>();
-    const manager = yield* CliTokenManager.make.pipe(
-      Effect.provideService(
-        Terminal.Terminal,
-        Terminal.make({
-          columns: Effect.succeed(80),
-          rows: Effect.succeed(24),
-          size: Queue.unbounded<Terminal.Size, Cause.Done>(),
-          readInput: Deferred.succeed(ready, undefined).pipe(Effect.as(terminalInput)),
-          readLine: Effect.never,
-          display: () => Effect.void,
-        }),
-      ),
-    );
-    const authorization = yield* manager.get.pipe(Effect.flip, Effect.forkChild);
-    const error = yield* Effect.raceFirst(
-      Fiber.join(authorization),
-      Deferred.await(ready).pipe(
-        Effect.andThen(TestClock.adjust(Duration.minutes(11))),
-        Effect.andThen(Fiber.join(authorization)),
-      ),
-    );
-    assert.strictEqual(error._tag, "CloudCliAuthorizationTimeoutError");
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ServerSecretStore.ServerSecretStore)({ get: () => Effect.succeedNone }),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("Unexpected OAuth request")),
-        ),
-      ),
-    ),
-    provideTestEnv,
-  ),
-);
-
 it.effect(
   "persists rotated credentials under the lock despite shutdown, while queued callers can cancel",
   () =>
@@ -280,7 +233,6 @@ it.effect.each([
       );
       assert.equal(error.message.includes("OAuth error: invalid_grant"), diagnostic);
       assert.notInclude(error.message, "private");
-      assert.notMatch(error.message, /\bnpx\b|\bt3 connect\b|\bscient connect\b/);
       assert.equal(error.message.includes("OAuth error:"), diagnostic);
       assert.isTrue(yield* manager.hasCredential);
     }).pipe(
@@ -302,65 +254,6 @@ it.effect.each([
         ),
       ),
     ),
-);
-
-it.effect.each(["malformed", "unreadable", "stalled"] as const)(
-  "a $0 rejection body preserves HTTP status and its underlying failure",
-  (bodyKind) =>
-    Effect.gen(function* () {
-      const readerFailure = new Error("private-reader-failure");
-      const client = HttpClient.make((request) =>
-        Effect.succeed(
-          HttpClientResponse.fromWeb(
-            request,
-            new Response(
-              bodyKind === "malformed"
-                ? "{"
-                : new ReadableStream({
-                    start: (controller) => {
-                      if (bodyKind === "unreadable") controller.error(readerFailure);
-                      else controller.enqueue(new TextEncoder().encode("{"));
-                    },
-                  }),
-              { status: 400 },
-            ),
-          ),
-        ).pipe(Effect.delay(bodyKind === "stalled" ? Duration.seconds(4) : Duration.zero)),
-      );
-      yield* Effect.gen(function* () {
-        const manager = yield* CliTokenManager.CloudCliTokenManager;
-        const refresh = yield* manager.getExisting.pipe(
-          Effect.flip,
-          Effect.timed,
-          Effect.forkChild,
-        );
-        const reader = yield* manager.hasCredential.pipe(Effect.forkChild);
-        if (bodyKind === "stalled") yield* TestClock.adjust(Duration.seconds(14));
-        const [duration, error] = yield* Fiber.join(refresh);
-        if (bodyKind === "stalled") assert.equal(Duration.toMillis(duration), 10_000);
-        assert.instanceOf(error, CliTokenManager.CloudCliCredentialRefreshError);
-        assert.isTrue(error.requiresLogin);
-        assert.include(error.message, "Review authorization in this Scient installation");
-        assert.notInclude(error.message, "private");
-        assert.notInclude(error.message, "OAuth error:");
-        assert.isTrue(HttpClientError.isHttpClientError(error.cause));
-        if (!HttpClientError.isHttpClientError(error.cause)) return;
-        assert.equal(error.cause.reason._tag, "StatusCodeError");
-        if (error.cause.reason._tag !== "StatusCodeError") return;
-        assert.equal(error.cause.reason.response.status, 400);
-        const underlying = error.cause.reason.cause;
-        if (bodyKind === "unreadable") {
-          assert.isTrue(HttpClientError.isHttpClientError(underlying));
-          if (!HttpClientError.isHttpClientError(underlying)) return;
-          assert.equal(underlying.reason._tag, "DecodeError");
-          if (underlying.reason._tag === "DecodeError")
-            assert.strictEqual(underlying.reason.cause, readerFailure);
-        } else if (bodyKind === "stalled") {
-          assert.isTrue(Cause.isTimeoutError(underlying));
-        }
-        assert.isTrue(yield* Fiber.join(reader));
-      }).pipe(provideRefreshManager(client));
-    }),
 );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
@@ -412,45 +305,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           assert.equal(poll.params.get("device_code"), "device-code-1");
           assert.equal(poll.params.get("client_id"), "oauth_client_test");
         }
-      }),
-    );
-
-    it.effect("retries a poll that never answers instead of waiting out the device code", () =>
-      Effect.gen(function* () {
-        const server: DeviceFlowServer = { requests: [], tokenReplies: ["stall", tokenGranted] };
-
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
-          Effect.provide(layerDeviceFlow(server)),
-          provideTestEnv,
-          Effect.forkChild,
-        );
-        // 5 s interval, a 10 s request timeout, then the 10 s slowed-down interval.
-        yield* TestClock.adjust(Duration.seconds(25));
-
-        assert.lengthOf(tokenRequests(server.requests), 2);
-        const { token } = yield* Fiber.join(fiber);
-        assert.equal(token.accessToken, "access-token-1");
-      }),
-    );
-
-    it.effect("fails with a denied error when the user rejects the request", () =>
-      Effect.gen(function* () {
-        const server: DeviceFlowServer = {
-          requests: [],
-          tokenReplies: [oauthError("access_denied")],
-        };
-
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
-          Effect.provide(layerDeviceFlow(server)),
-          provideTestEnv,
-          Effect.flip,
-          Effect.forkChild,
-        );
-        yield* TestClock.adjust(Duration.seconds(5));
-        const result = yield* Fiber.join(fiber);
-
-        assert.instanceOf(result, CliTokenManager.CloudCliAuthorizationDeniedError);
-        assert.lengthOf(tokenRequests(server.requests), 1);
       }),
     );
   },

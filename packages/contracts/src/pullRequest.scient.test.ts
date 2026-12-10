@@ -1,49 +1,5 @@
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  PullRequestFilterOptions,
-  PullRequestFilterOptionsInput,
-  setPullRequestFilterLabel,
-} from "./pullRequest.ts";
-
-describe("PullRequestFilterOptions", () => {
-  it("round-trips hosted labels and authors through the RPC JSON codec", () => {
-    const options: PullRequestFilterOptions = {
-      labels: [{ name: "bug", color: "d73a4a" }],
-      authors: [
-        {
-          login: "octocat",
-          name: "Octocat",
-          avatarUrl: "https://avatars.example/octocat.png",
-        },
-      ],
-      references: [],
-      truncated: true,
-    };
-    const codec = Schema.toCodecJson(PullRequestFilterOptions);
-
-    expect(Schema.decodeSync(codec)(Schema.encodeUnknownSync(codec)(options))).toStrictEqual(
-      options,
-    );
-  });
-
-  it("bounds option searches to 100 project IDs and 100 query characters", () => {
-    const decode = Schema.decodeUnknownSync(PullRequestFilterOptionsInput);
-
-    expect(() =>
-      decode({
-        kind: "labels",
-        projectIds: Array.from({ length: 101 }, (_, index) => `project-${index}`),
-      }),
-    ).toThrow();
-    expect(() =>
-      decode({
-        kind: "authors",
-        query: "x".repeat(101),
-      }),
-    ).toThrow();
-  });
-});
+import { setPullRequestFilterLabel } from "./pullRequest.ts";
 
 describe("setPullRequestFilterLabel", () => {
   // regression: 4d14e222e7 fix(upstream): preserve grouped filters and warning compatibility

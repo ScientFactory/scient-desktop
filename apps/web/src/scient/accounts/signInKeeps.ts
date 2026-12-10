@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   ACCOUNTS_PROTOCOL_1,
   ThreadId,
@@ -9,6 +8,7 @@ import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import { runtimeTab } from "./accountAutofill";
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 
 /**
  * What the user types in a tab where Scient runs their sign-in goes to that attempt, which keeps it
@@ -31,23 +31,15 @@ export function watchSignInKeeps(
       (item) => item.threadId === tab.threadId && item.tabId === tab.tabId,
     );
     if ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_1 || !attempt) return;
-    void runAtomCommand(
-      registry,
-      accountsState.keepTyped,
-      {
-        environmentId,
-        input: {
-          attemptId: attempt.attemptId,
-          threadId: ThreadId.make(tab.threadId),
-          tabId: tab.tabId,
-          origin: capture.url,
-          path: capture.path,
-          step: capture.step,
-          username: capture.username,
-          password: capture.password,
-        },
-      },
-      { reportFailure: false },
-    ).catch(() => undefined);
+    void runQuietly(registry, accountsState.keepTyped, environmentId, {
+      attemptId: attempt.attemptId,
+      threadId: ThreadId.make(tab.threadId),
+      tabId: tab.tabId,
+      origin: capture.url,
+      path: capture.path,
+      step: capture.step,
+      username: capture.username,
+      password: capture.password,
+    }).catch(() => undefined);
   });
 }

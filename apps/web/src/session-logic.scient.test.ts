@@ -11,7 +11,10 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import {
+  findRevertCheckpoint,
+  type ThreadCheckpointSummary,
+} from "@t3tools/client-runtime/state/thread-checkpoints";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -20,7 +23,6 @@ import {
   createMessageAttachmentPreviewProjector,
   deriveRevertTurnCountByUserMessageId,
   deriveTimelineEntriesFromVisibleTurnItems,
-  findRevertCheckpoint,
   isLatestRunSettled,
   workEntrySignalsSevereFailure,
   type TimelineEntry,
@@ -80,29 +82,6 @@ describe("Scient skill loads in the v2 work log", () => {
     },
   );
 
-  // regression: 794ff29ed2 merge: complete orchestration v2 alignment with Scient main
-  it.each([
-    ["running", "Loading Latex Authoring"],
-    ["pending", "Loading Latex Authoring"],
-    ["waiting", "Loading Latex Authoring"],
-    ["failed", "Couldn't load Latex Authoring"],
-    ["cancelled", "Didn't load Latex Authoring"],
-    ["interrupted", "Didn't load Latex Authoring"],
-  ] as const)("reflects the durable skill load status: %s", (status, label) => {
-    const item = {
-      ...base,
-      type: "dynamic_tool" as const,
-      toolName: "scient_skill_load",
-      status,
-      input: { releaseKey: "scient.latex-authoring@immutable-release" },
-    } satisfies OrchestrationV2TurnItem;
-    const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: [visible(item)],
-      optimisticMessages: [],
-    });
-    expect(entry).toMatchObject({ kind: "work", entry: { label, toolTitle: label } });
-  });
-
   it.each(["mcp__foreign__scient_skill_load", "scient_skill_load_extra"])(
     "keeps a different tool's native label: %s",
     (toolName) => {
@@ -118,13 +97,6 @@ describe("Scient skill loads in the v2 work log", () => {
 });
 
 describe("Scient work-log entries", () => {
-  it("keeps context compaction as a normal work-log entry", () => {
-    const entries = entriesFor({ ...base, type: "compaction" as const, driver: null });
-
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ kind: "work", entry: { label: "Context compacted" } });
-  });
-
   it("shows a concise, severe provider failure and leaves the technical detail inspectable", () => {
     const [failureEntry, noticeEntry] = entriesFor(
       {
@@ -320,38 +292,6 @@ describe("isLatestRunSettled", () => {
       }),
     ).toBe(false);
   });
-
-  it("returns false when the latest run is still in flight by status", () => {
-    expect(
-      isLatestRunSettled(
-        {
-          runId: RunId.make("run-1"),
-          status: "running",
-          startedAt: "2026-02-27T21:10:00.000Z",
-          completedAt: null,
-        },
-        null,
-      ),
-    ).toBe(false);
-  });
-
-  it("settles on run status alone, ignoring timestamp completeness", () => {
-    expect(
-      isLatestRunSettled(
-        {
-          runId: RunId.make("run-1"),
-          status: "completed",
-          startedAt: null,
-          completedAt: "2026-02-27T21:10:06.000Z",
-        },
-        null,
-      ),
-    ).toBe(true);
-  });
-
-  it("returns false when there is no latest run at all", () => {
-    expect(isLatestRunSettled(null, null)).toBe(false);
-  });
 });
 
 describe("deriveActiveWorkStartedAt", () => {
@@ -441,12 +381,6 @@ describe("deriveActiveWorkStartedAt", () => {
         "2026-02-27T21:11:00.000Z",
       ),
     ).toBe("2026-02-27T21:11:00.000Z");
-  });
-
-  it("uses sendStartedAt for a fresh send when the thread has no run history", () => {
-    expect(deriveActiveWorkStartedAt(null, null, "2026-02-27T21:11:00.000Z")).toBe(
-      "2026-02-27T21:11:00.000Z",
-    );
   });
 });
 

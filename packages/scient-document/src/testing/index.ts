@@ -1,6 +1,4 @@
 export {
-  runStressScenario,
-  totalStressStats,
   type StressDocumentFormat,
   type StressEdit,
   type StressOwner,

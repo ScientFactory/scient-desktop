@@ -249,7 +249,7 @@ function homeSectionRows(available: number): number {
 function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const gt = useGT();
   const messages = useMessages();
-  const { environmentId, catalog, catalogError, inventory, providers } = useExtensionsEnvironment();
+  const { catalog, catalogError, inventory } = useExtensionsEnvironment();
   const prefetchCategory = usePrefetchCategory();
   const builtIns = inventory?.plugins.filter((plugin) => plugin.origin === "built-in") ?? [];
   return (
@@ -339,16 +339,7 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
         </ExtensionsSection>
       ) : null}
       {showsKind(kind, "plugins") ? <ProviderStoreShelves /> : null}
-      {showsKind(kind, "skills") ? (
-        <>
-          <ExtensionsSection title={<ScientSkillsTitle />}>
-            <ScientSkillsLibrary environmentId={environmentId} providers={providers} />
-          </ExtensionsSection>
-          <ExtensionsSection title={gt`Agent skills`}>
-            <AgentSkills environmentId={environmentId} providers={providers} />
-          </ExtensionsSection>
-        </>
-      ) : null}
+      {showsKind(kind, "skills") ? <SkillSections /> : null}
     </SettingsSearchTarget>
   );
 }
@@ -423,7 +414,8 @@ function DiscoverSearchResults({
   );
 }
 
-function SkillSearchResults({ query }: { readonly query: string }) {
+/** Scient's skills, then each agent's; a query narrows both. */
+function SkillSections({ query = "" }: { readonly query?: string }) {
   const gt = useGT();
   const { environmentId, providers } = useExtensionsEnvironment();
   return (
@@ -468,7 +460,7 @@ function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
         <>
           {kind === "skills" ? null : <DiscoverSearchResults query={query} kind={kind} />}
           {showsKind(kind, "plugins") ? <ProviderStoreShelves query={query} /> : null}
-          {showsKind(kind, "skills") ? <SkillSearchResults query={query} /> : null}
+          {showsKind(kind, "skills") ? <SkillSections query={query} /> : null}
           <AddYourOwn variant="link" kind={kind} />
         </>
       ) : (

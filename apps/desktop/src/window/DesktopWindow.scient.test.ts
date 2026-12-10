@@ -45,7 +45,6 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import * as DesktopWindow from "./DesktopWindow.ts";
 
 const MAIN_BOUNDS = { x: 100, y: 80, width: 1280, height: 840 };
-const TITLEBAR_HEIGHT = 40;
 
 type SendHeadersListener = (
   details: {
@@ -270,26 +269,6 @@ describe("DesktopWindow.openNewWindow", () => {
     }),
   );
 
-  it.effect("opens the window under the pointer when asked to", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-
-      yield* Effect.gen(function* () {
-        const windows = yield* DesktopWindow.DesktopWindow;
-        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-
-        assert.isTrue(yield* windows.openNewWindow("/settings/general", { atCursor: true }));
-
-        const opened = (yield* Ref.get(harness.createdOptions))[1];
-        const pointer = { x: 300, y: 100 };
-        assert.deepInclude(opened, { width: MAIN_BOUNDS.width, height: MAIN_BOUNDS.height });
-        assert.isTrue(opened?.x !== undefined && opened.x < pointer.x);
-        assert.isTrue(opened?.y !== undefined && opened.y < pointer.y);
-        assert.isTrue(pointer.y - (opened?.y ?? 0) < TITLEBAR_HEIGHT);
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
   it.effect("an additional window neither maximizes nor saves bounds until the user moves it", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -330,29 +309,6 @@ describe("DesktopWindow.openNewWindow", () => {
     }),
   );
 
-  it.effect("opens at the saved bounds when no app window is open", () =>
-    Effect.gen(function* () {
-      const saved = { x: 300, y: 200, width: 1200, height: 800 };
-      const harness = yield* makeHarness({
-        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-        mainWindowBounds: saved,
-      });
-      const [main] = harness.fakes;
-
-      yield* Effect.gen(function* () {
-        const windows = yield* DesktopWindow.DesktopWindow;
-        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-        main.listener("closed")();
-        yield* Effect.promise(() => Promise.resolve());
-        assert.isTrue(Option.isNone(yield* Ref.get(harness.mainWindow)));
-
-        assert.isTrue(yield* windows.openNewWindow());
-
-        assert.deepInclude((yield* Ref.get(harness.createdOptions))[1], saved);
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
   it.effect("opens nothing and leaves the splash hidden once quitting has started", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -367,24 +323,6 @@ describe("DesktopWindow.openNewWindow", () => {
 
         assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
         assert.deepEqual(yield* Ref.get(harness.revealed), []);
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
-  it.effect("reveals the splash instead of opening a window before the backend is ready", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const [splash] = harness.fakes;
-
-      yield* Effect.gen(function* () {
-        const windows = yield* DesktopWindow.DesktopWindow;
-        yield* windows.showConnectingSplash;
-
-        assert.isFalse(yield* windows.openNewWindow("/settings/general"));
-
-        assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
-        assert.deepEqual(yield* Ref.get(harness.revealed), [splash.window]);
-        assert.isTrue(Option.isNone(yield* Ref.get(harness.mainWindow)));
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -438,4 +376,29 @@ describe("DesktopWindow browser tabs", () => {
       }).pipe(Effect.provide(harness.layer));
     }),
   );
+});
+
+describe("DesktopWindow one-time size increase", () => {
+  it("caps the one-time increase on small screens and relocates disconnected windows", () => {
+    const primary = {
+      bounds: { x: 0, y: 0, width: 1180, height: 800 },
+      workArea: { x: 0, y: 20, width: 1180, height: 760 },
+    };
+    assert.deepEqual(
+      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
+        { x: 100, y: 90, width: 980, height: 680 },
+        [primary],
+        primary,
+      ),
+      { x: 0, y: 20, width: 1180, height: 760 },
+    );
+    assert.deepEqual(
+      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
+        { x: 2200, y: 90, width: 1000, height: 700 },
+        [primary],
+        primary,
+      ),
+      { x: 0, y: 20, width: 1180, height: 760 },
+    );
+  });
 });

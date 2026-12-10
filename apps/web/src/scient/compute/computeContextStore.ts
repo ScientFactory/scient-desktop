@@ -57,22 +57,25 @@ export interface ComputeContextBinding {
   readonly borrowed?: true | undefined;
 }
 
+interface ComputeContextSurfaceInput {
+  readonly contextId: ComputeContextId;
+  readonly parentContextId?: ComputeContextId;
+  readonly batchRunId?: AnalysisRunId;
+  readonly startedAt?: string;
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  /** Defaults to the context id. */
+  readonly ownerKey?: string;
+  readonly relativePath?: string | null;
+}
+
 interface ComputeContextStoreState {
   readonly bindings: Readonly<Record<string, ComputeContextBinding>>;
   observeSession: (
     contextId: ComputeContextId,
     session: Pick<ComputeSessionRecord, "sessionId" | "generation" | "status">,
   ) => void;
-  ensureContext: (input: {
-    readonly contextId: ComputeContextId;
-    readonly parentContextId?: ComputeContextId;
-    readonly batchRunId?: AnalysisRunId;
-    readonly startedAt?: string;
-    readonly environmentId: EnvironmentId;
-    readonly cwd: string;
-    readonly ownerKey: string;
-    readonly relativePath?: string | null;
-  }) => ComputeContextBinding;
+  ensureContext: (input: ComputeContextSurfaceInput) => ComputeContextBinding;
   reserveSession: (input: {
     readonly contextId: ComputeContextId;
     readonly sessionId: ComputeSessionId;
@@ -116,7 +119,7 @@ interface ComputeContextStoreState {
   removeContext: (contextId: ComputeContextId) => boolean;
 }
 
-const INITIAL_GENERATION = ComputeSessionGeneration.make(1);
+export const INITIAL_COMPUTE_CONTEXT_GENERATION = ComputeSessionGeneration.make(1);
 const COMPUTE_CONTEXT_STORAGE_KEY = "scient:compute-context-bindings:v1";
 const MAX_TERMINAL_COMPUTE_CONTEXT_BINDINGS = 64;
 
@@ -173,19 +176,16 @@ const decodeComputeContextBinding = Schema.decodeUnknownOption(
   PersistedComputeContextBindingSchema,
 );
 
-function isBoundedStoredString(value: string, maxLength: number): boolean {
-  return value.length > 0 && value.length <= maxLength;
-}
-
 function pruneTerminalBindings(
   bindings: Readonly<Record<string, ComputeContextBinding>>,
 ): Record<string, ComputeContextBinding> {
+  const parentIds = new Set(Object.values(bindings).map((binding) => binding.parentContextId));
   const terminalIds = Object.entries(bindings)
     .filter(
       ([, binding]) =>
         binding.lifecycle === "terminal" &&
         binding.parentContextId === undefined &&
-        !Object.values(bindings).some((child) => child.parentContextId === binding.contextId),
+        !parentIds.has(binding.contextId),
     )
     .map(([contextId]) => contextId);
   if (terminalIds.length <= MAX_TERMINAL_COMPUTE_CONTEXT_BINDINGS) return { ...bindings };
@@ -207,17 +207,8 @@ export function migratePersistedComputeContextState(persistedState: unknown): {
     const decodedBinding = decodeComputeContextBinding(rawBinding);
     if (Option.isNone(decodedBinding)) continue;
     const binding = decodedBinding.value;
-    if (
-      key !== binding.contextId ||
-      !isBoundedStoredString(key, MAX_COMPUTE_CONTEXT_ID_LENGTH) ||
-      !isBoundedStoredString(binding.cwd, MAX_COMPUTE_CONTEXT_PATH_LENGTH) ||
-      !isBoundedStoredString(binding.ownerKey, MAX_COMPUTE_CONTEXT_OWNER_KEY_LENGTH) ||
-      (binding.relativePath !== null &&
-        !isBoundedStoredString(binding.relativePath, MAX_COMPUTE_CONTEXT_PATH_LENGTH)) ||
-      (binding.closeError !== null && binding.closeError.length > 4096)
-    ) {
-      continue;
-    }
+    // The schema bounds every field, but it allows an empty relativePath.
+    if (key !== binding.contextId || binding.relativePath === "") continue;
     bindings[key] = binding;
   }
   return { bindings: pruneTerminalBindings(bindings) };
@@ -239,16 +230,9 @@ export function computeFileContextId(input: {
   );
 }
 
-export function computeContextBindingForSurface(input: {
-  readonly contextId: ComputeContextId;
-  readonly parentContextId?: ComputeContextId;
-  readonly batchRunId?: AnalysisRunId;
-  readonly startedAt?: string;
-  readonly environmentId: EnvironmentId;
-  readonly cwd: string;
-  readonly ownerKey?: string;
-  readonly relativePath?: string | null;
-}): ComputeContextBinding {
+export function computeContextBindingForSurface(
+  input: ComputeContextSurfaceInput,
+): ComputeContextBinding {
   return {
     contextId: input.contextId,
     ...(input.parentContextId === undefined ? {} : { parentContextId: input.parentContextId }),
@@ -297,16 +281,29 @@ const computeContextStorage = createMergingStorage(
   },
 );
 
-function updateBinding(
-  state: ComputeContextStoreState,
+/**
+ * Applies one guarded change to a binding. `next` returns the fields to change, or null to
+ * refuse; a refusal or a missing binding returns false and leaves the state object as it was.
+ */
+function transitionBinding(
+  set: (update: (state: ComputeContextStoreState) => Partial<ComputeContextStoreState>) => void,
   contextId: ComputeContextId,
-  update: (binding: ComputeContextBinding) => ComputeContextBinding,
-): Partial<ComputeContextStoreState> | null {
-  const current = state.bindings[contextId];
-  if (current === undefined) return null;
-  const next = update(current);
-  if (next === current) return null;
-  return { bindings: { ...state.bindings, [contextId]: next } };
+  next: (
+    current: ComputeContextBinding,
+    bindings: ComputeContextBindings,
+  ) => Partial<ComputeContextBinding> | null,
+  prune = false,
+): boolean {
+  let changed = false;
+  set((state) => {
+    const current = state.bindings[contextId];
+    const patch = current === undefined ? null : next(current, state.bindings);
+    if (current === undefined || patch === null) return state;
+    changed = true;
+    const bindings = { ...state.bindings, [contextId]: { ...current, ...patch } };
+    return { bindings: prune ? pruneTerminalBindings(bindings) : bindings };
+  });
+  return changed;
 }
 
 export const useComputeContextStore = create<ComputeContextStoreState>()(
@@ -316,37 +313,30 @@ export const useComputeContextStore = create<ComputeContextStoreState>()(
       // Observation never starts, stops, or replays work. Reconcile a restored
       // owner with server facts, but only explicit close may confirm cleanup.
       observeSession: (contextId, session) => {
-        set((state) => {
-          const current = state.bindings[contextId];
-          if (
-            current === undefined ||
-            current.sessionId !== session.sessionId ||
-            current.generation === null ||
-            session.generation < current.generation ||
-            current.lifecycle === "closing" ||
-            current.lifecycle === "close-failed" ||
-            current.lifecycle === "terminal"
-          )
-            return state;
-          const lifecycle = TERMINAL_COMPUTE_SESSION_STATUSES.has(session.status)
-            ? "terminal"
-            : session.status === "starting"
-              ? "starting"
-              : "live";
-          if (current.lifecycle === lifecycle && current.generation === session.generation)
-            return state;
-          return {
-            bindings: pruneTerminalBindings({
-              ...state.bindings,
-              [contextId]: {
-                ...current,
-                generation: session.generation,
-                lifecycle,
-                closeError: null,
-              },
-            }),
-          };
-        });
+        transitionBinding(
+          set,
+          contextId,
+          (current) => {
+            if (
+              current.sessionId !== session.sessionId ||
+              current.generation === null ||
+              session.generation < current.generation ||
+              current.lifecycle === "closing" ||
+              current.lifecycle === "close-failed" ||
+              current.lifecycle === "terminal"
+            )
+              return null;
+            const lifecycle = TERMINAL_COMPUTE_SESSION_STATUSES.has(session.status)
+              ? "terminal"
+              : session.status === "starting"
+                ? "starting"
+                : "live";
+            if (current.lifecycle === lifecycle && current.generation === session.generation)
+              return null;
+            return { generation: session.generation, lifecycle, closeError: null };
+          },
+          true,
+        );
       },
       ensureContext: (input) => {
         const existing = get().bindings[input.contextId];
@@ -357,247 +347,111 @@ export const useComputeContextStore = create<ComputeContextStoreState>()(
         }));
         return binding;
       },
-      reserveSession: (input) => {
-        let reserved = false;
-        set((state) => {
-          const current = state.bindings[input.contextId];
+      reserveSession: (input) =>
+        transitionBinding(set, input.contextId, (current, bindings) => {
           const parent =
-            current?.parentContextId === undefined
-              ? undefined
-              : state.bindings[current.parentContextId];
+            current.parentContextId === undefined ? undefined : bindings[current.parentContextId];
           if (
-            current?.parentContextId !== undefined &&
-            (parent === undefined ||
-              parent.lifecycle === "closing" ||
-              parent.lifecycle === "close-failed")
-          )
-            return state;
-          if (
-            current === undefined ||
+            (current.parentContextId !== undefined &&
+              (parent === undefined ||
+                parent.lifecycle === "closing" ||
+                parent.lifecycle === "close-failed")) ||
             current.lifecycle === "live" ||
             current.lifecycle === "closing" ||
-            current.lifecycle === "close-failed"
-          ) {
-            return state;
-          }
-          if (current.lifecycle === "starting" && current.sessionId !== input.sessionId) {
-            return state;
-          }
-          reserved = true;
+            current.lifecycle === "close-failed" ||
+            (current.lifecycle === "starting" && current.sessionId !== input.sessionId)
+          )
+            return null;
           return {
-            bindings: {
-              ...state.bindings,
-              [input.contextId]: {
-                ...current,
-                sessionId: input.sessionId,
-                generation: input.generation ?? INITIAL_GENERATION,
-                lifecycle: "starting",
-                closeError: null,
-                borrowed: undefined,
-              },
-            },
+            sessionId: input.sessionId,
+            generation: input.generation ?? INITIAL_COMPUTE_CONTEXT_GENERATION,
+            lifecycle: "starting",
+            closeError: null,
+            borrowed: undefined,
           };
-        });
-        return reserved;
-      },
-      borrowSession: (input) => {
-        let borrowed = false;
-        set((state) => {
-          const current = state.bindings[input.contextId];
+        }),
+      borrowSession: (input) =>
+        transitionBinding(set, input.contextId, (current) => {
           if (
-            current === undefined ||
             current.parentContextId !== undefined ||
             current.lifecycle === "starting" ||
             current.lifecycle === "live" ||
             current.lifecycle === "closing" ||
             current.lifecycle === "close-failed"
           )
-            return state;
-          borrowed = true;
+            return null;
           return {
-            bindings: {
-              ...state.bindings,
-              [input.contextId]: {
-                ...current,
-                sessionId: input.sessionId,
-                generation: input.generation,
-                lifecycle: "live",
-                closeError: null,
-                borrowed: true,
-              },
-            },
+            sessionId: input.sessionId,
+            generation: input.generation,
+            lifecycle: "live",
+            closeError: null,
+            borrowed: true,
           };
-        });
-        return borrowed;
-      },
+        }),
       releaseBorrowedSession: (contextId) => {
-        set((state) => {
-          const current = state.bindings[contextId];
-          if (current?.borrowed !== true) return state;
-          return {
-            bindings: {
-              ...state.bindings,
-              [contextId]: {
-                ...current,
+        transitionBinding(set, contextId, (current) =>
+          current.borrowed !== true
+            ? null
+            : {
                 sessionId: null,
                 generation: null,
                 lifecycle: "unbound",
                 closeError: null,
                 borrowed: undefined,
               },
-            },
-          };
-        });
+        );
       },
-      releasePendingReservation: (input) => {
-        let released = false;
-        set((state) => {
-          const current = state.bindings[input.contextId];
-          if (
-            current === undefined ||
-            current.lifecycle !== "starting" ||
+      releasePendingReservation: (input) =>
+        transitionBinding(set, input.contextId, (current) =>
+          current.lifecycle !== "starting" ||
+          current.sessionId !== input.sessionId ||
+          current.generation !== input.generation
+            ? null
+            : { sessionId: null, generation: null, lifecycle: "unbound", closeError: null },
+        ),
+      bindSession: (input) =>
+        transitionBinding(set, input.contextId, (current) =>
+          current.sessionId !== input.sessionId ||
+          current.lifecycle === "closing" ||
+          current.lifecycle === "close-failed" ||
+          current.lifecycle === "terminal"
+            ? null
+            : { generation: input.generation, lifecycle: "live", closeError: null },
+        ),
+      updateClosingGeneration: (input) =>
+        transitionBinding(set, input.contextId, (current) =>
+          current.sessionId !== input.sessionId || current.lifecycle !== "closing"
+            ? null
+            : { generation: input.generation },
+        ),
+      markSessionTerminal: (input) =>
+        transitionBinding(
+          set,
+          input.contextId,
+          (current) =>
             current.sessionId !== input.sessionId ||
-            current.generation !== input.generation
-          ) {
-            return state;
-          }
-          released = true;
-          return {
-            bindings: {
-              ...state.bindings,
-              [input.contextId]: {
-                ...current,
-                sessionId: null,
-                generation: null,
-                lifecycle: "unbound",
-                closeError: null,
-              },
-            },
-          };
-        });
-        return released;
-      },
-      bindSession: (input) => {
-        let bound = false;
-        set((state) => {
-          const current = state.bindings[input.contextId];
-          if (
-            current === undefined ||
-            current.sessionId !== input.sessionId ||
-            current.lifecycle === "closing" ||
+            current.generation !== input.generation ||
             current.lifecycle === "close-failed" ||
-            current.lifecycle === "terminal"
-          ) {
-            return state;
-          }
-          bound = true;
-          return {
-            bindings: {
-              ...state.bindings,
-              [input.contextId]: {
-                ...current,
-                generation: input.generation,
-                lifecycle: "live",
+            (current.lifecycle === "closing" && input.lifecycle !== "terminal")
+              ? null
+              : { lifecycle: input.lifecycle ?? "terminal", closeError: null },
+          true,
+        ),
+      markClosing: (contextId) =>
+        transitionBinding(set, contextId, (current) =>
+          current.lifecycle === "closing" ? null : { lifecycle: "closing", closeError: null },
+        ),
+      markCloseFailed: ({ contextId, error }) =>
+        transitionBinding(set, contextId, () => ({ lifecycle: "close-failed", closeError: error })),
+      clearCloseFailure: (contextId) =>
+        transitionBinding(set, contextId, (current) =>
+          current.lifecycle !== "close-failed"
+            ? null
+            : {
+                lifecycle: current.sessionId === null ? "unbound" : "live",
                 closeError: null,
               },
-            },
-          };
-        });
-        return bound;
-      },
-      updateClosingGeneration: (input) => {
-        let updated = false;
-        set((state) => {
-          const current = state.bindings[input.contextId];
-          if (
-            current === undefined ||
-            current.sessionId !== input.sessionId ||
-            current.lifecycle !== "closing"
-          ) {
-            return state;
-          }
-          updated = true;
-          return {
-            bindings: {
-              ...state.bindings,
-              [input.contextId]: { ...current, generation: input.generation },
-            },
-          };
-        });
-        return updated;
-      },
-      markSessionTerminal: (input) => {
-        let marked = false;
-        set((state) => {
-          const current = state.bindings[input.contextId];
-          if (
-            current === undefined ||
-            current.sessionId !== input.sessionId ||
-            current.generation !== input.generation
-          ) {
-            return state;
-          }
-          if (current.lifecycle === "close-failed") return state;
-          if (current.lifecycle === "closing" && input.lifecycle !== "terminal") return state;
-          marked = true;
-          return {
-            bindings: pruneTerminalBindings({
-              ...state.bindings,
-              [input.contextId]: {
-                ...current,
-                lifecycle: input.lifecycle ?? "terminal",
-                closeError: null,
-              },
-            }),
-          };
-        });
-        return marked;
-      },
-      markClosing: (contextId) => {
-        let marked = false;
-        set((state) => {
-          const current = state.bindings[contextId];
-          if (current === undefined || current.lifecycle === "closing") return state;
-          marked = true;
-          const next = updateBinding(state, contextId, (binding) => ({
-            ...binding,
-            lifecycle: "closing",
-            closeError: null,
-          }));
-          return next ?? state;
-        });
-        return marked;
-      },
-      markCloseFailed: ({ contextId, error }) => {
-        let marked = false;
-        set((state) => {
-          const current = state.bindings[contextId];
-          if (current === undefined) return state;
-          marked = true;
-          const next = updateBinding(state, contextId, (binding) => ({
-            ...binding,
-            lifecycle: "close-failed",
-            closeError: error,
-          }));
-          return next ?? state;
-        });
-        return marked;
-      },
-      clearCloseFailure: (contextId) => {
-        let cleared = false;
-        set((state) => {
-          const current = state.bindings[contextId];
-          if (current === undefined || current.lifecycle !== "close-failed") return state;
-          cleared = true;
-          const next = updateBinding(state, contextId, (binding) => ({
-            ...binding,
-            lifecycle: binding.sessionId === null ? "unbound" : "live",
-            closeError: null,
-          }));
-          return next ?? state;
-        });
-        return cleared;
-      },
+        ),
       removeContext: (contextId) => {
         let removed = false;
         set((state) => {
@@ -702,20 +556,6 @@ export function ownsLiveComputeSession(
   );
 }
 
-export function ensureComputeContext(input: {
-  readonly contextId: ComputeContextId;
-  readonly parentContextId?: ComputeContextId;
-  readonly batchRunId?: AnalysisRunId;
-  readonly startedAt?: string;
-  readonly environmentId: EnvironmentId;
-  readonly cwd: string;
-  readonly ownerKey?: string;
-  readonly relativePath?: string | null;
-}): ComputeContextBinding {
-  return useComputeContextStore.getState().ensureContext({
-    ...input,
-    ownerKey: input.ownerKey ?? input.contextId,
-  });
+export function ensureComputeContext(input: ComputeContextSurfaceInput): ComputeContextBinding {
+  return useComputeContextStore.getState().ensureContext(input);
 }
-
-export const INITIAL_COMPUTE_CONTEXT_GENERATION = INITIAL_GENERATION;

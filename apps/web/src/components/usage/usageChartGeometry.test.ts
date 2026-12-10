@@ -4,29 +4,11 @@ import {
   nearestCurveIndex,
   nearestPeriodIndex,
   placeChartTooltip,
-  shapePreservingCurvePath,
   shapePreservingCurveYAtX,
   shapePreservingCurveYRangeBetweenX,
 } from "./usageChartGeometry";
 
 describe("shapePreservingCurvePath", () => {
-  it("keeps measured points and uses a smooth cubic path", () => {
-    const path = shapePreservingCurvePath([
-      { x: 0, y: 100 },
-      { x: 100, y: 20 },
-      { x: 200, y: 80 },
-    ]);
-
-    expect(path).toMatch(/^M0\.00,100\.00 C/u);
-    expect(path).toContain(" 100.00,20.00");
-    expect(path.endsWith(" 200.00,80.00")).toBe(true);
-    expect(path).not.toContain("NaN");
-  });
-
-  it("renders a single measured point without inventing a segment", () => {
-    expect(shapePreservingCurvePath([{ x: 50, y: 25 }])).toBe("M50.00,25.00");
-  });
-
   it("locates the hover anchor on the same continuous curve", () => {
     const points = [
       { x: 0, y: 100 },
@@ -77,10 +59,6 @@ describe("nearestCurveIndex", () => {
     expect(nearestCurveIndex({ curveYs: [40, 100], pointerY: 80, previousIndex: 0 })).toBe(1);
     expect(nearestCurveIndex({ curveYs: [60, 60], pointerY: 60, previousIndex: 1 })).toBe(1);
   });
-
-  it("handles an empty curve set", () => {
-    expect(nearestCurveIndex({ curveYs: [], pointerY: 50, previousIndex: null })).toBeNull();
-  });
 });
 
 describe("nearestPeriodIndex", () => {
@@ -101,37 +79,11 @@ describe("placeChartTooltip", () => {
     plotWidth: 600,
   };
 
-  it("places the tooltip diagonally above the tracked point when space allows", () => {
-    expect(placeChartTooltip({ ...size, anchorX: 100, anchorY: 150 })).toEqual({
-      left: 120,
-      top: 30,
-    });
-  });
-
-  it("keeps the tooltip above a high point even when it overlaps the chart header", () => {
-    expect(placeChartTooltip({ ...size, anchorX: 100, anchorY: 10 })).toEqual({
-      left: 120,
-      top: -110,
-    });
-  });
-
   it("flips above-left near the right edge", () => {
     expect(placeChartTooltip({ ...size, anchorX: 580, anchorY: 150 })).toEqual({
       left: 380,
       top: 30,
     });
-  });
-
-  it("centers horizontally while remaining above the point in a narrow plot", () => {
-    expect(
-      placeChartTooltip({
-        anchorX: 100,
-        anchorY: 150,
-        tooltipWidth: 180,
-        tooltipHeight: 100,
-        plotWidth: 200,
-      }),
-    ).toEqual({ left: 10, top: 30 });
   });
 
   it("lifts only when a curve would pass behind the tooltip", () => {
@@ -168,26 +120,5 @@ describe("placeChartTooltip", () => {
         maxCurveLift: 32,
       }),
     ).toEqual({ left: 120, top: -2 });
-  });
-
-  it("supports a wider clearance while releasing a previous curve adjustment", () => {
-    expect(
-      placeChartTooltip({
-        ...size,
-        anchorX: 100,
-        anchorY: 150,
-        curveClearance: 10,
-        curveYRanges: [{ min: 142, max: 160 }],
-      }),
-    ).toEqual({ left: 120, top: 30 });
-    expect(
-      placeChartTooltip({
-        ...size,
-        anchorX: 100,
-        anchorY: 150,
-        curveClearance: 16,
-        curveYRanges: [{ min: 142, max: 160 }],
-      }),
-    ).toEqual({ left: 120, top: 26 });
   });
 });

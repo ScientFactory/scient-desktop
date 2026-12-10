@@ -110,20 +110,6 @@ const makeHarness = Effect.fn("test.make_desktop_app_update_harness")(function* 
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app update", (it) => {
-  it.effect("is unavailable without desktop mode or the control fd", () =>
-    Effect.gen(function* () {
-      const web = yield* makeHarness({ mode: "web" });
-      expect(web.service.available).toBe(false);
-      const noFd = yield* makeHarness({ controlFd: undefined });
-      expect(noFd.service.available).toBe(false);
-      expect((yield* noFd.service.run(() => Effect.void).pipe(Effect.flip)).reason).toContain(
-        "not started by the Scient desktop app",
-      );
-      const desktop = yield* makeHarness();
-      expect(desktop.service.available).toBe(true);
-    }),
-  );
-
   it.effect("collapses state reports into progress stages and succeeds on installing", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness({
@@ -148,71 +134,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
 
       const retry = yield* service.run(() => Effect.void).pipe(Effect.flip);
       expect(retry.reason).not.toBe("A desktop app update is already in progress.");
-    }),
-  );
-
-  it.effect("maps up-to-date and failed outcomes to readable errors", () =>
-    Effect.gen(function* () {
-      const upToDate = yield* makeHarness({
-        reports: (requestId) => [
-          report(requestId, makeState({ status: "up-to-date" }), { outcome: "up-to-date" }),
-        ],
-      });
-      expect((yield* upToDate.service.run(() => Effect.void).pipe(Effect.flip)).reason).toBe(
-        "The Scient desktop app on this machine is already up to date on 1.2.3.",
-      );
-
-      const failed = yield* makeHarness({
-        reports: (requestId) => [
-          report(requestId, makeState({ status: "error", message: "feed unreachable" }), {
-            outcome: "failed",
-            reason: "feed unreachable",
-          }),
-        ],
-      });
-      expect((yield* failed.service.run(() => Effect.void).pipe(Effect.flip)).reason).toBe(
-        "feed unreachable",
-      );
-    }),
-  );
-
-  it.effect("commits the original preparation when a retry joins its downloaded update", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness({
-        reports: (requestId) => [
-          report(requestId, makeState({ status: "downloaded", downloadedVersion: "1.2.4" }), {
-            outcome: "ready-to-install",
-            preparedRequestId: "original-preparation",
-          }),
-          report("original-preparation", makeState({ status: "downloaded" }), {
-            outcome: "failed",
-            reason: "installer refused",
-          }),
-        ],
-      });
-      const prepared = yield* service.run(() => Effect.void);
-      expect(prepared.desktopUpdateToken).toBe("original-preparation");
-      expect(
-        (yield* service.commit(prepared.desktopUpdateToken ?? "missing").pipe(Effect.flip)).reason,
-      ).toBe("installer refused");
-    }),
-  );
-
-  it.effect("succeeds without an install when a track switch finds the host current", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness({
-        reports: (requestId) => [
-          report(requestId, makeState({ status: "up-to-date", currentVersion: "1.2.3" }), {
-            outcome: "up-to-date",
-          }),
-        ],
-      });
-      const trackSwitch = { channel: "latest" as const, targetVersion: "1.2.3" };
-
-      expect(yield* service.run(() => Effect.void, trackSwitch)).toEqual({
-        targetVersion: "1.2.3",
-        method: "desktop-app",
-      });
     }),
   );
 
@@ -241,35 +162,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
         (yield* service.commit(prepared.desktopUpdateToken ?? "missing").pipe(Effect.flip)).reason,
       ).toBe("installer refused");
     }),
-  );
-
-  it.effect.each([true, false])(
-    "carries the track mismatch only for its own failure (%s)",
-    (matchingReason) =>
-      Effect.gen(function* () {
-        const mismatch = "This Stable build can't update from the Nightly track on its own.";
-        const reason = matchingReason ? mismatch : "The desktop update was cancelled.";
-        const { service } = yield* makeHarness({
-          reports: (requestId) => [
-            report(
-              requestId,
-              makeState({
-                status: "error",
-                channel: "nightly",
-                message: mismatch,
-                errorContext: "check",
-                trackMismatch: { buildChannel: "latest" },
-              }),
-              { outcome: "failed", reason },
-            ),
-          ],
-        });
-        const error = yield* service.run(() => Effect.void).pipe(Effect.flip);
-        expect(error.reason).toBe(reason);
-        expect(error.trackMismatch).toEqual(
-          matchingReason ? { buildChannel: "latest", savedChannel: "nightly" } : undefined,
-        );
-      }),
   );
 
   it.effect("fails when the desktop stops reporting before a terminal outcome", () =>

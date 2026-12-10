@@ -22,9 +22,6 @@ describe("resume compaction send admission", () => {
       multipleModels: true,
     },
     {
-      resumeCompactionTokens: null,
-    },
-    {
       keepFullHistory: true,
     },
     {

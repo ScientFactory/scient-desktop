@@ -137,7 +137,7 @@ export function sharedPluginDisplayName(slug: string): string {
     )
     .join(" ");
 }
-export function sharedPluginIcon(
+function sharedPluginIcon(
   name: string,
   logo: string | undefined,
   marketplace: string,
@@ -152,7 +152,7 @@ export function sharedPluginIcon(
   );
 }
 
-export function sharedPluginShelfRank(
+function sharedPluginShelfRank(
   name: string,
   review?: { readonly state: string; readonly by?: { readonly type: string } | undefined },
 ): number {
@@ -280,6 +280,11 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
   const listing = Effect.fn("SharedPluginStore.listing")(function* () {
     const roots = yield* sources();
     const reviews = yield* readReviews();
+    const reviewsByName = new Map<string, typeof Review.Type>();
+    for (const review of reviews) {
+      const key = pluginNameKey(review.name);
+      if (!reviewsByName.has(key)) reviewsByName.set(key, review);
+    }
     const native = (yield* options.installed()).plugins;
     const installed = new Set(native.map((item) => item.name));
     const installedPaths = new Map(
@@ -297,6 +302,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
       repo?: string;
       uri: string;
       relative?: string | undefined;
+      logoFile?: string | undefined;
       rank: number;
       inline: ExtensionPluginContents;
     }> = [];
@@ -340,20 +346,18 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
             : plugin.source.repo
               ? `https://github.com/${plugin.source.repo}`
               : plugin.source.url;
-        const directory = reviews.find(
-          (entry) => pluginNameKey(entry.name) === pluginNameKey(plugin.name),
-        );
-        const logo =
-          plugin.logo && pluginDir
-            ? yield* tryLocalPluginRead(() =>
-                readContainedPluginIcon(pluginRoot, path.resolve(pluginDir, plugin.logo!)),
-              ).pipe(Effect.orElseSucceed(() => undefined))
+        const directory = reviewsByName.get(pluginNameKey(plugin.name));
+        // The plugin's own logo is read later, only for entries a caller returns (`withIcon`).
+        const iconUrl = sharedPluginIcon(plugin.name, undefined, source.name, plugin.author?.name);
+        const logoFile =
+          plugin.logo && pluginDir && !resolveBrandIcon(plugin.name)
+            ? path.resolve(pluginDir, plugin.logo)
             : undefined;
-        const iconUrl = sharedPluginIcon(plugin.name, logo, source.name, plugin.author?.name);
         entries.push({
           rank: sharedPluginShelfRank(plugin.name, directory?.checks?.review),
           inline: inlinePluginContents(plugin),
           root: pluginRoot,
+          logoFile,
           uri: source.uri,
           ...(pluginDir ? { pluginDir, relative } : {}),
           ...(repo ? { repo } : {}),
@@ -387,6 +391,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
     }
     return {
       entries,
+      reviews,
       sourceFailures,
       officialStoreConfigured: roots.some(
         (source) => source.name === OFFICIAL && source.configured,
@@ -396,6 +401,20 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         !roots.some((source) => source.name === OFFICIAL && source.configured),
     };
   });
+  /** A brand icon still wins over the logo; an unreadable logo keeps the fallback icon. */
+  const withIcon = (item: {
+    entry: ProviderStoreEntry;
+    root: string;
+    logoFile?: string | undefined;
+  }) => {
+    const { entry, root, logoFile } = item;
+    return logoFile === undefined
+      ? Effect.succeed(entry)
+      : tryLocalPluginRead(() => readContainedPluginIcon(root, logoFile)).pipe(
+          Effect.map((logo): ProviderStoreEntry => (logo ? { ...entry, iconUrl: logo } : entry)),
+          Effect.orElseSucceed(() => entry),
+        );
+  };
   const search: NonNullable<ProviderPluginActions["store"]>["search"] = Effect.fn(
     "SharedPluginStore.search",
   )(
@@ -422,7 +441,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         return yield* Effect.fail({ message: "Invalid store cursor." });
       const limit = Math.min(input.limit ?? (input.preview ? 6 : 30), 50);
       return {
-        entries: matching.slice(offset, offset + limit).map((item) => item.entry),
+        entries: yield* Effect.forEach(matching.slice(offset, offset + limit), withIcon),
         total: matching.length,
         ...(result.sourceFailures.length ? { sourceFailures: result.sourceFailures } : {}),
         ...(offset + limit < matching.length ? { nextCursor: String(offset + limit) } : {}),
@@ -437,7 +456,8 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
     "SharedPluginStore.entry",
   )(
     function* (id: string) {
-      const item = (yield* listing()).entries.find((item) => item.entry.id === id);
+      const { entries, reviews } = yield* listing();
+      const item = entries.find((item) => item.entry.id === id);
       if (!item) return yield* Effect.fail({ message: "This plugin is no longer in the store." });
       const includes: string[] = [];
       if (item.pluginDir) {
@@ -483,23 +503,6 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
           }
         }
       }
-      const reviews = yield* optionalJson(
-        path.join(options.claudeHome, "plugins", "plugin-directory-cache-v2.json"),
-      ).pipe(
-        Effect.flatMap((raw) =>
-          raw === undefined
-            ? Effect.succeed([])
-            : decodeReviews(raw).pipe(
-                Effect.map((value) =>
-                  value.listings.flatMap((entry) => {
-                    const parsed = decodeReview(entry);
-                    return parsed._tag === "Some" ? [parsed.value] : [];
-                  }),
-                ),
-              ),
-        ),
-        Effect.orElseSucceed(() => []),
-      );
       const normalizeRepo = (url: string) =>
         url
           .replace(/\.git$/, "")
@@ -522,7 +525,11 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
             : review.by?.type === "partner"
               ? ("partner" as const)
               : undefined;
-      return { ...item.entry, includes, ...(reviewer ? { review: reviewer } : {}) };
+      return {
+        ...(yield* withIcon(item)),
+        includes,
+        ...(reviewer ? { review: reviewer } : {}),
+      };
     },
     Effect.mapError(() => ({ message: "Could not read this plugin's details." })),
   );

@@ -88,6 +88,7 @@ import {
   formatJson,
   hashFile,
   isNodeError,
+  pathExists,
   replaceFileAtomically,
   snapshot,
   stableJson,
@@ -342,36 +343,16 @@ function toLibraryRecord(record: ScientSourceRecord, sourceId = record.sourceId)
 }
 
 async function readRegularFile(filePath: string): Promise<Buffer | null> {
-  try {
-    const stats = await NodeFSP.lstat(filePath);
-    if (!stats.isFile() || stats.isSymbolicLink()) return null;
-    return await NodeFSP.readFile(filePath);
-  } catch (error) {
+  if ((await snapshot(filePath)) !== "file") return null;
+  return NodeFSP.readFile(filePath).catch((error: unknown) => {
     if (isNodeError(error, "ENOENT")) return null;
     throw error;
-  }
-}
-
-async function exists(filePath: string): Promise<boolean> {
-  return NodeFSP.lstat(filePath).then(
-    () => true,
-    (error: unknown) => {
-      if (isNodeError(error, "ENOENT")) return false;
-      throw error;
-    },
-  );
+  });
 }
 
 /** `hashFile` for a regular file only; null for a link or anything else. */
 async function hashRegularFile(filePath: string): Promise<string | null> {
-  try {
-    const stats = await NodeFSP.lstat(filePath);
-    if (!stats.isFile() || stats.isSymbolicLink()) return null;
-  } catch (error) {
-    if (isNodeError(error, "ENOENT")) return null;
-    throw error;
-  }
-  return hashFile(filePath);
+  return (await snapshot(filePath)) === "file" ? hashFile(filePath) : null;
 }
 
 /** Regular files under a folder, slash-separated and relative to it. Links are never followed. */
@@ -2250,7 +2231,7 @@ export async function runScientLibraryMove(
   if (!ctx) throw new Error("The project could not be registered with the library.");
   // Nothing to move and nothing begun: no lock, and no migration folder for this checkout.
   if (
-    !(await exists(NodePath.join(migrationDirectory(ctx), JOURNAL_FILE))) &&
+    !(await pathExists(NodePath.join(migrationDirectory(ctx), JOURNAL_FILE))) &&
     !(await v1StorePresent(ctx.root))
   ) {
     return { outcome: "not-needed", journal: null };
@@ -2270,7 +2251,7 @@ export async function readScientLibraryMoveState(input: {
   const root = await NodeFSP.realpath(input.projectRoot);
   const v1Present = await v1StorePresent(root);
   const ctx =
-    input.library && (await exists(NodePath.join(input.library.root, "library.json")))
+    input.library && (await pathExists(NodePath.join(input.library.root, "library.json")))
       ? await moveContext({ library: input.library, projectRoot: root, actor: "user" }, false)
       : null;
   const journal = ctx ? await readJournalAt(migrationDirectory(ctx)) : null;
@@ -2656,7 +2637,7 @@ async function publishRestoredStore(ctx: MoveContext, base: string): Promise<boo
   const target = v1Base(ctx);
   // A rename cannot replace a folder on Windows, even an empty one.
   await removeEmptyDirectories(target);
-  if (await exists(target)) return false;
+  if (await pathExists(target)) return false;
   await ensureDirectory(NodePath.dirname(target));
   try {
     await NodeFSP.rename(base, target);
@@ -2698,8 +2679,8 @@ async function restoreIntoProject(
   const base = restoreBase(ctx);
   const saved = absolute(backupDirectory(ctx, journal.run), "moved-back/result.json");
   // No staging folder and no store: nothing was published, whatever removed the folder.
-  if (!(await exists(base)) && !(await v1StorePresent(ctx.root))) await ensureDirectory(base);
-  if (!(await exists(base))) {
+  if (!(await pathExists(base)) && !(await v1StorePresent(ctx.root))) await ensureDirectory(base);
+  if (!(await pathExists(base))) {
     return locked(ctx, async () =>
       finishRestore(ctx, journal, staging, await readMovedBackResult(saved)),
     );

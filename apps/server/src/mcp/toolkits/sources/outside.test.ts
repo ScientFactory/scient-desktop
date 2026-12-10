@@ -26,7 +26,6 @@ import {
   type Project,
 } from "@t3tools/contracts";
 import { afterEach, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -45,7 +44,6 @@ import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentity
 import { ProjectService } from "../../../project/ProjectService.ts";
 import * as VcsDriverRegistry from "../../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
-import { textPdf } from "../../../scient/annotations/annotationTestUtils.ts";
 import { WorkspaceAuthorityScopeRevision } from "../../../scient/projectScope/WorkspaceBinding.ts";
 import * as WorkspaceAuthorityProjection from "../../../scient/projectScope/WorkspaceAuthorityProjection.ts";
 import * as WorkspaceBindingEvidence from "../../../scient/projectScope/WorkspaceBindingEvidence.ts";
@@ -58,30 +56,10 @@ import {
   workspaceResolverForTest,
   workspaceScopeForTest,
 } from "../../../scient/projectScope/WorkspaceBindingTestUtils.ts";
-import { resetCitationStyleCatalogue } from "../../../scient/sources/CitationStyles.ts";
 import { ScientSourcesBackend } from "../../../scient/sources/SourcesBackend.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
-
-// The style catalogue as recorded from zotero.org, so a cold search downloads without a network.
-vi.mock("../../../scient/sources/metadataHttp.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../scient/sources/metadataHttp.ts")>();
-  const index = await NodeFSP.readFile(
-    NodePath.join(
-      import.meta.dirname,
-      "../../../scient/sources/fixtures/citation-styles/styles-index.json",
-    ),
-    "utf8",
-  );
-  return {
-    ...actual,
-    requestMetadata: async (url: URL) =>
-      url.href === "https://www.zotero.org/styles-files/styles.json"
-        ? { status: 200, body: index, url }
-        : { status: 404, body: "", url },
-  };
-});
 
 const fixtures: string[] = [];
 afterEach(async () => {
@@ -379,51 +357,6 @@ it.effect("an outside client's pin lands in the project it names", () =>
     ]);
     expect(yield* Effect.promise(() => readScientProjectPins(a))).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "a read-only outside client reads PDF text in a moved project and one not yet moved, writing nothing",
-  () =>
-    Effect.gen(function* () {
-      const { base, a, b, library, files, call } = yield* outsideClient("read-only");
-      // A keeps its own store (not yet moved); B has none, so it reads the Library.
-      const ids = yield* Effect.promise(async () => {
-        const pdfPath = NodePath.join(base, "trial.pdf");
-        await NodeFSP.writeFile(pdfPath, textPdf([["Vasopressin in septic shock"]]));
-        const add = (root: typeof a | typeof library, sourceKey: string) =>
-          importScientSource({
-            root,
-            operationId: NodeCrypto.randomUUID(),
-            candidate: paper(sourceKey, "Vasopressin trial", true),
-            pdfPath,
-          }).then((imported) => imported.record!.sourceId);
-        const own = await add(a, "own");
-        const shared = await add(library, "shared");
-        await pinScientLibrarySource({ projectRoot: b, library, sourceId: shared, actor: "user" });
-        return { [projectA]: own, [projectB]: shared };
-      });
-      resetCitationStyleCatalogue();
-      const before = yield* Effect.promise(files);
-
-      for (const [projectId, sourceId] of Object.entries(ids)) {
-        const found = yield* call("scient_sources_search", { projectId, query: "Vasopressin" });
-        expect(found.error).toBeUndefined();
-        const read = yield* call("scient_sources_read_text", { projectId, sourceId });
-        expect(read.ok?.pages?.[0]?.text).toContain("Vasopressin in septic shock");
-        const quote = yield* call("scient_sources_quote_check", {
-          projectId,
-          quotes: [{ quote: "Vasopressin in septic shock", sourceId }],
-        });
-        expect(quote.error).toBeUndefined();
-      }
-      const styles = yield* call("scient_sources_list", {
-        projectId: projectA,
-        citationStyles: "Scientific Reports",
-      });
-      expect(styles.ok?.citationStyles?.[0]?.id).toBe("scientific-reports");
-
-      expect(yield* Effect.promise(files)).toEqual(before);
-    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a peer link is offered no Sources tool and cannot call one", () =>

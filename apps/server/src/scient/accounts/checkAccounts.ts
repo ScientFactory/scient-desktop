@@ -34,12 +34,14 @@ import {
   openAthensUniversity,
 } from "@t3tools/shared/scientPaperLinks";
 import { AccountCookies } from "./agent/cookies.ts";
+import { personRunSession } from "./agent/browserOperations.ts";
 import { classifyProfilePage } from "./agent/profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./agent/profileDetection.ts";
 import { guardedSignIn } from "./agent/guardedSignIn.ts";
 import { mayAskCode, personActive } from "./signInCodes.ts";
 import { nameAfterInstitution } from "./universityNames.ts";
 import { glanceKey } from "@t3tools/shared/scientUniversityGroups";
+import { signInSignal, withAccountSignal } from "../../telemetry/AccountCredentialAnalytics.ts";
 
 const MAX_CHECKED = 40;
 const PAUSE_MS = 1_500;
@@ -69,7 +71,7 @@ const lookedAt = new Map<string, number>();
 export const userRunInvocation = (threadId: ThreadId, environmentId: EnvironmentId) => ({
   environmentId,
   threadId,
-  providerSessionId: `user-run:${threadId}`,
+  providerSessionId: personRunSession(threadId),
   providerInstanceId: ProviderInstanceId.make("scient"),
   capabilities: new Set(["preview", "accounts"] as const),
   issuedAt: 0,
@@ -219,7 +221,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   /** Renewal's look with nobody there: its profile and evidence, never a sign-in. */
   lookOnly = false,
   /** This visit's own reach, apart from what the row keeps: a stale university row stays signed in. */
-  visit: { unreachable: boolean } = { unreachable: false },
+  visit: { unreachable: boolean; loaded?: boolean } = { unreachable: false },
   /** The pinned scheduled task a `task` look is for. */
   taskId?: string,
 ) {
@@ -244,6 +246,16 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
     (item) => item.accountId === account.accountId,
   );
   if (!forSignIn && signedOutOnPurpose(now?.signIn)) return "signed-out" as const;
+  const notReached = Effect.gen(function* () {
+    visit.unreachable = true;
+    if (!keepsLastSeen(account, "unknown"))
+      yield* accounts.recordCheck(account.accountId, {
+        state: "unknown",
+        unreachable: true,
+        detail: "Couldn't reach the site from this computer.",
+      });
+    return "unknown" as const;
+  });
   // A page the network couldn't reach fails the open itself: that row is unreachable, not signed out.
   const opened = yield* previewInvoker(broker, scope, {
     updateCurrentTab: false,
@@ -267,16 +279,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
         : Effect.fail(browserFailure("The browser could not open this site.")(error)),
     ),
   );
-  if (opened === undefined) {
-    visit.unreachable = true;
-    if (!keepsLastSeen(account, "unknown"))
-      yield* accounts.recordCheck(account.accountId, {
-        state: "unknown",
-        unreachable: true,
-        detail: "Couldn't reach the site from this computer.",
-      });
-    return "unknown" as const;
-  }
+  if (opened === undefined) return yield* notReached;
   const tabId = opened.tabId;
   if (!tabId)
     return yield* new AccountsError({
@@ -290,16 +293,8 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
-    if (!loaded) {
-      visit.unreachable = true;
-      if (!keepsLastSeen(account, "unknown"))
-        yield* accounts.recordCheck(account.accountId, {
-          state: "unknown",
-          unreachable: true,
-          detail: "Couldn't reach the site from this computer.",
-        });
-      return "unknown" as const;
-    }
+    if (!loaded) return yield* notReached;
+    visit.loaded = true;
     const look = invoke<unknown>("evaluate", { expression: profileDetectionScript }, tabId).pipe(
       Effect.flatMap(decodePage),
     );
@@ -405,10 +400,19 @@ const checkOne = (
   after: AfterLook = "check",
   forSignIn = false,
   lookOnly = false,
-  visit?: { unreachable: boolean },
+  visit?: { unreachable: boolean; loaded?: boolean },
   taskId?: string,
 ) =>
   lookOnce(account, url, after, forSignIn, lookOnly, visit, taskId).pipe(
+    // What this look, or the sign-in it starts, changes on the row is this caller's.
+    withAccountSignal(
+      account.accountId,
+      after === "look"
+        ? { detectedBy: "account_check" }
+        : signInSignal(
+            after === "task" ? { kind: "renewal", task: taskId ?? UNKNOWN_RUN } : { kind: after },
+          ),
+    ),
     Effect.tap((state) =>
       state === "unknown"
         ? Effect.void
@@ -543,6 +547,8 @@ export const renewAccount = (
 export interface RunLook {
   readonly state: AccountSignInState;
   readonly unreachable: boolean;
+  /** The site's page loaded: a visit happened. */
+  readonly looked: boolean;
 }
 
 /**
@@ -561,12 +567,18 @@ export const lookBeforeRun = (
     return Effect.succeed<RunLook>({
       state: account.signIn?.state ?? "unknown",
       unreachable: false,
+      looked: false,
     });
-  if (url === undefined) return Effect.succeed<RunLook>({ state: "unknown", unreachable: false });
-  const visit = { unreachable: false };
+  if (url === undefined)
+    return Effect.succeed<RunLook>({ state: "unknown", unreachable: false, looked: false });
+  const visit: { unreachable: boolean; loaded?: boolean } = { unreachable: false };
   return checkOne(account, url, "task", false, false, visit, taskId).pipe(
-    Effect.map((state): RunLook => ({ state, unreachable: visit.unreachable })),
-    Effect.orElseSucceed((): RunLook => ({ state: "unknown", unreachable: true })),
+    Effect.map((state): RunLook => ({
+      state,
+      unreachable: visit.unreachable,
+      looked: visit.loaded === true && !visit.unreachable,
+    })),
+    Effect.orElseSucceed((): RunLook => ({ state: "unknown", unreachable: true, looked: false })),
     Effect.provideService(AgentInvocationContext, userRunInvocation(RENEWAL_THREAD, environmentId)),
     run.withPermits(1),
   );

@@ -1,4 +1,5 @@
 import {
+  type McpServerConfig,
   type ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
@@ -7,6 +8,13 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 
 import { redactMcpServerSecrets } from "../../mcpServerSecrets.ts";
+
+/** Whether the server named is still as a client read it, secrets redacted. */
+export const mcpServerUnchanged = (
+  current: ServerSettings,
+  name: string,
+  expected: McpServerConfig | undefined,
+): boolean => Equal.equals(redactMcpServerSecrets(current).mcpServers[name], expected);
 
 /**
  * Runs inside the settings write lock. Refuses a patch when a server in it changed since the
@@ -20,9 +28,8 @@ export function applyMcpServersPrecondition(
 ): Effect.Effect<ServerSettingsPatch, ServerSettingsError> {
   const { mcpServersExpected: expected, ...rest } = patch;
   if (expected === undefined) return Effect.succeed(rest);
-  const seen = redactMcpServerSecrets(current).mcpServers;
   return Object.keys(rest.mcpServers ?? {}).every((name) =>
-    Equal.equals(seen[name], expected[name]),
+    mcpServerUnchanged(current, name, expected[name]),
   )
     ? Effect.succeed(rest)
     : Effect.fail(new ServerSettingsError({ settingsPath, operation: "mcp-server-changed" }));

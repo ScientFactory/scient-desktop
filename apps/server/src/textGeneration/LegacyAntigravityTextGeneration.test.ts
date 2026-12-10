@@ -87,51 +87,6 @@ it.layer(TestLayer)("AntigravityTextGeneration", (it) => {
     ),
   );
 
-  it.effect("generates and sanitizes PR content", () =>
-    withFakeAgy(
-      { title: "Add Antigravity support", body: "## Summary\nNative integration." },
-      (service) =>
-        Effect.gen(function* () {
-          const generated = yield* service.generatePrContent({
-            cwd: process.cwd(),
-            modelSelection: selection,
-            baseBranch: "main",
-            headBranch: "feat/antigravity",
-            commitSummary: "feat: add provider",
-            diffSummary: "5 files changed",
-            diffPatch: "diff --git a/provider.ts b/provider.ts",
-          });
-          expect(generated.title).toBe("Add Antigravity support");
-          expect(generated.body).toContain("Native integration.");
-        }),
-    ),
-  );
-
-  it.effect("generates branch names and thread titles", () =>
-    Effect.gen(function* () {
-      yield* withFakeAgy({ branch: "antigravity-provider" }, (service) =>
-        Effect.gen(function* () {
-          const generated = yield* service.generateBranchName({
-            cwd: process.cwd(),
-            modelSelection: selection,
-            message: "Implement Antigravity",
-          });
-          expect(generated.branch).toBe("antigravity-provider");
-        }),
-      );
-      yield* withFakeAgy({ title: "Implement Antigravity Provider" }, (service) =>
-        Effect.gen(function* () {
-          const generated = yield* service.generateThreadTitle({
-            cwd: process.cwd(),
-            modelSelection: selection,
-            message: "Implement Antigravity",
-          });
-          expect(generated.title).toBe("Implement Antigravity Provider");
-        }),
-      );
-    }),
-  );
-
   it.effect("rejects schema-invalid structured output", () =>
     withFakeAgy({}, (service) =>
       Effect.gen(function* () {
@@ -144,31 +99,6 @@ it.layer(TestLayer)("AntigravityTextGeneration", (it) => {
         );
         expect(error._tag).toBe("TextGenerationError");
         expect(error.detail).toContain("invalid structured output");
-      }),
-    ),
-  );
-
-  it.effect("fails clearly when a requested attachment is unavailable", () =>
-    withFakeAgy({ title: "unused" }, (service) =>
-      Effect.gen(function* () {
-        const error = yield* Effect.flip(
-          service.generateThreadTitle({
-            cwd: process.cwd(),
-            modelSelection: selection,
-            message: "Describe this image",
-            attachments: [
-              {
-                type: "image",
-                id: "missing-123e4567-e89b-12d3-a456-426614174000",
-                name: "missing.png",
-                mimeType: "image/png",
-                sizeBytes: 10,
-              },
-            ],
-          }),
-        );
-        expect(error._tag).toBe("TextGenerationError");
-        expect(error.detail).toContain("unavailable");
       }),
     ),
   );

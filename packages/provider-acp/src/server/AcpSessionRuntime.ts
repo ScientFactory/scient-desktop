@@ -34,6 +34,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+// SCIENT-FORK:START — Scient Extensions connector registration outcomes.
+import type { McpConnectorRegistrationReporter } from "@t3tools/provider-core/server/mcpSession";
+// SCIENT-FORK:END
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
@@ -171,9 +174,12 @@ export interface AcpSessionRuntimeOptions {
   readonly configOptionSettleTimeout?: Duration.Input;
   // SCIENT-FORK:END
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
-  // SCIENT-FORK: report only overlaps that survive the negotiated transport filter.
-  readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
+  // SCIENT-FORK:START — report only overlaps and equivalents that survive the negotiated transport filter.
+  readonly reportMcpWithheld?: McpConnectorRegistrationReporter;
   readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  /** Connector bridges equivalent to an HTTP settings server: withheld when that server reaches the agent. */
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
+  // SCIENT-FORK:END
   /** Sent on every session/new, load, resume and fork; omitting them clears an agent's stored roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
   /** The thread's other folders, sent the same way when the agent advertises the capability. */
@@ -284,7 +290,7 @@ export function parseUnifiedCgroupPath(contents: string): string | undefined {
   return matches.length === 1 ? matches[0]![1] : undefined;
 }
 
-export function isSafeCgroupPath(value: string): boolean {
+function isSafeCgroupPath(value: string): boolean {
   return (
     value.startsWith("/") &&
     !value.includes("(deleted)") &&
@@ -292,7 +298,7 @@ export function isSafeCgroupPath(value: string): boolean {
   );
 }
 
-export function parseCgroup2Mounts(
+function parseCgroup2Mounts(
   contents: string,
 ): ReadonlyArray<{ readonly mountPoint: string; readonly root: string }> {
   const mounts: Array<{ readonly mountPoint: string; readonly root: string }> = [];
@@ -342,7 +348,7 @@ export function wrapCommandForLinuxCgroup(
   };
 }
 
-export function resolveLinuxCgroupTargetCommand(
+function resolveLinuxCgroupTargetCommand(
   command: string,
   cwd: string,
   environment: NodeJS.ProcessEnv,
@@ -398,7 +404,7 @@ function defaultReadCgroupPopulated(siblingPath: string): "0" | "1" | undefined 
   return state === "0" || state === "1" ? state : undefined;
 }
 
-export function sweepStaleLinuxCgroupSiblings(
+function sweepStaleLinuxCgroupSiblings(
   parentPath: string,
   options: SweepStaleLinuxCgroupSiblingsOptions = {},
 ): void {
@@ -493,7 +499,7 @@ function tryCreateLinuxCgroupLease(
   };
 }
 
-export function makeLinuxCgroupController(): AcpLinuxCgroupController {
+function makeLinuxCgroupController(): AcpLinuxCgroupController {
   return {
     create: () => {
       let currentRelative: string | undefined;
@@ -527,7 +533,7 @@ const wallClock = Clock.Clock.defaultValue();
 const withWallClock = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.provideService(effect, Clock.Clock, wallClock);
 
-export function terminateLinuxCgroupLease(
+function terminateLinuxCgroupLease(
   lease: AcpLinuxCgroupLease,
 ): Effect.Effect<void, AcpProcessGroupTerminationError> {
   const failure = (name: string, cause: unknown) =>
@@ -687,7 +693,7 @@ function makeLinuxProcessTreeController(): AcpPosixProcessTreeController {
   };
 }
 
-export function observePosixOwnershipLedger(input: {
+function observePosixOwnershipLedger(input: {
   readonly childQueues: Map<number, Array<number>>;
   readonly controller: AcpPosixProcessTreeController;
   readonly frontier: Map<number, AcpOwnedPosixProcess>;
@@ -845,7 +851,7 @@ function processDepth(
   return depth;
 }
 
-export function capturePosixOwnershipLedger(input: {
+function capturePosixOwnershipLedger(input: {
   readonly controller: AcpPosixProcessTreeController;
   readonly ledger: Map<string, AcpOwnedPosixProcess>;
   readonly root?: AcpPosixOwnershipRoot;
@@ -1138,6 +1144,13 @@ function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
   return error._tag === "AcpRequestError" && error.code === -32000;
 }
 
+export const acceptsHttpMcpServers = (
+  initializeResult: EffectAcpSchema.InitializeResponse,
+  acceptsUnadvertisedHttpMcp?: boolean,
+): boolean =>
+  initializeResult.agentCapabilities?.mcpCapabilities?.http === true ||
+  acceptsUnadvertisedHttpMcp === true;
+
 export interface AcpSessionRuntimeStartResult {
   readonly sessionId: string;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
@@ -1149,15 +1162,18 @@ export interface AcpSessionRuntimeStartResult {
   readonly modelConfigId: string | undefined;
   // SCIENT-FORK: prompt failure diagnostics use the bridges this session received.
   readonly connectorServerNames?: ReadonlySet<string>;
+  readonly acceptsHttpMcpServers?: boolean;
 }
 
 export interface AcpSessionActivationOptions {
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
-  // SCIENT-FORK: resumed sessions can have a different MCP credential.
-  readonly reportMcpNameCollisions?: (names: ReadonlyArray<string>) => Effect.Effect<void>;
+  // SCIENT-FORK:START — resumed sessions can have a different MCP credential.
+  readonly reportMcpWithheld?: McpConnectorRegistrationReporter;
   readonly connectorMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — Trusted fork-only identity fence.
   /** Trusted same-instance fork fence; never transmitted to the agent. */
   readonly rejectSourceSessionId?: boolean;
@@ -1211,6 +1227,10 @@ export class AcpSessionRuntime extends Context.Service<
     readonly getConfigOptions: Effect.Effect<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
     /** The current configuration options, then each later change. */
     readonly configOptionChanges: Stream.Stream<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
+    /** Opens another session on the running connection; the agent process stays up. */
+    readonly newSession: (
+      options?: AcpSessionActivationOptions,
+    ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     readonly loadSession: (
       sessionId: string,
       options?: AcpSessionActivationOptions,
@@ -1532,6 +1552,15 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     logRequest({ method, payload, status: "started" }).pipe(
       Effect.flatMap(() =>
         (options.onStderr ? Effect.raceFirst(effect, Deferred.await(stderrFailure)) : effect).pipe(
+          // Termination closes the runtime scope, and the RPC client interrupts pending requests
+          // when that close beats its delivery of the termination error.
+          Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
+            Ref.get(terminationErrorRef).pipe(
+              Effect.flatMap(
+                Option.match({ onNone: () => Effect.failCause(cause), onSome: Effect.fail }),
+              ),
+            ),
+          ),
           Effect.catch((error) =>
             enrichProcessExitWithStderr(error).pipe(Effect.flatMap(Effect.fail)),
           ),
@@ -1646,6 +1675,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           ? {}
           : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
         shell: containedSpawnCommand.shell,
+        // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
+        forceKillAfter: "5 seconds",
       }),
     )
     .pipe(
@@ -2151,6 +2182,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       sessionSetupResult,
       modelConfigId: nextModelConfigId,
       connectorServerNames,
+      acceptsHttpMcpServers: acceptsHttpMcpServers(
+        current.initializeResult,
+        options.acceptsUnadvertisedHttpMcp,
+      ),
     } satisfies AcpStartedState;
     yield* Ref.set(toolCallsRef, new Map());
     yield* Ref.set(assistantSegmentRef, { nextSegmentIndex: 0 });
@@ -2543,24 +2578,37 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
-    const supported =
-      mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true
-        ? selected
-        : selected.filter((server) => !("type" in server) || server.type !== "http");
+    const acceptsHttp = acceptsHttpMcpServers(initializeResult, options.acceptsUnadvertisedHttpMcp);
+    const supported = acceptsHttp
+      ? selected
+      : selected.filter((server) => !("type" in server) || server.type !== "http");
     // SCIENT-FORK:START — settings entries follow connector bridges in the adapter's lists.
-    const report =
-      activationOptions === undefined
-        ? options.reportMcpNameCollisions
-        : activationOptions.reportMcpNameCollisions;
+    const scient = activationOptions ?? options;
+    const report = scient.reportMcpWithheld;
     if (report === undefined) return supported;
+    // HTTP settings servers reach the agent only when it accepts HTTP MCP.
+    const sameServiceNames = new Set(
+      acceptsHttp ? (scient.httpSettingsSameServiceConnectors ?? []) : [],
+    );
+    const connectors = new Set(scient.connectorMcpServers ?? []);
     const byName = new Map<string | symbol, EffectAcpSchema.McpServer>();
     const collisions = new Set<string>();
+    const sameService: Array<string> = [];
     for (const server of supported) {
       const name = typeof server.name === "string" ? server.name : Symbol();
+      if (typeof name === "string" && connectors.has(server) && sameServiceNames.has(name)) {
+        sameService.push(name);
+        continue;
+      }
       if (typeof name === "string" && byName.has(name)) collisions.add(name);
       byName.set(name, server);
     }
-    yield* report([...collisions]);
+    yield* report({
+      withheld: [
+        ...[...collisions].map((serverName) => ({ serverName, reason: "name-collision" as const })),
+        ...sameService.map((serverName) => ({ serverName, reason: "same-service" as const })),
+      ],
+    });
     return [...byName.values()];
     // SCIENT-FORK:END
   });
@@ -2739,6 +2787,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       sessionSetupResult,
       modelConfigId: extractModelConfigId(sessionSetupResult),
       connectorServerNames,
+      acceptsHttpMcpServers: acceptsHttpMcpServers(
+        initializeResult,
+        options.acceptsUnadvertisedHttpMcp,
+      ),
     } satisfies AcpStartedState;
     return nextState;
   });
@@ -2956,6 +3008,33 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       Stream.map(resolveConfigOptions),
     ),
     // SCIENT-FORK:END
+    newSession: (activationOptions) =>
+      start.pipe(
+        Effect.tap(() => cancelLateSessionLoad),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (started) {
+            const mcpServers = yield* sessionMcpServers(
+              started.initializeResult,
+              activationOptions,
+            );
+            const requestPayload = {
+              cwd: options.cwd,
+              ...sessionSetupFields(started.initializeResult),
+              mcpServers,
+            } satisfies EffectAcpSchema.NewSessionRequest;
+            const response = yield* runLoggedRequest(
+              "session/new",
+              requestPayload,
+              acp.agent.createSession(requestPayload),
+            );
+            return yield* adoptSession(
+              response.sessionId,
+              response,
+              connectorNames(mcpServers, activationOptions),
+            );
+          }),
+        ),
+      ),
     loadSession: (sessionId, activationOptions) =>
       start.pipe(
         Effect.flatMap(

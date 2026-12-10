@@ -55,6 +55,18 @@ export function isDefaultCopiedFile(_path: string): boolean {
 }
 // SCIENT-FORK:END
 
+/**
+ * A complete read decodes a leading UTF-8 BOM away; it is the only way the text can come out
+ * exactly 3 bytes shorter than the bytes read, since decoding is strict.
+ */
+export function withDecodedBom(read: {
+  readonly contents: string;
+  readonly byteLength: number;
+}): string {
+  const missingBytes = read.byteLength - new TextEncoder().encode(read.contents).length;
+  return missingBytes === 3 ? `\uFEFF${read.contents}` : read.contents;
+}
+
 export interface AddProjectToMachineInput {
   readonly source: { readonly environmentId: EnvironmentId; readonly cwd: string };
   /** Where the source project sits below its repository root, or "". */
@@ -76,7 +88,12 @@ function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]):
  * Resolves when the clone finishes, or null once it is removed. A failed or
  * cancelled clone keeps waiting, since the composer offers a retry.
  */
-function waitForClone(environmentId: EnvironmentId, projectId: ProjectId, stopOnFailure: boolean) {
+function waitForClone(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  stopOnFailure: boolean,
+  earlierStart: string | undefined,
+) {
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     const atom = environmentProjectClonesAtom(environmentId);
     let seen = false;
@@ -84,7 +101,9 @@ function waitForClone(environmentId: EnvironmentId, projectId: ProjectId, stopOn
     let unsubscribe: (() => void) | null = null;
     const check = (clones: ReadonlyArray<ProjectCloneSnapshot>) => {
       if (settled) return;
-      const clone = clones.find((candidate) => candidate.projectId === projectId);
+      const clone = clones.find(
+        (candidate) => candidate.projectId === projectId && candidate.startedAt !== earlierStart,
+      );
       if (clone) seen = true;
       const result =
         clone?.phase === "done" || (stopOnFailure && clone && clone.phase !== "running")
@@ -176,10 +195,11 @@ export async function addProjectToMachine(
         throw new Error(m(msg`${{ path: relativePath }}: The source file path changed.`));
       if (result.value.truncated || result.value.byteLength > COPYABLE_FILE_MAX_BYTES)
         throw new Error(m(msg`${{ path: relativePath }}: Too large to copy.`));
-      const bytes = new TextEncoder().encode(result.value.contents);
+      const contents = withDecodedBom(result.value);
+      const bytes = new TextEncoder().encode(contents);
       // The server decodes non-fatally but hashes original bytes. A size check
-      // alone misses equally sized UTF-8 replacement characters. Refuse BOM
-      // stripping too: this transfer must not silently change any source bytes.
+      // alone misses equally sized UTF-8 replacement characters. A BOM the read
+      // decoded away is restored first; any other change to the bytes is refused.
       if (
         bytes.byteLength !== result.value.byteLength ||
         bytes.includes(0) ||
@@ -191,13 +211,17 @@ export async function addProjectToMachine(
           ),
         );
       }
-      return { relativePath, contents: result.value.contents };
+      return { relativePath, contents };
     }),
   );
 
   const requestedRef = { environmentId: input.target.environmentId, projectId: input.projectId };
   const requestedKey = scopedProjectKey(requestedRef);
   if (reads.length > 0) setFileCopy(requestedKey, { phase: "copying" });
+  // A reused project's earlier clone can still be listed when the start reply arrives.
+  const earlierClones = appAtomRegistry.get(
+    environmentProjectClonesAtom(input.target.environmentId),
+  );
   const started = await runAtomCommand(
     appAtomRegistry,
     sourceControlEnvironment.startProjectClone,
@@ -219,6 +243,7 @@ export async function addProjectToMachine(
   }
   // The server clones for the existing project when one already owns the empty destination.
   const { projectId } = started.value;
+  const earlierStart = earlierClones.find((clone) => clone.projectId === projectId)?.startedAt;
   const targetRef = { environmentId: input.target.environmentId, projectId };
   const copyKey = scopedProjectKey(targetRef);
   if (projectId !== input.projectId) {
@@ -231,7 +256,12 @@ export async function addProjectToMachine(
   if (reads.length === 0 && !options) return projectId;
 
   const finish = async () => {
-    const clone = await waitForClone(input.target.environmentId, projectId, options !== undefined);
+    const clone = await waitForClone(
+      input.target.environmentId,
+      projectId,
+      options !== undefined,
+      earlierStart,
+    );
     if (clone?.phase !== "done") {
       setFileCopy(copyKey, null);
       if (options) throw new Error(clone?.error ?? m(msg("Could not start the clone.")));

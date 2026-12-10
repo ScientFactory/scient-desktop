@@ -221,12 +221,8 @@ grow by one folder with every write ever kept in that folder: an incoming sync
 of 300 files into one folder stopped at file 236, past the 256 folders a
 native lease can bind, and each write took longer than the one before; a file
 with that many versions could not list or discard them, and that many
-accepted attentions stopped every settled read. `WorkspaceFileMutations.lease.test.ts`
-checks that a save's lease and a settled read's lease stay the same size as
-records accumulate, that a save succeeds beside 300 finished records, that a
-file with 300 versions lists and discards them, and that reads and the epoch
-succeed beside 260 accepted attentions; the benchmark's `incoming 300` case
-syncs 300 new files into one folder.
+accepted attentions stopped every settled read. The benchmark's `incoming 300`
+case syncs 300 new files into one folder.
 
 A discard marks the version in the journal (`discarded`, and `discarding`
 until it is done) and syncs that before anything goes, then removes the copy,

@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeExtensionState } from "./connectors/ConnectorStateStore.ts";
+import { readOpenFileBounded } from "./LocalPluginFiles.ts";
 
 export const PLUGIN_KEY_STATE_FILE = "scient-plugin-keys.json";
 const MAX_BYTES = 1024 * 1024;
@@ -34,15 +35,9 @@ const load = async (file: string) => {
     try {
       const stat = await handle.stat();
       if (!stat.isFile() || stat.size > MAX_BYTES) throw failure();
-      const bytes = Buffer.alloc(MAX_BYTES + 1);
-      let length = 0;
-      while (length < bytes.length) {
-        const next = await handle.read(bytes, length, bytes.length - length, length);
-        if (!next.bytesRead) break;
-        length += next.bytesRead;
-      }
-      if (length > MAX_BYTES) throw failure();
-      const parsed = decode(bytes.subarray(0, length).toString("utf8"));
+      const bytes = await readOpenFileBounded(handle, stat.size, MAX_BYTES);
+      if (bytes.length > MAX_BYTES) throw failure();
+      const parsed = decode(bytes.toString("utf8"));
       if (new Set(parsed.bindings.map(pluginKeyIdentity)).size !== parsed.bindings.length)
         throw failure();
       return { bindings: parsed.bindings, writable: true };

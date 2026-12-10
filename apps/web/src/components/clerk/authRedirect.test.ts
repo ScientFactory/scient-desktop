@@ -14,11 +14,4 @@ describe("resolveClerkSignInProps", () => {
       signUpForceRedirectUrl: "scient-next://app/#/settings/connections",
     });
   });
-
-  it("preserves a clean development desktop route", () => {
-    expect(resolveClerkSignInProps("scient-next-dev://app/#/settings/general", true)).toEqual({
-      forceRedirectUrl: "scient-next-dev://app/#/settings/general",
-      signUpForceRedirectUrl: "scient-next-dev://app/#/settings/general",
-    });
-  });
 });

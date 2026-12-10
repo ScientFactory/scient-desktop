@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts";
 
 import type { PreviewStaticImageSurfaceDescriptor } from "~/previewStaticImageSurface";
+import { analysisArtifactResource } from "~/scient/analysis/analysisArtifactPresentation";
 
 type AnalysisRun = AnalysisRunSnapshot | AnalysisRunSummary;
 
@@ -25,13 +26,6 @@ export function createStaticArtifactSurfaceDescriptor(
   if (representation.mediaType !== "image/png" && representation.mediaType !== "image/svg+xml") {
     return null;
   }
-  const resource = {
-    _tag: "analysis-artifact",
-    projectId: run.projectId,
-    runId: run.receipt.runId,
-    artifactId: artifact.artifactId,
-    representationId: representation.representationId,
-  } as const;
   return {
     surfaceId: staticArtifactSurfaceId({
       projectId: run.projectId,
@@ -42,6 +36,6 @@ export function createStaticArtifactSurfaceDescriptor(
     fileName: representation.fileName,
     mediaType: representation.mediaType,
     sourcePath: run.source.relativePath,
-    resource,
+    resource: analysisArtifactResource(run, artifact, representation),
   };
 }

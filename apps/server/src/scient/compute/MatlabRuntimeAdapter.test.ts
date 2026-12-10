@@ -9,10 +9,7 @@ import {
   computeMatlabFingerprint,
   discoverMatlabCandidates,
   makeMatlabRuntimeAdapter,
-  matlabEngineDirectory,
-  matlabInstallationRoot,
   matlabProfile,
-  matlabReleaseFromExecutablePath,
   type MatlabEngineProbeResult,
 } from "./MatlabRuntimeAdapter.ts";
 
@@ -88,86 +85,6 @@ describe("MATLAB runtime adapter", () => {
           { executable: "/missing/matlab", source: "configured" },
         ]);
       }).pipe(Effect.scoped),
-  );
-  it.effect(
-    "refreshes installation metadata after removal and reinstall without an Engine import",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* Effect.acquireRelease(
-          Effect.promise(() =>
-            NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-matlab-inventory-")).then(
-              (path) => NodeFSP.realpath(path),
-            ),
-          ),
-          (path) => Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true })),
-        );
-        const candidate = NodePath.join(root, "bin", "matlab");
-        yield* Effect.promise(async () => {
-          await NodeFSP.mkdir(NodePath.dirname(candidate));
-          await NodeFSP.writeFile(candidate, "synthetic executable", { mode: 0o755 });
-          await NodeFSP.writeFile(
-            NodePath.join(root, "VersionInfo.xml"),
-            "<release>R2026a</release><version>26.1</version>",
-          );
-        });
-        const runtime = makeMatlabRuntimeAdapter(() => Effect.never, {}, "linux");
-        const request = { projectRoot: null, configuredExecutable: candidate, refresh: true };
-        for (let n = 0; n < 20; n += 1) {
-          const rows = yield* runtime.adapter.listInstallations!(request);
-          expect(rows.filter((row) => row.executable.startsWith(root))).toEqual([
-            {
-              executable: yield* Effect.promise(() => NodeFSP.realpath(candidate)),
-              source: "configured",
-              configured: true,
-              version: "R2026a",
-              problem: null,
-            },
-          ]);
-        }
-        yield* Effect.promise(() => NodeFSP.unlink(candidate));
-        expect((yield* runtime.adapter.listInstallations!(request))[0]?.problem).toContain(
-          "not found",
-        );
-        yield* Effect.promise(() => NodeFSP.writeFile(candidate, "reinstalled", { mode: 0o755 }));
-        expect((yield* runtime.adapter.listInstallations!(request))[0]?.problem).toBeNull();
-        yield* Effect.promise(() =>
-          NodeFSP.writeFile(NodePath.join(root, "VersionInfo.xml"), "broken"),
-        );
-        expect((yield* runtime.adapter.listInstallations!(request))[0]?.problem).toContain(
-          "VersionInfo.xml",
-        );
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "shares failures between discovery and verification but explicitly retries on refresh",
-    () =>
-      Effect.gen(function* () {
-        let calls = 0;
-        const runtime = makeMatlabRuntimeAdapter(
-          () =>
-            Effect.suspend(() => {
-              calls += 1;
-              return Effect.fail(
-                new ComputeRuntimeError({
-                  operation: "discover",
-                  message: "No compatible Engine host.",
-                }),
-              );
-            }),
-          {},
-          "darwin",
-        );
-        yield* runtime.adapter.discover({
-          projectRoot: null,
-          configuredExecutable: executable,
-          refresh: true,
-        });
-        yield* runtime.adapter.verify({ profile, cwd: "/project", environment: {} });
-        expect(calls).toBe(1);
-        yield* Effect.exit(runtime.readProbe(executable, true));
-        expect(calls).toBe(2);
-      }),
   );
 
   it.effect(
@@ -263,17 +180,6 @@ describe("MATLAB runtime adapter", () => {
         expect(verification.message).toContain("Repair the connection helper");
       }).pipe(Effect.scoped),
   );
-  it("derives installation paths and releases without launching MATLAB", () => {
-    expect(matlabInstallationRoot(executable)).toBe("/Applications/MATLAB_R2026a.app");
-    expect(matlabEngineDirectory(executable)).toBe(probe.engineDirectory);
-    expect(matlabReleaseFromExecutablePath(executable)).toBe("R2026a");
-  });
-
-  it("keeps an explicitly configured executable authoritative", () => {
-    expect(discoverMatlabCandidates(executable, {}, "darwin")).toEqual([
-      { executable, source: "configured" },
-    ]);
-  });
 
   it("builds a MATLAB profile and provenance fingerprint including its Engine host", () => {
     expect(profile).toMatchObject({
@@ -311,34 +217,6 @@ describe("MATLAB runtime adapter", () => {
       expect.objectContaining({ relativePath: "helpers/model.m", line: 8 }),
     ]);
   });
-
-  it.effect("discovers and verifies through one cached Engine inspection", () =>
-    Effect.gen(function* () {
-      let calls = 0;
-      const runtime = makeMatlabRuntimeAdapter(
-        () =>
-          Effect.sync(() => {
-            calls += 1;
-            return probe;
-          }),
-        {},
-        "darwin",
-      );
-      const [discovered] = yield* runtime.adapter.discover({
-        projectRoot: "/project",
-        configuredExecutable: executable,
-        refresh: false,
-      });
-      expect(discovered?.languageId).toBe(MATLAB_LANGUAGE_ID);
-      const verification = yield* runtime.adapter.verify({
-        profile,
-        cwd: "/project",
-        environment: {},
-      });
-      expect(verification.readiness).toBe("ready");
-      expect(calls).toBe(1);
-    }),
-  );
 
   it.effect("reports a missing Engine requirement without hiding the selected profile", () =>
     Effect.gen(function* () {

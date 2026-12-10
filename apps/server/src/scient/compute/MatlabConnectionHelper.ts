@@ -21,7 +21,7 @@ import { discoverMatlabCandidates, matlabInstallationRoot } from "./MatlabRuntim
 const bundledRecipe = bundledRecipeData.recipes.find(
   (entry) => entry.purpose === "matlab-connection",
 )!;
-export const MATLAB_CONNECTION_SPECIFICATION = {
+const MATLAB_CONNECTION_SPECIFICATION = {
   lockSha256: bundledRecipe.lockSha256,
   projectSha256: bundledRecipe.projectSha256,
 };

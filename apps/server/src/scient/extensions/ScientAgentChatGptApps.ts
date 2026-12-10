@@ -17,8 +17,10 @@ import {
   OmpExecutableGate,
 } from "../../provider/omp/OmpExecutableGate.ts";
 import {
+  SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV,
   scientAgentEnableSources,
   scientAgentHostCommands,
+  scientAgentHostEnvironment,
   scientAgentTarget,
 } from "../../provider/scient/ScientAgentTarget.ts";
 import { runProviderPluginCommand } from "./ProviderPluginCommand.ts";
@@ -103,14 +105,18 @@ const runtimeInfo = Effect.fn("scientAgentRuntimeInfo")(function* (
   });
   const info = yield* runProviderPluginCommand(resolved, env, cwd, ["--runtime-info"]);
   const runtime = scientAgentTarget.identify(info);
+  const codexPlugins =
+    runtime !== undefined &&
+    // Scient enables the source only for a build that loads Claude's plugins too.
+    supportsScientClaudePlugins(runtime.version) &&
+    scientAgentEnableSources(info).includes("codex-plugins");
   return {
     resolved,
     runsApps: runtime !== undefined && scientAgentHostCommands(info).includes("apps"),
-    // Scient enables the source only for a build that loads Claude's plugins too.
-    codexPlugins:
-      runtime !== undefined &&
-      supportsScientClaudePlugins(runtime.version) &&
-      scientAgentEnableSources(info).includes("codex-plugins"),
+    codexPlugins,
+    codexRemotePlugins:
+      codexPlugins &&
+      scientAgentHostEnvironment(info).includes(SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV),
   };
 });
 
@@ -121,27 +127,38 @@ const DisabledSources = Schema.decodeUnknownOption(
 export interface ScientAgentCapabilities {
   readonly runsApps: boolean;
   readonly codexPlugins: boolean;
+  /** It also loads the Codex plugins from OpenAI's online catalogs that Scient lists for it. */
+  readonly codexRemotePlugins: boolean;
 }
 
 /**
- * What this executable can do beyond chat, from one runtime-info read: run ChatGPT apps (an
- * older one ignores the request for them) and load Codex's installed plugins, unless the
- * person turned that source off (`disabledProviders`, which outranks Scient's enable list).
+ * From one runtime-info read: ChatGPT apps, and Codex's plugins (online-catalog ones too when the
+ * build reads Scient's list) unless `disabledProviders` turns that source off.
  * `undefined` when it could not be read, so callers keep what they last knew.
  */
 export const scientAgentCapabilities = Effect.fn("scientAgentCapabilities")(
   function* (executable: string, env: NodeJS.ProcessEnv, cwd: string) {
-    const { resolved, runsApps, codexPlugins } = yield* runtimeInfo(executable, env, cwd);
-    if (!codexPlugins) return { runsApps, codexPlugins: false };
+    const { resolved, runsApps, codexPlugins, codexRemotePlugins } = yield* runtimeInfo(
+      executable,
+      env,
+      cwd,
+    );
+    if (!codexPlugins) return { runsApps, codexPlugins: false, codexRemotePlugins: false };
     const disabled = yield* runProviderPluginCommand(resolved, env, cwd, [
       "config",
       "get",
       "disabledProviders",
       "--json",
     ]);
-    const sources = DisabledSources(disabled.trim().split("\n").at(-1) ?? "");
+    // The answer is the last top-level JSON object, which the agent indents over several lines,
+    // after anything it logged first.
+    const lines = disabled.trim().split("\n");
+    const sources = DisabledSources(
+      lines.slice(lines.findLastIndex((line) => line.startsWith("{"))).join("\n"),
+    );
     if (sources._tag === "None") return undefined;
-    return { runsApps, codexPlugins: !sources.value.value.includes("codex-plugins") };
+    const enabled = !sources.value.value.includes("codex-plugins");
+    return { runsApps, codexPlugins: enabled, codexRemotePlugins: enabled && codexRemotePlugins };
   },
   Effect.scoped,
   Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.undefined }),

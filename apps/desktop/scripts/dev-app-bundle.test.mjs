@@ -7,11 +7,8 @@ import { afterEach, assert, describe, it } from "vite-plus/test";
 import {
   assertForegroundSigning,
   DevelopmentAppBundleError,
-  makeDevelopmentStartCommandStub,
   readDevelopmentAppFailure,
   replaceAppBundleAtomically,
-  resolveBundleMetadataPath,
-  resolveBundleStartCommandPath,
   signInForeground,
 } from "./dev-app-bundle.mjs";
 
@@ -39,26 +36,6 @@ afterEach(() => {
 });
 
 describe("development app bundle", () => {
-  it("gives every bundle its own build record", () => {
-    // A production smoke build in the same checkout must not invalidate the dev app.
-    assert.notEqual(
-      resolveBundleMetadataPath("/runtime", "Scient.app"),
-      resolveBundleMetadataPath("/runtime", "Scient (Dev) · fork.app"),
-    );
-    assert.equal(
-      resolveBundleStartCommandPath("/runtime", "Scient (Dev).app"),
-      "/runtime/Scient (Dev).app.start.command",
-    );
-  });
-
-  it("signs a start command that only defers to the script beside the bundle", () => {
-    const stub = makeDevelopmentStartCommandStub("/runtime/Scient (Dev).app.start.command");
-
-    assert.include(stub, `exec /bin/sh '/runtime/Scient (Dev).app.start.command' "$@"`);
-    assert.include(stub, "exit 78");
-    assert.notInclude(stub, "pnpm.cjs");
-  });
-
   it("refuses to sign from the background service and records the next step", () => {
     const failurePath = NodePath.join(tempDir(), "last-failure.json");
     const environment = {
@@ -74,25 +51,6 @@ describe("development app bundle", () => {
     assert.isFalse(signed);
     assert.match(readDevelopmentAppFailure(failurePath), /Run pnpm dev:app:start again/u);
     assert.doesNotThrow(() => assertForegroundSigning("/runtime/Scient (Dev).app", {}));
-  });
-
-  it("reports the signer's own reason when signing fails", () => {
-    const failurePath = NodePath.join(tempDir(), "last-failure.json");
-
-    assert.throws(
-      () =>
-        signInForeground(
-          "/runtime/Scient (Dev).app",
-          () => {
-            throw new Error(
-              "Failed to run codesign:\n/runtime/Scient (Dev).app/x/locale.pak: Operation not permitted\n",
-            );
-          },
-          { SCIENT_DEV_APP_FAILURE_FILE: failurePath },
-        ),
-      /Signing Scient \(Dev\)\.app failed: .*Operation not permitted/u,
-    );
-    assert.match(readDevelopmentAppFailure(failurePath), /Run pnpm dev:app from a terminal/u);
   });
 
   it("swaps in a rebuilt bundle only after it is complete", () => {

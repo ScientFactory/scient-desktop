@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- revisions are files under Scient's compute state, hashed and moved with Node.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- revisions are files under Scient's compute state, hashed and moved with Node; the input hash cache compares file times with the wall clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -749,8 +749,13 @@ export async function publishScriptRun(
 async function writeRevision(folder: string, revision: ComputeResultRevision) {
   const target = NodePath.join(folder, "revision.json");
   const temporary = `${target}.${NodeCrypto.randomUUID()}.tmp`;
-  await NodeFSP.writeFile(temporary, `${JSON.stringify(revision, null, 2)}\n`);
-  await NodeFSP.rename(temporary, target);
+  try {
+    await NodeFSP.writeFile(temporary, `${JSON.stringify(revision, null, 2)}\n`);
+    await NodeFSP.rename(temporary, target);
+  } finally {
+    // A failed write or rename must not leave its temporary file behind.
+    await NodeFSP.rm(temporary, { force: true }).catch(() => undefined);
+  }
 }
 
 async function readRevisions(
@@ -804,7 +809,13 @@ async function pruneFigureBytes(layout: ResultsLayout, projectId: string, script
   }
 }
 
-async function fileChanged(root: string, input: ComputeResultInput): Promise<boolean | null> {
+type InputHash = (path: string, status: NodeFS.BigIntStats) => Promise<string>;
+
+async function fileChanged(
+  root: string,
+  input: ComputeResultInput,
+  hash: InputHash = (path) => sha256File(path),
+): Promise<boolean | null> {
   const path = await projectEntry(root, NodePath.join(root, ...input.path.split("/")));
   if (path === null) return null;
   const status = await NodeFSP.stat(path, { bigint: true }).catch(() => null);
@@ -816,8 +827,38 @@ async function fileChanged(root: string, input: ComputeResultInput): Promise<boo
   )
     return false;
   if (input.sha256 === null) return true;
-  return (await sha256File(path)) !== input.sha256;
+  return (await hash(path, status)) !== input.sha256;
 }
+
+/**
+ * Hashes of changed inputs by path and stat, so each refresh does not re-read the same data.
+ * Like fileChanged, it trusts that the same size and times mean the same contents; a file
+ * touched in the last few seconds is not kept, since a coarse filesystem clock could give
+ * a same-size rewrite in that window the same times.
+ */
+const inputHashes = new Map<string, string>();
+const MAXIMUM_CACHED_INPUT_HASHES = 1000;
+const SETTLED_INPUT_AGE_NS = 10_000_000_000n;
+
+const cachedInputHash: InputHash = async (path, status) => {
+  const key = `${path}\0${status.size}\0${status.mtimeNs}\0${status.ctimeNs}`;
+  const cached = inputHashes.get(key);
+  if (cached !== undefined) {
+    inputHashes.delete(key);
+    inputHashes.set(key, cached);
+    return cached;
+  }
+  const settledBefore = BigInt(Date.now()) * 1_000_000n - SETTLED_INPUT_AGE_NS;
+  const sha256 = await sha256File(path);
+  if (status.mtimeNs < settledBefore && status.ctimeNs < settledBefore) {
+    inputHashes.set(key, sha256);
+    if (inputHashes.size > MAXIMUM_CACHED_INPUT_HASHES) {
+      const [oldest] = inputHashes.keys();
+      if (oldest !== undefined) inputHashes.delete(oldest);
+    }
+  }
+  return sha256;
+};
 
 function notebookSourceCause(script: Buffer, saved: ComputeResultRevision["script"]) {
   try {
@@ -870,7 +911,7 @@ async function revisionCauses(
       causes.push({ kind: "input-changed-during-run", path: input.path });
       continue;
     }
-    const changed = await fileChanged(realRoot, input);
+    const changed = await fileChanged(realRoot, input, cachedInputHash);
     if (changed === null) causes.push({ kind: "input-missing", path: input.path });
     else if (changed) causes.push({ kind: "input-changed", path: input.path });
   }
@@ -957,6 +998,16 @@ export function summarizeRevision(
   };
 }
 
+/** The promise kept under key, started on first use. */
+function memo<T>(cache: Map<string, Promise<T>>, key: string, make: () => Promise<T>): Promise<T> {
+  let pending = cache.get(key);
+  if (pending === undefined) {
+    pending = make();
+    cache.set(key, pending);
+  }
+  return pending;
+}
+
 /** Reads revisions and checks the project once per request, however many references share them. */
 export function makeResultsReader(layout: ResultsLayout, projectId: string, root: string) {
   let revisions: Promise<ReadonlyArray<ComputeResultRevision>> | null = null;
@@ -967,49 +1018,34 @@ export function makeResultsReader(layout: ResultsLayout, projectId: string, root
     );
   const causes = new Map<string, Promise<ReadonlyArray<ComputeResultCause>>>();
   const listingHashes = new Map<string, Promise<string | null>>();
-  const readListingHash = (path: string, kind: "directory" | "legacy-directory" | "glob") => {
-    const key = `${kind}:${path}`;
-    let pending = listingHashes.get(key);
-    if (pending === undefined) {
-      pending = NodeFSP.realpath(root)
+  const readListingHash = (path: string, kind: "directory" | "legacy-directory" | "glob") =>
+    memo(listingHashes, `${kind}:${path}`, () =>
+      NodeFSP.realpath(root)
         .then((realRoot) =>
           kind === "glob"
             ? globHash(realRoot, path)
             : directoryHash(realRoot, path, kind === "directory"),
         )
-        .catch(() => null);
-      listingHashes.set(key, pending);
-    }
-    return pending;
-  };
+        .catch(() => null),
+    );
   const lockfiles = new Map<string, Promise<string | null>>();
-  const lockfileHash = (path: string) => {
-    let pending = lockfiles.get(path);
-    if (pending === undefined) {
-      pending = NodeFSP.realpath(root)
+  const lockfileHash = (path: string) =>
+    memo(lockfiles, path, () =>
+      NodeFSP.realpath(root)
         .then((realRoot) => rootLockfileHash(realRoot, path))
-        .catch(() => null);
-      lockfiles.set(path, pending);
-    }
-    return pending;
-  };
+        .catch(() => null),
+    );
   const attempts = new Map<string, ReturnType<typeof readLastResultAttempt>>();
-  const lastAttempt = (scriptPath: string) => {
-    let pending = attempts.get(scriptPath);
-    if (pending === undefined) {
-      pending = latestPublished(scriptPath).then((published) =>
+  const lastAttempt = (scriptPath: string) =>
+    memo(attempts, scriptPath, () =>
+      latestPublished(scriptPath).then((published) =>
         readLastResultAttempt(layout, projectId, scriptPath, published?.run.finishedAt),
-      );
-      attempts.set(scriptPath, pending);
-    }
-    return pending;
-  };
+      ),
+    );
   const summary = async (revision: ComputeResultRevision) => {
-    let pending = causes.get(revision.revision);
-    if (pending === undefined) {
-      pending = revisionCauses(root, revision, lockfileHash, readListingHash);
-      causes.set(revision.revision, pending);
-    }
+    const pending = memo(causes, revision.revision, () =>
+      revisionCauses(root, revision, lockfileHash, readListingHash),
+    );
     const failure = await lastAttempt(revision.script.path);
     return {
       ...summarizeRevision(revision, await pending),
@@ -1044,17 +1080,12 @@ export function makeResultsReader(layout: ResultsLayout, projectId: string, root
       return { value: null, figure: false, table: text === null ? null : parseCsv(text) };
     }
     if (output.kind !== "values" || pointer === null) return { value: null, figure: false };
-    const key = `${revision.revision}/${output.name}`;
-    let values = parsedValues.get(key);
-    if (values === undefined) {
+    const parsed = await memo(parsedValues, `${revision.revision}/${output.name}`, () => {
       const path = revisionOutputPath(layout, projectId, revision.revision, output.name);
-      values =
-        path === null
-          ? Promise.resolve(null)
-          : NodeFSP.readFile(path, "utf8").then(parseResultValues, () => null);
-      parsedValues.set(key, values);
-    }
-    const parsed = await values;
+      return path === null
+        ? Promise.resolve(null)
+        : NodeFSP.readFile(path, "utf8").then(parseResultValues, () => null);
+    });
     return { value: parsed === null ? null : resultValueIn(parsed, pointer), figure: false };
   };
 

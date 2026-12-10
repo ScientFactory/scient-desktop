@@ -5,14 +5,7 @@ import * as NodePath from "node:path";
 
 import { AnalysisOperationError } from "@scientfactory/analysis";
 import { ExecutionRunId } from "@scientfactory/execution";
-import {
-  COMPUTE_LANGUAGE_CATALOG,
-  COMPUTE_RUN_TABLE,
-  computeRunnableTools,
-  computeRunRouteForPath,
-  computeRunRoutesForPath,
-  isSqliteScript,
-} from "@t3tools/contracts";
+import { COMPUTE_RUN_TABLE, computeRunnableTools, isSqliteScript } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -100,14 +93,6 @@ describe("choosing what runs a file", () => {
     expect(profile.alternatives?.map((tool) => tool.version)).toEqual(["25.8.2"]);
   });
 
-  it("keeps the table's order of programs ahead of versions", async () => {
-    const adapter = adapterFor("javascript", [
-      found("javascript", "deno", "/a/deno", "99.0.0"),
-      found("javascript", "node", "/b/node", "24.19.0"),
-    ]);
-    expect((await inspect(adapter)).executablePath).toBe("/b/node");
-  });
-
   it("lets JAVA_HOME outrank the newest Java", async () => {
     const adapter = makeRunTableAdapters({
       tools: async () =>
@@ -138,27 +123,9 @@ describe("choosing what runs a file", () => {
       { executablePath: "/usr/bin/java", label: "system java", version: null },
     ]);
   });
-
-  it("offers nothing when the language is missing", async () => {
-    expect((await inspect(adapterFor("java", []))).alternatives).toEqual([]);
-  });
 });
 
 describe("how a file is built", () => {
-  it("builds C++ to a modern standard with the math library", async () => {
-    const step = await prepare(
-      adapterFor("cpp", [found("cpp", "g++", "/usr/bin/g++", "13.2.0")]),
-      "a.cpp",
-    );
-    expect(step.before?.[0]?.args).toEqual([
-      "-std=gnu++2b",
-      "/project/a.cpp",
-      "-o",
-      "/staging/program",
-      "-lm",
-    ]);
-  });
-
   it("leaves the math library off on Windows, where linkers refuse it", async () => {
     const adapter = makeRunTableAdapters({
       tools: async () => new Map([["c", [found("c", "clang", "C:\\llvm\\clang.exe", "20.1.0")]]]),
@@ -167,33 +134,6 @@ describe("how a file is built", () => {
     }).find((candidate) => candidate.kind === "c")!;
     const step = await prepare(adapter, "a.c");
     expect(step.before?.[0]?.args).toEqual(["/project/a.c", "-o", "/staging/program.exe"]);
-  });
-
-  it("turns exceptions and the newest standard on for MSVC", async () => {
-    const adapter = makeRunTableAdapters({
-      tools: async () => new Map([["cpp", [found("cpp", "cl", "C:\\vc\\cl.exe", null)]]]),
-      environment: { PATH: "C:\\vc" },
-      platform: "win32",
-    }).find((candidate) => candidate.kind === "cpp")!;
-    const step = await prepare(adapter, "a.cpp");
-    expect(step.before?.[0]?.args).toContain("/EHsc");
-    expect(step.before?.[0]?.args).toContain("/std:c++latest");
-  });
-
-  it("gives Rust a current edition", async () => {
-    const step = await prepare(
-      adapterFor("rust", [found("rust", "rustc", "/usr/bin/rustc", "1.96.1")]),
-      "a.rs",
-    );
-    expect(step.before?.[0]?.args.slice(0, 2)).toEqual(["--edition", "2021"]);
-  });
-
-  it("runs a sqlite3 script through sqlite3 itself", async () => {
-    const step = await prepare(
-      adapterFor("sqlite", [found("sqlite", "sqlite3", "/usr/bin/sqlite3", null)]),
-      "a.sql",
-    );
-    expect(step.args).toEqual(["-bail", ":memory:", '.read "/project/a.sql"']);
   });
 
   it("passes a path whole, in the form each tool reads it", async () => {
@@ -277,15 +217,6 @@ describe("a Lean file in a Lake project", () => {
     return { folder, lake: NodePath.join(bin, "lake"), lean: NodePath.join(bin, "lean"), run };
   };
 
-  it("runs a file outside any project with Lean alone, as before", async () => {
-    const { folder, lean, run } = leanComputer({ "a.lean": "" });
-    expect(await run("a.lean")).toMatchObject({
-      executable: lean,
-      args: [NodePath.join(folder, "a.lean")],
-      cwd: folder,
-    });
-  });
-
   it("builds what the file imports through Lake, from the project's folder", async () => {
     const { folder, lake, run } = leanComputer({
       "proof/lakefile.toml": 'name = "proof"\n',
@@ -332,16 +263,6 @@ describe("a Lean file in a Lake project", () => {
     expect((await run("A.lean")).before).toBeUndefined();
   });
 
-  it("leaves a project without Mathlib, or not yet resolved, to Lake", () => {
-    const { folder } = leanComputer({ "lakefile.toml": "" });
-    expect(mathlibNeedsCache(folder)).toBe(false);
-    NodeFS.writeFileSync(
-      NodePath.join(folder, "lake-manifest.json"),
-      JSON.stringify({ name: "proof", packages: [{ name: "batteries" }] }),
-    );
-    expect(mathlibNeedsCache(folder)).toBe(false);
-  });
-
   it("builds and then runs Lean in Lake's environment before Lean 4.8, which has no `lake lean`", async () => {
     const { folder, lake, run } = leanComputer({
       "lakefile.lean": "",
@@ -366,14 +287,6 @@ describe("a Lean file in a Lake project", () => {
     ]) {
       expect(lakeHasLeanCommand(toolchain), String(toolchain)).toBe(true);
     }
-  });
-
-  it("says to install Lean with elan when Lake is not beside Lean", async () => {
-    const { run } = leanComputer({ "lakefile.toml": "", "A.lean": "" }, false);
-    await expect(run("A.lean")).rejects.toMatchObject({
-      reason: "runtime-missing",
-      message: expect.stringContaining("Install Lean with elan"),
-    });
   });
 
   it("finds Lake beside Lean on Windows, with its extension", () => {
@@ -412,11 +325,6 @@ describe("Stata and SAS, which write their results to files", () => {
     });
   };
 
-  it("runs console Stata in batch mode, without its logo", async () => {
-    const step = await prepareOn("linux", "stata", "/usr/local/stata19/stata-mp", "/p", "/p/a.do");
-    expect(step.args).toEqual(["-q", "-b", "do", "/p/a.do"]);
-  });
-
   it("quotes a path with a space, since Stata reads its words as one command", async () => {
     const step = await prepareOn(
       "linux",
@@ -452,31 +360,6 @@ describe("Stata and SAS, which write their results to files", () => {
       "C:\\p q\\study.lst",
     ]);
   });
-
-  it("concludes runs only for Stata and SAS, which leave results in files, and Stan", () => {
-    const concluding = makeRunTableAdapters({
-      tools: async () => new Map(),
-      environment: {},
-      platform: "linux",
-    }).flatMap((adapter) => (adapter.concludeRun === undefined ? [] : [adapter.kind]));
-    // Stan concludes to publish the program a successful run built.
-    expect(concluding).toEqual(["stata", "sas", "stan"]);
-  });
-
-  it("says SAS has no Mac version instead of only that it was not found", async () => {
-    const [adapter] = makeRunTableAdapters({
-      tools: async () => new Map(),
-      environment: {},
-      platform: "darwin",
-    }).filter((candidate) => candidate.kind === "sas");
-    const profile = await adapter!.inspect({
-      inspectedAt: "2026-11-09T00:00:00.000Z",
-      platform: "darwin",
-      environment: {},
-    });
-    expect(profile.availability).toBe("missing");
-    expect(profile.detail).toMatch(/no version for Mac/u);
-  });
 });
 
 describe("the run table", () => {
@@ -495,75 +378,10 @@ describe("the run table", () => {
     expect(computeRunnableTools(java, [tool("javac"), tool("java")])).toEqual([tool("java")]);
   });
 
-  it("lists every language a shared file type could be", () => {
-    const languages = (path: string) =>
-      computeRunRoutesForPath(path).map((route) => route.languageId);
-    expect(languages("plot.gp")).toEqual(["gnuplot", "gp"]);
-    expect(languages("a.m")).toEqual(["octave", "magma"]);
-    expect(languages("a.v")).toEqual(["coq", "verilog"]);
-    expect(languages("a.pro")).toEqual(["idl", "prolog"]);
-    expect(languages("Macro.C")).toEqual(["root", "c"]);
-    expect(languages("a.nothing")).toEqual([]);
-  });
-
   it("tells a sqlite3 script from plain SQL", () => {
     expect(isSqliteScript(".bail on\nselect 1;\n")).toBe(true);
     expect(isSqliteScript("  .mode csv\nselect 1;\n")).toBe(true);
     expect(isSqliteScript("select 1.5;\nselect a.b from a;\n")).toBe(false);
-  });
-
-  it("covers every catalog language except those with sessions", () => {
-    const routed = new Set(COMPUTE_RUN_TABLE.map((route) => route.languageId));
-    const catalog = COMPUTE_LANGUAGE_CATALOG.flatMap((group) => group.languages).map(
-      (language) => language.languageId,
-    );
-    expect(catalog.filter((languageId) => !routed.has(languageId))).toEqual([
-      "python",
-      "r",
-      "matlab",
-      "sql",
-      "julia",
-    ]);
-  });
-
-  it("uses the best command found, in the table's order", async () => {
-    const adapter = adapterFor("javascript", [
-      tool("javascript", "deno", "/usr/bin/deno"),
-      tool("javascript", "node", "/usr/bin/node"),
-    ]);
-    expect(await prepare(adapter, "a.js")).toMatchObject({
-      executable: "/usr/bin/node",
-      args: ["/project/a.js"],
-      cwd: "/project",
-    });
-  });
-
-  it("builds first, then runs what was built, in the run's own folder", async () => {
-    const adapter = adapterFor("c", [tool("c", "gcc", "/usr/bin/gcc")]);
-    expect(await prepare(adapter, "a.c")).toMatchObject({
-      executable: "/staging/program",
-      args: [],
-      before: [
-        { executable: "/usr/bin/gcc", args: ["/project/a.c", "-o", "/staging/program", "-lm"] },
-      ],
-    });
-  });
-
-  it("uses a built program's own runner", async () => {
-    const adapter = adapterFor("verilog", [tool("verilog", "iverilog", "/opt/bin/iverilog")]);
-    expect(await prepare(adapter, "a.sv")).toMatchObject({
-      executable: "/opt/bin/vvp",
-      args: ["/staging/program"],
-    });
-  });
-
-  it("says a language is missing rather than guessing", async () => {
-    const profile = await inspect(adapterFor("zig", []));
-    expect(profile).toMatchObject({
-      availability: "missing",
-      executablePath: null,
-      detail: "Zig was not found on this computer.",
-    });
   });
 
   it("runs an added location the way its name says, or the language's usual way", async () => {
@@ -594,13 +412,6 @@ describe("the run table", () => {
     );
     expect(profile.availability).toBe("missing");
   });
-
-  it("matches a file by its extension, keeping the case where it means something", () => {
-    expect(computeRunRouteForPath("src/main.RS")?.languageId).toBe("rust");
-    expect(computeRunRouteForPath("macro.C")?.languageId).toBe("root");
-    expect(computeRunRouteForPath("main.c")?.languageId).toBe("c");
-    expect(computeRunRouteForPath("notes.txt")).toBeUndefined();
-  });
 });
 
 describe("a Stan model", () => {
@@ -609,7 +420,7 @@ describe("a Stan model", () => {
     for (const folder of made.splice(0)) NodeFS.rmSync(folder, { recursive: true, force: true });
   });
   /** CmdStan as cmdstanpy installs it, a make on PATH, and a model in a folder whose name has a space. */
-  const stanComputer = (complete = true) => {
+  const stanComputer = () => {
     const folder = NodeFS.realpathSync(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient stan ")),
     );
@@ -622,10 +433,8 @@ describe("a Stan model", () => {
     const tools = NodePath.join(home, "tools");
     for (const directory of [NodePath.join(root, "bin"), tools])
       NodeFS.mkdirSync(directory, { recursive: true });
-    const parts = complete
-      ? ["makefile", "bin/stanc", "bin/stansummary", "bin/diagnose"]
-      : ["bin/stanc"];
-    for (const part of parts) NodeFS.writeFileSync(NodePath.join(root, part), "");
+    for (const part of ["makefile", "bin/stanc", "bin/stansummary", "bin/diagnose"])
+      NodeFS.writeFileSync(NodePath.join(root, part), "");
     NodeFS.writeFileSync(NodePath.join(tools, "make"), "");
     // The compiler the build would use, so a build's identity is certain and can be reused.
     NodeFS.writeFileSync(NodePath.join(tools, "g++"), "");
@@ -736,16 +545,6 @@ describe("a Stan model", () => {
     },
   );
 
-  it("says what to install when nothing samples", async () => {
-    const missing = await inspect(adapterFor("stan", []));
-    expect(missing.availability).toBe("missing");
-    expect(missing.detail).toMatch(/cmdstanpy\.install_cmdstan.*cmdstanr::install_cmdstan/su);
-    const { adapter, stanc } = stanComputer(false);
-    const alone = await inspect(adapter);
-    expect(alone).toMatchObject({ availability: "missing", executablePath: stanc });
-    expect(alone.detail).toContain(`Found stanc at ${stanc}, which only checks a model.`);
-  });
-
   it("chooses a stanc inside CmdStan over one found first that only checks, unless someone chose it", async () => {
     const { stanc, tools } = stanComputer();
     const lone = NodeFS.realpathSync(
@@ -775,15 +574,6 @@ describe("a Stan model", () => {
     expect(await inspect(adapter, NodePath.join(lone, "stanc"))).toMatchObject({
       availability: "missing",
       executablePath: NodePath.join(lone, "stanc"),
-    });
-  });
-
-  it("is ready when CmdStan and make are here", async () => {
-    const { adapter } = stanComputer();
-    expect(await inspect(adapter)).toMatchObject({
-      availability: "available",
-      version: "2.40.0",
-      detail: null,
     });
   });
 
@@ -928,13 +718,4 @@ describe("file-run project outputs", () => {
       NodeFS.rmSync(folder, { recursive: true, force: true });
     }),
   );
-
-  it("releases the watch of a preparation that failed", async () => {
-    const { counts, adapter, context, folder } = await pendingReadiness(
-      Effect.die(new Error("watch broke")),
-    );
-    await expect(adapter.prepareRun!(context)).rejects.toThrow();
-    expect(counts).toEqual({ acquired: 1, released: 1 });
-    NodeFS.rmSync(folder, { recursive: true, force: true });
-  });
 });

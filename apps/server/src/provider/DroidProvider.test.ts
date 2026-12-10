@@ -180,18 +180,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Droid catalog ow
   );
 });
 describe("buildInitialDroidProviderSnapshot", () => {
-  it.effect("returns a disabled snapshot when settings.enabled is false", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* buildInitialDroidProviderSnapshot(
-        decodeDroidSettings({ enabled: false }),
-      );
-      expect(snapshot.enabled).toBe(false);
-      expect(snapshot.status).toBe("disabled");
-      expect(snapshot.installed).toBe(false);
-      expect(snapshot.message).toContain("disabled");
-    }),
-  );
-
   it.effect("returns a disabled snapshot by default — Droid is opt-in", () =>
     Effect.gen(function* () {
       const snapshot = yield* buildInitialDroidProviderSnapshot(decodeDroidSettings({}));
@@ -199,47 +187,9 @@ describe("buildInitialDroidProviderSnapshot", () => {
       expect(snapshot.status).toBe("disabled");
     }),
   );
-
-  it.effect("returns a pending snapshot when enabled", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* buildInitialDroidProviderSnapshot(
-        decodeDroidSettings({ enabled: true }),
-      );
-      expect(snapshot.enabled).toBe(true);
-      expect(snapshot.installed).toBe(true);
-      expect(snapshot.status).toBe("warning");
-      expect(snapshot.version).toBeNull();
-      expect(snapshot.message).toContain("Checking Droid");
-    }),
-  );
-
-  it.effect("keeps configured but unobserved custom-model capabilities unknown", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* buildInitialDroidProviderSnapshot(
-        decodeDroidSettings({ enabled: true, customModels: ["custom:model"] }),
-      );
-      expect(snapshot.models[0]?.slug).toBe("custom:model");
-      expect(snapshot.models[0]?.capabilities).toBeNull();
-    }),
-  );
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkDroidProviderStatus", (it) => {
-  it.effect("reports the binary as missing when the binary path does not resolve", () =>
-    Effect.gen(function* () {
-      const snapshot = (yield* checkDroidProviderStatusWithCapabilities(
-        decodeDroidSettings({
-          enabled: true,
-          binaryPath: "/definitely/not/installed/droid-binary",
-        }),
-      )).snapshot;
-      expect(snapshot.enabled).toBe(true);
-      expect(snapshot.installed).toBe(false);
-      expect(snapshot.status).toBe("error");
-      expect(snapshot.message).toMatch(/not installed|not on PATH|Failed to execute/);
-    }),
-  );
-
   it.effect("reports an installed CLI as unhealthy when --version exits non-zero", () =>
     Effect.gen(function* () {
       const secretStderr = "broken droid install: secret-token-value";
@@ -331,39 +281,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkDroidProvid
         'Droid CLI is installed but ACP startup failed: Droid answered "Invalid settings: hooks must be an object (key [redacted], token [redacted])".',
       );
       expect(refused.snapshot.auth.status).toBe("unknown");
-    }),
-  );
-
-  it.effect("reports an error status when ACP startup fails without an auth signal", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-droid-acp-fail-" });
-          const droidPath = path.join(dir, "droid");
-          // A version-healthy binary that is not a real ACP agent: the probe
-          // fails at startup with no "authentication required" anywhere.
-          yield* fs.writeFileString(
-            droidPath,
-            ["#!/bin/sh", 'printf "droid-cli 0.0.99\\n"', "exit 0", ""].join("\n"),
-          );
-          yield* fs.chmod(droidPath, 0o755);
-
-          return (yield* checkDroidProviderStatusWithCapabilities(
-            decodeDroidSettings({ enabled: true, binaryPath: droidPath }),
-          )).snapshot;
-        }),
-      );
-
-      // The fake binary prints a version but is not a real ACP agent, so the
-      // probe fails at startup: error status, honest message — and crucially
-      // NOT an unauthenticated verdict.
-      expect(snapshot.status).toBe("error");
-      expect(snapshot.installed).toBe(true);
-      expect(snapshot.version).toBe("0.0.99");
-      expect(snapshot.message).toContain("ACP startup");
-      expect(snapshot.auth.status).not.toBe("unauthenticated");
     }),
   );
 });

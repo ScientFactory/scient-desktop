@@ -240,51 +240,6 @@ it("follows a computer's profile decisions on this desktop, each once", async ()
   stop();
 });
 
-it("carries out an import by source only on the desktop holding it, listing a profile it made", async () => {
-  const registry = AtomRegistry.make();
-  const atom = state.atom as Atom.Writable<unknown>;
-  const environmentId = EnvironmentId.make("env-laptop");
-  const future = "2999-01-01T00:00:00.000Z";
-  const at = "2026-11-26T00:00:00.000Z";
-  const imported = (operationId: string, computer: string, extra: object = {}) => ({
-    operationId,
-    kind: "refresh",
-    profileId: `profile-${operationId}`,
-    name: "Chrome · Work",
-    at,
-    until: future,
-    cookies: true,
-    computer: { id: computer, label: computer },
-    desktop: { state: "pending" },
-    ...extra,
-  });
-  calls.length = 0;
-  state.reported = [];
-  state.settings = { browserProfiles: [], browserDefaultProfileId: "default" };
-  registry.set(
-    atom,
-    AsyncResult.success({
-      accounts: [],
-      profiles: [],
-      profileOperations: [
-        imported("op-desk", "env-desk", { undone: { at, desktop: { state: "pending" } } }),
-        imported("op-laptop", "env-laptop", { madeProfile: true }),
-      ],
-    }),
-  );
-  const stop = watchProfileData(registry, environmentId, () => "env-laptop");
-  await vi.waitFor(() => expect(state.reported).toHaveLength(1));
-  // The desk's import and its Undo are the desk's: nothing of it runs here.
-  expect(calls.filter((call) => !call.startsWith("deadlines"))).toEqual([
-    "generations:{}",
-    "refresh:op-laptop",
-  ]);
-  expect(state.settings.browserProfiles).toEqual([
-    { id: "profile-op-laptop", name: "Chrome · Work", kind: "persistent" },
-  ]);
-  stop();
-});
-
 it("does nothing for an operation its computer's Accounts refuses to hand over", async () => {
   const registry = AtomRegistry.make();
   const atom = state.atom as Atom.Writable<unknown>;

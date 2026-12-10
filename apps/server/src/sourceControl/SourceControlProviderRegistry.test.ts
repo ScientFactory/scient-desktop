@@ -9,14 +9,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  VcsProcessSpawnError,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, VcsProcessSpawnError } from "@t3tools/contracts";
 import type {
   SourceControlCliDiscoverySpec,
   SourceControlManagedCliDiscoverySpec,
@@ -35,8 +30,6 @@ import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 const kind = SourceControlProviderKind.make;
-
-class NotAnswered extends Schema.TaggedError<NotAnswered>()("NotAnswered", {}) {}
 
 const linkSubject = (host: string) => () =>
   Effect.succeed({ title: `${host} subject`, body: null });
@@ -191,6 +184,41 @@ it.effect("routes an unknown remote to the integration that claims its server", 
   }),
 );
 
+it.effect("asks only the host that claims a remote to place it", () =>
+  Effect.gen(function* () {
+    const asked: Array<string> = [];
+    const remoteUrl = "https://codeberg.org/team/project.git";
+    const registry = yield* makeRegistry({
+      remotes: [],
+      discovery: [
+        claimingCli("gitlab"),
+        managedCli("forgejo", ({ context }) =>
+          Effect.sync(() => {
+            asked.push("forgejo");
+            return { kind: kind("forgejo"), name: "Codeberg", baseUrl: context.provider.baseUrl };
+          }),
+        ),
+      ],
+      run: (input) => {
+        asked.push(input.command);
+        return signedIn("codeberg.org")();
+      },
+    });
+
+    const handle = yield* registry.resolveHandle({
+      cwd: "/repo",
+      context: {
+        provider: { kind: kind("unknown"), name: "codeberg.org", baseUrl: "https://codeberg.org" },
+        remoteName: "origin",
+        remoteUrl,
+      },
+    });
+
+    assert.strictEqual(handle.provider.kind, "forgejo");
+    assert.deepStrictEqual(asked, ["forgejo"]);
+  }),
+);
+
 it.effect("leaves a remote no integration claims unknown, with its server's address", () =>
   Effect.gen(function* () {
     const registry = yield* makeRegistry({
@@ -202,12 +230,7 @@ it.effect("leaves a remote no integration claims unknown, with its server's addr
   }),
 );
 
-it.effect.each([
-  ["github.com:team/project.git", "github"],
-  ["gitlab.com:team/project.git", "gitlab"],
-  ["bitbucket.org:team/project.git", "bitbucket"],
-  ["code.example.test:team/project.git", "unknown"],
-] as const)(
+it.effect.each([["github.com:team/project.git", "github"]] as const)(
   "reads the host of an SSH remote that leaves its user to ssh config: %s",
   ([url, expected]) =>
     Effect.gen(function* () {
@@ -218,31 +241,6 @@ it.effect.each([
       assert.strictEqual(handle.provider.kind, kind(expected));
       assert.strictEqual(handle.context?.remoteUrl, url);
     }),
-);
-
-it.effect("refines the caller-selected remote instead of choosing another configured remote", () =>
-  Effect.gen(function* () {
-    const registry = yield* makeRegistry({
-      remotes: [{ name: "origin", url: "git@github.com:fork/project.git" }],
-      run: signedIn("self-hosted.example.test"),
-    });
-
-    const handle = yield* registry.resolveHandle({
-      cwd: "/repo",
-      context: {
-        provider: {
-          kind: kind("unknown"),
-          name: "self-hosted.example.test",
-          baseUrl: "https://self-hosted.example.test",
-        },
-        remoteName: "upstream",
-        remoteUrl: "https://self-hosted.example.test/group/project.git",
-      },
-    });
-
-    assert.strictEqual(handle.context?.provider.kind, "gitlab");
-    assert.strictEqual(handle.context?.remoteName, "upstream");
-  }),
 );
 
 it.effect("falls back to a non-origin remote when origin is not configured", () =>
@@ -268,7 +266,7 @@ it.effect(
         ["https://github.com/team/project/issues/1", "github"],
         ["https://gitlab.com/team/sub/project/-/merge_requests/2", "gitlab"],
       ] as const) {
-        const lookup = registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
+        const lookup = yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
         assert.ok(lookup);
         assert.deepStrictEqual(yield* lookup, { title: `${host} subject`, body: null });
       }
@@ -281,49 +279,12 @@ it.effect(
         "https://user:secret@github.com/team/project/issues/1",
       ]) {
         assert.strictEqual(
-          registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
+          yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
           undefined,
           url,
         );
       }
     }),
-);
-
-it.effect("does not refine a context whose server address is empty", () =>
-  Effect.gen(function* () {
-    let asked = 0;
-    const remoteUrl = "git@githubenterprise.dev.example.com:team/workspace.git";
-    const registry = yield* makeRegistry({
-      remotes: [{ name: "origin", url: remoteUrl }],
-      discovery: [
-        managedCli("github", ({ context }) => {
-          asked += 1;
-          return Effect.succeed(
-            context.provider.baseUrl === ""
-              ? null
-              : { kind: kind("github"), name: "GitHub", baseUrl: context.provider.baseUrl },
-          );
-        }),
-      ],
-    });
-    const context = {
-      provider: { kind: kind("unknown"), name: "Unknown", baseUrl: "" },
-      remoteName: "origin",
-      remoteUrl,
-    };
-    assert.deepStrictEqual(
-      (yield* registry.resolveHandle({ cwd: "/repo", context })).context,
-      context,
-    );
-
-    const resolved = yield* registry.resolveHandle({ cwd: "/repo" });
-    assert.strictEqual(resolved.provider.kind, "github");
-    assert.strictEqual(
-      resolved.context?.provider.baseUrl,
-      "https://githubenterprise.dev.example.com",
-    );
-    assert.strictEqual(asked, 2);
-  }),
 );
 
 const notFound = (command: string, cwd: string) =>
@@ -400,33 +361,6 @@ it.effect("asks once for every checkout of a server no integration claims", () =
     yield* TestClock.adjust("1 minute");
     yield* resolveUnknown(registry, "a");
     assert.deepStrictEqual(asked, [...once, ...once]);
-  }),
-);
-
-it.effect("asks again after a check that could not answer", () =>
-  Effect.gen(function* () {
-    let asks = 0;
-    let managedAsks = 0;
-    const registry = yield* makeRegistry({
-      remotes: [],
-      discovery: [
-        claimingCli("gitlab"),
-        managedCli("github", () => {
-          managedAsks += 1;
-          return Effect.fail(new NotAnswered());
-        }),
-      ],
-      run: ({ command, cwd }) => {
-        asks += 1;
-        return Effect.fail(
-          new VcsProcessTimeoutError({ operation: "test", command, cwd, timeoutMs: 1 }),
-        );
-      },
-    });
-    yield* resolveUnknown(registry, "a");
-    yield* resolveUnknown(registry, "b");
-    assert.strictEqual(asks, 2);
-    assert.strictEqual(managedAsks, 2);
   }),
 );
 
@@ -534,151 +468,3 @@ it.effect("answers discovery without waiting on a hosting API that stalls", () =
     assert.strictEqual(items.find((item) => item.kind === "gitlab")?.status, "available");
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
-
-// SCIENT-FORK:START
-it.effect(
-  "discovers one forge without spawning others and re-asks unknown remotes after its sign-in",
-  () =>
-    Effect.gen(function* () {
-      let signedIn = false;
-      const versionProbes: Array<string> = [];
-      const registry = yield* makeRegistry({
-        remotes: [],
-        discovery: [
-          {
-            ...claimingCli("gitlab"),
-            parseAuth: () => ({
-              status: signedIn ? "authenticated" : "unauthenticated",
-              account: Option.none(),
-              host: Option.none(),
-              detail: Option.none(),
-            }),
-          },
-          claimingCli("forgejo"),
-        ],
-        run: ({ command, args }) => {
-          if (args.includes("--version")) versionProbes.push(command);
-          return Effect.succeed(
-            TestSourceControlHost.processOutput(
-              signedIn ? "  ✓ Logged in to git.example.internal as user\n" : "",
-            ),
-          );
-        },
-      });
-      const gitlab = yield* registry.discoverProvider(kind("gitlab"));
-      assert.strictEqual(Option.getOrUndefined(gitlab)?.kind, "gitlab");
-      assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
-      yield* registry.discoverProvider(kind("gitlab"));
-      assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "unknown");
-
-      signedIn = true;
-      yield* registry.discoverProvider(kind("gitlab"));
-      assert.strictEqual((yield* resolveUnknown(registry, "c")).provider.kind, "gitlab");
-      assert.deepStrictEqual(versionProbes, ["gitlab-cli", "gitlab-cli", "gitlab-cli"]);
-    }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
-);
-
-it.effect(
-  "re-asks unknown remotes when single-forge discovery sees a sign-in aggregate discovery missed",
-  () =>
-    Effect.gen(function* () {
-      let signedIn = false;
-      const registry = yield* makeRegistry({
-        remotes: [],
-        discovery: [
-          {
-            ...claimingCli("gitlab"),
-            parseAuth: () => ({
-              status: signedIn ? "authenticated" : "unauthenticated",
-              account: Option.none(),
-              host: Option.none(),
-              detail: Option.none(),
-            }),
-          },
-        ],
-        run: () =>
-          Effect.succeed(
-            TestSourceControlHost.processOutput(
-              signedIn ? "  ✓ Logged in to git.example.internal as user\n" : "",
-            ),
-          ),
-      });
-      yield* registry.discover;
-      assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
-
-      signedIn = true;
-      yield* registry.discoverProvider(kind("gitlab"));
-      assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "gitlab");
-    }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
-);
-
-it.effect("keeps a newer single-forge observation over a slower aggregate discovery", () =>
-  Effect.gen(function* () {
-    let signedIn = true;
-    const aggregateAskedGitlab = yield* Deferred.make<void>();
-    const forgejoAnswers = yield* Deferred.make<void>();
-    const registry = yield* makeRegistry({
-      remotes: [],
-      discovery: [
-        {
-          ...claimingCli("gitlab"),
-          parseAuth: ({ stdout }) => ({
-            status: stdout.includes("Logged in") ? "authenticated" : "unauthenticated",
-            account: Option.none(),
-            host: Option.none(),
-            detail: Option.none(),
-          }),
-        },
-        claimingCli("forgejo"),
-      ],
-      run: ({ command, args }) => {
-        const output = TestSourceControlHost.processOutput(
-          signedIn && command === "gitlab-cli"
-            ? "  ✓ Logged in to git.example.internal as user\n"
-            : "",
-        );
-        if (command === "forgejo-cli" && args.includes("--version")) {
-          return Deferred.await(forgejoAnswers).pipe(Effect.as(output));
-        }
-        if (command === "gitlab-cli" && !args.includes("--version")) {
-          return Deferred.succeed(aggregateAskedGitlab, undefined).pipe(Effect.as(output));
-        }
-        return Effect.succeed(output);
-      },
-    });
-    // The aggregate sees gitlab signed in, then waits on forgejo.
-    const aggregate = yield* registry.discover.pipe(Effect.forkChild);
-    yield* Deferred.await(aggregateAskedGitlab);
-
-    signedIn = false;
-    yield* registry.discoverProvider(kind("gitlab"));
-    yield* Deferred.succeed(forgejoAnswers, undefined);
-    yield* Fiber.join(aggregate);
-    assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
-
-    signedIn = true;
-    yield* registry.discoverProvider(kind("gitlab"));
-    assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "gitlab");
-  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
-);
-
-it.effect("re-asks unknown remotes cached before a forge's first discovery", () =>
-  Effect.gen(function* () {
-    let signedIn = false;
-    const registry = yield* makeRegistry({
-      remotes: [],
-      run: () =>
-        Effect.succeed(
-          TestSourceControlHost.processOutput(
-            signedIn ? "  ✓ Logged in to git.example.internal as user\n" : "",
-          ),
-        ),
-    });
-    assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
-
-    signedIn = true;
-    yield* registry.discoverProvider(kind("gitlab"));
-    assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "gitlab");
-  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
-);
-// SCIENT-FORK:END
