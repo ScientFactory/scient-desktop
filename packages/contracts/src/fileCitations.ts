@@ -118,35 +118,89 @@ const officeQuoteFields = {
   version: Schema.Literal(1),
   environmentId: EnvironmentId.check(Schema.isMaxLength(512)),
   threadId: ThreadId.check(Schema.isMaxLength(512)),
-  unit: Schema.Literals(["page", "slide"]),
-  page: Offset.check(Schema.isGreaterThan(0)),
   text: AssistantCitation.fields.text,
   comment: AssistantCitation.fields.comment,
+};
+
+const officeWorkspaceFile = { cwd: WorkspaceRoot, path: Path };
+const officeAttachmentFile = {
+  attachment: Schema.Struct({
+    id: ChatAttachmentId,
+    name: Path.check(Schema.isMaxLength(255)),
+    mimeType: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(100)),
+    /** Lets a quote reopen the attachment with its real size. */
+    sizeBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  }),
+};
+
+const officePage = {
+  unit: Schema.Literals(["page", "slide"]),
+  page: Offset.check(Schema.isGreaterThan(0)),
   prefix: AssistantCitation.fields.prefix,
   suffix: AssistantCitation.fields.suffix,
 };
+const SheetName = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(255));
+const SheetRow = Offset.check(Schema.isLessThanOrEqualTo(1_048_575));
+const SheetColumn = Offset.check(Schema.isLessThanOrEqualTo(16_383));
+/** Cells of one sheet, from 0; `text` holds their values as the sheet displays them. */
+const officeCells = {
+  unit: Schema.Literal("cells"),
+  sheet: SheetName,
+  range: Schema.Struct({
+    top: SheetRow,
+    left: SheetColumn,
+    bottom: SheetRow,
+    right: SheetColumn,
+  }).check(Schema.makeFilter((range) => range.bottom >= range.top && range.right >= range.left)),
+};
+
+/** A column of a data table: its place, from 0, and its name, which finds it if columns moved. */
+const TableColumn = Schema.Struct({
+  index: Offset.check(Schema.isLessThan(1_024)),
+  name: Schema.String.check(Schema.isMaxLength(4_096)),
+});
+const TableRow = Offset.check(Schema.isGreaterThan(0));
+/**
+ * Rows of a data table by their place in the order it showed them, from 1: `view` gives the sort,
+ * search and filter that order came from, and reopening restores it. `text` holds a header line,
+ * then each row led by the number the table showed for it, such as its row in the file.
+ */
+const officeRows = {
+  unit: Schema.Literal("rows"),
+  /** A workbook's sheet; a single table, such as a CSV file, has none. */
+  sheet: Schema.optional(SheetName),
+  rows: Schema.Struct({ first: TableRow, last: TableRow }).check(
+    Schema.makeFilter((rows) => rows.last >= rows.first),
+  ),
+  columns: Schema.Struct({ first: TableColumn, last: TableColumn }).check(
+    Schema.makeFilter((columns) => columns.last.index >= columns.first.index),
+  ),
+  view: Schema.optional(
+    Schema.Struct({
+      sort: Schema.optional(Schema.Struct({ column: TableColumn, descending: Schema.Boolean })),
+      search: Schema.optional(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256))),
+      minimum: Schema.optional(Schema.Struct({ column: TableColumn, value: Schema.Finite })),
+    }),
+  ),
+};
 
 /**
- * A quote from a Word page or a PowerPoint slide, as the Office reader shows it: the file, the page
- * or slide it was on, and the text with what surrounds it there. Its positions are the reader's,
- * not the file's: an Office file's text lives in compressed XML. The file is a workspace file, or
- * a chat attachment sent to the quote's thread.
+ * A quote from a file as Scient's reader shows it: text from a Word page or a PowerPoint slide,
+ * with what surrounds it there, a range of a spreadsheet's cells, or rows of a data table such as
+ * a workbook or CSV file in the data grid. Its positions are the reader's, not the file's. The
+ * file is a workspace file, or a chat attachment sent to the quote's thread.
  */
 export const OfficeCitation = Schema.Union([
-  Schema.Struct({ ...officeQuoteFields, cwd: WorkspaceRoot, path: Path }),
-  Schema.Struct({
-    ...officeQuoteFields,
-    attachment: Schema.Struct({
-      id: ChatAttachmentId,
-      name: Path.check(Schema.isMaxLength(255)),
-      mimeType: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(100)),
-      /** Lets a quote reopen the attachment with its real size. */
-      sizeBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-    }),
-  }),
+  Schema.Struct({ ...officeQuoteFields, ...officeWorkspaceFile, ...officePage }),
+  Schema.Struct({ ...officeQuoteFields, ...officeAttachmentFile, ...officePage }),
+  Schema.Struct({ ...officeQuoteFields, ...officeWorkspaceFile, ...officeCells }),
+  Schema.Struct({ ...officeQuoteFields, ...officeAttachmentFile, ...officeCells }),
+  Schema.Struct({ ...officeQuoteFields, ...officeWorkspaceFile, ...officeRows }),
 ]).check(Schema.makeFilter((value) => value.text.trim().length > 0));
 export type OfficeCitation = typeof OfficeCitation.Type;
 export type OfficeAttachmentCitation = Extract<OfficeCitation, { readonly attachment: unknown }>;
+export type OfficeCellsCitation = Extract<OfficeCitation, { readonly unit: "cells" }>;
+export type OfficeRowsCitation = Extract<OfficeCitation, { readonly unit: "rows" }>;
 
 export type ComposerCitation =
   | AssistantCitation
