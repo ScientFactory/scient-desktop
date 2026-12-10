@@ -484,6 +484,8 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<CliPasswordStoreResult, AccountsError>;
   readonly migrateCustomModelKeys?: Effect.Effect<void>;
   readonly snapshot: Effect.Effect<AccountsSnapshot, AccountsError>;
+  /** The API-key rows as the snapshot lists them, without its reads of other services. */
+  readonly apiKeys: Effect.Effect<ReadonlyArray<AccountSummary>, AccountsError>;
   readonly externalIdentities: Effect.Effect<AccountsExternalIdentitiesResult, AccountsError>;
   readonly changes: Stream.Stream<AccountsSnapshot>;
   readonly save: (input: AccountSaveInput) => Effect.Effect<AccountSaveResult, AccountsError>;

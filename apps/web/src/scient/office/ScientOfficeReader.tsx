@@ -108,7 +108,8 @@ export function ScientOfficeReader(props: {
   const rootRef = useRef<HTMLDivElement>(null);
   const file = use(OfficeFileContext);
   // A quote opened from the chat: its page, and its text marked there until the reader is used.
-  const reveal = useOfficeReveal(file);
+  const pending = useOfficeReveal(file);
+  const reveal = pending && "page" in pending ? pending : null;
   // Where the reader was when this file was last open, unless a quote asks for its own page.
   const placeKey = file ? officeReaderPlaceKey(file) : null;
   const [saved] = useState(() => (placeKey ? officeReaderPlace(placeKey) : undefined));
@@ -125,7 +126,9 @@ export function ScientOfficeReader(props: {
   const [focusRequest, setFocusRequest] = useState(0);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const [checkingReferences, setCheckingReferences] = useState(false);
-  const checkable = file !== null && file.path.toLowerCase().endsWith(".docx") ? file : null;
+  // The reference check reads a workspace file; an attachment is not one.
+  const checkable =
+    file !== null && "path" in file && file.path.toLowerCase().endsWith(".docx") ? file : null;
   const quoted = reveal && reveal.page <= office.pages.length ? reveal : null;
   const revealed = useRef<typeof reveal>(null);
   const current = office.pages[Math.min(page, office.pages.length - 1)];

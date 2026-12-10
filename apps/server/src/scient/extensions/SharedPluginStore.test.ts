@@ -206,6 +206,58 @@ describe("shared marketplace store", () => {
   );
 });
 
+it.effect("builds the listing once per input revision and rebuilds when an input changes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { home, clone, path, write } = yield* fixture;
+      const fs = yield* FileSystem.FileSystem;
+      const catalog = path.join(clone, ".claude-plugin", "marketplace.json");
+      let catalogReads = 0;
+      let installed: ReadonlyArray<{
+        id: string;
+        name: string;
+        source: "local";
+        enabled: boolean;
+      }> = [];
+      const store = yield* makeSharedPluginStore({
+        kind: "claude",
+        claudeHome: home,
+        installed: () => Effect.sync(() => ({ sequence: 1, plugins: installed })),
+        run: () => Effect.die("read only"),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: (file) => {
+            if (file === catalog) catalogReads++;
+            return fs.exists(file);
+          },
+        }),
+      );
+      yield* Effect.all(
+        [store.search({ preview: true }), store.search({ category: "code" }), store.search({})],
+        { concurrency: "unbounded" },
+      );
+      yield* store.entry("review@claude-plugins-official");
+      expect(catalogReads).toBe(1);
+
+      installed = [
+        { id: "review", name: "review@claude-plugins-official", source: "local", enabled: true },
+      ];
+      expect((yield* store.search({ limit: 1 })).entries[0]).toMatchObject({ installed: true });
+      expect(catalogReads).toBe(2);
+
+      yield* write(catalog, {
+        name: "claude-plugins-official",
+        plugins: [{ name: "fresh-plugin", source: "./plugins/fresh" }],
+      });
+      expect((yield* store.search({})).entries.map((entry) => entry.name)).toEqual([
+        "fresh-plugin",
+      ]);
+      expect(catalogReads).toBe(3);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect(
   "adds an explicitly chosen source through Claude and refuses a conflicting marketplace name",
   () =>

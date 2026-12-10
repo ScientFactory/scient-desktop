@@ -1,5 +1,5 @@
 import { CollectionMenuItems } from "~/scient/sidebar/CollectionMenuItems";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -229,7 +229,6 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
-  onAddAgents: () => void;
   onAddSources: () => void;
   onAddPodcast?: (() => void) | undefined;
   onAddRecordings?: (() => void) | undefined;
@@ -247,8 +246,6 @@ export interface RightPanelTabsProps {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
-  agentsAvailable: boolean;
-  liveAgentCount?: number;
   sourcesAvailable: boolean;
   documentsAvailable?: boolean | undefined;
   computeAvailable: boolean;
@@ -521,7 +518,6 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
-  onAddAgents: () => void;
   onAddSources: () => void;
   onAddPodcast?: (() => void) | undefined;
   onAddRecordings?: (() => void) | undefined;
@@ -539,7 +535,6 @@ function RightPanelEmptyState(props: {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
-  agentsAvailable: boolean;
   sourcesAvailable: boolean;
   documentsAvailable?: boolean | undefined;
   computeAvailable: boolean;
@@ -946,8 +941,6 @@ function surfaceTitle(
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
-    case "agents":
-      return resolve(msg("Agents"));
     case "scient":
       // SCIENT-FORK: Scient panel titles in the active language.
       return scientRightPanelSurfaceTitle(surface, resolve);
@@ -1085,8 +1078,6 @@ function SurfaceIcon({
       );
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
-    case "agents":
-      return <Bot className="size-3 shrink-0" />;
     case "scient":
       return <ScientRightPanelSurfaceIcon surface={surface} />;
 
@@ -1384,9 +1375,8 @@ function RightPanelTab(
     selected: boolean;
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
-    // SCIENT-FORK:START — file persistence attention and delegated-agent activity.
+    // SCIENT-FORK:START — file persistence attention.
     attention: boolean;
-    liveAgentCount: number;
     // SCIENT-FORK:END
     title: string;
     audio: TabAudioState;
@@ -1559,16 +1549,6 @@ function RightPanelTab(
           />
         ) : null}
       </PanelTabCloseButton>
-      {/* SCIENT-FORK:START — show background agent work on its tab */}
-      {surface.kind === "agents" && !props.active && props.liveAgentCount > 0 ? (
-        <span
-          className="text-3xs tabular-nums text-info"
-          aria-label={gt`${plural({ count: props.liveAgentCount }, { one: part`${{ count: props.liveAgentCount }} agent working`, other: part`${{ count: props.liveAgentCount }} agents working` })}`}
-        >
-          {props.liveAgentCount}
-        </span>
-      ) : null}
-      {/* SCIENT-FORK:END */}
       {audio === "none" || !audioRuntimeTabId ? null : (
         <SharedTooltipTrigger
           render={
@@ -2279,7 +2259,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         surface.id !== props.activeSurfaceId &&
                         (props.attentionSurfaceIds?.has(surface.id) ?? false)
                       }
-                      liveAgentCount={props.liveAgentCount ?? 0}
                       // SCIENT-FORK:END
                       audio={tabAudioState(
                         previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
@@ -2567,7 +2546,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddFiles={props.onAddFiles}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
-            onAddAgents={props.onAddAgents}
             onAddSources={props.onAddSources}
             onAddPodcast={props.onAddPodcast}
             onAddRecordings={props.onAddRecordings}
@@ -2583,7 +2561,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             filesAvailable={props.filesAvailable}
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
-            agentsAvailable={props.agentsAvailable}
             sourcesAvailable={props.sourcesAvailable}
             documentsAvailable={props.documentsAvailable}
             computeAvailable={props.computeAvailable}

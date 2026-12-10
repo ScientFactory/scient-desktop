@@ -82,7 +82,7 @@ function fixture(
         onToggleSpawnRow,
         onOpenThread,
         onToggleWorkEntry: vi.fn(),
-        onOpenAgents: vi.fn(),
+        onOpenSubagents: vi.fn(),
         agentPanelModel: {
           workflows: [],
           directAgents: projectedSubagentsToRuntime(

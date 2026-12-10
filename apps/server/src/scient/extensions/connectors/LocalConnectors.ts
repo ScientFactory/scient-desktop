@@ -307,13 +307,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return manifest;
   });
 
-  const apiKeys = Effect.gen(function* () {
-    if (Option.isNone(options.accounts)) return [] as ReadonlyArray<AccountSummary>;
-    const snapshot = yield* options.accounts.value.snapshot.pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
-    return (snapshot?.accounts ?? []).filter((account) => account.details.kind === "api-key");
-  });
+  const apiKeys = Option.isNone(options.accounts)
+    ? Effect.succeed<ReadonlyArray<AccountSummary>>([])
+    : options.accounts.value.apiKeys.pipe(Effect.orElseSucceed(() => []));
 
   /** Account names by ref, for showing which key a connector uses. */
   const keyNames = Effect.map(
