@@ -394,6 +394,11 @@ export function ScientVoiceComposerControl({
       start: controller.activate,
       stop: () => controller.stop(false),
       cancel: () => void controller.cancel(),
+      // This control's own recording, even once the shortcut target is another editor.
+      bindRecording: () => ({
+        stop: () => controller.stop(false),
+        cancel: () => void controller.cancel(),
+      }),
     },
   });
   if ((!available && !busy) || engine === "off" || readyModelBecameUnavailable) return null;

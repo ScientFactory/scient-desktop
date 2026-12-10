@@ -128,7 +128,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
                 props.onToggleFavorite(props.instanceId, props.slug);
               }}
               onKeyDown={(event) => {
-                event.stopPropagation();
+                if (event.key !== "Escape") event.stopPropagation();
               }}
               disabled={Boolean(props.disabledReason)}
               aria-label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
@@ -161,6 +161,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
       label={props.disabledReason}
       side="inline-start"
       align="center"
+      disabled={false}
     />
   );
 });

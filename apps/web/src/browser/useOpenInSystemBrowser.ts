@@ -1,4 +1,5 @@
 import { AuthTerminalOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 // SCIENT-FORK:START — every loopback alias, such as 127.0.0.2, routes through the environment;
 // MCP elicitation links are validated by the same host test.
@@ -84,8 +85,10 @@ export function useOpenInSystemBrowser(
       await api.shell.openExternal(url);
       return;
     }
-    // SCIENT-FORK:START — a forward keeps only the port, not a loopback alias's own address.
-    if (!forwardable || !isLoopbackHost(new URL(url).hostname)) throw unreachable();
+    // SCIENT-FORK:START — a forward keeps only the port, not a loopback alias's own address; a
+    // wildcard bind also listens on loopback, so it forwards too.
+    const host = new URL(url).hostname;
+    if (!forwardable || (!isLoopbackHost(host) && !isWildcardHost(host))) throw unreachable();
     // SCIENT-FORK:END
     // Starting a forward runs the probe; only a confirmed local environment opens directly.
     // SCIENT-FORK:START — the desktop can finish the locality probe during this click.

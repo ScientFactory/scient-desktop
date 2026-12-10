@@ -157,7 +157,6 @@ export function resolveChatCanvasModel({
   // Only the mini player uses detailsCard.bottom; reserve the card's lane immediately on thread
   // switch when no preview is active so chat width stays steady until the card measures.
   const detailsCard =
-    detailsCardInlineOpen &&
     threadRef !== null &&
     preferredDetailsCard &&
     (measuredHeight === null ? preview === null : measuredHeight > 0)
@@ -192,17 +191,19 @@ export function resolveChatCanvasModel({
     findBar && direction === "rtl"
       ? { ...findBar, left: container.width - findBar.right, right: container.width - findBar.left }
       : findBar;
-  const readingLayout = resolveChatCanvasLayout({
-    container,
-    preview: readingPreview,
-    padding: measurements.padding,
-    maxChatWidth: measurements.maxChatWidth,
-    maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
-    minChatWidth: measurements.minChatWidth,
-    composerHeight: measurements.composerHeight,
-    detailsCard,
-    findBar: readingFindBar,
-  });
+  const resolveLayout = (card: typeof detailsCard) =>
+    resolveChatCanvasLayout({
+      container,
+      preview: readingPreview,
+      padding: measurements.padding,
+      maxChatWidth: measurements.maxChatWidth,
+      maxHtmlPreviewWidth: measurements.maxHtmlPreviewWidth,
+      minChatWidth: measurements.minChatWidth,
+      composerHeight: measurements.composerHeight,
+      detailsCard: card,
+      findBar: readingFindBar,
+    });
+  const readingLayout = resolveLayout(detailsCardInlineOpen ? detailsCard : null);
   const layout = readingLayout.frame
     ? {
         ...readingLayout,
@@ -213,13 +214,28 @@ export function resolveChatCanvasModel({
       }
     : readingLayout;
   // SCIENT-FORK:END
+  // A closed card reports the presentation it would open in; otherwise opening it under a
+  // dragged preview lands inline, flips to a closed popover, and the click does nothing.
+  // Before it has measured, it is assumed to fill its column.
+  const openCard =
+    detailsCard ??
+    (threadRef !== null && preferredDetailsCard && measuredHeight === null
+      ? {
+          left: preferredDetailsCard.x,
+          right: preferredDetailsCard.x + preferredDetailsCard.width,
+          bottom: preferredDetailsCard.y + preferredDetailsCard.height,
+        }
+      : null);
+  // SCIENT-FORK: placed in reading coordinates, like the card.
+  const openLayout =
+    detailsCardInlineOpen || !openCard || !preview ? readingLayout : resolveLayout(openCard);
   const detailsCardPlacement = resolveThreadDetailsCardLayout({
     container,
     narrowestWidth: measurements.narrowestWidth ?? measurements.width,
     width: measurements.detailsCardWidth,
     lane,
-    frame: readingLayout.frame,
-    overlapsDetailsCard: layout.overlapsDetailsCard,
+    frame: openLayout.frame,
+    overlapsDetailsCard: openLayout.overlapsDetailsCard,
     topInset: detailsCardTopInset,
   });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";

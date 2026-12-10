@@ -433,7 +433,8 @@ export function makeGrokAcpAdapterFlavor(
               // SCIENT-FORK:END
               skill.name === mention.name,
           )
-            ? `/${mention.name}${mention.rest}`
+            ? // A mention can end at punctuation; keep it out of the `/name` token.
+              `/${mention.name}${/^[^\s]/.test(mention.rest) ? " " : ""}${mention.rest}`
             : text,
         ),
         Effect.orElseSucceed(() => text),

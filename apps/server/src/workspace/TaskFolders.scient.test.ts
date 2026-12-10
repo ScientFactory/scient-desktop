@@ -143,7 +143,7 @@ it.live("removes a task folder only after an add in progress lands, with what it
         path.resolve(taskFolder.projectPath),
         Effect.gen(function* () {
           const pending = yield* taskFolders
-            .removeIfTaskFolder({ path: root, force: false, projectCommands: "permitted" })
+            .removeWorktree({ cwd: api, path: root, force: false, projectCommands: "permitted" })
             .pipe(Effect.forkChild);
           yield* run(web, "worktree", "add", "-q", "-b", "feature", path.join(root, "web"));
           yield* store.put({
@@ -158,7 +158,7 @@ it.live("removes a task folder only after an add in progress lands, with what it
         }),
       );
 
-      assert.isTrue(yield* Fiber.join(removal));
+      yield* Fiber.join(removal);
       assert.isFalse(yield* fileSystem.exists(root));
       assert.equal(yield* worktreeCount(api), 1);
       assert.equal(yield* worktreeCount(web), 1);

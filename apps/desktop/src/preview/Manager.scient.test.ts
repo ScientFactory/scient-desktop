@@ -14,6 +14,7 @@ import type { DesktopPreviewSignInBlockedEvent as PreviewManagerSignInBlocked } 
 import { describe, expect, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -53,6 +54,7 @@ const managerLayer = PreviewManager.layer.pipe(
       }),
     ),
   ),
+  Layer.provideMerge(Layer.mock(ElectronDialog.ElectronDialog)({})),
   Layer.provideMerge(
     Layer.mock(PreviewPasskeys.PreviewPasskeys)({
       bridgeEnabled: false,

@@ -645,6 +645,9 @@ On web and desktop, use **Agents** to follow work delegated to subagents. Click
 a subagent there or on its conversation card to open it in the right panel,
 beside the thread you are in. See
 [Open a thread beside the one you are in](#open-a-thread-beside-the-one-you-are-in).
+The right panel's **Subagents** tab lists the thread's subagents too. It opens by itself when
+proactive panels are on, stays closed for the same subagents after you close it until a new one
+starts, and you can always open it yourself.
 On mobile, open a subagent from its conversation card or **Agents**. On iOS
 layouts with an inspector, its thread opens beside the parent. Maximize it to
 fill the screen; close the full-screen view to return to the parent and inspector.

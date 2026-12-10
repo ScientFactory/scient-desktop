@@ -8,6 +8,7 @@ import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ChatFileAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts";
 import {
@@ -66,6 +67,8 @@ import {
 export interface LocalFilePathFallbackEntry {
   readonly path: string;
   readonly fallbackError: string;
+  /** Set when the path only saves a copy: the file uploads if its path cannot be used. */
+  readonly file?: File;
 }
 
 /**
@@ -106,7 +109,10 @@ export function useComposerAttachmentIntake(input: {
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
   ) => boolean;
-  readonly createLocalFileFallbackPathResolver?: () => ((file: File) => string | null) | null;
+  /** `replacesUpload` asks for a path only where the backend is known to share this disk. */
+  readonly createLocalFileFallbackPathResolver?: () =>
+    | ((file: File, replacesUpload: boolean) => string | null)
+    | null;
   readonly insertLocalFileFallbackPaths?: (
     entries: ReadonlyArray<LocalFilePathFallbackEntry>,
     options: {
@@ -117,6 +123,8 @@ export function useComposerAttachmentIntake(input: {
   ) => Promise<{
     readonly insertedCount: number;
     readonly failedEntries: ReadonlyArray<LocalFilePathFallbackEntry>;
+    /** The editor moved to another draft before the paths could go in. */
+    readonly draftLeft?: boolean;
   }>;
 }) {
   const {
@@ -212,10 +220,32 @@ export function useComposerAttachmentIntake(input: {
     const reattachMarkers = composerFilesRef.current.filter(composerFileNeedsReattach);
     const replacedReattachMarkerIds = new Set<string>();
     const localPathFallbacks: LocalFilePathFallbackEntry[] = [];
-    let resolveFallbackPath: ((file: File) => string | null) | null | undefined;
+    let resolveFallbackPath:
+      | ((file: File, replacesUpload: boolean) => string | null)
+      | null
+      | undefined;
     const acceptedImages: File[] = [];
     const acceptedFiles: ComposerFileAttachment[] = [];
     let error: string | null = null;
+    const attachmentLimitError = m(
+      msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
+    );
+    const fileAttachment = (file: File): ComposerFileAttachment => {
+      const mimeType = composerFileAttachmentMimeType(file);
+      const attachmentFile =
+        file.type === mimeType
+          ? file
+          : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
+      return {
+        type: "file",
+        id: randomUUID(),
+        name: attachmentFile.name || "file",
+        mimeType,
+        sizeBytes: attachmentFile.size,
+        file: attachmentFile,
+        ...(options?.source ? { source: options.source } : {}),
+      };
+    };
     for (const file of files) {
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
@@ -236,17 +266,6 @@ export function useComposerAttachmentIntake(input: {
               normalizedImage !== null && file.size > MAX_COMPRESSIBLE_SOURCE_BYTES
               ? m(msg`'${{ name: file.name }}' is too large to attach, even after compression.`)
               : null;
-      let localFallbackPath: string | null = null;
-      if (unstageableError !== null && insertLocalFileFallbackPaths && file.size > 0) {
-        if (resolveFallbackPath === undefined) {
-          resolveFallbackPath = createLocalFileFallbackPathResolver?.() ?? null;
-        }
-        localFallbackPath = resolveFallbackPath?.(file) ?? null;
-      }
-      if (localFallbackPath !== null && unstageableError !== null) {
-        localPathFallbacks.push({ path: localFallbackPath, fallbackError: unstageableError });
-        continue;
-      }
       const matchingReattachMarker =
         attachmentKind === "file"
           ? reattachMarkers.find(
@@ -259,13 +278,35 @@ export function useComposerAttachmentIntake(input: {
                 }),
             )
           : undefined;
+      let localFallbackPath: string | null = null;
+      // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
+      // that restores a needs-reattach marker uploads, or the marker would stay broken.
+      const fallbackError =
+        unstageableError ??
+        (attachmentKind === "file" &&
+        file.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
+        !matchingReattachMarker
+          ? fileAttachmentTooLargeMessage(file.name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, m)
+          : null);
+      if (fallbackError !== null && insertLocalFileFallbackPaths && file.size > 0) {
+        if (resolveFallbackPath === undefined) {
+          resolveFallbackPath = createLocalFileFallbackPathResolver?.() ?? null;
+        }
+        localFallbackPath = resolveFallbackPath?.(file, unstageableError === null) ?? null;
+      }
+      if (localFallbackPath !== null && fallbackError !== null) {
+        localPathFallbacks.push({
+          path: localFallbackPath,
+          fallbackError,
+          ...(unstageableError === null ? { file } : {}),
+        });
+        continue;
+      }
       if (matchingReattachMarker) {
         replacedReattachMarkerIds.add(matchingReattachMarker.id);
       }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-        error = m(
-          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-        );
+        error = attachmentLimitError;
         continue;
       }
       if (normalizedImage !== null) {
@@ -283,19 +324,7 @@ export function useComposerAttachmentIntake(input: {
           error = unstageableError;
           continue;
         }
-        const attachmentFile =
-          file.type === fileMimeType
-            ? file
-            : new File([file], file.name, { type: fileMimeType, lastModified: file.lastModified });
-        acceptedFiles.push({
-          type: "file",
-          id: randomUUID(),
-          name: attachmentFile.name || "file",
-          mimeType: fileMimeType,
-          sizeBytes: attachmentFile.size,
-          file: attachmentFile,
-          ...(options?.source ? { source: options.source } : {}),
-        });
+        acceptedFiles.push(fileAttachment(file));
       }
       if (!matchingReattachMarker) {
         reservedCount += 1;
@@ -484,20 +513,60 @@ export function useComposerAttachmentIntake(input: {
       const errors = [staged.error, unrestoredImagesError].filter(
         (message): message is string => message !== null,
       );
-      // SCIENT-FORK:START — files too large to stage go in as local paths once the batch lands.
+      // SCIENT-FORK:START — files too large to stage, or past the usual cap on a direct route, go
+      // in as local paths once the batch lands.
       let inserted = staged.inserted;
       if (localPathFallbacks.length > 0 && insertLocalFileFallbackPaths) {
+        const selection = inserted ? undefined : options?.selection;
+        const promptBeforeInsert = promptRef.current;
         const fallbackResult = await insertLocalFileFallbackPaths(localPathFallbacks, {
           originTargetKey: attachmentTargetKey,
-          ...(inserted || options?.selection === undefined ? {} : { selection: options.selection }),
+          ...(selection === undefined ? {} : { selection }),
           ...(options?.focus === undefined ? {} : { focus: options.focus }),
-        }).catch(() => ({ insertedCount: 0, failedEntries: localPathFallbacks }));
+        }).catch(() => ({ insertedCount: 0, failedEntries: localPathFallbacks, draftLeft: false }));
         if (fallbackResult.insertedCount > 0) {
           inserted = true;
           stagedCount += fallbackResult.insertedCount;
         }
-        const lastFailed = fallbackResult.failedEntries.at(-1);
-        if (lastFailed) errors.push(lastFailed.fallbackError);
+        // A question that was left may be answered by now, so it takes no late file.
+        if (!(fallbackResult.draftLeft && questionAttachmentTarget)) {
+          // A path that could not be used, such as one in another WSL distro, leaves its file to
+          // upload. Slots are counted now: a path took none, and the draft may have changed.
+          const uploads: ComposerFileAttachment[] = [];
+          let failure: string | undefined;
+          let reservedNow = countReservedAttachments();
+          for (const entry of fallbackResult.failedEntries) {
+            if (!entry.file) {
+              failure = entry.fallbackError;
+            } else if (reservedNow >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+              failure = attachmentLimitError;
+            } else {
+              reservedNow += 1;
+              uploads.push(fileAttachment(entry.file));
+            }
+          }
+          if (uploads.length > 0 && fallbackResult.draftLeft) {
+            // The draft store appends the chips to this draft's own prompt. The editor shows
+            // another draft, so nothing is inserted there.
+            stagedCount += addComposerFilesToDraft(uploads).committedIds.length;
+          } else if (uploads.length > 0) {
+            const { addedIds, committedIds } = addComposerFilesToDraft(uploads);
+            stagedCount += committedIds.length;
+            const storedIds = new Set(addedIds);
+            const storedFiles = uploads.filter((file) => storedIds.has(file.id));
+            if (storedFiles.length > 0) {
+              inserted =
+                insertAttachmentReferences(
+                  storedFiles.map(fileContextReference),
+                  // The paste-time range is stale once the prompt changed during path conversion.
+                  inserted || promptRef.current !== promptBeforeInsert ? undefined : selection,
+                  undefined,
+                  options?.focus,
+                ) || inserted;
+            }
+          }
+          if (failure !== undefined) errors.push(failure);
+        }
       }
       // SCIENT-FORK:END
       if (errors.length > 0) setThreadError(threadId, errors.join("\n"));

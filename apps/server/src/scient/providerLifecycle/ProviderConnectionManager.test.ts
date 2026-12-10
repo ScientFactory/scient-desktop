@@ -169,6 +169,7 @@ function makeHarness(options?: {
     const registry: ProviderRegistryShape = {
       getProviders: SubscriptionRef.get(providersRef),
       refresh: () => SubscriptionRef.get(providersRef),
+      prepareUpdate: () => Effect.void,
       refreshAfterUpdate: () => SubscriptionRef.get(providersRef),
       rebuildMissingAndRefresh: SubscriptionRef.get(providersRef),
       runtimeModeLimits: () => Effect.succeed([]),
