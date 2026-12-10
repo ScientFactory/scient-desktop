@@ -589,6 +589,11 @@ The store lives in the server, on the machine where agents run.
   limit), skip a copy a
   later save superseded, and merge only the copied fields into the row as it is then. Connect installs its
   client only if no Connect or Disconnect settled meanwhile.
+- **Snapshots read other services outside the permit too.** Custom models, transcription engines,
+  the Mac's code check and connected mailboxes and WhatsApp (up to 5 s each) are read before
+  `snapshot` takes the permit. A publish inside a write shows the last such read, then reads again
+  without the permit and publishes once more only if it changed. Callers that only need API-key
+  rows use `apiKeys`, which reads none of them.
 
 ### Connector bindings
 

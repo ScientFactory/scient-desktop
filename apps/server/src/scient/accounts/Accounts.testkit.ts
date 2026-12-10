@@ -429,6 +429,7 @@ export function fakeAccounts(
           agentAccess: options.agentAccess ?? true,
         }) as unknown as AccountsSnapshot,
     ),
+    apiKeys: Effect.sync(() => accounts.filter((account) => account.details.kind === "api-key")),
     changes: Stream.empty,
     save: (input) =>
       Effect.sync(() => {

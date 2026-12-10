@@ -834,6 +834,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         signInAttempts: Effect.succeed(makeSignInAttempts()),
         passwordStore: unavailable,
         snapshot: missingService,
+        apiKeys: missingService,
         openWithoutPrompt: missingService,
         unattendedWaitsForPerson: Effect.succeed(false),
         externalIdentities: missingService,

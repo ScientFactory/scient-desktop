@@ -1067,6 +1067,66 @@ describe("AccountsService code sources", () => {
         expect(yield* restarted.service.codeSourceOn(undefined)).toBe(false);
       }),
   );
+
+  it.effect("saves and reads keys while a connected source hasn't answered a snapshot", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const asked = yield* Deferred.make<void>();
+      yield* service.registerCodeReader({
+        sources: Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
+        read: () => Effect.succeed([]),
+      });
+      const shown = yield* service.snapshot.pipe(Effect.forkChild);
+      yield* Deferred.await(asked);
+      const origin = "http://127.0.0.1:8080";
+      const { accountId } = yield* service.save({
+        name: "Synthetic model key",
+        details: {
+          kind: "api-key",
+          sites: [origin],
+          auth: { type: "bearer" },
+          purpose: "custom-models",
+        },
+        secrets: { token: { type: "scient", value: syntheticValue() } },
+      });
+      expect((yield* service.resolveCustomModelAccountKey(accountId, origin)).name).toBe(
+        "Synthetic model key",
+      );
+      expect(shown.pollUnsafe()).toBeUndefined();
+      // The reader's limit passes: the snapshot lists none of its sources.
+      yield* TestClock.adjust("5 seconds");
+      const snapshot = yield* Fiber.join(shown);
+      expect(snapshot.connectedCodeSources).toBeUndefined();
+      expect(snapshot.accounts.map((account) => account.accountId)).toContain(accountId);
+    }),
+  );
+
+  it.effect("publishes a connected source that appeared once a write has shown the last read", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      let listed: ReadonlyArray<{
+        id: string;
+        kind: "whatsapp";
+        name: string;
+        state: "ready";
+      }> = [];
+      yield* service.registerCodeReader({
+        sources: Effect.sync(() => listed),
+        read: () => Effect.succeed([]),
+      });
+      expect((yield* service.snapshot).connectedCodeSources).toBeUndefined();
+      listed = [{ id: "whatsapp", kind: "whatsapp", name: "WhatsApp", state: "ready" }];
+      const seen = yield* service.changes.pipe(
+        Stream.filter((snapshot) => snapshot.connectedCodeSources !== undefined),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* service.save(website());
+      const [published] = yield* Fiber.join(seen);
+      expect(published?.connectedCodeSources?.map(({ id }) => id)).toEqual(["whatsapp"]);
+    }),
+  );
 });
 
 describe("AccountsService saves during a refresh", () => {
