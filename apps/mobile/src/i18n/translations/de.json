@@ -3680,7 +3680,6 @@
   "dbdf2bf688ab29ef": "Stoppen",
   "82da957e7e4f0b27": "Workflow konnte nicht gestoppt werden",
   "00dc6c25d399e444": "Agent konnte nicht gestoppt werden",
-  "db457aeeb32629cc": "Keine Agenten in dieser Runde.",
   "c0ba1ec68e4e3faf": "Befehl",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Hintergrundaufgabe",
@@ -7202,6 +7201,11 @@
     ["host"],
     " und versuche es dann erneut."
   ],
+  "9fbd54e4844ed560": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Versuche es erneut oder melde dich beim Relay ab und wieder an."
+  ],
   "d77a3ea3a69c28f1": "Prüfe, ob dieses Gerät beim selben Relay-Konto angemeldet ist wie der Host.",
   "213bbc1f4dcbbe2b": "Warte eine Minute. Scient versucht es von selbst erneut.",
   "c4cf996223207192": "Warte ein paar Minuten. Scient versucht es von selbst erneut.",
@@ -7225,6 +7229,11 @@
   "fb6e52db9824c766": "Ein VPN, eine Firewall oder ein Werbeblocker auf diesem Gerät kann das Relay blockieren.",
   "78e71c35396e1200": "Ein VPN, eine Firewall oder ein DNS-Filter auf diesem Gerät kann den Tunnel blockieren.",
   "1a91e028fcc66d25": "Versuche ein anderes Netzwerk oder füge eine direkte Route hinzu, etwa eine Tailscale-Adresse.",
+  "3d180b5c8858fa5f": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Versuche es erneut oder melde dich beim Relay ab und wieder an."
+  ],
   "a13e24621d73dee1": [
     "Die Anmeldung dieses Geräts bei ",
     ["host"],
@@ -12594,7 +12603,6 @@
     "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
     ["label"]
   ],
-  "4c0433f2ec281a32": "Keine Agenten in dieser Runde.",
   "9f8dd2a1ed8088ef": [["title"], " neu anordnen"],
   "dc00611d101531f3": "„Nach oben“ und „Nach unten“ ordnen innerhalb dieses Bereichs neu. Andere Aktionen verschieben zwischen Bereichen.",
   "667bf02685203ecc": "Threads anordnen schließen",
@@ -13408,5 +13416,165 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "702686f194689cec": "Nicht mehr fragen",
+  "fb333d76045b519b": "Dieses Gerät ist nicht mehr verfügbar. Öffne es erneut, um fortzufahren.",
+  "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
+  "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
+  "5d4c7b83f3d27ee4": ["Scient auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
+  "cc4822b7f761a7b0": "Das Relay hat den Anmeldenachweis dieses Geräts abgelehnt",
+  "d599b6e624abea49": ["Scient auf ", ["host"], " hat den Anmeldenachweis dieses Geräts abgelehnt"],
+  "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
+  "296de0abdaad2844": [
+    "Die Sitzung dieses Geräts auf ",
+    ["host"],
+    " ist abgelaufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Versuche es erneut oder genehmige dieses Gerät auf ",
+    ["host"],
+    " erneut."
+  ],
+  "f74bda2f439dc17e": [
+    "Der Zugriff dieses Geräts auf ",
+    ["host"],
+    " wurde widerrufen. Kopple es erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "cbe02f7fcb43498c": "Versuche es erneut. Wenn es weiterhin fehlschlägt, melde dich beim Relay ab und wieder an.",
+  "16c7db717f07a9cc": [
+    "Prüfe, ob ein Reverse-Proxy vor ",
+    ["host"],
+    " den Authorization-Header entfernt, oder kopple dieses Gerät erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Versuche es erneut. Wenn es weiterhin fehlschlägt, prüfe eventuelle Proxys zwischen diesem Gerät und ",
+    ["host"],
+    " oder kopple dieses Gerät erneut."
+  ],
+  "be9c037310085460": [
+    "Die Anmeldung dieses Geräts bei ",
+    ["host"],
+    " gewährt nicht den erforderlichen Zugriff. Kopple es erneut mit einem Kopplungslink von ",
+    ["host"],
+    ", der die benötigten Berechtigungen enthält."
+  ],
+  "fdcf4b141fe91459": [
+    "Scient auf ",
+    ["host"],
+    " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich beim Relay ab und wieder an."
+  ],
+  "57b997ea239b01eb": "Die Umgebung hat keine Zugangsdaten für diese Anfrage erhalten.",
+  "4e35f20768655e8d": "Die Umgebungssitzung ist abgelaufen.",
+  "3db2fe8775c0c11c": "Die Umgebungssitzung wurde widerrufen.",
+  "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
+  "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
+  "20102b1884591f73": "Noch keine Agenten",
+  "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
+  "9fb5b0ab2b41bf4d": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "verbraucht"
+  ],
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% verbraucht"
+  ],
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % verbraucht"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig"
+  ],
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % verbraucht, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " Reset-Guthaben angespart"],
+        "other": [["credits"], " Reset-Guthaben angespart"]
+      }
+    ]
+  ],
+  "1eeeba74738311e6": "verbrauchte nutzung anzeigen",
+  "772245fdd12318ab": "nutzungsbalken",
+  "71c594e13438765f": "balkenrichtung",
+  "24c14f913d529100": "verbraucht",
+  "5850f79d2878dffd": "übrig",
+  "60c30249e2f08911": "kontingent",
+  "d3763974939986f2": "prozent",
+  "0f31682a17c49180": [["used"], " % verbraucht"],
+  "c7f781342da64658": ["Gleichmäßiges Tempo: jetzt ", ["elapsed"], " % verbraucht"],
+  "7a394a97cf7b831e": "verbraucht",
+  "e38451cf750023a4": [
+    "Gleichmäßiges Tempo: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % sollten jetzt verbraucht sein"
+  ]
 }

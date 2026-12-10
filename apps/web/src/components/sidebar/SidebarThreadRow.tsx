@@ -116,6 +116,7 @@ import {
   animateSidebarLayoutChanges,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
+  type SidebarSection,
   resolveThreadLastVisitedAt,
   resolveWorkingStartedAt,
   useRetainedValue,
@@ -707,6 +708,8 @@ type SidebarThreadRowProps = {
   activeGroup?: boolean | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
+  /** Read by the list motion, which fades a row that moves into or out of Working. */
+  section?: SidebarSection | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -1284,10 +1287,10 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
             ? cn(
                 titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
                 shouldRecede
-                  ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
+                  ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
                   : status === "failed" && !isUnread && !isWoke
-                    ? "text-foreground/95"
-                    : "text-foreground",
+                    ? "text-sidebar-foreground/95"
+                    : "text-sidebar-foreground",
               )
             : cn(
                 "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
@@ -1829,9 +1832,8 @@ const SidebarThreadRowBody = memo(function SidebarThreadRowBody(
             aria-hidden
             className={cn(
               "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-              props.activeGroup
-                ? "text-thread-group opacity-55"
-                : "text-sidebar-foreground opacity-20",
+              "text-sidebar-foreground",
+              props.activeGroup ? "opacity-40" : "opacity-20",
             )}
           >
             {props.lastInGroup ? null : (
@@ -2315,6 +2317,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(
   return (
     <SidebarRowWindow
       data-thread-item={scopedThreadKey(threadRef)}
+      data-sidebar-section={props.section}
       sortableRef={(row) => {
         sortable?.setNodeRef(row);
         if (row !== null) props.revealRef?.(row, scopedThreadKey(threadRef));

@@ -39,6 +39,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
 import type { PlatformError } from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
@@ -336,12 +337,14 @@ export function storageCleanupPullRequestMerged(
     readonly defaultBranch: string;
     readonly headSha: string;
     readonly integrated: boolean;
+    /** T3 checked this pull request out onto the branch, under a fork-safe name. */
+    readonly checkedOut?: boolean;
   },
 ): boolean {
   return (
     pullRequest?.state === "merged" &&
     (worktree.integrated ||
-      (pullRequest.headRef === worktree.branch &&
+      ((pullRequest.headRef === worktree.branch || worktree.checkedOut === true) &&
         pullRequest.baseRef === worktree.defaultBranch &&
         pullRequest.headSha === worktree.headSha))
   );
@@ -377,6 +380,8 @@ const make = Effect.gen(function* () {
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Worktree removal deletes a checkout's files in a child process.
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const taskFolders = yield* TaskFolders.TaskFolders;
   const orphanSizes = new Map<string, number | null>();
 
@@ -613,10 +618,14 @@ const make = Effect.gen(function* () {
     scratchRoot: string | null,
     trigger: StorageCleanupReport["trigger"],
   ) {
+    // Matches orchestration_v2_projection_threads_worktree_path_idx (migration 089).
     const rows = yield* sql<{ worktreePath: string }>`
-      SELECT DISTINCT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
+      SELECT DISTINCT
+        CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
+          AS "worktreePath"
       FROM orchestration_v2_projection_threads
-      WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
+      WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END
+        IS NOT NULL
     `.pipe(NodeSqliteClient.readOnly);
     const referenced = new Set<string>();
     for (const row of rows) {
@@ -1332,7 +1341,7 @@ const make = Effect.gen(function* () {
         }),
         execute: git.execute,
         run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
-      });
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       return null;
     });
     return yield* removal.pipe(
@@ -2351,11 +2360,20 @@ const make = Effect.gen(function* () {
               { cwd: worktreePath, branch: thread.branch },
               { refresh: true, retryFailure: trigger === "manual", includeHeadRepository: true },
             );
+            const checkedOut =
+              pullRequest?.state === "merged" &&
+              pullRequest.headRef !== thread.branch &&
+              (yield* gitManager.checkedOutPullRequest({
+                cwd: worktreePath,
+                branch: thread.branch,
+                url: pullRequest.url,
+              }));
             eligible = storageCleanupPullRequestMerged(pullRequest, {
               branch: thread.branch,
               defaultBranch: branch,
               headSha: head.commitSha,
               integrated,
+              checkedOut,
             });
             if (eligible) removalReason = "pull request was merged";
           }

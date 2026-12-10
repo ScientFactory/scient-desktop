@@ -8,6 +8,7 @@ import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
+  isWildcardHost,
   listensOnLoopback,
 } from "@t3tools/shared/hostClassification";
 // SCIENT-FORK:END
@@ -87,7 +88,8 @@ const resolveLoopbackUrlOrThrow = (
   // SCIENT-FORK:END
   const target = readPreparedConnection(environmentId)?.target;
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
-  // SCIENT-FORK:START — another address on the same port could be a different service.
+  // SCIENT-FORK:START — another address on the same port could be a different service; a
+  // wildcard bind listens on every address, so the environment's own address reaches it.
   const resolvedUrl = resolveEnvironmentPortTarget(
     environmentId,
     {
@@ -100,7 +102,11 @@ const resolveLoopbackUrlOrThrow = (
     rawUrl,
     parsed,
   ).resolvedUrl;
-  if (!isLoopbackHost(parsed.hostname) && new URL(resolvedUrl).hostname !== parsed.hostname) {
+  if (
+    !isLoopbackHost(parsed.hostname) &&
+    !isWildcardHost(parsed.hostname) &&
+    new URL(resolvedUrl).hostname !== parsed.hostname
+  ) {
     throw new Error(`Loopback alias ${parsed.hostname} is reachable only from its environment.`);
   }
   return resolvedUrl;

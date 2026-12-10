@@ -224,6 +224,7 @@ function makeRegistry(
       reloadSecretsAndRefresh: () => Ref.get(providersRef),
       rebuildMissingAndRefresh: Ref.get(providersRef),
       applySecretAndRefresh: () => Ref.get(providersRef),
+      prepareUpdate: () => Effect.void,
       refreshAfterUpdate: () => {
         const version = options?.installedVersionAfterUpdate;
         if (version === undefined) {
@@ -632,7 +633,11 @@ describe("providerMaintenanceRunner", () => {
         { installedVersionAfterUpdate: "1.0.0" },
       );
       // OpenCode installs into the same npm prefix, so it shares the lock key but not the package.
-      const updater = yield* makeTestRunner(registry);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        prepareUpdate: (instanceIds) =>
+          Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
+      });
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
 
       const update = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
@@ -655,6 +660,7 @@ describe("providerMaintenanceRunner", () => {
       yield* Fiber.join(other);
 
       assert.deepStrictEqual(log, [
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID}`,
         "other driver ran",
         "update command exited",
         "shared installation ran",

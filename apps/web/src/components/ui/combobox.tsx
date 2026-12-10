@@ -275,21 +275,16 @@ function ComboboxList({
 /** Omits ScrollArea when an external virtualizer owns scrolling. */
 function ComboboxListVirtualized({
   className,
-  padding = "default",
+  flush = false,
   ...props
 }: ComboboxPrimitive.List.Props & {
-  padding?: "default" | "none";
+  /** Lets the inner virtualizer own list padding and scrollbar gutters directly. */
+  flush?: boolean;
 }) {
   return (
     <ComboboxPrimitive.List
-      className={cn(
-        "size-full min-w-0",
-        padding === "default" && "not-empty:px-1 not-empty:py-1",
-        padding === "none" && "not-empty:p-0",
-        className,
-      )}
+      className={cn("size-full min-w-0", !flush && "not-empty:px-1 not-empty:py-1", className)}
       data-slot="combobox-list"
-      data-padding={padding}
       {...props}
     />
   );

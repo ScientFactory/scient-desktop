@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
@@ -604,6 +605,7 @@ const runCleanupTest = <A, E>(
     | ServerConfig.ServerConfig
     | GitVcsDriver.GitVcsDriver
     | Path.Path
+    | ChildProcessSpawner.ChildProcessSpawner
     | Scope.Scope
   >,
 ) => effect.pipe(Effect.provide(cleanupTestLayer));
@@ -1236,13 +1238,15 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
             Effect.provideService(FileSystem.FileSystem, {
               ...fs,
               remove: (target, options) =>
-                (
-                  failure === "linked"
-                    ? isolatedGitFile(target)
-                    : target.includes(".scient-cleanup-") && path.basename(target) === "checkout"
-                )
-                  ? permissionDenied(target, "remove")
-                  : fs.remove(target, options),
+                !isolatedGitFile(target)
+                  ? fs.remove(target, options)
+                  : failure === "linked"
+                    ? permissionDenied(target, "remove")
+                    : // A file written while the checkout is deleted keeps its folder, after its
+                      // gitfile went; restoring the gitfile then fails.
+                      fs
+                        .writeFileString(path.join(path.dirname(target), "late.txt"), "late\n")
+                        .pipe(Effect.andThen(fs.remove(target, options))),
               writeFileString: (target, value, options) =>
                 failure === "lost gitfile" && isolatedGitFile(target)
                   ? permissionDenied(target, "writeFileString")

@@ -47,9 +47,11 @@ it("lays the canvas out again when the interface direction changes", async () =>
     source: { width: 240, height: 365 },
     position: { x: 100, y: 12 },
   };
+  // Narrow enough that the chat lane must make room for the preview: a wide canvas keeps chat
+  // centered beside it in both directions.
   const canvas = (_fixture: _Fixture, direction: "ltr" | "rtl") => (
     <DirectionProvider direction={direction}>
-      <div style={{ display: "flex", width: 1800, height: 1000 }}>
+      <div style={{ display: "flex", width: 1200, height: 1000 }}>
         <ChatCanvas
           store={_fixture.store}
           rightPanelOpen={false}

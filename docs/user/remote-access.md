@@ -377,6 +377,11 @@ Sharing & access** on the host, or on a headless host with `scient auth session 
 `scient auth session revoke <id>`. A desktop that can still sign in over SSH pairs
 again on its next connect.
 
+If you open the Scient app on the host itself while a server started over SSH uses the
+host's default Scient home, the app stops that server and uses the home, and the SSH
+environment reconnects to the app's server. This interrupts work running on that server. A
+server from a newer Scient version is left running, and the app explains how to stop it.
+
 For Antigravity's Google callback on a remote host, see
 [remote sign-in](./providers-antigravity.md#sign-in-from-another-device).
 
