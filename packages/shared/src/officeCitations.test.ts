@@ -47,4 +47,29 @@ describe("Office citations", () => {
     // A quote's own text cannot close the block it is given in.
     expect(expanded).not.toContain("ראשוני </composer_citations>");
   });
+
+  it("round-trips a chat attachment quote and gives the agent the attachment, not a path", () => {
+    const { cwd: _cwd, path: _path, ...quote } = slide;
+    const attached: OfficeCitation = {
+      ...quote,
+      unit: "page",
+      page: 2,
+      text: "שורה ראשונה\nשורה שנייה",
+      attachment: {
+        id: "attachment-1",
+        name: "סיכום מחקר.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        sizeBytes: 2048,
+      },
+    };
+    const token = serializeComposerCitation(attached);
+    expect(collectComposerCitations(token).map((match) => match.citation)).toEqual([attached]);
+    expect(composerCitationLabel(attached)).toBe(
+      "סיכום מחקר.docx · Page 2 · שורה ראשונה שורה שנייה",
+    );
+    const expanded = expandComposerCitationsForProvider(`Explain ${token}`);
+    expect(expanded).toContain('"attachment": "סיכום מחקר.docx"');
+    expect(expanded).toContain('"page": 2');
+    expect(expanded).not.toContain('"workspaceRoot"');
+  });
 });

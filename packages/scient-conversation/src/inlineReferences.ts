@@ -238,10 +238,15 @@ export function projectInlineReferences(input: {
               _tag: "pdf-excerpt",
               id,
               label,
-              document: projectRelativePath(
-                isAbsolutePath(citation.path) ? citation.path : `${citation.cwd}/${citation.path}`,
-                [citation.cwd, ...input.roots],
-              ),
+              document:
+                "attachment" in citation
+                  ? citation.attachment.name
+                  : projectRelativePath(
+                      isAbsolutePath(citation.path)
+                        ? citation.path
+                        : `${citation.cwd}/${citation.path}`,
+                      [citation.cwd, ...input.roots],
+                    ),
               firstPage: citation.page,
               lastPage: citation.page,
               text: citation.text,

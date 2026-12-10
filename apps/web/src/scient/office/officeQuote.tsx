@@ -1,4 +1,4 @@
-import type { OfficeCitation, ScopedThreadRef } from "@t3tools/contracts";
+import type { OfficeAttachmentCitation, OfficeCitation, ScopedThreadRef } from "@t3tools/contracts";
 import {
   formatOfficeCitationHref,
   officeCitationPlaceLabel,
@@ -21,13 +21,18 @@ import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { SideChatCitationContext } from "../chat/sideChatCitation";
 
-/** The workspace file an Office reader shows, and the conversation its quotes go to. */
-export interface OfficeFile {
-  readonly citeThread: ScopedThreadRef;
-  readonly cwd: string;
-  /** Relative to `cwd`. */
-  readonly path: string;
-}
+/**
+ * The file an Office reader shows, and the conversation its quotes go to: a workspace file, or a
+ * chat attachment sent to that conversation.
+ */
+export type OfficeFile = { readonly citeThread: ScopedThreadRef } & (
+  | {
+      readonly cwd: string;
+      /** Relative to `cwd`. */
+      readonly path: string;
+    }
+  | { readonly attachment: OfficeAttachmentCitation["attachment"] }
+);
 
 /** Given by the file panel; without it a reader offers no Ask in chat. */
 export const OfficeFileContext = createContext<OfficeFile | null>(null);
@@ -36,11 +41,15 @@ const absolute = (cwd: string, path: string) =>
   path.startsWith("/") || isWindowsAbsolutePath(path)
     ? path
     : `${cwd.replace(isWindowsAbsolutePath(cwd) ? /[\\/]+$/ : /\/+$/, "")}/${path}`;
-const samePath = (left: string, right: string) =>
-  normalizeProjectPathForComparison(left) === normalizeProjectPathForComparison(right);
+
+/** What a quote and the reader showing its file both know the file by. */
+const officeFileKey = (file: OfficeFile | OfficeCitation) =>
+  "attachment" in file
+    ? `attachment:${file.attachment.id}`
+    : normalizeProjectPathForComparison(absolute(file.cwd, file.path));
 
 /** A quote waiting for its file's reader to show it: the page, and the text to mark there. */
-export type OfficeReveal = { readonly file: string; readonly page: number; readonly text: string };
+export type OfficeReveal = { readonly key: string; readonly page: number; readonly text: string };
 
 let reveal: OfficeReveal | null = null;
 const listeners = new Set<() => void>();
@@ -56,7 +65,7 @@ function setReveal(next: OfficeReveal | null) {
 /** The quote waiting for this file's reader, if any; the reader takes it once shown. */
 export function useOfficeReveal(file: OfficeFile | null) {
   const pending = useSyncExternalStore(subscribe, () => reveal);
-  return pending && file && samePath(pending.file, absolute(file.cwd, file.path)) ? pending : null;
+  return pending && file && pending.key === officeFileKey(file) ? pending : null;
 }
 
 export function takeOfficeReveal(taken: OfficeReveal) {
@@ -100,15 +109,29 @@ export function openOfficeCitation(
   currentCwd: string,
   runAfterPendingSave: (surfaceId: string, run: () => void) => void,
 ): void {
-  const file = absolute(citation.cwd, citation.path);
-  const path = samePath(currentCwd, citation.cwd) ? citation.path : file;
-  runAfterPendingSave(`file:${path}`, () => {
+  const ref = { environmentId: citation.environmentId, threadId: citation.threadId };
+  const show = () => {
     // The quote's first line marks where it starts, however the reader breaks its lines.
     const text = citation.text.trim().split("\n", 1)[0]!.trim().slice(0, 120);
-    setReveal({ file, page: citation.page, text });
-    useRightPanelStore
-      .getState()
-      .openFile({ environmentId: citation.environmentId, threadId: citation.threadId }, path);
+    setReveal({ key: officeFileKey(citation), page: citation.page, text });
+  };
+  if ("attachment" in citation) {
+    const { id, name, mimeType, sizeBytes } = citation.attachment;
+    runAfterPendingSave(`attachment:${id}`, () => {
+      show();
+      useRightPanelStore
+        .getState()
+        .openAttachment(ref, { type: "file", id, name, mimeType, sizeBytes: sizeBytes ?? 1 });
+    });
+    return;
+  }
+  const sameWorkspace =
+    normalizeProjectPathForComparison(currentCwd) ===
+    normalizeProjectPathForComparison(citation.cwd);
+  const path = sameWorkspace ? citation.path : absolute(citation.cwd, citation.path);
+  runAfterPendingSave(`file:${path}`, () => {
+    show();
+    useRightPanelStore.getState().openFile(ref, path);
   });
 }
 
@@ -155,19 +178,21 @@ export function OfficeQuoteActions(props: {
     const page = Number(captured?.source.dataset.officePage);
     if (!captured || !Number.isSafeInteger(page) || page < 1) return null;
     const { source, range, selector } = captured;
-    const citation: OfficeCitation = {
+    const quote = {
       kind: "office",
       version: 1,
       environmentId: file.citeThread.environmentId,
       threadId: file.citeThread.threadId,
-      cwd: file.cwd,
-      path: file.path,
       unit,
       page,
       text: selector.text,
       prefix: selector.prefix,
       suffix: selector.suffix,
-    };
+    } as const;
+    const citation: OfficeCitation =
+      "attachment" in file
+        ? { ...quote, attachment: file.attachment }
+        : { ...quote, cwd: file.cwd, path: file.path };
     return {
       citation,
       sourceAnchor: {
