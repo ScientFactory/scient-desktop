@@ -76,7 +76,7 @@ const OwnedConnector = Schema.Struct({
   url: TrimmedNonEmptyString,
 });
 type OwnedConnector = typeof OwnedConnector.Type;
-type ConnectorInventory = Effect.Success<ReturnType<ConnectorRuntimeShape["list"]>>;
+type ConnectorInventory = Effect.Success<ReturnType<ConnectorRuntimeShape["listStored"]>>;
 
 const InstalledPluginRecord = Schema.Struct({
   pluginId: ScientPluginId,
@@ -342,7 +342,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const reconcile = Effect.gen(function* () {
     const current = yield* Ref.get(state);
     const problems: ExtensionsDiagnostic[] = [];
-    const inventory = yield* connectors.list();
+    const inventory = yield* connectors.listStored();
     const ownershipKnown = !current.unreadable && current.preserved.length === 0;
     for (const connector of inventory.connectors) {
       if (connector.source.type !== "plugin") continue;
@@ -461,7 +461,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     )
       ? undefined
       : new Set(inventory.connectors.map((connector) => connector.connectorId));
-  const authoritativeConnectorIds = connectors.list().pipe(Effect.map(authoritativeIds));
+  const authoritativeConnectorIds = connectors.listStored().pipe(Effect.map(authoritativeIds));
 
   /** Drop ownership of connectors confirmed gone (their ids are never reused). */
   const pruneOwnership = (
@@ -601,7 +601,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       owned.some((entry) => entry.connectorId === connector.connectorId),
     );
   const liveOwned = (owned: ReadonlyArray<OwnedConnector>) =>
-    connectors.list().pipe(Effect.map((inventory) => ownedIn(inventory, owned)));
+    connectors.listStored().pipe(Effect.map((inventory) => ownedIn(inventory, owned)));
 
   /**
    * One serialized, uninterruptible change. Once started, every filesystem and
@@ -696,7 +696,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const owned = previous?.record.connectors ?? [];
           const wanted = manifest.contributes.connectors ?? [];
           // One listing answers both: is it complete, and which owned connectors are live.
-          const inventory = yield* connectors.list();
+          const inventory = yield* connectors.listStored();
           const liveIds = authoritativeIds(inventory);
           if (liveIds === undefined && (owned.length > 0 || wanted.length > 0)) {
             return yield* new ExtensionsError({
@@ -870,7 +870,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const list: ScientPluginRegistryShape["list"] = Effect.fn("ScientPluginRegistry.list")(
     function* () {
       const current = yield* Ref.get(state);
-      const inventory = yield* connectors.list();
+      const inventory = yield* connectors.listStored();
       const diagnostics: ExtensionsDiagnostic[] = [];
       if (current.unreadable) {
         diagnostics.push({

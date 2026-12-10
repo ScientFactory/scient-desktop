@@ -4080,6 +4080,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       pluginHttp.set(input.connectorId, { record, authorize: input.authorize });
       return eligibleOf(record);
     }),
+    listStored: Effect.fn("ConnectorRuntime.listStored")(function* () {
+      const state = yield* store.read;
+      return {
+        revision: yield* Ref.get(revision),
+        connectors: state.connectors.map(toSummary),
+        diagnostics: state.diagnostics,
+      };
+    }),
     list: Effect.fn("ConnectorRuntime.list")(function* () {
       yield* followSourceControlNow;
       const state = yield* store.read;
