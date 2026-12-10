@@ -39,7 +39,11 @@ import { type ProjectRow, ProjectStoreV2 } from "../../../orchestration-v2/Proje
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { AccountsService } from "../../accounts/AccountsService.ts";
 import { accountTokenRef } from "../../accounts/AccountBoundRef.ts";
-import { noKeychain } from "../../accounts/Accounts.testkit.ts";
+import {
+  makeHarness as makeAccountsHarness,
+  noKeychain,
+  website,
+} from "../../accounts/Accounts.testkit.ts";
 import * as AccountsConnectorCredentials from "../../accounts/AccountsConnectorCredentials.ts";
 import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
@@ -2393,6 +2397,29 @@ describe("local connectors", () => {
       );
       expect(Option.isSome(listed)).toBe(true);
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "answers Accounts and connector reads at once with a local connector and the mailbox reader",
+    () =>
+      Effect.gen(function* () {
+        // Real Accounts and the real runtime, wired as the server wires them.
+        const accounts = (yield* makeAccountsHarness()).service;
+        const harness = yield* makeHarness().pipe(Effect.provideService(AccountsService, accounts));
+        yield* accounts.registerCodeReader(mailboxCodeReader(harness.runtime));
+        const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
+        yield* writeBundle(archive);
+        yield* harness.runtime.add({
+          target: { type: "local-bundle", path: archive, settings: {}, keys: {} },
+        });
+        // Each waited the 5 s connected-source limit when listing connectors and building an
+        // Accounts snapshot waited on each other.
+        const answered = yield* Effect.all(
+          [harness.runtime.list(), accounts.snapshot, accounts.save(website()), accounts.snapshot],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.timeoutOption("3 seconds"));
+        expect(Option.isSome(answered)).toBe(true);
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("refuses a bundle that puts its key on the command line", () =>
