@@ -108,7 +108,8 @@ export function ScientOfficeReader(props: {
   const rootRef = useRef<HTMLDivElement>(null);
   const file = use(OfficeFileContext);
   // A quote opened from the chat: its page, and its text marked there until the reader is used.
-  const reveal = useOfficeReveal(file);
+  const pending = useOfficeReveal(file);
+  const reveal = pending && "page" in pending ? pending : null;
   // Where the reader was when this file was last open, unless a quote asks for its own page.
   const placeKey = file ? officeReaderPlaceKey(file) : null;
   const [saved] = useState(() => (placeKey ? officeReaderPlace(placeKey) : undefined));

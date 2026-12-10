@@ -1,4 +1,10 @@
-import type { OfficeAttachmentCitation, OfficeCitation, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  OfficeAttachmentCitation,
+  OfficeCellsCitation,
+  OfficeRowsCitation,
+  OfficeCitation,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
   formatOfficeCitationHref,
   officeCitationPlaceLabel,
@@ -16,10 +22,13 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
-import { captureAssistantTextSelection } from "~/lib/assistantTextSelection";
+import {
+  captureAssistantTextSelection,
+  type AssistantCitationSourceAnchor,
+} from "~/lib/assistantTextSelection";
 import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { SideChatCitationContext } from "../chat/sideChatCitation";
+import { SideChatCitationContext, type CitationDestination } from "../chat/sideChatCitation";
 
 /**
  * The file an Office reader shows, and the conversation its quotes go to: a workspace file, or a
@@ -48,8 +57,15 @@ const officeFileKey = (file: OfficeFile | OfficeCitation) =>
     ? `attachment:${file.attachment.id}`
     : normalizeProjectPathForComparison(absolute(file.cwd, file.path));
 
-/** A quote waiting for its file's reader to show it: the page, and the text to mark there. */
-export type OfficeReveal = { readonly key: string; readonly page: number; readonly text: string };
+/**
+ * A quote waiting for its file's reader to show it: the page and the text to mark there, the
+ * sheet's cells to select, or a data table's rows, in the order it showed them.
+ */
+export type OfficeReveal = { readonly key: string } & (
+  | { readonly unit: "page" | "slide"; readonly page: number; readonly text: string }
+  | Pick<OfficeCellsCitation, "unit" | "sheet" | "range">
+  | Pick<OfficeRowsCitation, "unit" | "sheet" | "rows" | "columns" | "view">
+);
 
 let reveal: OfficeReveal | null = null;
 const listeners = new Set<() => void>();
@@ -111,9 +127,29 @@ export function openOfficeCitation(
 ): void {
   const ref = { environmentId: citation.environmentId, threadId: citation.threadId };
   const show = () => {
-    // The quote's first line marks where it starts, however the reader breaks its lines.
-    const text = citation.text.trim().split("\n", 1)[0]!.trim().slice(0, 120);
-    setReveal({ key: officeFileKey(citation), page: citation.page, text });
+    const key = officeFileKey(citation);
+    switch (citation.unit) {
+      case "cells":
+        setReveal({ key, unit: "cells", sheet: citation.sheet, range: citation.range });
+        return;
+      case "rows": {
+        const { sheet, rows, columns, view } = citation;
+        setReveal({
+          key,
+          unit: "rows",
+          rows,
+          columns,
+          ...(sheet === undefined ? {} : { sheet }),
+          ...(view === undefined ? {} : { view }),
+        });
+        return;
+      }
+      default: {
+        // The quote's first line marks where it starts, however the reader breaks its lines.
+        const text = citation.text.trim().split("\n", 1)[0]!.trim().slice(0, 120);
+        setReveal({ key, unit: citation.unit, page: citation.page, text });
+      }
+    }
   };
   if ("attachment" in citation) {
     const { id, name, mimeType, sizeBytes } = citation.attachment;
@@ -163,17 +199,48 @@ export function officeQuoteSource(index: number) {
   return { "data-assistant-citation-source": "", "data-office-page": index + 1 };
 }
 
-/** The "Ask in chat" every document shows, for text selected on a page or slide. */
-export function OfficeQuoteActions(props: {
-  readonly viewport: HTMLElement | null;
-  readonly unit: OfficeCitation["unit"];
-}) {
+/**
+ * Sends an Office quote to the chat or its side chat; null when this reader has no file to name or
+ * no chat to send to.
+ */
+export function useOfficeCite() {
   const file = use(OfficeFileContext);
   const composerRef = useComposerHandleContext();
   const citeInSideChat = use(SideChatCitationContext);
+  if (composerRef === null || file === null) return null;
+  return {
+    file,
+    cite: (
+      citation: OfficeCitation,
+      anchor: AssistantCitationSourceAnchor,
+      destination: CitationDestination,
+    ) => {
+      if (destination === "side-chat" && citeInSideChat) {
+        citeInSideChat(citation);
+        return true;
+      }
+      const accepted = composerRef.current?.citeText(citation, anchor) ?? false;
+      if (!accepted)
+        toastManager.add({
+          type: "warning",
+          title: m(msg("Could not add the citation")),
+          description: m(msg("The chat input is not ready. Your selection is unchanged.")),
+        });
+      return accepted;
+    },
+  };
+}
+
+/** The "Ask in chat" every document shows, for text selected on a page or slide. */
+export function OfficeQuoteActions(props: {
+  readonly viewport: HTMLElement | null;
+  readonly unit: "page" | "slide";
+}) {
+  const office = useOfficeCite();
   const { viewport, unit } = props;
   const capture = useStableCallback(() => {
-    if (viewport === null || file === null) return null;
+    if (viewport === null || office === null) return null;
+    const { file } = office;
     const captured = captureAssistantTextSelection(viewport, window.getSelection());
     const page = Number(captured?.source.dataset.officePage);
     if (!captured || !Number.isSafeInteger(page) || page < 1) return null;
@@ -207,25 +274,6 @@ export function OfficeQuoteActions(props: {
       },
     };
   });
-  if (composerRef === null || file === null) return null;
-  return (
-    <SelectionCitationToolbar
-      viewport={viewport}
-      capture={capture}
-      onCite={(citation, anchor, destination) => {
-        if (destination === "side-chat" && citeInSideChat) {
-          citeInSideChat(citation);
-          return true;
-        }
-        const accepted = composerRef.current?.citeText(citation, anchor) ?? false;
-        if (!accepted)
-          toastManager.add({
-            type: "warning",
-            title: m(msg("Could not add the citation")),
-            description: m(msg("The chat input is not ready. Your selection is unchanged.")),
-          });
-        return accepted;
-      }}
-    />
-  );
+  if (office === null) return null;
+  return <SelectionCitationToolbar viewport={viewport} capture={capture} onCite={office.cite} />;
 }

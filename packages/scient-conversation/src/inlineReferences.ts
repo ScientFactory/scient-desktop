@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { collectComposerCitations } from "@t3tools/shared/composerCitations";
 import { computeCitationPlaceLabel } from "@t3tools/shared/computeCitations";
+import { officeQuotePlace } from "@t3tools/shared/officeCitations";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,
@@ -229,6 +230,31 @@ export function projectInlineReferences(input: {
           };
         }
         if (isOfficeCitation(citation)) {
+          const document =
+            "attachment" in citation
+              ? citation.attachment.name
+              : projectRelativePath(
+                  isAbsolutePath(citation.path)
+                    ? citation.path
+                    : `${citation.cwd}/${citation.path}`,
+                  [citation.cwd, ...input.roots],
+                );
+          if (citation.unit === "cells" || citation.unit === "rows") {
+            // Cells have no page: the export gives their place in words, as for a Compute quote.
+            const label = citation.unit === "cells" ? "Sheet quote" : "Table quote";
+            return {
+              label,
+              image: false,
+              reference: {
+                _tag: "compute-excerpt",
+                id,
+                label,
+                place: `${document} · ${officeQuotePlace(citation)}`,
+                text: citation.text,
+                comment: citation.comment ?? null,
+              },
+            };
+          }
           // The export's page quote: a document and the page the quote is on.
           const label = citation.unit === "slide" ? "Slide quote" : "Word quote";
           return {
@@ -238,15 +264,7 @@ export function projectInlineReferences(input: {
               _tag: "pdf-excerpt",
               id,
               label,
-              document:
-                "attachment" in citation
-                  ? citation.attachment.name
-                  : projectRelativePath(
-                      isAbsolutePath(citation.path)
-                        ? citation.path
-                        : `${citation.cwd}/${citation.path}`,
-                      [citation.cwd, ...input.roots],
-                    ),
+              document,
               firstPage: citation.page,
               lastPage: citation.page,
               text: citation.text,

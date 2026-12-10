@@ -305,6 +305,24 @@ quote marked. The page number is the one Scient's viewer shows, which can differ
 pagination. Text in a slide's pictures cannot be selected. An attachment still in the message you
 are writing cannot be quoted yet, as with a PDF.
 
+## Quote spreadsheet cells or table rows
+
+Select cells by dragging, Shift+clicking, clicking a row header, or with Shift and the arrow keys,
+then choose **Ask in chat**. Right-click a cell, or press the menu key, to ask about a single cell
+or the current selection. A quote must fit in 8,000 characters.
+
+- **An Excel workbook attached to a sent message** opens as its sheets. The quote keeps the file,
+  the sheet, the range (such as `Outcomes!B4:E12`) and the values as the sheet shows them, one row
+  per line. Its chip reopens the attachment on that sheet with the range selected. Cells past the
+  sheet's content are left out.
+- **A data file in the file viewer** (Excel, CSV, ODS, Parquet or a saved view) opens as a table.
+  The quote keeps the file, the sheet, the column names and the selected rows, numbered as the
+  table shows them (such as `Outcomes · rows 4–12 · Group–Mean`). When the table is sorted,
+  searched or filtered, the quote keeps that too, and its chip reopens the table the same way with
+  the rows selected.
+
+An attachment still in the message you are writing cannot be quoted yet.
+
 ## Quote an assistant response
 
 On web and desktop, select text in an assistant response or an expanded proposed plan, then choose

@@ -72,4 +72,75 @@ describe("Office citations", () => {
     expect(expanded).toContain('"page": 2');
     expect(expanded).not.toContain('"workspaceRoot"');
   });
+
+  it("round-trips a quote of cells and names them as a formula would", () => {
+    const cells: OfficeCitation = {
+      kind: "office",
+      version: 1,
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      cwd: "/project",
+      path: "data/results.xlsx",
+      unit: "cells",
+      sheet: "Data 2024",
+      range: { top: 3, left: 25, bottom: 11, right: 27 },
+      text: "Group\tMean\nA\t82",
+    };
+    const token = serializeComposerCitation(cells);
+    expect(collectComposerCitations(token).map((match) => match.citation)).toEqual([cells]);
+    expect(composerCitationLabel(cells)).toBe(
+      "results.xlsx · 'Data 2024'!Z4:AB12 · Group Mean A 82",
+    );
+    expect(
+      composerCitationLabel({
+        ...cells,
+        sheet: "Outcomes",
+        range: { top: 0, left: 1, bottom: 0, right: 1 },
+      }),
+    ).toBe("results.xlsx · Outcomes!B1 · Group Mean A 82");
+    const expanded = expandComposerCitationsForProvider(`Explain ${token}`);
+    expect(expanded).toContain(`"cells": "'Data 2024'!Z4:AB12"`);
+    expect(expanded).toContain('"text": "Group\\tMean\\nA\\t82"');
+    // A range that runs backwards names no cells.
+    const backwards = { ...cells, range: { top: 4, left: 0, bottom: 3, right: 0 } };
+    expect(collectComposerCitations(serializeComposerCitation(backwards))).toEqual([]);
+  });
+
+  it("names a data table's rows and tells the agent how the table was sorted and filtered", () => {
+    const rows: OfficeCitation = {
+      kind: "office",
+      version: 1,
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      cwd: "/project",
+      path: "data/results.xlsx",
+      unit: "rows",
+      sheet: "Outcomes",
+      rows: { first: 4, last: 12 },
+      columns: { first: { index: 0, name: "Group" }, last: { index: 2, name: "Mean" } },
+      view: {
+        sort: { column: { index: 2, name: "Mean" }, descending: true },
+        search: "sleep",
+      },
+      text: "Group\tn\tMean\nA\t40\t82",
+    };
+    const token = serializeComposerCitation(rows);
+    expect(collectComposerCitations(token).map((match) => match.citation)).toEqual([rows]);
+    expect(composerCitationLabel(rows)).toBe(
+      "results.xlsx · Outcomes · rows 4–12 · Group–Mean · Group n Mean A 40 82",
+    );
+    const { sheet: _sheet, ...table } = rows;
+    const csv: OfficeCitation = {
+      ...table,
+      path: "data/sleep.csv",
+      rows: { first: 2, last: 2 },
+      columns: { first: { index: 1, name: "n" }, last: { index: 1, name: "n" } },
+    };
+    expect(composerCitationLabel(csv)).toBe("sleep.csv · row 2 · n · Group n Mean A 40 82");
+    const expanded = expandComposerCitationsForProvider(`Explain ${token}`);
+    expect(expanded).toContain('"table": "Outcomes · rows 4–12 · Group–Mean"');
+    expect(expanded).toContain(
+      '"shownAs": "sorted by Mean, descending; only rows containing \\"sleep\\""',
+    );
+  });
 });

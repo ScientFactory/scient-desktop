@@ -325,6 +325,41 @@ describe("conversation document", () => {
     ]);
   });
 
+  it("renders a spreadsheet quote by its file and cells, never a local path", () => {
+    const citation = {
+      kind: "office",
+      version: 1,
+      environmentId: "environment-local",
+      threadId: "thread-1",
+      cwd: "/Users/someone/project",
+      path: "data/sleep.xlsx",
+      unit: "cells",
+      sheet: "תוצאות",
+      range: { top: 1, left: 0, bottom: 2, right: 1 },
+      text: "שינה מלאה\t82\nשינה חלקית\t64",
+      comment: "Is it?",
+    };
+    const href = `scient-office-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
+    const snapshot = snapshotOf(
+      thread({
+        messages: [message({ id: "m1", role: "user", text: `See [Office quote](${href}) here` })],
+      }),
+    );
+    expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
+    const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
+    expect(markdown).toContain("**Quote from `data/sleep.xlsx · 'תוצאות'!A2:B3`:**");
+    expect(markdown).not.toContain("scient-office-citation:");
+    expect(document.bundle.citations).toEqual([
+      {
+        _tag: "compute-excerpt",
+        id: "c1",
+        place: "data/sleep.xlsx · 'תוצאות'!A2:B3",
+        text: citation.text,
+        comment: "Is it?",
+      },
+    ]);
+  });
+
   it("renders inline references readably and records file-excerpt citations", () => {
     const citation = {
       kind: "file",
