@@ -706,7 +706,9 @@ the agent's cancellation closes expired dialogs. Plain confirms offer Yes/No onl
   the state commit; a waiting process fails after 30 seconds, one-shot work gets a 30-second drain,
   and a remaining conversation fails the activation. The qualification process carries the
   activation token, so a repair does not deadlock on its own hold. The gate is per server, which is
-  sufficient because Scient never runs `omp update`.
+  sufficient because Scient never runs `omp update`. Long-lived one-shot workers, such as podcast
+  narration's, watch `activationRequested` and close after their current passage, so an update
+  proceeds between passages instead of failing the 30-second drain.
 - The child environment (`OmpEnvironment.ts`) is the agent environment shared with Droid
   (`agentProcessEnvironment.ts`): the server's login environment minus Scient's internals
   (`T3CODE_*`, `T3_*`, `SCIENT_*`, `VITE_*`, `ELECTRON_RUN_AS_NODE`, `ELECTRON_RENDERER_PORT`,

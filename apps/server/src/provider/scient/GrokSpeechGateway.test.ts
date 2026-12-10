@@ -30,6 +30,10 @@ process.stdin.on("data", (data) => {
     pending = pending.slice(end + 1);
     fs.appendFileSync("requests", line + "\\n");
     const { id, body } = JSON.parse(line);
+    if (body.input === "unreadable") {
+      console.log(JSON.stringify({ id: null, status: 400, body: { error: { message: "bad" } } }));
+      continue;
+    }
     const status = { "signed out": 401, "too fast": 429 }[body.input] ?? 200;
     console.log(JSON.stringify({ id: id + 1000, status: 200, body: "", encoding: "base64" }));
     console.log(JSON.stringify(status === 200
@@ -100,6 +104,19 @@ it.live("speaks each passage with the Grok sign-in through one gateway", () =>
       // A failed passage replaces the gateway, so the next one starts clean.
       yield* narrate("Back again.", "first");
       expect((yield* fs.readFileString(path.join(cwd, "starts"))).length).toBeGreaterThan(1);
+    }),
+  ).pipe(Effect.provide(services)),
+);
+
+it.effect("fails at once when the gateway cannot read the request", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      agent.version = "0.2.0";
+      const cwd = yield* gatewayFolder;
+      const narrate = yield* makeGrokNarrator(process.execPath, process.env, cwd);
+      // The clock stands still, so only the answer itself can end this passage.
+      const error = yield* Effect.flip(narrate("unreadable", "first"));
+      expect(error.detail).toBe("Grok narration through Scient Agent is unavailable.");
     }),
   ).pipe(Effect.provide(services)),
 );

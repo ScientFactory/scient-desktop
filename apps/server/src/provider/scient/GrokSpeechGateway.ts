@@ -128,7 +128,11 @@ export const openGrokGateway = Effect.fn("ScientAgent.openGrokGateway")(function
     yield* Stream.run(Stream.make(new TextEncoder().encode(request + "\n")), child.stdin);
     while (true) {
       const response = decodeResponse(yield* nextLine());
-      if (response._tag === "None" || response.value.id !== id) continue;
+      if (response._tag === "None") continue;
+      // The gateway answers a request it could not read without its ID; only this one is in flight.
+      if (response.value.id == null && response.value.status !== undefined)
+        return yield* unavailable();
+      if (response.value.id !== id) continue;
       const { status, body, encoding } = response.value;
       if (status !== 200) return yield* grokFailure(status ?? 0);
       if (encoding !== "base64" || typeof body !== "string" || body.length === 0)
