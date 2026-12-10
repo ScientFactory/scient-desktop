@@ -16,7 +16,13 @@ import {
 import { restoreCustomModelEscrows } from "./CustomModelKeyEscrow.ts";
 import { makeAccountsSecretStore } from "./AccountsSecretStore.ts";
 import type { AccountSources } from "./AccountSources.ts";
-import { makeHarness, memoryStore, secretEquals, syntheticValue } from "./Accounts.testkit.ts";
+import {
+  makeHarness,
+  memoryStore,
+  secretEquals,
+  snapshotWhen,
+  syntheticValue,
+} from "./Accounts.testkit.ts";
 
 const origin = "https://api.example.com:8443";
 const legacy: CustomModelConnection = {
@@ -191,7 +197,7 @@ it.effect("reports named consumers and invalidates a replaced and removed shared
     const f = migrationFixture();
     const { service } = yield* f.start();
     const accountId = f.connection().accountId!;
-    const snapshot = yield* service.snapshot;
+    const snapshot = yield* snapshotWhen(service, (next) => next.keyConsumersIncomplete !== true);
     const account = snapshot.accounts.find((row) => row.accountId === accountId)!;
     expect(snapshot.keyConsumers).toEqual([
       { accountId, kind: "custom-model", id: legacy.id, name: legacy.name },
@@ -363,6 +369,8 @@ it.effect("flags an unavailable consumer inventory and still removes the key, fo
   Effect.gen(function* () {
     const { service } = yield* makeHarness({
       sourceOverrides: {
+        // Shown once the background read of other services has ended.
+        codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: false }),
         transcriptionKeyConsumers: Effect.fail(
           new AccountsError({
             reason: "unavailable",
@@ -376,7 +384,8 @@ it.effect("flags an unavailable consumer inventory and still removes the key, fo
       details: { kind: "api-key", sites: ["https://api.example.test"], auth: { type: "bearer" } },
       secrets: { token: { type: "scient", value: syntheticValue() } },
     });
-    expect((yield* service.snapshot).keyConsumersIncomplete).toBe(true);
+    const read = yield* snapshotWhen(service, (snapshot) => !!snapshot.codeSourcesHost);
+    expect(read.keyConsumersIncomplete).toBe(true);
     yield* service.remove(accountId);
     expect((yield* service.snapshot).accounts.map((row) => row.accountId)).not.toContain(accountId);
   }),
@@ -494,7 +503,10 @@ it.effect("reports a bound key as unavailable when its sealed value cannot be re
   Effect.gen(function* () {
     const f = migrationFixture();
     const { service } = yield* f.start();
-    expect((yield* service.snapshot).unavailableCustomModelKeyIds).toEqual([]);
+    expect(
+      (yield* snapshotWhen(service, (next) => next.keyConsumersIncomplete !== true))
+        .unavailableCustomModelKeyIds,
+    ).toEqual([]);
     for (const ref of f.storage.blobs.keys()) {
       if (ref.startsWith("accounts-value-")) f.storage.blobs.delete(ref);
     }

@@ -988,12 +988,89 @@ export const layer = Layer.effect(
           Exit.isSuccess(exit) && exit.value.complete ? Duration.minutes(1) : Duration.zero,
       },
     );
-    // The sources keep the reader's last answer briefly (`codesHost`); a snapshot shows that one,
-    // so a fresh check is on every row at once.
-    const codesHost = sources.codesHost ?? Effect.undefined;
     const externalIdentities = Cache.get(externalIdentitiesCache, "github");
-    const readModelConsumers = sources.modelCatalog?.connections ?? Effect.succeed([]);
-    const readTranscriptionConsumers = sources.transcriptionKeyConsumers ?? Effect.succeed([]);
+    /**
+     * What snapshots show of other services, never read under the write permit or awaited by a
+     * snapshot: each shows the last read, then reads again and publishes once more if it changed.
+     * Read first at start; until that read ends, key consumers are marked incomplete.
+     */
+    const readShown = Effect.suspend(() =>
+      Effect.all(
+        {
+          customModelKeys: sources.customModelKeys.pipe(Effect.orElseSucceed(() => [])),
+          connections: (sources.modelCatalog?.connections ?? Effect.succeed([])).pipe(
+            Effect.orElseSucceed(() => undefined),
+          ),
+          transcription: (sources.transcriptionKeyConsumers ?? Effect.succeed([])).pipe(
+            Effect.orElseSucceed(() => undefined),
+          ),
+          // The sources keep the reader's last answer briefly; a snapshot shows that one, so a
+          // fresh check is on every row at once.
+          host: sources.codesHost ?? Effect.undefined,
+          connectedSources: listConnectedSources(codeReaders),
+        },
+        { concurrency: "unbounded" },
+      ),
+    ).pipe(Effect.withSpan("AccountsService.readShown"));
+    let shown: Effect.Success<typeof readShown> = {
+      customModelKeys: [],
+      connections: undefined,
+      transcription: undefined,
+      host: undefined,
+      connectedSources: [],
+    };
+    /** Reads started, and the one `shown` holds: a slower, older read never replaces a newer one. */
+    let shownReads = 0;
+    let shownRead = 0;
+    /** Whether this read changed what snapshots show. */
+    const readShownNow = Effect.suspend(() => {
+      const read = ++shownReads;
+      return Effect.map(readShown, (next) => {
+        if (read < shownRead) return false;
+        shownRead = read;
+        const changed = !Equal.equals(shown, next);
+        shown = next;
+        return changed;
+      });
+    });
+    let refreshing = false;
+    let refreshAgain = false;
+    /** One read after each publish, at most one waiting behind it; never under the write permit. */
+    const refreshShown = Effect.suspend(() => {
+      if (refreshing) {
+        refreshAgain = true;
+        return Effect.void;
+      }
+      refreshing = true;
+      const round: Effect.Effect<void> = readShownNow.pipe(
+        Effect.flatMap((changed) =>
+          changed && initialized
+            ? locked(Effect.flatMap(snapshotNow, (next) => PubSub.publish(events, next))).pipe(
+                Effect.ignore,
+              )
+            : Effect.void,
+        ),
+        Effect.andThen(
+          Effect.suspend(() => {
+            if (!refreshAgain) {
+              refreshing = false;
+              return Effect.void;
+            }
+            refreshAgain = false;
+            return round;
+          }),
+        ),
+      );
+      return round.pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            refreshing = false;
+          }),
+        ),
+        Effect.forkIn(serviceScope),
+        Effect.asVoid,
+      );
+    });
     // Digests stay in this process; clients learn only which rows hold the same key.
     const keyDigests = new Map<string, string>();
     const sameKeys = Effect.gen(function* () {
@@ -1113,17 +1190,12 @@ export const layer = Layer.effect(
           },
         ];
       });
-      const customModelKeys = yield* sources.customModelKeys.pipe(Effect.orElseSucceed(() => []));
-      const connections = yield* readModelConsumers.pipe(Effect.result);
-      const transcription = yield* readTranscriptionConsumers.pipe(Effect.result);
-      const modelConsumers =
-        connections._tag === "Success"
-          ? connections.success.flatMap(({ accountId, id, name }) =>
-              accountId ? [{ accountId, id, name, kind: "custom-model" as const }] : [],
-            )
-          : [];
+      const { customModelKeys, connections, transcription, host, connectedSources } = shown;
+      const modelConsumers = (connections ?? []).flatMap(({ accountId, id, name }) =>
+        accountId ? [{ accountId, id, name, kind: "custom-model" as const }] : [],
+      );
       const unavailableCustomModelKeyIds: string[] = [];
-      for (const connection of connections._tag === "Success" ? connections.success : []) {
+      for (const connection of connections ?? []) {
         if (!connection.accountId) continue;
         const origin = URL.canParse(connection.baseUrl) ? new URL(connection.baseUrl).origin : "";
         const readable = yield* modelAccountKey(
@@ -1133,11 +1205,9 @@ export const layer = Layer.effect(
         ).pipe(Effect.option);
         if (Option.isNone(readable)) unavailableCustomModelKeyIds.push(connection.id);
       }
-      const transcriptionConsumers = transcription._tag === "Success" ? transcription.success : [];
-      const keyConsumersIncomplete =
-        connections._tag === "Failure" || transcription._tag === "Failure";
+      const transcriptionConsumers = transcription ?? [];
+      const keyConsumersIncomplete = connections === undefined || transcription === undefined;
       const migratedIds = new Set(modelConsumers.map(({ id }) => id));
-      const host = yield* codesHost;
       const hourOf = loginHours(state, yield* Clock.currentTimeMillis);
       const signInHours = state.accounts.flatMap(({ summary: { accountId } }) => {
         const hour = hourOf(accountId);
@@ -1151,7 +1221,6 @@ export const layer = Layer.effect(
             ]
           : [];
       });
-      const connectedSources = yield* listConnectedSources(codeReaders);
       const managedElsewhere: NonNullable<AccountsSnapshot["managedElsewhere"]> = customModelKeys
         .filter(({ connectionId }) => !migratedIds.has(connectionId))
         .map((connection) => ({
@@ -1305,6 +1374,7 @@ export const layer = Layer.effect(
     const publish = Effect.fn("AccountsService.publish")(function* (invalidateKeys = true) {
       if (invalidateKeys) bindingRevision++;
       yield* PubSub.publish(events, yield* snapshotNow);
+      yield* refreshShown;
     });
     let resolutionWaitedForOpen = false;
     let reinstallModelKeyResolver: Effect.Effect<void> = Effect.void;
@@ -5071,6 +5141,7 @@ export const layer = Layer.effect(
       Effect.forever,
       Effect.forkIn(serviceScope),
     );
+    yield* refreshShown;
     const service = AccountsService.of({
       migrateCustomModelKeys: migrateOnUse,
       redactionValues: Effect.gen(function* () {
@@ -5376,7 +5447,14 @@ export const layer = Layer.effect(
           return chosen;
         }),
       ),
-      snapshot: locked(snapshotNow),
+      snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
+      apiKeys: locked(
+        Effect.sync(() =>
+          state.accounts.flatMap(({ summary }) =>
+            summary.details.kind === "api-key" ? [summary] : [],
+          ),
+        ),
+      ),
       externalIdentities,
       recordBoundDenial: Effect.fn("AccountsService.recordBoundDenial")((ref, consumer) => {
         const id = boundAccountId(ref);
@@ -7573,7 +7651,7 @@ export const layer = Layer.effect(
       registerCodeReader: Effect.fn("AccountsService.registerCodeReader")((reader) =>
         Effect.sync(() => {
           codeReaders.push(reader);
-        }),
+        }).pipe(Effect.andThen(refreshShown)),
       ),
       readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")((look) =>
         state.codeSources?.whatsapp !== true && !state.codeSources?.mailboxes?.length

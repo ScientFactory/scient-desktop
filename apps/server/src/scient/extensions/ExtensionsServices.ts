@@ -163,6 +163,16 @@ export interface ConnectorRuntimeShape {
     readonly removed?: ReadonlyArray<RemovedConnectorSummary>;
     readonly diagnostics: ReadonlyArray<ExtensionsDiagnostic>;
   }>;
+  /**
+   * Connectors as stored, without what `list` adds (local manifests, Accounts key names, Source
+   * Control follow-up). It never waits on Accounts or another service, so Accounts itself and
+   * readers needing only identity, source and status use it.
+   */
+  readonly listStored: () => Effect.Effect<{
+    readonly revision: number;
+    readonly connectors: ReadonlyArray<ConnectorSummary>;
+    readonly diagnostics: ReadonlyArray<ExtensionsDiagnostic>;
+  }>;
   /** Emits after every committed change to connectors (availability included). */
   readonly changes: Stream.Stream<ExtensionsChangedEvent>;
   /** `changedBy`: who added a local connector, shown on its page; the page's own add is "you". */

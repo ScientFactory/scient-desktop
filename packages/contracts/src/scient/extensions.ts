@@ -318,7 +318,14 @@ export const ExtensionsInventory = Schema.Struct({
 });
 export type ExtensionsInventory = typeof ExtensionsInventory.Type;
 
-export const ExtensionsChangedEvent = Schema.Struct({ revision: Schema.Number });
+export const ExtensionsChangedEvent = Schema.Struct({
+  revision: Schema.Number,
+  /**
+   * Counts only changes that can alter provider stores or native inventory: a store's own change,
+   * a provider support or inventory change, an instance replacement. Absent from older servers.
+   */
+  providerStoreRevision: Schema.optional(Schema.Number),
+});
 export type ExtensionsChangedEvent = typeof ExtensionsChangedEvent.Type;
 
 /** OAuth client the user registered with the vendor themselves. */

@@ -37,20 +37,26 @@ const STARTUP_RECONCILE_LIMIT = Duration.seconds(10);
 export const heldApiKeys = Effect.fn("AccountKeyLinks.heldApiKeys")(function* (
   accounts: AccountsServiceShape,
 ) {
-  const held = new Map<string, AccountId>();
-  for (const account of (yield* accounts.snapshot).accounts) {
+  const kept = (yield* accounts.apiKeys).filter((account) => {
     const source = account.secrets.token?.source.type;
-    if (
-      !keyServesUse(account, { kind: "variable", id: "" }) ||
-      (source !== "scient" && source !== "custom-model")
-    )
-      continue;
-    const { token } = yield* accounts
-      .resolveSecrets(account.accountId, ["token"])
-      .pipe(Effect.orElseSucceed(() => ({ token: undefined })));
-    const value = token === undefined ? undefined : Redacted.value(token);
-    if (value !== undefined && !held.has(value)) held.set(value, account.accountId);
-  }
+    return (
+      keyServesUse(account, { kind: "variable", id: "" }) &&
+      (source === "scient" || source === "custom-model")
+    );
+  });
+  const values = yield* Effect.forEach(
+    kept,
+    (account) =>
+      accounts.resolveSecrets(account.accountId, ["token"]).pipe(
+        Effect.map(({ token }) => (token === undefined ? undefined : Redacted.value(token))),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    { concurrency: 8 },
+  );
+  const held = new Map<string, AccountId>();
+  values.forEach((value, index) => {
+    if (value !== undefined && !held.has(value)) held.set(value, kept[index]!.accountId);
+  });
   return held;
 });
 
