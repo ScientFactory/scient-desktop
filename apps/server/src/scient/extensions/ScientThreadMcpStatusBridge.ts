@@ -95,7 +95,7 @@ export const layer = Layer.effectDiscard(
         }
         const receipt = Option.getOrUndefined(yield* receipts.get(threadId));
         if (receipt === undefined) return observations;
-        const listed = yield* connectors.listStored();
+        const listed = yield* connectors.list();
         const byId = new Map(listed.connectors.map((c) => [c.connectorId, c] as const));
         const seen = new Set<string>();
         const addManaged = (connectorId: ConnectorSummary["connectorId"]) => {
