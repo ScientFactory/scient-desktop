@@ -48,10 +48,11 @@ import {
 
 /**
  * Use one revision across extension owners and compatibility-changing provider updates.
- * Health/status refreshes alone must not invalidate the inventory.
+ * Health/status refreshes alone must not invalidate the inventory. `providerStoreRevision`
+ * advances only for the changes provider stores and native inventory can show.
  */
 export interface ExtensionsChangeFeedShape {
-  readonly notify: Effect.Effect<void>;
+  readonly notifyProviderStores: Effect.Effect<void>;
   readonly current: Effect.Effect<number>;
   readonly changes: Stream.Stream<ExtensionsChangedEvent>;
 }
@@ -106,44 +107,45 @@ export const changeFeedLayer = Layer.effect(
     const receipts = yield* ExtensionDeliveryReceipts;
     const providers = yield* ProviderRegistry;
     const instances = yield* ProviderInstanceRegistry;
-    const revision = yield* Ref.make(0);
+    const revision = yield* Ref.make({ revision: 0, providerStoreRevision: 0 });
     const events = yield* PubSub.unbounded<ExtensionsChangedEvent>();
-    const supportChanges = Stream.map(
-      providerSupportChanges(yield* providers.getProviders, providers.streamChanges),
-      () => undefined,
+    const supportChanges = providerSupportChanges(
+      yield* providers.getProviders,
+      providers.streamChanges,
     );
-    const notify = Ref.updateAndGet(revision, (value) => value + 1).pipe(
-      Effect.flatMap((next) => PubSub.publish(events, { revision: next })),
-      Effect.asVoid,
-    );
+    const notify = (providerStores: boolean) =>
+      Ref.updateAndGet(revision, (current) => ({
+        revision: current.revision + 1,
+        providerStoreRevision: current.providerStoreRevision + (providerStores ? 1 : 0),
+      })).pipe(
+        Effect.flatMap((next) => PubSub.publish(events, next)),
+        Effect.asVoid,
+      );
     yield* Stream.mergeAll(
       [
-        Stream.map(connectors.changes, () => undefined),
-        plugins.changes,
-        ...(Option.isSome(keyBindings) ? [keyBindings.value.changes] : []),
+        Stream.as(connectors.changes, false),
+        Stream.as(plugins.changes, false),
+        ...(Option.isSome(keyBindings) ? [Stream.as(keyBindings.value.changes, false)] : []),
         ...(Option.isSome(accounts)
           ? [
               accounts.value.changes.pipe(
                 Stream.map(pluginKeyAccountsEligibilityKey),
                 Stream.changes,
-                Stream.map(() => undefined),
+                Stream.as(false),
               ),
             ]
           : []),
-        Stream.map(receipts.changes, () => undefined),
-        supportChanges,
+        Stream.as(receipts.changes, false),
+        Stream.as(supportChanges, true),
         // A replaced instance can answer differently (a new runtime, a changed path) while its
         // snapshot reads the same.
-        instances.streamChanges,
+        Stream.as(instances.streamChanges, true),
       ],
       { concurrency: "unbounded" },
-    ).pipe(
-      Stream.runForEach(() => notify),
-      Effect.forkScoped,
-    );
+    ).pipe(Stream.runForEach(notify), Effect.forkScoped);
     return ExtensionsChangeFeed.of({
-      notify,
-      current: Ref.get(revision),
+      notifyProviderStores: notify(true),
+      current: Ref.get(revision).pipe(Effect.map((current) => current.revision)),
       changes: Stream.fromPubSub(events),
     });
   }),
@@ -169,8 +171,15 @@ export const validateConnectorAgents = Effect.fn("ExtensionsRpc.validateConnecto
 );
 
 /**
+ * Generations whose inventory a subscription already read. Weak, so a retired generation is
+ * released; process-wide, so reopening Extensions or another client does not read it again.
+ */
+const inventoryRead = new WeakSet<ProviderPluginActions>();
+
+/**
  * Announces each provider store's own changes for as long as the caller's scope is open, following
- * every instance replacement to its new store, and reads each new store's inventory once.
+ * every instance replacement to its new store. Each generation's inventory is read once, by the
+ * first subscription that sees it; later freshness comes from the provider's own change paths.
  */
 export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProviderStoreChanges")(
   function* (input: {
@@ -184,8 +193,6 @@ export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProvide
     const scope = yield* Effect.scope;
     // Subscribed before forking, so a replacement made meanwhile is not missed.
     const generations = yield* input.generations.subscribeChanges;
-    // Weak, so a retired generation's store is released while the subscription stays open.
-    const read = new WeakSet<ProviderPluginActions>();
     const attach = Effect.gen(function* () {
       const stores: Array<Stream.Stream<void>> = [];
       for (const provider of yield* input.providerRegistry.getProviders) {
@@ -195,11 +202,14 @@ export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProvide
         );
         if (!actions) continue;
         if (actions.store?.changes) stores.push(actions.store.changes);
-        if (actions.refreshInventory && !read.has(actions)) {
-          read.add(actions);
-          yield* actions
-            .refreshInventory({ force: false })
-            .pipe(Effect.ignore, Effect.forkIn(scope));
+        if (actions.refreshInventory && !inventoryRead.has(actions)) {
+          inventoryRead.add(actions);
+          yield* actions.refreshInventory({ force: false }).pipe(
+            // A read that failed or was cut short is left to the next subscription.
+            Effect.onError(() => Effect.sync(() => inventoryRead.delete(actions))),
+            Effect.ignore,
+            Effect.forkIn(scope),
+          );
         }
       }
       return Stream.mergeAll(stores, { concurrency: "unbounded" });
@@ -357,7 +367,7 @@ export const makeExtensionsRpcHandlers = ({
           followProviderStoreChanges({
             providerRegistry,
             generations: providerInstances,
-            notify: changeFeed.notify,
+            notify: changeFeed.notifyProviderStores,
           }).pipe(Effect.as(changeFeed.changes)),
         ),
         traceAttributes,

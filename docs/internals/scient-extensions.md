@@ -175,7 +175,10 @@ access.
 
 The extensions change feed also advances when provider instances are added,
 removed or change driver or name (not on health refreshes), so compatibility
-follows the live provider list.
+follows the live provider list. Each event's `providerStoreRevision` advances
+only for provider-store changes, provider support or native inventory changes
+and instance replacements; provider-store pages and the agents' inventory
+re-read on it alone, and fall back to `revision` from servers without it.
 
 External skills (`/settings/skills/external`) remain where they are; the
 provider-plugins section links each provider's skills page.
