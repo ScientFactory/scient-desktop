@@ -32648,5 +32648,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "99e63f59c60881dc": "Wähle weniger Zellen aus",
+  "9cf9f7e8afe7e017": "Zu viele Zellen zum Zitieren",
+  "72f8d82f101cb230": "Das zitierte Tabellenblatt ist nicht mehr in dieser Arbeitsmappe."
 }

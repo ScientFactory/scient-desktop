@@ -36617,5 +36617,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "99e63f59c60881dc": "Select fewer cells",
+  "9cf9f7e8afe7e017": "Too many cells to cite",
+  "72f8d82f101cb230": "The quoted sheet is no longer in this workbook."
 }

@@ -31542,5 +31542,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "99e63f59c60881dc": "Markera färre celler",
+  "9cf9f7e8afe7e017": "För många celler att citera",
+  "72f8d82f101cb230": "Det citerade bladet finns inte längre i den här arbetsboken."
 }

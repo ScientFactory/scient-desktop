@@ -804,11 +804,12 @@ function SpreadsheetGrid(props: {
       const offerQuote = quote.current;
       const used = layout.used;
       if (!offerQuote) return;
-      if (!used) {
+      const selected = range();
+      // Cells wholly past the sheet's content hold nothing to quote.
+      if (!used || selected.top > used.bottom || selected.left > used.right) {
         offerQuote(null);
         return;
       }
-      const selected = range();
       // As a copy does, the cells past the sheet's content are left out.
       const clipped = {
         ...selected,

@@ -32161,5 +32161,8 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "99e63f59c60881dc": "Selecciona menos celdas",
+  "9cf9f7e8afe7e017": "Demasiadas celdas para citar",
+  "72f8d82f101cb230": "La hoja citada ya no está en este libro."
 }
