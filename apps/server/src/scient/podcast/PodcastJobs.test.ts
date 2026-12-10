@@ -127,6 +127,8 @@ const podcastFixture = Effect.fn("podcastFixture")(function* (
   };
   const passages: Array<Parameters<NonNullable<CloudEngines["Service"]["narrate"]>>[0]> = [];
   const agents: Array<Parameters<NonNullable<CloudEngines["Service"]["narrate"]>>[1]> = [];
+  /** The logged-accounts set each passage shared. */
+  const loggedAccounts: Array<Set<string> | undefined> = [];
   type Hold = {
     readonly matches: (name: string, text: string) => boolean;
     readonly entered: Deferred.Deferred<void>;
@@ -178,10 +180,11 @@ const podcastFixture = Effect.fn("podcastFixture")(function* (
             Effect.succeed(instances.find((instance) => instance.instanceId === id)),
         }),
         Layer.mock(CloudEngines)({
-          narrate: (input, agent) => {
+          narrate: (input, agent, use) => {
             const call = Effect.gen(function* () {
               passages.push(input);
               agents.push(agent);
+              loggedAccounts.push(use?.loggedAccounts);
               const { entered, release } = gate(input.text);
               yield* Deferred.succeed(entered, undefined);
               yield* Deferred.await(release);
@@ -269,6 +272,7 @@ const podcastFixture = Effect.fn("podcastFixture")(function* (
     calls: () => passages.length,
     passages,
     agents,
+    loggedAccounts,
   };
 });
 
@@ -975,6 +979,10 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
         { ...binding, text: second, speaker: "first" },
       ]);
       expect(yield* test.fs.readFileString(test.transcriptPath)).toBe(transcript);
+      // Both passages share one job's record of logged accounts.
+      const [firstLog, secondLog] = test.loggedAccounts;
+      expect(firstLog).toBeInstanceOf(Set);
+      expect(secondLog).toBe(firstLog);
     }),
   );
 

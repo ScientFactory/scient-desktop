@@ -338,9 +338,25 @@ it.live(
       });
       expect(synthesize).not.toHaveBeenCalled();
       const audio = Uint8Array.of(1, 0);
+      const speechUses = accounts
+        .activity({ target: { type: "account", accountId }, limit: 50 })
+        .pipe(
+          Effect.map((entries) =>
+            entries.filter(({ detail }) => detail === "Speech openai podcast-narration"),
+          ),
+        );
+      const before = (yield* speechUses).length;
       synthesize.mockResolvedValueOnce(audio);
       expect(yield* narrate(passage)).toEqual({ audio });
       expect(synthesize).toHaveBeenCalledExactlyOnceWith(passage, key, expect.any(AbortSignal));
+      expect(yield* speechUses).toHaveLength(before + 1);
+      // A job's passages are each authorized, and log each account they use once.
+      const job = new Set<string>();
+      synthesize.mockResolvedValue(audio);
+      expect(yield* narrate(passage, undefined, { loggedAccounts: job })).toEqual({ audio });
+      expect(yield* narrate(passage, undefined, { loggedAccounts: job })).toEqual({ audio });
+      expect([...job]).toEqual([accountId]);
+      expect(yield* speechUses).toHaveLength(before + 2);
       const actor = { threadId: ThreadId.make("narration-agent"), projectId, unattended: true };
       const target = { type: "account" as const, accountId };
       yield* accounts.setControls({ target, access: "off" });
@@ -352,6 +368,12 @@ it.live(
         ),
       ).toMatchObject({ _tag: "Failure" });
       expect(yield* narrate(passage, actor).pipe(Effect.result)).toMatchObject({ _tag: "Failure" });
+      // Turning access off stops a running job at its next passage.
+      expect(
+        yield* narrate(passage, actor, { loggedAccounts: new Set([accountId]) }).pipe(
+          Effect.result,
+        ),
+      ).toMatchObject({ _tag: "Failure" });
       yield* accounts.setControls({ target, access: "ask" });
       expect(yield* narrate(passage, actor).pipe(Effect.result)).toMatchObject({ _tag: "Failure" });
       expect(synthesize).not.toHaveBeenCalled();

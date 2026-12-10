@@ -761,6 +761,8 @@ const make = Effect.gen(function* () {
 
     const narrate = Effect.gen(function* () {
       yield* transition({ phase: "narrating" });
+      // Every passage is authorized; each account's use is logged once per job.
+      const loggedAccounts = new Set<string>();
       return yield* media.encode((consume) =>
         Effect.forEach(
           passages,
@@ -784,6 +786,7 @@ const make = Effect.gen(function* () {
                 ...(voice ? { phononVoice: voice } : {}),
               },
               agent,
+              { loggedAccounts },
             ).pipe(
               Effect.flatMap(({ audio }) => consume(audio)),
               Effect.andThen(progress(index + 1)),

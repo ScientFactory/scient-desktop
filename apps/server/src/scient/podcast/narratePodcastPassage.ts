@@ -17,6 +17,7 @@ export const narratePodcastPassage = Effect.fn("Podcast.narratePassage")(functio
   cloud: Pick<CloudEngines["Service"], "narrate"> | undefined,
   input: typeof WsVoiceNarrateRpc.payloadSchema.Type,
   agent?: AccountSessionScope,
+  options?: { readonly loggedAccounts?: Set<string> },
 ) {
   if (!supportsPodcastLanguage(input.provider, input.language ?? "en"))
     return yield* new PodcastNarrationError({
@@ -46,6 +47,6 @@ export const narratePodcastPassage = Effect.fn("Podcast.narratePassage")(functio
   if (!cloud?.narrate)
     return yield* new PodcastNarrationError({ detail: "Cloud narration is unavailable." });
   return yield* cloud
-    .narrate({ ...input, provider: input.provider }, agent)
+    .narrate({ ...input, provider: input.provider }, agent, options)
     .pipe(Effect.mapError((cause) => new PodcastNarrationError({ detail: cause.detail })));
 });
