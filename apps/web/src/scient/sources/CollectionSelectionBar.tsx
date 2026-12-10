@@ -22,7 +22,7 @@ export function CollectionSelectionBar({
 }) {
   const gt = useGT();
   return (
-    <div className="@container/bulk mt-2 mb-1 ml-3 mr-4 shrink-0 text-sm">
+    <div className="@container/bulk mt-2 mb-1 ms-3 me-4 shrink-0 text-sm">
       <div className="flex min-h-8 flex-wrap items-center gap-1">
         <Checkbox
           aria-label={allVisibleSelected ? gt`Clear selection` : selectAllLabel}

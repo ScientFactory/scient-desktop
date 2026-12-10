@@ -1994,7 +1994,7 @@ function SavedPodcasts({
                       "flex min-w-0 shrink-0 flex-wrap items-center gap-1 " +
                       (card
                         ? "col-span-full mt-1 justify-end border-t border-border/60 pt-2"
-                        : "mr-1")
+                        : "me-1")
                     }
                   >
                     {!trash && (
@@ -2065,7 +2065,7 @@ function SavedPodcasts({
                       {(card || selecting) && (
                         <span
                           className={
-                            card ? "flex h-8 items-center justify-center" : "ml-1 flex shrink-0"
+                            card ? "flex h-8 items-center justify-center" : "ms-1 flex shrink-0"
                           }
                         >
                           {selecting ? (

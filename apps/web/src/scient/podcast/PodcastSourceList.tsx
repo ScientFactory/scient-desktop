@@ -27,7 +27,7 @@ export function PodcastSourceList({
                 <Button
                   variant="link"
                   size="xs"
-                  className="h-auto whitespace-normal break-all text-left"
+                  className="h-auto whitespace-normal break-all text-start"
                   onClick={() => onOpen(entry)}
                 >
                   {name}

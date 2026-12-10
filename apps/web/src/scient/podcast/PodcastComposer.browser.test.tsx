@@ -114,9 +114,10 @@ it("keeps minutes and the second voice in keyboard order when enabled", async ()
   (mode.element() as HTMLElement).focus();
   await userEvent.tab();
   await expect.element(language).toHaveFocus();
-  (mode.element() as HTMLElement).focus();
-  await userEvent.keyboard("{End}");
+  // Native select shortcut keys vary by platform. Choose the value, then test tab order.
+  await mode.selectOptions("manual");
   await expect.element(mode).toHaveValue("manual");
+  (mode.element() as HTMLElement).focus();
   await userEvent.tab();
   await expect.element(minutes).toHaveFocus();
   await expect.element(minutes).toHaveValue(10);
@@ -134,9 +135,9 @@ it("keeps minutes and the second voice in keyboard order when enabled", async ()
   await userEvent.tab();
   await expect.element(prompt).toHaveFocus();
   const disabledBounds = second.element().getBoundingClientRect();
-  (format.element() as HTMLElement).focus();
-  await userEvent.keyboard("{End}");
+  await format.selectOptions("two");
   await expect.element(format).toHaveValue("two");
+  (format.element() as HTMLElement).focus();
   await userEvent.tab();
   await userEvent.tab();
   await expect.element(second).toHaveFocus();
