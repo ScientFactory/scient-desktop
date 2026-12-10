@@ -149,8 +149,6 @@ function tabs(
       onAddCompute={() => {}}
       sourcesAvailable={false}
       computeAvailable={false}
-      onAddAgents={noop}
-      agentsAvailable={false}
       onAddDevice={noop}
       browserAvailable
       terminalAvailable={false}

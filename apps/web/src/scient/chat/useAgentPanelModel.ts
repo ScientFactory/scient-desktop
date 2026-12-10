@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 
-/** The agents panel model: live subagents plus the ones recorded in the thread history. */
+/** Live subagents plus the ones recorded in the thread history, for spawn rows and token totals. */
 export function deriveAgentPanelModel(
   serverProjection: Pick<ThreadStructure, "subagents" | "turnItems" | "visibleTurnItems"> | null,
 ) {

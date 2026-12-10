@@ -228,7 +228,7 @@ This works in the web, desktop, and mobile apps. Codex must support async questi
 
 ## Sub-agent models
 
-The web and desktop Agents panel shows each sub-agent's model and reasoning effort when Codex
+The web and desktop **Subagents** tab shows each sub-agent's model and reasoning effort when Codex
 reports them. If Codex does not report either value, Scient leaves it out instead of using the
 parent agent's settings.
 
