@@ -4,10 +4,9 @@ import type { ReactNode } from "react";
 
 import { ScrollArea } from "../../components/ui/scroll-area";
 import { ScientTooltip } from "../presentation/ScientTooltip";
-import { SOURCES_COLUMN } from "./PanelChrome";
+import { CollectionListRow, SOURCES_COLUMN } from "./PanelChrome";
 import type { ScientSourceSection } from "./sourceSections";
 import { SourceRow, type SourceRowContext } from "./SourceRow";
-import "./sources-list.css";
 
 type SourceRecord = ScientSourcesOverviewResult["records"][number];
 
@@ -34,7 +33,7 @@ interface SourcesListItem {
 }
 
 /** A section's name and count with a thin line running on, as over the cards. */
-function SourcesSectionHeading(props: { readonly section: ScientSourceSection }) {
+export function SourcesSectionHeading(props: { readonly section: ScientSourceSection }) {
   return (
     <h3
       className={`mx-3 flex items-center gap-1.5 pb-1 text-xs font-normal text-muted-foreground ${props.section.start === 0 ? "pt-3" : "pt-6"}`}
@@ -55,14 +54,12 @@ function SourcesSectionHeading(props: { readonly section: ScientSourceSection })
 function SourcesListRow(props: { readonly item: SourcesListItem; readonly row: SourceRowContext }) {
   const { item } = props;
   return (
-    <div data-sources-item className={`relative ${SOURCES_COLUMN}`}>
-      {item.opens ? <SourcesSectionHeading section={item.opens} /> : null}
-      <div
-        className={`sources-row-tile mx-3 border-t ${item.divided ? "border-border" : "border-transparent"}`}
-      >
-        <SourceRow record={item.record} row={props.row} />
-      </div>
-    </div>
+    <CollectionListRow
+      divided={item.divided}
+      heading={item.opens ? <SourcesSectionHeading section={item.opens} /> : null}
+    >
+      <SourceRow record={item.record} row={props.row} />
+    </CollectionListRow>
   );
 }
 

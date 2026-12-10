@@ -66,7 +66,7 @@ export const runProviderPluginCommand = Effect.fn("runProviderPluginCommand")(
  * Resolves and leases the executable in the caller's scope, then reads its runtime info once.
  * Sources follow the identified build so plugin commands see what conversations load.
  */
-const prepareScientAgent = Effect.fn("prepareScientAgent")(function* (
+export const prepareScientAgent = Effect.fn("prepareScientAgent")(function* (
   executable: string,
   env: NodeJS.ProcessEnv,
   cwd: string,
@@ -81,6 +81,7 @@ const prepareScientAgent = Effect.fn("prepareScientAgent")(function* (
   if (!runtime) return yield* Effect.fail({ message: scientAgentTarget.unsupportedDetail });
   return {
     resolved,
+    version: runtime.version,
     hostCommands: scientAgentHostCommands(info),
     env: {
       ...env,

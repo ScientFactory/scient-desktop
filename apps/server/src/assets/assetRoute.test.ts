@@ -69,6 +69,39 @@ const runRequest = (relativeUrl: string, init?: RequestInit) =>
   });
 
 describe("asset route", () => {
+  it.effect("serves and reopens a 60-minute podcast asset for seeking", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-podcast-route-" });
+      const file = path.join(root, "Podcasts", "episode.mp3");
+      const bytes = (96_000 / 8) * 60 * 60;
+      yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fileSystem.writeFile(file, Uint8Array.of(0));
+      yield* fileSystem.truncate(file, bytes);
+      const issue = () =>
+        issueAssetUrl({
+          resource: { _tag: "draft-workspace-file", cwd: root, path: file },
+          workspaceRoot: root,
+        });
+
+      const first = yield* issue();
+      const metadata = yield* runRequest(first.relativeUrl, { method: "HEAD" });
+      expect(metadata.status).toBe(200);
+      expect(metadata.headers.get("content-type")).toBe("audio/mpeg");
+      expect(metadata.headers.get("content-length")).toBe(String(bytes));
+
+      const reopened = yield* issue();
+      const offset = bytes - 288;
+      const partial = yield* runRequest(reopened.relativeUrl, {
+        headers: { Range: `bytes=${offset}-` },
+      });
+      expect(partial.status).toBe(206);
+      expect(partial.headers.get("content-range")).toBe(`bytes ${offset}-${bytes - 1}/${bytes}`);
+      expect((yield* Effect.promise(() => partial.arrayBuffer())).byteLength).toBe(288);
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
+  );
+
   it.effect("serves full, HEAD, partial, and unsatisfiable PDF requests", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

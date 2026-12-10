@@ -109,8 +109,10 @@ export function ScientRightPanelContent(input: ScientRightPanelContentProps): Re
     return (
       <Suspense fallback={null}>
         <RecordingsPage
-          key={renderedRightPanelSurface.projectId}
-          lockedProject={renderedRightPanelSurface.projectId}
+          key={renderedRightPanelSurface.projectId ?? "all"}
+          {...(renderedRightPanelSurface.projectId
+            ? { lockedProject: renderedRightPanelSurface.projectId }
+            : {})}
         />
       </Suspense>
     );

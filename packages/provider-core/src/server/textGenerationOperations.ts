@@ -136,7 +136,9 @@ export function fromRunner(
   name: string,
   runner: Runner,
   options?: { readonly timesResponse?: boolean },
-): ProviderTextGeneration {
+): ProviderTextGeneration & {
+  generatePodcastText: NonNullable<ProviderTextGeneration["generatePodcastText"]>;
+} {
   const run: Runner = options?.timesResponse
     ? runner
     : (request) => runner(request).pipe(timeoutResponse(request));
@@ -273,6 +275,13 @@ export function fromRunner(
   });
 
   return {
+    generatePodcastText: Effect.fn(`${name}.generatePodcastText`)(function (input) {
+      return run({
+        ...input,
+        operation: "generatePodcastText",
+        outputSchema: Schema.Struct({ reply: Schema.String }),
+      });
+    }),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

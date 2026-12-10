@@ -305,7 +305,7 @@ export function needsRemoteServerPackaging(paths, context = null) {
     "apps/server/",
     "apps/web/",
     "assets/",
-    "third-party-licenses/spdx/",
+    "third-party-licenses/",
     "native/file-exchange/",
     "native/libghostty-vt/",
     "patches/",

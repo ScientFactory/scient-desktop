@@ -22,6 +22,7 @@ import { ExtensionsChangeFeed } from "../scient/extensions/ExtensionsRpcHandlers
 import * as ExtensionsServices from "../scient/extensions/ExtensionsServices.ts";
 import * as NotebookStore from "../scient/notebook/NotebookStore.ts";
 import { NotebookRunJobs } from "../scient/notebook/NotebookRunJobs.ts";
+import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { WorkspaceBindingResolver } from "../scient/projectScope/WorkspaceBindingResolver.ts";
 import * as ProviderConnectionManager from "../scient/providerLifecycle/ProviderConnectionManager.ts";
 import * as ProviderLifecycleCoordinator from "../scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
@@ -43,6 +44,7 @@ import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
  */
 export const layerScientRpcUnusedDependencies = Layer.mergeAll(
   Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(PodcastJobs)({}),
   Layer.mock(AnalysisService.AnalysisService)({}),
   Layer.mock(ComputeSessionService.ComputeSessionService)({ runtimeDescriptors: [] }),
   Layer.mock(DataTables.DataTables)({}),

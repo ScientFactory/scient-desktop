@@ -77,6 +77,8 @@ import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as TranscriptionCompletion from "./transcription/TranscriptionCompletion.ts";
 import * as TranscriptionJobs from "./transcription/TranscriptionJobs.ts";
 import * as TranscriptionCloudEngines from "./transcription/CloudEngines.ts";
+import * as PodcastJobs from "./scient/podcast/PodcastJobs.ts";
+import * as PodcastMedia from "./scient/podcast/PodcastMedia.ts";
 import * as TranscriptionHttp from "./transcription/http.ts";
 import * as ChatGptTranscription from "./transcription/chatgpt.ts";
 import * as SpeechSynthesisStreams from "./speech/synthesisStreams.ts";
@@ -1230,6 +1232,7 @@ export const layerMakeRoutes = Layer.mergeAll(
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(
     Layer.mergeAll(
+      PodcastJobs.layer.pipe(Layer.provide(PodcastMedia.layer)),
       TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
       SpeechSynthesisStreams.layer.pipe(
         Layer.provideMerge(

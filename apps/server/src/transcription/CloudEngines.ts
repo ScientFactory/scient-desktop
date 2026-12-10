@@ -25,8 +25,10 @@ import {
   AccountsService,
   SPEECH_KEY_OUTSIDE_PROJECT,
   typedDigest,
+  type AccountSessionScope,
 } from "../scient/accounts/AccountsService.ts";
 import { isCloudResponseError, openCloudEngine } from "./cloud.ts";
+import { renderCloudSpeech } from "./podcastSpeech.ts";
 import { atomicWrite } from "./ledger.ts";
 import { sampleRate } from "./windows.ts";
 
@@ -152,6 +154,19 @@ export class CloudEngines extends Context.Service<
     readonly savedKeys: (
       origin: string,
     ) => Effect.Effect<readonly SpeechKeyCandidate[], CloudEngineError>;
+    readonly narrate?: (
+      input: {
+        projectId: ProjectId;
+        engineId: string;
+        provider: "openai" | "xai" | "openrouter";
+        text: string;
+        speaker: "first" | "second";
+        language?: import("@t3tools/contracts").PodcastLanguage;
+      },
+      agent?: AccountSessionScope,
+      /** One narration's passages share this, so each account's use is logged once per job. */
+      options?: { readonly loggedAccounts?: Set<string> },
+    ) => Effect.Effect<{ audio: Uint8Array }, CloudEngineError>;
     readonly listDictationChoices: Effect.Effect<readonly CloudDictationChoice[], CloudEngineError>;
     readonly chooseForDictation: (
       choice: Pick<CloudDictationChoice, "id" | "origin" | "model">,
@@ -231,10 +246,17 @@ export const layer = Layer.effect(
     const resolveKey = Effect.fn("CloudEngines.resolveKey")(function* (
       config: Config,
       origin: string,
-      usage?: { provider: Config["provider"]; jobId: string },
+      usage?: {
+        provider: Config["provider"];
+        jobId: string;
+        /** Accounts this job already logged; each is logged once, then added here. */
+        loggedAccounts?: Set<string>;
+      },
       projectId?: ProjectId,
-      actor?: "agent",
+      actor?: "agent" | AccountSessionScope,
     ) {
+      const agent = typeof actor === "object" ? actor : undefined;
+      if (agent && agent.projectId !== projectId) return yield* unavailable();
       if (config.accountId && config.customModelConnectionId) return yield* unavailable();
       const connection = config.customModelConnectionId
         ? scient
@@ -249,23 +271,38 @@ export const layer = Layer.effect(
           ? connection.accountId
           : undefined);
       if (accountId) {
-        if (actor === "agent")
+        if (actor)
           yield* accounts
             .authorizeUse(
-              { projectId, unattended: true },
+              agent ?? { projectId, unattended: true },
               { type: "account", accountId },
-              { key: { kind: "voice", id: config.id } },
+              { key: { kind: "voice", id: config.id }, ...(agent ? { origin } : {}) },
             )
             .pipe(Effect.mapError(() => unavailable()));
-        return yield* accounts.resolveSpeechKey(accountId, origin, usage, projectId, actor).pipe(
-          Effect.map((key) => ({ ...key, accountId })),
-          Effect.mapError((cause) =>
-            cause.message === SPEECH_KEY_OUTSIDE_PROJECT
-              ? error("key-not-available-in-project", SPEECH_KEY_OUTSIDE_PROJECT)
-              : unavailable(),
-          ),
-        );
+        const logged = usage?.loggedAccounts;
+        return yield* accounts
+          .resolveSpeechKey(
+            accountId,
+            origin,
+            usage && !logged?.has(accountId)
+              ? { provider: usage.provider, jobId: usage.jobId }
+              : undefined,
+            projectId,
+            actor ? "agent" : undefined,
+          )
+          .pipe(
+            Effect.map((key) => {
+              logged?.add(accountId);
+              return { ...key, accountId };
+            }),
+            Effect.mapError((cause) =>
+              cause.message === SPEECH_KEY_OUTSIDE_PROJECT
+                ? error("key-not-available-in-project", SPEECH_KEY_OUTSIDE_PROJECT)
+                : unavailable(),
+            ),
+          );
       }
+      if (agent) return yield* unavailable();
       if (
         !config.accountId &&
         config.customModelConnectionId &&
@@ -622,6 +659,33 @@ export const layer = Layer.effect(
     return CloudEngines.of({
       execute,
       realtimeKey,
+      narrate: Effect.fn("CloudEngines.narrate")(function* (input, agent, options) {
+        const config = yield* find(yield* read, input.engineId);
+        if (config.provider !== input.provider || config.baseUrl) return yield* unavailable();
+        const origin = cloudEngineEndpoint(config)?.origin;
+        if (!origin) return yield* unavailable();
+        const { token } = yield* resolveKey(
+          config,
+          origin,
+          {
+            provider: input.provider,
+            jobId: "podcast-narration",
+            ...(options?.loggedAccounts ? { loggedAccounts: options.loggedAccounts } : {}),
+          },
+          input.projectId,
+          agent,
+        );
+        return yield* Effect.tryPromise({
+          try: async (signal) => ({
+            audio: await renderCloudSpeech(input, Redacted.value(token), signal),
+          }),
+          catch: (cause) =>
+            error(
+              "unavailable",
+              cause instanceof Error ? cause.message : "Speech generation failed.",
+            ),
+        });
+      }),
       resolve: Effect.fn("CloudEngines.resolveForProject")((id, projectId, actor) =>
         resolve(id, true, projectId, actor),
       ),

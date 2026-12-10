@@ -19,7 +19,7 @@ Open a file from **Files** or a link in chat. To start a document, choose
 
 - The side panel's **Documents** menu, or the Markdown format button on the
   **Document** card in a new **+** tab, creates it at the project root.
-- The Files bar's **New document** button (file-plus icon) opens a menu using the selected folder, or the folder
+- The Files bar's **New** button (file-plus icon) opens a menu using the selected folder, or the folder
   of the selected file. With no selection it uses the project root.
 - A folder's context menu offers **New document here → Markdown**.
 

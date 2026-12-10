@@ -68,6 +68,7 @@ const { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonByt
 const budget = { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes };
 // SCIENT-FORK:END
 // SCIENT-FORK:START Scient tool handler services
+import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
 import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
@@ -141,6 +142,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(VcsStatusBroadcaster)({}),
   // SCIENT-FORK:START Scient tool handler services
   Layer.mock(TranscriptionJobs)({}),
+  Layer.mock(PodcastJobs)({}),
   Layer.mock(WorkspacePreviewRevisions)({}),
   Layer.mock(ProviderInstanceRegistry)({}),
   Layer.mock(ComputeMcpGateway)({}),

@@ -1,3 +1,5 @@
+import { recordingEngineForLanguage } from "../recordings/recordingEngineForLanguage";
+import { toastManager } from "../../components/ui/toast";
 import type { RecordingEngineSelection } from "@t3tools/contracts";
 import { useCloudRecordingChoices } from "./cloudDictation";
 import { useChatGptDictation } from "./chatGptDictation";
@@ -51,11 +53,7 @@ export function RecordingDefaultsSettings({
   );
   const labels = { off: gt`Off`, quick: gt`Quick`, thorough: gt`Thorough` };
 
-  const selected =
-    defaults.engines?.[language] ??
-    (defaults.models[language]
-      ? { kind: "local" as const, modelId: defaults.models[language] }
-      : undefined);
+  const selected = recordingEngineForLanguage(defaults, language);
   const routeKey = (route: RecordingEngineSelection) => {
     switch (route.kind) {
       case "local":
@@ -106,7 +104,14 @@ export function RecordingDefaultsSettings({
         environmentId,
         input: { id: choice.id, origin: choice.origin, model: choice.model },
       });
-      if (result._tag !== "Success") return;
+      if (result._tag !== "Success") {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not select this recording engine`,
+          description: gt`Check its connection in Cloud engines.`,
+        });
+        return;
+      }
     }
     const engines = { ...defaults.engines };
     const models = { ...defaults.models };
@@ -119,6 +124,7 @@ export function RecordingDefaultsSettings({
   return (
     <SettingsSection id="recordings-defaults" title={gt`Recordings`}>
       <SettingsRow
+        id="recording-transcription-engine"
         title={gt`Default engine`}
         description={gt`Used when an agent starts a transcription. Choose a language or use automatic detection.`}
         control={

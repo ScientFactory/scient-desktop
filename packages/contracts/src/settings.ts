@@ -471,6 +471,33 @@ export type ModelPreferences = {
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
 };
 
+const PodcastNarrationEngine = Schema.Union([
+  Schema.Literals([
+    /** Phonon in Scient Agent. */
+    "auto",
+    "chatgpt",
+    /** Grok with the Grok sign-in in Scient Agent. */
+    "grok",
+    "cloud",
+    "off",
+  ]),
+  // Development builds stored the removed in-app narrator and the explicit Phonon choice.
+  Schema.Literals(["local", "phonon"]).pipe(
+    Schema.decodeTo(
+      Schema.Literal("auto"),
+      SchemaTransformation.transform<"auto", "local" | "phonon">({
+        decode: () => "auto",
+        encode: () => "phonon",
+      }),
+    ),
+  ),
+]);
+const PodcastCloudSelection = Schema.Struct({
+  environmentId: EnvironmentId,
+  engineId: Schema.String,
+  provider: Schema.Literals(["openai", "xai", "openrouter"]),
+});
+
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
 
@@ -720,6 +747,8 @@ export const ClientSettingsSchema = Schema.Struct({
   voiceCatalogModelId: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  podcastNarrationEngine: Schema.optionalKey(PodcastNarrationEngine),
+  podcastCloudSelection: Schema.optionalKey(PodcastCloudSelection),
   voiceDictationEngine: VoiceDictationEngine.pipe(
     Schema.withDecodingDefault(Effect.succeed("auto" as const)),
   ),
@@ -2909,6 +2938,8 @@ export const ClientSettingsPatch = Schema.Struct({
   voiceCatalogDictated: Schema.optionalKey(Schema.Boolean),
   voiceChatGptInstanceId: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   voiceCatalogModelId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  podcastNarrationEngine: Schema.optionalKey(PodcastNarrationEngine),
+  podcastCloudSelection: Schema.optionalKey(PodcastCloudSelection),
   voiceDictationEngine: Schema.optionalKey(VoiceDictationEngine),
   // SCIENT-FORK:END
   voiceMicrophone: Schema.optionalKey(Schema.String),

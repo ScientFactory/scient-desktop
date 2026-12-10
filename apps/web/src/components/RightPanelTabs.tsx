@@ -1,3 +1,4 @@
+import { CollectionMenuItems } from "~/scient/sidebar/CollectionMenuItems";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -67,7 +68,7 @@ import {
   Files,
   Globe,
   AudioLines,
-  Library,
+  LayoutGrid,
   MessagesSquare,
   Plus,
   Sigma,
@@ -229,6 +230,7 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddSources: () => void;
+  onAddPodcast?: (() => void) | undefined;
   onAddRecordings?: (() => void) | undefined;
   onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   onAddCompute: () => void;
@@ -517,6 +519,7 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddSources: () => void;
+  onAddPodcast?: (() => void) | undefined;
   onAddRecordings?: (() => void) | undefined;
   onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   onAddCompute: () => void;
@@ -544,6 +547,7 @@ function RightPanelEmptyState(props: {
   const gt = useGT();
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
+  const [collectionsMenuOpen, setCollectionsMenuOpen] = useState(false);
   const [documentsMenuOpen, setDocumentsMenuOpen] = useState(false);
 
   const actions = [
@@ -561,14 +565,12 @@ function RightPanelEmptyState(props: {
         ]
       : []),
     {
-      label: msg("Library"),
-      description: msg("Import and read research sources."),
-      icon: Library,
+      label: msg("Collections"),
+      icon: LayoutGrid,
       shortcut: "S",
-      available: props.sourcesAvailable,
+      available: Boolean(props.sourcesAvailable || props.onAddPodcast),
       disabledReason: messages(SURFACE_DISABLED_REASONS.sources),
-      onClick: props.onAddSources,
-      badgeCount: 0,
+      onClick: () => setCollectionsMenuOpen(true),
     },
     {
       label: msg("Browser"),
@@ -660,7 +662,7 @@ function RightPanelEmptyState(props: {
             label: msg("Side chat"),
             description: msg("Ask a side question while this thread keeps working."),
             icon: MessagesSquare,
-            // SCIENT-FORK:START — S opens Sources in Scient.
+            // SCIENT-FORK:START — S opens Collections in Scient.
             shortcut: "A",
             // SCIENT-FORK:END
             available: props.sideChatAvailable && !props.sideChatDisabledReason,
@@ -765,15 +767,24 @@ function RightPanelEmptyState(props: {
                   )
                 }
               >
-                {action.label === "Documents" ? (
-                  <Menu open={documentsMenuOpen} onOpenChange={setDocumentsMenuOpen}>
+                {action.label === "Documents" || action.label === "Collections" ? (
+                  <Menu
+                    open={action.label === "Collections" ? collectionsMenuOpen : documentsMenuOpen}
+                    onOpenChange={
+                      action.label === "Collections" ? setCollectionsMenuOpen : setDocumentsMenuOpen
+                    }
+                  >
                     <MenuTrigger
                       render={
                         <button
                           type="button"
                           className={cn(
                             "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm transition-colors group-hover:bg-accent/60",
-                            (isHighlighted(action) || documentsMenuOpen) && "bg-accent/60",
+                            (isHighlighted(action) ||
+                              (action.label === "Collections"
+                                ? collectionsMenuOpen
+                                : documentsMenuOpen)) &&
+                              "bg-accent/60",
                           )}
                         />
                       }
@@ -781,9 +792,19 @@ function RightPanelEmptyState(props: {
                       {actionIcon(action, "size-4")}
                       <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
                       <Kbd>{action.shortcut}</Kbd>
+                      <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
                     </MenuTrigger>
                     <MenuPopup align="start" side="bottom" sideOffset={4} className="min-w-0">
-                      <NewDocumentMenuItems onChoose={(format) => props.onAddDocuments?.(format)} />
+                      {action.label === "Collections" ? (
+                        <CollectionMenuItems
+                          onLibrary={props.sourcesAvailable ? props.onAddSources : undefined}
+                          onPodcasts={props.onAddPodcast}
+                        />
+                      ) : (
+                        <NewDocumentMenuItems
+                          onChoose={(format) => props.onAddDocuments?.(format)}
+                        />
+                      )}
                     </MenuPopup>
                   </Menu>
                 ) : (
@@ -1650,6 +1671,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     endId: string;
   } | null>(null);
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
+  const [collectionsSubmenuOpen, setCollectionsSubmenuOpen] = useState(false);
   const [documentsSubmenuOpen, setDocumentsSubmenuOpen] = useState(false);
   const [tabScrollState, setTabScrollState] = useState({
     hasOverflow: false,
@@ -1728,12 +1750,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
     {
-      label: msg("Library"),
-      icon: Library,
+      label: msg("Collections"),
+      icon: LayoutGrid,
       shortcut: "S",
-      available: props.sourcesAvailable,
+      available: Boolean(props.sourcesAvailable || props.onAddPodcast),
       disabledReason: messages(SURFACE_DISABLED_REASONS.sources),
-      onClick: props.onAddSources,
+      onClick: () => setCollectionsSubmenuOpen(true),
     },
     {
       label: msg("Browser"),
@@ -1822,7 +1844,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           {
             label: msg("Side chat"),
             icon: MessagesSquare,
-            // SCIENT-FORK:START — S opens Sources in Scient.
+            // SCIENT-FORK:START — S opens Collections in Scient.
             shortcut: "A",
             // SCIENT-FORK:END
             available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
@@ -1902,7 +1924,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (!action) return;
     event.preventDefault();
     event.stopPropagation();
-    if (action.label !== "Documents") setAddSurfaceMenuOpen(false);
+    if (action.label !== "Documents" && action.label !== "Collections")
+      setAddSurfaceMenuOpen(false);
     action.onClick();
   };
 
@@ -2334,25 +2357,45 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                           </MenuSub>
                         );
                       }
-                      if (action.label === "Documents" && action.available) {
+                      if (
+                        (action.label === "Documents" || action.label === "Collections") &&
+                        action.available
+                      ) {
                         return (
                           <MenuSub
                             key={action.label}
-                            open={documentsSubmenuOpen}
-                            onOpenChange={setDocumentsSubmenuOpen}
+                            open={
+                              action.label === "Collections"
+                                ? collectionsSubmenuOpen
+                                : documentsSubmenuOpen
+                            }
+                            onOpenChange={
+                              action.label === "Collections"
+                                ? setCollectionsSubmenuOpen
+                                : setDocumentsSubmenuOpen
+                            }
                           >
                             <MenuSubTrigger aria-keyshortcuts={action.shortcut}>
                               <Icon />
-                              {action.label}
+                              {messages(action.label)}
                               <MenuShortcut>{action.shortcut}</MenuShortcut>
                             </MenuSubTrigger>
                             <MenuSubPopup className="min-w-0">
-                              <NewDocumentMenuItems
-                                onChoose={(format) => {
-                                  setAddSurfaceMenuOpen(false);
-                                  props.onAddDocuments?.(format);
-                                }}
-                              />
+                              {action.label === "Collections" ? (
+                                <CollectionMenuItems
+                                  onLibrary={
+                                    props.sourcesAvailable ? props.onAddSources : undefined
+                                  }
+                                  onPodcasts={props.onAddPodcast}
+                                />
+                              ) : (
+                                <NewDocumentMenuItems
+                                  onChoose={(format) => {
+                                    setAddSurfaceMenuOpen(false);
+                                    props.onAddDocuments?.(format);
+                                  }}
+                                />
+                              )}
                             </MenuSubPopup>
                           </MenuSub>
                         );
@@ -2504,6 +2547,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddSources={props.onAddSources}
+            onAddPodcast={props.onAddPodcast}
             onAddRecordings={props.onAddRecordings}
             onAddDocuments={props.onAddDocuments}
             onAddCompute={props.onAddCompute}

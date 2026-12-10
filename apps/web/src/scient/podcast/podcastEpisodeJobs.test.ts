@@ -1,0 +1,156 @@
+import { EnvironmentId, ProjectId, type PodcastJobState } from "@t3tools/contracts";
+import { expect, it, vi } from "vitest";
+import {
+  lookUpPodcastEpisode,
+  podcastEpisode,
+  receivePodcastJobEvent,
+  retainPodcastEpisode,
+  sendPodcastJob,
+  type PodcastJobClient,
+} from "./podcastEpisodeJobs";
+
+const projectId = ProjectId.make("podcast-jobs");
+const stem = "Soil moisture__12345678";
+const jobId = "00000000-0000-4000-8000-000000000001";
+const job = (phase: PodcastJobState["phase"], completed: number): PodcastJobState => ({
+  jobId,
+  phase,
+  completed,
+  total: 4,
+});
+
+function setup(name: string, answer: PodcastJobClient["job"]) {
+  const environmentId = EnvironmentId.make(name);
+  const client: PodcastJobClient = {
+    job: vi.fn(answer),
+    listPodcasts: vi.fn(async () => []),
+    refresh: vi.fn(),
+  };
+  const { key, episode } = podcastEpisode(environmentId, { projectId, stem });
+  return { environmentId, client, key, episode };
+}
+
+const start = {
+  action: "start",
+  projectId,
+  stem,
+  transcript: "Narration.",
+} as const;
+
+it("reconciles an episode that looked active when the project's events resume", async () => {
+  const { environmentId, client, key, episode } = setup("reconcile", async () =>
+    job("interrupted", 2),
+  );
+  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  receivePodcastJobEvent(
+    environmentId,
+    projectId,
+    { type: "job", stem, state: job("narrating", 2) },
+    client,
+  );
+  expect(episode.store.getState().server?.phase).toBe("narrating");
+
+  receivePodcastJobEvent(environmentId, projectId, { type: "episodes" }, client);
+  await vi.waitFor(() => expect(episode.store.getState().server?.phase).toBe("interrupted"));
+  expect(client.refresh).toHaveBeenCalled();
+  expect(client.job).toHaveBeenCalledWith({ projectId, stem, action: "status" }, expect.anything());
+});
+
+it("shows a rejected first start and checks the job once", async () => {
+  const { client, key, episode } = setup("rejected-start", async (input) => {
+    if (input.action === "start") throw new Error("The narrator refused the script.");
+    return null;
+  });
+  const sent = sendPodcastJob(key, episode, client, start, "No job.");
+  // The view mounts while the request is pending, so its own lookup is skipped.
+  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  await sent;
+  expect(episode.store.getState()).toMatchObject({
+    checked: true,
+    requesting: undefined,
+    requestError: "The narrator refused the script.",
+  });
+  expect(vi.mocked(client.job).mock.calls.map(([input]) => input.action)).toEqual([
+    "start",
+    "status",
+  ]);
+});
+
+it("keeps a newer job event over the state its start reply captured", async () => {
+  const reply = Promise.withResolvers<PodcastJobState | null>();
+  const { environmentId, client, key, episode } = setup("stale-reply", (input) =>
+    input.action === "status" ? Promise.resolve(job("narrating", 3)) : reply.promise,
+  );
+  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  const sent = sendPodcastJob(key, episode, client, start, "No job.");
+  receivePodcastJobEvent(
+    environmentId,
+    projectId,
+    { type: "job", stem, state: job("narrating", 3) },
+    client,
+  );
+  reply.resolve(job("queued", 0));
+  await sent;
+  expect(episode.store.getState().server).toMatchObject({ phase: "narrating", completed: 3 });
+  expect(episode.store.getState().requesting).toBeUndefined();
+});
+
+it("replaces a lookup started before the project's events resumed", async () => {
+  const before = Promise.withResolvers<PodcastJobState | null>();
+  const answers = [before.promise, Promise.resolve(job("interrupted", 2))];
+  const { environmentId, client, key, episode } = setup("lookup-in-flight", () => answers.shift()!);
+  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  const stale = lookUpPodcastEpisode(episode, client);
+  receivePodcastJobEvent(environmentId, projectId, { type: "episodes" }, client);
+  before.resolve(job("narrating", 1));
+  await stale;
+  await vi.waitFor(() => expect(episode.store.getState().server?.phase).toBe("interrupted"));
+  expect(client.job).toHaveBeenCalledTimes(2);
+});
+
+it("checks the job once a request pending during a reconnect settles", async () => {
+  const reply = Promise.withResolvers<PodcastJobState | null>();
+  const { environmentId, client, key, episode } = setup("pending-reconnect", (input) =>
+    input.action === "status" ? Promise.resolve(job("failed", 0)) : reply.promise,
+  );
+  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  const sent = sendPodcastJob(key, episode, client, start, "No job.");
+  receivePodcastJobEvent(environmentId, projectId, { type: "episodes" }, client);
+  expect(client.job).toHaveBeenCalledTimes(1);
+  reply.resolve(job("queued", 0));
+  await sent;
+  expect(vi.mocked(client.job).mock.calls.map(([input]) => input.action)).toEqual([
+    "start",
+    "status",
+  ]);
+  expect(episode.store.getState().server?.phase).toBe("failed");
+});
+
+it("asks again when an older event arrives while a cancel is pending", async () => {
+  const reply = Promise.withResolvers<PodcastJobState | null>();
+  const { environmentId, client, key, episode } = setup("cancel-reply", (input) =>
+    input.action === "status" ? Promise.resolve(job("stopped", 2)) : reply.promise,
+  );
+  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  const sent = sendPodcastJob(key, episode, client, { action: "cancel", projectId, stem }, "");
+  receivePodcastJobEvent(
+    environmentId,
+    projectId,
+    { type: "job", stem, state: job("narrating", 2) },
+    client,
+  );
+  reply.resolve(job("stopped", 2));
+  await sent;
+  expect(episode.store.getState().server?.phase).toBe("stopped");
+});
+
+it("plays the MP3 whose name differs from the script's only in case", async () => {
+  const { client, key, episode } = setup("mixed-case", async () => null);
+  vi.mocked(client.listPodcasts).mockResolvedValue([
+    "Soil Moisture__12345678.MP3",
+    "Soil moisture__12345678.md",
+  ]);
+  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
+  await lookUpPodcastEpisode(episode, client);
+  expect(episode.store.getState().path).toBe("Podcasts/Soil Moisture__12345678.MP3");
+});

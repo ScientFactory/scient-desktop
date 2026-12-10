@@ -870,8 +870,23 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
   },
   {
+    id: "podcast-narration-model",
+    title: msg("Narrate with"),
+    to: "/settings/transcription",
+    searchTerms: [msg("podcast narration text to speech TTS voice Phonon Grok audio")],
+  },
+  {
+    id: "recording-transcription-engine",
+    title: msg("Recording engine"),
+    to: "/settings/transcription",
+    environmentOnly: true,
+    searchTerms: [
+      msg("recordings default engine language lecture meeting audio transcript speech to text"),
+    ],
+  },
+  {
     id: "voice-transcription-destination",
-    title: msg("Transcribe with"),
+    title: msg("Dictate with"),
     to: "/settings/transcription",
     searchTerms: [
       msg(
@@ -1455,8 +1470,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "voice-models",
-    title: msg("Voice models"),
+    title: msg("Speech models"),
     to: "/settings/transcription",
+    searchTerms: [msg("voice models download install dictation podcast narration voices Phonon")],
     desktopOnly: true,
   },
   {
@@ -2192,6 +2208,8 @@ export function settingsForThisPlatform(
   const transcriptionTargets = new Set([
     "voice-models",
     "voice-transcription-destination",
+    "podcast-narration-model",
+    "recording-transcription-engine",
     "voice-microphone",
     "dictation-shortcut-mode",
     "speech-models",

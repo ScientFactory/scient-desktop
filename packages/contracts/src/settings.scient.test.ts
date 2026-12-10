@@ -221,3 +221,17 @@ describe("custom model settings", () => {
     expect(decodeOmpSettings({}).customModels).toEqual([]);
   });
 });
+
+describe("ClientSettings podcast narration", () => {
+  it("reads development profiles that chose a removed narrator option", () => {
+    const settings = decodeClientSettings({
+      podcastNarrationEngine: "local",
+      podcastSpeechModel: "fp32",
+    });
+    expect(settings.podcastNarrationEngine).toBe("auto");
+    expect(settings).not.toHaveProperty("podcastSpeechModel");
+    expect(decodeClientSettingsPatch({ podcastNarrationEngine: "phonon" })).toEqual({
+      podcastNarrationEngine: "auto",
+    });
+  });
+});

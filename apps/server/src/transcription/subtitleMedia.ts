@@ -25,7 +25,7 @@ export class MediaToolUnavailable extends Schema.TaggedError<MediaToolUnavailabl
 export async function runMediaTool(
   command: string,
   args: string[],
-  options: { signal: AbortSignal; maxBuffer?: number },
+  options: { signal: AbortSignal; maxBuffer?: number; killSignal?: NodeJS.Signals },
 ) {
   try {
     return await execFile(command, args, options);

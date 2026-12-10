@@ -1,6 +1,20 @@
 {
   "packageOverrides": [
     {
+      "name": "@breezystack/lamejs",
+      "version": "1.2.7",
+      "sourceUrl": "https://github.com/gideonstele/lamejs/tree/1fb0ef5fa177413107e2e107d054a9b994e3f79c",
+      "generatedNotices": [
+        {
+          "licenseId": "LGPL-3.0-only",
+          "preamble": [
+            "Scient's server encodes read-aloud audio with @breezystack/lamejs, derived from Alex Zhukov's JavaScript port of the LAME MP3 encoder. LAME project: https://lame.sourceforge.io/.",
+            "The dependency is shipped as the unmodified JavaScript module from the npm release, loaded from disk outside the server bundle. Release source revision: 1fb0ef5fa177413107e2e107d054a9b994e3f79c."
+          ]
+        }
+      ]
+    },
+    {
       "name": "@1password/sdk",
       "version": "0.5.0",
       "sourceUrl": "https://github.com/1Password/onepassword-sdk-js/blob/main/LICENSE",

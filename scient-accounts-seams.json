@@ -584,6 +584,21 @@
   ],
   "scientMounts": [
     {
+      "path": "apps/server/src/mcp/toolkits/podcasts/tools.ts",
+      "anchor": "import { accountSessionScope } from \"../../../scient/accounts/agent/scope.ts\";",
+      "purpose": "Forward the agent's account authorization when starting podcast narration."
+    },
+    {
+      "path": "apps/server/src/scient/podcast/PodcastJobs.ts",
+      "anchor": "actor: AccountSessionScope",
+      "purpose": "Scope narration jobs to the agent's authorized project account access."
+    },
+    {
+      "path": "apps/server/src/scient/podcast/narratePodcastPassage.ts",
+      "anchor": "agent?: AccountSessionScope",
+      "purpose": "Pass account authorization through to the selected cloud narrator."
+    },
+    {
       "path": "apps/server/src/scient/extensions/ScientThreadMcpStatusBridge.ts",
       "anchor": "bound in Scient Accounts",
       "purpose": "Name the Accounts entry whose bound plugin key a service refused, in the thread's MCP status."
