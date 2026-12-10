@@ -18,7 +18,6 @@ const phonon = ProviderInstanceId.make("scient");
 const selection = { environmentId, provider: "openai", engineId: "speech" } as const;
 const cloud = {
   podcastNarrationEngine: "cloud",
-  podcastSpeechModel: "q8",
   podcastCloudSelection: selection,
 } as const;
 const connected = {
@@ -31,30 +30,14 @@ const inventory = { choices: [connected], loading: false, failed: false };
 const access = { hasProject: true, canNarrateRemotely: true };
 
 describe("podcast narrator availability", () => {
-  it("uses a local fallback in Automatic and preserves explicit choices", () => {
-    expect(resolvePodcastNarrator({ podcastSpeechModel: "q4" }, environmentId, phonon)).toEqual({
+  it("narrates with Phonon by default and never falls back to another narrator", () => {
+    expect(resolvePodcastNarrator({}, environmentId, phonon)).toEqual({
       kind: "phonon",
       engineId: phonon,
-      fallback: "q4",
-    });
-    expect(resolvePodcastNarrator({ podcastSpeechModel: "q4" }, environmentId, undefined)).toEqual({
-      kind: "kokoro",
-      model: "q4",
     });
     expect(
-      resolvePodcastNarrator(
-        { podcastNarrationEngine: "phonon", podcastSpeechModel: "q8" },
-        environmentId,
-        undefined,
-      ),
+      resolvePodcastNarrator({ podcastNarrationEngine: "auto" }, environmentId, undefined),
     ).toEqual({ kind: "phonon-unavailable" });
-    expect(
-      resolvePodcastNarrator(
-        { podcastNarrationEngine: "local", podcastSpeechModel: "fp32" },
-        environmentId,
-        phonon,
-      ),
-    ).toEqual({ kind: "kokoro", model: "fp32" });
   });
 
   it("requires the configured cloud key in the active environment", () => {
@@ -97,9 +80,9 @@ describe("podcast narrator availability", () => {
     expect(podcastNarratorIssue(narrator, "he", inventory, access)).toBeNull();
   });
 
-  it("preserves an unsupported ChatGPT subscription selection instead of using local narration", () => {
+  it("preserves an unsupported ChatGPT subscription selection instead of using Phonon", () => {
     const narrator = resolvePodcastNarrator(
-      { podcastNarrationEngine: "chatgpt", podcastSpeechModel: "q8" },
+      { podcastNarrationEngine: "chatgpt" },
       environmentId,
       phonon,
     );
@@ -107,8 +90,8 @@ describe("podcast narrator availability", () => {
   });
 
   it("checks language support and access before using a narrator", () => {
-    const local = resolvePodcastNarrator({ podcastSpeechModel: "q8" }, environmentId, phonon);
-    expect(podcastNarratorIssue(local, "fr", inventory, access)).toBe("language");
+    const automatic = resolvePodcastNarrator({}, environmentId, phonon);
+    expect(podcastNarratorIssue(automatic, "fr", inventory, access)).toBe("language");
     const narrator = resolvePodcastNarrator(cloud, environmentId, phonon);
     expect(
       podcastNarratorIssue(narrator, "en", inventory, { ...access, canNarrateRemotely: false }),
@@ -147,7 +130,7 @@ describe("podcast narrator availability", () => {
     // An xAI API key in the agent is not the sign-in; keys go through Cloud engines.
     expect(podcastGrokInstance([agent("0.2.0", [account("xai", true)])])).toBeUndefined();
 
-    const preference = { podcastNarrationEngine: "grok", podcastSpeechModel: "q8" } as const;
+    const preference = { podcastNarrationEngine: "grok" } as const;
     const grok = resolvePodcastNarrator(preference, environmentId, phonon, phonon);
     expect(grok).toEqual({ kind: "grok", engineId: phonon });
     expect(podcastNarratorIssue(grok, "en", inventory, access)).toBeNull();

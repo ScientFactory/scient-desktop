@@ -1,0 +1,205 @@
+import "../../index.css";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { AsyncResult, type Atom } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { render } from "../../../test/render";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { scientPodcastSurface } from "../rightPanel/surfaces";
+import { PodcastsPage } from "./PodcastCollection";
+import { jobs, useThreadPodcastHasEpisode } from "./podcastComposerJobs";
+import { openThreadPodcast, updatePodcastDraft, useThreadPodcastDraft } from "./threadPodcastDraft";
+
+type Move = { from: string; to: string };
+const fixture = vi.hoisted(() => ({
+  // Podcasts folder file names by workspace root.
+  folders: new Map<string, string[]>(),
+  listings: [] as string[],
+  moves: [] as Move[][],
+  projects: [] as EnvironmentProject[],
+  events: new Map<string, unknown>(),
+}));
+
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const { projectEnvironment } = await import("~/state/projects");
+  const { changeEntriesCommand } = await import("../files/changeEntriesCommand");
+  const success = (value: unknown) => ({ _tag: "Success" as const, value });
+  return {
+    ...(await original()),
+    useAtomCommand: ((command: unknown) => {
+      if (command === projectEnvironment.listDirectory)
+        return async ({ input }: { input: { cwd: string; relativeDirectory: string } }) => {
+          fixture.listings.push(input.cwd);
+          const names = fixture.folders.get(input.cwd) ?? [];
+          return success({
+            complete: true,
+            entries: names.map((name) => ({
+              name,
+              relativePath: "Podcasts/" + name,
+              kind: "file",
+              readOnly: false,
+              createdAtMs: 1,
+            })),
+          });
+        };
+      if (command === changeEntriesCommand)
+        return async ({ input }: { input: { cwd: string; change: { items: Move[] } } }) => {
+          fixture.moves.push(input.change.items);
+          const names = fixture.folders.get(input.cwd) ?? [];
+          fixture.folders.set(
+            input.cwd,
+            names.map((name) => {
+              const item = input.change.items.find((move) => move.from === "Podcasts/" + name);
+              return item ? item.to.slice("Podcasts/".length) : name;
+            }),
+          );
+          return success({});
+        };
+      return async () => success(undefined);
+    }) as never,
+  };
+});
+vi.mock(import("~/state/projects"), async (original) => {
+  const actual = await original();
+  const { Atom: AtomModule, AsyncResult: AsyncResultModule } = await import("effect/reactivity");
+  const atoms = new Map<string, Atom.Writable<unknown>>();
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      podcastJobEvents: (({ input }: { input: { projectId: string } }) => {
+        let atom = atoms.get(input.projectId);
+        if (!atom) {
+          atom = AtomModule.make<unknown>(AsyncResultModule.initial());
+          atoms.set(input.projectId, atom);
+          fixture.events.set(input.projectId, atom);
+        }
+        return atom;
+      }) as never,
+    },
+  };
+});
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: () => fixture.projects,
+}));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+}));
+vi.mock(import("~/localApi"), async (original) => ({
+  ...(await original()),
+  readLocalApi: (() => ({ contextMenu: { show: async () => "trash" } })) as never,
+}));
+vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
+  ...(await original()),
+  useNewThreadHandler: (() => async () => ({
+    threadId: "reused-draft",
+    draftId: "draft",
+  })) as never,
+}));
+
+const environmentId = EnvironmentId.make("podcast-collection");
+const project = (id: string): EnvironmentProject =>
+  ({ environmentId, id: ProjectId.make(id), title: id, workspaceRoot: "/" + id }) as never;
+
+function reset(folders: Record<string, string[]>, projects: EnvironmentProject[]) {
+  fixture.folders = new Map(Object.entries(folders));
+  fixture.listings = [];
+  fixture.moves = [];
+  fixture.projects = projects;
+}
+
+it("pairs a recording and script whose names differ in case and trashes both", async () => {
+  const talks = project("talks");
+  reset({ "/talks": ["Talk.MP3", "talk.md", "notes.txt"] }, [talks]);
+  await using screen = await render(<PodcastsPage project={talks} />);
+  await expect.element(screen.getByRole("button", { name: /^Talk/u })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Podcast actions" }).elements()).toHaveLength(1);
+
+  await screen.getByRole("button", { name: "Podcast actions" }).click();
+  await expect.poll(() => fixture.moves).toHaveLength(1);
+  const suffix = fixture.moves[0]![0]!.to.slice("Podcasts/Talk.MP3".length);
+  expect(suffix).toMatch(/^\.podcast-trash-[0-9a-f-]{36}$/u);
+  expect(fixture.moves[0]).toEqual([
+    { from: "Podcasts/Talk.MP3", to: "Podcasts/Talk.MP3" + suffix },
+    { from: "Podcasts/talk.md", to: "Podcasts/talk.md" + suffix },
+  ]);
+  await expect.element(screen.getByText("No saved podcasts")).toBeVisible();
+});
+
+it("relists only the project whose podcasts changed", async () => {
+  const first = project("first");
+  const second = project("second");
+  reset({ "/first": ["One.mp3"], "/second": ["Two.mp3"] }, [first, second]);
+  await using screen = await render(<PodcastsPage />);
+  await expect.element(screen.getByRole("button", { name: /^One/u })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /^Two/u })).toBeVisible();
+  expect(fixture.listings.toSorted()).toEqual(["/first", "/second"]);
+
+  fixture.folders.set("/first", ["One.mp3", "Three.mp3"]);
+  appAtomRegistry.set(
+    fixture.events.get(first.id) as Atom.Writable<unknown>,
+    AsyncResult.success({ event: { type: "episodes" }, sequence: 1 }),
+  );
+  await expect.element(screen.getByRole("button", { name: /^Three/u })).toBeVisible();
+  expect(fixture.listings.toSorted()).toEqual(["/first", "/first", "/second"]);
+});
+
+function ComposerState({ threadKey }: { threadKey: string }) {
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make("reused-draft"));
+  const draft = useThreadPodcastDraft(threadKey);
+  const hasEpisode = useThreadPodcastHasEpisode(threadRef);
+  return (
+    <>
+      <output aria-label="Composer">{draft.showEpisode || hasEpisode ? "episode" : "setup"}</output>
+      <output aria-label="Inputs">
+        {JSON.stringify([draft.title, draft.text, draft.folder ?? null, draft.sources.paths])}
+      </output>
+      <output aria-label="Preferences">{JSON.stringify([draft.language, draft.twoHosts])}</output>
+    </>
+  );
+}
+
+it("starts a new podcast in a reused draft chat on a fresh composer", async () => {
+  const talks = project("talks");
+  reset({ "/talks": [] }, [talks]);
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make("reused-draft"));
+  const threadKey = scopedThreadKey(threadRef);
+  updatePodcastDraft(threadKey, {
+    showEpisode: true,
+    title: "Last week's prompt",
+    text: "Pasted notes",
+    folder: "old",
+    sources: { paths: ["old.pdf"], library: [{ id: "paper", title: "Paper" }], files: [] },
+    language: "fr",
+    twoHosts: true,
+  });
+  jobs.setState({ [threadKey]: { submitted: {} as never } });
+  await using screen = await render(
+    <>
+      <PodcastsPage project={talks} />
+      <ComposerState threadKey={threadKey} />
+    </>,
+  );
+  await expect.element(screen.getByLabelText("Composer")).toHaveTextContent("episode");
+  await screen.getByRole("button", { name: "New podcast" }).click();
+  await expect.element(screen.getByLabelText("Composer")).toHaveTextContent("setup");
+  expect(jobs.getState()[threadKey]).toBeUndefined();
+  await expect
+    .element(screen.getByLabelText("Inputs"))
+    .toHaveTextContent(JSON.stringify(["", "", null, []]));
+  await expect
+    .element(screen.getByLabelText("Preferences"))
+    .toHaveTextContent(JSON.stringify(["fr", true]));
+  // A Files or Library "Make a podcast…" selection still lands in the fresh setup.
+  openThreadPodcast(threadRef, { files: ["new.pdf"] });
+  await expect
+    .element(screen.getByLabelText("Inputs"))
+    .toHaveTextContent(JSON.stringify(["", "", null, ["new.pdf"]]));
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toEqual(scientPodcastSurface);
+});

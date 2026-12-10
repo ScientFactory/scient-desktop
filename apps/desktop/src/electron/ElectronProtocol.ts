@@ -12,7 +12,6 @@ import * as Scope from "effect/Scope";
 import * as Electron from "electron";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 
-import { makePodcastModelAssetHandler, podcastAssetPrefix } from "./PodcastModelAssets.ts";
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
@@ -211,10 +210,6 @@ function isDocumentRequest(request: Request) {
 /** @public */
 export const make = Effect.gen(function* () {
   const registered = yield* Ref.make(false);
-  const servePodcastModelRequest = makePodcastModelAssetHandler(
-    yield* FileSystem.FileSystem,
-    yield* Path.Path,
-  );
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const runPromise = Effect.runPromiseWith(context);
 
@@ -228,10 +223,6 @@ export const make = Effect.gen(function* () {
         Effect.try({
           try: () => {
             Electron.protocol.handle(input.scheme, async (request) => {
-              const url = new URL(request.url);
-              if (url.host === DESKTOP_HOST && url.pathname.startsWith(podcastAssetPrefix)) {
-                return servePodcastModelRequest(request, url);
-              }
               const custom = input.custom();
               const source = custom ?? input;
               const response = await runPromise(

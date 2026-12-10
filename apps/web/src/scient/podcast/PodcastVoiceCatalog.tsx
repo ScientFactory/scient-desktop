@@ -10,52 +10,10 @@ import { useEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import { useClientSettings } from "~/hooks/useSettings";
-import { PODCAST_VOICES, type PodcastRequest, type PodcastWorkerMessage } from "./podcastModels";
-import { readPodcastModelStatus } from "./PodcastSpeechModelSetup";
-import { PHONON_VOICES, usePhononVoices, usePodcastVoices } from "./usePodcastVoices";
+import { PHONON_VOICES, usePhononVoices } from "./usePodcastVoices";
 
 const sample =
   "Welcome to this episode. Let's start with the question at the heart of the research.";
-
-export function PodcastVoiceCatalog() {
-  const gt = useGT();
-  const selection = usePodcastVoices();
-  const speech = useClientSettings((settings) => settings.podcastSpeechModel);
-  return (
-    <VoiceCatalog
-      title={gt`Kokoro`}
-      names={PODCAST_VOICES}
-      selection={selection}
-      synthesize={async (voice, signal) => {
-        const status = await readPodcastModelStatus(speech, signal);
-        if (!status.ready)
-          throw new Error(gt`Download the selected Kokoro build to preview voices.`);
-        signal.throwIfAborted();
-        const worker = new Worker(new URL("./podcast.worker.ts", import.meta.url), {
-          type: "module",
-        });
-        return new Promise<Blob>((resolve, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-          worker.onerror = () => reject(new Error(gt`Could not preview this voice.`));
-          worker.onmessage = ({ data }: MessageEvent<PodcastWorkerMessage>) => {
-            if (data.stage === "complete") resolve(new Blob([data.mp3], { type: "audio/mpeg" }));
-            if (data.stage === "failed") reject(new Error(data.error));
-          };
-          worker.postMessage(
-            {
-              voice,
-              speech,
-              language: "en",
-              input: { script: sample },
-            } satisfies PodcastRequest,
-            [],
-          );
-        }).finally(() => worker.terminate());
-      }}
-    />
-  );
-}
 
 export function PhononVoiceCatalog() {
   const gt = useGT();

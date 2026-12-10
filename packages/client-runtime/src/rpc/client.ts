@@ -113,6 +113,8 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.threadRoomPresence
   | typeof WS_METHODS.filesystemSubscribeFileChanges
   | typeof WS_METHODS.projectsSubscribeFileChanges
+  // SCIENT-FORK: podcast narration jobs and episode file changes in a project.
+  | typeof WS_METHODS.projectsSubscribePodcastJobs
   | typeof WS_METHODS.pullRequestsSubscribeRefreshes
   | typeof WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes
   | typeof WS_METHODS.subscribeVcsStatus

@@ -5,7 +5,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
-import { ThreadPodcastComposer } from "./PodcastsPage";
+import { ThreadPodcastComposer } from "./ThreadPodcastComposer";
 import { PodcastScriptText } from "./PodcastScriptText";
 import { formatPodcastDocument, readPodcastDocument } from "./podcastDocument";
 import { defaultEpisode } from "./podcastVersions";
@@ -27,7 +27,15 @@ function sampleComposer(id: string) {
   const threadRef = scopeThreadRef(project.environmentId, ThreadId.make(id));
   updatePodcastDraft(scopedThreadKey(threadRef), {
     title: "Explain how the study measured soil moisture.",
-    narration: { podcastNarrationEngine: "local", podcastSpeechModel: "q8" },
+    // A cloud engine shows its two voices as native selects.
+    narration: {
+      podcastNarrationEngine: "cloud",
+      podcastCloudSelection: {
+        environmentId: project.environmentId,
+        provider: "openai",
+        engineId: "sample-key",
+      },
+    },
   });
   return (
     <ThreadPodcastComposer
@@ -141,7 +149,7 @@ it("keeps minutes and the second voice in keyboard order when enabled", async ()
   await userEvent.tab();
   await userEvent.tab();
   await expect.element(second).toHaveFocus();
-  await expect.element(second).toHaveValue("am_adam");
+  await expect.element(second).toHaveValue("second");
   expect(second.element().getBoundingClientRect().toJSON()).toEqual(disabledBounds.toJSON());
 });
 
@@ -151,7 +159,7 @@ it("lays out Hebrew prompt and transcript text right-to-left within English cont
     focus: "",
     sources: [],
     library: [],
-    settings: { ...defaultEpisode, language: "he", secondVoice: "am_adam" },
+    settings: { ...defaultEpisode, language: "he", hosts: 2 },
     script,
   });
   const episode = readPodcastDocument(saved)!;

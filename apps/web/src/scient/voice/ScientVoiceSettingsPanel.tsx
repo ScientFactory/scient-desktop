@@ -15,9 +15,8 @@ import {
 } from "../../components/settings/VoiceSettingsPanel";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { WordsSettingsSection } from "../transcription/WordsPanel";
-import { PodcastNarrationSettings, PodcastSpeechModelCatalog } from "./PodcastNarrationSettings";
-import { supportsPodcastModelManagement } from "../podcast/PodcastSpeechModelSetup";
-import { PhononVoiceCatalog, PodcastVoiceCatalog } from "../podcast/PodcastVoiceCatalog";
+import { PodcastNarrationSettings } from "./PodcastNarrationSettings";
+import { PhononVoiceCatalog } from "../podcast/PodcastVoiceCatalog";
 // SCIENT-OWNED: Transcription settings for Scient dictation.
 import { T, useGT } from "gt-react";
 
@@ -165,20 +164,16 @@ export function ScientVoiceSettingsPanel(): ReactNode {
     );
   };
 
-  const speechModels = (prepared || supportsPodcastModelManagement()) && (
+  const speechModels = prepared && (
     <SettingsSection id="voice-models" title={gt`Speech models`} variant="plain">
-      {prepared && (
-        <DictationEngineCatalog
-          catalog={catalog}
-          prepared={prepared}
-          language={languagePreference}
-          selectionPending={engineSelectionPending}
-        />
-      )}
-      <PodcastSpeechModelCatalog />
+      <DictationEngineCatalog
+        catalog={catalog}
+        prepared={prepared}
+        language={languagePreference}
+        selectionPending={engineSelectionPending}
+      />
       <SettingsRow title={gt`Narration voices`}>
         <PhononVoiceCatalog />
-        {supportsPodcastModelManagement() && <PodcastVoiceCatalog />}
       </SettingsRow>
     </SettingsSection>
   );
@@ -187,7 +182,6 @@ export function ScientVoiceSettingsPanel(): ReactNode {
       <SettingsPageContainer>
         <WordsSettingsSection />
         <PodcastNarrationSettings />
-        {speechModels}
       </SettingsPageContainer>
     );
   }

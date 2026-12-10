@@ -4740,7 +4740,6 @@ function ChatViewContent(props: ChatViewProps) {
             cwd={activeWorkspaceRoot}
             project={activeProject}
             threadRef={activeThreadRef}
-            detailThreadRef={routeThreadDetailRef}
             collection={
               renderedRightPanelSurface.kind === "scient" &&
               renderedRightPanelSurface.module === "podcast"

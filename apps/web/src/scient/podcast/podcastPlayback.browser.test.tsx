@@ -1,37 +1,28 @@
 import "../../index.css";
 
 import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts";
+import { PODCAST_MP3_KBPS } from "@t3tools/shared/podcastDocument";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { AudioPreview } from "~/components/files/AudioPreview";
-import { encodeWavClip } from "../voice/voiceWavEncoder";
 import { formatPodcastDocument, readPodcastDocument } from "./podcastDocument";
-import { PODCAST_MP3_KBPS } from "./podcastModels";
 import { defaultEpisode } from "./podcastVersions";
-import { renderNarration } from "./renderNarration";
 
-const sampleRate = 24_000;
-const frameDuration = 576 / sampleRate;
+// MPEG-2 Layer III, 96 kbps, 24 kHz mono, no CRC: the bit rate the server's encoder uses.
+const frameDuration = 576 / 24_000;
 const frameSize = (PODCAST_MP3_KBPS * 1000 * frameDuration) / 8;
 
-async function audioFixture(seconds: number) {
-  const pcm = Float32Array.from({ length: sampleRate }, (_, i) => Math.sin(i * 0.1) * 0.2);
-  const wav = encodeWavClip([pcm], sampleRate).wavBytes;
-  const { mp3 } = await renderNarration(
-    "Synthetic narration.",
-    false,
-    new AbortController().signal,
-    () => undefined,
-    async () => Uint8Array.from(wav).buffer,
+function audioFixture(seconds: number) {
+  // Zeroed side information decodes as silence, so repeated frames exercise long playback.
+  const frame = new Uint8Array(frameSize);
+  frame.set([0xff, 0xf3, 0xa4, 0xc0]);
+  const frames = Math.round(seconds / frameDuration);
+  expect(frames * frameSize).toBeLessThan(MAX_PODCAST_AUDIO_BYTES);
+  return new Blob(
+    Array.from({ length: frames }, () => frame),
+    { type: "audio/mpeg" },
   );
-  // Repeat valid CBR frames from the real encoder to exercise long playback without TTS.
-  const bytes = Math.round(seconds / frameDuration) * frameSize;
-  expect(mp3.length % frameSize).toBe(0);
-  expect(bytes).toBeLessThan(MAX_PODCAST_AUDIO_BYTES);
-  const parts = Array.from({ length: Math.floor(bytes / mp3.length) }, () => mp3);
-  parts.push(mp3.subarray(0, bytes % mp3.length));
-  return new Blob(parts, { type: "audio/mpeg" });
 }
 
 it.each([
@@ -47,7 +38,7 @@ it.each([
       focus: "Synthetic episode",
       script: "Synthetic narration. ".repeat(repetitions).trim(),
     });
-    const media = await audioFixture(seconds);
+    const media = audioFixture(seconds);
     const name = "Synthetic episode.mp3";
     const open = async (position: number) => {
       const src = URL.createObjectURL(media);

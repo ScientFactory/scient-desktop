@@ -7,10 +7,42 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
-import { includedPodcastSources, PodcastSources, type EpisodeSources } from "./PodcastSources";
+import {
+  includedPodcastSources,
+  PodcastSources,
+  useReadEpisodeSources,
+  type EpisodeSources,
+} from "./PodcastSources";
 import { PodcastSourceList } from "./PodcastSourceList";
 import { readPodcastPdfExcerpt } from "./readPodcastPdfExcerpt";
 import { usePodcastSourceOpening } from "./usePodcastSourceOpening";
+
+const reads = vi.hoisted(() => ({
+  files: new Map<string, PromiseWithResolvers<string>>(),
+  started: [] as string[],
+}));
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const actual = await original();
+  const { projectEnvironment } = await import("~/state/projects");
+  return {
+    ...actual,
+    useAtomCommand: ((command: never, options: never) =>
+      command === projectEnvironment.readFileOrdered
+        ? async ({ input }: { input: { relativePath: string } }) => {
+            reads.started.push(input.relativePath);
+            const contents = await reads.files.get(input.relativePath)!.promise;
+            return { _tag: "Success", value: { contents, truncated: false } };
+          }
+        : actual.useAtomCommand(command, options)) as never,
+  };
+});
+vi.mock(import("../sources/client"), async (original) => ({
+  ...(await original()),
+  readScientSource: (async () => {
+    reads.started.push("library");
+    return { attachments: [], abstract: "Library abstract." };
+  }) as never,
+}));
 
 it("reports just the PDF pages that contribute text within the excerpt limit", async () => {
   const pdf = await PDFDocument.create();
@@ -149,4 +181,52 @@ it("lets a user exclude and re-include a source without removing it from the dra
   await expect.element(included).toBeEmptyDOMElement();
   await source.click();
   await expect.element(included).toHaveTextContent("papers/Methods.pdf");
+});
+
+it("reads sources concurrently but spends the writing budget in their listed order", async () => {
+  reads.started = [];
+  reads.files = new Map(["first.md", "second.md"].map((path) => [path, Promise.withResolvers()]));
+  const read = Promise.withResolvers<ReturnType<ReturnType<typeof useReadEpisodeSources>>>();
+  function Reader() {
+    const readSources = useReadEpisodeSources(EnvironmentId.make("test"), "/project");
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          read.resolve(
+            readSources(
+              {
+                paths: ["first.md", "second.md"],
+                files: [new File(["Upload text."], "upload.txt")],
+                library: [{ id: "paper", title: "Paper" }],
+              },
+              new AbortController().signal,
+            ),
+          )
+        }
+      >
+        Read sources
+      </button>
+    );
+  }
+  await using screen = await render(<Reader />);
+  await screen.getByRole("button", { name: "Read sources" }).click();
+  const result = read.promise;
+  // Every read starts before the first file answers.
+  await expect.poll(() => reads.started.toSorted()).toEqual(["first.md", "library", "second.md"]);
+  reads.files.get("second.md")!.resolve("x".repeat(100_000));
+  reads.files.get("first.md")!.resolve("y".repeat(100_000));
+  const { material, report } = await result;
+  // The first source fills most of the budget, so the second is the one over the limit.
+  expect(report.map(({ name, status }) => [name, status])).toEqual([
+    ["first.md", "ready"],
+    ["second.md", "unreadable"],
+    ["upload.txt", "ready"],
+    ["Paper", "abstract"],
+  ]);
+  expect(material.split("\n\n").map((part) => part.split("\n")[0])).toEqual([
+    "first.md",
+    "upload.txt",
+    "Paper (Abstract only)",
+  ]);
 });

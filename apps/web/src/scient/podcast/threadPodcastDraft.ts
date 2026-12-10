@@ -10,8 +10,7 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelS
 import { scientPodcastSurface } from "../rightPanel/surfaces";
 import type { EpisodeSources } from "./PodcastSources";
 import { defaultEpisode, type PodcastLibrarySource } from "@t3tools/shared/podcastDocument";
-import { clearPodcastRenderTarget } from "./podcastActivity";
-import type { PodcastVoice } from "./podcastModels";
+import { jobs } from "./podcastComposerJobs";
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 
 export type PodcastStart =
@@ -31,14 +30,14 @@ type Draft = {
   lengthMode: "auto" | "manual";
   language: PodcastLanguage;
   twoHosts: boolean;
-  voice: PodcastVoice;
-  secondVoice: PodcastVoice;
   reverseVoices: boolean;
   phononVoice: PhononPodcastVoice;
   secondPhononVoice: PhononPodcastVoice;
   writer?: ModelSelection;
   narration?: Partial<NarrationPreference> | undefined;
   showEpisode?: boolean | undefined;
+  /** The saved episode (its collection key) the project collection opens on, once. */
+  collectionEpisode?: string | undefined;
 };
 const empty: Draft = {
   title: "",
@@ -48,8 +47,6 @@ const empty: Draft = {
   lengthMode: "auto",
   language: defaultEpisode.language,
   twoHosts: false,
-  voice: defaultEpisode.voice,
-  secondVoice: "am_adam",
   reverseVoices: false,
   phononVoice: "maeve",
   secondPhononVoice: "trevor",
@@ -57,6 +54,9 @@ const empty: Draft = {
 const drafts = createStore<Record<string, Draft>>(() => ({}));
 export function useThreadPodcastDraft(key: string) {
   return useStore(drafts, (state) => state[key] ?? empty);
+}
+export function usePodcastCollectionEpisode(key: string | null) {
+  return useStore(drafts, (state) => (key ? state[key]?.collectionEpisode : undefined));
 }
 export function updatePodcastDraft(key: string, patch: Partial<Draft>) {
   drafts.setState((state) => ({ [key]: { ...(state[key] ?? empty), ...patch } }));
@@ -88,13 +88,51 @@ export function applyPodcastPrompt(ref: ScopedThreadRef, prompt: string) {
   updatePodcastDraft(key, { title: prompt });
 }
 
-export function openPodcastCollection(ref: ScopedThreadRef, collection: "all" | "project") {
+/** Opens a podcast collection beside the chat, on `episode` (a collection key) when given. */
+export function openPodcastCollection(
+  ref: ScopedThreadRef,
+  collection: "all" | "project",
+  episode?: string,
+) {
+  if (episode) updatePodcastDraft(scopedThreadKey(ref), { collectionEpisode: episode });
   const panel = useRightPanelStore.getState();
   panel.openScient(ref, { ...scientPodcastSurface, collection });
   if (collection === "all") panel.setMaximized(ref, true);
 }
+
+/**
+ * Returns the chat's podcast tab to a new episode's setup, so a reused draft chat does not reopen
+ * its previous episode. An episode still being written stays, and finished work is released.
+ */
+export function resetThreadPodcast(ref: ScopedThreadRef) {
+  const key = scopedThreadKey(ref);
+  updatePodcastDraft(key, { showEpisode: false, collectionEpisode: undefined });
+  if (jobs.getState()[key]?.writing) return;
+  jobs.setState((current) => {
+    if (!current[key]) return current;
+    const next = { ...current };
+    delete next[key];
+    return next;
+  }, true);
+}
+
+/**
+ * Starts a new episode in the chat's podcast tab. Its content (prompt, pasted text, sources and
+ * folder) starts empty apart from `start`; the person's standing choices stay: length, language,
+ * hosts, voices, writer model and narrator.
+ */
+export function startThreadPodcast(ref: ScopedThreadRef, start?: PodcastStart) {
+  resetThreadPodcast(ref);
+  updatePodcastDraft(scopedThreadKey(ref), {
+    title: empty.title,
+    text: empty.text,
+    sources: empty.sources,
+    folder: undefined,
+  });
+  openThreadPodcast(ref, start);
+}
+
 export function openThreadPodcast(ref: ScopedThreadRef, start?: PodcastStart) {
-  clearPodcastRenderTarget(ref);
   const key = scopedThreadKey(ref);
   const current = drafts.getState()[key] ?? empty;
   if (!current.showEpisode && typeof start === "string") updatePodcastDraft(key, { folder: start });

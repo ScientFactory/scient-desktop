@@ -1,171 +1,168 @@
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
-import { parsePodcastDialogue } from "@t3tools/shared/podcastDialogue";
-import {
-  forgetPodcastRender,
-  hasPendingPodcastResult,
-  reportPodcastRender,
-  usePodcastActivity,
-} from "./podcastActivity";
 import { useAtomValue } from "@effect/atom-react";
 import {
   MAX_PODCAST_TRANSCRIPT_CHARACTERS,
-  type EnvironmentId,
-  type MessageId,
   WS_METHODS,
+  type EnvironmentId,
+  type PodcastLanguage,
   type ProjectId,
-  type PodcastJobState,
-  type ProjectPodcastJobInput,
-  type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
-import { connectionAtomRuntime } from "../../connection/runtime";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { useGT } from "gt-react";
+import {
+  createEnvironmentRpcCommand,
+  runAtomCommand,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react";
 import { useEffect, useEffectEvent } from "react";
-import { createStore, useStore } from "zustand";
-import { refreshProjectFiles } from "~/components/files/projectFilesQueryState";
+import { useStore } from "zustand";
+import { connectionAtomRuntime } from "../../connection/runtime";
+import {
+  refreshProjectFiles,
+  subscribeProjectFilesRefresh,
+} from "~/components/files/projectFilesQueryState";
 import { useClientSettings, useClientSettingsHydrationStatus } from "~/hooks/useSettings";
 import { languageLabel } from "~/lib/languageLabel";
-import { randomUUID } from "~/lib/utils";
+import { appAtomRegistry, subscribeAtomChanges } from "~/rpc/atomRegistry";
+import { useProject } from "~/state/entities";
+import { useEnvironmentProviders } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
-import { useAtomCommand } from "~/state/use-atom-command";
-import {
-  downloadPodcastModel,
-  readPodcastModelStatus,
-  supportsPodcastModelManagement,
-} from "./PodcastSpeechModelSetup";
-import type { PodcastRequest, PodcastWorkerMessage, PodcastWorkerRequest } from "./podcastModels";
-import { audioStem, type EpisodeSettings, type PodcastVersion } from "./podcastVersions";
-import { writingPassages } from "./writingPassages";
-import { formatPodcastDocument } from "./podcastDocument";
 import { useCloudRecordingChoices } from "../voice/cloudDictation";
+import { formatPodcastDocument } from "./podcastDocument";
 import {
   podcastCloudProviderNames,
   podcastGrokInstance,
   podcastNarratorIssue,
   resolvePodcastNarrator,
 } from "./podcastNarrator";
-
-import { useEnvironmentProviders } from "~/state/environments";
+import type { PodcastVersion } from "./podcastVersions";
+import {
+  checkPodcastEpisode,
+  emptyEpisode,
+  isActivePodcastJob,
+  lookUpPodcastEpisode,
+  podcastEpisode,
+  receivePodcastJobEvent,
+  retainPodcastEpisode,
+  sendPodcastJob,
+  type PodcastJobClient,
+} from "./podcastEpisodeJobs";
 
 export const narratePassage = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "voice:narrate",
   tag: WS_METHODS.voiceNarrate,
   concurrency: { mode: "parallel" },
 });
-type RenderedAudio = Extract<PodcastWorkerMessage, { stage: "complete" }>;
-type AudioState = {
-  path?: string | undefined;
-  missingTranscript: boolean;
-  stage: string;
-  progress?: { completed: number; total?: number } | undefined;
-  stopped: boolean;
-  saving: boolean;
-  checked: boolean;
-  server?: PodcastJobState | undefined;
-  error: { message: string; lookup: boolean; invalidScript: boolean; rendered: boolean } | null;
-};
-const initial: AudioState = {
-  stage: "",
-  stopped: false,
-  saving: false,
-  checked: false,
-  missingTranscript: false,
-  error: null,
-};
-const empty = createStore<AudioState>(() => initial);
-const activeServerJob = (state: PodcastJobState | undefined) =>
-  state?.phase === "queued" || state?.phase === "narrating" || state?.phase === "saving";
-function stopKey(key: string) {
-  return "scient.podcast.stopped:" + key;
+
+const projectWatches = new Map<string, { views: number; release: () => void }>();
+
+function failureMessage(result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag === "Success") return undefined;
+  const cause = squashAtomCommandFailure(result);
+  return cause instanceof Error ? cause.message : String(cause);
 }
-function wasStopped(key: string) {
-  try {
-    return localStorage.getItem(stopKey(key)) === "1";
-  } catch {
-    return false;
-  }
-}
-function persistStopped(key: string | undefined, stopped: boolean) {
-  if (!key) return;
-  try {
-    if (stopped) localStorage.setItem(stopKey(key), "1");
-    else localStorage.removeItem(stopKey(key));
-  } catch {
-    /* The in-memory job still records the action. */
-  }
-}
-function newJob(key: string) {
+
+function podcastJobClient(
+  environmentId: EnvironmentId,
+  root: string,
+  listingFailed: string,
+): PodcastJobClient {
   return {
-    store: createStore<AudioState>(() => ({ ...initial, stopped: wasStopped(key) })),
-    views: 0,
-    controller: undefined as AbortController | undefined,
-    pending: null as RenderedAudio | null,
-    pendingTranscript: undefined as string | undefined,
-    lookup: undefined as Promise<void> | undefined,
+    job: async (input, signal) => {
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.podcastJob,
+        { environmentId, input },
+        { signal, reportFailure: false },
+      );
+      if (result._tag !== "Success") throw new Error(failureMessage(result));
+      return result.value;
+    },
+    listPodcasts: async (signal) => {
+      const listing = await runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.listDirectory,
+        { environmentId, input: { cwd: root, relativeDirectory: "Podcasts", view: "ordinary" } },
+        { signal, reportFailure: false },
+      );
+      if (listing._tag === "Success")
+        return listing.value.entries.filter(({ kind }) => kind === "file").map(({ name }) => name);
+      // Only a folder that cannot be found fails before it is read; a new project has none yet.
+      const cause = squashAtomCommandFailure(listing);
+      if (
+        typeof cause === "object" &&
+        cause !== null &&
+        "operation" in cause &&
+        cause.operation === "lstat-directory"
+      )
+        return [];
+      throw new Error(listingFailed);
+    },
+    refresh: () => refreshProjectFiles(environmentId, root),
   };
 }
-// A renderer hot update must keep the store and controller owned by an in-flight render.
-const jobs: Map<string, ReturnType<typeof newJob>> = import.meta.hot?.data.podcastJobs ?? new Map();
-if (import.meta.hot) import.meta.hot.data.podcastJobs = jobs;
-function getJob(key: string) {
-  let job = jobs.get(key);
-  if (!job) {
-    job = newJob(key);
-    jobs.set(key, job);
+
+/** Job states and Podcasts-folder changes for one project, shared by every view in it. */
+function watchProject(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  client: PodcastJobClient,
+) {
+  const key = JSON.stringify([environmentId, projectId]);
+  let watch = projectWatches.get(key);
+  if (!watch) {
+    let sequence = -1;
+    // Each (re)subscription starts with an `episodes` event, which reconciles every shown episode.
+    const release = subscribeAtomChanges(
+      projectEnvironment.podcastJobEvents({ environmentId, input: { projectId } }),
+      (result) => {
+        if (!AsyncResult.isSuccess(result) || result.value.sequence === sequence) return;
+        sequence = result.value.sequence;
+        receivePodcastJobEvent(environmentId, projectId, result.value.event, client);
+      },
+    );
+    watch = { views: 0, release };
+    projectWatches.set(key, watch);
   }
-  return job;
-}
-
-function releaseIfIdle(ref: ScopedThreadRef | null, key: string, job: ReturnType<typeof newJob>) {
-  if (
-    !job.views &&
-    !job.controller &&
-    !job.pending &&
-    !(job.store.getState().error && (ref === null || hasPendingPodcastResult(ref, key))) &&
-    jobs.get(key) === job
-  )
-    jobs.delete(key);
-}
-
-function retainJob(ref: ScopedThreadRef | null, key: string, job: ReturnType<typeof newJob>) {
-  jobs.set(key, job);
-  job.views++;
+  const current = watch;
+  current.views++;
   return () => {
-    job.views--;
-    releaseIfIdle(ref, key, job);
+    if (--current.views) return;
+    current.release();
+    projectWatches.delete(key);
   };
 }
 
-const loadNarration = () => import("./renderNarration");
-
-async function followWritingPassages(
-  ref: ScopedThreadRef,
-  messageId: MessageId,
-  signal: AbortSignal,
-  read: (draft: { script: string; final: boolean }) => Promise<void>,
-) {
-  for await (const draft of writingPassages(ref, messageId, signal)) await read(draft);
-}
-
-export function usePodcastAudio(
-  owner: ScopedThreadRef | EnvironmentId,
-  cwd: string | undefined,
-  version: PodcastVersion | undefined,
-  projectId: ProjectId | undefined,
-  reportThreadActivity = true,
-  narration?: Partial<NarrationPreference>,
-  draftLanguage?: PodcastVersion["settings"]["language"],
-  documentOptions?: {
-    savedTranscript?: string;
-    browseNarrators?: boolean;
-  },
-) {
-  const threadRef = typeof owner === "string" ? null : owner;
-  const environmentId = typeof owner === "string" ? owner : owner.environmentId;
+/**
+ * Narration for one episode, run by the project's server. The server keeps narrating when every
+ * view closes; a view asks for the job's status once and then follows the project's job events.
+ */
+export function usePodcastAudio({
+  environmentId,
+  projectId,
+  episode,
+  narration,
+  language: draftLanguage,
+  transcript,
+  browseNarrators = false,
+}: {
+  environmentId: EnvironmentId;
+  projectId: ProjectId | undefined;
+  episode: PodcastVersion | undefined;
+  narration?: Partial<NarrationPreference> | undefined;
+  language?: PodcastLanguage | undefined;
+  /** The saved Markdown to publish beside the MP3; defaults to the formatted episode. */
+  transcript?: string | undefined;
+  browseNarrators?: boolean;
+}) {
+  const gt = useGT();
+  const project = useProject(projectId ? { environmentId, projectId } : null);
+  const root = project?.workspaceRoot;
   const providers = useEnvironmentProviders().get(environmentId);
   const canNarrate = useAtomValue(narratePassage.permissionAtom(environmentId));
+  const canStart = useAtomValue(projectEnvironment.podcastJob.permissionAtom(environmentId));
   const phononInstance =
     projectId && canNarrate
       ? providers?.find((p) => {
@@ -181,7 +178,6 @@ export function usePodcastAudio(
       : undefined;
   const hydration = useClientSettingsHydrationStatus();
   const preference = useClientSettings((s): NarrationPreference => ({
-    podcastSpeechModel: s.podcastSpeechModel,
     ...(s.podcastNarrationEngine ? { podcastNarrationEngine: s.podcastNarrationEngine } : {}),
     ...(s.podcastCloudSelection ? { podcastCloudSelection: s.podcastCloudSelection } : {}),
     ...narration,
@@ -189,31 +185,26 @@ export function usePodcastAudio(
   const grokInstance = projectId && canNarrate ? podcastGrokInstance(providers) : undefined;
   const narrator = resolvePodcastNarrator(preference, environmentId, phononInstance, grokInstance);
   const cloudChoices = useCloudRecordingChoices(
-    narrator.kind === "cloud" || documentOptions?.browseNarrators ? environmentId : null,
+    narrator.kind === "cloud" || browseNarrators ? environmentId : null,
   );
-  const narrate = useAtomCommand(narratePassage, { reportFailure: false });
-  const gt = useGT();
-  const issueForLanguage = (language: PodcastVersion["settings"]["language"]) => {
-    if (hydration !== "ready")
-      return hydration === "failed" ? "settings-failed" : "checking-settings";
-    return podcastNarratorIssue(narrator, language, cloudChoices, {
-      hasProject: Boolean(projectId),
-      canNarrateRemotely: canNarrate,
-    });
-  };
+  const language = draftLanguage ?? episode?.settings.language ?? "en";
+  const narratorIssue =
+    hydration !== "ready"
+      ? hydration === "failed"
+        ? ("settings-failed" as const)
+        : ("checking-settings" as const)
+      : podcastNarratorIssue(narrator, language, cloudChoices, {
+          hasProject: Boolean(projectId),
+          canNarrateRemotely: canNarrate,
+        });
   const narratorName =
     narrator.kind === "cloud"
       ? podcastCloudProviderNames[narrator.provider]
-      : narrator.kind === "phonon" || narrator.kind === "phonon-unavailable"
-        ? "Phonon"
-        : narrator.kind === "grok" || narrator.kind === "grok-unavailable"
-          ? "Grok"
-          : "Kokoro";
-  const issueMessage = (
-    issue: ReturnType<typeof issueForLanguage>,
-    language: PodcastVersion["settings"]["language"],
-  ) => {
-    switch (issue) {
+      : narrator.kind === "grok" || narrator.kind === "grok-unavailable"
+        ? "Grok"
+        : "Phonon";
+  const unavailable = (() => {
+    switch (narratorIssue) {
       case "checking-settings":
         return gt`Loading narration settings…`;
       case "settings-failed":
@@ -221,7 +212,7 @@ export function usePodcastAudio(
       case "off":
         return gt`Narration is off. Choose a narrator to generate audio.`;
       case "chatgpt-unsupported":
-        return gt`ChatGPT sign-in supports dictation. Choose a local narrator or an API key for podcasts.`;
+        return gt`ChatGPT sign-in supports dictation. Choose Phonon or an API key for podcasts.`;
       case "phonon-unavailable":
         return gt`Phonon requires Scient Agent 0.2.0 or later enabled on this device and permission to use it.`;
       case "grok-unavailable":
@@ -245,626 +236,172 @@ export function usePodcastAudio(
       case null:
         return null;
     }
-  };
-  const language = draftLanguage ?? version?.settings.language ?? "en";
-  const narratorIssue = issueForLanguage(language);
-  const unavailable = issueMessage(narratorIssue, language);
-  const listDirectory = useAtomCommand(projectEnvironment.listDirectory, { reportFailure: false });
-  const writeTranscript = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
-  const canSave = useAtomValue(projectEnvironment.savePodcast.permissionAtom(environmentId));
-  const savePodcast = useAtomCommand(projectEnvironment.savePodcast, { reportFailure: false });
-  const podcastJob = useAtomCommand(projectEnvironment.podcastJob, { reportFailure: false });
-  const readTranscript = useAtomCommand(projectEnvironment.readFileOrdered, {
-    reportFailure: false,
-  });
-  const key = version && cwd ? JSON.stringify([environmentId, cwd, version.stem]) : undefined;
-  const job = key ? getJob(key) : undefined;
-  const state = useStore(job?.store ?? empty);
-  const renderStatus = usePodcastActivity(threadRef).renders.find(
-    (item) => item.key === key,
-  )?.status;
-  const backgroundRender = renderStatus === "rendering" && !state.path && !state.error;
-  const applyServerState = (job: ReturnType<typeof newJob>, server: PodcastJobState) => {
-    const working = activeServerJob(server);
-    const path = server.phase === "ready" ? server.audioPath : undefined;
-    if (path && path !== job.store.getState().path && cwd) refreshProjectFiles(environmentId, cwd);
-    job.store.setState({
-      server,
-      path,
-      checked: true,
-      missingTranscript: false,
-      stopped: server.phase === "stopped",
-      saving: server.phase === "saving",
-      stage:
-        server.phase === "queued"
-          ? gt`Waiting for the project narrator…`
-          : server.phase === "saving"
-            ? gt`Finishing save…`
-            : working
-              ? gt`Generating podcast audio…`
-              : "",
-      progress:
-        working && server.phase !== "saving"
-          ? { completed: server.completed, total: server.total }
-          : undefined,
-      error:
-        (server.phase === "failed" || server.phase === "interrupted") && server.message
-          ? {
-              message: server.message,
-              lookup: false,
-              rendered: Boolean(server.audioStaged),
-              invalidScript: Boolean(server.invalidScript),
-            }
-          : null,
-    });
-  };
-  const serverTarget =
-    projectId && cwd && version?.scriptVersionId
-      ? { projectId, cwd, stem: version.stem, versionId: version.scriptVersionId }
+  })();
+
+  const versionId = episode?.scriptVersionId;
+  const target =
+    episode && projectId
+      ? podcastEpisode(environmentId, {
+          projectId,
+          stem: episode.stem,
+          ...(versionId ? { versionId } : {}),
+        })
       : undefined;
-  const loadAudio = async (
-    action: "lookup" | "generate" | "restore",
-    writing?: {
-      ref: ScopedThreadRef;
-      messageId: MessageId;
-      stem: string;
-      number: number;
-      settings: EpisodeSettings;
-    },
-    savedVersion = version,
-    continuation?: { remainder?: Promise<string>; signal: AbortSignal },
-  ) => {
-    const episode = writing ?? savedVersion;
-    if (!episode || !cwd || (action !== "lookup" && !writing && !savedVersion?.script)) return;
-    const ref = writing?.ref ?? threadRef;
-    const key = JSON.stringify([environmentId, cwd, episode.stem]);
-    const lookup = jobs.get(key)?.lookup;
-    // A fast writer can finish before startTurn returns and trigger the panel’s file lookup.
-    // The render checks the project again and reports its own lookup failures.
-    if (action === "generate" && lookup) await lookup.catch(() => undefined);
-    const job = getJob(key);
-    if (job.controller || (job.pending && action !== "generate")) return;
-    const { stem, settings: savedEpisode } = episode;
-    const target =
-      !writing && projectId && savedVersion?.scriptVersionId
-        ? { projectId, cwd, stem, versionId: savedVersion.scriptVersionId }
-        : undefined;
-    const transcriptContents = (script: string) => {
-      if (documentOptions?.savedTranscript !== undefined) return documentOptions.savedTranscript;
-      if (!documentOptions || !savedVersion) return script;
-      const document = formatPodcastDocument({ ...savedVersion, script });
-      if (document.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS)
-        throw new Error(gt`The script and its settings exceed the podcast file limit.`);
-      return document;
+  const entry = target?.episode;
+  const state = useStore(entry?.store ?? emptyEpisode);
+  const staged = Boolean(state.server?.audioStaged);
+  const hasProject = Boolean(projectId && root);
+  const listingFailed = gt`Couldn’t check the Podcasts folder for saved audio.`;
+  const client = root ? podcastJobClient(environmentId, root, listingFailed) : undefined;
+
+  const checkEpisode = useEffectEvent(() => {
+    if (entry && client) checkPodcastEpisode(entry, client);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow the project's server jobs while a podcast view is open.
+  useEffect(() => {
+    if (!projectId || !root) return;
+    return watchProject(
+      environmentId,
+      projectId,
+      podcastJobClient(environmentId, root, listingFailed),
+    );
+  }, [environmentId, projectId, root, listingFailed]);
+  const key = target?.key;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the episode's job once, then again when its project's files change.
+  useEffect(() => {
+    if (!key || !entry || !root) return;
+    const releaseView = retainPodcastEpisode(key, entry);
+    checkEpisode();
+    const stopRefresh = subscribeProjectFilesRefresh(environmentId, root, () => checkEpisode());
+    return () => {
+      stopRefresh();
+      releaseView();
     };
-    let text = writing ? "" : (savedVersion?.script ?? "");
-    let remainingScript = continuation?.remainder;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const cancelNarration = () => {
-      if (!job.store.getState().saving) controller.abort(continuation?.signal.reason);
-    };
-    if (continuation?.signal.aborted) cancelNarration();
-    else continuation?.signal.addEventListener("abort", cancelNarration, { once: true });
-    job.controller = controller;
-    const setStage = (stage: string) => job.store.setState({ stage, progress: undefined });
-    const reportProgress = (completed: number, total?: number) =>
-      job.store.setState({
-        stage:
-          total !== undefined || completed > 0
-            ? gt`Generating podcast audio…`
-            : gt`Preparing podcast audio…`,
-        progress: { completed, ...(total !== undefined ? { total } : {}) },
+  }, [environmentId, key, entry, root]);
+
+  const generate = (next: PodcastVersion | undefined = episode) => {
+    if (!next || !projectId || !client || !canStart) return;
+    const { key: nextKey, episode: nextEntry } = podcastEpisode(environmentId, {
+      projectId,
+      stem: next.stem,
+      ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
+    });
+    const current = nextEntry.store.getState();
+    if (current.requesting || isActivePodcastJob(current.server)) return;
+    if (narratorIssue && !current.server?.audioStaged) return;
+    const contents = (next === episode ? transcript : undefined) ?? formatPodcastDocument(next);
+    if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS) {
+      nextEntry.store.setState({
+        checked: true,
+        requestError: gt`The script and its settings exceed the podcast file limit.`,
       });
-    job.store.setState({ error: null });
-    const output = "Podcasts/" + stem + ".mp3";
-    if (writing)
-      reportPodcastRender(writing.ref, { key, stem, number: episode.number, status: "rendering" });
-    if (action === "generate" && !job.pending) setStage(gt`Checking for saved audio…`);
-    let checkingFiles = !job.pending;
-    let remoteHandled = false;
-    const submitRemote = async (input: Extract<ProjectPodcastJobInput, { transcript: string }>) => {
-      signal.throwIfAborted();
-      // Once sent, a Stop waits for admission to acknowledge the request, then cancels the server job.
-      const result = await podcastJob({ environmentId, input });
-      if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-      if (!result.value) throw new Error(gt`The project did not start the narration job.`);
-      let server = result.value;
-      if (signal.aborted && activeServerJob(server)) {
-        const { projectId, cwd, stem, versionId } = input;
-        const cancelled = await podcastJob({
-          environmentId,
-          input: { action: "cancel", projectId, cwd, stem, ...(versionId ? { versionId } : {}) },
-        });
-        if (cancelled._tag === "Success" && cancelled.value) server = cancelled.value;
-      }
-      remoteHandled = true;
-      applyServerState(job, server);
-      refreshProjectFiles(environmentId, cwd);
-    };
-    const checkSavedFiles = async () => {
-      signal.throwIfAborted();
-      if (target) {
-        const status = await podcastJob(
-          { environmentId, input: { ...target, action: "status" } },
-          { signal },
-        );
-        if (status._tag !== "Success") throw squashAtomCommandFailure(status);
-        if (status.value) {
-          checkingFiles = false;
-          applyServerState(job, status.value);
-          remoteHandled =
-            action !== "generate" ||
-            status.value.phase === "ready" ||
-            activeServerJob(status.value);
-          return remoteHandled;
-        }
-      }
-      const existing = await listDirectory(
-        {
-          environmentId,
-          input: { cwd, relativeDirectory: "Podcasts", view: "ordinary" },
-        },
-        { signal },
-      );
-      signal.throwIfAborted();
-      if (existing._tag !== "Success") {
-        const root = await listDirectory(
-          {
-            environmentId,
-            input: { cwd, relativeDirectory: "", view: "ordinary" },
-          },
-          { signal },
-        );
-        signal.throwIfAborted();
-        if (
-          root._tag !== "Success" ||
-          !root.value.complete ||
-          root.value.entries.some((entry) => entry.relativePath === "Podcasts")
-        ) {
-          throw new Error(gt`Couldn’t check the project for saved audio.`);
-        }
-      } else if (!existing.value.complete) {
-        throw new Error(gt`Couldn’t check all files in the Podcasts folder.`);
-      }
-      checkingFiles = false;
-      const savedFiles =
-        existing._tag === "Success"
-          ? existing.value.entries
-              .filter((entry) => entry.kind === "file")
-              .map((entry) => entry.relativePath)
-          : [];
-      if (savedFiles.includes(output)) {
-        const transcriptPath = "Podcasts/" + stem + ".md";
-        const missingTranscript = !savedFiles.includes(transcriptPath);
-        job.store.setState({ path: output, missingTranscript });
-        if (missingTranscript && action === "restore") {
-          job.store.setState({ stage: gt`Restoring transcript…`, saving: true });
-          const restored = await writeTranscript({
-            environmentId,
-            input: {
-              cwd,
-              relativePath: transcriptPath,
-              contents: transcriptContents(text),
-              createOnly: true,
-              mutationId: randomUUID(),
-            },
-          });
-          if (restored._tag !== "Success")
-            throw new Error(gt`The MP3 is saved, but the transcript could not be restored.`);
-          job.store.setState({ missingTranscript: false });
-          refreshProjectFiles(environmentId, cwd);
-        }
-        return true;
-      }
-      job.store.setState({ path: undefined, missingTranscript: false });
-      return false;
-    };
-    const generate = async () => {
-      if (!job.pending && (await checkSavedFiles())) return;
-      if (action !== "generate") return;
-      if (!job.pending) {
-        signal.throwIfAborted();
-        if (target && job.store.getState().server?.audioStaged) {
-          return submitRemote({
-            ...target,
-            action: "retry-save",
-            transcript: transcriptContents(text),
-          });
-        }
-        const language = savedEpisode.language;
-        const issue = issueMessage(issueForLanguage(language), language);
-        if (issue) throw new Error(issue);
-        const localModel =
-          narrator.kind === "kokoro"
-            ? narrator.model
-            : narrator.kind === "phonon"
-              ? narrator.fallback
-              : undefined;
-        const engine =
-          narrator.kind === "phonon" || narrator.kind === "grok"
-            ? { provider: narrator.kind, engineId: narrator.engineId }
-            : narrator.kind === "cloud"
-              ? narrator
-              : undefined;
-        if (target && remainingScript) {
-          const remainder = await remainingScript;
-          if (savedEpisode.secondVoice) {
-            parsePodcastDialogue(text, false);
-            parsePodcastDialogue(remainder, false);
-          }
-          text += "\n\n" + remainder;
-          remainingScript = undefined;
-        }
-        if (target && engine) {
-          return submitRemote({
-            ...target,
-            action: "start",
-            transcript: transcriptContents(text),
-            narrator: {
-              provider: engine.provider,
-              engineId: engine.engineId,
-              language,
-              dual: Boolean(savedEpisode.secondVoice),
-              ...(savedEpisode.reverseVoices ? { reverseVoices: true } : {}),
-              ...(savedEpisode.phononVoice ? { phononVoice: savedEpisode.phononVoice } : {}),
-              ...(savedEpisode.secondPhononVoice
-                ? { secondPhononVoice: savedEpisode.secondPhononVoice }
-                : {}),
-            },
-          });
-        }
-        if (target && !engine && !job.pending) {
-          signal.throwIfAborted();
-          const relativePath = "Podcasts/" + stem + ".md";
-          const contents = transcriptContents(text);
-          const current = await readTranscript(
-            {
-              environmentId,
-              input: { cwd, relativePath, allowMissing: true },
-            },
-            { signal },
-          );
-          if (current._tag !== "Success") throw squashAtomCommandFailure(current);
-          if (current.value.exists === false) {
-            const saved = await writeTranscript(
-              {
-                environmentId,
-                input: { cwd, relativePath, contents, createOnly: true, mutationId: randomUUID() },
+      return;
+    }
+    const engine =
+      narrator.kind === "phonon" || narrator.kind === "grok"
+        ? { provider: narrator.kind, engineId: narrator.engineId }
+        : narrator.kind === "cloud"
+          ? { provider: narrator.provider, engineId: narrator.engineId }
+          : undefined;
+    const { settings } = next;
+    void sendPodcastJob(
+      nextKey,
+      nextEntry,
+      client,
+      {
+        action: "start",
+        projectId,
+        stem: next.stem,
+        ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
+        transcript: contents,
+        // Without a narrator the server publishes the audio it staged for this transcript.
+        ...(engine && !narratorIssue
+          ? {
+              narrator: {
+                ...engine,
+                language: settings.language,
+                dual: settings.hosts === 2,
+                ...(settings.reverseVoices ? { reverseVoices: true } : {}),
+                ...(settings.phononVoice ? { phononVoice: settings.phononVoice } : {}),
+                ...(settings.secondPhononVoice
+                  ? { secondPhononVoice: settings.secondPhononVoice }
+                  : {}),
               },
-              { signal },
-            );
-            if (saved._tag !== "Success") throw squashAtomCommandFailure(saved);
-            refreshProjectFiles(environmentId, cwd);
-          } else if (current.value.truncated || current.value.contents !== contents) {
-            throw new Error(gt`A different script already exists at this episode’s path.`);
-          }
-        }
-        if (engine) {
-          const { createNarrationTrack, renderNarration } = await loadNarration();
-          let phononFailed = false;
-          const synthesize = async (passage: string, speaker: "first" | "second") => {
-            if (!projectId) throw new Error(gt`Select a narration engine for this environment.`);
-            const voice =
-              engine.provider === "phonon"
-                ? speaker === "first"
-                  ? savedEpisode.phononVoice
-                  : savedEpisode.secondPhononVoice
-                : undefined;
-            const result = await narrate(
-              {
-                environmentId,
-                input: {
-                  projectId,
-                  engineId: engine.engineId,
-                  provider: engine.provider,
-                  language,
-                  text: passage,
-                  ...(voice ? { phononVoice: voice } : {}),
-                  speaker: savedEpisode.reverseVoices
-                    ? speaker === "first"
-                      ? "second"
-                      : "first"
-                    : speaker,
-                },
-              },
-              { signal },
-            );
-            if (result._tag !== "Success") {
-              phononFailed = engine.provider === "phonon";
-              throw squashAtomCommandFailure(result);
             }
-            return Uint8Array.from(result.value.audio).buffer;
-          };
-          const dual = Boolean(savedEpisode.secondVoice);
-          if (writing) {
-            if (engine.provider !== "phonon")
-              throw new Error(gt`Select Phonon to narrate while writing.`);
-            const track = await createNarrationTrack();
-            reportProgress(0);
-            await followWritingPassages(writing.ref, writing.messageId, signal, async (draft) => {
-              if (draft.final) text = draft.script;
-              if (phononFailed) return;
-              try {
-                await track.update(
-                  draft.script,
-                  dual,
-                  draft.final,
-                  signal,
-                  draft.final ? reportProgress : (completed) => reportProgress(completed),
-                  synthesize,
-                );
-              } catch (error) {
-                signal.throwIfAborted();
-                if (!localModel || !phononFailed) throw error;
-                setStage(gt`Waiting for the script to finish before using Kokoro…`);
-              }
-            });
-            if (!phononFailed) job.pending = await track.finish(text);
-          } else {
-            try {
-              job.pending = await renderNarration(
-                text,
-                dual,
-                signal,
-                reportProgress,
-                synthesize,
-                remainingScript && {
-                  remainder: remainingScript,
-                  onOpeningProgress: (current) => reportProgress(current),
-                },
-              );
-            } catch (error) {
-              signal.throwIfAborted();
-              if (!localModel || !phononFailed) throw error;
-            }
-          }
-        } else if (writing) {
-          throw new Error(gt`Phonon is unavailable. Review the finished script to generate audio.`);
-        }
-        if (!job.pending) {
-          const speech = localModel;
-          if (!speech) throw new Error(gt`No local fallback narrator is selected.`);
-          if (supportsPodcastModelManagement()) {
-            setStage(gt`Checking Kokoro…`);
-            const readiness = await readPodcastModelStatus(speech, signal);
-            if (!readiness.ready) {
-              setStage(gt`Downloading Kokoro…`);
-              await downloadPodcastModel(speech, signal);
-            }
-          }
-          signal.throwIfAborted();
-          reportProgress(0);
-          const worker = new Worker(new URL("./podcast.worker.ts", import.meta.url), {
-            type: "module",
-          });
-          job.pending = await new Promise<RenderedAudio>((resolve, reject) => {
-            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-            worker.onerror = (event) =>
-              reject(new Error(event.message || gt`The local podcast worker stopped.`));
-            worker.onmessage = ({ data }: MessageEvent<PodcastWorkerMessage>) => {
-              if (signal.aborted) return;
-              if (data.stage === "complete") resolve(data);
-              if (data.stage === "failed") {
-                const failure = new Error(data.error);
-                if (data.invalidScript) failure.name = "PodcastScriptError";
-                reject(failure);
-              }
-              if (data.stage === "narrating") {
-                reportProgress(data.current, data.total);
-              }
-            };
-            const request: PodcastRequest = {
-              speech,
-              language,
-              voice: savedEpisode.voice,
-              ...(savedEpisode.secondVoice ? { secondVoice: savedEpisode.secondVoice } : {}),
-              input: { script: text, ...(remainingScript ? { continued: true } : {}) },
-            };
-            worker.postMessage(request, []);
-            if (remainingScript) {
-              void remainingScript.then((append) => {
-                if (!signal.aborted)
-                  worker.postMessage({ append } satisfies PodcastWorkerRequest, []);
-              }, reject);
-            }
-          }).finally(() => worker.terminate());
-        }
-      }
-      signal.throwIfAborted();
-      const rendered = job.pending;
-      const transcript = job.pendingTranscript ?? transcriptContents(rendered.script);
-      job.pendingTranscript = transcript;
-      job.store.setState({ stage: gt`Finishing save…`, progress: undefined, saving: true });
-      const result = await savePodcast({
-        environmentId,
-        input: { cwd, stem, audio: rendered.mp3, transcript },
-      });
-      if (result._tag !== "Success") {
-        const cause = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
-        if (
-          cause &&
-          typeof cause === "object" &&
-          "failure" in cause &&
-          cause.failure === "path_exists"
-        ) {
-          const path =
-            "relativePath" in cause && typeof cause.relativePath === "string"
-              ? cause.relativePath
-              : output;
-          throw new Error(
-            gt`${{ path }} already exists with different contents. Move it aside in Files, then retry saving.`,
-          );
-        }
-        const detail = cause instanceof Error ? cause.message : undefined;
-        throw new Error(
-          detail
-            ? gt`Couldn’t save the podcast to the project. ${{ detail }}`
-            : gt`Couldn’t save the podcast to the project.`,
-        );
-      }
-      job.pending = null;
-      job.pendingTranscript = undefined;
-      refreshProjectFiles(environmentId, cwd);
-      job.store.setState({ path: result.value.audioPath, missingTranscript: false });
-    };
-    const renderOrLookUp = async () => {
-      const operation = navigator.locks
-        ? navigator.locks.request("scient.podcast:" + key, { signal }, generate)
-        : generate();
-      if (action === "lookup") job.lookup = operation;
-      await operation;
-    };
-    await renderOrLookUp()
-      .catch((error: unknown) => {
-        if (!signal.aborted)
-          job.store.setState({
-            error: {
-              message: error instanceof Error ? error.message : String(error),
-              lookup: checkingFiles,
-              invalidScript: error instanceof Error && error.name === "PodcastScriptError",
-              rendered: job.pending !== null,
-            },
-          });
-      })
-      .finally(() => {
-        if (signal.aborted && action === "generate" && job.pendingTranscript === undefined)
-          job.pending = null;
-        continuation?.signal.removeEventListener("abort", cancelNarration);
-        if (action === "lookup") job.lookup = undefined;
-        job.controller = undefined;
-        if (!remoteHandled)
-          job.store.setState({ stage: "", progress: undefined, checked: true, saving: false });
-        if (action === "generate" && reportThreadActivity && ref) {
-          if (signal.aborted) forgetPodcastRender(ref, stem);
-          else
-            reportPodcastRender(ref, {
-              key,
-              stem,
-              number: episode.number,
-              status: job.store.getState().path ? "ready" : "failed",
-            });
-        }
-        releaseIfIdle(ref, key, job);
-      });
+          : {}),
+      },
+      gt`The project did not start the narration job.`,
+    );
   };
 
-  const checkSavedAudio = useEffectEvent((renderFinished: boolean) => {
-    if (!job) return;
-    const saved = job.store.getState();
-    if (!saved.checked || (renderFinished && !saved.path)) void loadAudio("lookup");
-  });
-  const checkServerJob = useEffectEvent(async (signal: AbortSignal) => {
-    if (!job || !serverTarget || job.controller || job.store.getState().path) return;
-    const result = await podcastJob(
-      {
-        environmentId,
-        input: { ...serverTarget, action: "status" },
-      },
-      { signal },
-    );
-    if (!signal.aborted && !job.controller && result._tag === "Success" && result.value)
-      applyServerState(job, result.value);
-  });
-  const watchesServer = serverTarget !== undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe project jobs owned by another window or restored after restart.
-  useEffect(() => {
-    if (!key || !watchesServer) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const next = () =>
-      checkServerJob(controller.signal).finally(() => {
-        if (!controller.signal.aborted) timer = setTimeout(() => void next(), 2000);
-      });
-    timer = setTimeout(() => void next(), 2000);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [key, watchesServer]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retain the shared audio job while this view observes its version.
-  useEffect(() => {
-    if (!key || !job) return;
-    return retainJob(threadRef, key, job);
-  }, [key, job, threadRef]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Discover saved audio when the script appears or a background render finishes.
-  useEffect(() => {
-    if (key) checkSavedAudio(renderStatus === "ready");
-  }, [key, renderStatus]);
+  const { server } = state;
+  const active = isActivePodcastJob(server);
+  const failed =
+    (server?.phase === "failed" || server?.phase === "interrupted") && server.message
+      ? server.message
+      : undefined;
+  const errorMessage = state.lookupError ?? state.requestError ?? failed;
   return {
-    ...state,
-    stage: state.stage || (backgroundRender ? gt`Rendering audio for this version…` : ""),
-    canStop: Boolean(
-      state.stage && (job?.controller || activeServerJob(state.server)) && !state.saving,
-    ),
-    canSave,
+    root,
+    path: state.path,
+    checked: state.checked,
+    stopped: server?.phase === "stopped",
+    saving: server?.phase === "saving",
+    staged,
+    stage:
+      state.requesting === "cancel"
+        ? gt`Stopping…`
+        : state.requesting === "start"
+          ? gt`Starting narration…`
+          : server?.phase === "queued"
+            ? gt`Waiting for the project narrator…`
+            : server?.phase === "narrating"
+              ? gt`Generating podcast audio…`
+              : server?.phase === "saving"
+                ? gt`Finishing save…`
+                : "",
+    progress:
+      server && (server.phase === "queued" || server.phase === "narrating")
+        ? { completed: server.completed, total: server.total }
+        : undefined,
+    error: errorMessage
+      ? {
+          message: errorMessage,
+          lookup: state.lookupError !== undefined,
+          invalidScript:
+            !state.lookupError && !state.requestError && Boolean(server?.invalidScript),
+        }
+      : null,
+    canStop: active && server?.phase !== "saving" && !state.requesting,
+    canStart: canStart && hasProject,
     usesPhonon: narrator.kind === "phonon",
     narrator,
     narratorIssue,
     cloudChoices,
     unavailable,
-    canGenerate: canSave && (!unavailable || Boolean(job?.pending || state.server?.audioStaged)),
-    pending: job?.pending,
-    narrateWhileWriting: (
-      ref: ScopedThreadRef,
-      messageId: MessageId,
-      revision: boolean,
-      number: number,
-      settings: EpisodeSettings,
-    ) => {
-      if (!canSave || narrator.kind !== "phonon" || issueForLanguage(settings.language)) return;
-      void loadAudio("generate", {
-        ref,
-        messageId,
-        stem: audioStem(revision ? messageId : ref.threadId),
-        number,
-        settings,
-      });
-    },
-    renderScript: (
-      episode: PodcastVersion,
-      continuation?: { remainder?: Promise<string>; signal: AbortSignal },
-    ) => loadAudio("generate", undefined, episode, continuation),
-    retryLookup: () => void loadAudio("lookup"),
-    restore: () => {
-      if (canSave) void loadAudio("restore");
-    },
-    generate: () => {
-      if (
-        !canSave ||
-        !version ||
-        !key ||
-        !job ||
-        version.oversized ||
-        (unavailable && !job.pending && !job.store.getState().server?.audioStaged)
-      )
-        return;
-      if (reportThreadActivity && threadRef) {
-        reportPodcastRender(threadRef, {
-          key,
-          number: version.number,
-          stem: version.stem,
-          status: "rendering",
-        });
-      }
-      persistStopped(key, false);
-      job?.store.setState({ stopped: false });
-      void loadAudio("generate");
+    canGenerate: canStart && hasProject && (!unavailable || staged),
+    generate,
+    retryLookup: () => {
+      if (entry && client) void lookUpPodcastEpisode(entry, client);
     },
     stop: () => {
-      if (job && serverTarget && activeServerJob(job.store.getState().server)) {
-        if (job.store.getState().saving) return;
-        void podcastJob({ environmentId, input: { ...serverTarget, action: "cancel" } }).then(
-          (result) => {
-            if (result._tag === "Success" && result.value) applyServerState(job, result.value);
-          },
-        );
-        return;
-      }
-      if (!job?.controller || job.store.getState().saving) return;
-      persistStopped(key, true);
-      job.store.setState({ stopped: true });
-      job.controller.abort();
+      if (!key || !entry || !projectId || !client || !episode) return;
+      const current = entry.store.getState();
+      if (!isActivePodcastJob(current.server) || current.server?.phase === "saving") return;
+      void sendPodcastJob(
+        key,
+        entry,
+        client,
+        {
+          action: "cancel",
+          projectId,
+          stem: episode.stem,
+          ...(versionId ? { versionId } : {}),
+        },
+        gt`The project did not stop the narration job.`,
+      );
     },
   };
 }
+
+export type PodcastAudio = ReturnType<typeof usePodcastAudio>;

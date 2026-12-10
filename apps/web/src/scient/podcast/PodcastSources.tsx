@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import * as Effect from "effect/Effect";
 import { useGT } from "gt-react";
 import { FileTextIcon, FolderIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -329,6 +330,19 @@ const sourceReadError = (message: string) =>
 
 const loadPodcastPdfReader = () => import("./readPodcastPdfExcerpt");
 
+type SourceDetails = Pick<PodcastSourceResult, "path" | "sourceId">;
+type SourceUse =
+  | (Pick<PodcastSourceResult, "pdfPages" | "pdfFileName"> & { status?: "abstract" })
+  | void;
+/** A read source; using it spends the shared writing budget, so uses run in source order. */
+type LoadedSource = { name: string; details: SourceDetails } & (
+  | { use: () => Promise<SourceUse> }
+  | { error: unknown }
+);
+/** Sources are read a few at a time. */
+const SOURCE_READ_CONCURRENCY = 4;
+const WRITING_BUDGET = 195_000;
+
 export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string) {
   const gt = useGT();
   const read = useAtomCommand(projectEnvironment.readFileOrdered, { reportFailure: false });
@@ -336,7 +350,7 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
   return async (sources: EpisodeSources, signal: AbortSignal) => {
     const parts: string[] = [];
     const report: PodcastSourceResult[] = [];
-    let remaining = 195_000;
+    let remaining = WRITING_BUDGET;
     const add = (name: string, text: string) => {
       if (!text.trim()) throw sourceReadError(gt`No readable text in ${{ name }}.`);
       const part = name + "\n" + text;
@@ -367,16 +381,115 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
       add(name, extracted.text);
       return { pdfPages: extracted.pages };
     };
-    const readOne = async (
-      name: string,
-      load: () => Promise<
-        (Pick<PodcastSourceResult, "pdfPages" | "pdfFileName"> & { status?: "abstract" }) | void
-      >,
-      details: Pick<PodcastSourceResult, "path" | "sourceId"> = {},
-    ) => {
+    const projectFile = async (path: string): Promise<() => Promise<SourceUse>> => {
+      if (!supported(path)) throw sourceReadError(gt`Unsupported source file: ${{ name: path }}`);
+      if (path.toLowerCase().endsWith(".pdf")) {
+        const result = await createUrl({
+          environmentId,
+          input: {
+            resource: { _tag: "draft-workspace-file", cwd, path: joinHostPath(cwd, path) },
+          },
+        });
+        const base = readPreparedConnection(environmentId)?.httpBaseUrl;
+        const url =
+          result._tag === "Success" && base && resolveAssetUrl(base, result.value.relativeUrl);
+        if (!url) throw sourceReadError(gt`Could not open ${{ name: path }}.`);
+        return () => addPdf(path, url);
+      }
+      const result = await read({ environmentId, input: { cwd, relativePath: path } }, { signal });
+      if (result._tag !== "Success") throw sourceReadError(gt`Could not open ${{ name: path }}.`);
+      if (result.value.truncated)
+        throw sourceReadError(gt`Select a shorter passage from ${{ name: path }}.`);
+      const { contents } = result.value;
+      return async () => add(path, contents);
+    };
+    const upload = async (file: File): Promise<() => Promise<SourceUse>> => {
+      if (!supported(file.name))
+        throw sourceReadError(gt`Unsupported source file: ${{ name: file.name }}`);
+      if (file.name.toLowerCase().endsWith(".pdf"))
+        return () => {
+          const url = URL.createObjectURL(file);
+          return addPdf(file.name, url).finally(() => URL.revokeObjectURL(url));
+        };
+      const tooLong = () =>
+        sourceReadError(gt`Select a shorter passage from ${{ name: file.name }}.`);
+      if (file.size > WRITING_BUDGET * 4) throw tooLong();
+      const text = await file.text();
+      return async () => {
+        if (file.size > remaining * 4) throw tooLong();
+        add(file.name, text);
+      };
+    };
+    const librarySource = async (
+      source: PodcastLibrarySource,
+    ): Promise<() => Promise<SourceUse>> => {
+      const record = await readScientSource(environmentId, { root: cwd, sourceId: source.id });
+      const attachment = record.attachments.find((item) => item.kind === "pdf");
+      const preview = attachment
+        ? await readScientSourceAttachmentPreview(environmentId, {
+            root: cwd,
+            sourceId: source.id,
+            attachmentId: attachment.attachmentId,
+          }).then(
+            (value) => ({ url: value.url }),
+            (error: unknown) => ({ error }),
+          )
+        : undefined;
+      return async () => {
+        if (attachment && preview) {
+          try {
+            if ("error" in preview) throw preview.error;
+            return {
+              ...(await addPdf(source.title, preview.url)),
+              pdfFileName: attachment.fileName,
+            };
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!record.abstract?.trim()) throw error;
+          }
+        }
+        if (!record.abstract?.trim())
+          throw sourceReadError(gt`This Library entry has no readable PDF or abstract.`);
+        add(source.title + " (Abstract only)", record.abstract);
+        return { status: "abstract" };
+      };
+    };
+    const pending = [
+      ...sources.paths.map((path) => ({
+        name: path,
+        details: { path },
+        load: () => projectFile(path),
+      })),
+      ...sources.files.map((file) => ({ name: file.name, details: {}, load: () => upload(file) })),
+      ...sources.library.map((source) => ({
+        name: source.title,
+        details: { sourceId: source.id },
+        load: () => librarySource(source),
+      })),
+    ];
+    const loaded = await Effect.runPromise(
+      Effect.forEach(
+        pending,
+        ({ name, details, load }) =>
+          Effect.promise(async (): Promise<LoadedSource> =>
+            load().then(
+              (use) => ({ name, details, use }),
+              (error: unknown) => ({ name, details, error }),
+            ),
+          ),
+        { concurrency: SOURCE_READ_CONCURRENCY },
+      ),
+      { signal },
+    ).catch((error: unknown) => {
       signal.throwIfAborted();
+      throw error;
+    });
+    for (const source of loaded) {
+      signal.throwIfAborted();
+      const { name, details } = source;
       try {
-        const result = await load();
+        if ("error" in source) throw source.error;
+        const result = await source.use();
         signal.throwIfAborted();
         report.push({ name, status: "ready", ...result, ...details });
       } catch (error) {
@@ -391,86 +504,6 @@ export function useReadEpisodeSources(environmentId: EnvironmentId, cwd: string)
               : gt`Could not read this source.`,
         });
       }
-    };
-    for (const path of sources.paths) {
-      await readOne(
-        path,
-        async () => {
-          signal.throwIfAborted();
-          if (!supported(path))
-            throw sourceReadError(gt`Unsupported source file: ${{ name: path }}`);
-          if (path.toLowerCase().endsWith(".pdf")) {
-            const result = await createUrl({
-              environmentId,
-              input: {
-                resource: { _tag: "draft-workspace-file", cwd, path: joinHostPath(cwd, path) },
-              },
-            });
-            const base = readPreparedConnection(environmentId)?.httpBaseUrl;
-            const url =
-              result._tag === "Success" && base && resolveAssetUrl(base, result.value.relativeUrl);
-            if (!url) throw sourceReadError(gt`Could not open ${{ name: path }}.`);
-            return await addPdf(path, url);
-          } else {
-            const result = await read(
-              { environmentId, input: { cwd, relativePath: path } },
-              { signal },
-            );
-            if (result._tag !== "Success")
-              throw sourceReadError(gt`Could not open ${{ name: path }}.`);
-            if (result.value.truncated)
-              throw sourceReadError(gt`Select a shorter passage from ${{ name: path }}.`);
-            add(path, result.value.contents);
-          }
-        },
-        { path },
-      );
-    }
-    for (const file of sources.files) {
-      await readOne(file.name, async () => {
-        signal.throwIfAborted();
-        if (!supported(file.name))
-          throw sourceReadError(gt`Unsupported source file: ${{ name: file.name }}`);
-        if (file.name.toLowerCase().endsWith(".pdf")) {
-          const url = URL.createObjectURL(file);
-          return addPdf(file.name, url).finally(() => URL.revokeObjectURL(url));
-        } else {
-          if (file.size > remaining * 4)
-            throw sourceReadError(gt`Select a shorter passage from ${{ name: file.name }}.`);
-          add(file.name, await file.text());
-        }
-      });
-    }
-    for (const source of sources.library) {
-      await readOne(
-        source.title,
-        async () => {
-          signal.throwIfAborted();
-          const record = await readScientSource(environmentId, { root: cwd, sourceId: source.id });
-          const attachment = record.attachments.find((item) => item.kind === "pdf");
-          if (attachment) {
-            try {
-              const preview = await readScientSourceAttachmentPreview(environmentId, {
-                root: cwd,
-                sourceId: source.id,
-                attachmentId: attachment.attachmentId,
-              });
-              return {
-                ...(await addPdf(source.title, preview.url)),
-                pdfFileName: attachment.fileName,
-              };
-            } catch (error) {
-              signal.throwIfAborted();
-              if (!record.abstract?.trim()) throw error;
-            }
-          }
-          if (!record.abstract?.trim())
-            throw sourceReadError(gt`This Library entry has no readable PDF or abstract.`);
-          add(source.title + " (Abstract only)", record.abstract);
-          return { status: "abstract" };
-        },
-        { sourceId: source.id },
-      );
     }
     return { material: parts.join("\n\n"), report };
   };

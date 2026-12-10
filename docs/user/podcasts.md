@@ -44,10 +44,14 @@ synthesis. The **Narrate with** control identifies that provider before
 generation. See the [narration settings](./voice-dictation.md#podcast-narration)
 and [Accounts and saved sign-ins](./accounts.md) for key setup.
 
-Phonon, Kokoro and the Grok sign-in narrate English. For Hebrew, choose a
-connected OpenAI Realtime API key and select **Hebrew**. ChatGPT sign-in
-supports dictation. Podcast narration uses a local engine, the Grok sign-in in
-Scient Agent, or a cloud API key.
+The project's environment narrates and saves the episode. Narration
+continues if you close the panel or the chat, and the episode shows its progress
+again when you reopen it. **Stop** cancels the narration.
+
+Phonon and the Grok sign-in narrate English. For Hebrew, choose a connected
+OpenAI Realtime API key and select **Hebrew**. ChatGPT sign-in supports
+dictation. Podcast narration uses Phonon or the Grok sign-in in Scient Agent,
+or a cloud API key.
 
 ## Reopen or recover an episode
 
@@ -61,10 +65,10 @@ when you want to revise an episode that already has a recording.
 Use **Stop** during writing or narration. Saving finishes as a single step
 in the panel. If writing stopped before the script was ready, use **Retry
 script** or return to setup. When a completed script is available, **Retry
-audio** reuses it. **Retry saving** keeps previously rendered audio when it is
-still available. For an interrupted project job, reopen the saved script in
-the collection and follow the recovery message. If the panel offers **Download
-rendered MP3**, you can keep that recording independently of the project save.
+audio** reuses it. When narration finished but the MP3 wasn't saved, **Retry
+saving** saves that recording without narrating again. For an interrupted
+project job, reopen the saved script in the collection and follow the recovery
+message.
 
 ## Ask an agent
 

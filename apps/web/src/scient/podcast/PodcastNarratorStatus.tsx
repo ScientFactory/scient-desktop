@@ -2,19 +2,12 @@ import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { Button } from "~/components/ui/button";
 import { ensureClientSettingsHydrated } from "~/hooks/useSettings";
-import { PodcastSpeechModelSetup, supportsPodcastModelManagement } from "./PodcastSpeechModelSetup";
 import { podcastCloudProviderNames } from "./podcastNarrator";
-import type { usePodcastAudio } from "./usePodcastAudio";
+import type { PodcastAudio } from "./usePodcastAudio";
 
-export function PodcastNarratorStatus({ audio }: { audio: ReturnType<typeof usePodcastAudio> }) {
+export function PodcastNarratorStatus({ audio }: { audio: PodcastAudio }) {
   const gt = useGT();
   const { narrator, narratorIssue, unavailable, cloudChoices } = audio;
-  const model =
-    narrator.kind === "kokoro"
-      ? narrator.model
-      : narrator.kind === "phonon"
-        ? narrator.fallback
-        : undefined;
   const cloudName =
     narrator.kind === "cloud"
       ? podcastCloudProviderNames[narrator.provider]
@@ -31,13 +24,6 @@ export function PodcastNarratorStatus({ audio }: { audio: ReturnType<typeof useP
         <p>{gt`Narration sends the script to ${{ provider: cloudName }}.`}</p>
       )}
       {unavailable && <p role="status">{unavailable}</p>}
-      {!unavailable && model && supportsPodcastModelManagement() && (
-        <PodcastSpeechModelSetup
-          key={model}
-          model={model}
-          usage={narrator.kind === "phonon" ? "fallback" : "primary"}
-        />
-      )}
       {cloudSettings && (
         <Link className="underline" to="/settings/transcription" hash="podcast-cloud-key">
           {gt`Manage cloud narration`}

@@ -5,10 +5,6 @@ import { PodcastIcon } from "lucide-react";
 import { SettingsRow, SettingsSection } from "../../components/settings/settingsLayout";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { TranscriptionSelect } from "./TranscriptionSelect";
-import {
-  PodcastSpeechModelSetup,
-  supportsPodcastModelManagement,
-} from "../podcast/PodcastSpeechModelSetup";
 import { useEnvironmentProviders } from "../../state/environments";
 import { cloudChoiceSupportsNarration, podcastGrokInstance } from "../podcast/podcastNarrator";
 
@@ -72,7 +68,7 @@ function NarrationSettings({
       <SettingsRow
         id="podcast-narration-model"
         title={gt`Narrate with`}
-        description={gt`Automatic uses Phonon for English narration and falls back to Kokoro. Cloud engines send the script to their providers.`}
+        description={gt`Automatic narrates with Phonon in Scient Agent. Cloud engines send the script to their providers.`}
         descriptionSize="compact"
         control={
           <div className="w-full @min-[32rem]/settings-row:w-60">
@@ -100,48 +96,9 @@ function NarrationSettings({
   );
 }
 
-export function PodcastSpeechModelCatalog() {
-  const gt = useGT();
-  const models = useNarrationModels();
-  const selectedBuild = useClientSettings((settings) => settings.podcastSpeechModel);
-  if (!supportsPodcastModelManagement()) return null;
-  return (
-    <SettingsRow
-      title={gt`Kokoro`}
-      description={gt`Podcast narration`}
-      control={
-        <TranscriptionSelect
-          label={gt`Kokoro build`}
-          value={selectedBuild}
-          options={models}
-          onChange={(value) => {
-            const build = models.find((model) => model.value === value);
-            if (build) void updateClientSettings({ podcastSpeechModel: build.value });
-          }}
-        />
-      }
-    >
-      <div className="mt-3 grid gap-3 md:grid-cols-2">
-        {models.map(({ value, label, description }) => (
-          <div
-            key={value}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-card/50 px-3 py-2.5"
-          >
-            <div className="min-w-0">
-              <p className="text-sm font-medium leading-5">{label}</p>
-              <p className="text-xs text-muted-foreground tabular-nums">{description}</p>
-            </div>
-            <PodcastSpeechModelSetup model={value} label={label} />
-          </div>
-        ))}
-      </div>
-    </SettingsRow>
-  );
-}
-
 export type NarrationPreference = Pick<
   ClientSettings,
-  "podcastNarrationEngine" | "podcastSpeechModel" | "podcastCloudSelection"
+  "podcastNarrationEngine" | "podcastCloudSelection"
 >;
 
 function podcastCloudOptions(choices: ReturnType<typeof useCloudRecordingChoices>["choices"]) {
@@ -164,28 +121,6 @@ function podcastCloudOptions(choices: ReturnType<typeof useCloudRecordingChoices
     ];
   });
   return cloudOptions;
-}
-
-function useNarrationModels() {
-  const gt = useGT();
-  const narrationModels = [
-    {
-      value: "q8",
-      label: gt`Kokoro-82M (8-bit)`,
-      description: gt`English podcast narration · about 96 MB`,
-    },
-    {
-      value: "q4",
-      label: gt`Kokoro-82M (4-bit)`,
-      description: gt`English podcast narration · about 309 MB`,
-    },
-    {
-      value: "fp32",
-      label: gt`Kokoro-82M full precision`,
-      description: gt`English podcast narration · about 329 MB`,
-    },
-  ] as const;
-  return narrationModels;
 }
 
 export function EpisodeNarrationSelect({
@@ -224,10 +159,8 @@ function NarrationEngineSelect({
 }) {
   const gt = useGT();
   const configuredEngine = useClientSettings((s) => s.podcastNarrationEngine);
-  const configuredModel = useClientSettings((s) => s.podcastSpeechModel);
   const configuredCloud = useClientSettings((s) => s.podcastCloudSelection);
   const engine = episode?.choice?.podcastNarrationEngine ?? configuredEngine;
-  const model = episode?.choice?.podcastSpeechModel ?? configuredModel;
   const cloud = episode?.choice?.podcastCloudSelection ?? configuredCloud;
   const providers = useEnvironmentProviders();
   const grokAvailable =
@@ -235,26 +168,17 @@ function NarrationEngineSelect({
   const selected =
     engine === "cloud"
       ? "cloud:" + (cloud?.environmentId === environmentId ? (cloud?.engineId ?? "") : "")
-      : engine === "local" || (!engine && model === "fp32")
-        ? "kokoro"
-        : !engine
-          ? "auto"
-          : engine;
+      : (engine ?? "auto");
   const defaultName =
     selected === "auto"
-      ? gt`Automatic`
-      : selected === "phonon"
-        ? gt`Phonon`
-        : selected === "grok"
-          ? gt`Grok sign-in`
-          : selected === "off"
-            ? gt`Off`
-            : selected === "kokoro"
-              ? gt`Kokoro`
-              : selected === "chatgpt"
-                ? gt`ChatGPT unavailable`
-                : (cloudOptions.find((option) => option.value === selected)?.label ??
-                  gt`Unavailable`);
+      ? gt`Automatic (Phonon)`
+      : selected === "grok"
+        ? gt`Grok sign-in`
+        : selected === "off"
+          ? gt`Off`
+          : selected === "chatgpt"
+            ? gt`ChatGPT unavailable`
+            : (cloudOptions.find((option) => option.value === selected)?.label ?? gt`Unavailable`);
   const value = episode && !episode.choice ? "default" : selected;
   const cloudUnavailable =
     selected.startsWith("cloud:") && !cloudOptions.some((option) => option.value === selected);
@@ -274,9 +198,7 @@ function NarrationEngineSelect({
               },
             ]
           : []),
-        { value: "auto", label: gt`Automatic` },
-        { value: "phonon", label: gt`Phonon` },
-        { value: "kokoro", label: gt`Kokoro` },
+        { value: "auto", label: gt`Automatic (Phonon)` },
         ...(grokAvailable || selected === "grok"
           ? [{ value: "grok", label: gt`Grok sign-in`, disabled: !grokAvailable }]
           : []),
@@ -289,9 +211,8 @@ function NarrationEngineSelect({
       ]}
       onChange={(value) => {
         if (value === "default") return onChange(undefined);
-        if (value === "auto" || value === "phonon" || value === "grok" || value === "off")
+        if (value === "auto" || value === "grok" || value === "off")
           return onChange({ podcastNarrationEngine: value });
-        if (value === "kokoro") return onChange({ podcastNarrationEngine: "local" });
         const cloud = cloudOptions.find((option) => option.value === value);
         if (cloud && environmentId)
           onChange({

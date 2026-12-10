@@ -873,7 +873,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "podcast-narration-model",
     title: msg("Narrate with"),
     to: "/settings/transcription",
-    searchTerms: [msg("podcast narration text to speech TTS voice model Kokoro audio")],
+    searchTerms: [msg("podcast narration text to speech TTS voice Phonon Grok audio")],
   },
   {
     id: "recording-transcription-engine",
@@ -1472,7 +1472,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "voice-models",
     title: msg("Speech models"),
     to: "/settings/transcription",
-    searchTerms: [msg("voice models download install dictation Kokoro podcast narration")],
+    searchTerms: [msg("voice models download install dictation podcast narration voices Phonon")],
     desktopOnly: true,
   },
   {

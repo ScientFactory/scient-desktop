@@ -471,16 +471,26 @@ export type ModelPreferences = {
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
 };
 
-const PodcastSpeechModel = Schema.Literals(["q8", "q4", "fp32"]);
-const PodcastNarrationEngine = Schema.Literals([
-  "auto",
-  "chatgpt",
-  "phonon",
-  /** Grok with the Grok sign-in in Scient Agent. */
-  "grok",
-  "local",
-  "cloud",
-  "off",
+const PodcastNarrationEngine = Schema.Union([
+  Schema.Literals([
+    /** Phonon in Scient Agent. */
+    "auto",
+    "chatgpt",
+    /** Grok with the Grok sign-in in Scient Agent. */
+    "grok",
+    "cloud",
+    "off",
+  ]),
+  // Development builds stored the removed in-app narrator and the explicit Phonon choice.
+  Schema.Literals(["local", "phonon"]).pipe(
+    Schema.decodeTo(
+      Schema.Literal("auto"),
+      SchemaTransformation.transform<"auto", "local" | "phonon">({
+        decode: () => "auto",
+        encode: () => "phonon",
+      }),
+    ),
+  ),
 ]);
 const PodcastCloudSelection = Schema.Struct({
   environmentId: EnvironmentId,
@@ -736,9 +746,6 @@ export const ClientSettingsSchema = Schema.Struct({
   voiceChatGptInstanceId: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   voiceCatalogModelId: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  podcastSpeechModel: PodcastSpeechModel.pipe(
-    Schema.withDecodingDefault(Effect.succeed("q8" as const)),
   ),
   podcastNarrationEngine: Schema.optionalKey(PodcastNarrationEngine),
   podcastCloudSelection: Schema.optionalKey(PodcastCloudSelection),
@@ -2931,7 +2938,6 @@ export const ClientSettingsPatch = Schema.Struct({
   voiceCatalogDictated: Schema.optionalKey(Schema.Boolean),
   voiceChatGptInstanceId: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   voiceCatalogModelId: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  podcastSpeechModel: Schema.optionalKey(PodcastSpeechModel),
   podcastNarrationEngine: Schema.optionalKey(PodcastNarrationEngine),
   podcastCloudSelection: Schema.optionalKey(PodcastCloudSelection),
   voiceDictationEngine: Schema.optionalKey(VoiceDictationEngine),

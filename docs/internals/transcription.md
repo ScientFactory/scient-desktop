@@ -16,8 +16,8 @@ when handling an upload.
 
 A saved podcast uses a project Markdown document with episode and script-version
 IDs in its front matter. The script body is the narration input. The collection
-discovers Markdown and MP3 files in `Podcasts/`. Legacy thread and Markdown
-readers provide playback for older episodes. The panel’s **Write script**
+discovers Markdown and MP3 files in `Podcasts/`. A podcast Markdown document opened
+from Files keeps its player. The panel’s **Write script**
 action keeps the editable script in the draft until generation starts.
 
 Phonon and API-key narration for current script versions use `PodcastJobs` on the
@@ -28,8 +28,9 @@ restart, status can identify an interrupted job or a completed pair. Retrying
 an interruption or a staged save is explicit. An agent job’s account scope
 remains attached to its originating authorization.
 
-Kokoro renders in the web worker. An unfinished local render depends on that
-client, while its saved input and completed files remain project files.
+All narration runs in `PodcastJobs`; clients never render or encode audio. A view
+asks for one status, then follows `projects.subscribePodcastJobs` for the
+project, which also reports changes to its Podcasts folder.
 Cloud adapters receive the script in bounded pieces and resolve credentials
 on the project host. ChatGPT subscription narration has no adapter here.
 

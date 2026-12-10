@@ -9,7 +9,6 @@ import {
 import { canNarrateWithGrok } from "@t3tools/shared/podcastDocument";
 import type { NarrationPreference } from "../voice/PodcastNarrationSettings";
 
-type SpeechModel = NarrationPreference["podcastSpeechModel"];
 type CloudSelection = NonNullable<NarrationPreference["podcastCloudSelection"]>;
 
 export const podcastCloudProviderNames = {
@@ -19,8 +18,7 @@ export const podcastCloudProviderNames = {
 } satisfies Record<CloudSelection["provider"], string>;
 
 export type PodcastNarrator =
-  | { kind: "kokoro"; model: SpeechModel }
-  | { kind: "phonon"; engineId: ProviderInstanceId; fallback?: SpeechModel }
+  | { kind: "phonon"; engineId: ProviderInstanceId }
   | { kind: "grok"; engineId: ProviderInstanceId }
   | ({ kind: "cloud" } & CloudSelection)
   | {
@@ -45,11 +43,7 @@ export function resolvePodcastNarrator(
   phononInstance: ProviderInstanceId | undefined,
   grokInstance?: ProviderInstanceId | undefined,
 ): PodcastNarrator {
-  const {
-    podcastNarrationEngine: engine,
-    podcastSpeechModel: model,
-    podcastCloudSelection: cloud,
-  } = preference;
+  const { podcastNarrationEngine: engine, podcastCloudSelection: cloud } = preference;
   if (engine === "off") return { kind: "off" };
   if (engine === "chatgpt") return { kind: "chatgpt-unsupported" };
   if (engine === "cloud") {
@@ -59,16 +53,9 @@ export function resolvePodcastNarrator(
   }
   if (engine === "grok")
     return grokInstance ? { kind: "grok", engineId: grokInstance } : { kind: "grok-unavailable" };
-  if (engine === "phonon") {
-    return phononInstance
-      ? { kind: "phonon", engineId: phononInstance }
-      : { kind: "phonon-unavailable" };
-  }
-  const automatic = engine === "auto" || (!engine && model !== "fp32");
-  const localModel = engine === "auto" ? "q8" : model;
-  return automatic && phononInstance
-    ? { kind: "phonon", engineId: phononInstance, fallback: localModel }
-    : { kind: "kokoro", model: localModel };
+  return phononInstance
+    ? { kind: "phonon", engineId: phononInstance }
+    : { kind: "phonon-unavailable" };
 }
 
 export function cloudChoiceSupportsNarration(
@@ -81,7 +68,7 @@ export function cloudChoiceSupportsNarration(
   );
 }
 
-/** The speech service that voices the episode, when it is not Kokoro or Phonon. */
+/** The speech service that voices the episode, when it is not Phonon. */
 export function podcastSpeechProvider(narrator: PodcastNarrator) {
   return narrator.kind === "cloud"
     ? narrator.provider

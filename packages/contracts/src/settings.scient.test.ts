@@ -223,10 +223,15 @@ describe("custom model settings", () => {
 });
 
 describe("ClientSettings podcast narration", () => {
-  it("defaults older profiles to compact narration and persists a full-precision preference", () => {
-    expect(decodeClientSettings({}).podcastSpeechModel).toBe("q8");
-    const patch = decodeClientSettingsPatch({ podcastSpeechModel: "fp32" });
-    expect(decodeClientSettings(patch).podcastSpeechModel).toBe("fp32");
-    expect(decodeClientSettingsPatch({})).not.toHaveProperty("podcastSpeechModel");
+  it("reads development profiles that chose a removed narrator option", () => {
+    const settings = decodeClientSettings({
+      podcastNarrationEngine: "local",
+      podcastSpeechModel: "fp32",
+    });
+    expect(settings.podcastNarrationEngine).toBe("auto");
+    expect(settings).not.toHaveProperty("podcastSpeechModel");
+    expect(decodeClientSettingsPatch({ podcastNarrationEngine: "phonon" })).toEqual({
+      podcastNarrationEngine: "auto",
+    });
   });
 });

@@ -13,7 +13,6 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { forgetPodcastRender, openPodcastRender } from "~/scient/podcast/podcastActivity";
 import { openThreadPodcast } from "~/scient/podcast/threadPodcastDraft";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
@@ -78,24 +77,6 @@ it("an open new-thread draft does not load its reserved thread before the server
   await expect
     .element(page.getByTestId("composer-editor"))
     .toHaveTextContent("Reserved draft readiness");
-  const ref = scopeThreadRef(ENVIRONMENT_ID, reservedThreadId);
-  using _panel = {
-    [Symbol.dispose]: () => {
-      useRightPanelStore.getState().closeSurface(ref, "scient:podcast");
-      forgetPodcastRender(ref, "unlisted-legacy");
-    },
-  };
-  await act(() => {
-    openThreadPodcast(ref);
-    // A legacy target is the only podcast path that needs the orchestration detail.
-    openPodcastRender(ref, {
-      key: "unlisted-legacy",
-      stem: "unlisted-legacy",
-      number: 1,
-      status: "ready",
-    });
-  });
-  await expect.element(page.getByRole("button", { name: "Generate podcast" })).toBeVisible();
   expect(detailReads.mock.calls.some(([ref]) => ref.threadId === reservedThreadId)).toBe(false);
   expect(requestedThreadSubscriptions()).not.toContain(reservedThreadId);
 });
@@ -133,17 +114,14 @@ it("adds the podcast prompt to chat without sending or changing chat permissions
   ).toBe(false);
 });
 
-it("writes an editable podcast script while narration is off", async () => {
+it("writes an unsectioned podcast script in one request and keeps it editable while narration is off", async () => {
   await page.viewport(1440, 1000);
   const thread = threadWithHistory("podcast-review-chat", 1);
   using _environment = installFakeEnvironment([thread]);
-  const write = vi
-    .fn()
-    .mockReturnValueOnce({
-      reply:
-        "TITLE: A sample experiment\nPLAN: Setup and result\nThe sample used a simple soil test.",
-    })
-    .mockReturnValueOnce({ reply: "The soil moisture reading was 12 percent." });
+  const write = vi.fn(() => ({
+    reply:
+      "TITLE: A sample experiment\nThe sample used a simple soil test.\n\nThe soil moisture reading was 12 percent.",
+  }));
   const narrate = vi.fn((_input: ProjectPodcastJobInput) => null);
   using _writer = answerRpc(WS_METHODS.projectsPodcastText, () => Effect.succeed(write()));
   using _narrator = answerRpc(WS_METHODS.projectsPodcastJob, (input: ProjectPodcastJobInput) =>
@@ -179,6 +157,6 @@ it("writes an editable podcast script while narration is off", async () => {
   await editor.fill("The synthetic soil moisture reading was 12 percent.");
   await expect.element(editor).toHaveValue("The synthetic soil moisture reading was 12 percent.");
   await expect.element(page.getByRole("button", { name: "Generate audio" })).toBeDisabled();
-  expect(write).toHaveBeenCalledTimes(2);
+  expect(write).toHaveBeenCalledTimes(1);
   expect(narrate.mock.calls.every(([input]) => input.action === "status")).toBe(true);
 });
