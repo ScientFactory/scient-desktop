@@ -264,4 +264,25 @@ describe("comment card", () => {
       expect(reopened?.top).toBeCloseTo(placed.top, 0);
     });
   });
+
+  // regression: a card moved to the window's bottom grew past it as a long comment was typed.
+  it("stays inside the window when it grows after being moved to the edge", async () => {
+    using fixture = setup();
+    await using screen = await render(<Commented sourceAnchor={fixture.sourceAnchor} />);
+    const card = () => document.querySelector<HTMLElement>('[data-slot="popover-popup"]')!;
+    await vi.waitFor(() => expect(card().hasAttribute("data-starting-style")).toBe(false));
+    screen.getByRole("button", { name: "Move" }).element().focus();
+    await userEvent.keyboard(`{Shift>}${"{ArrowDown}".repeat(30)}{/Shift}`);
+    await vi.waitFor(() =>
+      expect(card().getBoundingClientRect().bottom).toBeCloseTo(window.innerHeight - 8, 0),
+    );
+    const before = card().getBoundingClientRect().height;
+    await userEvent.click(screen.getByRole("textbox", { name: "Comment on selected text" }));
+    await userEvent.keyboard("line{Shift>}{Enter}{/Shift}".repeat(6));
+    await vi.waitFor(() => {
+      const grown = card().getBoundingClientRect();
+      expect(grown.height).toBeGreaterThan(before);
+      expect(grown.bottom).toBeLessThanOrEqual(window.innerHeight - 7);
+    });
+  });
 });
