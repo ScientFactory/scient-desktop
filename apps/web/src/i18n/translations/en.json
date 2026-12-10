@@ -36593,5 +36593,7 @@
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
-  "6657bcbc04b46646": "Show subagents ›"
+  "6657bcbc04b46646": "Show subagents ›",
+  "d9923c1b9b9b32f5": "Move",
+  "6f2e074d2f8b669d": "Drag, or use the arrow keys, to move this card off what it covers."
 }

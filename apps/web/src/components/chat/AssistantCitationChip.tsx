@@ -37,6 +37,7 @@ import {
   officeCitationHash,
   officeCitationNavigation,
 } from "~/scient/office/officeQuote";
+import { useDraggableCard } from "~/scient/chat/draggableCard";
 // SCIENT-FORK:END
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -303,6 +304,9 @@ export function AssistantCitationChip({
   useEffect(() => {
     if (!commentOpen) draftCommentRef.current = null;
   }, [commentOpen]);
+  // SCIENT-FORK:START — the card can be moved off the text it covers.
+  const draggableCard = useDraggableCard(commentPopupRef, commentOpen);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient's voice comment control owns dictation (scient/voice); T3's
   // dictation hand-off to its own speech hook does not apply.
   const settleDraftOnClose = (reason: string): boolean => {
@@ -493,7 +497,13 @@ export function AssistantCitationChip({
               width="md"
               padding="compact"
               onPointerDown={(event) => event.stopPropagation()}
+              // SCIENT-FORK:START — moved by its grip.
+              style={draggableCard.style}
+              // SCIENT-FORK:END
             >
+              {/* SCIENT-FORK:START — the grip that moves the card. */}
+              {draggableCard.handle}
+              {/* SCIENT-FORK:END */}
               <AssistantCitationCommentEditor
                 // SCIENT-FORK:START — file quotes; the editor's create mode.
                 key={serializeComposerCitation(citation)}

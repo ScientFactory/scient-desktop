@@ -32140,5 +32140,7 @@
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
-  "6657bcbc04b46646": "Mostrar subagentes ›"
+  "6657bcbc04b46646": "Mostrar subagentes ›",
+  "d9923c1b9b9b32f5": "Mover",
+  "6f2e074d2f8b669d": "Arrastra esta tarjeta, o usa las teclas de flecha, para apartarla de lo que tapa."
 }
