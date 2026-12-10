@@ -314,6 +314,9 @@ keyboard selection lines it up with the response's left edge. **Ask in side chat
 to a side chat instead (see [Side chats](./thread-sidebar.md#side-chats)). **Ask in chat** inserts
 an inline quote chip at your cursor and opens an optional comment bubble beside the selected text;
 press `Enter` or choose **Save** to attach the comment, or leave it blank to keep just the quote.
+If the bubble covers text you want to read, drag the grip at its top, or focus the grip and use
+the arrow keys, to move it; every quote's comment bubble moves the same way, and it opens beside
+its text again next time.
 You can type before and after the chip, such as a quote followed by "what do you mean?". A
 selection must stay within one response and fit in 8,000 characters.
 
