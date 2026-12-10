@@ -6601,14 +6601,10 @@
   "77494a56d6315a2e": "Clone over",
   "1c7a3992dd8e38af": "Copy ignored files",
   "8b63284758a66673": "Selected files are copied after the clone finishes. Environment files may contain credentials; select only files you intend to share with this machine. Folders git ignores whole, like node_modules, are left out.",
-  "dba5efcbb159aff7": "Working",
-  "0b719a05fd20b8bb": "Idle · resumable",
   "3dd89098d00a2a94": "Completed",
   "af243337a4545a6c": "Failed",
   "857c2e071f7d14c7": "Stopped",
-  "32608a6fee155058": "Idle",
   "aad3ee59843cc118": [["tokens"], " tok"],
-  "1d6547be7ebc8197": "Unknown tokens",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -6619,22 +6615,12 @@
       }
     ]
   ],
-  "7cf2e718979a07e2": ["run ", ["number"]],
   "7cdf580fbe1762e5": "Close script",
   "6581c86ac0155df4": "… (truncated)",
-  "708b5567766adc1b": "pending",
-  "906d5283d042ed5f": [["active"], " active · ", ["settled"], " done"],
-  "d2d6a598d5127b97": [["settled"], "/", ["total"], " settled"],
-  "52bc8b6e055ba429": "Collapse workflow",
-  "cf55fbb2a28491a4": "Unknown tok",
-  "4af26deafc330aa9": [["count"], " settled"],
-  "f913056e7e8d2dc1": "Historical",
   "97191f1e78bad2dc": "Could not load the script.",
   "5a0125dd9241cdec": "Loading…",
   "2b787bbce1c2dfe6": "script",
   "2a61b633ec5035a5": "No agents yet",
-  "5b70e05b29ba3bb2": "When this thread spawns subagents or runs a workflow, they show up here with live status, activity, and token usage.",
-  "7297946a4a7e998c": "Direct spawns",
   "10da7d087cc8511f": "Close",
   "68c3fc91482c027e": "Close (Esc)",
   "9cf217639b7829ef": "Toggle main sidebar",
@@ -7997,16 +7983,6 @@
   "bce508b952a81b57": [["title"], ": changes need attention"],
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "59e0c9a6a91c48b9": ["Close ", ["title"]],
-  "15281448a40f22c2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " agent working"],
-        "other": [["count"], " agents working"]
-      }
-    ]
-  ],
   "6e4a986b9b073dd8": ["Unmute ", ["title"]],
   "95a2c55a4faf398d": ["Mute ", ["title"]],
   "875970433cb2726c": "Device tab name",
@@ -30571,7 +30547,6 @@
   "0d8ca7cce51b46da": ["Open ", ["title"], " thread ›"],
   "e107f890fad72fd1": ["Open ", ["agent"], " thread"],
   "70c3dc8aff6c1c57": "Open child thread ›",
-  "64667f18b8695f51": "Open Agents panel ›",
   "fe219642547fa0bf": "Run in terminal",
   "7cb560856e79d0e3": "Hide source",
   "d640091c26cf252c": "Video",
@@ -36617,5 +36592,6 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "6657bcbc04b46646": "Show subagents ›"
 }

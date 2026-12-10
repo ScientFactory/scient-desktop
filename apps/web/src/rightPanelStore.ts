@@ -64,7 +64,6 @@ const RIGHT_PANEL_KINDS = [
   "pull-requests",
   "subagents",
   "issue",
-  "agents",
   "scient",
   "thread",
   "linked-thread",
@@ -156,7 +155,6 @@ export type RightPanelSurface =
       key: string;
       url?: string;
     }
-  | { id: "agents"; kind: "agents" }
   | ScientRightPanelSurface
   /**
    * A thread of the panel's environment shown beside it: a side chat or a subagent. Which one is
@@ -454,8 +452,6 @@ const singletonSurface = (
       return { id: "files", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
-    case "agents":
-      return { id: "agents", kind };
     case "subagents":
       return { id: "subagents", kind };
     case "device":
@@ -898,8 +894,6 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       const decoded = decodeThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
                     }
-                    // SCIENT-FORK: Agents opens fresh; a saved tab is not restored.
-                    if (kind === "agents") return [];
                     // Also drops kinds this build does not know, such as one a newer build saved.
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
                     if (surface.kind === "linked-thread") {

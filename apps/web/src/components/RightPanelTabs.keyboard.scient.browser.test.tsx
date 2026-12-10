@@ -74,8 +74,6 @@ async function renderPanel(
       onAddFiles={addFiles}
       onAddPullRequest={noop}
       onAddPullRequests={noop}
-      onAddAgents={noop}
-      agentsAvailable={false}
       onAddSources={noop}
       onAddCompute={noop}
       sourcesAvailable={false}

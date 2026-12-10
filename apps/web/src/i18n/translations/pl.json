@@ -7446,14 +7446,10 @@
   "77494a56d6315a2e": "Klonowanie przez",
   "1c7a3992dd8e38af": "Kopiuj ignorowane pliki",
   "8b63284758a66673": "Wybrane pliki zostaną skopiowane po zakończeniu klonowania. Pliki środowiska mogą zawierać poświadczenia; wybieraj tylko pliki, które chcesz udostępnić temu komputerowi. Foldery ignorowane przez git w całości, jak node_modules, są pomijane.",
-  "dba5efcbb159aff7": "Pracuje",
-  "0b719a05fd20b8bb": "Bezczynny · można wznowić",
   "3dd89098d00a2a94": "Ukończone",
   "af243337a4545a6c": "Niepowodzenie",
   "857c2e071f7d14c7": "Zatrzymano",
-  "32608a6fee155058": "Bezczynny",
   "aad3ee59843cc118": [["tokens"], " tok"],
-  "1d6547be7ebc8197": "Nieznana liczba tokenów",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -7466,22 +7462,12 @@
       }
     ]
   ],
-  "7cf2e718979a07e2": ["Uruchomienie: ", ["number"]],
   "7cdf580fbe1762e5": "Zamknij skrypt",
   "6581c86ac0155df4": "… (obcięte)",
-  "708b5567766adc1b": "oczekuje",
-  "906d5283d042ed5f": [["active"], " aktywne · ", ["settled"], " zakończone"],
-  "d2d6a598d5127b97": [["settled"], "/", ["total"], " zakończone"],
-  "52bc8b6e055ba429": "Zwiń przepływ pracy",
-  "cf55fbb2a28491a4": "Brak danych o tokenach",
-  "4af26deafc330aa9": [["count"], " zakończone"],
-  "f913056e7e8d2dc1": "Historyczne",
   "97191f1e78bad2dc": "Nie udało się załadować skryptu.",
   "5a0125dd9241cdec": "Wczytywanie…",
   "2b787bbce1c2dfe6": "skrypt",
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
-  "5b70e05b29ba3bb2": "Gdy ten wątek uruchomi subagenty lub przepływ pracy, pojawią się tutaj z bieżącym statusem, aktywnością i zużyciem tokenów.",
-  "7297946a4a7e998c": "Bezpośrednie uruchomienia",
   "10da7d087cc8511f": "Zamknij",
   "68c3fc91482c027e": "Zamknij (Esc)",
   "9cf217639b7829ef": "Przełącz główny pasek boczny",
@@ -8673,18 +8659,6 @@
   "bce508b952a81b57": [["title"], ": zmiany wymagają uwagi"],
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "59e0c9a6a91c48b9": ["Zamknij ", ["title"]],
-  "15281448a40f22c2": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " agenci pracują"],
-        "many": [["count"], " agentów pracuje"],
-        "one": [["count"], " agent pracuje"],
-        "other": [["count"], " agenta pracuje"]
-      }
-    ]
-  ],
   "6e4a986b9b073dd8": ["Wznów dźwięk ", ["title"]],
   "95a2c55a4faf398d": ["Wycisz ", ["title"]],
   "875970433cb2726c": "Nazwa karty urządzenia",
@@ -29519,7 +29493,6 @@
   "0d8ca7cce51b46da": ["Otwórz wątek: ", ["title"], " ›"],
   "e107f890fad72fd1": ["Otwórz wątek: ", ["agent"]],
   "70c3dc8aff6c1c57": "Otwórz wątek subagenta ›",
-  "64667f18b8695f51": "Otwórz panel agentów ›",
   "fe219642547fa0bf": "Uruchom w terminalu",
   "7cb560856e79d0e3": "Ukryj źródło",
   "d640091c26cf252c": "Video",
@@ -35801,5 +35774,6 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "6657bcbc04b46646": "Pokaż subagentów ›"
 }

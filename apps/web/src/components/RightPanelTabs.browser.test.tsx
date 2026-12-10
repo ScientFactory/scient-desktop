@@ -63,8 +63,7 @@ function panel(activeSurface: RightPanelSurface) {
     onAddFiles: noop,
     onAddPullRequest: noop,
     onAddPullRequests: noop,
-    // SCIENT-FORK:START — Scient's agents, sources and Compute tabs.
-    onAddAgents: noop,
+    // SCIENT-FORK:START — Scient's sources and Compute tabs.
     onAddSources: noop,
     onAddCompute: noop,
     // SCIENT-FORK:END
@@ -75,8 +74,7 @@ function panel(activeSurface: RightPanelSurface) {
     filesAvailable: true,
     pullRequestAvailable: true,
     pullRequestsAvailable: true,
-    // SCIENT-FORK:START — Scient's agents, sources and Compute tabs.
-    agentsAvailable: true,
+    // SCIENT-FORK:START — Scient's sources and Compute tabs.
     sourcesAvailable: true,
     computeAvailable: true,
     // SCIENT-FORK:END

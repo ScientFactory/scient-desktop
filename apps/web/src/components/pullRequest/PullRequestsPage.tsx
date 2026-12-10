@@ -1692,7 +1692,6 @@ export function PullRequestsPage() {
             onAddFiles={() => undefined}
             onAddPullRequest={() => undefined}
             onAddPullRequests={() => undefined}
-            onAddAgents={() => undefined}
             onAddSources={() => undefined}
             onAddCompute={() => undefined}
             onAddDevice={() => undefined}
@@ -1702,7 +1701,6 @@ export function PullRequestsPage() {
             filesAvailable={false}
             pullRequestAvailable={false}
             pullRequestsAvailable={false}
-            agentsAvailable={false}
             sourcesAvailable={false}
             computeAvailable={false}
             deviceAvailable={false}
