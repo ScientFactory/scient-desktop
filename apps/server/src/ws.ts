@@ -325,6 +325,7 @@ import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import { userMessageSignals } from "./telemetry/UserMessageSignals.ts";
+import { userMessageLanguage } from "./telemetry/UserMessageLanguage.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -2227,6 +2228,7 @@ export const layerWsRpc = (
                   ...originProps,
                   // SCIENT-FORK: the message's length and frustration signals, never its text.
                   ...userMessageSignals(command.text),
+                  ...userMessageLanguage(command.text),
                 })
               : Effect.void,
             usage === undefined
@@ -3542,6 +3544,7 @@ export const layerWsRpc = (
                                     ...originProps,
                                     // SCIENT-FORK: the message's length and frustration signals.
                                     ...userMessageSignals(input.initialMessage.text),
+                                    ...userMessageLanguage(input.initialMessage.text),
                                   }),
                             ),
                             Effect.ignore,

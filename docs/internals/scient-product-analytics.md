@@ -122,6 +122,31 @@ Revision 12 adds what update downloads transferred, slower startup buckets, upda
 and `app.install.timing`; the gateway accepts them unchanged.
 Legacy events may omit `contractRevision`; new events carry the revision.
 
+### Conversation language
+
+New client message submissions and initial messages on new client-launched threads add locally
+detected language categories to `client.turn.requested`. Detection runs on the user's server with
+TinyLD 1.3.4; its models are bundled, with no external detection request. Existing command replay
+and resumed-launch handling prevent those retries from recording another submission. Assistant
+responses, provider continuations and scheduled prompts do not use these client call sites.
+
+`messageLanguage` is an ISO language code, `mixed` or `unknown`. `messageLanguages` lists detected
+codes, so an installation can count in several language audiences; those audiences must not be
+added to obtain unique people. `messageLanguageVersion: 1` identifies this classifier. Aggregate
+by language and installation/day, keeping unknowns and the total number of classified submissions
+visible. Earlier builds omit these fields, and historical messages are not reprocessed.
+
+The classifier samples at most 16,384 source characters and 8,192 characters of Markdown prose,
+excluding fenced/inline code, math, HTML, links and path/email tokens. It requires at least 20
+letters and a clear detector result; short or uncertain text becomes unknown. Substantial
+sentences and script groups can establish mixed use when at least two confidently detected
+languages each have a sample covering 20% of the prose's letters. Incidental code identifiers do
+not establish another language. This is an estimate of message language, independent of the
+interface, operating-system locale and text-direction preference. Only the categories leave the
+server; prose and detector scores are discarded. A parser or detector error also becomes unknown
+so telemetry cannot fail an accepted submission. The existing analytics availability and outbox
+rules apply. These additional fields use the open wire contract and require no gateway deployment.
+
 The conformance corpus contains ordinary and hostile-input cases for each
 event with a normalizer. Each event's ordinary case supplies only the fields its normalizer uses;
 `passthrough` cases show fields the server records today with no normalizer. Regenerate and compare both repositories from the desktop root:
