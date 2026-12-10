@@ -258,7 +258,8 @@ export function ThreadPodcastComposer({
         material,
       });
       const writePart = async (task: string) => {
-        const prompt = task + "\n\n" + guidance;
+        // Shared sources first: each section's request repeats them as a cacheable prefix.
+        const prompt = guidance + "\n\n" + task;
         if (prompt.length > 200_000)
           throw new Error(gt`Select fewer sources or a shorter passage.`);
         writing.signal.throwIfAborted();
