@@ -11,7 +11,18 @@ import {
   ThreadId,
   defaultAccountControls,
 } from "@t3tools/contracts";
-import { Clock, DateTime, Deferred, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect";
+import {
+  Clock,
+  DateTime,
+  Deferred,
+  Effect,
+  Fiber,
+  Option,
+  Queue,
+  Redacted,
+  Schema,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
@@ -1138,40 +1149,55 @@ describe("AccountsService code sources", () => {
     }),
   );
 
-  it.effect("settles when a subscriber takes a snapshot on every change", () =>
+  it.effect("publishes nothing for a read that changed nothing, though a subscriber reads on", () =>
     Effect.gen(function* () {
+      type Listed = ReadonlyArray<{
+        id: string;
+        kind: "whatsapp";
+        name: string;
+        state: "ready" | "not-linked";
+      }>;
+      const ready: Listed = [
+        { id: "whatsapp", kind: "whatsapp", name: "WhatsApp", state: "ready" },
+      ];
+      const unlinked: Listed = [{ ...ready[0]!, state: "not-linked" }];
       const { service } = yield* makeHarness();
-      let reads = 0;
+      // Answered at once until `gated`; then each read waits for the test to answer it.
+      let gated = false;
+      const reads = yield* Queue.unbounded<Deferred.Deferred<Listed>>();
       yield* service.registerCodeReader({
-        sources: Effect.sync(() => {
-          reads++;
-          return [
-            {
-              id: "whatsapp",
-              kind: "whatsapp" as const,
-              name: "WhatsApp",
-              state: "ready" as const,
-            },
-          ];
-        }),
+        sources: Effect.suspend(() =>
+          gated
+            ? Effect.gen(function* () {
+                const answer = yield* Deferred.make<Listed>();
+                yield* Queue.offer(reads, answer);
+                return yield* Deferred.await(answer);
+              })
+            : Effect.succeed(ready),
+        ),
         read: () => Effect.succeed([]),
       });
+      const seen = yield* Queue.unbounded<AccountsSnapshot>();
       yield* service.changes.pipe(
-        Stream.runForEach(() => service.snapshot),
+        Stream.runForEach((snapshot) =>
+          Queue.offer(seen, snapshot).pipe(Effect.andThen(service.snapshot)),
+        ),
         Effect.forkChild,
       );
       yield* snapshotWhen(
         service,
         ({ connectedCodeSources }) => connectedCodeSources !== undefined,
       );
-      yield* service.save(website());
-      const turns = Effect.forEach(Array.from({ length: 50 }), () => Effect.yieldNow, {
-        discard: true,
-      });
-      yield* turns;
-      const settled = reads;
-      yield* turns;
-      expect(reads).toBe(settled);
+      gated = true;
+      yield* service.snapshot;
+      const same = yield* Queue.take(reads);
+      yield* Queue.clear(seen);
+      yield* Deferred.succeed(same, ready);
+      // The next read starts only once the one before has ended, published or not.
+      yield* service.snapshot;
+      yield* Deferred.succeed(yield* Queue.take(reads), unlinked);
+      const next = yield* Queue.take(seen);
+      expect(next.connectedCodeSources?.map(({ state }) => state)).toEqual(["not-linked"]);
     }),
   );
 });
