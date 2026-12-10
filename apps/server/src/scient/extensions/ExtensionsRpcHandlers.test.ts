@@ -12,6 +12,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
@@ -121,21 +122,29 @@ it.effect("follows a replaced instance to its new store's changes", () =>
     assert.equal(yield* Ref.get(oldReads), 1);
     assert.equal(yield* Ref.get(newReads), 1);
 
-    // Another subscription (a reopened page, a second client) does not read the generation again.
-    const attached = yield* Queue.unbounded<void>();
-    yield* followProviderStoreChanges({
-      providerRegistry: {
-        getProviders: Effect.succeed([provider("agy", "antigravity")]),
-        getProviderPluginActionsForInstance: () =>
-          Queue.offer(attached, undefined).pipe(Effect.as(current)),
-      },
-      generations: { subscribeChanges: PubSub.subscribe(generations) },
-      notify: Effect.void,
+    // Reopening (a reopened page, a second client) reads the generation again only once its last
+    // read is older than the freshness window: changes made outside Scient announce nothing.
+    const reopen = Effect.gen(function* () {
+      const attached = yield* Queue.unbounded<void>();
+      yield* followProviderStoreChanges({
+        providerRegistry: {
+          getProviders: Effect.succeed([provider("agy", "antigravity")]),
+          getProviderPluginActionsForInstance: () =>
+            Queue.offer(attached, undefined).pipe(Effect.as(current)),
+        },
+        generations: { subscribeChanges: PubSub.subscribe(generations) },
+        notify: Effect.void,
+      });
+      yield* Queue.take(attached);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
     });
-    yield* Queue.take(attached);
-    yield* Effect.yieldNow;
-    yield* Effect.yieldNow;
+    yield* TestClock.adjust("59 seconds");
+    yield* reopen;
     assert.equal(yield* Ref.get(newReads), 1);
+    yield* TestClock.adjust("1 second");
+    yield* reopen;
+    assert.equal(yield* Ref.get(newReads), 2);
   }).pipe(Effect.scoped),
 );
 

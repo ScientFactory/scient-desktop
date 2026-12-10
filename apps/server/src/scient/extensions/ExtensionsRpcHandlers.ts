@@ -13,8 +13,10 @@ import {
   WS_METHODS,
   WsExtensionsRpcGroup,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -170,16 +172,23 @@ export const validateConnectorAgents = Effect.fn("ExtensionsRpc.validateConnecto
   },
 );
 
+/** A generation's inventory read this recently is not read again when Extensions reopens. */
+const INVENTORY_READ_FRESH_MS = 60_000;
+
 /**
- * Generations whose inventory a subscription already read. Weak, so a retired generation is
- * released; process-wide, so reopening Extensions or another client does not read it again.
+ * Per generation: when its last read by a subscription succeeded, and whether one is running.
+ * Weak, so a retired generation is released; process-wide, so concurrent clients share reads.
  */
-const inventoryRead = new WeakSet<ProviderPluginActions>();
+const inventoryReads = new WeakMap<
+  ProviderPluginActions,
+  { readonly readAt: number | undefined; readonly reading: boolean }
+>();
 
 /**
  * Announces each provider store's own changes for as long as the caller's scope is open, following
- * every instance replacement to its new store. Each generation's inventory is read once, by the
- * first subscription that sees it; later freshness comes from the provider's own change paths.
+ * every instance replacement to its new store. Opening it reads each generation's inventory unless
+ * a read is running or succeeded within INVENTORY_READ_FRESH_MS, so changes made outside Scient
+ * (which announce nothing) show on a later visit without every visit re-reading.
  */
 export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProviderStoreChanges")(
   function* (input: {
@@ -202,11 +211,26 @@ export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProvide
         );
         if (!actions) continue;
         if (actions.store?.changes) stores.push(actions.store.changes);
-        if (actions.refreshInventory && !inventoryRead.has(actions)) {
-          inventoryRead.add(actions);
+        const last = inventoryReads.get(actions);
+        const now = yield* Clock.currentTimeMillis;
+        if (
+          actions.refreshInventory &&
+          !last?.reading &&
+          (last?.readAt === undefined || now - last.readAt >= INVENTORY_READ_FRESH_MS)
+        ) {
+          inventoryReads.set(actions, { readAt: last?.readAt, reading: true });
           yield* actions.refreshInventory({ force: false }).pipe(
-            // A read that failed or was cut short is left to the next subscription.
-            Effect.onError(() => Effect.sync(() => inventoryRead.delete(actions))),
+            // A read that failed or was cut short keeps the last success time.
+            Effect.onExit((exit) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.map((at) =>
+                  inventoryReads.set(actions, {
+                    readAt: Exit.isSuccess(exit) ? at : last?.readAt,
+                    reading: false,
+                  }),
+                ),
+              ),
+            ),
             Effect.ignore,
             Effect.forkIn(scope),
           );
