@@ -269,6 +269,69 @@ describe("page-owned provider inventory", () => {
     request.dispose();
   });
 
+  it("keeps an agent's scan when an older reply that omits it answers last", async () => {
+    const claude = ProviderInstanceId.make("claude");
+    const agent = (
+      id: ProviderInstanceId,
+      scans: ReadonlyArray<ServerProviderWorkspaceSnapshot>,
+    ) => ({
+      ...provider(scans),
+      instanceId: id,
+    });
+    const output = views();
+    const replies = new Map<string, PromiseWithResolvers<{ providers: ServerProvider[] }>>();
+    const bothAsked = Promise.withResolvers<void>();
+    let retained: RetainedProviderInventory | undefined;
+    const request = createProviderInventoryRequest({
+      roots: new Set(["/r"]),
+      publish: output.publish,
+      retain: (inventory) => {
+        retained = inventory;
+      },
+      read: (input) => {
+        if (!input.cwd)
+          return Promise.resolve({ providers: [agent(instanceId, []), agent(claude, [])] });
+        const reply = Promise.withResolvers<{ providers: ServerProvider[] }>();
+        replies.set(input.instanceId!, reply);
+        if (replies.size === 2) bothAsked.resolve();
+        return reply.promise;
+      },
+    });
+    const reading = request.refresh(null);
+    await bothAsked.promise;
+    // Claude's scan answers first; Codex's reply, answered before Claude's scan finished, last.
+    replies.get(claude)!.resolve({
+      providers: [agent(instanceId, []), agent(claude, [snapshot("/r")])],
+    });
+    replies.get(instanceId)!.resolve({
+      providers: [agent(instanceId, [snapshot("/r")]), agent(claude, [])],
+    });
+    await reading;
+    expect(output.last().phase).toBe("ready");
+    for (const entry of output.last().providers)
+      expect(entry.workspaceSnapshots?.map((scan) => scan.cwd)).toEqual(["/r"]);
+    expect(retained?.providers).toEqual(output.last().providers);
+    request.dispose();
+  });
+
+  it("keeps an inventory with an unanswered root for this visit only", async () => {
+    let retained: RetainedProviderInventory | undefined;
+    const request = createProviderInventoryRequest({
+      roots: new Set(["/r"]),
+      publish: () => {},
+      retain: (inventory) => {
+        retained = inventory;
+      },
+      read: async (input) => {
+        const { plugins: _plugins, ...unlisted } = snapshot("/r");
+        return { providers: [provider(input.cwd ? [unlisted] : [])] };
+      },
+    });
+    await request.refresh(null);
+    expect(retained).toBeUndefined();
+    request.dispose();
+  });
+
   it("shows a recent inventory again without reading, and reads only for a newer revision", async () => {
     const roots = new Set(["/a", "/b"]);
     let clock = 1_000;

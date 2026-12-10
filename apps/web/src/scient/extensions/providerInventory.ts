@@ -29,8 +29,9 @@ export function providerInventoryScope(providers: ReadonlyArray<ServerProvider>)
 }
 
 /**
- * Missing retained snapshots mean eviction, not an authoritative empty plugin list. Replies to
- * concurrent reads land in any order, so an older scan never replaces a newer one.
+ * Missing retained snapshots mean eviction or a reply from before the scan, not an authoritative
+ * empty plugin list: within one inventory generation a reply only adds or replaces scans, and an
+ * older scan never replaces a newer one. Only a new generation resets them.
  */
 export function mergeProviderInventory(
   previous: ReadonlyArray<ServerProvider>,
@@ -40,12 +41,11 @@ export function mergeProviderInventory(
   return incoming.map((provider) => {
     const prior = previous.find((entry) => entry.instanceId === provider.instanceId);
     const snapshots = new Map(
-      (provider.workspaceSnapshots?.length &&
-      prior?.nativeInventoryGeneration === provider.nativeInventoryGeneration
-        ? prior?.workspaceSnapshots
+      (prior?.nativeInventoryGeneration === provider.nativeInventoryGeneration
+        ? (prior?.workspaceSnapshots ?? [])
         : []
       )
-        ?.filter((snapshot) => roots.has(snapshot.cwd))
+        .filter((snapshot) => roots.has(snapshot.cwd))
         .map((snapshot) => [snapshot.cwd, snapshot]),
     );
     for (const snapshot of provider.workspaceSnapshots ?? []) {
@@ -195,7 +195,8 @@ export function createProviderInventoryRequest({
         );
       }
     }
-    if (!disposed && received && errors.size === 0)
+    // Only an inventory every agent and root answered is shown again on a later visit.
+    if (!disposed && received && errors.size === 0 && !hasUnknownInventory(providers, roots))
       retain?.({ providers, revision: lastRevision, readAt: now() });
     emit(false);
   };
