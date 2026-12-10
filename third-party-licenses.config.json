@@ -70,15 +70,9 @@
       }
     },
     {
-      "name": "@img/sharp-libvips-linux-x64",
+      "repositoryUrl": "https://github.com/lovell/sharp-libvips",
       "version": "1.2.4",
-      "sourceUrl": "https://www.npmjs.com/package/@img/sharp-libvips-linux-x64/v/1.2.4",
-      "noticeFile": "third-party-licenses/sharp-libvips-1.2.4.txt"
-    },
-    {
-      "name": "@img/sharp-libvips-linuxmusl-x64",
-      "version": "1.2.4",
-      "sourceUrl": "https://www.npmjs.com/package/@img/sharp-libvips-linuxmusl-x64/v/1.2.4",
+      "sourceUrl": "https://github.com/lovell/sharp-libvips/tree/v1.2.4",
       "noticeFile": "third-party-licenses/sharp-libvips-1.2.4.txt"
     },
     {
