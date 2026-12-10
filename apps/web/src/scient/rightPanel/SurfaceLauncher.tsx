@@ -49,7 +49,6 @@ export interface ScientSurfaceLauncherProps {
   readonly onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   readonly onAddSources: () => void;
   readonly onAddPodcast?: (() => void) | undefined;
-  readonly onAddRecordings?: (() => void) | undefined;
   readonly onAddCompute: () => void;
   readonly onAddTerminal: () => void;
   readonly onAddDiff: () => void;
@@ -254,7 +253,7 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
       label: gt`Collections`,
       icon: LayoutGrid,
       shortcut: "S",
-      available: props.sourcesAvailable || Boolean(props.onAddRecordings || props.onAddPodcast),
+      available: props.sourcesAvailable || Boolean(props.onAddPodcast),
       unavailableHint: gt`Available inside a project.`,
       onClick: () => document.getElementById(collectionsTriggerId)?.click(),
     },
@@ -364,7 +363,6 @@ export function ScientSurfaceLauncher(props: ScientSurfaceLauncherProps) {
                 <CollectionMenuItems
                   onLibrary={props.sourcesAvailable ? pick(props.onAddSources) : undefined}
                   onPodcasts={props.onAddPodcast ? pick(props.onAddPodcast) : undefined}
-                  onSessions={props.onAddRecordings ? pick(props.onAddRecordings) : undefined}
                 />
               </MenuPopup>
             </Menu>
