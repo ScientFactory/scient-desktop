@@ -133,6 +133,7 @@ import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -4266,7 +4267,8 @@ const make = Effect.gen(function* () {
             isThreadManagementError(error)
               ? threadManagementFailure(error)
               : error._tag === "OrchestratorSteerBlockedByQuestionError"
-                ? failure("thread_not_sendable", error.message)
+                ? // SCIENT-FORK: the recovery names Scient's tools.
+                  failure("thread_not_sendable", scientAgentCopy(error.message))
                 : failure(
                     "orchestration_error",
                     `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,

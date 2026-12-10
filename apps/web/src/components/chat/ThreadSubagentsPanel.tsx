@@ -288,7 +288,7 @@ function SubagentRowLayout(props: {
         <span
           aria-hidden
           className="pointer-events-none absolute top-0 h-1/2 w-2 rounded-es-sm border-b border-s border-border/70"
-          style={{ left: `${1.25 + (clampedDepth - 1) * 1.25}rem` }}
+          style={{ insetInlineStart: `${1.25 + (clampedDepth - 1) * 1.25}rem` }}
         />
       ) : null}
       {props.tooltip ? (
