@@ -91,6 +91,14 @@ import {
   toSubagentElapsedInput,
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
+// SCIENT-FORK:START — reported effort, tokens and workflow scripts, from Scient's former Agents panel.
+import {
+  SubagentRowReport,
+  SubagentsTokenTotal,
+  WorkflowScriptToggle,
+  subagentReport,
+} from "~/scient/subagents/SubagentsTabExtras";
+// SCIENT-FORK:END
 
 const ROW_CLASS =
   "group/subagent-row relative flex w-full items-center gap-2.5 rounded-md py-1.5 pe-1.5 text-start transition-colors hover:bg-accent/60";
@@ -493,6 +501,9 @@ function SubagentRowItem(props: {
         ? childShell.latestVisibleMessage.text
         : null),
   );
+  // SCIENT-FORK:START — the subagent's reported effort and tokens.
+  const report = subagentReport(workflowGroup?.workflow ?? subagent);
+  // SCIENT-FORK:END
   const timing = toSubagentElapsedInput(row);
   const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
   const stopTarget = resolvePanelSubagentStopTarget({
@@ -524,6 +535,9 @@ function SubagentRowItem(props: {
             ? (member.error ?? member.result ?? member.progress)
             : member.progress,
         );
+        // SCIENT-FORK:START — the member's reported effort and tokens.
+        const memberReport = subagentReport(member);
+        // SCIENT-FORK:END
         const descendants =
           memberThreadId !== null ? (ctx.workflowMemberDescendants.get(memberThreadId) ?? []) : [];
         return (
@@ -553,18 +567,27 @@ function SubagentRowItem(props: {
                     )}
                   </span>
                 }
+                // SCIENT-FORK:START — the member's reported effort and tokens.
                 meta={
-                  detail ? (
-                    <span
-                      className={cn(
-                        "min-w-0 flex-1 truncate",
-                        memberFailed ? "text-destructive/90" : "text-muted-foreground/85",
-                      )}
-                    >
-                      {detail}
-                    </span>
+                  detail || memberReport ? (
+                    <>
+                      {memberReport ? (
+                        <SubagentRowReport report={memberReport} separated={false} />
+                      ) : null}
+                      {detail ? (
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 truncate",
+                            memberFailed ? "text-destructive/90" : "text-muted-foreground/85",
+                          )}
+                        >
+                          {memberReport ? `· ${detail}` : detail}
+                        </span>
+                      ) : null}
+                    </>
                   ) : null
                 }
+                // SCIENT-FORK:END
                 triggerProps={openTrigger(memberThreadId)}
                 tooltip={
                   providerInstanceId ? (
@@ -647,10 +670,14 @@ function SubagentRowItem(props: {
             timing={timing}
           />
         }
+        // SCIENT-FORK:START — the subagent's reported effort and tokens.
         meta={
-          modelLabel || branchLabel || preview ? (
+          modelLabel || branchLabel || report || preview ? (
             <>
               {modelLabel ? <span className="shrink-0">{modelLabel}</span> : null}
+              {report ? (
+                <SubagentRowReport report={report} separated={Boolean(modelLabel)} />
+              ) : null}
               {branchLabel ? (
                 <span className="inline-flex min-w-0 max-w-28 shrink-0 items-center gap-0.5 font-mono">
                   <GitBranchIcon aria-hidden className="size-2.5 shrink-0" />
@@ -664,12 +691,13 @@ function SubagentRowItem(props: {
                     failed ? "text-destructive/90" : "text-muted-foreground/85",
                   )}
                 >
-                  {modelLabel || branchLabel ? `· ${preview}` : preview}
+                  {modelLabel || branchLabel || report ? `· ${preview}` : preview}
                 </span>
               ) : null}
             </>
           ) : null
         }
+        // SCIENT-FORK:END
         updatedAt={!active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}
         triggerProps={openTrigger(childThreadId)}
         tooltip={
@@ -766,6 +794,14 @@ function SubagentRowItem(props: {
 
       {workflowGroup !== null && workflowExpanded && providerInstanceId ? (
         <div className="flex flex-col">
+          {/* SCIENT-FORK:START — the workflow's script. */}
+          <WorkflowScriptToggle
+            environmentId={ctx.threadRef.environmentId}
+            threadId={row.parentThreadId}
+            workflow={workflowGroup.workflow}
+            indent={`${0.5 + Math.min(depth + 1, 3) * 1.25}rem`}
+          />
+          {/* SCIENT-FORK:END */}
           {phases.map((phase) => {
             const isOpen = phaseOpen.get(phase.index) ?? phase.state === "running";
             return (
@@ -987,6 +1023,9 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 },
               )}`}
             </span>
+            {/* SCIENT-FORK:START — every token the thread's subagents reported. */}
+            <SubagentsTokenTotal projection={projection} />
+            {/* SCIENT-FORK:END */}
           </footer>
         </div>
       </PanelCtx>

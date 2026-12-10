@@ -280,7 +280,7 @@ interface MessagesTimelineProps {
   ) => boolean;
   // SCIENT-FORK:START — agent-spawn rows read the agent panel model.
   agentPanelModel?: AgentPanelModel;
-  onOpenAgents?: () => void;
+  onOpenSubagents?: (() => void) | undefined;
   // SCIENT-FORK:END
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
@@ -448,7 +448,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onCiteAssistantText,
   // SCIENT-FORK:START
   agentPanelModel,
-  onOpenAgents = NOOP_OPEN_AGENTS,
+  onOpenSubagents,
   // SCIENT-FORK:END
   onReplyToResponse,
   isWorking,
@@ -1825,7 +1825,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleSpawnRow,
     agentPanelModel: agentPanelModel ?? EMPTY_AGENT_PANEL_MODEL,
     expandedSpawnEntryIds: paintedExpandedSpawnEntryIds,
-    onOpenAgents,
+    onOpenSubagents,
     // SCIENT-FORK:END
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
     retryableWorkspacePreparationRunIds,
@@ -2848,8 +2848,6 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
 }
 
 const EMPTY_AGENT_PANEL_MODEL = emptyAgentPanelModel();
-
-const NOOP_OPEN_AGENTS = () => {};
 
 function ForkMarkerTimelineRow({
   row,

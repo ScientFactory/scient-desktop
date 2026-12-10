@@ -60,7 +60,6 @@ import {
 } from "~/scient/fork/chatViewFork";
 import type { ReadingHistoryPage } from "./chat/readerScrolling";
 import { useProjectScriptAutoPreview } from "./preview/useProjectScriptAutoPreview";
-import { AgentsPanel } from "./AgentsPanel";
 import {
   useFilePresentationRequestHandlers,
   useScientRightPanelOpeners,
@@ -2061,7 +2060,7 @@ function ChatViewContent(props: ChatViewProps) {
   // explainable rather than silent.
   const fileHistoryIssue = findFileHistoryIssue(turnDiffSummaries);
   // SCIENT-FORK:END
-  // SCIENT-FORK:START — the agents panel model.
+  // SCIENT-FORK:START — the agent-spawn rows' model.
   const agentPanelModel = deriveAgentPanelModel(serverProjection);
   // SCIENT-FORK:END
   const serverThreadId = serverThread?.id;
@@ -2894,7 +2893,6 @@ function ChatViewContent(props: ChatViewProps) {
   // SCIENT-FORK:START — openers for the right-panel surfaces Scient adds.
   const {
     addNewTabSurface,
-    addAgentsSurface,
     addDocumentsSurface,
     addSourcesSurface,
     addComputeSurface,
@@ -4693,14 +4691,8 @@ function ChatViewContent(props: ChatViewProps) {
   };
 
   const rightPanelContent = activeThreadRef ? (
-    // SCIENT-FORK:START — the agents panel and Scient-owned surfaces render from their modules.
-    renderedRightPanelSurface?.kind === "agents" ? (
-      <AgentsPanel
-        model={agentPanelModel}
-        environmentId={activeThreadRef.environmentId}
-        threadId={activeThreadRef.threadId}
-      />
-    ) : renderedRightPanelSurface?.kind === "scient" ? (
+    // SCIENT-FORK:START — Scient-owned surfaces render from their modules.
+    renderedRightPanelSurface?.kind === "scient" ? (
       <ScientRightPanelContent
         surface={renderedRightPanelSurface}
         activeThreadRef={activeThreadRef}
@@ -5010,9 +5002,11 @@ function ChatViewContent(props: ChatViewProps) {
                   respondingRequestIds={respondingRequestIds}
                   onRespondToApproval={onRespondToApprovalStable}
                   canOperateThread={canOperateThread}
-                  // SCIENT-FORK:START — the agents panel.
+                  // SCIENT-FORK:START — agent-spawn rows.
                   agentPanelModel={agentPanelModel}
-                  onOpenAgents={addAgentsSurface}
+                  onOpenSubagents={
+                    subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined
+                  }
                   // SCIENT-FORK:END
                   threadDetailRef={routeThreadDetailRef}
                   entriesInput={timelineEntriesInput}
@@ -5773,7 +5767,6 @@ function ChatViewContent(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
-          onAddAgents={addAgentsSurface}
           onAddSources={addSourcesSurface}
           onAddRecordings={
             activeProject &&
@@ -5802,8 +5795,6 @@ function ChatViewContent(props: ChatViewProps) {
           filesAvailable={activeWorkspaceRoot !== undefined}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
-          agentsAvailable
-          liveAgentCount={agentPanelModel.liveCount}
           sourcesAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
           computeAvailable={activeProject !== null && activeWorkspaceRoot !== undefined}
           deviceAvailable={activeThreadRef !== null}
