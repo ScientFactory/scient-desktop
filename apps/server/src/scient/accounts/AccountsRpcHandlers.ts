@@ -244,6 +244,19 @@ export const makeAccountsRpcHandlers = ({
       ...(variant === undefined ? {} : { variant }),
       ...(surface === undefined ? {} : { surface }),
     });
+  /** Right after start, key consumers wait for Accounts' first read of them, for at most 10 s. */
+  const consumersKnown = accounts.snapshot.pipe(
+    Effect.filterOrElse(
+      (snapshot) => snapshot.keyConsumersIncomplete !== true,
+      (snapshot) =>
+        accounts.changes.pipe(
+          Stream.filter((next) => next.keyConsumersIncomplete !== true),
+          Stream.runHead,
+          Effect.timeoutOption("10 seconds"),
+          Effect.map((read) => Option.getOrElse(Option.flatten(read), () => snapshot)),
+        ),
+    ),
+  );
   /** A key saved over while custom models, transcription or agents still use it. */
   const keyReplaced = (input: AccountSaveInput) => {
     const accountId = input.accountId;
@@ -251,7 +264,7 @@ export const makeAccountsRpcHandlers = ({
       return Effect.void;
     const details = input.details;
     return withCredentialAnalytics((credentials) =>
-      accounts.snapshot.pipe(
+      consumersKnown.pipe(
         Effect.flatMap((snapshot) => {
           const use = keyConsumers(snapshot, accountId);
           return use.consumers === 0

@@ -11,7 +11,7 @@ import {
   ThreadId,
   defaultAccountControls,
 } from "@t3tools/contracts";
-import { Clock, DateTime, Deferred, Effect, Fiber, Redacted, Schema, Stream } from "effect";
+import { Clock, DateTime, Deferred, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
@@ -19,6 +19,7 @@ import {
   makeHarness,
   memoryStore,
   secretEquals,
+  snapshotWhen,
   syntheticValue,
   website,
 } from "./Accounts.testkit.ts";
@@ -920,7 +921,7 @@ describe("AccountsService renewal setting", () => {
 });
 
 describe("AccountsService code sources", () => {
-  it.effect("shows the code reader's latest answer on the next snapshot", () =>
+  it.effect("shows the code reader's latest answer once a snapshot has asked again", () =>
     Effect.gen(function* () {
       let readable = false;
       const { service } = yield* makeHarness({
@@ -928,10 +929,15 @@ describe("AccountsService code sources", () => {
           codesHost: Effect.sync(() => ({ computer: "Lab Mac", readable })),
         },
       });
-      expect((yield* service.snapshot).codeSourcesHost?.readable).toBe(false);
+      const asked = yield* snapshotWhen(service, (snapshot) => !!snapshot.codeSourcesHost);
+      expect(asked.codeSourcesHost?.readable).toBe(false);
       // regression: the row kept a denial for 30 s after a grant.
       readable = true;
-      expect((yield* service.snapshot).codeSourcesHost?.readable).toBe(true);
+      const granted = yield* snapshotWhen(
+        service,
+        (snapshot) => snapshot.codeSourcesHost?.readable === true,
+      );
+      expect(granted.codeSourcesHost?.computer).toBe("Lab Mac");
     }),
   );
 
@@ -984,13 +990,16 @@ describe("AccountsService code sources", () => {
       const { service } = yield* makeHarness();
       const read: Array<string> = [];
       yield* service.registerCodeReader(connectedReader(read));
-      expect((yield* service.snapshot).connectedCodeSources?.map(({ id, on }) => [id, on])).toEqual(
-        [
-          ["mailbox:con_outlook", false],
-          ["mailbox:con_gmail", false],
-          ["whatsapp", false],
-        ],
-      );
+      expect(
+        (yield* snapshotWhen(
+          service,
+          (snapshot) => snapshot.connectedCodeSources !== undefined,
+        )).connectedCodeSources?.map(({ id, on }) => [id, on]),
+      ).toEqual([
+        ["mailbox:con_outlook", false],
+        ["mailbox:con_gmail", false],
+        ["whatsapp", false],
+      ]);
       expect(yield* service.codeSourcesOn).toBe(false);
       expect(yield* service.readConnectedCodes(look)).toEqual([]);
       expect(read).toEqual([]);
@@ -1068,7 +1077,7 @@ describe("AccountsService code sources", () => {
       }),
   );
 
-  it.effect("saves and reads keys while a connected source hasn't answered a snapshot", () =>
+  it.effect("answers snapshots, saves and key reads while a connected source hasn't answered", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
       const asked = yield* Deferred.make<void>();
@@ -1076,8 +1085,8 @@ describe("AccountsService code sources", () => {
         sources: Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
         read: () => Effect.succeed([]),
       });
-      const shown = yield* service.snapshot.pipe(Effect.forkChild);
       yield* Deferred.await(asked);
+      expect((yield* service.snapshot).connectedCodeSources).toBeUndefined();
       const origin = "http://127.0.0.1:8080";
       const { accountId } = yield* service.save({
         name: "Synthetic model key",
@@ -1092,16 +1101,16 @@ describe("AccountsService code sources", () => {
       expect((yield* service.resolveCustomModelAccountKey(accountId, origin)).name).toBe(
         "Synthetic model key",
       );
-      expect(shown.pollUnsafe()).toBeUndefined();
-      // The reader's limit passes: the snapshot lists none of its sources.
+      expect((yield* service.snapshot).accounts.map((account) => account.accountId)).toContain(
+        accountId,
+      );
+      // The reader's limit passes: its read lists none of its sources.
       yield* TestClock.adjust("5 seconds");
-      const snapshot = yield* Fiber.join(shown);
-      expect(snapshot.connectedCodeSources).toBeUndefined();
-      expect(snapshot.accounts.map((account) => account.accountId)).toContain(accountId);
+      expect((yield* service.snapshot).connectedCodeSources).toBeUndefined();
     }),
   );
 
-  it.effect("publishes a connected source that appeared once a write has shown the last read", () =>
+  it.effect("publishes a connected source that appears after the last read", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
       let listed: ReadonlyArray<{
@@ -1114,17 +1123,55 @@ describe("AccountsService code sources", () => {
         sources: Effect.sync(() => listed),
         read: () => Effect.succeed([]),
       });
-      expect((yield* service.snapshot).connectedCodeSources).toBeUndefined();
+      yield* snapshotWhen(service, ({ keyConsumersIncomplete }) => !keyConsumersIncomplete);
       listed = [{ id: "whatsapp", kind: "whatsapp", name: "WhatsApp", state: "ready" }];
       const seen = yield* service.changes.pipe(
         Stream.filter((snapshot) => snapshot.connectedCodeSources !== undefined),
-        Stream.take(1),
-        Stream.runCollect,
+        Stream.runHead,
         Effect.forkChild,
       );
       yield* service.save(website());
-      const [published] = yield* Fiber.join(seen);
-      expect(published?.connectedCodeSources?.map(({ id }) => id)).toEqual(["whatsapp"]);
+      const published = yield* Fiber.join(seen);
+      expect(Option.getOrThrow(published).connectedCodeSources?.map(({ id }) => id)).toEqual([
+        "whatsapp",
+      ]);
+    }),
+  );
+
+  it.effect("settles when a subscriber takes a snapshot on every change", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      let reads = 0;
+      yield* service.registerCodeReader({
+        sources: Effect.sync(() => {
+          reads++;
+          return [
+            {
+              id: "whatsapp",
+              kind: "whatsapp" as const,
+              name: "WhatsApp",
+              state: "ready" as const,
+            },
+          ];
+        }),
+        read: () => Effect.succeed([]),
+      });
+      yield* service.changes.pipe(
+        Stream.runForEach(() => service.snapshot),
+        Effect.forkChild,
+      );
+      yield* snapshotWhen(
+        service,
+        ({ connectedCodeSources }) => connectedCodeSources !== undefined,
+      );
+      yield* service.save(website());
+      const turns = Effect.forEach(Array.from({ length: 50 }), () => Effect.yieldNow, {
+        discard: true,
+      });
+      yield* turns;
+      const settled = reads;
+      yield* turns;
+      expect(reads).toBe(settled);
     }),
   );
 });

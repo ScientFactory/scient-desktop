@@ -990,9 +990,9 @@ export const layer = Layer.effect(
     );
     const externalIdentities = Cache.get(externalIdentitiesCache, "github");
     /**
-     * What snapshots show of other services, read without the write permit (`snapshot` first; a
-     * publish shows the last read, then reads again and publishes once more if it changed). Until
-     * a first read, key consumers are marked incomplete.
+     * What snapshots show of other services, never read under the write permit or awaited by a
+     * snapshot: each shows the last read, then reads again and publishes once more if it changed.
+     * Read first at start; until that read ends, key consumers are marked incomplete.
      */
     const readShown = Effect.suspend(() =>
       Effect.all(
@@ -5141,6 +5141,7 @@ export const layer = Layer.effect(
       Effect.forever,
       Effect.forkIn(serviceScope),
     );
+    yield* refreshShown;
     const service = AccountsService.of({
       migrateCustomModelKeys: migrateOnUse,
       redactionValues: Effect.gen(function* () {
@@ -5446,11 +5447,7 @@ export const layer = Layer.effect(
           return chosen;
         }),
       ),
-      snapshot: Effect.flatMap(readShownNow, (changed) =>
-        locked(
-          Effect.tap(snapshotNow, (next) => (changed ? PubSub.publish(events, next) : Effect.void)),
-        ),
-      ),
+      snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
       apiKeys: locked(
         Effect.sync(() =>
           state.accounts.flatMap(({ summary }) =>
@@ -7654,7 +7651,7 @@ export const layer = Layer.effect(
       registerCodeReader: Effect.fn("AccountsService.registerCodeReader")((reader) =>
         Effect.sync(() => {
           codeReaders.push(reader);
-        }),
+        }).pipe(Effect.andThen(refreshShown)),
       ),
       readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")((look) =>
         state.codeSources?.whatsapp !== true && !state.codeSources?.mailboxes?.length
