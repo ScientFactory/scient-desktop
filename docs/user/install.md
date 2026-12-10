@@ -118,7 +118,7 @@ computer.
 
 | Provider            | Install and authenticate                                                                                                                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex               | **Set up** on the Welcome page installs [Codex CLI](https://developers.openai.com/codex/cli) and signs in, or run `codex login`. See [Connect with ChatGPT](./providers-codex.md#connect-with-chatgpt). |
+| Codex               | **Set up** on the Welcome page installs [Codex CLI](https://developers.openai.com/codex/cli) and signs in, or run `codex login`. See [ChatGPT account](./providers-codex.md#connect-a-chatgpt-account). |
 | Claude              | **Set up** on the Welcome page installs [Claude Code](https://claude.com/product/claude-code) and signs in, or run `claude auth login`.                                                                 |
 | Cursor              | Install [Cursor CLI](https://cursor.com/cli), then run `agent login`.                                                                                                                                   |
 | Grok                | Install [Grok CLI](https://x.ai/cli), then run `grok login`.                                                                                                                                            |
