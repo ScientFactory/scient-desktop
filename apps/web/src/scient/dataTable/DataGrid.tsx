@@ -33,7 +33,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import type { CellQuotable } from "../office/cellQuote";
 
 import { DataColumnTypeLabel } from "./DataColumnTypeLabel";
@@ -379,11 +379,18 @@ export function DataGrid(props: DataGridProps) {
     else if (right > node.scrollLeft + dataWidth) node.scrollLeft = right - dataWidth;
   };
 
-  /** The area's rows, from the pages already read or read now; `names` first adds a header line. */
-  const linesOf = async (area: Area, names: boolean) => {
+  /**
+   * The area's rows, from the pages already read or read now; `names` first adds a header line,
+   * and `labels` starts each row with its number as the table shows it.
+   */
+  const linesOf = async (area: Area, include: { names: boolean; labels: boolean }) => {
     const bottom = Math.min(area.bottom, area.top + MAX_COPY_ROWS - 1);
     const lines: Array<ReadonlyArray<string | null>> = [];
-    if (names) lines.push(columns.slice(area.left, area.right + 1).map((c) => c.name));
+    if (include.names)
+      lines.push([
+        ...(include.labels ? ["row"] : []),
+        ...columns.slice(area.left, area.right + 1).map((c) => c.name),
+      ]);
     for (let page = Math.floor(area.top / pageRows); page * pageRows <= bottom; page++) {
       const rows =
         table.pages.get(page) ??
@@ -399,7 +406,8 @@ export function DataGrid(props: DataGridProps) {
       for (let index = 0; index < rows.length; index++) {
         const row = page * pageRows + index;
         if (row < area.top || row > bottom) continue;
-        lines.push(rows[index]!.cells.slice(area.left, area.right + 1));
+        const cells = rows[index]!.cells.slice(area.left, area.right + 1);
+        lines.push(include.labels ? [rows[index]!.label, ...cells] : cells);
       }
     }
     return lines;
@@ -407,10 +415,10 @@ export function DataGrid(props: DataGridProps) {
 
   const copySelection = async () => {
     if (!selection) return;
-    const lines = await linesOf(
-      selection,
-      selection.top === 0 && selection.bottom === rowCount - 1,
-    );
+    const lines = await linesOf(selection, {
+      names: selection.top === 0 && selection.bottom === rowCount - 1,
+      labels: false,
+    });
     await props.validateCopy?.();
     copyToClipboard(tableText(lines), undefined);
   };
@@ -436,11 +444,14 @@ export function DataGrid(props: DataGridProps) {
     return right > left && bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
   };
 
-  /** Offers the area to Ask in chat: the rows as numbered in this view, and the view itself. */
+  /**
+   * Offers the area to Ask in chat: its rows by their place in this view, which reopens them, and
+   * the view itself; the text starts each row with the number the table shows for it.
+   */
   const offer = (area: Area, anchorLeft: number | null) => {
     const node = scroller.current;
     if (!props.onQuotable || !node || columns.length === 0) return;
-    const column = (index: number) => ({ index, name: columns[index]!.name.slice(0, 256) });
+    const column = (index: number) => ({ index, name: columns[index]!.name });
     const view = {
       ...(sort === null
         ? {}
@@ -457,8 +468,8 @@ export function DataGrid(props: DataGridProps) {
         columns: { first: column(area.left), last: column(area.right) },
         ...(Object.keys(view).length === 0 ? {} : { view }),
       },
-      // The column names take a line of their own.
-      count: (area.bottom - area.top + 2) * (area.right - area.left + 1),
+      // The column names take a line of their own, and the row numbers a column.
+      count: (area.bottom - area.top + 2) * (area.right - area.left + 2),
       scroller: node,
       anchorLeft,
       rect: () => selectedRect(node),
@@ -475,9 +486,12 @@ export function DataGrid(props: DataGridProps) {
           node.removeEventListener("scroll", moved);
         };
       },
-      text: async () => tableText(await linesOf(area, true)),
+      text: async () => tableText(await linesOf(area, { names: true, labels: true })),
     });
   };
+  // A Mac's Control+click opens the context menu, which keeps or replaces the selection itself.
+  const controlClickMenu = (event: PointerEvent<HTMLElement>) =>
+    props.onQuotable !== undefined && event.ctrlKey && isMacPlatform(navigator.platform);
   const many = (area: Area) => area.bottom > area.top || area.right > area.left;
   const withdraw = useEffectEvent(() => props.onQuotable?.(null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- withdraws this table's Ask in chat when it goes away
@@ -895,7 +909,7 @@ export function DataGrid(props: DataGridProps) {
                       )}
                       style={{ width: rowHeaderWidth }}
                       onPointerDown={(event) => {
-                        if (event.button !== 0) return;
+                        if (event.button !== 0 || controlClickMenu(event)) return;
                         startSelecting();
                         scroller.current?.focus();
                         setAnchor({
@@ -936,7 +950,7 @@ export function DataGrid(props: DataGridProps) {
                             width: columnWidths[column],
                           }}
                           onPointerDown={(event) => {
-                            if (event.button !== 0) return;
+                            if (event.button !== 0 || controlClickMenu(event)) return;
                             startSelecting();
                             scroller.current?.focus();
                             selectCell({ row: position, column }, event.shiftKey);

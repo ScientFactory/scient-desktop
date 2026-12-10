@@ -316,10 +316,11 @@ or the current selection. A quote must fit in 8,000 characters.
   per line. Its chip reopens the attachment on that sheet with the range selected. Cells past the
   sheet's content are left out.
 - **A data file in the file viewer** (Excel, CSV, ODS, Parquet or a saved view) opens as a table.
-  The quote keeps the file, the sheet, the column names and the selected rows, numbered as the
-  table shows them (such as `Outcomes · rows 4–12 · Group–Mean`). When the table is sorted,
-  searched or filtered, the quote keeps that too, and its chip reopens the table the same way with
-  the rows selected.
+  The quote keeps the file, the sheet, the column names and the selected rows, each with the row
+  number the table shows (such as `Outcomes · rows 4–12 · Group–Mean`). When the table is sorted,
+  searched or filtered, the chip counts the rows instead (`Outcomes · 9 rows · Group–Mean`), the
+  quote keeps the sort, search and filter, and its chip reopens the table the same way with the
+  rows selected.
 
 An attachment still in the message you are writing cannot be quoted yet.
 

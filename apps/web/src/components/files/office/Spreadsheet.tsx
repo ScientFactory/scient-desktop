@@ -40,6 +40,7 @@ import {
 import { externalUrl } from "./links";
 // SCIENT-FORK:START
 import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
+import { isMacPlatform } from "~/lib/utils";
 import {
   OfficeFileContext,
   takeOfficeReveal,
@@ -644,7 +645,11 @@ function SpreadsheetGrid(props: {
     };
     const pointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || resizingPending || resizing) return;
-      quote.current?.(null); // SCIENT-FORK: a new press withdraws Ask in chat.
+      // SCIENT-FORK:START — a new press withdraws Ask in chat; a Mac's Control+click is a
+      // right-click, whose menu keeps or replaces the selection itself.
+      if (quote.current && event.ctrlKey && isMacPlatform(navigator.platform)) return;
+      quote.current?.(null);
+      // SCIENT-FORK:END
       const track = resizeHit(event);
       if (track) {
         event.preventDefault();

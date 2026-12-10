@@ -122,23 +122,24 @@ describe("Office citations", () => {
         sort: { column: { index: 2, name: "Mean" }, descending: true },
         search: "sleep",
       },
-      text: "Group\tn\tMean\nA\t40\t82",
+      text: "row\tGroup\tn\tMean\n17\tA\t40\t82",
     };
     const token = serializeComposerCitation(rows);
     expect(collectComposerCitations(token).map((match) => match.citation)).toEqual([rows]);
+    // Sorted, the table numbers rows by the file, so the label counts them instead.
     expect(composerCitationLabel(rows)).toBe(
-      "results.xlsx · Outcomes · rows 4–12 · Group–Mean · Group n Mean A 40 82",
+      "results.xlsx · Outcomes · 9 rows · Group–Mean · row Group n Mean 17 A 40 82",
     );
-    const { sheet: _sheet, ...table } = rows;
+    const { sheet: _sheet, view: _view, ...table } = rows;
     const csv: OfficeCitation = {
       ...table,
       path: "data/sleep.csv",
       rows: { first: 2, last: 2 },
       columns: { first: { index: 1, name: "n" }, last: { index: 1, name: "n" } },
     };
-    expect(composerCitationLabel(csv)).toBe("sleep.csv · row 2 · n · Group n Mean A 40 82");
+    expect(composerCitationLabel(csv)).toBe("sleep.csv · row 2 · n · row Group n Mean 17 A 40 82");
     const expanded = expandComposerCitationsForProvider(`Explain ${token}`);
-    expect(expanded).toContain('"table": "Outcomes · rows 4–12 · Group–Mean"');
+    expect(expanded).toContain('"table": "Outcomes · 9 rows · Group–Mean"');
     expect(expanded).toContain(
       '"shownAs": "sorted by Mean, descending; only rows containing \\"sleep\\""',
     );

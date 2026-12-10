@@ -157,12 +157,13 @@ const officeCells = {
 /** A column of a data table: its place, from 0, and its name, which finds it if columns moved. */
 const TableColumn = Schema.Struct({
   index: Offset.check(Schema.isLessThan(1_024)),
-  name: Schema.String.check(Schema.isMaxLength(256)),
+  name: Schema.String.check(Schema.isMaxLength(4_096)),
 });
 const TableRow = Offset.check(Schema.isGreaterThan(0));
 /**
- * Rows of a data table as it showed them, numbered from 1 in its order: `view` gives the sort,
- * search and filter that order came from. `text` holds the column names, then the rows.
+ * Rows of a data table by their place in the order it showed them, from 1: `view` gives the sort,
+ * search and filter that order came from, and reopening restores it. `text` holds a header line,
+ * then each row led by the number the table showed for it, such as its row in the file.
  */
 const officeRows = {
   unit: Schema.Literal("rows"),

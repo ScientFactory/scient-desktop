@@ -15,14 +15,17 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { ComposerHandleContext } from "~/composerHandleContext";
-import { render } from "../../../test/render";
+import { isMacPlatform } from "~/lib/utils";
+import { act, render } from "../../../test/render";
 import { CellQuoteActions, type CellQuotable } from "../office/cellQuote";
 import { OfficeFileContext } from "../office/officeQuote";
 import { DataGrid, type DataGridReveal } from "./DataGrid";
 
+// A name longer than the 256 characters a short label allows still finds its column again.
+const MEAN = `ממוצע ${"שעות שינה בלילה ".repeat(20)}`.trim();
 const COLUMNS: ReadonlyArray<DataTableColumn> = [
   { name: "קבוצה", type: "text", label: "VARCHAR" },
-  { name: "ממוצע", type: "integer", label: "BIGINT" },
+  { name: MEAN, type: "integer", label: "BIGINT" },
   { name: "n", type: "integer", label: "BIGINT" },
 ];
 const ROWS = [
@@ -48,7 +51,8 @@ async function loadPage(query: DataTableQuery): Promise<DataTablePage> {
     matchCount: ROWS.length,
     truncated: false,
     offset: query.offset,
-    rows: rows.map((cells, index) => ({ label: String(query.offset + index + 1), cells })),
+    // As a file's table does, each row keeps its number in the file however it is sorted.
+    rows: rows.map((cells) => ({ label: String(ROWS.indexOf(cells) + 1), cells })),
   };
 }
 
@@ -114,9 +118,9 @@ it("asks in chat about rows of a sorted table with their column names, and selec
     path: "data/sleep.csv",
     unit: "rows",
     rows: { first: 1, last: 2 },
-    columns: { first: { index: 0, name: "קבוצה" }, last: { index: 1, name: "ממוצע" } },
-    view: { sort: { column: { index: 1, name: "ממוצע" }, descending: true } },
-    text: "קבוצה\tממוצע\nשינה מלאה\t82\nתנומה\t70",
+    columns: { first: { index: 0, name: "קבוצה" }, last: { index: 1, name: MEAN } },
+    view: { sort: { column: { index: 1, name: MEAN }, descending: true } },
+    text: `row\tקבוצה\t${MEAN}\n1\tשינה מלאה\t82\n4\tתנומה\t70`,
   });
 
   // Opened again, the table takes the quote's order and selects the same rows.
@@ -150,8 +154,27 @@ it("offers a single cell on a right-click", async () => {
   expect(citeText.mock.calls[0]![0]).toMatchObject({
     unit: "rows",
     rows: { first: 2, last: 2 },
-    columns: { first: { index: 1, name: "ממוצע" }, last: { index: 1, name: "ממוצע" } },
-    text: "ממוצע\n64",
+    columns: { first: { index: 1, name: MEAN }, last: { index: 1, name: MEAN } },
+    text: `row\t${MEAN}\n2\t64`,
   });
   expect(citeText.mock.calls[0]![0]).not.toHaveProperty("view");
 });
+
+// regression: Control+click on a Mac selected the clicked cell before its menu offered the cells.
+it.runIf(isMacPlatform(navigator.platform))(
+  "keeps the selection a Control+click opens its menu on",
+  async () => {
+    const citeText = vi.fn<(citation: ComposerCitation) => boolean>(() => true);
+    await using screen = await renderTable({ citeText }, <QuotableTable />);
+    await screen.getByText("שינה מלאה").click();
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    const inside = screen.getByText("שינה חלקית").element();
+    const at = { bubbles: true, cancelable: true, button: 0, ctrlKey: true };
+    await act(async () =>
+      inside.dispatchEvent(new PointerEvent("pointerdown", { ...at, isPrimary: true })),
+    );
+    await act(async () => inside.dispatchEvent(new MouseEvent("contextmenu", at)));
+    await page.getByRole("button", { name: "Ask in chat", exact: true }).click();
+    expect(citeText.mock.calls.at(-1)![0]).toMatchObject({ rows: { first: 1, last: 2 } });
+  },
+);

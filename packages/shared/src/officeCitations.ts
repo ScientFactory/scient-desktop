@@ -41,11 +41,20 @@ function cellsReference(citation: OfficeCellsCitation): string {
   return `${sheet}!${start === end ? start : `${start}:${end}`}`;
 }
 
-/** "Outcomes · rows 4–12 · Group–Mean", or "row 4 · Group" in a table without sheets. */
+/**
+ * "Outcomes · rows 4–12 · Group–Mean", or "row 4 · Group" in a table without sheets. Sorted or
+ * filtered, the table numbers rows by the file, not by their place, so the rows are counted.
+ */
 function rowsPlace(citation: OfficeRowsCitation): string {
   const { rows, columns } = citation;
-  const rowsLabel =
-    rows.first === rows.last ? `row ${rows.first}` : `rows ${rows.first}–${rows.last}`;
+  const count = rows.last - rows.first + 1;
+  const rowsLabel = citation.view
+    ? count === 1
+      ? "1 row"
+      : `${count} rows`
+    : rows.first === rows.last
+      ? `row ${rows.first}`
+      : `rows ${rows.first}–${rows.last}`;
   const columnsLabel =
     columns.first.index === columns.last.index
       ? columns.first.name
@@ -127,4 +136,4 @@ export function officeCitationForProvider(citation: OfficeCitation) {
 }
 
 export const OFFICE_CITATION_PROVIDER_NOTE =
-  "Office quotes give what Scient's reader showed: text from a Word page or a PowerPoint slide as it laid it out, a spreadsheet's cells as their values show, or rows of a data table under a first line of column names, numbered as the table showed them, sorted or filtered as shownAs says. Rows and cells are one per line with columns separated by tabs; a page number is the reader's, which can differ from Word's. Read the file itself for its full content; a quote naming an attachment is from a file attached to this conversation. The file may have changed since the quote was taken.";
+  "Office quotes give what Scient's reader showed: text from a Word page or a PowerPoint slide as it laid it out, a spreadsheet's cells as their values show, or rows of a data table under a first line of column names, each row led by the number the table showed for it, sorted or filtered as shownAs says. Rows and cells are one per line with columns separated by tabs; a page number is the reader's, which can differ from Word's. Read the file itself for its full content; a quote naming an attachment is from a file attached to this conversation. The file may have changed since the quote was taken.";
