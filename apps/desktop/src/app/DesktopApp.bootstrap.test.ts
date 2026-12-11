@@ -17,6 +17,7 @@ import * as DesktopManagedPolicy from "./DesktopManagedPolicy.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopPrimaryPaste from "./DesktopPrimaryPaste.ts";
+import * as DesktopClockFormat from "./DesktopClockFormat.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopCustomFrontend from "./DesktopCustomFrontend.ts";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
@@ -214,6 +215,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       // SCIENT-FORK:START — the keep-awake IPC handler needs its service.
       Layer.mock(DesktopKeepAwake.DesktopKeepAwake, {}),
       Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
+      Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
       Layer.mock(DesktopBackgroundRunning.DesktopBackgroundRunning, { start: Effect.void }),
       // SCIENT-FORK:END
       Layer.mock(DesktopAppActivation.DesktopAppActivation, { start: Effect.void }),

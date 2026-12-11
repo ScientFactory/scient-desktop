@@ -2408,8 +2408,6 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Grupos de threads",
   "af6b4f3907152a1f": "Mantém threads relacionadas de uma máquina juntas na lista de threads, com threads de outros projetos e máquinas. Os agentes dela podem ler e alterar grupos. Ative em cada máquina. Crie e edite grupos na web ou no desktop.",
-  "1c1929d5704758d3": "Ambientes vinculados",
-  "c7bf5f50c9f01bd4": "Permite que os agentes de uma máquina trabalhem nas suas outras máquinas, e os delas nela. Ative em cada máquina. Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam.",
   "eaa192350a5a77de": "Checkout rápido de worktree",
   "852caba091be79ab": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "6bcab932555ed08c": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
@@ -8185,7 +8183,6 @@
   "8596c2ed86e11334": "Resposta inválida do stream de fala.",
   "f821e2d5a7b9f13b": "A conexão de voz foi encerrada. Grave novamente.",
   "08a665e9d68c0120": "Não foi possível conectar à transcrição ao vivo.",
-  "83d4b58f3b272668": "As gravações de voz são limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "Não foi possível enviar o áudio do microfone.",
   "2aa7bc5b038bc9b2": "Não foi possível concluir a transcrição ao vivo.",
   "aa4b408b896317da": "O script de configuração do workspace falhou",
@@ -12319,6 +12316,7 @@
   "d71d9f0421ae5254": ["O app ", { "i": 1, "v": "v" }, " saiu da página e foi interrompido"],
   "453dc3b2f0e25df0": ["Não foi possível carregar o app ", { "i": 1, "v": "v" }],
   "22061afc7cad5f74": "Endereço da página que o navegador abriu",
+  "bc9a8f3f6ee666c5": ["Desativar ", ["server"], " para os agentes no Scient"],
   "8aecbd38f1facf71": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
   "4740c38b2edd194d": "Somente leitura. Estes subagentes não aceitam mensagens.",
   "5a0125dd9241cdec": "Carregando…",
@@ -13460,5 +13458,26 @@
       "v": "v"
     },
     "% usado até agora"
-  ]
+  ],
+  "771962ef67527f6f": "Espaço para usar",
+  "688280f8a1e75025": "Desativar",
+  "2f534072153fe558": "Desativado",
+  "a10f79215faceff5": [["preview"], ", desativado"],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
+    ]
+  ],
+  "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
+  "1ea17acfdb86b419": "Usar um código de pareamento em vez disso",
+  "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desativado neste app."],
+  "99cddd640ca89e9f": "Ative-o para vincular sem um código de pareamento.",
+  "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
+  "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
+  "5524953e2b713738": [["target"], " não está online no Scient."],
+  "a6e6724906d23001": "Inicie o Scient lá e reconecte para vincular sem um código de pareamento."
 }

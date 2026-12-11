@@ -152,6 +152,8 @@ const PI_UNSOLICITED_ACTIVITY_ERROR =
   "Pi started agent work outside an active Scient turn. The session was stopped to prevent invisible tool execution.";
 const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
+/** pi-subagents batches an idle parent's completion wake for up to 1 s by default. */
+const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
 
 const PiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },
@@ -759,6 +761,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             args: scopedLaunch.args,
             cwd,
             env: launch.env,
+            hold: scopeUnit === undefined ? undefined : (pid) => agentScope.hold(scopeUnit, pid),
           });
           // Its tools carry T3CODE_THREAD_ID, so port discovery must scan while Pi runs.
           const trackAgent = host.trackAgent;
@@ -843,6 +846,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           readonly emitted: Map<string, string>;
         }
       >();
+      // Settled async runs' coordinator turns, by provider turn, until Pi's completion wake is
+      // dispatched; releasing them earlier lets a finished delegate's process close first.
+      const asyncCompletionWakeHolds = new Map<
+        OrchestrationV2ProviderTurn["id"],
+        OrchestrationV2ProviderThread["id"]
+      >();
       // In-flight tool calls by toolCallId so updates/completions after their turn settles still
       // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
       const openTools = new Map<string, ActivePiTurn>();
@@ -906,6 +915,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         // SCIENT-FORK: the live native selection, from its owned module.
         nativeSelection = piNativeSelection(data, options.instanceId);
       };
+      // Open while registration's lifecycle request may terminate Pi, so the pump awaits its replacement.
+      let registrationLifecycle: Deferred.Deferred<void> | null = null;
       let extensionStatusReset: {
         previous: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>;
         readonly touched: Set<string>;
@@ -1139,6 +1150,30 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return ordinal;
       };
 
+      const replaceConnection = Effect.fnUntraced(function* () {
+        yield* Scope.close(started.scope, Exit.void);
+        yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
+        // SCIENT-FORK: the replacement launch gets an owned session file too.
+        started = yield* allocateFreshSession.pipe(
+          Effect.flatMap(startConnection),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        connection = started.connection;
+        // SCIENT-FORK: a failed lifecycle request closed the replaced Pi's native generation; the
+        // fresh Pi starts a new one unless the session is stopping.
+        yield* Effect.sync(() => {
+          if (!closed && !stopRequested) generationAdmissionClosed = false;
+        }).pipe(generationAdmissionFence.withPermits(1));
+        // The replaced Pi's compaction never ends, so prompts it held would wait forever.
+        yield* sessionEventPermit.withPermits(1)(
+          Effect.sync(() => {
+            nativeCompacting = false;
+            rejectedHeldCount = 0;
+            heldPrompts.length = 0;
+          }),
+        );
+      });
+
       const request = Effect.fnUntraced(function* (
         record: PiRpcRecord,
         timeoutMs = PI_REQUEST_TIMEOUT_MS,
@@ -1166,13 +1201,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               // Pi can exit on an unusable --session before RPC starts.
               // Finish failing its queue before retiring the readers.
               yield* Queue.fail(connection.events, error);
-              yield* Scope.close(started.scope, Exit.void);
-              yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
-              // SCIENT-FORK:START — the replacement launch gets an owned session file too, and its
-              // failure stays a Pi RPC failure for callers.
-              started = yield* allocateFreshSession.pipe(
-                Effect.flatMap(startConnection),
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              // SCIENT-FORK: its failure stays a Pi RPC failure for callers.
+              yield* replaceConnection().pipe(
                 Effect.mapError(
                   (cause) =>
                     new PiRpcError({
@@ -1182,8 +1212,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     }),
                 ),
               );
-              // SCIENT-FORK:END
-              connection = started.connection;
               if (closed || stopRequested) {
                 yield* connection.terminate;
                 return yield* error;
@@ -2002,12 +2030,39 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         for (const other of piAsyncRuns.values()) {
           if (other.turn.providerTurn.id === providerTurnId) return;
         }
+        // A busy session gets the result as a steer; an idle one only through a later wake.
+        if (threadState?.activeTurn === null && !closed) {
+          asyncCompletionWakeHolds.set(providerTurnId, tracked.turn.turnInput.providerThread.id);
+          yield* Effect.sleep(PI_ASYNC_COMPLETION_WAKE_GRACE).pipe(
+            Effect.andThen(
+              sessionEventPermit.withPermits(1)(releaseAsyncCompletionWakeHolds(providerTurnId)),
+            ),
+            Effect.forkIn(scope),
+          );
+          return;
+        }
         yield* emit({
           type: "background_work.updated",
           driver: PI_PROVIDER,
           providerTurnId,
           pending: false,
         });
+      });
+
+      const releaseAsyncCompletionWakeHolds = Effect.fnUntraced(function* (
+        only?: OrchestrationV2ProviderTurn["id"],
+      ) {
+        for (const providerTurnId of asyncCompletionWakeHolds.keys()) {
+          if (only !== undefined && providerTurnId !== only) continue;
+          asyncCompletionWakeHolds.delete(providerTurnId);
+          if (closed) continue;
+          yield* emit({
+            type: "background_work.updated",
+            driver: PI_PROVIDER,
+            providerTurnId,
+            pending: false,
+          });
+        }
       });
 
       const updateAsyncSubagents = Effect.fnUntraced(function* (event: PiRpcRecord) {
@@ -2766,7 +2821,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           dispatchIfCurrent: (dispatch) =>
             Effect.suspend(() => {
               if (!isCurrent()) return Effect.succeedNone;
-              return dispatch.pipe(Effect.asSome);
+              return dispatch.pipe(
+                Effect.asSome,
+                // The work's run now holds the task open, so a settled async run's turn can end.
+                Effect.tap(() =>
+                  sessionEventPermit.withPermits(1)(releaseAsyncCompletionWakeHolds()),
+                ),
+              );
             }),
           clearIfCurrent: () => disposeBufferedWork(work),
         };
@@ -3471,6 +3532,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               PiRpcError: Effect.fnUntraced(function* (error: PiRpcError) {
                 // Let activation replace the failed startup before publishing its transport error.
                 if (initialActivationPending) yield* Deferred.await(initialActivationDone);
+                if (registrationLifecycle !== null) yield* Deferred.await(registrationLifecycle);
                 if (activeConnection !== connection) return undefined;
                 return yield* error;
               }),
@@ -3479,6 +3541,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (event === undefined || activeConnection !== connection) continue;
           yield* sessionEventPermit.withPermits(1)(
             Effect.gen(function* () {
+              if (activeConnection !== connection) return;
               // Tracked here rather than in handleSessionEvent, which also
               // replays buffered wake events after they were observed.
               if (event["type"] === "compaction_start") nativeCompacting = true;
@@ -3520,6 +3583,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 state.activeTurn === null &&
                 !hadBufferedWork && // SCIENT-FORK: T3's pendingWake === null
                 piAsyncRuns.size === 0 &&
+                asyncCompletionWakeHolds.size === 0 &&
                 openTools.size === 0 &&
                 pendingPrompts.size === 0 &&
                 !nativeCompacting &&
@@ -3839,15 +3903,34 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             baselineModel = null;
             baselineThinking = null;
             contextWindow = null;
-            const result =
+            const lifecycle =
               resumeId != null && existing !== undefined
-                ? yield* reportingResume(
+                ? reportingResume(
                     lifecycleRequest({
                       type: "switch_session",
                       sessionPath: yield* sessionFileInCwd(resumeId, existing.createdAt),
                     }),
                   )
-                : yield* lifecycleRequest({ type: "new_session" });
+                : lifecycleRequest({ type: "new_session" });
+            const gate = yield* Deferred.make<void>();
+            registrationLifecycle = gate;
+            const result = yield* lifecycle.pipe(
+              // The failed request terminated Pi; a fresh-session fallback needs a live one.
+              Effect.tapError((error) =>
+                (error._tag === "PiRpcError" || error._tag === "PiRpcTimeoutError") &&
+                !closed &&
+                !stopRequested &&
+                !unsolicitedActivityDetected
+                  ? replaceConnection().pipe(Effect.ignore)
+                  : Effect.void,
+              ),
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (registrationLifecycle === gate) registrationLifecycle = null;
+                  return Deferred.succeed(gate, undefined);
+                }),
+              ),
+            );
             if (recordField(result, "cancelled") === true) {
               return yield* protocolError("A Pi extension cancelled the session switch");
             }
@@ -4146,7 +4229,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         backgroundTasksEndWithProcess: true,
         // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
         hasPendingBackgroundWork: Effect.sync(
-          () => bufferedWork !== null || piAsyncRuns.size > 0 || hasOutlivedOpenTools(),
+          () =>
+            bufferedWork !== null ||
+            piAsyncRuns.size > 0 ||
+            asyncCompletionWakeHolds.size > 0 ||
+            hasOutlivedOpenTools(),
         ),
         hasPendingBackgroundWorkForThread: (providerThread, probe) =>
           Effect.sync(
@@ -4154,9 +4241,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               bufferedWork?.providerThread.id === providerThread.id ||
               hasOutlivedOpenTools(providerThread.id) ||
               (probe?.includeSubagents === true &&
-                [...piAsyncRuns.values()].some(
+                ([...piAsyncRuns.values()].some(
                   (run) => run.turn.turnInput.providerThread.id === providerThread.id,
-                )),
+                ) ||
+                  [...asyncCompletionWakeHolds.values()].includes(providerThread.id))),
           ),
         getModelContextWindow: (selection) => {
           if (selection.instanceId !== options.instanceId) return undefined;
@@ -4437,6 +4525,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   ...activeTurn.providerTurn,
                   nativeAcceptance: "unknown",
                 };
+                yield* releaseAsyncCompletionWakeHolds();
                 if (!continuation && compactCommand !== null) {
                   yield* send(compactRpcRecord(compactCommand));
                   pendingCompactResponses.push({

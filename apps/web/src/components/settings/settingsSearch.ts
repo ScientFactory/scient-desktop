@@ -630,7 +630,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     // SCIENT-FORK: Scient also ships a Beta channel.
     searchTerms: [msg("dev beta nightly latest channel artwork pill label hide none")],
-    targetId: "appearance-interface",
   },
   {
     id: "conversation-text-direction",
@@ -810,13 +809,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     cloudOnly: true,
     // SCIENT-FORK:END
     searchTerms: [msg("beta share guest invite link teammate watch scient connect tunnel")],
-  },
-  {
-    id: "linked-environments-beta",
-    title: msg("Linked environments"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
   },
   {
     id: "workflows-beta",

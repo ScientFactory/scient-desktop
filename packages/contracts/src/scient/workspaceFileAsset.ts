@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 
 import { FilePathString, ThreadId, TrimmedNonEmptyString } from "../baseSchemas.ts";
 
-export const WORKSPACE_ASSET_PATH_MAX_LENGTH = 1_024;
+export const WORKSPACE_ASSET_PATH_MAX_LENGTH = 4_096;
 
 const WorkspaceRootPath = TrimmedNonEmptyString.check(
   Schema.isMaxLength(WORKSPACE_ASSET_PATH_MAX_LENGTH),
