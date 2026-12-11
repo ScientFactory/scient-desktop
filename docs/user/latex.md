@@ -160,10 +160,12 @@ space is tight. **Math** keeps its word label. Type `/` on an empty paragraph or
 press Ctrl/Cmd+/ to open Insert, then use the arrow keys and Enter to choose an
 item.
 
-Use **Text > Formatting** for bold, italic, underline, strikethrough, subscript,
-superscript, small caps and inline code, then Clear formatting, in the same order
-as the Markdown editor. Shortcuts: Ctrl/Cmd+B, I, U, Shift+X (strikethrough), E
-(inline code) and `\` (clear formatting). A new underline is written `\uline{…}`
+Use **Text > Formatting** for bold, italic, underline, strikethrough and inline
+code, then Clear formatting, in the same order as the Markdown editor. Shortcuts:
+Ctrl/Cmd+B, I, U, Shift+X (strikethrough), E (inline code) and `\` (clear
+formatting). Subscript, superscript and small caps are commands with no default
+shortcut, which you can assign in **Document > Keyboard shortcuts**. A new
+underline is written `\uline{…}`
 and a strikethrough `\sout{…}`; the first one adds `\usepackage[normalem]{ulem}`
 (normalem keeps `\emph` italic), unless the document already loads ulem. An
 existing `\underline{…}` is kept as written, and the Underline command removes it.

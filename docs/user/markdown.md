@@ -379,12 +379,14 @@ purpose of the edit.
 ## Character styles
 
 **Text > Formatting** lists, in this order: Bold, Italic, Underline,
-Strikethrough, Subscript, Superscript, Small caps and Inline code, then Clear
-formatting. The same card, in the same order, is in LaTeX Visual. Subscript and
-superscript exclude each other: applying one removes the other. Shortcuts:
-Command/Ctrl+B, I, U, Shift+X (strikethrough), E (inline code) and `\` (clear
-formatting). Subscript, superscript and small caps have no default shortcut.
-Clear formatting removes every character style, size and font, and keeps links.
+Strikethrough and Inline code, then Clear formatting. The same card, in the same
+order, is in LaTeX Visual. Shortcuts: Command/Ctrl+B, I, U, Shift+X
+(strikethrough), E (inline code) and `\` (clear formatting). Subscript,
+superscript and small caps are read and kept, but are not in the menu: they are
+commands with no default shortcut, which you can assign in **Document → Keyboard
+shortcuts**. Subscript and superscript exclude each other: applying one removes
+the other. Clear formatting removes every character style, size and font, and
+keeps links.
 
 Markdown has its own syntax only for bold, italic, strikethrough and code. The
 other styles are saved as these exact HTML forms: `<u>…</u>`, `<sub>…</sub>`,
@@ -392,8 +394,9 @@ other styles are saved as these exact HTML forms: `<u>…</u>`, `<sub>…</sub>`
 forms are read; any other HTML, such as `<ins>` or `<u class="…">`, stays literal
 source. A tag inside another tag of the same kind is not read either, so no text
 silently loses its style. Nor is a pair that crosses Markdown syntax, such as
-`<u>a *b</u> c*`: the italic is kept and the tags stay source; the same holds for
-size and font spans. Inline code cannot sit inside these tags: a style applied
+`<u>a *b</u> c*` (the italic is kept and the tags stay source), or a pair that
+holds other HTML; the same holds for size and font spans. A tag inside math or
+code belongs to that math or code. Inline code cannot sit inside these tags: a style applied
 across code skips it, and turning text into code removes them. When Scient writes a
 style, a space at its edge stays outside the tag, as for bold; a tag written by
 hand keeps the spaces it holds. Scient writes these tags outside bold, italic and
