@@ -110,27 +110,49 @@ export function DockButton(props: {
 
 const DockCommandContext = createContext<((action: () => void) => void) | null>(null);
 
+/** Notes a command that kept its menu open, with how to give the editor focus back on Escape. */
+const DockKeptOpenContext = createContext<
+  ((restoreFocus: (() => void) | undefined) => void) | null
+>(null);
+
+/** Options of an item whose menu stays open after a click (Formatting). */
+type KeepOpenProps = {
+  /** The menu stays open and the command runs at once; it must leave focus in the menu. */
+  readonly keepOpen?: boolean | undefined;
+  /** Called when Escape then closes the menu, for an editor that does not take focus back itself. */
+  readonly restoreFocus?: (() => void) | undefined;
+};
+
+function useMenuClick(
+  onClick: (() => void) | undefined,
+  { keepOpen, restoreFocus }: KeepOpenProps,
+) {
+  const queue = useContext(DockCommandContext);
+  const keptOpen = useContext(DockKeptOpenContext);
+  return () => {
+    if (!onClick) return;
+    if (keepOpen) {
+      keptOpen?.(restoreFocus);
+      onClick();
+    } else if (queue) queue(onClick);
+    else onClick();
+  };
+}
+
 // Menu primitives finish focus handling after onClick. Defer editing commands
 // until the closed state commits, so typing and nested editors receive focus
 // after the menu relinquishes it, even when animation frames are suspended.
 export function DockCommandItem({
   onClick,
+  keepOpen = false,
+  restoreFocus,
   ...props
-}: Omit<ComponentProps<typeof MenuItem>, "onClick" | "closeOnClick"> & {
-  readonly onClick?: () => void;
-}) {
-  const queue = useContext(DockCommandContext);
-  return (
-    <MenuItem
-      {...props}
-      closeOnClick
-      onClick={() => {
-        if (!onClick) return;
-        if (queue) queue(onClick);
-        else onClick();
-      }}
-    />
-  );
+}: Omit<ComponentProps<typeof MenuItem>, "onClick" | "closeOnClick"> &
+  KeepOpenProps & {
+    readonly onClick?: () => void;
+  }) {
+  const click = useMenuClick(onClick, { keepOpen, restoreFocus });
+  return <MenuItem {...props} closeOnClick={!keepOpen} onClick={click} />;
 }
 
 export function DockCommandRadioItem({
@@ -139,37 +161,23 @@ export function DockCommandRadioItem({
 }: Omit<ComponentProps<typeof MenuRadioItem>, "onClick" | "closeOnClick"> & {
   readonly onClick: () => void;
 }) {
-  const queue = useContext(DockCommandContext);
-  return (
-    <MenuRadioItem
-      {...props}
-      closeOnClick
-      onClick={() => {
-        if (queue) queue(onClick);
-        else onClick();
-      }}
-    />
-  );
+  const click = useMenuClick(onClick, {});
+  return <MenuRadioItem {...props} closeOnClick onClick={click} />;
 }
 
-/** Formatting toggles defer execution until the whole menu releases focus. */
+/** Formatting toggles defer execution until the whole menu releases focus, unless `keepOpen`. */
 export function DockCommandCheckboxItem({
   onClick,
+  keepOpen = false,
+  restoreFocus,
   ...props
-}: Omit<ComponentProps<typeof MenuCheckboxItem>, "onClick" | "closeOnClick" | "onCheckedChange"> & {
-  readonly onClick: () => void;
-}) {
-  const queue = useContext(DockCommandContext);
+}: Omit<ComponentProps<typeof MenuCheckboxItem>, "onClick" | "closeOnClick" | "onCheckedChange"> &
+  KeepOpenProps & {
+    readonly onClick: () => void;
+  }) {
+  const click = useMenuClick(onClick, { keepOpen, restoreFocus });
   return (
-    <MenuCheckboxItem
-      variant="icon-slot"
-      {...props}
-      closeOnClick
-      onClick={() => {
-        if (queue) queue(onClick);
-        else onClick();
-      }}
-    />
+    <MenuCheckboxItem variant="icon-slot" {...props} closeOnClick={!keepOpen} onClick={click} />
   );
 }
 
@@ -209,6 +217,12 @@ export function DockMenu(props: {
   const queueCommand = useStableCallback((action: () => void) => {
     pendingCommand.current = action;
   });
+  // After a command that kept the menu open, Escape gives the editor its focus back.
+  const escapeFocus = useRef<(() => void) | null>(null);
+  const focusOnEscape = useRef<(() => void) | null>(null);
+  const noteKeptOpen = useStableCallback((restoreFocus: (() => void) | undefined) => {
+    escapeFocus.current = restoreFocus ?? null;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores editor selection via a DOM event and runs the pending command when the chrome closes
   useEffect(() => {
     if (open) return;
@@ -226,80 +240,93 @@ export function DockMenu(props: {
   }, [open, ownerId]);
   return (
     <DockCommandContext value={queueCommand}>
-      <Menu
-        open={open}
-        onOpenChangeComplete={(open) => {
-          if (open || !cancelled.current) return;
-          cancelled.current = false;
-          document.getElementById(ownerId)?.dispatchEvent(
-            new CustomEvent("scient-writing-restore-selection", {
-              bubbles: true,
-              detail: "focus",
-            }),
-          );
-        }}
-        onOpenChange={(open, details) => {
-          if (open) {
-            closedByCommand.current = false;
-            openBeforeThisMenu.current = new Set(otherOpenMenus(ownerId));
-          } else if (details.reason === "item-press") closedByCommand.current = true;
-          cancelled.current = !open && details.reason === "escape-key";
-          closedByEscape.current =
-            cancelled.current &&
-            Boolean(document.getElementById(ownerId)?.closest(".scient-latex-visual-workspace"));
-          setOpen(open);
-        }}
-      >
-        <Tooltip>
-          <TooltipTrigger
-            id={ownerId}
-            render={
-              <MenuTrigger
-                id={ownerId}
-                disabled={props.disabled}
-                render={
-                  <button
-                    type="button"
-                    className={dockButtonClass(props.active)}
-                    aria-label={props.label}
-                  >
-                    {props.icon ?? props.label}
-                    {(props.chevron ?? true) ? (
-                      <Chevron className="size-3 shrink-0 opacity-60" />
-                    ) : null}
-                  </button>
-                }
-              />
+      <DockKeptOpenContext value={noteKeptOpen}>
+        <Menu
+          open={open}
+          onOpenChangeComplete={(open) => {
+            // Kept until the next opening: the popup reads finalFocus after this call.
+            if (!open && focusOnEscape.current) {
+              cancelled.current = false;
+              focusOnEscape.current();
+              return;
             }
-          />
-          <TooltipPopup side="top">{props.label}</TooltipPopup>
-        </Tooltip>
-        <MenuPopup
-          side={props.side ?? "bottom"}
-          align={props.align ?? "start"}
-          className={cn("w-44", props.popupClassName)}
-          data-keybinding-capture=""
-          data-dock-command-scope={props.commandScope}
-          data-writing-menu-owner={ownerId}
-          // Commands own focus; LaTeX Escape restores the editing surface. A menu
-          // opened by the closing press keeps focus (Base UI skips that check for a
-          // function, and taking focus back closed it). Other dismissals use the trigger.
-          finalFocus={() =>
-            !closedByCommand.current &&
-            !closedByEscape.current &&
-            !otherOpenMenus(ownerId).some((trigger) => !openBeforeThisMenu.current.has(trigger))
-          }
+            if (open || !cancelled.current) return;
+            cancelled.current = false;
+            document.getElementById(ownerId)?.dispatchEvent(
+              new CustomEvent("scient-writing-restore-selection", {
+                bubbles: true,
+                detail: "focus",
+              }),
+            );
+          }}
+          onOpenChange={(open, details) => {
+            if (open) escapeFocus.current = null;
+            focusOnEscape.current =
+              !open && details.reason === "escape-key" ? escapeFocus.current : null;
+            if (open) {
+              closedByCommand.current = false;
+              openBeforeThisMenu.current = new Set(otherOpenMenus(ownerId));
+            } else if (details.reason === "item-press") closedByCommand.current = true;
+            cancelled.current = !open && details.reason === "escape-key";
+            closedByEscape.current =
+              cancelled.current &&
+              Boolean(document.getElementById(ownerId)?.closest(".scient-latex-visual-workspace"));
+            setOpen(open);
+          }}
         >
-          {props.groupLabel ? (
-            <MenuGroup>
-              <MenuGroupLabel>{props.groupLabel}</MenuGroupLabel>
-              {props.children}
-            </MenuGroup>
-          ) : (
-            props.children
-          )}
-        </MenuPopup>
-      </Menu>
+          <Tooltip>
+            <TooltipTrigger
+              id={ownerId}
+              render={
+                <MenuTrigger
+                  id={ownerId}
+                  disabled={props.disabled}
+                  render={
+                    <button
+                      type="button"
+                      className={dockButtonClass(props.active)}
+                      aria-label={props.label}
+                    >
+                      {props.icon ?? props.label}
+                      {(props.chevron ?? true) ? (
+                        <Chevron className="size-3 shrink-0 opacity-60" />
+                      ) : null}
+                    </button>
+                  }
+                />
+              }
+            />
+            <TooltipPopup side="top">{props.label}</TooltipPopup>
+          </Tooltip>
+          <MenuPopup
+            side={props.side ?? "bottom"}
+            align={props.align ?? "start"}
+            className={cn("w-44", props.popupClassName)}
+            data-keybinding-capture=""
+            data-dock-command-scope={props.commandScope}
+            data-writing-menu-owner={ownerId}
+            // Commands own focus. LaTeX Escape restores the editing surface after
+            // the popup has released focus. A menu opened by the closing press keeps
+            // focus (Base UI skips that check for a function, and taking focus back
+            // closed it). Other dismissals use the trigger.
+            finalFocus={() =>
+              !closedByCommand.current &&
+              !closedByEscape.current &&
+              !focusOnEscape.current &&
+              !otherOpenMenus(ownerId).some((trigger) => !openBeforeThisMenu.current.has(trigger))
+            }
+          >
+            {props.groupLabel ? (
+              <MenuGroup>
+                <MenuGroupLabel>{props.groupLabel}</MenuGroupLabel>
+                {props.children}
+              </MenuGroup>
+            ) : (
+              props.children
+            )}
+          </MenuPopup>
+        </Menu>
+      </DockKeptOpenContext>
     </DockCommandContext>
   );
 }

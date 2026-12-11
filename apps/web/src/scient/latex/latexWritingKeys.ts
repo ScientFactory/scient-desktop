@@ -6,6 +6,13 @@ export const LatexWritingKeys = Extension.create({
   name: "sharedWritingKeys",
   priority: 1000,
   addKeyboardShortcuts() {
-    return { "Mod-b": () => true, "Mod-i": () => true, "Mod-e": () => true };
+    // StarterKit's Underline binds Mod-u and Mod-U to `\underline`; Scient writes `\uline`.
+    return {
+      "Mod-b": () => true,
+      "Mod-i": () => true,
+      "Mod-e": () => true,
+      "Mod-u": () => true,
+      "Mod-U": () => true,
+    };
   },
 });

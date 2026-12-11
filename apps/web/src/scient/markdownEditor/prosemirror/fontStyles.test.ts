@@ -68,7 +68,7 @@ describe("Markdown font size and family", () => {
     expect(session.session.draftSource).toBe(source);
   });
 
-  it.each(["x `</span>` y", "x <!-- </span> --> y", "x a\\</span> b y"])(
+  it.each(["x `</span>` y", "x <!-- </span> --> y"])(
     "leaves a span as source when its text hides a closing tag: %s",
     (inner) => {
       const source = `<span style="font-size:12pt">${inner}</span>\n`;
@@ -77,6 +77,15 @@ describe("Markdown font size and family", () => {
       expect(session.session.draftSource).toBe(source);
     },
   );
+
+  it("reads a size around a literal asterisk and keeps it when the paragraph is edited", () => {
+    const session = open('a <span style="font-size:12pt">2*3</span> end\n');
+    expect(markedText(session, "font_size")).toEqual(["2*3"]);
+    select(session, 0, 1);
+    run(session, "bold");
+    expect(session.pendingWriteback).toBeNull();
+    expect(markedText(open(session.session.draftSource), "font_size")).toEqual(["2*3"]);
+  });
 
   it("retains a list with same-kind nested spans as editable source", () => {
     const item = '- <span style="font-size:12pt">x <span style="font-size:20pt">y</span> z</span>';
@@ -105,6 +114,13 @@ describe("Markdown font size and family", () => {
     expect(session.session.draftSource).toBe(
       "\uFEFF---\nfontsize: 12pt\nmainfont: Arial\n---\n\n\nHello\n",
     );
+  });
+
+  it("sizes text that holds an escaped character", () => {
+    const session = open("p < 0.05\n");
+    select(session, 0, 8);
+    run(session, "font-size-14");
+    expect(session.session.draftSource).toBe('<span style="font-size:14pt">p \\< 0.05</span>\n');
   });
 
   it("applies, replaces and removes a size on a selection, writing the exact span", () => {
@@ -305,15 +321,13 @@ describe("Whitespace is not styled content", () => {
     },
   );
 
-  it("accepts a size on two bold words separated by a plain space", () => {
+  it("sizes two bold words and the plain space between them as one span", () => {
     const session = open("**a** **b**\n");
     select(session, 0, 3);
     run(session, "font-size-14");
     expect(session.pendingWriteback).toBeNull();
-    expect(session.session.draftSource).toBe(
-      '<span style="font-size:14pt">**a**</span> <span style="font-size:14pt">**b**</span>\n',
-    );
-    expect(markedText(open(session.session.draftSource), "font_size")).toEqual(["a", "b"]);
+    expect(session.session.draftSource).toBe('<span style="font-size:14pt">**a** **b**</span>\n');
+    expect(markedText(open(session.session.draftSource), "font_size").join("")).toBe("a b");
   });
 
   it("moves an edge space out of a tag when the paragraph is edited", () => {

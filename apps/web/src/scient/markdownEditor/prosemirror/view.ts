@@ -794,8 +794,8 @@ export class ScientMarkdownEditorView {
     return handled;
   }
 
-  /** A font family or size chosen in the Font / Size panel; focus stays in the panel, which stays open. */
-  applyFontCommand(command: ScientMarkdownCommand): boolean {
+  /** A command chosen in a menu or panel that stays open (Formatting, Font / Size): focus stays there. */
+  applyMenuCommand(command: ScientMarkdownCommand): boolean {
     const view = this.editorView;
     if (!view || !modeIsEditable(this.mode)) return false;
     return runScientMarkdownCommand(command, view.state, view.dispatch);

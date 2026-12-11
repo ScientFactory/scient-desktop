@@ -213,6 +213,52 @@ describe("writing editor source transactions", () => {
     await renderMountedEditor(_fixture, <Harness />);
   }
 
+  it("writes underline, keeps an existing superscript, and clears them", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "Hello \\underline{world} x\\textsuperscript{2}");
+    const style = async (label: string) => {
+      // The Formatting submenu stays open after a style: open it only the first time.
+      if (!document.body.querySelector('[role="menuitemcheckbox"]')) {
+        await act(() =>
+          _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Text"]')!.click(),
+        );
+        await act(() =>
+          [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+            .find((item) => item.textContent === "Formatting")!
+            .click(),
+        );
+      }
+      const row = await vi.waitFor(() => {
+        const item = [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
+          (element) => element.textContent?.trim().startsWith(label),
+        );
+        expect(item).toBeDefined();
+        return item!;
+      });
+      await act(() => row.click());
+      await advance();
+    };
+    // An existing \\underline counts as underlined: Underline removes it instead of adding \\uline.
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 7, to: 12 }));
+    await style("Underline");
+    expect(current).toContain("Hello world x\\textsuperscript{2}");
+    expect(current).not.toContain("ulem");
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 6 }));
+    await style("Underline");
+    expect(current).toContain("\\uline{Hello}");
+    expect(current).toContain("\\usepackage[normalem]{ulem}");
+    // Superscript is no longer in the menu, but an existing one is read and kept.
+    expect(current).toContain("x\\textsuperscript{2}");
+    await act(() => editor(_fixture).commands.setTextSelection({ from: 1, to: 15 }));
+    await style("Clear formatting");
+    expect(current).toContain("Hello world x2");
+    expect(current).not.toContain("\\uline");
+    expect(current).not.toContain("textsuperscript");
+  });
+
   it("stops replacing when the document changes under it, and never touches the new text", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

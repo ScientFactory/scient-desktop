@@ -4,7 +4,13 @@ import { msg } from "gt-react";
 export const WRITING_COMMANDS = [
   ["bold", msg("Bold"), ["mod+b", "alt+c b"]],
   ["italic", msg("Emphasis / italic"), ["mod+i", "alt+c e"]],
+  ["underline", msg("Underline"), ["mod+u"]],
+  ["strike", msg("Strikethrough"), ["mod+shift+x"]],
+  ["subscript", msg("Subscript"), []],
+  ["superscript", msg("Superscript"), []],
+  ["smallCaps", msg("Small caps"), []],
   ["inlineCode", msg("Inline code"), ["mod+e"]],
+  ["clearFormatting", msg("Clear formatting"), ["mod+\\"]],
   ["link", msg("Link"), ["mod+k"]],
   ["fontSizeLarger", msg("Larger text size"), ["mod+shift+."]],
   ["fontSizeSmaller", msg("Smaller text size"), ["mod+shift+,"]],

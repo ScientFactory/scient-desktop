@@ -42,6 +42,7 @@ import {
   rewriteLatexSizeGroups,
   wordBaseFontOf,
 } from "./pandocFont.ts";
+import { applyStyleTags } from "./pandocStyleTags.ts";
 import { securePandocDocument } from "./pandocResources.ts";
 import { spaceTextAroundTables } from "./pandocTableSpacing.ts";
 import { scientReferenceDocumentFor, type WordLocalFont } from "./scientReferenceDocument.ts";
@@ -399,7 +400,11 @@ const make = Effect.gen(function* () {
           used: new Map<string, WordLocalFont>(),
         };
         if (input.latex) applyLatexFontSpans(document.blocks, fontPass);
-        else applyFontSpans(document.blocks, fontPass);
+        else {
+          // Style tags first: their raw tags then no longer count among the spans the font pass pairs.
+          applyStyleTags(document.blocks);
+          applyFontSpans(document.blocks, fontPass);
+        }
         const security = yield* securePandocDocument(document, {
           assets: input.bundle.assets,
           files: input.imageSnapshot === undefined ? (input.files ?? null) : null,
