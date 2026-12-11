@@ -2332,10 +2332,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
 
     const language = extractFenceLanguage(codeBlock.className);
     // SCIENT-FORK:START — rich fences (Mermaid, Plotly, Vega) render once they close, even
-    // mid-stream; unfinished source stays readable while its renderer loads.
+    // mid-stream; unfinished source stays readable while its renderer loads. An empty fence
+    // has nothing to draw, so it stays a plain code block.
     const fenceMeta = extractPreCodeMeta(node);
     const fenceTitle = extractFenceTitle(fenceMeta);
-    const richFenceKind = resolveScientRichFenceKind(language);
+    const richFenceKind =
+      codeBlock.code.trim().length > 0 ? resolveScientRichFenceKind(language) : null;
     const richFenceReady =
       richFenceKind != null && (!isStreaming || isClosedCodeFence(node, text, codeBlock.code));
     if (richFenceKind != null && !richFenceReady) preloadScientRichFenceRuntime(richFenceKind);
