@@ -1159,11 +1159,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
         connection = started.connection;
-        // SCIENT-FORK: a failed lifecycle request closed the replaced Pi's native generation; the
-        // fresh Pi starts a new one unless the session is stopping.
-        yield* Effect.sync(() => {
-          if (!closed && !stopRequested) generationAdmissionClosed = false;
-        }).pipe(generationAdmissionFence.withPermits(1));
         // The replaced Pi's compaction never ends, so prompts it held would wait forever.
         yield* sessionEventPermit.withPermits(1)(
           Effect.sync(() => {
@@ -3916,14 +3911,25 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             registrationLifecycle = gate;
             const result = yield* lifecycle.pipe(
               // The failed request terminated Pi; a fresh-session fallback needs a live one.
+              // SCIENT-FORK:START — only a request Pi answered or dropped is replaced. A timed-out
+              // one may still apply late, so that Pi stays retired with native admission closed.
+              // The replacement starts a new native generation, so admission reopens for it.
               Effect.tapError((error) =>
-                (error._tag === "PiRpcError" || error._tag === "PiRpcTimeoutError") &&
+                error._tag === "PiRpcError" &&
                 !closed &&
                 !stopRequested &&
                 !unsolicitedActivityDetected
-                  ? replaceConnection().pipe(Effect.ignore)
+                  ? replaceConnection().pipe(
+                      Effect.andThen(
+                        Effect.sync(() => {
+                          if (!closed && !stopRequested) generationAdmissionClosed = false;
+                        }).pipe(generationAdmissionFence.withPermits(1)),
+                      ),
+                      Effect.ignore,
+                    )
                   : Effect.void,
               ),
+              // SCIENT-FORK:END
               Effect.ensuring(
                 Effect.suspend(() => {
                   if (registrationLifecycle === gate) registrationLifecycle = null;
