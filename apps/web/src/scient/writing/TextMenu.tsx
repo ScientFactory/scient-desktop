@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import {
   MenuGroup,
   MenuGroupLabel,
@@ -8,6 +8,7 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
 } from "~/components/ui/menu";
+import { eventStroke } from "../keyboard/keys";
 import { WRITING_COMMAND_LABELS } from "./commandNames";
 import { DockMenu } from "./dockChrome";
 
@@ -19,6 +20,11 @@ export type TextMenuContents = {
   direction?: ReactNode;
   directionLabel?: string;
   commandScope?: string;
+  /**
+   * The Formatting row a chord runs, by its `data-shortcut-command`, read from the user's current
+   * keys for the commands that menu lists.
+   */
+  formattingShortcut?: (event: KeyboardEvent) => string | undefined;
 };
 
 /**
@@ -27,13 +33,34 @@ export type TextMenuContents = {
  */
 export function TextMenuItems(props: TextMenuContents) {
   const gt = useGT();
-  const category = (label: string, children: ReactNode, compact = false) => (
+  // Formatting stays open, so its chords stay with it: a listed one acts like a click on its row,
+  // and any other is dropped, since the editor or the app would act out of view and take focus.
+  const formattingKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!(event.ctrlKey || event.metaKey || event.altKey) || !eventStroke(event.nativeEvent))
+      return;
+    const command = props.formattingShortcut?.(event.nativeEvent);
+    event.preventDefault();
+    event.stopPropagation();
+    if (command)
+      event.currentTarget
+        .querySelector<HTMLElement>(`[data-shortcut-command="${CSS.escape(command)}"]`)
+        ?.click();
+  };
+  const category = (
+    label: string,
+    children: ReactNode,
+    compact = false,
+    onKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void,
+  ) => (
     <MenuSub>
       <MenuSubTrigger>{label}</MenuSubTrigger>
       <MenuSubPopup
         width={compact ? "compact" : "default"}
         className={compact ? "w-max" : "w-max min-w-48"}
+        // Portaled apart from the root popup, so it repeats its marker.
+        data-keybinding-capture=""
         data-dock-command-scope={props.commandScope}
+        onKeyDown={onKeyDown}
       >
         {children}
       </MenuSubPopup>
@@ -44,7 +71,12 @@ export function TextMenuItems(props: TextMenuContents) {
       <MenuGroup>
         <MenuGroupLabel>{gt`Characters`}</MenuGroupLabel>
         {props.font ? category(gt`Font / Size`, props.font) : null}
-        {category(gt({ context: "text formatting commands" })`Formatting`, props.formatting)}
+        {category(
+          gt({ context: "text formatting commands" })`Formatting`,
+          props.formatting,
+          false,
+          formattingKeyDown,
+        )}
       </MenuGroup>
       <MenuSeparator />
       <MenuGroup>

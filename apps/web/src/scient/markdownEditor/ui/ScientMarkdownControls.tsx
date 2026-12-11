@@ -102,6 +102,7 @@ import {
 import type { ScientMarkdownBlockAction } from "../prosemirror/blocks";
 import type { ScientMarkdownEditorSnapshot, ScientMarkdownEditorView } from "../prosemirror/view";
 import {
+  matchesScientMarkdownShortcut,
   scientMarkdownShortcut,
   type ScientMarkdownShortcutId,
   type ScientMarkdownShortcutPresentation,
@@ -316,6 +317,28 @@ function MathMenuItems({ controller }: { readonly controller: ScientMarkdownEdit
   );
 }
 
+// Same order as LaTeX Visual. Subscript, superscript and small caps are read and kept, but stay
+// out of the menu (only styles everyone uses daily); their commands are remappable keys.
+const FORMATTING_ITEMS: ReadonlyArray<{
+  command: ScientMarkdownCommand;
+  name: WritingCommandId;
+  mark: string;
+  shortcut: ScientMarkdownShortcutId;
+}> = [
+  { command: "bold", name: "bold", mark: "strong", shortcut: "bold" },
+  { command: "italic", name: "italic", mark: "em", shortcut: "italic" },
+  { command: "underline", name: "underline", mark: "underline", shortcut: "underline" },
+  { command: "strike", name: "strikethrough", mark: "strike", shortcut: "strike" },
+  { command: "inline-code", name: "inlineCode", mark: "code", shortcut: "inlineCode" },
+];
+
+/** The Formatting row a chord runs, as `TextMenuContents.formattingShortcut`. */
+function formattingShortcut(event: KeyboardEvent): ScientMarkdownCommand | undefined {
+  if (matchesScientMarkdownShortcut(event, "clearFormatting")) return "clear-formatting";
+  return FORMATTING_ITEMS.find((item) => matchesScientMarkdownShortcut(event, item.shortcut))
+    ?.command;
+}
+
 function FormattingMenuItems({
   controller,
   snapshot,
@@ -325,23 +348,9 @@ function FormattingMenuItems({
 }) {
   const messages = useMessages();
   const active = new Set(snapshot.activeMarks);
-  // Same order as LaTeX Visual. Subscript, superscript and small caps are read and kept, but
-  // stay out of the menu (only styles everyone uses daily); their commands are remappable keys.
-  const items: ReadonlyArray<{
-    command: ScientMarkdownCommand;
-    name: WritingCommandId;
-    mark: string;
-    shortcut: ScientMarkdownShortcutId;
-  }> = [
-    { command: "bold", name: "bold", mark: "strong", shortcut: "bold" },
-    { command: "italic", name: "italic", mark: "em", shortcut: "italic" },
-    { command: "underline", name: "underline", mark: "underline", shortcut: "underline" },
-    { command: "strike", name: "strikethrough", mark: "strike", shortcut: "strike" },
-    { command: "inline-code", name: "inlineCode", mark: "code", shortcut: "inlineCode" },
-  ];
   return (
     <>
-      {items.map((item) => {
+      {FORMATTING_ITEMS.map((item) => {
         const shortcut = scientMarkdownShortcut(item.shortcut);
         return (
           <DockCommandCheckboxItem
@@ -350,6 +359,7 @@ function FormattingMenuItems({
             restoreFocus={() => controller.focus()}
             checked={active.has(item.mark)}
             aria-keyshortcuts={shortcut.ariaKeyShortcuts}
+            data-shortcut-command={item.command}
             onClick={() => controller.applyMenuCommand(item.command)}
           >
             <MenuRow
@@ -366,6 +376,7 @@ function FormattingMenuItems({
         restoreFocus={() => controller.focus()}
         onClick={() => controller.applyMenuCommand("clear-formatting")}
         aria-keyshortcuts={scientMarkdownShortcut("clearFormatting").ariaKeyShortcuts}
+        data-shortcut-command="clear-formatting"
       >
         <MenuRow
           icon={<WritingCommandIcon command="clearFormatting" className={MENU_ICON_CLASS} />}
@@ -447,6 +458,7 @@ function markdownTextContents(
   return {
     paragraphStyle: <StyleMenuItems controller={controller} snapshot={snapshot} />,
     formatting: <FormattingMenuItems controller={controller} snapshot={snapshot} />,
+    formattingShortcut,
     font: <MarkdownFontControls controller={controller} snapshot={snapshot} />,
     direction: <DirectionMenuItems controller={controller} snapshot={snapshot} />,
     directionLabel: snapshot.inTable
