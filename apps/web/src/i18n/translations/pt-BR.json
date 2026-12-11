@@ -3907,7 +3907,6 @@
   "8596c2ed86e11334": "Resposta inválida do stream de fala.",
   "f821e2d5a7b9f13b": "A conexão de voz foi encerrada. Grave novamente.",
   "08a665e9d68c0120": "Não foi possível conectar à transcrição ao vivo.",
-  "83d4b58f3b272668": "As gravações de voz são limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "Não foi possível enviar o áudio do microfone.",
   "2aa7bc5b038bc9b2": "Não foi possível concluir a transcrição ao vivo.",
   "aa4b408b896317da": "O script de configuração do workspace falhou",
@@ -6767,7 +6766,6 @@
   "0a11016604287688": "Localizar na página do navegador",
   "1e4799a24780496c": "Copiar link do prompt",
   "e7c030ee935e6eff": "Copiar link do prompt com repositório e modelo",
-  "39314babd17a059d": "Copiar link do PR",
   "646a8bc95b317f8c": "Copiar thread",
   "a9d175e987c826db": "Vincular pull request à thread",
   "521642b9445bb6f1": "Mostrar itens vinculados",
@@ -9661,6 +9659,7 @@
   "d71d9f0421ae5254": ["O app ", { "i": 1, "v": "v" }, " saiu da página e foi interrompido"],
   "453dc3b2f0e25df0": ["Não foi possível carregar o app ", { "i": 1, "v": "v" }],
   "247271111f0b1553": ["Entrar em ", ["server"]],
+  "bc9a8f3f6ee666c5": ["Desativar ", ["server"], " para os agentes no Scient"],
   "03266c0790a8be16": ["Você entrou em ", ["server"]],
   "f8db61a053cc5205": [["server"], " precisa de login no Scient"],
   "40444c5493b45927": "O agente precisa deste login para usar o servidor. Você vai concluí-lo no seu navegador.",
@@ -14669,7 +14668,6 @@
   "e15dec65e9af7991": "Nenhuma thread arquivada",
   "d0091af66f464127": "Verificando os ambientes conectados.",
   "733f2678bd120c7e": "As threads arquivadas aparecerão aqui.",
-  "d0f1c09ce8cffc05": ["Arquivada ", { "i": 1, "v": "rt" }, " · Criada ", { "i": 2, "v": "rt" }],
   "71b051cc106b540c": [
     ["count", "plural", { "one": [["count"], " escopo"], "other": [["count"], " escopos"] }]
   ],
@@ -14713,7 +14711,6 @@
   "c70997735272aa6c": "Copie o token e faça o pareamento em outro cliente usando o host acessível deste backend.",
   "13488d9b83ff07dc": "Compartilhar",
   "5adbfd44f824ee4e": "Acessar esta máquina via",
-  "8da0cf9e4d783da6": "Copiar só o código",
   "ee9a4237b04b3cf5": "Sem QR code para este endpoint. Outro dispositivo que escaneasse um link de loopback chamaria a si mesmo; copie a URL para usar nesta máquina.",
   "415be9664d98e332": "Este dispositivo",
   "ee9249732796c1e0": "Usar em outro app (MCP)",
@@ -15836,10 +15833,9 @@
   "e39e295ef3422539": "Endereços",
   "cad025754d337625": "Vinculado",
   "1348ec7fbac528d1": "Último contato",
-  "d9a46f4bf2c1570d": [
-    "Para vincular a partir de ",
+  "8b52afa6c3b6e74c": [
     ["label"],
-    ", ative Ambientes vinculados nos ajustes de Labs dessa máquina."
+    " não oferece vínculos. A versão dele pode não ter suporte a eles, ou um administrador os desativou."
   ],
   "c1bca9ffd214ed5b": ["Este app não tem permissão para ler os vínculos de ", ["label"], "."],
   "33eebd6e0005965c": ["Não foi possível carregar os vínculos de ", ["label"], ": ", ["error"]],
@@ -15999,7 +15995,6 @@
   "b5bff551bd7a6858": "Editor: iniciar ou terminar ditado",
   "2f33fd4ba878579a": "Fila: enviar primeira mensagem da fila",
   "f86dc7ceaa1160a9": "Fila: editar última mensagem da fila",
-  "e0d3d1518b158237": "Pull request: copiar link ou thread",
   "7becdc6f3255bcdb": "Barra lateral: alternar",
   "1f7a97cb2d7aeefd": "Navegação: voltar",
   "c772c85d5f2f8eea": "Navegação: avançar",
@@ -16173,12 +16168,6 @@
     " ",
     { "t": "Link", "i": 1, "c": "Compartilhamento e acesso" },
     ". Desativar encerra todos os links de convidado."
-  ],
-  "bff0033ea41eb38e": [
-    "Permite que os agentes daqui trabalhem nas suas outras máquinas, e os delas aqui. Ative em cada máquina e depois vincule-as em",
-    " ",
-    { "t": "Link", "i": 1, "c": "Conexões" },
-    ". Enquanto desativado, nada novo começa por um vínculo; as tarefas em execução terminam."
   ],
   "875a8f48440987f4": [
     "Permita que o painel Dispositivos alugue simuladores e emuladores do seu próprio pool do",
@@ -18840,6 +18829,7 @@
   "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
   "4f9386d0bebc066a": ["Mais opções de ", ["server"]],
   "68175de4e6df4d1d": ["Remover ", ["server"], "?"],
+  "dc58470bd286fa15": ["Reativar ", ["server"], " para os agentes no Scient"],
   "ed16b7112186fcee": "Encontrados nos seus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "d2cfab26ad1b3a32": "Já está no Scient.",
@@ -19349,7 +19339,6 @@
   "c5fe746ec731243f": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador fala anunciar ler em voz alta mensagens atividade etapas",
   "6a6e92b79568d715": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador título da janela título da aba alt tab barra de tarefas status da thread ordem trabalhando aprovação",
   "3d7831e0c46a57cb": "beta compartilhar convidado convite link colega acompanhar scient connect túnel",
-  "5100b41c18d510a4": "beta vincular outra máquina vps par agentes trabalham lá delegar",
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
   "d11c169ae16dc8ae": "beta tab autocompletar prever próxima mensagem claude codex scient agent texto fantasma",
@@ -32133,5 +32122,107 @@
   "6f2e074d2f8b669d": "Arraste este cartão, ou use as teclas de seta, para tirá-lo de cima do que ele cobre.",
   "99e63f59c60881dc": "Selecione menos células",
   "9cf9f7e8afe7e017": "Células demais para citar",
-  "72f8d82f101cb230": "A planilha citada não está mais nesta pasta de trabalho."
+  "72f8d82f101cb230": "A planilha citada não está mais nesta pasta de trabalho.",
+  "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
+  "cfbdf75fdb0c8102": "Frontend personalizado",
+  "3fe91fa543770231": "Configurar…",
+  "a348c948219c6dbf": "Restaurar o frontend incluído",
+  "34866ffe6c166212": "Desativar",
+  "f43fa890850a3e27": "Desativado",
+  "6e033e6754f40bdd": "Ativar",
+  "3a642798c6a63f6d": "As menções a threads guardadas pertencem a outro ambiente",
+  "766a05f89d701f65": "Restaure este prompt em um ambiente que consiga ler essas threads.",
+  "5792186af998d39a": [
+    "Arquivada ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Criada ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "a04b8b310b86dada": "Copiar só o código",
+  "2a2a42b92a143046": "Este host de dispositivos não existe mais.",
+  "ab997b43212e2afa": "Este host de dispositivos não existe mais.",
+  "ef9d2fa913e924e7": "Este servidor MCP não existe mais.",
+  "b2c855fe7aff25cf": "Executar em",
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dia",
+        "other": "dias"
+      }
+    ]
+  ],
+  "ab87d14b862648c5": "Este gerador de texto não existe mais.",
+  "ade31d8f3cd4a6ba": [
+    "Copiar link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de mudança",
+        "mr": "do MR",
+        "other": "do PR"
+      }
+    ]
+  ],
+  "c1326b53eb15df5e": [
+    "Link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de mudança",
+        "mr": "do MR",
+        "other": "do PR"
+      }
+    ],
+    " copiado"
+  ],
+  "11e0375b8134ab22": "Caminho do arquivo copiado",
+  "b8cf40695721fb68": "Falha ao copiar o caminho do arquivo",
+  "2eb72a7acdbc040b": "A API da área de transferência está indisponível ao copiar a URL do navegador.",
+  "1ea98fb1513b6a6b": "Falha ao copiar a URL do navegador para a área de transferência.",
+  "59cd571af059f811": "Copiar URL do navegador",
+  "c0f31b9d40b4aa85": "URL do navegador copiada",
+  "d5b4e63a37c269b0": "Falha ao copiar a URL do navegador",
+  "b05ae817465ddd3d": "A API da área de transferência está indisponível ao copiar o link da issue.",
+  "8b6b2e00da0850df": "Falha ao copiar o link da issue para a área de transferência.",
+  "00db45070352eb0e": "Copiar link da issue",
+  "c1239f4991e5cfc4": "Link da issue copiado",
+  "6e4585dde54a2de5": "Falha ao copiar o link da issue",
+  "05194d9cc16021dc": "A API da área de transferência está indisponível ao copiar o caminho da pasta.",
+  "d5e3da8fe4351191": "Falha ao copiar o caminho da pasta para a área de transferência.",
+  "bffc0568e5a8a02f": "Copiar caminho da pasta",
+  "0a764ad416af5d9f": "Caminho da pasta copiado",
+  "8b7fe7c0b46f87af": "Falha ao copiar o caminho da pasta",
+  "105692901fd804b5": "A API da área de transferência está indisponível ao copiar o SHA do commit.",
+  "6073fdce618424d0": "Falha ao copiar o SHA do commit para a área de transferência.",
+  "2c3e0ec0fbb00819": "Copiar SHA do commit",
+  "a045b52b2f442f74": "SHA do commit copiado",
+  "04e228d8ab05eeb2": "Falha ao copiar o SHA do commit",
+  "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
+  "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desativado neste app."],
+  "99cddd640ca89e9f": "Ative-o para vincular sem um código de pareamento.",
+  "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
+  "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
+  "5524953e2b713738": [["target"], " não está online no Scient."],
+  "a6e6724906d23001": "Inicie o Scient lá e reconecte para vincular sem um código de pareamento.",
+  "fa895ba7c209a3e5": [
+    "Sua sessão em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não pode criar códigos de pareamento."
+  ],
+  "906ff163a619191c": "Usar um código de pareamento em vez disso"
 }

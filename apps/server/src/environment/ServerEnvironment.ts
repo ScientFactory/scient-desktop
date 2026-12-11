@@ -258,6 +258,7 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK:START
       otlpEndpointCheck: !SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled,
       // SCIENT-FORK:END
+      textGeneratorUpdates: true,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
@@ -313,6 +314,7 @@ export const make = Effect.gen(function* () {
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
       catalogDictation: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
       cloudVoiceTranscription: true,
+      voicePcm16: true,
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
       ...(serverInstallation === null ? {} : { serverInstallation }),
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate

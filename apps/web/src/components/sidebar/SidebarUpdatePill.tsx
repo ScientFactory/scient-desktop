@@ -21,6 +21,7 @@ import {
   getDesktopUpdateActionError,
   getDesktopUpdateBackgroundTooltip,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateDisabledReason,
   getDesktopUpdateDownloadedVersion,
   getScientDesktopUpdateLabel,
   getDesktopUpdateIdleTooltip,
@@ -632,7 +633,20 @@ function SidebarUpdateControl({
       </>
     );
   }
-  if (!isElectron) {
+  // A build that cannot update itself shows no idle check button; other updates keep their circle.
+  const canShowIdleDesktopUpdate =
+    isElectron &&
+    state !== null &&
+    getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
+  if (
+    !isElectron ||
+    (!canShowIdleDesktopUpdate &&
+      !showUpdateDetails &&
+      !showCheckIcon &&
+      !isPreparing &&
+      !restartNotice.open &&
+      askingPass === null)
+  ) {
     return (
       <SidebarOtherUpdates
         placement="footer"

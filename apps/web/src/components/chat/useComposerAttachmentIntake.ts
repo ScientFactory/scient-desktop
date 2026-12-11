@@ -309,6 +309,10 @@ export function useComposerAttachmentIntake(input: {
         error = attachmentLimitError;
         continue;
       }
+      if (attachmentKind !== "file" && unstageableError !== null) {
+        error = unstageableError;
+        continue;
+      }
       if (normalizedImage !== null) {
         acceptedImages.push(normalizedImage);
       } else {

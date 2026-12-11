@@ -87,6 +87,7 @@ export function revealServerTabs(
         )
           return;
         useRightPanelStore.getState().revealSurface(threadRef, surface.id);
+        dockFloatingPreviewInPanel(threadRef);
       });
       // SCIENT-FORK:END
     } else if (!surface || !panel?.isOpen) {
@@ -136,10 +137,11 @@ export function followPreviewSessions(
   if (panelOpenerTabId) setActivePreviewTab(threadRef, panelOpenerTabId);
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.content;
-  if (source?.kind !== "browser" || state.sessions[source.tabId]) return;
-  const openerTabId = openerTabIds.get(source.tabId);
+  const moving = source?.kind === "browser" && !state.sessions[source.tabId];
+  const openerTabId = moving ? openerTabIds.get(source.tabId) : undefined;
   if (openerTabId) miniPlayer.open(threadRef, browserMiniPlayerSource(openerTabId));
-  else miniPlayer.close(threadRef);
+  else if (moving) miniPlayer.close(threadRef);
+  dockFloatingPreviewInPanel(threadRef);
 }
 
 /**

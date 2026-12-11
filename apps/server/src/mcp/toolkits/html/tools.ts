@@ -22,7 +22,8 @@ const Html = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_0
 });
 
 const HtmlPath = Schema.String.annotate({
-  description: "Absolute .html file path. Full-access threads only; others pass html.",
+  description:
+    "Absolute path to a full HTML document, not a fragment. Full-access threads only; others pass html.",
 });
 // SCIENT-FORK:END
 

@@ -45,7 +45,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       ctx.agentPanelModel.workflows.some((group) => group.workflow.id === item.subagentId))
   ) {
     // SCIENT-FORK:END
-    return <V2SubagentGroup key={row.id} row={row} />;
+    return <V2SubagentGroup key={`${ctx.routeThreadKey}:${row.id}`} row={row} />;
   }
   // SCIENT-FORK:START — thread rooms.
   if (item.type === "room_message")
