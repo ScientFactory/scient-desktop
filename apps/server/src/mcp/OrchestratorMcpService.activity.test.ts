@@ -1630,6 +1630,8 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
       .pipe(Effect.flip);
     expect(own.code).toBe("thread_not_sendable");
     expect(own.message).toContain("your own subagent");
+    // SCIENT-FORK: the refusal names Scient's tools.
+    expect(own.message).not.toMatch(/\bt3_/);
     const other = yield* service
       .sendToThread(makeScope(), { threadId: otherNativeId, message: "also check X" })
       .pipe(Effect.flip);

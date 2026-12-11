@@ -249,11 +249,14 @@ export const assertSendableThread = (
     ? Effect.fail(
         new OrchestratorMcpFailure({
           code: "thread_not_sendable",
-          message: orchestratorMcpReadOnlySubagentSend({
-            threadId: target.id,
-            parentThreadId: target.lineage.parentThreadId,
-            callerIsParent: callerId === target.lineage.parentThreadId,
-          }),
+          // SCIENT-FORK: the refusal names Scient's tools.
+          message: scientAgentCopy(
+            orchestratorMcpReadOnlySubagentSend({
+              threadId: target.id,
+              parentThreadId: target.lineage.parentThreadId,
+              callerIsParent: callerId === target.lineage.parentThreadId,
+            }),
+          ),
         }),
       )
     : Effect.void;
