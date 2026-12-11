@@ -5,6 +5,7 @@
  */
 import {
   MARKDOWN_STYLE_TAGS,
+  markdownHtmlTag,
   markdownStyleTagOfOpen,
   type MarkdownStyleTag,
 } from "@scientfactory/scient-markdown";
@@ -19,16 +20,14 @@ const PANDOC_STYLE_NODES: Readonly<Record<MarkdownStyleTag, string>> = {
   small_caps: "SmallCaps",
 };
 
-/** Index of the tag that closes the one opened at `open`, counting nested tags of that name. */
+/** Index of the tag that closes the one opened at `open`, counting nested tags of that element. */
 function closingIndex(inlines: Array<unknown>, open: number, tag: MarkdownStyleTag): number {
-  const { name, close } = MARKDOWN_STYLE_TAGS[tag];
-  const sameName = new RegExp(`^<${name}\\b`, "iu");
   let depth = 0;
   for (let index = open; index < inlines.length; index += 1) {
     const html = rawHtmlInline(inlines[index]);
-    if (html === null) continue;
-    if (html.toLowerCase() === close) depth -= 1;
-    else if (sameName.test(html)) depth += 1;
+    const element = html === null ? null : markdownHtmlTag(html);
+    if (element?.name !== MARKDOWN_STYLE_TAGS[tag].name) continue;
+    depth += element.closing ? -1 : 1;
     if (depth === 0) return index;
   }
   return -1;

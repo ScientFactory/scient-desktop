@@ -17,6 +17,7 @@ import {
   FONT_CATALOGUE,
   catalogueFont,
   fontForLatexCode,
+  markdownHtmlTag,
   normalizeFontSize,
   parseMarkdownFontSpanOpen,
 } from "@scientfactory/scient-markdown";
@@ -37,7 +38,6 @@ import {
   wordFontStyleName,
 } from "./scientReferenceDocument.ts";
 
-const SPAN_OPEN = /^<span\b/iu;
 const BASE_SIZE = new RegExp(`^(${DOCUMENT_FONT_SIZES.join("|")})$`, "u");
 
 /** The base font of the document, and the local fonts used, which the reference document defines. */
@@ -65,7 +65,9 @@ function closingIndex(inlines: Array<unknown>, open: number): number {
   for (let index = open; index < inlines.length; index += 1) {
     const html = rawHtmlInline(inlines[index]);
     if (html === null) continue;
-    if (SPAN_OPEN.test(html)) depth += 1;
+    // The whole element name counts: `<span-x>` is not a `<span>`.
+    const tag = markdownHtmlTag(html);
+    if (tag?.name === "span" && !tag.closing) depth += 1;
     else if (html.toLowerCase() === MARKDOWN_FONT_SPAN_CLOSE) depth -= 1;
     if (depth === 0) return index;
   }

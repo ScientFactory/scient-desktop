@@ -56,11 +56,12 @@ export {
   MARKDOWN_STYLE_MARK_EXCLUDES,
   MARKDOWN_STYLE_TAGS,
   markdownStyleTagOfOpen,
+  markdownHtmlTag,
+  markdownStyleTagPairKey,
   markdownStyleTagOfStyle,
-  readMarkdownStyleTagPair,
+  readMarkdownStyleTagOpen,
   type MarkdownStyleMark,
   type MarkdownStyleTag,
-  type MarkdownStyleTagPair,
 } from "./styleTags.ts";
 export {
   FONT_CATALOGUE,

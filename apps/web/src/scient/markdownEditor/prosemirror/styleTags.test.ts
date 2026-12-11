@@ -65,10 +65,34 @@ describe("Markdown style tags", () => {
     "<sup>a<sub>b</sub>c</sup>\n",
     "<u>a *b</u> c* z\n",
     '<u>a <b title="</u>">t</b> c</u> d\n',
+    // The formula holds the first `</u>`; the editor does not read this `$…$` as math.
+    "a <u>f $\\text{</u>}y$ g</u> end\n",
+    "a *x <u>a* b *c</u> y* end\n",
+    "a <u>b <u-widget>c</u-widget> d</u> end\n",
   ])("keeps a paragraph as source when a tag pair cannot be read faithfully: %s", (source) => {
-    const session = open(source);
+    const session = open(`${source}\nnext\n`);
     expect(session.state.doc.firstChild!.type.name).toBe("raw_block");
-    expect(session.session.draftSource).toBe(source);
+    session.applyTransaction(
+      session.state.tr.insertText("!", session.state.doc.content.size - 1),
+      "user",
+    );
+    expect(session.session.draftSource).toBe(`${source}\nnext!\n`);
+  });
+
+  it("keeps the spaces a tag holds when the paragraph is edited", () => {
+    const session = open("a<u> b</u> end\n");
+    select(session, 0, 1);
+    run(session, "bold");
+    expect(session.session.draftSource).toBe("**a**<u> b</u> end\n");
+    expect(markedText(open(session.session.draftSource), "underline")).toEqual([" b"]);
+  });
+
+  it("underlines a selection across bold as one tag", () => {
+    const session = open("a **two** three\n");
+    select(session, 0, 11);
+    run(session, "underline");
+    expect(session.session.draftSource).toBe("<u>a **two** three</u>\n");
+    expect(markedText(open(session.session.draftSource), "underline").join("")).toBe("a two three");
   });
 
   it("keeps a paragraph with an unclosed tag as rich text", () => {

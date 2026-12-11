@@ -170,10 +170,18 @@ function parseBlock(
   if (block.nestedBlockKinds.some((kind) => SOURCE_ONLY_NESTED_KINDS.has(kind))) {
     return rawBlock(block);
   }
-  const context = { references: { ...environment.references }, unsupportedStyleTag: false };
+  if (block.styleTags === "unreadable") return rawBlock(block);
+  const context = { references: { ...environment.references }, styleTags: [] as string[] };
   const parsed = parseFaithfully(block.source, context);
-  if (context.unsupportedStyleTag) return rawBlock(block);
   if (!parsed || parsed.childCount !== 1) return rawBlock(block);
+  // The editor's reader pairs style tags itself, and its math and code rules differ from the
+  // ledger's: a pair read differently would be rewritten with another meaning.
+  const pairs = block.styleTags;
+  if (
+    context.styleTags.length !== pairs.length ||
+    context.styleTags.some((pair, index) => pair !== pairs[index])
+  )
+    return rawBlock(block);
   const node = parsed.child(0);
   if (!matchesBlockKind(block, node) || !headingsAreOneLine(node)) return rawBlock(block);
   return withMarkdownSourceId(node, block.id);

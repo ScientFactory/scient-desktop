@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  markdownStyleTagOfOpen,
-  markdownStyleTagOfStyle,
-  readMarkdownStyleTagPair,
-} from "./styleTags.ts";
+import { createMarkdownSourceLedger } from "./sourceLedger.ts";
+import { markdownHtmlTag, markdownStyleTagOfOpen, markdownStyleTagOfStyle } from "./styleTags.ts";
 
 describe("markdown style tags", () => {
   it("read only the exact opening forms", () => {
@@ -27,78 +24,59 @@ describe("markdown style tags", () => {
   });
 });
 
-describe("readMarkdownStyleTagPair", () => {
-  it("pairs a recognised tag with its close and reports the offsets", () => {
-    const src = "a <u>b <sup>c</sup></u> d";
-    expect(readMarkdownStyleTagPair(src, 2)).toEqual({
-      mark: "underline",
-      open: "<u>",
-      contentStart: 5,
-      contentEnd: 19,
-      end: 23,
-    });
+describe("markdownHtmlTag", () => {
+  it("reads the whole element name, as HTML does", () => {
+    expect(markdownHtmlTag("<u-widget>")).toEqual({ name: "u-widget", closing: false });
+    expect(markdownHtmlTag("</U>")).toEqual({ name: "u", closing: true });
+    expect(markdownHtmlTag('<span style="x">')).toEqual({ name: "span", closing: false });
+    expect(markdownHtmlTag("<!-- u -->")).toBeNull();
+  });
+});
+
+describe("style tag pairs in the source ledger", () => {
+  const pairs = (source: string) => createMarkdownSourceLedger(source).blocks[0]!.styleTags;
+
+  it("lists each pair with the source it holds, in source order", () => {
+    expect(pairs("a <u>b <sup>c</sup></u> d\n")).toEqual(["<u>b <sup>c</sup>", "<sup>c"]);
+    expect(pairs("> a <u>b\n> c</u>\n")).toEqual(["<u>b\nc"]);
   });
 
-  it("finds no pair when the close is missing", () => {
-    expect(readMarkdownStyleTagPair("<u>unclosed", 0)).toBeNull();
+  it.each(["<u>unclosed\n", "a </sub> b\n", "<u-widget>a</u-widget>\n", '<u class="a">x</u>\n'])(
+    "finds no pair where no recognised tag closes: %s",
+    (source) => {
+      expect(pairs(source)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["<u>a \\</u> b</u>\n", "<u>a \\</u> b"],
+    ["<u>f $\\text{</u>}y$ g</u>\n", "<u>f $\\text{</u>}y$ g"],
+    ["<u>x `a` y</u> `</u>`\n", null],
+    ['<span style="font-size:12pt">2*3</span>\n', '<span style="font-size:12pt">2*3'],
+    ["<u>a *b* c</u>\n", "<u>a *b* c"],
+    ["<u>a ***b*** c **d**</u>\n", "<u>a ***b*** c **d**"],
+    ["<u>snake_case</u>\n", "<u>snake_case"],
+    ["<u>[a](b)</u>\n", "<u>[a](b)"],
+  ])("pairs across syntax that hides or closes inside the tags: %s", (source, pair) => {
+    expect(pairs(source)).toEqual(pair === null ? "unreadable" : [pair]);
   });
 
   it.each([
-    "<u>a `b` c</u>",
-    "<u>a <!-- b --> c</u>",
-    "<u>a \\</u> b</u>",
-    "<u>a \\\\`</u>` b</u>",
-    '<u>a <b title="</u>">t</b> c</u>',
-    '<span style="font-size:14pt">a <b title="</span>">t</b> c</span>',
-    "<u>x <a title='>' b='</u>'> y</u>",
-    '<u>x <a title=">" b="</u>"> y</u>',
-    "<u>a <u>b</u> c</u>",
-    "<sup>a<sub>b</sub>c</sup>",
-    "<sub>a<sup>b</sup>c</sub>",
-    "<u>a *b</u> c*",
-    "<u>a **b</u> c**",
-    "<u>a ~~b</u> c~~",
-    "<u>a _b</u> c_",
-    "<u>[a](b</u>)",
-    "<u>[a</u>](b)",
-  ])("reports a pair the editor leaves as source: %s", (src) => {
-    expect(readMarkdownStyleTagPair(src, 0)).toBe("unsupported");
-  });
-
-  it.each([
-    "<u>p \\< 0.05</u>",
-    "<u>use the \\` key</u>",
-    "<u>a \\\\</u>",
-    "<u>a \\<b</u>",
-    "<u>a <b>t</b> c</u>",
-  ])("reads escaped characters that hide no tag: %s", (src) => {
-    expect(readMarkdownStyleTagPair(src, 0)).toMatchObject({
-      mark: "underline",
-      end: src.length,
-    });
-  });
-
-  it.each([
-    "<u>a *b* c</u>",
-    "<u>a ~~b~~ c</u>",
-    "<u>a ***b*** c **d**</u>",
-    "<u>snake_case</u>",
-    "<u>2\\*3</u>",
-    "<u>$a*b$</u>",
-    "<u>[a](b)</u>",
-  ])("reads Markdown syntax closed inside the tags: %s", (src) => {
-    expect(readMarkdownStyleTagPair(src, 0)).toMatchObject({ mark: "underline" });
-  });
-
-  it("lets marks that do not exclude each other nest", () => {
-    expect(readMarkdownStyleTagPair("<u>a <sub>b</sub></u>", 0)).toMatchObject({
-      mark: "underline",
-    });
-    expect(
-      readMarkdownStyleTagPair(
-        '<span style="font-variant:small-caps">a <span style="font-size:14pt">b</span></span>',
-        0,
-      ),
-    ).toMatchObject({ mark: "small_caps" });
+    "*x <u>a* b *c</u> y*\n",
+    "<u>a *b</u> c*\n",
+    "<u>a ~~b</u> c~~\n",
+    "<u>a _b</u> c_\n",
+    "<u>[a</u>](b)\n",
+    "<u>a `b` c</u>\n",
+    "<u>a <!-- b --> c</u>\n",
+    "<u>a <b>t</b> c</u>\n",
+    '<u>a <b title="</u>">t</b> c</u>\n',
+    "<u>b <u-widget>c</u-widget> d</u>\n",
+    "<u>a <u>b</u> c</u>\n",
+    "<sup>a<sub>b</sub>c</sup>\n",
+    "<u>a<sub>b</u>c</sub>\n",
+    "<u>x</U>\n",
+  ])("reports a pair that cannot become marks as unreadable: %s", (source) => {
+    expect(pairs(source)).toBe("unreadable");
   });
 });
