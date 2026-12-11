@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useState } from "react";
 import {
   MenuGroup,
   MenuGroupLabel,
@@ -8,7 +8,9 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
 } from "~/components/ui/menu";
+import type { KeyboardScope } from "../keyboard/catalog";
 import { eventStroke } from "../keyboard/keys";
+import { ShortcutSequence } from "../keyboard/sequence";
 import { WRITING_COMMAND_LABELS } from "./commandNames";
 import { DockMenu } from "./dockChrome";
 
@@ -21,10 +23,10 @@ export type TextMenuContents = {
   directionLabel?: string;
   commandScope?: string;
   /**
-   * The Formatting row a chord runs, by its `data-shortcut-command`, read from the user's current
-   * keys for the commands that menu lists.
+   * Keyboard scope of the Formatting rows, whose `data-shortcut-command` is their command id: a
+   * shortcut pressed in that menu runs its row with the user's current keys.
    */
-  formattingShortcut?: (event: KeyboardEvent) => string | undefined;
+  formattingScope?: KeyboardScope;
 };
 
 /**
@@ -33,18 +35,33 @@ export type TextMenuContents = {
  */
 export function TextMenuItems(props: TextMenuContents) {
   const gt = useGT();
-  // Formatting stays open, so its chords stay with it: a listed one acts like a click on its row,
-  // and any other is dropped, since the editor or the app would act out of view and take focus.
+  const [formattingKeys] = useState(() =>
+    props.formattingScope ? new ShortcutSequence(props.formattingScope) : null,
+  );
+  // Formatting stays open, so its shortcuts stay with it: a listed one, sequences and function keys
+  // included, acts like a click on its row (once, however long the keys are held), and any other
+  // modified chord is dropped, since the editor or the app would act out of view and take focus.
   const formattingKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!(event.ctrlKey || event.metaKey || event.altKey) || !eventStroke(event.nativeEvent))
+    if (!formattingKeys) return;
+    const popup = event.currentTarget;
+    const row = (command: string | undefined) =>
+      command === undefined
+        ? null
+        : popup.querySelector<HTMLElement>(`[data-shortcut-command="${CSS.escape(command)}"]`);
+    const result = formattingKeys.peek(event.nativeEvent);
+    if (result && (result.prefix || result.cancel || row(result.command))) {
+      formattingKeys.handle(event.nativeEvent, (command) => {
+        row(command)?.click();
+        return true;
+      });
       return;
-    const command = props.formattingShortcut?.(event.nativeEvent);
-    event.preventDefault();
-    event.stopPropagation();
-    if (command)
-      event.currentTarget
-        .querySelector<HTMLElement>(`[data-shortcut-command="${CSS.escape(command)}"]`)
-        ?.click();
+    }
+    // A sequence that ends on a command outside this menu leaves its last key to the menu.
+    if (result?.command) formattingKeys.cancel();
+    if ((event.ctrlKey || event.metaKey || event.altKey) && eventStroke(event.nativeEvent)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   };
   const category = (
     label: string,

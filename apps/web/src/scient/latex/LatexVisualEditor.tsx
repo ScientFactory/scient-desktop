@@ -46,7 +46,6 @@ import type { JSONContent } from "@tiptap/core";
 import { matrixEdit, type MatrixAction, type MatrixEnvironment } from "../math/input/matrix";
 import { customMathEdit } from "../keyboard/customMath";
 import { attachShortcutHost } from "../keyboard/host";
-import { ShortcutSequence } from "../keyboard/sequence";
 import {
   commandKeys,
   getKeyboardPreferences,
@@ -9775,7 +9774,6 @@ function LatexVisualEditorReady(
   );
   const editingTarget = editingPresentation.editor;
   const formattingAvailable = editingPresentation.formattingAvailable;
-  const [formattingKeys] = useState(() => new ShortcutSequence("latex"));
   const proseFormat = (
     id: string,
     command: WritingCommandId,
@@ -10222,8 +10220,7 @@ function LatexVisualEditorReady(
   const writingTextContents = {
     paragraphStyle: writingStyleItems,
     formatting: writingFormattingItems,
-    // The editor's own lookup, so a chord names the command it runs in the document.
-    formattingShortcut: (event: KeyboardEvent) => formattingKeys.peek(event)?.command,
+    formattingScope: "latex" as const,
     font: (
       <FontControls
         family={editingPresentation.fontFamily}

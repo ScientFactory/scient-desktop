@@ -102,7 +102,6 @@ import {
 import type { ScientMarkdownBlockAction } from "../prosemirror/blocks";
 import type { ScientMarkdownEditorSnapshot, ScientMarkdownEditorView } from "../prosemirror/view";
 import {
-  matchesScientMarkdownShortcut,
   scientMarkdownShortcut,
   type ScientMarkdownShortcutId,
   type ScientMarkdownShortcutPresentation,
@@ -332,13 +331,6 @@ const FORMATTING_ITEMS: ReadonlyArray<{
   { command: "inline-code", name: "inlineCode", mark: "code", shortcut: "inlineCode" },
 ];
 
-/** The Formatting row a chord runs, as `TextMenuContents.formattingShortcut`. */
-function formattingShortcut(event: KeyboardEvent): ScientMarkdownCommand | undefined {
-  if (matchesScientMarkdownShortcut(event, "clearFormatting")) return "clear-formatting";
-  return FORMATTING_ITEMS.find((item) => matchesScientMarkdownShortcut(event, item.shortcut))
-    ?.command;
-}
-
 function FormattingMenuItems({
   controller,
   snapshot,
@@ -359,7 +351,7 @@ function FormattingMenuItems({
             restoreFocus={() => controller.focus()}
             checked={active.has(item.mark)}
             aria-keyshortcuts={shortcut.ariaKeyShortcuts}
-            data-shortcut-command={item.command}
+            data-shortcut-command={`markdown.${item.shortcut}`}
             onClick={() => controller.applyMenuCommand(item.command)}
           >
             <MenuRow
@@ -376,7 +368,7 @@ function FormattingMenuItems({
         restoreFocus={() => controller.focus()}
         onClick={() => controller.applyMenuCommand("clear-formatting")}
         aria-keyshortcuts={scientMarkdownShortcut("clearFormatting").ariaKeyShortcuts}
-        data-shortcut-command="clear-formatting"
+        data-shortcut-command="markdown.clearFormatting"
       >
         <MenuRow
           icon={<WritingCommandIcon command="clearFormatting" className={MENU_ICON_CLASS} />}
@@ -458,7 +450,7 @@ function markdownTextContents(
   return {
     paragraphStyle: <StyleMenuItems controller={controller} snapshot={snapshot} />,
     formatting: <FormattingMenuItems controller={controller} snapshot={snapshot} />,
-    formattingShortcut,
+    formattingScope: "markdown" as const,
     font: <MarkdownFontControls controller={controller} snapshot={snapshot} />,
     direction: <DirectionMenuItems controller={controller} snapshot={snapshot} />,
     directionLabel: snapshot.inTable
