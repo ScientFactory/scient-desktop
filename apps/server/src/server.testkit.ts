@@ -149,6 +149,7 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import * as ProcessRunner from "./processRunner.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { ScientServerSettings } from "./scientServerSettings.ts";
@@ -665,7 +666,7 @@ export const buildAppUnderTest = (options?: {
         plan: () => Effect.succeed(null),
         find: () => Effect.succeed(null),
         createForProjectFolder: () => Effect.succeed(null),
-        removeIfTaskFolder: () => Effect.succeed(false),
+        removeWorktree: () => Effect.void,
       }),
       Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
       Layer.mock(WorkspaceFolders.WorkspaceFolders)({
@@ -706,6 +707,8 @@ export const buildAppUnderTest = (options?: {
     );
     const serviceLauncherClientLayer = ServiceLauncherClient.layer.pipe(
       Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+      // As the server's layer graph does: a protocol-3 launcher caps its log through it.
+      Layer.provide(ProcessRunner.layer),
     );
     const workspaceBindingResolverLayer = Layer.succeed(
       WorkspaceBindingResolver.WorkspaceBindingResolver,

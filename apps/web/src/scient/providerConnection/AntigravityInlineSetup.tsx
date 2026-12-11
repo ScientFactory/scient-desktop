@@ -60,6 +60,7 @@ import { DiagnosticsSettingsLink } from "./DiagnosticsSettingsLink";
 import { providerSignInPageState, useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 
 type PendingAction =
   | "install"
@@ -132,6 +133,8 @@ export function AntigravityInlineSetup(props: {
   const [localError, setLocalError] = useState<string | null>(null);
   const gt = useGT();
   const messages = useMessages();
+  // Health checks only initialize, so this is when a started session last verified the sign-in.
+  const lastVerifiedAt = useRelativeTimeState(props.provider.auth.lastVerifiedAt ?? null);
   const [copiedInstallCommand, setCopiedInstallCommand] = useState(false);
   const [authorizationCode, setAuthorizationCode] = useState("");
   const [authorizationResponseExpanded, setAuthorizationResponseExpanded] = useState(false);
@@ -858,6 +861,10 @@ export function AntigravityInlineSetup(props: {
     );
   }
 
+  const lastVerified =
+    lastVerifiedAt.status === "relative"
+      ? gt`Last verified ${{ time: lastVerifiedAt.label }}.`
+      : null;
   return (
     <AssistedSetupStatusFrame
       accountAction={props.accountAction}
@@ -878,6 +885,7 @@ export function AntigravityInlineSetup(props: {
               is connected.
             </T>
           )}
+          {lastVerified ? ` ${lastVerified}` : null}
         </>
       }
       title={gt`Antigravity is ready`}

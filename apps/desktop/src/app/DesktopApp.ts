@@ -267,7 +267,7 @@ const startLocalBackend = Effect.gen(function* () {
     settings.wslBackendEnabled === true &&
     (yield* (yield* DesktopWslEnvironment.DesktopWslEnvironment).isAvailable);
   // A backend started while another server holds this home's lock can only exit with code 78.
-  if (!wslOnlyPrimaryActive && !(yield* DesktopHomeOwner.awaitHomeOwnershipRelease())) {
+  if (!wslOnlyPrimaryActive && !(yield* DesktopHomeOwner.awaitHomeAvailable())) {
     const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
     yield* logBootstrapWarning("bootstrap found another server owning the Scient home", {
       owner: Option.getOrNull(owner),

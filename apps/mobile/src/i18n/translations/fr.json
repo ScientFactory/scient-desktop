@@ -2367,8 +2367,6 @@
   "7f4410b72f4ab572": ["Bêta : ", ["feature"]],
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "af6b4f3907152a1f": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Créez et modifiez les groupes sur le Web ou sur ordinateur.",
-  "1c1929d5704758d3": "Environnements associés",
-  "c7bf5f50c9f01bd4": "Permet aux agents d’une machine de travailler sur vos autres machines, et aux leurs de travailler sur celle-ci. Activez l’option sur chaque machine. Tant qu’elle est désactivée, rien de nouveau ne démarre via une association ; les tâches en cours se terminent.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "6bcab932555ed08c": "Les rapports sont envoyés à l'équipe T3. Un rapport demandé vous est d'abord présenté dans une carte, avec un résumé des derniers tours. Activez « Inclure la conversation » dans cette carte pour ajouter les messages des tours concernés par le rapport.",
@@ -3608,7 +3606,6 @@
   "dbdf2bf688ab29ef": "Arrêter",
   "82da957e7e4f0b27": "Impossible d’arrêter le workflow",
   "00dc6c25d399e444": "Impossible d’arrêter l’agent",
-  "db457aeeb32629cc": "Aucun agent dans ce tour.",
   "c0ba1ec68e4e3faf": "Commande",
   "56a4f42d7088ad75": "Surveillance",
   "51501c6c2d5a471e": "Tâche en arrière-plan",
@@ -7042,6 +7039,11 @@
     ["host"],
     ", puis réessayez."
   ],
+  "9fbd54e4844ed560": [
+    "La session de cet appareil sur ",
+    ["host"],
+    " a expiré. Réessayez, ou déconnectez-vous du relais puis reconnectez-vous."
+  ],
   "d77a3ea3a69c28f1": "Vérifiez que cet appareil est connecté au même compte de relais que l’hôte.",
   "213bbc1f4dcbbe2b": "Patientez une minute. Scient réessaie tout seul.",
   "c4cf996223207192": "Patientez quelques minutes. Scient réessaie tout seul.",
@@ -7069,6 +7071,11 @@
   "fb6e52db9824c766": "Un VPN, un pare-feu ou un bloqueur de publicités sur cet appareil peut bloquer le relais.",
   "78e71c35396e1200": "Un VPN, un pare-feu ou un filtre DNS sur cet appareil peut bloquer le tunnel.",
   "1a91e028fcc66d25": "Essayez un autre réseau, ou ajoutez une route directe comme une adresse Tailscale.",
+  "3d180b5c8858fa5f": [
+    "La connexion de cet appareil à ",
+    ["host"],
+    " n’accorde pas l’accès requis. Réessayez, ou déconnectez-vous du relais puis reconnectez-vous."
+  ],
   "a13e24621d73dee1": [
     "La connexion de cet appareil à ",
     ["host"],
@@ -8082,7 +8089,6 @@
   "8596c2ed86e11334": "Réponse du flux vocal non valide.",
   "f821e2d5a7b9f13b": "La connexion vocale s’est fermée. Veuillez enregistrer à nouveau.",
   "08a665e9d68c0120": "Impossible de se connecter à la transcription en direct.",
-  "83d4b58f3b272668": "Les enregistrements vocaux sont limités à cinq minutes.",
   "e5dd1bc7e06d05c5": "Impossible d’envoyer l’audio du microphone.",
   "2aa7bc5b038bc9b2": "Impossible de terminer la transcription en direct.",
   "aa4b408b896317da": "Échec du script de configuration de l’espace de travail",
@@ -12228,6 +12234,7 @@
   "d71d9f0421ae5254": ["L’app ", { "i": 1, "v": "v" }, " a quitté sa page et a été arrêtée"],
   "453dc3b2f0e25df0": ["Impossible de charger l’app ", { "i": 1, "v": "v" }],
   "22061afc7cad5f74": "Adresse de la page ouverte par votre navigateur",
+  "bc9a8f3f6ee666c5": ["Désactiver ", ["server"], " pour les agents dans Scient"],
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "4740c38b2edd194d": "Lecture seule. Ces sous-agents ne peuvent pas recevoir de messages.",
   "5a0125dd9241cdec": "Chargement…",
@@ -12405,7 +12412,6 @@
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
-  "4c0433f2ec281a32": "Aucun agent dans ce tour.",
   "9f8dd2a1ed8088ef": ["Réordonner ", ["title"]],
   "dc00611d101531f3": "Monter et Descendre réordonnent dans cette section. Les autres actions déplacent entre les sections.",
   "667bf02685203ecc": "Fermer l’organisation des fils",
@@ -13207,5 +13213,186 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "702686f194689cec": "Ne plus demander",
+  "fb333d76045b519b": "Cet appareil n’est plus disponible. Rouvrez-le pour continuer.",
+  "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
+  "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
+  "5d4c7b83f3d27ee4": ["Scient sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
+  "cc4822b7f761a7b0": "Le relais a rejeté la preuve de connexion de cet appareil",
+  "d599b6e624abea49": ["Scient sur ", ["host"], " a rejeté la preuve de connexion de cet appareil"],
+  "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
+  "296de0abdaad2844": [
+    "La session de cet appareil sur ",
+    ["host"],
+    " a expiré. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "L’accès de cet appareil à ",
+    ["host"],
+    " a été révoqué. Réessayez, ou approuvez à nouveau cet appareil sur ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "L’accès de cet appareil à ",
+    ["host"],
+    " a été révoqué. Appairez-le à nouveau avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "cbe02f7fcb43498c": "Réessayez. Si l’échec persiste, déconnectez-vous du relais puis reconnectez-vous.",
+  "16c7db717f07a9cc": [
+    "Vérifiez si un proxy inverse devant ",
+    ["host"],
+    " supprime l’en-tête Authorization, ou appairez à nouveau cet appareil avec un nouveau lien d’appairage depuis ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Réessayez. Si l’échec persiste, vérifiez tout proxy entre cet appareil et ",
+    ["host"],
+    ", ou appairez cet appareil à nouveau."
+  ],
+  "be9c037310085460": [
+    "La connexion de cet appareil à ",
+    ["host"],
+    " n’accorde pas l’accès requis. Appairez-le à nouveau avec un lien d’appairage depuis ",
+    ["host"],
+    " qui accorde les permissions nécessaires."
+  ],
+  "fdcf4b141fe91459": [
+    "Scient sur ",
+    ["host"],
+    " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous du relais puis reconnectez-vous."
+  ],
+  "57b997ea239b01eb": "L’environnement n’a reçu aucun identifiant pour cette requête.",
+  "4e35f20768655e8d": "La session de l’environnement a expiré.",
+  "3db2fe8775c0c11c": "La session de l’environnement a été révoquée.",
+  "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
+  "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
+  "20102b1884591f73": "Pas encore d’agent",
+  "c3a48b9bbe9004ae": "Afficher la consommation",
+  "9fb5b0ab2b41bf4d": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "utilisés"
+  ],
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% utilisés"
+  ],
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % utilisé"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % utilisé, ",
+    ["timeLeft"],
+    " % de la fenêtre restant"
+  ],
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % utilisé, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédit de réinitialisation en réserve"],
+        "other": [["credits"], " crédits de réinitialisation en réserve"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % utilisé, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % utilisé, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédit de réinitialisation en réserve"],
+        "other": [["credits"], " crédits de réinitialisation en réserve"]
+      }
+    ]
+  ],
+  "1eeeba74738311e6": "afficher la consommation",
+  "772245fdd12318ab": "barres d’utilisation",
+  "71c594e13438765f": "sens des barres",
+  "24c14f913d529100": "utilisé",
+  "5850f79d2878dffd": "restant",
+  "60c30249e2f08911": "quota",
+  "d3763974939986f2": "pourcentage",
+  "0f31682a17c49180": [["used"], " % utilisé"],
+  "c7f781342da64658": ["Rythme régulier : ", ["elapsed"], " % utilisés à ce stade"],
+  "7a394a97cf7b831e": "utilisé",
+  "e38451cf750023a4": [
+    "Rythme régulier : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % utilisé à ce stade"
+  ],
+  "771962ef67527f6f": "Espace pour utiliser",
+  "688280f8a1e75025": "Désactiver",
+  "2f534072153fe558": "Désactivé",
+  "a10f79215faceff5": [["preview"], ", désactivé"],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
+  ],
+  "ed38905fcb789a13": [
+    "Votre session sur ",
+    ["targetName"],
+    " ne peut pas créer de codes d’appairage."
+  ],
+  "1ea17acfdb86b419": "Utiliser plutôt un code d’appairage",
+  "0f383e3376d7de0b": ["Vérification de l’accès sur ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " est désactivé dans cette app."],
+  "99cddd640ca89e9f": "Activez-le pour associer sans code d’appairage.",
+  "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
+  "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
+  "5524953e2b713738": [["target"], " n’est pas en ligne dans Scient."],
+  "a6e6724906d23001": "Lancez Scient dessus, puis reconnectez-vous pour associer sans code d’appairage."
 }

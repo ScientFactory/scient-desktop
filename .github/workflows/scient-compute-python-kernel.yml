@@ -415,12 +415,31 @@ jobs:
       - name: Configure APT mirror failover
         if: ${{ !cancelled() && steps.vp.outcome == 'success' && runner.os == 'Linux' }}
         uses: ./.github/actions/setup-apt-mirrors
+      # Homebrew 7 builds no new bottles for Intel Macs, so setup-r's `brew install qpdf pkgconfig
+      # checkbashisms ghostscript` (tools for R CMD check, which nothing here runs) compiles them
+      # from source past this job's time limit. The Intel Mac installs the rest of what setup-r
+      # would: the R release package and the gfortran setup-r pairs with R 4.5 and later, which the
+      # files proof's Fortran route uses. setup-r then only configures R.
+      - name: Install R on the Intel Mac
+        id: languages-r-intel
+        if: ${{ !cancelled() && steps.vp.outcome == 'success' && runner.os == 'macOS' && runner.arch == 'X64' }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/gfortran.pkg" https://github.com/R-macos/gcc-14-branch/releases/download/gcc-14.2-darwin-r2.1/gfortran-14.2-universal.pkg
+          sudo installer -allowUntrusted -pkg "$RUNNER_TEMP/gfortran.pkg" -target /
+          echo /opt/gfortran/bin >> "$GITHUB_PATH"
+          url="$(curl -fsSL https://api.r-hub.io/rversions/resolve/release/mac/x86_64 | jq -er .url)"
+          curl -fsSL -o "$RUNNER_TEMP/R.pkg" "$url"
+          sudo installer -pkg "$RUNNER_TEMP/R.pkg" -target /
+          sudo ln -sf /Library/Frameworks/R.framework/Resources/bin/R /usr/local/bin/R
+          sudo ln -sf /Library/Frameworks/R.framework/Resources/bin/Rscript /usr/local/bin/Rscript
       - name: Setup R
         id: languages-r
-        if: ${{ !cancelled() && steps.vp.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.vp.outcome == 'success' && steps.languages-r-intel.outcome != 'failure' }}
         uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
         with:
           use-public-rspm: true
+          install-r: ${{ runner.os != 'macOS' || runner.arch != 'X64' }}
       - name: Setup Julia
         id: languages-julia
         if: ${{ !cancelled() && steps.vp.outcome == 'success' }}
@@ -571,6 +590,7 @@ jobs:
         uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
         with:
           use-public-rspm: true
+          install-r: ${{ runner.os != 'macOS' || runner.arch != 'X64' }}
       - name: Setup Julia
         id: languages-julia
         if: ${{ !cancelled() && steps.vp.outcome == 'success' && matrix.languages && inputs.real_kernel }}

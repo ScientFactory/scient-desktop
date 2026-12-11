@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   completeUpdateSave: (input) =>
     ipcRenderer.invoke(IpcChannels.COMPLETE_UPDATE_SAVE_CHANNEL, input),
   // SCIENT-FORK:END
+  chooseCustomFrontend: () => ipcRenderer.invoke(IpcChannels.CHOOSE_CUSTOM_FRONTEND_CHANNEL),
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {

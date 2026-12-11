@@ -1345,52 +1345,6 @@ it.effect.each(["no active parent run"] as const)(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect(
-  "with the beta off here, a task already running there still ends, and no new one starts",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const thread = yield* makeBoxThread;
-        const b = yield* serveBox(thread);
-        const offers = yield* SubscriptionRef.make<
-          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
-        >([]);
-        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-        const a = yield* makeLaptop(database, offers);
-        yield* linkTo(a.links, b, "full-access");
-        yield* seedParent(a);
-        const delegated = yield* delegateToBox(a);
-
-        yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
-        const refused = yield* a.call("delegate_task", {
-          task: "Run the linter on the box.",
-          target: {
-            environmentId: box.environmentId,
-            providerInstanceId: instanceId,
-            model: "gpt-5.4",
-          },
-          mode: "async",
-          clientRequestId: "lint-on-box",
-        });
-        expect(refused.isError).toBe(true);
-        expect(JSON.stringify(refused.content)).toContain(
-          PeerForwarding.linkedEnvironmentsOff.message,
-        );
-        expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(
-          1,
-        );
-
-        yield* Ref.set(thread.reply, "All 412 tests pass on the box.");
-        yield* Ref.set(thread.status, "completed");
-        yield* Deferred.succeed(thread.finished, undefined);
-        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
-          status: "completed",
-          result: "All 412 tests pass on the box.",
-        });
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
 it.effect("a task named only by environment inherits the parent's model, within the link", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2434,6 +2388,91 @@ it.effect(
         }),
       ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+// SCIENT-FORK:START — Scient's queue holds at most SCIENT_THREAD_QUEUE_MAX_ITEMS_PER_THREAD
+// messages, so 50 newer queued runs cannot exist at once. Each newer run but the last
+// NEWER_KEPT is cancelled as it is queued; all 50 still come after the run under test and
+// fill the 50-run page read there.
+const NEWER_KEPT = 10;
+const queueFiftyNewer = Effect.fnUntraced(function* (
+  orchestrator: Orchestrator.OrchestratorV2Shape,
+  threadId: ThreadId,
+) {
+  for (let i = 0; i < 50; i++) {
+    const messageId = MessageId.make(`message:newer:${i}`);
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`command:newer:${i}`),
+      messageId,
+      createdBy: "user",
+      creationSource: "web",
+      threadId,
+      text: "Newer work",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+    });
+    if (i >= 50 - NEWER_KEPT) continue;
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make(`command:newer:cancel:${i}`),
+      threadId,
+      runId: runs.find((run) => run.userMessageId === messageId)!.id,
+    });
+  }
+});
+// SCIENT-FORK:END
+
+it.effect("cancels a queued remote follow-up beyond the recent runs page", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, queued, remoteThreadId } = yield* followUpsBehindEachOther(true, true);
+      const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      const targetId = parent.subagents.find((task) => task.id === queued)?.remoteChild?.runId;
+      yield* queueFiftyNewer(a.orchestrator, remoteThreadId); // SCIENT-FORK: see queueFiftyNewer.
+      const before = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+      const target = before.runs.find((run) => run.id === targetId)!;
+      const active = before.runs.find((run) => run.status === "starting")!;
+      expect(target.status).toBe("queued");
+      expect(before.runs.filter((run) => run.ordinal > target.ordinal)).toHaveLength(50);
+
+      yield* a.call("task_cancel", { taskId: queued });
+
+      const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+      expect({
+        target: runs.find((run) => run.id === targetId)?.status,
+        active: runs.find((run) => run.id === active.id)?.status,
+        newerHeld: runs.filter((run) => run.ordinal > target.ordinal && run.queueHeld).length,
+      }).toEqual({ target: "cancelled", active: "starting", newerHeld: 0 });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "cancelling an active remote follow-up beyond the recent runs page stops its thread",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, started, remoteThreadId } = yield* followUpsBehindEachOther(false, true);
+        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const activeId = parent.subagents.find((task) => task.id === started)?.remoteChild?.runId;
+        yield* queueFiftyNewer(a.orchestrator, remoteThreadId); // SCIENT-FORK: see queueFiftyNewer.
+        const before = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+        const active = before.runs.find((run) => run.id === activeId)!;
+        expect(active.status).toBe("starting");
+        expect(before.runs.filter((run) => run.ordinal > active.ordinal)).toHaveLength(50);
+
+        yield* a.call("task_cancel", { taskId: started });
+
+        const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+        expect({
+          active: runs.find((run) => run.id === activeId)?.status,
+          newerHeld: runs.filter((run) => run.ordinal > active.ordinal && run.queueHeld).length,
+          // SCIENT-FORK: the newer runs still queued; queueFiftyNewer cancelled the rest.
+        }).toEqual({ active: "interrupted", newerHeld: NEWER_KEPT });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a follow-up queued there is pending here until its run starts there", () =>

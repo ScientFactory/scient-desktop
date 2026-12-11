@@ -377,6 +377,11 @@ Sharing & access** on the host, or on a headless host with `scient auth session 
 `scient auth session revoke <id>`. A desktop that can still sign in over SSH pairs
 again on its next connect.
 
+If you open the Scient app on the host itself while a server started over SSH uses the
+host's default Scient home, the app stops that server and uses the home, and the SSH
+environment reconnects to the app's server. This interrupts work running on that server. A
+server from a newer Scient version is left running, and the app explains how to stop it.
+
 For Antigravity's Google callback on a remote host, see
 [remote sign-in](./providers-antigravity.md#sign-in-from-another-device).
 
@@ -524,15 +529,9 @@ Link two machines, such as your laptop and a VPS, and agents on one can work on
 the other: launch, message, wait on and stop its threads, answer their
 questions, and manage its queues, projects and scheduled tasks.
 
-Linked environments is a beta. Turn it on for both machines in **Settings →
-Labs**; on mobile, **Settings → Labs** lists each connected machine. On a
-headless server, open its address in a browser and pair to reach its **Settings
-→ Labs**, or add `"linkedEnvironmentsEnabled": true` to `settings.json` in its
-`userdata` directory, such as `~/.t3/userdata/settings.json`; a running server
-picks it up. While it is
-off on either machine, agents start nothing over a link between them. A task
-already running on the other machine still finishes, and if that machine has it
-off, its result arrives once it is back on.
+Update both machines first: older versions refuse links unless **Settings →
+Labs → Linked environments** is on there. An organization can turn linked
+environments off with a [managed policy](./managed-policy.md#other-capabilities).
 
 On the machine you will work from, open **Settings → Environments → Linked environments**,
 choose **Link**, and pick the other machine or enter its address. The list

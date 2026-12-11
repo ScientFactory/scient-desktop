@@ -1,6 +1,6 @@
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, RotateCcwIcon } from "lucide-react";
-import { type MouseEvent, useState } from "react";
+import { type MouseEvent, useRef, useState } from "react";
 import { Input } from "~/components/ui/input";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import {
@@ -42,6 +42,10 @@ export function FontControls(props: {
   const [open, setOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // Choosing a preset replaces the size field, which drops a typed number not yet applied: the
+  // field would otherwise keep showing it and apply it over the preset on Enter or blur.
+  const [sizeField, setSizeField] = useState(0);
+  const refocusSize = useRef(false);
   // The size drawn when the text has no explicit size, measured while the selection is still in the page.
   const [defaultSize, setDefaultSize] = useState(() =>
     props.size === null ? measureSelectionSize() : null,
@@ -54,7 +58,11 @@ export function FontControls(props: {
   })).filter((group) => group.fonts.length > 0);
   // A choice keeps the panel and its list open, so the result can be seen and another tried.
   const choose = (family: string | null) => props.onFamily(family);
-  const chooseSize = (size: number) => props.onSize(size);
+  const chooseSize = (size: number) => {
+    refocusSize.current = document.activeElement?.hasAttribute("data-font-size-input") ?? false;
+    setSizeField((field) => field + 1);
+    props.onSize(size);
+  };
   return (
     <div
       className="grid w-48 gap-2 p-2 text-sm"
@@ -146,6 +154,7 @@ export function FontControls(props: {
           <T>Size (pt)</T>
         </span>
         <NumberField
+          key={sizeField}
           size="sm"
           variant="compact"
           min={FONT_SIZE_MIN}
@@ -181,6 +190,11 @@ export function FontControls(props: {
             aria-label={gt`Font size in points`}
             aria-expanded={presetsOpen}
             data-font-size-input=""
+            ref={(input) => {
+              if (input === null || !refocusSize.current) return;
+              refocusSize.current = false;
+              input.focus();
+            }}
             onClick={() => setPresetsOpen(true)}
           />
           <NumberFieldIncrement aria-label={gt({ context: "font size" })`Larger`} />

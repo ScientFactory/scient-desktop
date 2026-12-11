@@ -262,7 +262,9 @@ times. Limits refresh with provider status, at most every five minutes, and incl
 outside Scient.
 
 A server restart keeps your Google sign-in. The provider shows the saved account
-until a session, a refresh, or a sign-out reports something new.
+until a session, a refresh, or a sign-out reports something new. For a Google sign-in,
+the setup card says when Antigravity last verified it: a chat session does, and so does
+the legacy `agy` model check, but a status check of the ACP runtime only starts it.
 
 To check access and reload models, use **Refresh provider status** in web or desktop
 provider settings, or **Refresh models** in mobile thread settings. If asked to

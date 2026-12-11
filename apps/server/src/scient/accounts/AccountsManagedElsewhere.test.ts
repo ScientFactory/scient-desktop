@@ -5,7 +5,7 @@ import { Deferred, Effect, Fiber, Layer, Option, Redacted } from "effect";
 import { SourceControlProviderRegistry } from "../../sourceControl/SourceControlProviderRegistry.ts";
 import { GitHubSourceControlCredential } from "../extensions/connectors/GitHubSourceControlCredential.ts";
 import { makeAccountsRpcHandlers } from "./AccountsRpcHandlers.ts";
-import { makeHarness, website } from "./Accounts.testkit.ts";
+import { makeHarness, snapshotWhen, website } from "./Accounts.testkit.ts";
 
 it.effect(
   "keeps snapshots and writes immediate while external GitHub discovery stays on demand, off the write lock, and never runs aggregate discovery",
@@ -102,8 +102,12 @@ it.effect(
         ),
       );
 
-      // Snapshots alone never trigger external GitHub discovery.
-      expect((yield* service.snapshot).managedElsewhere).toEqual([
+      // Snapshots alone never trigger external GitHub discovery; Custom models reads in the
+      // background.
+      expect(
+        (yield* snapshotWhen(service, (snapshot) => (snapshot.managedElsewhere?.length ?? 0) > 0))
+          .managedElsewhere,
+      ).toEqual([
         {
           kind: "custom-model",
           id: "keyed",

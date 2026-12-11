@@ -201,6 +201,7 @@ import {
   composerOtherFilesForPresentation,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
+  fileFitsUploadLimit,
   isPreviewableComposerVideo,
   clipboardHtmlImageContent,
   imagesToAttachBesidePastedText,
@@ -248,6 +249,7 @@ import {
   formatInlineContextReference,
   insertInlineContextReference,
   inlineContextReferenceReplacement,
+  leadingBoundary,
 } from "~/lib/composerContextReferences";
 import {
   attachmentContextRecord,
@@ -439,6 +441,14 @@ export interface ChatComposerHandle {
     threadRef: ScopedThreadRef,
     file: Pick<File, "name" | "type">,
   ) => { readonly maxBytes: number } | { readonly error: string } | null;
+  /**
+   * Adds a file on this machine by its path, only where the agent may read this machine's files
+   * and its backend is known to share this disk. Null for another thread.
+   */
+  attachLocalFilePathToThread: (
+    threadRef: ScopedThreadRef,
+    path: string,
+  ) => Promise<boolean> | null;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
@@ -1066,6 +1076,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const fileCapabilityBlockReason = fileAttachmentCapabilityBlockReason(
     {
       files: composerFiles,
+      environmentId,
       attachmentUploadsCapabilityKnown,
       supportsAttachmentUploads,
       maxFileAttachmentBytes,
@@ -1141,17 +1152,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (!canOperateThread) return;
-    const invalidFiles =
-      maxFileAttachmentBytes === null
-        ? composerFiles
-        : composerFiles.filter((file) => file.sizeBytes > maxFileAttachmentBytes);
+    const fitsLimit = (file: ComposerFileAttachment) =>
+      fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
+    const invalidFiles = composerFiles.filter((file) => !fitsLimit(file));
     for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss(invalidFiles)) {
       releaseAttachmentUpload(attachment.id);
     }
-    const uploadableFiles =
-      maxFileAttachmentBytes === null
-        ? []
-        : composerFiles.filter((file) => file.sizeBytes <= maxFileAttachmentBytes);
+    const uploadableFiles = composerFiles.filter(fitsLimit);
     const uploadableAttachments = [...composerImages, ...uploadableFiles];
     for (const attachment of uploadableAttachments) {
       if (attachment.type === "file" && composerFileNeedsReattach(attachment)) {
@@ -1442,6 +1449,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         settings,
         entry,
         entry.instanceId === selectedInstanceId ? selectedModelForPicker : null,
+        // The composer only resolves to a hidden model when a started thread keeps its own.
+        { keepHiddenSelection: true },
       ),
     );
   }
@@ -1819,7 +1828,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ? gt`Open composer to compact and send`
             : gt`Send message`;
   const showMobilePendingAnswerActions =
-    isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
+    isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
 
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
@@ -1831,8 +1840,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const addComposerImagesToDraft = (images: ComposerImageAttachment[]) =>
     addComposerDraftImages(attachmentDraftTarget, images);
 
-  const addComposerFilesToDraft = (files: ComposerFileAttachment[]) =>
+  const addComposerFilesToDraft = (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
+      ...options,
       appendReference: questionAttachmentTarget === null,
     });
 
@@ -1986,11 +1999,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onRestoreQueuedAttachment: onRestoreEditingQueuedAttachment,
   });
 
+  const answeringPendingQuestion = activePendingProgress !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shared prompt ref in step with the committed draft prompt for imperative handlers
   useEffect(() => {
     if (isLiteralPendingAnswer) return;
+    // A handoff can fill an empty draft after the composer mounted and took focus; its caret
+    // belongs after that text, not at the start where the empty draft left it.
+    if (!answeringPendingQuestion && promptRef.current === "" && prompt !== "") {
+      const { cursor, trigger } = composerStateAtPromptEnd(prompt);
+      setComposerCursor(cursor);
+      resetComposerTrigger(trigger);
+    }
     promptRef.current = prompt;
-  }, [isLiteralPendingAnswer, prompt, promptRef]);
+  }, [answeringPendingQuestion, isLiteralPendingAnswer, prompt, promptRef, resetComposerTrigger]);
   if (!activePendingProgress) {
     const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
     if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
@@ -3237,6 +3258,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // SCIENT-FORK: a queued-message edit can't be stashed.
     isEditingQueuedMessage,
     environmentId,
+    linkedEnvironments,
     composerDraftTarget,
     promptRef,
     readAttachmentDraft: () => ({
@@ -3563,21 +3585,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : position === "start"
           ? 0
           : prompt.length;
-    const needsLeadingSpace =
-      (options?.ensureLeadingBoundary ?? false) &&
-      cursor > 0 &&
-      !/\s/.test(prompt[cursor - 1] ?? "");
+    const boundary = options?.ensureLeadingBoundary ? leadingBoundary(prompt, cursor) : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
       rangeEnd,
-      needsLeadingSpace ? ` ${text}` : text,
+      `${boundary}${text}`,
       options?.citationCommentAnchor
         ? {
             citationComment: {
-              start: cursor + (needsLeadingSpace ? 1 : 0),
+              start: cursor + boundary.length,
               sourceAnchor: options.citationCommentAnchor,
-              insertedSpaces: { before: needsLeadingSpace, after: rangeEnd === cursor },
+              insertedSpaces: { before: boundary !== "", after: rangeEnd === cursor },
             },
             focusEditorAfterReplace: false,
           }
@@ -3623,8 +3642,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
 
-  const resolveFolderTarget = () =>
+  const resolveFolderTarget = (trustSavedLoopback = true) =>
     folderDropTarget({
+      trustSavedLoopback,
       localEnvironmentDisabled: isLocalEnvironmentDisabled(),
       environmentId,
       primaryEnvironmentId,
@@ -3669,10 +3689,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       target,
     });
 
-  const createLocalFileFallbackPathResolver = () =>
-    canUseLocalFileFallback()
-      ? (file: File) => resolveLocalFilePath(file, window.desktopBridge?.getPathForFile)
-      : null;
+  const createLocalFileFallbackPathResolver = () => {
+    if (!canUseLocalFileFallback()) return null;
+    const sharesDisk = resolveFolderTarget(false) !== "remote";
+    return (file: File, replacesUpload: boolean) =>
+      replacesUpload && !sharesDisk
+        ? null
+        : resolveLocalFilePath(file, window.desktopBridge?.getPathForFile);
+  };
 
   const commitLocalFileFallbackPaths = (
     paths: ReadonlyArray<string>,
@@ -3696,11 +3720,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       .join(" ")} `;
     const prompt = promptRef.current;
     const selection = options.selection ?? readLiveComposerSelection();
-    const needsLeadingSpace = selection.start > 0 && !/\s/.test(prompt[selection.start - 1] ?? "");
     const inserted = applyPromptReplacementStable(
       selection.start,
       extendReplacementRangeForTrailingSpace(prompt, selection.end, text),
-      needsLeadingSpace ? ` ${text}` : text,
+      `${leadingBoundary(prompt, selection.start)}${text}`,
       options.focus === false ? { focusEditorAfterReplace: false } : undefined,
     );
     if (inserted && isComposerCollapsedMobile) expandMobileComposer();
@@ -3716,13 +3739,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly focus?: boolean;
     },
   ) => {
-    if (
-      entries.length === 0 ||
-      !composerMountedRef.current ||
-      attachmentTargetKeyRef.current !== options.originTargetKey
-    ) {
-      return { insertedCount: 0, failedEntries: [] };
+    // The editor now shows another draft, so no path goes in. A file that can upload still
+    // belongs to the draft it was added to.
+    const draftLeft = {
+      insertedCount: 0,
+      failedEntries: entries.filter((entry) => entry.file !== undefined),
+      draftLeft: true,
+    };
+    if (!composerMountedRef.current || attachmentTargetKeyRef.current !== options.originTargetKey) {
+      return draftLeft;
     }
+    if (entries.length === 0) return { insertedCount: 0, failedEntries: [] };
     const target = resolveFolderTarget();
     if (!canUseLocalFileFallback(target)) {
       return { insertedCount: 0, failedEntries: entries };
@@ -3751,7 +3778,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           !composerMountedRef.current ||
           attachmentTargetKeyRef.current !== options.originTargetKey
         ) {
-          return { insertedCount: 0, failedEntries: [] };
+          return draftLeft;
         }
         const paths = converted.filter((path): path is string => path !== null);
         const failedEntries = entries.filter((_, index) => converted[index] === null);
@@ -4196,13 +4223,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .join(" ")} `;
       const snapshot = readComposerSnapshotStable();
       const cursor = snapshot.expandedCursor;
-      const leadingSpace = cursor > 0 && !/\s/.test(snapshot.value[cursor - 1] ?? "");
       const inserted =
         canAnswer &&
         applyPromptReplacementStable(
           cursor,
           extendReplacementRangeForTrailingSpace(snapshot.value, cursor, text),
-          leadingSpace ? ` ${text}` : text,
+          `${leadingBoundary(snapshot.value, cursor)}${text}`,
         );
       if (!inserted) {
         toastManager.add({
@@ -4358,6 +4384,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return fileStagingLimit === null
           ? { error: gt`This server does not support file attachments.` }
           : { maxBytes: fileStagingLimit };
+      },
+      attachLocalFilePathToThread: (threadRef, path) => {
+        if (!composerBelongsToThread(threadRef)) return null;
+        // The caller can upload instead, so the backend must be known to share this disk.
+        if (resolveFolderTarget(false) === "remote") return Promise.resolve(false);
+        return insertLocalFileFallbackPathsStable([{ path, fallbackError: "" }], {
+          originTargetKey: attachmentTargetKeyRef.current,
+        }).then(({ insertedCount }) => insertedCount > 0);
       },
       addDroppedFolders: addComposerFoldersStable,
       hasPendingAttachments: () =>

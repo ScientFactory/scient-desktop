@@ -53,6 +53,12 @@ const STAGED_MANAGED_PYTHON_DIRECTORY = "scient-managed-python";
 const PROCESS_TIMEOUT = Duration.minutes(30);
 const PROCESS_DRAIN_GRACE = Duration.seconds(3);
 const OUTPUT_TAIL_BYTES = 64 * 1024;
+// A failure reports the start of the output as well as its end: Julia prints its error before a
+// long stack trace, pip and R print theirs last. The whole detail stays under the 4096 characters
+// the setup failure keeps, with room for the executable and summary in front of it.
+const FAILURE_DETAIL_CHARS = 3584;
+const FAILURE_HEAD_CHARS = 1024;
+const OMITTED_OUTPUT = "\n…\n";
 
 class ManagedPythonProcessError extends Schema.TaggedError<ManagedPythonProcessError>()(
   "ManagedPythonProcessError",
@@ -256,10 +262,33 @@ export function managedPythonUvArtifactForTarget(
   return artifact;
 }
 
+interface ProcessOutput {
+  readonly head: string;
+  readonly tail: string;
+  readonly length: number;
+}
+
 function appendTail(current: string, next: string): string {
   const combined = current + next;
   if (Buffer.byteLength(combined, "utf8") <= OUTPUT_TAIL_BYTES) return combined;
   return combined.slice(-OUTPUT_TAIL_BYTES);
+}
+
+function appendOutput(output: ProcessOutput, next: string): ProcessOutput {
+  return {
+    head:
+      output.head.length < FAILURE_HEAD_CHARS
+        ? (output.head + next).slice(0, FAILURE_HEAD_CHARS)
+        : output.head,
+    tail: appendTail(output.tail, next),
+    length: output.length + next.length,
+  };
+}
+
+function failureDetail(output: ProcessOutput): string {
+  if (output.length <= FAILURE_DETAIL_CHARS) return output.tail.trim();
+  const tailChars = FAILURE_DETAIL_CHARS - FAILURE_HEAD_CHARS - OMITTED_OUTPUT.length;
+  return `${output.head.trimStart()}${OMITTED_OUTPUT}${output.tail.slice(-tailChars).trimEnd()}`;
 }
 
 export function runOwnedProcess(
@@ -293,12 +322,12 @@ export function runOwnedProcess(
               }),
           ),
         );
-      const outputRef = yield* Ref.make("");
+      const outputRef = yield* Ref.make<ProcessOutput>({ head: "", tail: "", length: 0 });
       const stdoutRef = yield* Ref.make("");
       const drain = yield* handle.output.pipe(
         Stream.runForEach((chunk) =>
           Effect.gen(function* () {
-            yield* Ref.update(outputRef, (tail) => appendTail(tail, chunk.text));
+            yield* Ref.update(outputRef, (output) => appendOutput(output, chunk.text));
             if (input.stdoutOnly && chunk.stream === "stdout")
               yield* Ref.update(stdoutRef, (tail) => appendTail(tail, chunk.text));
           }),
@@ -333,12 +362,12 @@ export function runOwnedProcess(
         });
       }
       if (exitCode.value !== 0) {
-        const detail = output.trim().slice(-4096);
+        const detail = failureDetail(output);
         return yield* new ManagedPythonProcessError({
           message: `${input.executable} exited with code ${String(exitCode.value)}${detail.length > 0 ? `: ${detail}` : "."}`,
         });
       }
-      return input.stdoutOnly ? yield* Ref.get(stdoutRef) : output;
+      return input.stdoutOnly ? yield* Ref.get(stdoutRef) : output.tail;
     }),
   );
 }

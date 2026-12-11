@@ -2,13 +2,13 @@ import {
   AuthStandardClientScopes,
   CommandId,
   EnvironmentHttpCommonError,
+  EnvironmentRequestInvalidError,
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectMutation,
   type ProjectSnapshot,
   ProjectId,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Console from "effect/Console";
@@ -44,6 +44,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { cutGraphemes } from "../project/WorktreeSetupTracker.ts";
 import { projectMutationOperation } from "../project/ProjectMutation.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -61,6 +62,8 @@ type ProjectMutationTarget = {
 type ProjectCliDispatchCommand = ProjectMutation;
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
+const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
+const isProjectServiceNotEmptyError = Schema.is(ProjectService.ProjectNotEmptyError);
 
 export class ProjectCommandIdGenerationError extends Schema.TaggedError<ProjectCommandIdGenerationError>()(
   "ProjectCommandIdGenerationError",
@@ -188,6 +191,20 @@ export class ProjectTrackedFolderEmptyError extends Schema.TaggedError<ProjectTr
   }
 }
 
+export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyError>()(
+  "ProjectNotEmptyError",
+  {
+    operation: Schema.Literal("removeProject"),
+    projectId: ProjectId,
+    title: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Project ${this.projectId} (${this.title}) is not empty. Pass --force to remove it and its threads.`;
+  }
+}
+
 export class ProjectPathEmptyError extends Schema.TaggedError<ProjectPathEmptyError>()(
   "ProjectPathEmptyError",
   { operation: Schema.Literal("addProject") },
@@ -208,6 +225,7 @@ export const ProjectCommandError = Schema.Union([
   ProjectAlreadyExistsError,
   ProjectTooManyTrackedFoldersError,
   ProjectTrackedFolderEmptyError,
+  ProjectNotEmptyError,
   ProjectPathEmptyError,
 ]);
 export type ProjectCommandError = typeof ProjectCommandError.Type;
@@ -521,7 +539,7 @@ const projectAddCommand = Command.make("add", {
             const name = (path.basename(resolved) || resolved).trim() || "folder";
             return {
               path: resolved,
-              name: name.slice(0, splitsSurrogatePair(name, 128) ? 127 : 128).trim(),
+              name: cutGraphemes(name, 128).trim(),
             };
           })
           .filter(
@@ -629,7 +647,22 @@ const projectRemoveCommand = Command.make("remove", {
           commandId: CommandId.make(yield* projectCommandUuid),
           projectId: project.id,
           force: flags.force,
-        });
+        }).pipe(
+          Effect.catchIf(
+            (cause) =>
+              isProjectServiceNotEmptyError(cause) ||
+              (isEnvironmentRequestInvalidError(cause) && cause.reason === "project_not_empty"),
+            (cause) =>
+              Effect.fail(
+                new ProjectNotEmptyError({
+                  operation: "removeProject",
+                  projectId: project.id,
+                  title: project.title,
+                  cause,
+                }),
+              ),
+          ),
+        );
         return `Removed project ${project.id} (${project.title}).`;
       }),
     ),

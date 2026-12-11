@@ -6,15 +6,18 @@ import {
   type DataTableQuery,
   type DataTableRow,
   type DataTableSort,
+  type OfficeRowsCitation,
 } from "@t3tools/contracts";
 import { msg, useGT, useMessages, plural, part } from "gt-react";
 import { ArrowDown, ArrowUp, Ellipsis, Search } from "lucide-react";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
   type RefObject,
@@ -30,7 +33,8 @@ import { Spinner } from "~/components/ui/spinner";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
+import type { CellQuotable } from "../office/cellQuote";
 
 import { DataColumnTypeLabel } from "./DataColumnTypeLabel";
 import { GridActionMenuContext } from "./gridActionMenu";
@@ -59,6 +63,23 @@ interface Cell {
   readonly row: number;
   readonly column: number;
 }
+
+interface Area {
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+const areaOf = (anchor: Cell, focus: Cell): Area => ({
+  top: Math.min(anchor.row, focus.row),
+  bottom: Math.max(anchor.row, focus.row),
+  left: Math.min(anchor.column, focus.column),
+  right: Math.max(anchor.column, focus.column),
+});
+
+/** Rows a quote opened from the chat asks the table to show selected, in the order it saw them. */
+export type DataGridReveal = Pick<OfficeRowsCitation, "rows" | "columns" | "view">;
 
 /**
  * One view of the table (source, sort and search). Its rows are replaced whole when the view
@@ -106,6 +127,11 @@ export interface DataGridProps {
   readonly toolbarEnd?: ReactNode;
   readonly enableMinimumFilter?: boolean;
   readonly renderMenuActions?: (view: DataGridView) => ReactNode;
+  /** Offers the selected cells to Ask in chat, and withdraws them with null. */
+  readonly onQuotable?: ((quotable: CellQuotable | null) => void) | undefined;
+  /** Rows to show selected; `onRevealed` once they are, or once they cannot be. */
+  readonly reveal?: DataGridReveal | null | undefined;
+  readonly onRevealed?: (() => void) | undefined;
 }
 
 /** A paged, virtualized table: only the rows on screen are ever fetched or drawn. */
@@ -331,21 +357,14 @@ export function DataGrid(props: DataGridProps) {
   const resetPosition = () => {
     setAnchor(null);
     setFocus(null);
+    props.onQuotable?.(null);
     if (scroller.current) scroller.current.scrollTop = 0;
     setScroll((current) => ({ ...current, top: 0 }));
     if (positionKey !== null && positionRevision !== null && canRememberPosition())
       savedRows.set(positionKey, { revision: positionRevision, rowCount, row: 0 });
   };
 
-  const selection =
-    anchor && focus
-      ? {
-          top: Math.min(anchor.row, focus.row),
-          bottom: Math.max(anchor.row, focus.row),
-          left: Math.min(anchor.column, focus.column),
-          right: Math.max(anchor.column, focus.column),
-        }
-      : null;
+  const selection = anchor && focus ? areaOf(anchor, focus) : null;
 
   const reveal = (cell: Cell) => {
     const node = scroller.current;
@@ -360,14 +379,19 @@ export function DataGrid(props: DataGridProps) {
     else if (right > node.scrollLeft + dataWidth) node.scrollLeft = right - dataWidth;
   };
 
-  const copySelection = async () => {
-    if (!selection) return;
-    const bottom = Math.min(selection.bottom, selection.top + MAX_COPY_ROWS - 1);
+  /**
+   * The area's rows, from the pages already read or read now; `names` first adds a header line,
+   * and `labels` starts each row with its number as the table shows it.
+   */
+  const linesOf = async (area: Area, include: { names: boolean; labels: boolean }) => {
+    const bottom = Math.min(area.bottom, area.top + MAX_COPY_ROWS - 1);
     const lines: Array<ReadonlyArray<string | null>> = [];
-    const wholeTable = selection.top === 0 && selection.bottom === rowCount - 1;
-    if (wholeTable)
-      lines.push(columns.slice(selection.left, selection.right + 1).map((c) => c.name));
-    for (let page = Math.floor(selection.top / pageRows); page * pageRows <= bottom; page++) {
+    if (include.names)
+      lines.push([
+        ...(include.labels ? ["row"] : []),
+        ...columns.slice(area.left, area.right + 1).map((c) => c.name),
+      ]);
+    for (let page = Math.floor(area.top / pageRows); page * pageRows <= bottom; page++) {
       const rows =
         table.pages.get(page) ??
         (
@@ -381,16 +405,128 @@ export function DataGrid(props: DataGridProps) {
         ).rows;
       for (let index = 0; index < rows.length; index++) {
         const row = page * pageRows + index;
-        if (row < selection.top || row > bottom) continue;
-        lines.push(rows[index]!.cells.slice(selection.left, selection.right + 1));
+        if (row < area.top || row > bottom) continue;
+        const cells = rows[index]!.cells.slice(area.left, area.right + 1);
+        lines.push(include.labels ? [rows[index]!.label, ...cells] : cells);
       }
     }
+    return lines;
+  };
+
+  const copySelection = async () => {
+    if (!selection) return;
+    const lines = await linesOf(selection, {
+      names: selection.top === 0 && selection.bottom === rowCount - 1,
+      labels: false,
+    });
     await props.validateCopy?.();
     copyToClipboard(tableText(lines), undefined);
   };
 
+  /** Where the selected cells show, below the header and beside the row numbers. */
+  const selectedRect = (node: HTMLElement) => {
+    const box = node.getBoundingClientRect();
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const cell of node.querySelectorAll('[role="gridcell"][aria-selected="true"]')) {
+      const rect = cell.getBoundingClientRect();
+      left = Math.min(left, rect.left);
+      top = Math.min(top, rect.top);
+      right = Math.max(right, rect.right);
+      bottom = Math.max(bottom, rect.bottom);
+    }
+    left = Math.max(left, box.left + rowHeaderWidth);
+    top = Math.max(top, box.top + HEADER_HEIGHT);
+    right = Math.min(right, box.left + node.clientWidth);
+    bottom = Math.min(bottom, box.top + node.clientHeight);
+    return right > left && bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
+  };
+
+  /**
+   * Offers the area to Ask in chat: its rows by their place in this view, which reopens them, and
+   * the view itself; the text starts each row with the number the table shows for it.
+   */
+  const offer = (area: Area, anchorLeft: number | null) => {
+    const node = scroller.current;
+    if (!props.onQuotable || !node || columns.length === 0) return;
+    const column = (index: number) => ({ index, name: columns[index]!.name });
+    const view = {
+      ...(sort === null
+        ? {}
+        : { sort: { column: column(sort.column), descending: sort.descending } }),
+      ...(search === "" ? {} : { search }),
+      ...(minimum === null
+        ? {}
+        : { minimum: { column: column(minimum.column), value: minimum.value } }),
+    };
+    props.onQuotable({
+      place: {
+        unit: "rows",
+        rows: { first: area.top + 1, last: area.bottom + 1 },
+        columns: { first: column(area.left), last: column(area.right) },
+        ...(Object.keys(view).length === 0 ? {} : { view }),
+      },
+      // The column names take a line of their own, and the row numbers a column.
+      count: (area.bottom - area.top + 2) * (area.right - area.left + 2),
+      scroller: node,
+      anchorLeft,
+      rect: () => selectedRect(node),
+      watch: (drawn) => {
+        let frame = 0;
+        // After the rows scrolled into view are drawn.
+        const moved = () => {
+          cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(drawn);
+        };
+        node.addEventListener("scroll", moved);
+        return () => {
+          cancelAnimationFrame(frame);
+          node.removeEventListener("scroll", moved);
+        };
+      },
+      text: async () => tableText(await linesOf(area, { names: true, labels: true })),
+    });
+  };
+  // A Mac's Control+click opens the context menu, which keeps or replaces the selection itself.
+  const controlClickMenu = (event: PointerEvent<HTMLElement>) =>
+    props.onQuotable !== undefined && event.ctrlKey && isMacPlatform(navigator.platform);
+  const withdraw = useEffectEvent(() => props.onQuotable?.(null));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- withdraws this table's Ask in chat when it goes away
+  useEffect(() => () => withdraw(), []);
+
+  /** A right-click, or the menu key, offers the selected cells, or the cell clicked outside them. */
+  const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    if (!props.onQuotable || rowCount === 0 || columns.length === 0) return;
+    const target = event.target instanceof Element ? event.target : null;
+    const cell = target?.closest<HTMLElement>('[role="gridcell"]');
+    const row = Number(cell?.closest<HTMLElement>('[role="row"]')?.getAttribute("aria-rowindex"));
+    const column = Number(cell?.getAttribute("aria-colindex"));
+    const clicked =
+      cell && Number.isInteger(row) && Number.isInteger(column)
+        ? { row: row - 2, column: column - 2 }
+        : null;
+    const inside =
+      selection !== null &&
+      (clicked === null ||
+        (clicked.row >= selection.top &&
+          clicked.row <= selection.bottom &&
+          clicked.column >= selection.left &&
+          clicked.column <= selection.right));
+    const area = inside ? selection : clicked && areaOf(clicked, clicked);
+    if (!area) return;
+    event.preventDefault();
+    if (!inside && clicked) {
+      setAnchor(clicked);
+      setFocus(clicked);
+    }
+    offer(area, clicked ? event.clientX : null);
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || rowCount === 0 || columns.length === 0) return;
+    if (event.key === "Escape") props.onQuotable?.(null);
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === "c") {
       event.preventDefault();
@@ -401,8 +537,10 @@ export function DataGrid(props: DataGridProps) {
     }
     if (mod && event.key.toLowerCase() === "a") {
       event.preventDefault();
+      const all = { top: 0, bottom: rowCount - 1, left: 0, right: columns.length - 1 };
       setAnchor({ row: 0, column: 0 });
       setFocus({ row: rowCount - 1, column: columns.length - 1 });
+      offer(all, null);
       return;
     }
     const current = focus ?? { row: visibleRows.first, column: visibleColumns.first };
@@ -425,15 +563,82 @@ export function DataGrid(props: DataGridProps) {
       row: Math.max(0, Math.min(lastRow, move.row)),
       column: Math.max(0, Math.min(lastColumn, move.column)),
     };
-    if (!event.shiftKey || !anchor) setAnchor(next);
+    const nextAnchor = !event.shiftKey || !anchor ? next : anchor;
+    setAnchor(nextAnchor);
     setFocus(next);
     reveal(next);
+    offer(areaOf(nextAnchor, next), null);
   };
 
   const selectCell = (cell: Cell, extend: boolean) => {
     if (!extend || !anchor) setAnchor(cell);
     setFocus(cell);
   };
+
+  // A press on the cells or the row numbers starts a selection, which its release offers to quote.
+  const selecting = useRef(false);
+  const startSelecting = () => {
+    selecting.current = true;
+    props.onQuotable?.(null);
+  };
+
+  const shownReveal = useRef<DataGridReveal | null>(null);
+  const revealed = useEffectEvent((shown: DataGridReveal) => {
+    shownReveal.current = shown;
+    props.onRevealed?.();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the view a quote opened from the chat was taken in, then selects its rows once that view's rows have arrived
+  useEffect(() => {
+    const wanted = props.reveal;
+    if (!wanted || wanted === shownReveal.current || shape === null || table.pages.size === 0)
+      return;
+    // A column keeps its name if columns were added or moved since the quote.
+    const find = (ref: { readonly index: number; readonly name: string }) =>
+      columns[ref.index]?.name === ref.name
+        ? ref.index
+        : columns.findIndex((column) => column.name === ref.name);
+    const quoted = wanted.view;
+    const first = find(wanted.columns.first);
+    const last = find(wanted.columns.last);
+    const sortColumn = quoted?.sort ? find(quoted.sort.column) : null;
+    const minimumColumn = quoted?.minimum ? find(quoted.minimum.column) : null;
+    if (first < 0 || last < 0 || sortColumn === -1 || minimumColumn === -1) {
+      revealed(wanted);
+      return;
+    }
+    const nextSort =
+      quoted?.sort && sortColumn !== null
+        ? { column: sortColumn, descending: quoted.sort.descending }
+        : null;
+    const nextSearch = quoted?.search ?? "";
+    const nextMinimum =
+      quoted?.minimum && minimumColumn !== null
+        ? { column: minimumColumn, value: quoted.minimum.value }
+        : null;
+    if (
+      sort?.column !== nextSort?.column ||
+      sort?.descending !== nextSort?.descending ||
+      search !== nextSearch ||
+      searchText !== nextSearch ||
+      minimum?.column !== nextMinimum?.column ||
+      minimum?.value !== nextMinimum?.value
+    ) {
+      // oxlint-disable-next-line react/set-state-in-effect -- The quote comes from the chat's reveal store, outside React, and needs the table's columns first.
+      setSort(nextSort);
+      setSearchText(nextSearch);
+      setSearch(nextSearch);
+      setFilter(nextMinimum === null ? null : { revision: props.revision, minimum: nextMinimum });
+      return;
+    }
+    revealed(wanted);
+    if (rowCount === 0) return;
+    const top = Math.min(wanted.rows.first, rowCount) - 1;
+    const bottom = Math.min(wanted.rows.last, rowCount) - 1;
+    setAnchor({ row: top, column: Math.min(first, last) });
+    setFocus({ row: bottom, column: Math.max(first, last) });
+    reveal({ row: top, column: Math.min(first, last) });
+    scroller.current?.focus({ preventScroll: true });
+  });
 
   const resizeColumn = (column: number, event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -640,6 +845,12 @@ export function DataGrid(props: DataGridProps) {
           }
         }}
         onKeyDown={onKeyDown}
+        onPointerUp={(event) => {
+          if (!selecting.current || event.button !== 0) return;
+          selecting.current = false;
+          if (selection) offer(selection, event.clientX);
+        }}
+        onContextMenu={onContextMenu}
       >
         <div
           style={{ height: Math.max(visibleRows.trackHeight, viewport.height), width: totalWidth }}
@@ -695,7 +906,8 @@ export function DataGrid(props: DataGridProps) {
                       )}
                       style={{ width: rowHeaderWidth }}
                       onPointerDown={(event) => {
-                        if (event.button !== 0) return;
+                        if (event.button !== 0 || controlClickMenu(event)) return;
+                        startSelecting();
                         scroller.current?.focus();
                         setAnchor({
                           row: event.shiftKey && anchor ? anchor.row : position,
@@ -735,7 +947,8 @@ export function DataGrid(props: DataGridProps) {
                             width: columnWidths[column],
                           }}
                           onPointerDown={(event) => {
-                            if (event.button !== 0) return;
+                            if (event.button !== 0 || controlClickMenu(event)) return;
+                            startSelecting();
                             scroller.current?.focus();
                             selectCell({ row: position, column }, event.shiftKey);
                           }}

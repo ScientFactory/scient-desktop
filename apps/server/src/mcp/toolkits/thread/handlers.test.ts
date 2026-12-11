@@ -2,8 +2,11 @@ import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EnvironmentId,
+  MessageId,
+  type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ScheduledTaskId,
   ThreadId,
   type ProviderInteractionMode,
@@ -21,6 +24,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as ThreadHandlers from "./handlers.ts";
+import { queueEntry } from "./handlers.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
@@ -220,3 +224,20 @@ it.effect.each(["read-only", "approval-required"] as const)(
       expect(calls.run).toEqual([]);
     }),
 );
+
+it("queueEntry cuts queued text at a whole grapheme", () => {
+  const runId = RunId.make("run-1");
+  const entry = (text: string) =>
+    queueEntry(
+      {
+        runs: [{ id: runId, status: "queued", userMessageId: MessageId.make("message-1") }],
+        messages: [{ id: MessageId.make("message-1"), text }],
+      } as unknown as Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+      runId,
+      1000,
+    );
+
+  expect(entry(`${"a".repeat(999)}🇺🇸`)).toMatchObject({ text: "a".repeat(999), truncated: true });
+  expect(entry(`${"a".repeat(999)}ကါ`)).toMatchObject({ text: "a".repeat(999), truncated: true });
+  expect(entry("a".repeat(1000))).toMatchObject({ text: "a".repeat(1000), truncated: false });
+});

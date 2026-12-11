@@ -157,6 +157,9 @@ over 200,000 tokens. Each Claude provider's settings can override it:
 - **Never** skips idle compaction and Claude's resume prompt. **Auto-compact after**
   still applies, and you can still compact by hand.
 
+A scheduled task that continues the same thread compacts it right after its run when its next
+run comes after the cache expires. **Never** turns this off.
+
 ## Usage limits
 
 If Claude reaches a subscription usage limit mid-turn, the conversation shows the limit and the

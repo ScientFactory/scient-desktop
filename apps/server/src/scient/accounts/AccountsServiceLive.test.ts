@@ -11,7 +11,18 @@ import {
   ThreadId,
   defaultAccountControls,
 } from "@t3tools/contracts";
-import { Clock, DateTime, Deferred, Effect, Fiber, Redacted, Schema, Stream } from "effect";
+import {
+  Clock,
+  DateTime,
+  Deferred,
+  Effect,
+  Fiber,
+  Option,
+  Queue,
+  Redacted,
+  Schema,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
@@ -19,6 +30,7 @@ import {
   makeHarness,
   memoryStore,
   secretEquals,
+  snapshotWhen,
   syntheticValue,
   website,
 } from "./Accounts.testkit.ts";
@@ -920,7 +932,7 @@ describe("AccountsService renewal setting", () => {
 });
 
 describe("AccountsService code sources", () => {
-  it.effect("shows the code reader's latest answer on the next snapshot", () =>
+  it.effect("shows the code reader's latest answer once a snapshot has asked again", () =>
     Effect.gen(function* () {
       let readable = false;
       const { service } = yield* makeHarness({
@@ -928,10 +940,15 @@ describe("AccountsService code sources", () => {
           codesHost: Effect.sync(() => ({ computer: "Lab Mac", readable })),
         },
       });
-      expect((yield* service.snapshot).codeSourcesHost?.readable).toBe(false);
+      const asked = yield* snapshotWhen(service, (snapshot) => !!snapshot.codeSourcesHost);
+      expect(asked.codeSourcesHost?.readable).toBe(false);
       // regression: the row kept a denial for 30 s after a grant.
       readable = true;
-      expect((yield* service.snapshot).codeSourcesHost?.readable).toBe(true);
+      const granted = yield* snapshotWhen(
+        service,
+        (snapshot) => snapshot.codeSourcesHost?.readable === true,
+      );
+      expect(granted.codeSourcesHost?.computer).toBe("Lab Mac");
     }),
   );
 
@@ -984,13 +1001,16 @@ describe("AccountsService code sources", () => {
       const { service } = yield* makeHarness();
       const read: Array<string> = [];
       yield* service.registerCodeReader(connectedReader(read));
-      expect((yield* service.snapshot).connectedCodeSources?.map(({ id, on }) => [id, on])).toEqual(
-        [
-          ["mailbox:con_outlook", false],
-          ["mailbox:con_gmail", false],
-          ["whatsapp", false],
-        ],
-      );
+      expect(
+        (yield* snapshotWhen(
+          service,
+          (snapshot) => snapshot.connectedCodeSources !== undefined,
+        )).connectedCodeSources?.map(({ id, on }) => [id, on]),
+      ).toEqual([
+        ["mailbox:con_outlook", false],
+        ["mailbox:con_gmail", false],
+        ["whatsapp", false],
+      ]);
       expect(yield* service.codeSourcesOn).toBe(false);
       expect(yield* service.readConnectedCodes(look)).toEqual([]);
       expect(read).toEqual([]);
@@ -1066,6 +1086,119 @@ describe("AccountsService code sources", () => {
         expect(yield* restarted.service.codeSourceOn("mailbox:con_gmail")).toBe(false);
         expect(yield* restarted.service.codeSourceOn(undefined)).toBe(false);
       }),
+  );
+
+  it.effect("answers snapshots, saves and key reads while a connected source hasn't answered", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const asked = yield* Deferred.make<void>();
+      yield* service.registerCodeReader({
+        sources: Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
+        read: () => Effect.succeed([]),
+      });
+      yield* Deferred.await(asked);
+      expect((yield* service.snapshot).connectedCodeSources).toBeUndefined();
+      const origin = "http://127.0.0.1:8080";
+      const { accountId } = yield* service.save({
+        name: "Synthetic model key",
+        details: {
+          kind: "api-key",
+          sites: [origin],
+          auth: { type: "bearer" },
+          purpose: "custom-models",
+        },
+        secrets: { token: { type: "scient", value: syntheticValue() } },
+      });
+      expect((yield* service.resolveCustomModelAccountKey(accountId, origin)).name).toBe(
+        "Synthetic model key",
+      );
+      expect((yield* service.snapshot).accounts.map((account) => account.accountId)).toContain(
+        accountId,
+      );
+      // The reader's limit passes: its read lists none of its sources.
+      yield* TestClock.adjust("5 seconds");
+      expect((yield* service.snapshot).connectedCodeSources).toBeUndefined();
+    }),
+  );
+
+  it.effect("publishes a connected source that appears after the last read", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      let listed: ReadonlyArray<{
+        id: string;
+        kind: "whatsapp";
+        name: string;
+        state: "ready";
+      }> = [];
+      yield* service.registerCodeReader({
+        sources: Effect.sync(() => listed),
+        read: () => Effect.succeed([]),
+      });
+      yield* snapshotWhen(service, ({ keyConsumersIncomplete }) => !keyConsumersIncomplete);
+      listed = [{ id: "whatsapp", kind: "whatsapp", name: "WhatsApp", state: "ready" }];
+      const seen = yield* service.changes.pipe(
+        Stream.filter((snapshot) => snapshot.connectedCodeSources !== undefined),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* service.save(website());
+      const published = yield* Fiber.join(seen);
+      expect(Option.getOrThrow(published).connectedCodeSources?.map(({ id }) => id)).toEqual([
+        "whatsapp",
+      ]);
+    }),
+  );
+
+  it.effect("publishes nothing for a read that changed nothing, though a subscriber reads on", () =>
+    Effect.gen(function* () {
+      type Listed = ReadonlyArray<{
+        id: string;
+        kind: "whatsapp";
+        name: string;
+        state: "ready" | "not-linked";
+      }>;
+      const ready: Listed = [
+        { id: "whatsapp", kind: "whatsapp", name: "WhatsApp", state: "ready" },
+      ];
+      const unlinked: Listed = [{ ...ready[0]!, state: "not-linked" }];
+      const { service } = yield* makeHarness();
+      // Answered at once until `gated`; then each read waits for the test to answer it.
+      let gated = false;
+      const reads = yield* Queue.unbounded<Deferred.Deferred<Listed>>();
+      yield* service.registerCodeReader({
+        sources: Effect.suspend(() =>
+          gated
+            ? Effect.gen(function* () {
+                const answer = yield* Deferred.make<Listed>();
+                yield* Queue.offer(reads, answer);
+                return yield* Deferred.await(answer);
+              })
+            : Effect.succeed(ready),
+        ),
+        read: () => Effect.succeed([]),
+      });
+      const seen = yield* Queue.unbounded<AccountsSnapshot>();
+      yield* service.changes.pipe(
+        Stream.runForEach((snapshot) =>
+          Queue.offer(seen, snapshot).pipe(Effect.andThen(service.snapshot)),
+        ),
+        Effect.forkChild,
+      );
+      yield* snapshotWhen(
+        service,
+        ({ connectedCodeSources }) => connectedCodeSources !== undefined,
+      );
+      gated = true;
+      yield* service.snapshot;
+      const same = yield* Queue.take(reads);
+      yield* Queue.clear(seen);
+      yield* Deferred.succeed(same, ready);
+      // The next read starts only once the one before has ended, published or not.
+      yield* service.snapshot;
+      yield* Deferred.succeed(yield* Queue.take(reads), unlinked);
+      const next = yield* Queue.take(seen);
+      expect(next.connectedCodeSources?.map(({ state }) => state)).toEqual(["not-linked"]);
+    }),
   );
 });
 

@@ -317,6 +317,9 @@ export const LatexStructuredSelection = Extension.create<{
           init: () => null,
           apply(tr) {
             if (bookmark) bookmark = bookmark.map(tr.mapping);
+            // A command that only sets the typing marks (a font chosen at the caret from a menu
+            // holding the selection) keeps them when the menu restores that selection.
+            if (tr.storedMarksSet && !tr.selectionSet && !applying) capturedMarks = tr.storedMarks;
             if (tr.docChanged || (tr.selectionSet && !applying)) {
               history.length = 0;
               scopeIndex = 0;

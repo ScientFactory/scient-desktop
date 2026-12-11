@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -228,13 +228,14 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
-  onAddAgents: () => void;
   onAddSources: () => void;
   onAddRecordings?: (() => void) | undefined;
   onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   onAddCompute: () => void;
 
   onAddDevice: () => void;
+  /** Absent where subagents are not offered (e.g. non-thread pages). */
+  onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -243,13 +244,13 @@ export interface RightPanelTabsProps {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
-  agentsAvailable: boolean;
-  liveAgentCount?: number;
   sourcesAvailable: boolean;
   documentsAvailable?: boolean | undefined;
   computeAvailable: boolean;
 
   deviceAvailable: boolean;
+  subagentsAvailable?: boolean;
+  subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -284,6 +285,7 @@ const SURFACE_DISABLED_REASONS = {
   compute: msg("Compute is only available inside a project workspace."),
 
   device: msg("Devices are only available from a thread."),
+  subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
@@ -310,6 +312,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
+  subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
 } as const;
 
@@ -443,7 +446,7 @@ export function buildTabContextMenuItems(
 }
 
 function DisabledReasonTooltip(props: { reason: string; trigger: ReactElement }) {
-  return <SharedTooltipTrigger render={props.trigger} label={props.reason} />;
+  return <SharedTooltipTrigger render={props.trigger} label={props.reason} disabled={false} />;
 }
 
 function SurfaceMenuItem(props: {
@@ -513,13 +516,14 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
-  onAddAgents: () => void;
   onAddSources: () => void;
   onAddRecordings?: (() => void) | undefined;
   onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   onAddCompute: () => void;
 
   onAddDevice: () => void;
+  /** Absent where subagents are not offered. */
+  onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -528,12 +532,12 @@ function RightPanelEmptyState(props: {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
-  agentsAvailable: boolean;
   sourcesAvailable: boolean;
   documentsAvailable?: boolean | undefined;
   computeAvailable: boolean;
 
   deviceAvailable: boolean;
+  subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
 }) {
@@ -635,6 +639,21 @@ function RightPanelEmptyState(props: {
       onClick: () => setDocumentsMenuOpen(true),
       badgeCount: 0,
     },
+    ...(props.onAddSubagents
+      ? [
+          {
+            label: msg("Subagents"),
+            description: msg("Watch and open subagents running for this thread."),
+            icon: Bot,
+            // SCIENT-FORK:START — A opens Side chat in Scient.
+            shortcut: "U",
+            // SCIENT-FORK:END
+            available: props.subagentsAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
+            onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -896,11 +915,11 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "subagents":
+      return resolve(msg("Subagents"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
-    case "agents":
-      return resolve(msg("Agents"));
     case "scient":
       // SCIENT-FORK: Scient panel titles in the active language.
       return scientRightPanelSurfaceTitle(surface, resolve);
@@ -981,6 +1000,7 @@ function SurfaceIcon({
   theme,
   environmentId,
   pullRequestStatusSeed,
+  subagentsStatus,
 }: {
   surface: RightPanelSurface;
   previewUrl: string | null;
@@ -988,6 +1008,7 @@ function SurfaceIcon({
   theme: "light" | "dark";
   environmentId: EnvironmentId | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
+  subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
 }) {
   switch (surface.kind) {
     case "preview":
@@ -1019,10 +1040,23 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "subagents":
+      return (
+        <>
+          <Bot className="size-3 shrink-0" />
+          {subagentsStatus ? (
+            <span
+              className={cn(
+                "absolute -top-0.5 -end-0.5 size-1.5 rounded-full",
+                subagentsStatus === "running" ? "bg-muted-foreground" : "bg-info",
+              )}
+              aria-hidden
+            />
+          ) : null}
+        </>
+      );
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
-    case "agents":
-      return <Bot className="size-3 shrink-0" />;
     case "scient":
       return <ScientRightPanelSurfaceIcon surface={surface} />;
 
@@ -1320,9 +1354,8 @@ function RightPanelTab(
     selected: boolean;
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
-    // SCIENT-FORK:START — file persistence attention and delegated-agent activity.
+    // SCIENT-FORK:START — file persistence attention.
     attention: boolean;
-    liveAgentCount: number;
     // SCIENT-FORK:END
     title: string;
     audio: TabAudioState;
@@ -1337,6 +1370,7 @@ function RightPanelTab(
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
+    subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -1387,6 +1421,17 @@ function RightPanelTab(
         ? sideChatShell.title
         : formatSubagentDisplayTitle(sideChatShell.title);
   const sideChatState = sideChatTabState(sideChatShell);
+  const subagentsTabState =
+    surface.kind !== "subagents" ||
+    props.subagentsStatus === null ||
+    props.subagentsStatus === undefined
+      ? null
+      : props.subagentsStatus === "approval"
+        ? "needs approval"
+        : props.subagentsStatus === "user_input"
+          ? "needs input"
+          : "running";
+  const tabActivityState = sideChatState ?? subagentsTabState;
   // SCIENT-FORK:START — the tab's title button, shared by the tooltip and the
   // browser-tab hover card below.
   const titleButton = (
@@ -1405,9 +1450,9 @@ function RightPanelTab(
       aria-label={
         props.attention
           ? gt`${{ title }}: changes need attention`
-          : sideChatState === null
+          : tabActivityState === null
             ? undefined
-            : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]) }}`
+            : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[tabActivityState]) }}`
       }
       onPointerEnter={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
       onFocus={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
@@ -1474,6 +1519,7 @@ function RightPanelTab(
           theme={props.theme}
           environmentId={props.environmentId}
           pullRequestStatusSeed={props.pullRequestStatusSeed}
+          subagentsStatus={props.subagentsStatus}
         />
         {props.pending ? (
           <span
@@ -1482,16 +1528,6 @@ function RightPanelTab(
           />
         ) : null}
       </PanelTabCloseButton>
-      {/* SCIENT-FORK:START — show background agent work on its tab */}
-      {surface.kind === "agents" && !props.active && props.liveAgentCount > 0 ? (
-        <span
-          className="text-3xs tabular-nums text-info"
-          aria-label={gt`${plural({ count: props.liveAgentCount }, { one: part`${{ count: props.liveAgentCount }} agent working`, other: part`${{ count: props.liveAgentCount }} agents working` })}`}
-        >
-          {props.liveAgentCount}
-        </span>
-      ) : null}
-      {/* SCIENT-FORK:END */}
       {audio === "none" || !audioRuntimeTabId ? null : (
         <SharedTooltipTrigger
           render={
@@ -1767,6 +1803,20 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onClick: () => setDocumentsSubmenuOpen(true),
       badgeCount: 0,
     },
+    ...(props.onAddSubagents
+      ? [
+          {
+            label: msg("Subagents"),
+            icon: Bot,
+            // SCIENT-FORK:START — A opens Side chat in Scient.
+            shortcut: "U",
+            // SCIENT-FORK:END
+            available: props.subagentsAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.subagents),
+            onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -2186,7 +2236,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         surface.id !== props.activeSurfaceId &&
                         (props.attentionSurfaceIds?.has(surface.id) ?? false)
                       }
-                      liveAgentCount={props.liveAgentCount ?? 0}
                       // SCIENT-FORK:END
                       audio={tabAudioState(
                         previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
@@ -2210,6 +2259,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       theme={resolvedTheme}
                       environmentId={props.environmentId}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
+                      subagentsStatus={props.subagentsStatus}
                       renaming={renamingDevice === surface.id}
                       canRename={props.onRenameDevice !== undefined}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
@@ -2453,13 +2503,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddFiles={props.onAddFiles}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
-            onAddAgents={props.onAddAgents}
             onAddSources={props.onAddSources}
             onAddRecordings={props.onAddRecordings}
             onAddDocuments={props.onAddDocuments}
             onAddCompute={props.onAddCompute}
 
             onAddDevice={props.onAddDevice}
+            onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
@@ -2467,12 +2517,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             filesAvailable={props.filesAvailable}
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
-            agentsAvailable={props.agentsAvailable}
             sourcesAvailable={props.sourcesAvailable}
             documentsAvailable={props.documentsAvailable}
             computeAvailable={props.computeAvailable}
 
             deviceAvailable={props.deviceAvailable}
+            subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />

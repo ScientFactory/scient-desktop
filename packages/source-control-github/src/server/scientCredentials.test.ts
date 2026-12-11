@@ -239,9 +239,11 @@ function realStack(options: {
       },
     }),
     process: {
-      run: () =>
+      run: (input) =>
         Effect.sync(() => {
           seen.ghRuns++;
+          // `gh config get user` names no login here, so the credential reads the active token.
+          if (input.args[0] === "config") return TestSourceControlHost.processOutput("\n");
           const token = gh.length > 1 ? gh.shift()! : (gh[0] ?? "");
           return TestSourceControlHost.processOutput(`${token}\n`);
         }),

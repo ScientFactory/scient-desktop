@@ -30,6 +30,7 @@ import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectThreadPanelOpen,
+  selectThreadRightPanelState,
   type FileTabMode,
   type RightPanelSurface,
   useRightPanelStore,
@@ -76,6 +77,7 @@ interface RightPanelActionsInput {
   readonly rightPanelMaximized: boolean;
   readonly supportsPullRequests: boolean;
   readonly pullRequestsSurfaceAvailable: boolean;
+  readonly subagentsSurfaceAvailable: boolean;
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
 
@@ -110,23 +112,32 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     rightPanelMaximized,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
+    subagentsSurfaceAvailable,
     onDiffPanelOpen,
   } = input;
 
   const { diffAvailable, activeWorkspaceRoot, runAfterPendingFileSave, openFileSurfaceNow } = input;
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const onToggleDiff = () => {
-    if (!diffAvailable) {
-      return;
-    }
-    if (!activeThreadRef) return;
+    if (!activeThreadRef) return false;
+    const { byThreadKey, toggle } = useRightPanelStore.getState();
+    const { surfaces } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
+    // Without a Git diff, only a retained tool-call diff still has something to show.
+    const retainsToolCallDiff =
+      surfaces.some((surface) => surface.kind === "diff") &&
+      useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
+        "tool-call";
+    if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
+    // SCIENT-FORK:START — a pending file save settles first, and the shortcut opens unstaged
+    // changes; with no Git diff, the retained tool-call diff stays selected.
     runAfterPendingFileSave("diff", () => {
       if (!diffOpen) {
-        useDiffPanelStore.getState().selectGitScope(activeThreadRef, "unstaged");
+        if (diffAvailable) useDiffPanelStore.getState().selectGitScope(activeThreadRef, "unstaged");
         onDiffPanelOpen?.();
       }
-      useRightPanelStore.getState().toggle(activeThreadRef, "diff");
+      toggle(activeThreadRef, "diff");
     });
+    // SCIENT-FORK:END
   };
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
@@ -176,6 +187,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     });
   };
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
+  const addSubagentsSurface = () => {
+    if (!activeThreadRef || !subagentsSurfaceAvailable) return;
+    useRightPanelStore.getState().open(activeThreadRef, "subagents");
+  };
+  const addSubagentsSurfaceStable = useStableCallback(addSubagentsSurface);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
@@ -375,6 +391,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
+    addSubagentsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,

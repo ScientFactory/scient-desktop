@@ -4403,11 +4403,18 @@ describe("Codex restored ResumeReasoning", () => {
                     result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
                   },
                 },
+                // The restart continuation reads the goal Codex may continue on load.
+                {
+                  type: "expect_outbound",
+                  label: "goal",
+                  frame: { id: 4, method: "thread/goal/get", params: { threadId: nativeThreadId } },
+                },
+                { type: "emit_inbound", label: "goal", frame: { id: 4, result: { goal: null } } },
                 {
                   type: "expect_outbound",
                   label: "continue",
                   frame: {
-                    id: 4,
+                    id: 5,
                     method: "turn/start",
                     params: {
                       threadId: nativeThreadId,
@@ -4437,7 +4444,7 @@ describe("Codex restored ResumeReasoning", () => {
                   type: "emit_inbound",
                   label: "continue",
                   frame: {
-                    id: 4,
+                    id: 5,
                     result: {
                       turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
                     },

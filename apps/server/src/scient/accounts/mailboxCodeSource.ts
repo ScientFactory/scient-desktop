@@ -17,14 +17,20 @@ const sourceId = (connectorId: ConnectorId) => `mailbox:${connectorId}`;
 /** A mailbox found without a mail search is asked again after this, in case it gained one. */
 const NO_SEARCH_RECHECK_MS = 10 * 60_000;
 
-/** Connected mail connectors as code sources: one search per look, only candidates kept. */
-export const mailboxCodeReader = (runtime: ConnectorRuntimeShape): ConnectedCodeReader => {
+/**
+ * Connected mail connectors as code sources: one search per look, only candidates kept. Accounts
+ * lists these while building its snapshot, so mailboxes come from `listStored`: `list` reads
+ * Accounts for key names and would wait on that very snapshot.
+ */
+export const mailboxCodeReader = (
+  runtime: Pick<ConnectorRuntimeShape, "listStored" | "callForCodes">,
+): ConnectedCodeReader => {
   /**
    * Mailboxes whose last read found no mail search, with the connector as it was then: named like
    * one, but Scient can't read it until the connector changes or a while has passed.
    */
   const noSearch = new Map<ConnectorId, { readonly updatedAt: string; readonly at: number }>();
-  const mailboxes = runtime.list().pipe(
+  const mailboxes = runtime.listStored().pipe(
     Effect.map(({ connectors }) =>
       connectors.flatMap((connector) => {
         const kind = mailConnectorKind(connector);

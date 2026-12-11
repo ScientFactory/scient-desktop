@@ -210,6 +210,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       addDroppedFiles: noop,
       addDroppedFolders: noop,
       attachFilesToThread: () => null,
+      attachLocalFilePathToThread: () => null,
       attachmentLimitFor: () => null,
       hasPendingAttachments: () => countPreparingComposerImages(composerTargetKey(target)) > 0,
       getAttachmentTargetKey: () => composerTargetKey(target),

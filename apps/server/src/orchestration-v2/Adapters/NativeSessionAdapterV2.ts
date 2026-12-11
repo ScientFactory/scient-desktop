@@ -125,6 +125,14 @@ export type NativeToolRow = NativeToolRowItem extends infer Item
 
 const providerGoalsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderGoal));
 
+/** Background work a native agent waits on: its end starts the agent's next turn. */
+export interface NativeBackgroundJob {
+  readonly kind: "command" | "background_task";
+  readonly taskId: string;
+  readonly command?: string;
+  readonly description?: string;
+}
+
 /** Native process events, before either orchestration version's presentation mapping. */
 export type NativeSessionUpdate =
   | {
@@ -235,7 +243,12 @@ export type NativeSessionUpdate =
   | { readonly type: "question-resolved"; readonly id: string }
   | { readonly type: "native-thread"; readonly id: string; readonly resumeCursor?: unknown }
   | { readonly type: "model"; readonly model: string }
-  | { readonly type: "background"; readonly pending: boolean }
+  | {
+      readonly type: "background";
+      readonly pending: boolean;
+      /** The named work whose end wakes the agent; absent when the provider did not say, which keeps the last list. */
+      readonly jobs?: ReadonlyArray<NativeBackgroundJob>;
+    }
   /** SCIENT-FORK: the native goal changed; null when none is set. */
   | { readonly type: "goal"; readonly goal: OrchestrationV2ProviderGoal | null }
   /** SCIENT-FORK: the native agent turned plan mode on or off. */
@@ -419,6 +432,7 @@ export function makeNativeSessionAdapterV2(
           readonly afterWake: number;
         }[] = [];
         let backgroundPending = false;
+        let backgroundJobs: ReadonlyArray<NativeBackgroundJob> = [];
         // SCIENT-FORK: a native turn has started and not yet ended (OMP reports both).
         let nativeTurnOpen = false;
         let wakeOffered = false;
@@ -691,7 +705,8 @@ export function makeNativeSessionAdapterV2(
                   ...(task.title ? { description: task.title } : {}),
                   ...(task.childThreadId ? { childThreadId: task.childThreadId } : {}),
                 })),
-                ...(backgroundPending && children.length === 0
+                ...backgroundJobs.map((job) => ({ ...job, awaited: true as const })),
+                ...(backgroundPending && children.length === 0 && backgroundJobs.length === 0
                   ? [
                       {
                         kind: "monitor" as const,
@@ -716,6 +731,7 @@ export function makeNativeSessionAdapterV2(
             settleSubagentSteps: "all" | "stopped" | "none" = "all",
           ) {
             backgroundPending = false;
+            backgroundJobs = [];
             if (clearWake) {
               for (const buffered of wake) buffered.charge.release();
               wake.length = 0;
@@ -1063,6 +1079,7 @@ export function makeNativeSessionAdapterV2(
                 if (update.type === "background") {
                   if (update.pending) {
                     backgroundPending = true;
+                    if (update.jobs) backgroundJobs = update.jobs;
                     // Capture pending ownership before the native terminal. Budget the
                     // idle monitor after that outcome, so overflow cannot rewrite it.
                     yield* publishBackgroundRoster(

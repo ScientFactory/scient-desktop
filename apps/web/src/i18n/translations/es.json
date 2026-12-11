@@ -2800,6 +2800,11 @@
     ["host"],
     ", y vuelve a intentarlo."
   ],
+  "9fbd54e4844ed560": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Reintenta o cierra sesión en el relay y vuelve a iniciar sesión."
+  ],
   "d77a3ea3a69c28f1": "Comprueba que este dispositivo haya iniciado sesión en la misma cuenta del relay que el host.",
   "213bbc1f4dcbbe2b": "Espera un minuto. Scient vuelve a intentarlo por sí solo.",
   "c4cf996223207192": "Espera unos minutos. Scient vuelve a intentarlo por sí solo.",
@@ -2827,6 +2832,11 @@
   "fb6e52db9824c766": "Una VPN, un cortafuegos o un bloqueador de anuncios en este dispositivo puede bloquear el relay.",
   "78e71c35396e1200": "Una VPN, un firewall o un filtro DNS en este dispositivo puede bloquear el túnel.",
   "1a91e028fcc66d25": "Prueba otra red o añade una ruta directa, como una dirección de Tailscale.",
+  "3d180b5c8858fa5f": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Reintenta o cierra sesión en el relay y vuelve a iniciar sesión."
+  ],
   "a13e24621d73dee1": [
     "El inicio de sesión de este dispositivo en ",
     ["host"],
@@ -3859,7 +3869,6 @@
   "8596c2ed86e11334": "Respuesta no válida del flujo de voz.",
   "f821e2d5a7b9f13b": "La conexión de voz se cerró. Vuelve a grabar.",
   "08a665e9d68c0120": "No se pudo conectar con la transcripción en directo.",
-  "83d4b58f3b272668": "Las grabaciones de voz están limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "No se pudo enviar el audio del micrófono.",
   "2aa7bc5b038bc9b2": "No se pudo terminar la transcripción en directo.",
   "aa4b408b896317da": "Falló el script de configuración del espacio de trabajo",
@@ -6457,14 +6466,10 @@
   "77494a56d6315a2e": "Clonar por",
   "1c7a3992dd8e38af": "Copiar archivos ignorados",
   "8b63284758a66673": "Los archivos seleccionados se copian cuando termina la clonación. Los archivos de entorno pueden contener credenciales; selecciona solo los archivos que quieras compartir con esta máquina. Las carpetas que git ignora por completo, como node_modules, se omiten.",
-  "dba5efcbb159aff7": "Trabajando",
-  "0b719a05fd20b8bb": "Inactivo · reanudable",
   "3dd89098d00a2a94": "Completado",
   "af243337a4545a6c": "Falló",
   "857c2e071f7d14c7": "Detenido",
-  "32608a6fee155058": "Inactivo",
   "aad3ee59843cc118": [["tokens"], " tok"],
-  "1d6547be7ebc8197": "Tokens desconocidos",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -6472,22 +6477,12 @@
       { "one": [["count"], " herramienta"], "other": [["count"], " herramientas"] }
     ]
   ],
-  "7cf2e718979a07e2": ["ejecución ", ["number"]],
   "7cdf580fbe1762e5": "Cerrar script",
   "6581c86ac0155df4": "… (truncado)",
-  "708b5567766adc1b": "pendiente",
-  "906d5283d042ed5f": [["active"], " activos · ", ["settled"], " terminados"],
-  "d2d6a598d5127b97": [["settled"], "/", ["total"], " resueltos"],
-  "52bc8b6e055ba429": "Contraer flujo de trabajo",
-  "cf55fbb2a28491a4": "Tok desconocidos",
-  "4af26deafc330aa9": [["count"], " resueltos"],
-  "f913056e7e8d2dc1": "Histórico",
   "97191f1e78bad2dc": "No se pudo cargar el script.",
   "5a0125dd9241cdec": "Cargando…",
   "2b787bbce1c2dfe6": "script",
   "2a61b633ec5035a5": "Aún no hay agentes",
-  "5b70e05b29ba3bb2": "Cuando este hilo crea subagentes o ejecuta un flujo de trabajo, aparecen aquí con su estado en directo, su actividad y su uso de tokens.",
-  "7297946a4a7e998c": "Creados directamente",
   "10da7d087cc8511f": "Cerrar",
   "68c3fc91482c027e": "Cerrar (Esc)",
   "9cf217639b7829ef": "Mostrar u ocultar la barra lateral principal",
@@ -6752,7 +6747,6 @@
   "0a11016604287688": "Buscar en la página del navegador",
   "1e4799a24780496c": "Copiar enlace del prompt",
   "e7c030ee935e6eff": "Copiar enlace del prompt con repositorio y modelo",
-  "39314babd17a059d": "Copiar enlace de la PR",
   "646a8bc95b317f8c": "Copiar hilo",
   "a9d175e987c826db": "Vincular una pull request al hilo",
   "521642b9445bb6f1": "Mostrar elementos vinculados",
@@ -7626,13 +7620,6 @@
   "bce508b952a81b57": [["title"], ": los cambios requieren atención"],
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "59e0c9a6a91c48b9": ["Cerrar ", ["title"]],
-  "15281448a40f22c2": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " agente trabajando"], "other": [["count"], " agentes trabajando"] }
-    ]
-  ],
   "6e4a986b9b073dd8": ["Activar sonido de ", ["title"]],
   "95a2c55a4faf398d": ["Silenciar ", ["title"]],
   "875970433cb2726c": "Nombre de la pestaña del dispositivo",
@@ -9671,6 +9658,7 @@
   "d71d9f0421ae5254": ["La app ", { "i": 1, "v": "v" }, " salió de su página y se detuvo"],
   "453dc3b2f0e25df0": ["No se puede cargar la app ", { "i": 1, "v": "v" }],
   "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
+  "bc9a8f3f6ee666c5": ["Desactivar ", ["server"], " para los agentes en Scient"],
   "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
   "f8db61a053cc5205": [["server"], " necesita un inicio de sesión en Scient"],
   "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
@@ -14614,7 +14602,6 @@
   "e15dec65e9af7991": "No hay hilos archivados",
   "d0091af66f464127": "Comprobando los entornos conectados.",
   "733f2678bd120c7e": "Los hilos archivados aparecerán aquí.",
-  "d0f1c09ce8cffc05": ["Archivado ", { "i": 1, "v": "rt" }, " · Creado ", { "i": 2, "v": "rt" }],
   "71b051cc106b540c": [
     ["count", "plural", { "one": [["count"], " ámbito"], "other": [["count"], " ámbitos"] }]
   ],
@@ -14658,7 +14645,6 @@
   "c70997735272aa6c": "Copia el token y empareja desde otro cliente usando el host accesible de este backend.",
   "13488d9b83ff07dc": "Compartir",
   "5adbfd44f824ee4e": "Acceder a esta máquina mediante",
-  "8da0cf9e4d783da6": "Copiar solo el código",
   "ee9a4237b04b3cf5": "No hay QR para este endpoint. Otro dispositivo que escanee un enlace de loopback se conectaría a sí mismo; copia la URL para usarla en esta máquina.",
   "415be9664d98e332": "Este dispositivo",
   "ee9249732796c1e0": "Usar en otra app (MCP)",
@@ -15791,10 +15777,9 @@
   "e39e295ef3422539": "Direcciones",
   "cad025754d337625": "Vinculado",
   "1348ec7fbac528d1": "Último contacto",
-  "d9a46f4bf2c1570d": [
-    "Para vincular desde ",
+  "8b52afa6c3b6e74c": [
     ["label"],
-    ", activa Entornos vinculados en sus ajustes de Experimentos."
+    " no ofrece vínculos. Puede que su versión no los admita o que un administrador los haya desactivado."
   ],
   "c1bca9ffd214ed5b": ["Esta app no tiene permiso para leer los vínculos de ", ["label"], "."],
   "33eebd6e0005965c": ["No se pudieron cargar los vínculos de ", ["label"], ": ", ["error"]],
@@ -15954,7 +15939,6 @@
   "b5bff551bd7a6858": "Cuadro de mensaje: iniciar o terminar dictado",
   "2f33fd4ba878579a": "Cola: enviar el primer mensaje en cola",
   "f86dc7ceaa1160a9": "Cola: editar el último mensaje en cola",
-  "e0d3d1518b158237": "Pull request: copiar enlace o hilo",
   "7becdc6f3255bcdb": "Barra lateral: alternar",
   "1f7a97cb2d7aeefd": "Navegación: atrás",
   "c772c85d5f2f8eea": "Navegación: adelante",
@@ -16128,12 +16112,6 @@
     " ",
     { "t": "Link", "i": 1, "c": "Compartir y acceso" },
     ". Al desactivarlo se detienen todos los enlaces de invitado."
-  ],
-  "bff0033ea41eb38e": [
-    "Permite que los agentes de aquí trabajen en tus otras máquinas, y los de ellas aquí. Actívalo en cada máquina y luego vincúlalas en",
-    " ",
-    { "t": "Link", "i": 1, "c": "Conexiones" },
-    ". Mientras esté desactivado, no se inicia nada nuevo a través de un vínculo; las tareas en curso terminan."
   ],
   "875a8f48440987f4": [
     "Permite que el panel Dispositivos tome prestados simuladores y emuladores de tu propio grupo de",
@@ -17633,7 +17611,6 @@
   "5b0e2687bc15a535": "Filas de hilos de la barra lateral",
   "7ab7e47220db2448": "Estado predeterminado de los archivos del diff",
   "705185649eb930eb": "Cambios de espacios en blanco en el diff",
-  "462923364881e9ec": "Abrir los paneles de pull requests y cambios de forma proactiva",
   "086390aaf8ac8864": "Mostrar skills en el menú de barra",
   "a8b9148b7c375981": "Cuadro de mensaje con texto enriquecido",
   "707775b217e0ff0b": "Atajo de envío",
@@ -17745,7 +17722,6 @@
   "ff16061e72d7207b": "Restablecer el estado predeterminado de archivos del diff al valor predeterminado",
   "2af9803f8d97f2e2": "Contraídos",
   "0f2f621b14cb9594": "Expandidos",
-  "ac6e0ccffc526b89": "Abre primero las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
   "04f0afcb696860e0": "Restablecer los paneles proactivos al valor predeterminado",
   "bc482883f3494f09": "Cuándo compactar un hilo inactivo de más de 200.000 tokens: cuando vuelvas, justo antes de que caduque su caché de prompt, o nunca. Los proveedores pueden anular esto; Scient Agent compacta antes de que caduque la caché.",
   "c4187917b1a58a7f": "Restablecer la compactación de hilos inactivos al valor predeterminado",
@@ -18805,6 +18781,7 @@
   "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
   "4f9386d0bebc066a": ["Más opciones de ", ["server"]],
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
+  "dc58470bd286fa15": ["Volver a activar ", ["server"], " para los agentes en Scient"],
   "ed16b7112186fcee": "Encontrados en tus agentes",
   "ac0e43322ffe0fa7": "Mostrar servidores de",
   "d2cfab26ad1b3a32": "Ya está en Scient.",
@@ -19304,7 +19281,6 @@
   "c5fe746ec731243f": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador voz anunciar leer en voz alta mensajes actividad pasos",
   "6a6e92b79568d715": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador título de ventana título de pestaña alt tab barra de tareas estado del hilo orden en curso aprobación",
   "3d7831e0c46a57cb": "beta compartir invitado invitar enlace compañero ver scient connect túnel",
-  "5100b41c18d510a4": "beta vincular otra máquina vps agentes pares trabajar allí delegar",
   "250a9fc4b7e8bbda": "beta flujo de trabajo workflow ejecuciones duraderas automatización pasos programación webhook carpeta",
   "ad9c3407cab83d7a": "workflow flujo historial retención eliminar antiguas ejecuciones omitidas webhook history retention skipped runs",
   "d11c169ae16dc8ae": "beta tab autocompletar predecir siguiente mensaje claude codex scient agent texto fantasma",
@@ -19352,7 +19328,6 @@
   "70b8c36ffa9244b8": "diff ignorar espacios ediciones predeterminado",
   "3d6868c98d7d9bc1": "contraído expandido contraer expandir archivos pull request pr código pestaña",
   "569646fa8c570d95": "apilado dividido en paralelo unificado en línea vista",
-  "3e887183b5762f70": "proactivo abrir automáticamente diff pull request pr panel derecho agente finalización",
   "4a474a930795b92a": "menú de comandos dólar $ barra /",
   "6f260bda07e34519": "cuadro mensaje compositor texto enriquecido tiptap negrita cursiva markdown con estilo wysiwyg",
   "6aa85bf2d9d5f5e1": "enter intro comando ctrl multilínea prompt nueva línea cuadro mensaje compositor",
@@ -20174,8 +20149,8 @@
     "en ",
     { "i": 3, "v": "v" }
   ],
+  "6eac73c009df1d00": "Scient no puede mostrar los límites de las conexiones de ChatGPT. Consulta tu uso en ChatGPT o usa un inicio de sesión con suscripción de Codex CLI para ver los límites aquí.",
   "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
-  "87f5d0c61b335f38": "Consulta el uso en ChatGPT con tu cuenta conectada.",
   "d57eef71f53204b9": "Coste",
   "794c799ae95f95cd": "Sin precio",
   "f22f04439026c7a9": "Tokens",
@@ -26616,7 +26591,6 @@
   "0d8ca7cce51b46da": ["Abrir el hilo ", ["title"], " ›"],
   "e107f890fad72fd1": ["Abrir el hilo de ", ["agent"]],
   "70c3dc8aff6c1c57": "Abrir el hilo hijo ›",
-  "64667f18b8695f51": "Abrir el panel Agentes ›",
   "fe219642547fa0bf": "Ejecutar en la terminal",
   "7cb560856e79d0e3": "Ocultar el código fuente",
   "d640091c26cf252c": "Vídeo",
@@ -26722,6 +26696,7 @@
   "4ce0ed431793c08c": "Iniciar sesión con Google",
   "76049dab9c194eb7": "Antigravity está conectado, pero no informó de ningún modelo disponible.",
   "c9ccbbf062f38101": "Antigravity requiere atención",
+  "9fa7eb75d6c8b414": ["Verificado por última vez ", ["time"], "."],
   "f677d56798c852bf": ["Conectado con ", ["credentials"], "."],
   "c2c67dc218e17211": "Conectado con tus credenciales configuradas.",
   "4dc016f33307bb64": "Antigravity está listo",
@@ -27309,12 +27284,22 @@
   "322427f5d172c602": ["No se pudo iniciar sesión en ", ["provider"]],
   "7c390b5531bfa4df": ["No se pudo instalar ", ["provider"]],
   "b0969078fb48ec6a": "Actualizando",
+  "8e76f556ddb44ee1": "Mostrar código",
+  "3cf3fdd36517df2b": "Introducir código",
   "eac69df6fb84714a": [["status"], " ", ["provider"]],
   "0c6a492b49c4667c": ["Gestionar ", ["provider"]],
   "6ebdb239152e5e84": "Gestionar",
   "20e01871e80deee6": "Instalando",
   "55af3b14cd653269": "Instalar",
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],
+  "7185b6b68e6be878": [
+    "El inicio de sesión de ",
+    ["provider"],
+    " necesita el código que muestra Scient"
+  ],
+  "94f14bff9a961472": ["El inicio de sesión de ", ["provider"], " está esperando un código"],
+  "2ac544b72d8c7ecc": "Introdúcelo en la página de inicio de sesión para terminar.",
+  "2c2080db9aa4a05d": "Pega el código que muestra la página de inicio de sesión para terminar.",
   "46440045df06dcdb": ["Scient no pudo iniciar el inicio de sesión en ", ["account"], "."],
   "28f0ab891cb3b0c8": ["Scient no pudo cerrar la sesión de ", ["account"], "."],
   "b706bb127301f49f": "Scient no pudo entregar tu respuesta a Scient Agent.",
@@ -32031,5 +32016,225 @@
   "fdce7a834dd0dc4e": "Abrir en ventana independiente",
   "3c308ae0ad70a2b1": "Haz clic derecho en un hilo para abrirlo en su propia ventana.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
-  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana"
+  "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
+  "fb333d76045b519b": "Este dispositivo ya no está disponible. Ábrelo de nuevo para continuar.",
+  "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
+  "7833bb766b06f6d4": "No volver a preguntar",
+  "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
+  "5d4c7b83f3d27ee4": [
+    "Scient en ",
+    ["host"],
+    " no recibió el inicio de sesión de este dispositivo"
+  ],
+  "cc4822b7f761a7b0": "El relay rechazó la prueba de inicio de sesión de este dispositivo",
+  "d599b6e624abea49": [
+    "Scient en ",
+    ["host"],
+    " rechazó la prueba de inicio de sesión de este dispositivo"
+  ],
+  "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
+  "296de0abdaad2844": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Reintenta o aprueba este dispositivo de nuevo en ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "cbe02f7fcb43498c": "Reintenta. Si sigue fallando, cierra sesión en el relay y vuelve a iniciar sesión.",
+  "16c7db717f07a9cc": [
+    "Comprueba si un proxy inverso delante de ",
+    ["host"],
+    " está eliminando la cabecera Authorization, o empareja este dispositivo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Reintenta. Si sigue fallando, revisa cualquier proxy entre este dispositivo y ",
+    ["host"],
+    ", o empareja este dispositivo de nuevo."
+  ],
+  "be9c037310085460": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Emparéjalo de nuevo con un enlace de emparejamiento de ",
+    ["host"],
+    " que incluya los permisos necesarios."
+  ],
+  "fdcf4b141fe91459": [
+    "Scient en ",
+    ["host"],
+    " no aceptó el inicio de sesión de este dispositivo. Reintenta o cierra sesión en el relay y vuelve a iniciar sesión."
+  ],
+  "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
+  "4e35f20768655e8d": "La sesión del entorno ha caducado.",
+  "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
+  "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
+  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
+  "1157f537c401b4c1": "Mostrar subagentes",
+  "812a2837be6f89a7": "Este hilo aún no tiene subagentes.",
+  "af78759c2937cec5": "Aún no hay subagentes en este hilo.",
+  "9a471246c0b75e69": "Subagentes",
+  "87c43dba480dd8e0": "Sigue y abre los subagentes en ejecución de este hilo.",
+  "37369a29116b293b": "Volver a subagentes",
+  "8d085c9ed0273724": "Detener todo el flujo de trabajo",
+  "e7f34f4a3a1ad8ad": "Detener subagente",
+  "06dea1c0b1c820eb": "Abrir subagentes en el panel",
+  "ab3eb29c2afd79f9": "Necesita respuesta",
+  "bb587c71ad619254": "No se pudieron cargar los subagentes",
+  "56a3cb02e961194c": "Aún no hay subagentes",
+  "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",
+  "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
+  "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
+  "c3a48b9bbe9004ae": "Mostrar uso consumido",
+  "3c6389b97a0c96f7": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
+  "c63e9a5eafa16acb": "uso límites barras dirección usado restante cuota porcentaje",
+  "8df7cab528d61531": "usado",
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], " % usado, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % usado"],
+  "cdf3d054142d3cdc": [
+    ["label"],
+    ": ",
+    ["used"],
+    " % usado, queda un ",
+    ["timeLeft"],
+    "% de la ventana, ",
+    ["resetsIn"]
+  ],
+  "10751469b037b920": [
+    ["label"],
+    ": ",
+    ["used"],
+    " % usado, queda un ",
+    ["timeLeft"],
+    "% de la ventana"
+  ],
+  "1ce8ed8a85af072d": [["used"], " % usado · queda un ", ["timeLeft"], "% de la ventana"],
+  "aaece382549a115a": [["name"], ": ", ["used"], " % usado"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
+  "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
+  "1d28859f957f9a4b": "Usado",
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "6657bcbc04b46646": "Mostrar subagentes ›",
+  "d9923c1b9b9b32f5": "Mover",
+  "6f2e074d2f8b669d": "Arrastra esta tarjeta, o usa las teclas de flecha, para apartarla de lo que tapa.",
+  "99e63f59c60881dc": "Selecciona menos celdas",
+  "9cf9f7e8afe7e017": "Demasiadas celdas para citar",
+  "72f8d82f101cb230": "La hoja citada ya no está en este libro.",
+  "80b5e637e4e2b99b": "Los comentarios deben estar vinculados a una línea dentro del diff.",
+  "cfbdf75fdb0c8102": "Frontend personalizado",
+  "3fe91fa543770231": "Configurar…",
+  "a348c948219c6dbf": "Restaurar el frontend incluido",
+  "34866ffe6c166212": "Desactivar",
+  "f43fa890850a3e27": "Desactivado",
+  "6e033e6754f40bdd": "Activar",
+  "3a642798c6a63f6d": "Las menciones de hilos del stash pertenecen a otro entorno",
+  "766a05f89d701f65": "Restaura este prompt en un entorno que pueda leer esos hilos.",
+  "5792186af998d39a": [
+    "Archivado ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Creado ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "a04b8b310b86dada": "Copiar solo el código",
+  "2a2a42b92a143046": "Este host de dispositivos ya no existe.",
+  "ab997b43212e2afa": "Este host de dispositivos ya no existe.",
+  "ef9d2fa913e924e7": "Este servidor MCP ya no existe.",
+  "b2c855fe7aff25cf": "Ejecutar el",
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "día",
+        "other": "días"
+      }
+    ]
+  ],
+  "ab87d14b862648c5": "Este generador de texto ya no existe.",
+  "ade31d8f3cd4a6ba": [
+    "Copiar enlace de ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambio",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "c1326b53eb15df5e": [
+    "Enlace de ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambio",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " copiado"
+  ],
+  "11e0375b8134ab22": "Ruta de archivo copiada",
+  "b8cf40695721fb68": "No se pudo copiar la ruta del archivo",
+  "2eb72a7acdbc040b": "La API del portapapeles no está disponible al copiar la URL del navegador.",
+  "1ea98fb1513b6a6b": "No se pudo copiar la URL del navegador al portapapeles.",
+  "59cd571af059f811": "Copiar URL del navegador",
+  "c0f31b9d40b4aa85": "URL del navegador copiada",
+  "d5b4e63a37c269b0": "No se pudo copiar la URL del navegador",
+  "b05ae817465ddd3d": "La API del portapapeles no está disponible al copiar el enlace del issue.",
+  "8b6b2e00da0850df": "No se pudo copiar el enlace del issue al portapapeles.",
+  "00db45070352eb0e": "Copiar enlace del issue",
+  "c1239f4991e5cfc4": "Enlace del issue copiado",
+  "6e4585dde54a2de5": "No se pudo copiar el enlace del issue",
+  "05194d9cc16021dc": "La API del portapapeles no está disponible al copiar la ruta de la carpeta.",
+  "d5e3da8fe4351191": "No se pudo copiar la ruta de la carpeta al portapapeles.",
+  "bffc0568e5a8a02f": "Copiar ruta de la carpeta",
+  "0a764ad416af5d9f": "Ruta de la carpeta copiada",
+  "8b7fe7c0b46f87af": "No se pudo copiar la ruta de la carpeta",
+  "105692901fd804b5": "La API del portapapeles no está disponible al copiar el SHA del commit.",
+  "6073fdce618424d0": "No se pudo copiar el SHA del commit al portapapeles.",
+  "2c3e0ec0fbb00819": "Copiar SHA del commit",
+  "a045b52b2f442f74": "SHA del commit copiado",
+  "04e228d8ab05eeb2": "No se pudo copiar el SHA del commit",
+  "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo",
+  "0f383e3376d7de0b": ["Comprobando el acceso en ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desactivado en esta app."],
+  "99cddd640ca89e9f": "Actívalo para vincular sin un código de emparejamiento.",
+  "36f90da0385c22bf": ["Conectando con ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
+  "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
+  "5524953e2b713738": [["target"], " no está en línea en Scient."],
+  "a6e6724906d23001": "Inicia Scient allí y vuelve a conectar para vincular sin un código de emparejamiento.",
+  "fa895ba7c209a3e5": [
+    "Tu sesión en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no puede crear códigos de emparejamiento."
+  ],
+  "906ff163a619191c": "Usar un código de emparejamiento en su lugar"
 }

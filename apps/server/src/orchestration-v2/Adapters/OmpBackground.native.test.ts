@@ -120,6 +120,50 @@ describe("native OMP persisted background work", () => {
       }),
     ).pipe(Effect.provide(dependencies)),
   );
+  it.live("waits on each job Scient Agent names, and clears them when it settles", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* fixture();
+        yield* f.run(({ waitFor, send }) =>
+          Effect.gen(function* () {
+            yield* send("Watch the release");
+            yield* waitFor((p) => p.providerTurns.some((t) => t.nativeAcceptance === "accepted"));
+            yield* f.emit([{ type: "agent_start" }]);
+            f.peer.state.awaitedJobs = [
+              {
+                id: "bg-1",
+                type: "bash",
+                label: "gh run watch 42",
+                intent: "Watch the release run",
+              },
+              // A subagent is shown from its own frames, not as a job.
+              { id: "Child", type: "task", label: "Review" },
+            ];
+            yield* f.finish(false);
+            const parent = yield* waitFor(
+              (p) =>
+                p.runs.some((r) => r.status === "completed") &&
+                p.providerThreads[0]?.pendingBackgroundTasks?.[0]?.kind === "command",
+            );
+            expect(parent.providerThreads[0]?.pendingBackgroundTasks).toMatchObject([
+              {
+                kind: "command",
+                taskId: "bg-1",
+                command: "gh run watch 42",
+                description: "Watch the release run",
+                awaited: true,
+              },
+            ]);
+            f.peer.state.awaitedJobs = [];
+            yield* f.emit([{ type: "session_settled" }]);
+            yield* waitFor((p) =>
+              p.providerThreads.every((t) => t.pendingBackgroundTasks?.length === 0),
+            );
+          }),
+        );
+      }),
+    ).pipe(Effect.provide(dependencies)),
+  );
   it.live("persists an unnamed native monitor and admits its visible continuation and Steer", () =>
     Effect.scoped(
       Effect.gen(function* () {

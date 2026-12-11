@@ -39,7 +39,11 @@ import { type ProjectRow, ProjectStoreV2 } from "../../../orchestration-v2/Proje
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { AccountsService } from "../../accounts/AccountsService.ts";
 import { accountTokenRef } from "../../accounts/AccountBoundRef.ts";
-import { noKeychain } from "../../accounts/Accounts.testkit.ts";
+import {
+  makeHarness as makeAccountsHarness,
+  noKeychain,
+  website,
+} from "../../accounts/Accounts.testkit.ts";
 import * as AccountsConnectorCredentials from "../../accounts/AccountsConnectorCredentials.ts";
 import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
@@ -69,6 +73,7 @@ import type { ConnectorSessionsShape } from "../../accounts/connectorSessions.ts
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SourceControlCredentialError } from "@t3tools/source-control-core/server/driver";
 import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
+import { mailboxCodeReader } from "../../accounts/mailboxCodeSource.ts";
 
 /**
  * A fake vendor: MCP endpoints without auth, behind OAuth (with and without
@@ -2181,8 +2186,11 @@ const readEvents = (response: Response) =>
       .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
   });
 
-/** Accounts with API-key accounts kept in memory, as local connectors use them. */
-const fakeKeyAccounts = () => {
+/**
+ * Accounts with API-key accounts kept in memory, as local connectors use them. `stalled`: key reads
+ * never answer while it holds, as when the Accounts write permit is held.
+ */
+const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
   const keys = new Map<string, { name: string; value: string; envName?: string }>();
   let next = 0;
   let revision = 0;
@@ -2202,7 +2210,9 @@ const fakeKeyAccounts = () => {
   const layer = Layer.mock(AccountsService)({
     authorizeUse: () => Effect.void,
     rowVersion: () => Effect.succeed({ updatedAt: "2026-01-01T00:00:00.000Z" }),
-    snapshot: Effect.sync(() => ({ accounts: summaries() }) as never),
+    apiKeys: Effect.suspend(() =>
+      stalled() ? Effect.never : Effect.sync(() => summaries() as never),
+    ),
     bindingRevision: Effect.sync(() => revision),
     save: (input) =>
       Effect.sync(() => {
@@ -2367,6 +2377,49 @@ describe("local connectors", () => {
         local: { kind: "bundle", owned: true, missing: ["API key"] },
       });
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lists mailbox code sources without Accounts, a local connector installed", () =>
+    Effect.gen(function* () {
+      let stalled = false;
+      const accounts = fakeKeyAccounts(() => stalled);
+      const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+      const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
+      yield* writeBundle(archive);
+      yield* harness.runtime.add({
+        target: { type: "local-bundle", path: archive, settings: {}, keys: {} },
+      });
+      // Accounts lists code sources while it builds a snapshot: a mailbox listing that waited on
+      // Accounts' key names would wait on that snapshot.
+      stalled = true;
+      const listed = yield* mailboxCodeReader(harness.runtime).sources.pipe(
+        Effect.timeoutOption("5 seconds"),
+      );
+      expect(Option.isSome(listed)).toBe(true);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "answers Accounts and connector reads at once with a local connector and the mailbox reader",
+    () =>
+      Effect.gen(function* () {
+        // Real Accounts and the real runtime, wired as the server wires them.
+        const accounts = (yield* makeAccountsHarness()).service;
+        const harness = yield* makeHarness().pipe(Effect.provideService(AccountsService, accounts));
+        yield* accounts.registerCodeReader(mailboxCodeReader(harness.runtime));
+        const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
+        yield* writeBundle(archive);
+        yield* harness.runtime.add({
+          target: { type: "local-bundle", path: archive, settings: {}, keys: {} },
+        });
+        // Each waited the 5 s connected-source limit when listing connectors and building an
+        // Accounts snapshot waited on each other.
+        const answered = yield* Effect.all(
+          [harness.runtime.list(), accounts.snapshot, accounts.save(website()), accounts.snapshot],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.timeoutOption("3 seconds"));
+        expect(Option.isSome(answered)).toBe(true);
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("refuses a bundle that puts its key on the command line", () =>

@@ -89,7 +89,7 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
     }
     // SCIENT-FORK:END
     if (element?.matches("svg")) return;
-    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
+    if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
       return;
     }

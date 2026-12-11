@@ -12,6 +12,7 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 // SCIENT-FORK: Scient discovers skills through probeCursorSkills and its machine catalog, so there is
 // no discoverCursorSkills and machine built-ins are covered by the catalog cases below.
 import {
+  cursorSlashSkillNames,
   hasCursorSkillMention,
   makeCursorMachineSkillCatalog,
   probeCursorSkills,
@@ -157,10 +158,13 @@ describe("Cursor skills", () => {
     expect(hasCursorSkillMention("please $review this")).toBe(true);
     expect(
       rewriteCursorSkillMentions("use $review, keep $HOME and 5$review", new Set(["review"])),
-    ).toBe("use $review, keep $HOME and 5$review");
+    ).toBe("use /review, keep $HOME and 5$review");
     expect(rewriteCursorSkillMentions("please $review this", new Set(["review"]))).toBe(
       "please /review this",
     );
+    const rewritten = rewriteCursorSkillMentions("请用，$review。", new Set(["review"]));
+    expect(rewritten).toBe("请用，/review。");
+    expect(cursorSlashSkillNames(rewritten)).toEqual(new Set(["review"]));
   });
 });
 

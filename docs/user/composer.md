@@ -84,7 +84,9 @@ Files must be readable and non-empty, fit the server's displayed size limit,
 and finish uploading before you send. Each message can contain up to 100 files.
 Each image can be up to 10 MiB, with at most 80 MiB of images in one message.
 Other files, including videos, can be up to 50 MiB each, subject to the
-environment's upload support and limit. Provider and model limits still
+environment's upload support and limit. On web and desktop, an environment on
+this computer, or one you reach directly over Tailscale, takes files up to
+2 GiB each. Provider and model limits still
 apply, including images already in the conversation. A video attachment gives
 the agent a file path; only [Antigravity](./providers-antigravity.md#skills-and-attachments)
 sends supported videos to Gemini models as video.
@@ -296,10 +298,31 @@ and what happens when the PDF has changed.
 
 ## Quote a Word page or slide
 
-Select text on a Word page or a PowerPoint slide in the file viewer and choose **Ask in
-chat**. The quote keeps the file, the page or slide number and the text; its chip reopens the
-file at that page with the quote marked. The page number is the one Scient's viewer shows,
-which can differ from Word's own pagination. Text in a slide's pictures cannot be selected.
+Select text on a Word page or a PowerPoint slide in the file viewer, or in a Word or PowerPoint
+file attached to a sent message, and choose **Ask in chat**. The quote keeps the file, the page
+or slide number and the text; its chip reopens the file, or the attachment, at that page with the
+quote marked. The page number is the one Scient's viewer shows, which can differ from Word's own
+pagination. Text in a slide's pictures cannot be selected. An attachment still in the message you
+are writing cannot be quoted yet, as with a PDF.
+
+## Quote spreadsheet cells or table rows
+
+Click a cell, or select a block by dragging, Shift+clicking, clicking a row header, or with Shift
+and the arrow keys, then choose **Ask in chat**. Right-clicking a cell, or pressing the menu key,
+offers the same. A quote must fit in 8,000 characters.
+
+- **An Excel workbook attached to a sent message** opens as its sheets. The quote keeps the file,
+  the sheet, the range (such as `Outcomes!B4:E12`) and the values as the sheet shows them, one row
+  per line. Its chip reopens the attachment on that sheet with the range selected. Cells past the
+  sheet's content are left out.
+- **A data file in the file viewer** (Excel, CSV, ODS, Parquet or a saved view) opens as a table.
+  The quote keeps the file, the sheet, the column names and the selected rows, each with the row
+  number the table shows (such as `Outcomes · rows 4–12 · Group–Mean`). When the table is sorted,
+  searched or filtered, the chip counts the rows instead (`Outcomes · 9 rows · Group–Mean`), the
+  quote keeps the sort, search and filter, and its chip reopens the table the same way with the
+  rows selected.
+
+An attachment still in the message you are writing cannot be quoted yet.
 
 ## Quote an assistant response
 
@@ -310,6 +333,9 @@ keyboard selection lines it up with the response's left edge. **Ask in side chat
 to a side chat instead (see [Side chats](./thread-sidebar.md#side-chats)). **Ask in chat** inserts
 an inline quote chip at your cursor and opens an optional comment bubble beside the selected text;
 press `Enter` or choose **Save** to attach the comment, or leave it blank to keep just the quote.
+If the bubble covers text you want to read, drag the grip at its top, or focus the grip and use
+the arrow keys, to move it; every quote's comment bubble moves the same way, and it opens beside
+its text again next time.
 You can type before and after the chip, such as a quote followed by "what do you mean?". A
 selection must stay within one response and fit in 8,000 characters.
 

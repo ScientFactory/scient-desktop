@@ -79,3 +79,14 @@ it("loads the body's host media in the pull request's repository, not the checko
     ),
   );
 });
+
+it("decodes a media link label's character references as the host does", async () => {
+  await using screen = await renderBody("github", {
+    text: "[Fix &amp; demo](https://example.com/shot.png)",
+  });
+  // SCIENT-FORK:START — Scient holds web images until Load image (ScientRemoteImageReference).
+  await expect.element(screen.getByRole("group", { name: "Web image: Fix & demo" })).toBeVisible();
+  await screen.getByRole("button", { name: "Load image from example.com" }).click();
+  // SCIENT-FORK:END
+  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
+});

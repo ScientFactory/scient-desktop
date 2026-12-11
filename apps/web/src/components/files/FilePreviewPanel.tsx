@@ -1795,7 +1795,7 @@ function RenderedMarkdownSurface({
   return (
     <ChunkedMarkdown
       // SCIENT-FORK:START
-      {...splitScientFileMarkdown(contents, { math })}
+      {...splitScientFileMarkdown(contents, { math, mathHtmlBlocks: true })}
       // SCIENT-FORK:END
       cwd={cwd}
       relativePath={relativePath}

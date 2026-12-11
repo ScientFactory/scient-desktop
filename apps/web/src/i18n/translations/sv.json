@@ -2860,6 +2860,11 @@
     ["host"],
     " och försök sedan igen."
   ],
+  "9fbd54e4844ed560": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Försök igen, eller logga ut från reläet och logga in igen."
+  ],
   "d77a3ea3a69c28f1": "Kontrollera att den här enheten är inloggad på samma relä-konto som värden.",
   "213bbc1f4dcbbe2b": "Vänta en minut. Scient försöker igen av sig självt.",
   "c4cf996223207192": "Vänta några minuter. Scient försöker igen av sig självt.",
@@ -2883,6 +2888,11 @@
   "fb6e52db9824c766": "Ett VPN, en brandvägg eller en annonsblockerare på den här enheten kan blockera reläet.",
   "78e71c35396e1200": "Ett VPN, en brandvägg eller ett DNS-filter på den här enheten kan blockera tunneln.",
   "1a91e028fcc66d25": "Prova ett annat nätverk eller lägg till en direkt rutt, till exempel en Tailscale-adress.",
+  "3d180b5c8858fa5f": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Försök igen, eller logga ut från reläet och logga in igen."
+  ],
   "a13e24621d73dee1": [
     "Den här enhetens inloggning till ",
     ["host"],
@@ -3871,7 +3881,6 @@
   "8596c2ed86e11334": "Ogiltigt svar från talströmmen.",
   "f821e2d5a7b9f13b": "Röstanslutningen stängdes. Spela in igen.",
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
-  "83d4b58f3b272668": "Röstinspelningar är begränsade till fem minuter.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
   "aa4b408b896317da": "Skriptet för arbetsytans konfiguration misslyckades",
@@ -6422,33 +6431,19 @@
   "77494a56d6315a2e": "Klona via",
   "1c7a3992dd8e38af": "Kopiera ignorerade filer",
   "8b63284758a66673": "Valda filer kopieras när kloningen är klar. Miljöfiler kan innehålla autentiseringsuppgifter; välj bara filer som du vill dela med den här datorn. Mappar som git ignorerar helt, som node_modules, utesluts.",
-  "dba5efcbb159aff7": "Arbetar",
-  "0b719a05fd20b8bb": "Inaktiv · kan återupptas",
   "3dd89098d00a2a94": "Slutförd",
   "af243337a4545a6c": "Misslyckad",
   "857c2e071f7d14c7": "Stoppad",
-  "32608a6fee155058": "Inaktiv",
   "aad3ee59843cc118": [["tokens"], " tok"],
-  "1d6547be7ebc8197": "Okänt antal tokens",
   "fdc1d111c1e2d0b6": [
     ["count", "plural", { "one": [["count"], " verktyg"], "other": [["count"], " verktyg"] }]
   ],
-  "7cf2e718979a07e2": ["körning ", ["number"]],
   "7cdf580fbe1762e5": "Stäng skript",
   "6581c86ac0155df4": "… (avkortat)",
-  "708b5567766adc1b": "väntande",
-  "906d5283d042ed5f": [["active"], " aktiva · ", ["settled"], " klara"],
-  "d2d6a598d5127b97": [["settled"], "/", ["total"], " avslutade"],
-  "52bc8b6e055ba429": "Fäll ihop arbetsflöde",
-  "cf55fbb2a28491a4": "Okänt antal tok",
-  "4af26deafc330aa9": [["count"], " avslutade"],
-  "f913056e7e8d2dc1": "Historisk",
   "97191f1e78bad2dc": "Kunde inte läsa in skriptet.",
   "5a0125dd9241cdec": "Läser in…",
   "2b787bbce1c2dfe6": "skript",
   "2a61b633ec5035a5": "Inga agenter än",
-  "5b70e05b29ba3bb2": "När den här tråden startar subagenter eller kör ett arbetsflöde visas de här med aktuell status, aktivitet och tokenanvändning.",
-  "7297946a4a7e998c": "Direkta starter",
   "10da7d087cc8511f": "Stäng",
   "68c3fc91482c027e": "Stäng (Esc)",
   "9cf217639b7829ef": "Växla huvudsidofält",
@@ -6706,7 +6701,6 @@
   "0a11016604287688": "Sök på sidan i webbläsaren",
   "1e4799a24780496c": "Kopiera promptlänk",
   "e7c030ee935e6eff": "Kopiera promptlänk med repo och modell",
-  "39314babd17a059d": "Kopiera PR-länk",
   "646a8bc95b317f8c": "Kopiera tråd",
   "a9d175e987c826db": "Länka pull request till tråd",
   "521642b9445bb6f1": "Visa länkade objekt",
@@ -7495,13 +7489,6 @@
   "bce508b952a81b57": [["title"], ": ändringarna behöver åtgärdas"],
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "59e0c9a6a91c48b9": ["Stäng ", ["title"]],
-  "15281448a40f22c2": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " agent arbetar"], "other": [["count"], " agenter arbetar"] }
-    ]
-  ],
   "6e4a986b9b073dd8": ["Slå på ljudet för ", ["title"]],
   "95a2c55a4faf398d": ["Stäng av ljudet för ", ["title"]],
   "875970433cb2726c": "Namn på enhetsflik",
@@ -9442,6 +9429,7 @@
   "d71d9f0421ae5254": ["Appen ", { "i": 1, "v": "v" }, " lämnade sin sida och stoppades"],
   "453dc3b2f0e25df0": ["Det gick inte att läsa in appen ", { "i": 1, "v": "v" }],
   "247271111f0b1553": ["Logga in på ", ["server"]],
+  "bc9a8f3f6ee666c5": ["Stäng av ", ["server"], " för agenter i Scient"],
   "03266c0790a8be16": ["Inloggad på ", ["server"]],
   "f8db61a053cc5205": [["server"], " behöver en inloggning i Scient"],
   "40444c5493b45927": "Agenten behöver den här inloggningen för att använda servern. Du slutför den i webbläsaren.",
@@ -14203,7 +14191,6 @@
   "e15dec65e9af7991": "Inga arkiverade trådar",
   "d0091af66f464127": "Kontrollerar anslutna miljöer.",
   "733f2678bd120c7e": "Arkiverade trådar visas här.",
-  "d0f1c09ce8cffc05": ["Arkiverad ", { "i": 1, "v": "rt" }, " · Skapad ", { "i": 2, "v": "rt" }],
   "71b051cc106b540c": [
     ["count", "plural", { "one": [["count"], " omfång"], "other": [["count"], " omfång"] }]
   ],
@@ -14247,7 +14234,6 @@
   "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
   "13488d9b83ff07dc": "Dela",
   "5adbfd44f824ee4e": "Nå den här datorn via",
-  "8da0cf9e4d783da6": "Kopiera bara koden",
   "ee9a4237b04b3cf5": "Ingen QR-kod för den här slutpunkten. En annan enhet som skannar en loopback-länk skulle ringa upp sig själv; kopiera URL:en för att använda den på den här datorn i stället.",
   "415be9664d98e332": "Den här enheten",
   "ee9249732796c1e0": "Använd i en annan app (MCP)",
@@ -15366,10 +15352,9 @@
   "e39e295ef3422539": "Adresser",
   "cad025754d337625": "Länkad",
   "1348ec7fbac528d1": "Senast nådd",
-  "d9a46f4bf2c1570d": [
-    "Slå på Länkade miljöer i Labs-inställningarna på ",
+  "8b52afa6c3b6e74c": [
     ["label"],
-    " för att länka därifrån."
+    " erbjuder inga länkar. Versionen kanske inte stöder dem, eller så har en administratör stängt av dem."
   ],
   "c1bca9ffd214ed5b": ["Den här appen får inte läsa länkarna som ", ["label"], " har."],
   "33eebd6e0005965c": ["Kunde inte läsa in länkarna som ", ["label"], " har: ", ["error"]],
@@ -15529,7 +15514,6 @@
   "b5bff551bd7a6858": "Inmatningsfält: starta eller avsluta diktering",
   "2f33fd4ba878579a": "Kö: skicka första köade meddelandet",
   "f86dc7ceaa1160a9": "Kö: redigera senaste köade meddelandet",
-  "e0d3d1518b158237": "Pull request: kopiera länk eller tråd",
   "7becdc6f3255bcdb": "Sidofält: växla",
   "1f7a97cb2d7aeefd": "Navigering: bakåt",
   "c772c85d5f2f8eea": "Navigering: framåt",
@@ -15700,12 +15684,6 @@
     " ",
     { "t": "Link", "i": 1, "c": "Delning och åtkomst" },
     ". Om du stänger av det stoppas alla gästlänkar."
-  ],
-  "bff0033ea41eb38e": [
-    "Låt agenter här arbeta på dina andra datorer, och deras här. Aktivera det på varje dator och länka dem sedan under",
-    " ",
-    { "t": "Link", "i": 1, "c": "Anslutningar" },
-    ". När det är av startar inget nytt via en länk; pågående uppgifter slutförs."
   ],
   "875a8f48440987f4": [
     "Låt enhetspanelen låna simulatorer och emulatorer från din egen",
@@ -17184,7 +17162,6 @@
   "5b0e2687bc15a535": "Sidofältets trådrader",
   "7ab7e47220db2448": "Standardläge för filer i diffar",
   "705185649eb930eb": "Blankstegsändringar i diffar",
-  "462923364881e9ec": "Öppna panelerna för pull requests och ändringar proaktivt",
   "086390aaf8ac8864": "Visa färdigheter i snedstrecksmenyn",
   "a8b9148b7c375981": "Inmatningsfält med formaterad text",
   "707775b217e0ff0b": "Kortkommando för att skicka",
@@ -17296,7 +17273,6 @@
   "ff16061e72d7207b": "Återställ standardläge för diff-filer till standard",
   "2af9803f8d97f2e2": "Ihopfällda",
   "0f2f621b14cb9594": "Utfällda",
-  "ac6e0ccffc526b89": "Öppna länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
   "04f0afcb696860e0": "Återställ proaktiva paneler till standard",
   "bc482883f3494f09": "När en inaktiv tråd över 200 000 tokens ska komprimeras: när du kommer tillbaka, precis innan dess promptcache går ut, eller aldrig. Leverantörer kan åsidosätta detta; Scient Agent komprimerar innan cachen går ut.",
   "c4187917b1a58a7f": "Återställ komprimering av inaktiva trådar till standard",
@@ -18377,6 +18353,7 @@
   "ca1bdac0c5379462": ["Kontrollera ", ["server"], " igen"],
   "4f9386d0bebc066a": ["Mer för ", ["server"]],
   "68175de4e6df4d1d": ["Ta bort ", ["server"], "?"],
+  "dc58470bd286fa15": ["Slå på ", ["server"], " igen för agenter i Scient"],
   "ed16b7112186fcee": "Hittade i dina agenter",
   "ac0e43322ffe0fa7": "Visa servrar från",
   "d2cfab26ad1b3a32": "Redan i Scient.",
@@ -18876,7 +18853,6 @@
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
   "3d7831e0c46a57cb": "beta dela gäst inbjudan länk kollega följa scient connect tunnel",
-  "5100b41c18d510a4": "beta länka en annan dator vps peer agenter arbetar där delegera",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "d11c169ae16dc8ae": "beta tabb autoslutför förutsäg nästa meddelande claude codex scient agent spöktext",
@@ -18924,7 +18900,6 @@
   "70b8c36ffa9244b8": "diff ignorera blanksteg ändringar standard",
   "3d6868c98d7d9bc1": "ihopfälld expanderad fäll ihop expandera filer pull request pr kodflik",
   "569646fa8c570d95": "staplad delad sida vid sida enhetlig inline vy",
-  "3e887183b5762f70": "proaktiv öppna automatiskt diff pull request pr högerpanel agent slutförd",
   "4a474a930795b92a": "kommandomeny dollar $ snedstreck /",
   "6f260bda07e34519": "inmatningsfält formaterad text tiptap fet kursiv markdown formaterad wysiwyg",
   "6aa85bf2d9d5f5e1": "enter retur command ctrl flera rader prompt ny rad inmatningsfält",
@@ -19693,8 +19668,8 @@
     "om ",
     { "i": 3, "v": "v" }
   ],
+  "6eac73c009df1d00": "Scient kan inte visa gränser för ChatGPT-anslutningar. Visa din användning i ChatGPT eller använd en prenumerationsinloggning i Codex CLI för att se gränserna här.",
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
-  "87f5d0c61b335f38": "Visa användning i ChatGPT med ditt anslutna konto.",
   "d57eef71f53204b9": "Kostnad",
   "794c799ae95f95cd": "Utan pris",
   "f22f04439026c7a9": "Token",
@@ -26067,7 +26042,6 @@
   "0d8ca7cce51b46da": ["Öppna tråden ", ["title"], " ›"],
   "e107f890fad72fd1": ["Öppna tråden för ", ["agent"]],
   "70c3dc8aff6c1c57": "Öppna undertråd ›",
-  "64667f18b8695f51": "Öppna panelen Agenter ›",
   "fe219642547fa0bf": "Kör i terminalen",
   "7cb560856e79d0e3": "Dölj källa",
   "d640091c26cf252c": "Video",
@@ -26173,6 +26147,7 @@
   "4ce0ed431793c08c": "Logga in med Google",
   "76049dab9c194eb7": "Antigravity är anslutet men rapporterade ingen tillgänglig modell.",
   "c9ccbbf062f38101": "Antigravity behöver åtgärdas",
+  "9fa7eb75d6c8b414": ["Senast verifierad ", ["time"], "."],
   "f677d56798c852bf": ["Ansluten med ", ["credentials"], "."],
   "c2c67dc218e17211": "Ansluten med dina konfigurerade autentiseringsuppgifter.",
   "4dc016f33307bb64": "Antigravity är redo",
@@ -26759,12 +26734,18 @@
   "322427f5d172c602": ["Kunde inte logga in på ", ["provider"]],
   "7c390b5531bfa4df": ["Kunde inte installera ", ["provider"]],
   "b0969078fb48ec6a": "Uppdaterar",
+  "8e76f556ddb44ee1": "Visa kod",
+  "3cf3fdd36517df2b": "Ange kod",
   "eac69df6fb84714a": [["status"], " ", ["provider"]],
   "0c6a492b49c4667c": ["Hantera ", ["provider"]],
   "6ebdb239152e5e84": "Hantera",
   "20e01871e80deee6": "Installerar",
   "55af3b14cd653269": "Installera",
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],
+  "7185b6b68e6be878": ["Inloggningen i ", ["provider"], " behöver koden som Scient visar"],
+  "94f14bff9a961472": ["Inloggningen i ", ["provider"], " väntar på en kod"],
+  "2ac544b72d8c7ecc": "Ange den på inloggningssidan för att slutföra.",
+  "2c2080db9aa4a05d": "Klistra in koden som inloggningssidan visar för att slutföra.",
   "46440045df06dcdb": ["Scient kunde inte starta inloggningen till ", ["account"], "."],
   "28f0ab891cb3b0c8": ["Scient kunde inte logga ut från ", ["account"], "."],
   "b706bb127301f49f": "Scient kunde inte överlämna ditt svar till Scient Agent.",
@@ -31424,5 +31405,217 @@
   "fdce7a834dd0dc4e": "Öppna i eget fönster",
   "3c308ae0ad70a2b1": "Högerklicka på en tråd för att öppna den i ett eget fönster.",
   "d5955ff43dc976f4": "Fristående trådfönster",
-  "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster"
+  "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
+  "fb333d76045b519b": "Den här enheten är inte längre tillgänglig. Öppna den igen för att fortsätta.",
+  "44217ed844aab32e": ["Fråga inte igen om inloggning till ", ["server"]],
+  "7833bb766b06f6d4": "Fråga inte igen",
+  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
+  "5d4c7b83f3d27ee4": ["Scient på ", ["host"], " tog inte emot den här enhetens inloggning"],
+  "cc4822b7f761a7b0": "Reläet avvisade den här enhetens inloggningsbevis",
+  "d599b6e624abea49": ["Scient på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
+  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
+  "296de0abdaad2844": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Försök igen, eller godkänn den här enheten igen på ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "cbe02f7fcb43498c": "Försök igen. Om det fortsätter att misslyckas, logga ut från reläet och logga in igen.",
+  "16c7db717f07a9cc": [
+    "Kontrollera om en omvänd proxy framför ",
+    ["host"],
+    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Försök igen. Om det fortsätter att misslyckas, kontrollera eventuella proxys mellan den här enheten och ",
+    ["host"],
+    ", eller parkoppla den här enheten igen."
+  ],
+  "be9c037310085460": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
+    ["host"],
+    " som ger de behörigheter som behövs."
+  ],
+  "fdcf4b141fe91459": [
+    "Scient på ",
+    ["host"],
+    " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från reläet och logga in igen."
+  ],
+  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
+  "4e35f20768655e8d": "Miljösessionen har gått ut.",
+  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
+  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
+  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
+  "1157f537c401b4c1": "Visa subagenter",
+  "812a2837be6f89a7": "Den här tråden har inga subagenter ännu.",
+  "af78759c2937cec5": "Inga subagenter i den här tråden ännu.",
+  "9a471246c0b75e69": "Subagenter",
+  "87c43dba480dd8e0": "Följ och öppna subagenter som körs för den här tråden.",
+  "37369a29116b293b": "Tillbaka till subagenter",
+  "8d085c9ed0273724": "Stoppa hela arbetsflödet",
+  "e7f34f4a3a1ad8ad": "Stoppa subagent",
+  "06dea1c0b1c820eb": "Öppna subagenter i panelen",
+  "ab3eb29c2afd79f9": "Behöver svar",
+  "bb587c71ad619254": "Kunde inte läsa in subagenter",
+  "56a3cb02e961194c": "Inga subagenter ännu",
+  "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",
+  "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
+  "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
+  "c3a48b9bbe9004ae": "Visa förbrukad användning",
+  "3c6389b97a0c96f7": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
+  "c63e9a5eafa16acb": "användning gränser staplar riktning använt återstående kvot procent",
+  "8df7cab528d61531": "använt",
+  "e0baa87d79ec7ed5": [["label"], ": ", ["used"], " % använt, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % använt"],
+  "cdf3d054142d3cdc": [
+    ["label"],
+    ": ",
+    ["used"],
+    " % använt, ",
+    ["timeLeft"],
+    " % av fönstret kvar, ",
+    ["resetsIn"]
+  ],
+  "10751469b037b920": [
+    ["label"],
+    ": ",
+    ["used"],
+    " % använt, ",
+    ["timeLeft"],
+    " % av fönstret kvar"
+  ],
+  "1ce8ed8a85af072d": [["used"], " % använt · ", ["timeLeft"], " % av fönstret kvar"],
+  "aaece382549a115a": [["name"], ": ", ["used"], " % använt"],
+  "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
+  "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
+  "1d28859f957f9a4b": "Använt",
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "6657bcbc04b46646": "Visa subagenter ›",
+  "d9923c1b9b9b32f5": "Flytta",
+  "6f2e074d2f8b669d": "Dra kortet, eller använd piltangenterna, för att flytta det från det som det täcker.",
+  "99e63f59c60881dc": "Markera färre celler",
+  "9cf9f7e8afe7e017": "För många celler att citera",
+  "72f8d82f101cb230": "Det citerade bladet finns inte längre i den här arbetsboken.",
+  "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
+  "cfbdf75fdb0c8102": "Anpassat gränssnitt",
+  "3fe91fa543770231": "Konfigurera…",
+  "a348c948219c6dbf": "Återställ det medföljande gränssnittet",
+  "34866ffe6c166212": "Stäng av",
+  "f43fa890850a3e27": "Avstängd",
+  "6e033e6754f40bdd": "Slå på",
+  "3a642798c6a63f6d": "Undanlagda trådomnämnanden tillhör en annan miljö",
+  "766a05f89d701f65": "Återställ den här prompten i en miljö som kan läsa de trådarna.",
+  "5792186af998d39a": [
+    "Arkiverad ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Skapad ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "a04b8b310b86dada": "Kopiera bara koden",
+  "2a2a42b92a143046": "Enhetsvärden finns inte längre.",
+  "ab997b43212e2afa": "Enhetsvärden finns inte längre.",
+  "ef9d2fa913e924e7": "MCP-servern finns inte längre.",
+  "b2c855fe7aff25cf": "Kör den",
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dag",
+        "other": "dagar"
+      }
+    ]
+  ],
+  "ab87d14b862648c5": "Textgeneratorn finns inte längre.",
+  "ade31d8f3cd4a6ba": [
+    "Kopiera ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegärans",
+        "mr": "MR-",
+        "other": "PR-"
+      }
+    ],
+    "länk"
+  ],
+  "c1326b53eb15df5e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Ändringsbegärans",
+        "mr": "MR-",
+        "other": "PR-"
+      }
+    ],
+    "länk kopierad"
+  ],
+  "11e0375b8134ab22": "Filsökväg kopierad",
+  "b8cf40695721fb68": "Kunde inte kopiera filsökväg",
+  "2eb72a7acdbc040b": "Urklipps-API är inte tillgängligt när webbläsarens URL kopieras.",
+  "1ea98fb1513b6a6b": "Kunde inte kopiera webbläsarens URL till urklipp.",
+  "59cd571af059f811": "Kopiera webbläsarens URL",
+  "c0f31b9d40b4aa85": "Webbläsarens URL kopierad",
+  "d5b4e63a37c269b0": "Kunde inte kopiera webbläsarens URL",
+  "b05ae817465ddd3d": "Urklipps-API är inte tillgängligt när ärendelänken kopieras.",
+  "8b6b2e00da0850df": "Kunde inte kopiera ärendelänken till urklipp.",
+  "00db45070352eb0e": "Kopiera ärendelänk",
+  "c1239f4991e5cfc4": "Ärendelänk kopierad",
+  "6e4585dde54a2de5": "Kunde inte kopiera ärendelänk",
+  "05194d9cc16021dc": "Urklipps-API är inte tillgängligt när mappsökvägen kopieras.",
+  "d5e3da8fe4351191": "Kunde inte kopiera mappsökvägen till urklipp.",
+  "bffc0568e5a8a02f": "Kopiera mappsökväg",
+  "0a764ad416af5d9f": "Mappsökväg kopierad",
+  "8b7fe7c0b46f87af": "Kunde inte kopiera mappsökväg",
+  "105692901fd804b5": "Urklipps-API är inte tillgängligt när commit-SHA kopieras.",
+  "6073fdce618424d0": "Kunde inte kopiera commit-SHA till urklipp.",
+  "2c3e0ec0fbb00819": "Kopiera commit-SHA",
+  "a045b52b2f442f74": "Commit-SHA kopierat",
+  "04e228d8ab05eeb2": "Kunde inte kopiera commit-SHA",
+  "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
+  "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
+  "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
+  "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
+  "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
+  "5524953e2b713738": [["target"], " är inte online i Scient."],
+  "a6e6724906d23001": "Starta Scient där och återanslut sedan för att länka utan parkopplingskod.",
+  "fa895ba7c209a3e5": [
+    "Din session på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kan inte skapa parkopplingskoder."
+  ],
+  "906ff163a619191c": "Använd en parkopplingskod i stället"
 }

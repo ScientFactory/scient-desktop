@@ -3629,6 +3629,11 @@
     ["host"],
     ", a następnie spróbuj ponownie."
   ],
+  "9fbd54e4844ed560": [
+    "Sesja tego urządzenia na ",
+    ["host"],
+    " wygasła. Spróbuj ponownie albo wyloguj się z przekaźnika i zaloguj się ponownie."
+  ],
   "d77a3ea3a69c28f1": "Sprawdź, czy to urządzenie jest zalogowane do tego samego konta przekaźnika co host.",
   "213bbc1f4dcbbe2b": "Poczekaj minutę. Scient ponawia próbę samodzielnie.",
   "c4cf996223207192": "Poczekaj kilka minut. Scient ponawia próbę samodzielnie.",
@@ -3656,6 +3661,11 @@
   "fb6e52db9824c766": "VPN, zapora sieciowa lub blokada reklam na tym urządzeniu może blokować przekaźnik.",
   "78e71c35396e1200": "VPN, zapora sieciowa lub filtr DNS na tym urządzeniu może blokować tunel.",
   "1a91e028fcc66d25": "Spróbuj innej sieci lub dodaj bezpośrednią trasę, na przykład adres Tailscale.",
+  "3d180b5c8858fa5f": [
+    "Logowanie tego urządzenia do ",
+    ["host"],
+    " nie przyznaje wymaganego dostępu. Spróbuj ponownie albo wyloguj się z przekaźnika i zaloguj się ponownie."
+  ],
   "a13e24621d73dee1": [
     "Logowanie tego urządzenia do ",
     ["host"],
@@ -4795,7 +4805,6 @@
   "8596c2ed86e11334": "Nieprawidłowa odpowiedź strumienia mowy.",
   "f821e2d5a7b9f13b": "Połączenie głosowe zostało zamknięte. Nagraj ponownie.",
   "08a665e9d68c0120": "Nie udało się połączyć z transkrypcją na żywo.",
-  "83d4b58f3b272668": "Nagrania głosowe są ograniczone do pięciu minut.",
   "e5dd1bc7e06d05c5": "Nie udało się wysłać audio z mikrofonu.",
   "2aa7bc5b038bc9b2": "Nie udało się zakończyć transkrypcji na żywo.",
   "aa4b408b896317da": "Skrypt konfiguracji obszaru roboczego nie powiódł się",
@@ -7436,14 +7445,10 @@
   "77494a56d6315a2e": "Klonowanie przez",
   "1c7a3992dd8e38af": "Kopiuj ignorowane pliki",
   "8b63284758a66673": "Wybrane pliki zostaną skopiowane po zakończeniu klonowania. Pliki środowiska mogą zawierać poświadczenia; wybieraj tylko pliki, które chcesz udostępnić temu komputerowi. Foldery ignorowane przez git w całości, jak node_modules, są pomijane.",
-  "dba5efcbb159aff7": "Pracuje",
-  "0b719a05fd20b8bb": "Bezczynny · można wznowić",
   "3dd89098d00a2a94": "Ukończone",
   "af243337a4545a6c": "Niepowodzenie",
   "857c2e071f7d14c7": "Zatrzymano",
-  "32608a6fee155058": "Bezczynny",
   "aad3ee59843cc118": [["tokens"], " tok"],
-  "1d6547be7ebc8197": "Nieznana liczba tokenów",
   "fdc1d111c1e2d0b6": [
     [
       "count",
@@ -7456,22 +7461,12 @@
       }
     ]
   ],
-  "7cf2e718979a07e2": ["Uruchomienie: ", ["number"]],
   "7cdf580fbe1762e5": "Zamknij skrypt",
   "6581c86ac0155df4": "… (obcięte)",
-  "708b5567766adc1b": "oczekuje",
-  "906d5283d042ed5f": [["active"], " aktywne · ", ["settled"], " zakończone"],
-  "d2d6a598d5127b97": [["settled"], "/", ["total"], " zakończone"],
-  "52bc8b6e055ba429": "Zwiń przepływ pracy",
-  "cf55fbb2a28491a4": "Brak danych o tokenach",
-  "4af26deafc330aa9": [["count"], " zakończone"],
-  "f913056e7e8d2dc1": "Historyczne",
   "97191f1e78bad2dc": "Nie udało się załadować skryptu.",
   "5a0125dd9241cdec": "Wczytywanie…",
   "2b787bbce1c2dfe6": "skrypt",
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
-  "5b70e05b29ba3bb2": "Gdy ten wątek uruchomi subagenty lub przepływ pracy, pojawią się tutaj z bieżącym statusem, aktywnością i zużyciem tokenów.",
-  "7297946a4a7e998c": "Bezpośrednie uruchomienia",
   "10da7d087cc8511f": "Zamknij",
   "68c3fc91482c027e": "Zamknij (Esc)",
   "9cf217639b7829ef": "Przełącz główny pasek boczny",
@@ -7744,7 +7739,6 @@
   "0a11016604287688": "Znajdź na stronie w przeglądarce",
   "1e4799a24780496c": "Skopiuj link do promptu",
   "e7c030ee935e6eff": "Skopiuj link do promptu z repo i modelem",
-  "39314babd17a059d": "Skopiuj link do PR",
   "646a8bc95b317f8c": "Skopiuj wątek",
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
@@ -8663,18 +8657,6 @@
   "bce508b952a81b57": [["title"], ": zmiany wymagają uwagi"],
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "59e0c9a6a91c48b9": ["Zamknij ", ["title"]],
-  "15281448a40f22c2": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " agenci pracują"],
-        "many": [["count"], " agentów pracuje"],
-        "one": [["count"], " agent pracuje"],
-        "other": [["count"], " agenta pracuje"]
-      }
-    ]
-  ],
   "6e4a986b9b073dd8": ["Wznów dźwięk ", ["title"]],
   "95a2c55a4faf398d": ["Wycisz ", ["title"]],
   "875970433cb2726c": "Nazwa karty urządzenia",
@@ -10953,6 +10935,7 @@
   ],
   "453dc3b2f0e25df0": ["Nie udało się wczytać aplikacji ", { "i": 1, "v": "v" }, " "],
   "247271111f0b1553": ["Zaloguj się do ", ["server"]],
+  "bc9a8f3f6ee666c5": ["Wyłącz ", ["server"], " dla agentów w Scient"],
   "03266c0790a8be16": ["Zalogowano do ", ["server"]],
   "f8db61a053cc5205": [["server"], " wymaga zalogowania w Scient"],
   "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
@@ -16217,12 +16200,6 @@
   "e15dec65e9af7991": "Brak zarchiwizowanych wątków",
   "d0091af66f464127": "Sprawdzanie połączonych środowisk.",
   "733f2678bd120c7e": "Zarchiwizowane wątki pojawią się tutaj.",
-  "d0f1c09ce8cffc05": [
-    "Zarchiwizowano ",
-    { "i": 1, "v": "rt" },
-    " · Utworzono ",
-    { "i": 2, "v": "rt" }
-  ],
   "71b051cc106b540c": [
     [
       "count",
@@ -16275,7 +16252,6 @@
   "c70997735272aa6c": "Skopiuj token i sparuj z innego klienta, używając osiągalnego hosta tego backendu.",
   "13488d9b83ff07dc": "Udostępnij",
   "5adbfd44f824ee4e": "Można dotrzeć do tego komputera przez",
-  "8da0cf9e4d783da6": "Kopiuj tylko kod",
   "ee9a4237b04b3cf5": "Brak kodu QR dla tego punktu końcowego. Inne urządzenie skanujące link pętli zwrotnej wybrałoby samo siebie; zamiast tego skopiuj adres URL do użycia na tym komputerze.",
   "415be9664d98e332": "To urządzenie",
   "ee9249732796c1e0": "Użyj w innej aplikacji (MCP)",
@@ -17567,10 +17543,9 @@
   "e39e295ef3422539": "Adresy",
   "cad025754d337625": "Powiązany",
   "1348ec7fbac528d1": "Ostatnio osiągnięty",
-  "d9a46f4bf2c1570d": [
-    "Aby powiązać z ",
+  "8b52afa6c3b6e74c": [
     ["label"],
-    ", włącz Powiązane środowiska w jego ustawieniach Laboratorium."
+    " nie oferuje połączeń. Jego wersja może ich nie obsługiwać albo administrator je wyłączył."
   ],
   "c1bca9ffd214ed5b": ["Ta aplikacja może nie mieć prawa odczytać powiązań ", ["label"], "."],
   "33eebd6e0005965c": ["Nie udało się wczytać powiązań ", ["label"], ": ", ["error"]],
@@ -17732,7 +17707,6 @@
   "b5bff551bd7a6858": "Composer: Rozpocznij lub zakończ dyktowanie",
   "2f33fd4ba878579a": "Kolejka: Wyślij pierwszą wiadomość w kolejce",
   "f86dc7ceaa1160a9": "Kolejka: Edytuj ostatnią wiadomość w kolejce",
-  "e0d3d1518b158237": "Pull request: Kopiuj link lub wątek",
   "7becdc6f3255bcdb": "Panel boczny: Przełącz",
   "1f7a97cb2d7aeefd": "Nawigacja: Wstecz",
   "c772c85d5f2f8eea": "Nawigacja: Naprzód",
@@ -17908,12 +17882,6 @@
     " ",
     { "t": "Link", "i": 1, "c": "Sharing & access" },
     ". Wyłączenie zatrzymuje wszystkie linki dla gości."
-  ],
-  "bff0033ea41eb38e": [
-    "Pozwól agentom tutaj pracować na Twoich innych komputerach i odwrotnie. Włącz to osobno na każdym komputerze, po czym powiąż je w",
-    " ",
-    { "t": "Link", "i": 1, "c": "Połączenia" },
-    ". Dopóki jest wyłączone, przez powiązanie nic nowego się nie uruchamia; działające zadania kończą się."
   ],
   "875a8f48440987f4": [
     "Pozwól panelowi Urządzenia wypożyczać symulatory i emulatory z własnej",
@@ -19505,7 +19473,6 @@
   "5b0e2687bc15a535": "Wiersze wątków na pasku bocznym",
   "7ab7e47220db2448": "Domyślny stan pliku w diffach",
   "705185649eb930eb": "Zmiany białych znaków w diffach",
-  "462923364881e9ec": "Proaktywnie otwieraj panele pull requestów i zmian",
   "086390aaf8ac8864": "Pokazuj umiejętności w menu slash",
   "a8b9148b7c375981": "Composer tekstu sformatowanego",
   "707775b217e0ff0b": "Skrót wysyłania",
@@ -19617,7 +19584,6 @@
   "ff16061e72d7207b": "Zresetuj domyślny stan pliku w diffach do domyślnego",
   "2af9803f8d97f2e2": "Zwinięte",
   "0f2f621b14cb9594": "Rozwinięte",
-  "ac6e0ccffc526b89": "Najpierw otwieraj powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
   "04f0afcb696860e0": "Zresetuj proaktywne panele do domyślnych",
   "bc482883f3494f09": "Kiedy kompaktować bezczynny wątek powyżej 200 000 tokenów: po powrocie, tuż przed wygaśnięciem pamięci podręcznej promptu, albo nigdy. Dostawcy mogą to nadpisać; Scient Agent kompaktuje przed wygaśnięciem pamięci podręcznej.",
   "c4187917b1a58a7f": "Zresetuj kompaktowanie bezczynnych wątków do domyślnych",
@@ -20755,6 +20721,7 @@
   "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
   "4f9386d0bebc066a": ["Więcej dla ", ["server"]],
   "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
+  "dc58470bd286fa15": ["Włącz ponownie ", ["server"], " dla agentów w Scient"],
   "ed16b7112186fcee": "Znalezione u Twoich agentów",
   "ac0e43322ffe0fa7": "Pokaż serwery z",
   "d2cfab26ad1b3a32": "Już w Scient.",
@@ -21270,7 +21237,6 @@
   "c5fe746ec731243f": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator mowa ogłaszaj czytaj na głos wiadomości aktywność kroki",
   "6a6e92b79568d715": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator tytuł okna tytuł karty alt tab pasek zadań status wątku kolejność praca zatwierdzenie",
   "3d7831e0c46a57cb": "beta udostępnianie gość zaproszenie link członek zespołu obserwuj scient connect tunel",
-  "5100b41c18d510a4": "beta link inna maszyna vps peer agenci praca tam deleguj",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
   "d11c169ae16dc8ae": "beta tab autouzupełnianie przewidywanie kolejnej wiadomości claude codex scient agent tekst podpowiedzi",
@@ -21318,7 +21284,6 @@
   "70b8c36ffa9244b8": "diff ignoruj spacje edycje domyślne",
   "3d6868c98d7d9bc1": "zwinięty rozwinięty zwiń rozwiń pliki pull request pr zakładka kodu",
   "569646fa8c570d95": "pionowo podziel obok siebie ujednolicony w linii widok",
-  "3e887183b5762f70": "proaktywnie automatycznie otwórz diff pull request pr prawy panel agent zakończenie",
   "4a474a930795b92a": "menu komend dolar $ ukośnik /",
   "6f260bda07e34519": "composer rich text tiptap pogrubienie kursywa markdown stylizowany wysiwyg",
   "6aa85bf2d9d5f5e1": "enter return komenda ctrl wielolinijkowy prompt nowa linia composer",
@@ -22378,8 +22343,8 @@
     "w ",
     { "i": 3, "v": "v" }
   ],
+  "6eac73c009df1d00": "Scient nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
   "8bd6f07136317c8f": "Żaden dostawca w wybranych środowiskach nie raportuje limitów subskrypcji.",
-  "87f5d0c61b335f38": "Zobacz użycie w ChatGPT na swoim połączonym koncie.",
   "d57eef71f53204b9": "Koszt",
   "794c799ae95f95cd": "Bez ceny",
   "f22f04439026c7a9": "Tokeny",
@@ -29512,7 +29477,6 @@
   "0d8ca7cce51b46da": ["Otwórz wątek: ", ["title"], " ›"],
   "e107f890fad72fd1": ["Otwórz wątek: ", ["agent"]],
   "70c3dc8aff6c1c57": "Otwórz wątek subagenta ›",
-  "64667f18b8695f51": "Otwórz panel agentów ›",
   "fe219642547fa0bf": "Uruchom w terminalu",
   "7cb560856e79d0e3": "Ukryj źródło",
   "d640091c26cf252c": "Video",
@@ -29634,6 +29598,7 @@
   "4ce0ed431793c08c": "Zaloguj się przez Google",
   "76049dab9c194eb7": "Połączono z Antigravity, ale nie zgłoszono dostępnego modelu.",
   "c9ccbbf062f38101": "Antigravity wymaga uwagi",
+  "9fa7eb75d6c8b414": ["Ostatnio zweryfikowano ", ["time"], "."],
   "f677d56798c852bf": ["Dane użyte do połączenia: ", ["credentials"], "."],
   "c2c67dc218e17211": "Połączono z użyciem skonfigurowanych danych logowania.",
   "4dc016f33307bb64": "Antigravity gotowe",
@@ -30213,12 +30178,18 @@
   "322427f5d172c602": ["Nie udało się zalogować do ", ["provider"]],
   "7c390b5531bfa4df": ["Nie udało się zainstalować ", ["provider"]],
   "b0969078fb48ec6a": "Aktualizowanie",
+  "8e76f556ddb44ee1": "Pokaż kod",
+  "3cf3fdd36517df2b": "Wpisz kod",
   "eac69df6fb84714a": [["status"], " ", ["provider"]],
   "0c6a492b49c4667c": ["Zarządzaj dostawcą: ", ["provider"]],
   "6ebdb239152e5e84": "Zarządzaj",
   "20e01871e80deee6": "Instalowanie",
   "55af3b14cd653269": "Zainstaluj",
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],
+  "7185b6b68e6be878": ["Logowanie do ", ["provider"], " wymaga kodu wyświetlanego przez Scient"],
+  "94f14bff9a961472": ["Logowanie do ", ["provider"], " czeka na kod"],
+  "2ac544b72d8c7ecc": "Wpisz go na stronie logowania, aby dokończyć.",
+  "2c2080db9aa4a05d": "Wklej kod wyświetlony na stronie logowania, aby dokończyć.",
   "46440045df06dcdb": ["Scient nie mógł rozpocząć logowania na konto: ", ["account"], "."],
   "28f0ab891cb3b0c8": ["Scient nie mógł wylogować się z konta: ", ["account"], "."],
   "b706bb127301f49f": "Scient nie mógł przekazać Twojej odpowiedzi do Scient Agent.",
@@ -35683,5 +35654,218 @@
   "fdce7a834dd0dc4e": "Otwórz w osobnym oknie",
   "3c308ae0ad70a2b1": "Kliknij wątek prawym przyciskiem myszy, aby otworzyć go w osobnym oknie.",
   "d5955ff43dc976f4": "Osobne okna wątków",
-  "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno"
+  "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
+  "fb333d76045b519b": "To urządzenie nie jest już dostępne. Otwórz je ponownie, aby kontynuować.",
+  "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
+  "7833bb766b06f6d4": "Nie pytaj ponownie",
+  "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
+  "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
+  "5d4c7b83f3d27ee4": ["Scient na ", ["host"], " nie otrzymał logowania tego urządzenia"],
+  "cc4822b7f761a7b0": "Przekaźnik odrzucił dowód logowania tego urządzenia",
+  "d599b6e624abea49": ["Scient na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
+  "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
+  "296de0abdaad2844": [
+    "Sesja tego urządzenia na ",
+    ["host"],
+    " wygasła. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "Dostęp tego urządzenia do ",
+    ["host"],
+    " został odwołany. Spróbuj ponownie albo zatwierdź to urządzenie ponownie na ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Dostęp tego urządzenia do ",
+    ["host"],
+    " został odwołany. Sparuj je ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "cbe02f7fcb43498c": "Spróbuj ponownie. Jeśli błąd nadal występuje, wyloguj się z przekaźnika i zaloguj się ponownie.",
+  "16c7db717f07a9cc": [
+    "Sprawdź, czy reverse proxy przed ",
+    ["host"],
+    " nie usuwa nagłówka Authorization, albo sparuj to urządzenie ponownie z nowym linkiem parowania z ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Spróbuj ponownie. Jeśli błąd nadal występuje, sprawdź ewentualne proxy między tym urządzeniem a ",
+    ["host"],
+    " albo sparuj to urządzenie ponownie."
+  ],
+  "be9c037310085460": [
+    "Logowanie tego urządzenia do ",
+    ["host"],
+    " nie przyznaje wymaganego dostępu. Sparuj je ponownie za pomocą linku parowania z ",
+    ["host"],
+    ", który przyznaje potrzebne uprawnienia."
+  ],
+  "fdcf4b141fe91459": [
+    "Scient na ",
+    ["host"],
+    " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z przekaźnika i zaloguj się ponownie."
+  ],
+  "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
+  "4e35f20768655e8d": "Sesja środowiska wygasła.",
+  "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
+  "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
+  "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
+  "1157f537c401b4c1": "Pokaż subagentów",
+  "812a2837be6f89a7": "Ten wątek nie ma jeszcze żadnych subagentów.",
+  "af78759c2937cec5": "W tym wątku nie ma jeszcze subagentów.",
+  "9a471246c0b75e69": "Subagenci",
+  "87c43dba480dd8e0": "Obserwuj i otwieraj subagentów działających dla tego wątku.",
+  "37369a29116b293b": "Wróć do subagentów",
+  "8d085c9ed0273724": "Zatrzymaj cały przepływ pracy",
+  "e7f34f4a3a1ad8ad": "Zatrzymaj subagenta",
+  "06dea1c0b1c820eb": "Otwórz subagentów w panelu",
+  "ab3eb29c2afd79f9": "Wymaga odpowiedzi",
+  "bb587c71ad619254": "Nie udało się załadować subagentów",
+  "56a3cb02e961194c": "Brak subagentów",
+  "1108860eb12b1a2c": "Proaktywnie otwieraj panele subagentów, pull requestów i zmian",
+  "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
+  "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
+  "c3a48b9bbe9004ae": "Pokaż wykorzystane limity",
+  "3c6389b97a0c96f7": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
+  "c63e9a5eafa16acb": "użycie limity paski kierunek wykorzystane pozostałe limit procent",
+  "8df7cab528d61531": "wykorzystano",
+  "e0baa87d79ec7ed5": [["label"], ": wykorzystano ", ["used"], "%, ", ["resetsIn"]],
+  "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
+  "cdf3d054142d3cdc": [
+    ["label"],
+    ": wykorzystano ",
+    ["used"],
+    "%, okna zostało ",
+    ["timeLeft"],
+    "%, ",
+    ["resetsIn"]
+  ],
+  "10751469b037b920": [
+    ["label"],
+    ": wykorzystano ",
+    ["used"],
+    "%, okna zostało ",
+    ["timeLeft"],
+    "%"
+  ],
+  "1ce8ed8a85af072d": ["Wykorzystano ", ["used"], "% · okna zostało ", ["timeLeft"], "%"],
+  "aaece382549a115a": [["name"], ": wykorzystano ", ["used"], "%"],
+  "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
+  "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
+  "1d28859f957f9a4b": "Wykorzystano",
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "6657bcbc04b46646": "Pokaż subagentów ›",
+  "d9923c1b9b9b32f5": "Przenieś",
+  "6f2e074d2f8b669d": "Przeciągnij tę kartę lub użyj klawiszy strzałek, aby odsunąć ją od tego, co zasłania.",
+  "99e63f59c60881dc": "Zaznacz mniej komórek",
+  "9cf9f7e8afe7e017": "Za dużo komórek do zacytowania",
+  "72f8d82f101cb230": "Cytowanego arkusza nie ma już w tym skoroszycie.",
+  "80b5e637e4e2b99b": "Komentarze muszą być przypisane do wiersza w diffie.",
+  "cfbdf75fdb0c8102": "Własny frontend",
+  "3fe91fa543770231": "Konfiguruj…",
+  "a348c948219c6dbf": "Przywróć wbudowany frontend",
+  "34866ffe6c166212": "Wyłącz",
+  "f43fa890850a3e27": "Wyłączony",
+  "6e033e6754f40bdd": "Włącz",
+  "3a642798c6a63f6d": "Odłożone wzmianki o wątkach należą do innego środowiska",
+  "766a05f89d701f65": "Przywróć ten prompt w środowisku, które może odczytać te wątki.",
+  "5792186af998d39a": [
+    "Zarchiwizowano ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · Utworzono ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "a04b8b310b86dada": "Kopiuj tylko kod",
+  "2a2a42b92a143046": "Ten host urządzenia już nie istnieje.",
+  "ab997b43212e2afa": "Ten host urządzenia już nie istnieje.",
+  "ef9d2fa913e924e7": "Ten serwer MCP już nie istnieje.",
+  "b2c855fe7aff25cf": "Uruchom dnia",
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "few": "dni",
+        "many": "dni",
+        "one": "dzień",
+        "other": "dni"
+      }
+    ]
+  ],
+  "ab87d14b862648c5": "Ten generator tekstu już nie istnieje.",
+  "ade31d8f3cd4a6ba": [
+    "Kopiuj link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "żądania zmiany",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "c1326b53eb15df5e": [
+    "Skopiowano link ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "żądania zmiany",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "11e0375b8134ab22": "Skopiowano ścieżkę pliku",
+  "b8cf40695721fb68": "Nie udało się skopiować ścieżki pliku",
+  "2eb72a7acdbc040b": "Interfejs API schowka jest niedostępny podczas kopiowania adresu URL przeglądarki.",
+  "1ea98fb1513b6a6b": "Nie udało się skopiować adresu URL przeglądarki do schowka.",
+  "59cd571af059f811": "Kopiuj URL przeglądarki",
+  "c0f31b9d40b4aa85": "Skopiowano URL przeglądarki",
+  "d5b4e63a37c269b0": "Nie udało się skopiować URL przeglądarki",
+  "b05ae817465ddd3d": "Interfejs API schowka jest niedostępny podczas kopiowania linku zgłoszenia.",
+  "8b6b2e00da0850df": "Nie udało się skopiować linku zgłoszenia do schowka.",
+  "00db45070352eb0e": "Kopiuj link zgłoszenia",
+  "c1239f4991e5cfc4": "Skopiowano link zgłoszenia",
+  "6e4585dde54a2de5": "Nie udało się skopiować linku zgłoszenia",
+  "05194d9cc16021dc": "Interfejs API schowka jest niedostępny podczas kopiowania ścieżki folderu.",
+  "d5e3da8fe4351191": "Nie udało się skopiować ścieżki folderu do schowka.",
+  "bffc0568e5a8a02f": "Kopiuj ścieżkę folderu",
+  "0a764ad416af5d9f": "Skopiowano ścieżkę folderu",
+  "8b7fe7c0b46f87af": "Nie udało się skopiować ścieżki folderu",
+  "105692901fd804b5": "Interfejs API schowka jest niedostępny podczas kopiowania SHA commita.",
+  "6073fdce618424d0": "Nie udało się skopiować SHA commita do schowka.",
+  "2c3e0ec0fbb00819": "Kopiuj SHA commita",
+  "a045b52b2f442f74": "Skopiowano SHA commita",
+  "04e228d8ab05eeb2": "Nie udało się skopiować SHA commita",
+  "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek",
+  "0f383e3376d7de0b": ["Sprawdzanie dostępu na ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " jest wyłączone w tej aplikacji."],
+  "99cddd640ca89e9f": "Włącz je, aby połączyć bez kodu parowania.",
+  "36f90da0385c22bf": ["Łączenie z ", ["target"], "…"],
+  "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
+  "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
+  "5524953e2b713738": [["target"], " nie jest online w Scient."],
+  "a6e6724906d23001": "Uruchom tam Scient, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "fa895ba7c209a3e5": [
+    "Twoja sesja na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie może tworzyć kodów parowania."
+  ],
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania"
 }

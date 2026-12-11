@@ -285,6 +285,19 @@ export const makeHarness = Effect.fn("AccountsTestkit.make")(function* (
   return { service: Context.get(context, AccountsService), vault, ...storage };
 });
 
+/**
+ * The first published snapshot that `ready` accepts: what Accounts shows of other services is
+ * read in the background, and a read that changes it is published.
+ */
+export const snapshotWhen = (
+  service: AccountsService["Service"],
+  ready: (snapshot: AccountsSnapshot) => boolean,
+) =>
+  service.snapshot.pipe(
+    Effect.andThen(service.changes.pipe(Stream.filter(ready), Stream.runHead)),
+    Effect.map(Option.getOrThrow),
+  );
+
 export const website = (value = syntheticValue()) => ({
   name: "Synthetic website",
   details: { kind: "website" as const, sites: ["example.com"], username: "synthetic-user" },
@@ -429,6 +442,7 @@ export function fakeAccounts(
           agentAccess: options.agentAccess ?? true,
         }) as unknown as AccountsSnapshot,
     ),
+    apiKeys: Effect.sync(() => accounts.filter((account) => account.details.kind === "api-key")),
     changes: Stream.empty,
     save: (input) =>
       Effect.sync(() => {

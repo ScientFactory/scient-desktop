@@ -28,7 +28,7 @@ const answer = JSON.stringify({
 const runtimeWith = (listed: { search: boolean; updatedAt?: string }) => {
   const calls: Array<string> = [];
   const runtime = {
-    list: () =>
+    listStored: () =>
       Effect.sync(() => ({
         connectors: [
           {

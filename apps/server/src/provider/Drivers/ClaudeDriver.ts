@@ -790,6 +790,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
       voiceTranscriptCorrection,
       ...(connectionActions ? { connectionActions } : {}),
       managedRuntimeActions: managedRuntime.actions,
+      investigatesCheckout: true,
       consumeResetCredit,
       auth,
     } satisfies ScientProviderInstance;
