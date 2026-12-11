@@ -118,14 +118,13 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  // SCIENT-FORK: Scient's direction (scient/bidi/rehypeScientBidi.ts) leaves raw HTML definition
+  // lists to inherit, as it does raw HTML wrappers.
   it.each([
-    [
-      "<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>",
-      '<dl dir="ltr"><dt>T1</dt><dd>D1</dd><dt>T2</dt><dd>D2</dd></dl>',
-    ],
+    ["<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>", "<dl><dt>T1</dt><dd>D1</dd><dt>T2</dt><dd>D2</dd></dl>"],
     [
       "<dl><dt>Outer<dd><dl><dt>Inner<dd>InnerDef</dl><dt>Next<dd>NextDef</dl>",
-      '<dl dir="ltr"><dt>Outer</dt><dd><dl><dt>Inner</dt><dd>InnerDef</dd></dl></dd><dt>Next</dt><dd>NextDef</dd></dl>',
+      "<dl><dt>Outer</dt><dd><dl><dt>Inner</dt><dd>InnerDef</dd></dl></dd><dt>Next</dt><dd>NextDef</dd></dl>",
     ],
   ])("closes list items at the next item in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);

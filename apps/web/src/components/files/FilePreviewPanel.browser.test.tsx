@@ -907,7 +907,8 @@ describe("rendered Markdown fragment links", () => {
     const contents = `[Jump](#bottom-section)\n\n${sections.join("\n\n")}\n\n## Bottom Section\n`;
     await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "long.md")}
+        {/* SCIENT-FORK: a read-only file renders in the upstream viewer */}
+        {markdownPreview(false, contents, "/outside/long.md", true)}
       </div>,
     );
     const link = screen.getByRole("link", { name: "Jump" });

@@ -115,8 +115,12 @@ it("decodes a TIFF with a large ICC profile and still caps aliased metadata", as
   const profile = 550 * 1024;
   for (const [type, copies, expected] of [
     [7, 1, null],
-    [7, 15, "This TIFF has too much or truncated metadata."],
-    [2, 1, "This TIFF has too much or truncated metadata."],
+    // SCIENT-FORK:START — decodeImagePreview hands TIFFs to Scient's decoder, whose cap is 64 MiB of
+    // declared metadata per file (tiffLayout.ts), aliases counted once each, and which reads ASCII
+    // values byte for byte; 120 aliases of the profile exceed it.
+    [7, 120, LAYOUT_UNSUPPORTED],
+    [2, 1, null],
+    // SCIENT-FORK:END
   ] as const) {
     const tags = [
       [256, 3, 1, 1],
