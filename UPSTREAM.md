@@ -746,6 +746,15 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`684a53a795febfc62e030508472780315c880827` is recorded in
+[the 2026-12-11 684a53a795f receipt](docs/internals/t3-upstream-sync-20261211-684a53a795f.md), Scient PR #1320.
+Literal merge `c87030ae10d748f54add458e032e5ad0352a7c41` retains the 374 official commits after
+`c629d6ab657`, starting from owned base `e91550b4c18ee1be75eb136491b1bc675f465b63`.
+Linked environments leave Labs and are always on, with T3's managed-policy key to turn them off.
+It adds turning an agent's MCP server off from its sign-in notice and about 360 fixes. T3's
+migration 134 is Scient's 139.
+
+The previous committed alignment through
 `c629d6ab6571c318e66ddccbbca552226a9f7e00` is recorded in
 [the 2026-12-10 c629d6ab657 receipt](docs/internals/t3-upstream-sync-20261210-c629d6ab657.md), Scient PR #1311.
 Literal merge `4d99c1bb80d8b9ffe58a5ceb5e3391a0430d5c58` retains the 223 official commits after
@@ -753,7 +762,7 @@ Literal merge `4d99c1bb80d8b9ffe58a5ceb5e3391a0430d5c58` retains the 223 officia
 It adds T3's Subagents tab beside Scient's Agents panel, 2 GiB direct attachments, question-blocked
 steering and about 200 fixes. Scient's install-outcome report waits for T3's Windows install grace.
 
-The previous committed alignment through
+An earlier committed alignment through
 `bbe358e01e99bf0c8ee6a817f62462c11f713698` is recorded in
 [the 2026-12-09 bbe358e01e9 receipt](docs/internals/t3-upstream-sync-20261209-bbe358e01e9.md), Scient PR #1292.
 Literal merge `db311ae3ff01454cc8a5e7587617a3b0d07fe8aa` retains the 105 official commits after
