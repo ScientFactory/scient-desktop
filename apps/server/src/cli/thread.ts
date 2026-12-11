@@ -1108,7 +1108,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   message: string,
 ) {
   const { requestIds } = yield* tools.call(
-    "t3_pending_request",
+    "scient_pending_request",
     { action: "list", threadId },
     PendingRequestList,
   );
@@ -1120,7 +1120,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
     });
   }
   const { questions } = yield* tools.call(
-    "t3_pending_request",
+    "scient_pending_request",
     { action: "read", threadId, requestId },
     PendingQuestions,
   );
@@ -1130,7 +1130,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
     });
   }
   yield* tools.call(
-    "t3_pending_request",
+    "scient_pending_request",
     {
       action: "respond",
       threadId,
@@ -1167,7 +1167,7 @@ const threadSendCommand = Command.make("send", {
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
-                "t3_thread_read",
+                "scient_thread_inspect",
                 { threadId, limit: 1, runLimit: 1 },
                 OrchestratorMcpThreadReadResult,
               );

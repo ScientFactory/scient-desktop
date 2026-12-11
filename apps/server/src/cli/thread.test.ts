@@ -191,14 +191,14 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
     using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
       Effect.succeed({
         call: (tool) => {
-          if (tool === "t3_project_list")
+          if (tool === "scient_project_list")
             return Effect.succeed({
               structuredContent: {
                 projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
                 nextCursor: null,
               },
             });
-          if (tool === "t3_thread_list")
+          if (tool === "scient_thread_list")
             return Effect.succeed({
               structuredContent: {
                 projectId,
@@ -208,7 +208,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
                 total: 1,
               },
             });
-          if (tool === "t3_thread_read")
+          if (tool === "scient_thread_inspect")
             return Effect.succeed({
               structuredContent: { thread: { ...asking, pendingRequestCount: 1 } },
             });
@@ -258,7 +258,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       Effect.succeed({
         call: (tool, args) => {
           calls.push({ tool, args });
-          if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
+          if (tool !== "scient_pending_request") return Effect.die(`unexpected ${tool} call`);
           const action = (args as { readonly action: string }).action;
           return Effect.succeed({
             structuredContent:
@@ -279,7 +279,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       baseDir,
     ]);
     assert.deepStrictEqual(calls.at(-1), {
-      tool: "t3_pending_request",
+      tool: "scient_pending_request",
       args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
     });
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
