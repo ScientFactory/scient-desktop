@@ -165,7 +165,7 @@ export function chooseSetupSpeechModel<
 
 const unspacedScripts = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}";
 const wordCharacter = `[[\\p{L}\\p{M}\\p{N}\\p{Pc}]--[${unspacedScripts}]]`;
-const spellingKey = (text: string) => text.normalize("NFC").toLowerCase();
+const spellingKey = (text: string) => text.normalize("NFC").toLowerCase().replaceAll("’", "'");
 
 export function dictationSpelling(words: readonly TranscriptionWord[]): (text: string) => string {
   const spellings = new Map<string, string>();
@@ -179,7 +179,7 @@ export function dictationSpelling(words: readonly TranscriptionWord[]): (text: s
   if (spellings.size === 0) return (text) => text;
   const pattern = [...new Set([...spellings.keys()].flatMap((key) => [key, key.normalize("NFD")]))]
     .sort((left, right) => right.length - left.length)
-    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("'", "['’]"))
     .join("|");
   const match = new RegExp(`(?<!${wordCharacter})(?:${pattern})(?!${wordCharacter})`, "giv");
   return (text) =>
