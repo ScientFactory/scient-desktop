@@ -222,6 +222,11 @@
       "purpose": "Pass the owning environment, thread, runtime tab and profile to preview account controls, show the profile switcher in place of the profile-name badge, and cover a university sign-in's publisher step."
     },
     {
+      "path": "apps/web/src/routes/__root.tsx",
+      "anchor": "<BackgroundBrowserHost />",
+      "purpose": "Show the original verification tab for a background sign-in or paper request on any route."
+    },
+    {
       "path": "apps/web/src/routeTree.gen.ts",
       "anchor": "import { Route as ChatSettingsAccountsRouteImport }",
       "purpose": "Generated registration for Settings Accounts; regenerated from routes without hand edits or fork markers."

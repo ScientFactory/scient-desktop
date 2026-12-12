@@ -44,9 +44,9 @@ import { OverleafNewProjectDialogHost } from "../scient/overleaf/OverleafNewProj
 // SCIENT-FORK:START — browser availability notices reuse the shared update owners.
 import { BrowserProviderUpdateNotification } from "../scient/providerConnection/BrowserProviderUpdateNotification";
 // SCIENT-FORK:END
-// SCIENT-FORK: thread rooms replace T3's single-guest dialog.
 // SCIENT-FORK: a personal handoff can belong to a background browser.
 import { BackgroundBrowserHost } from "../scient/accounts/BackgroundBrowser";
+// SCIENT-FORK: thread rooms replace T3's single-guest dialog.
 import { RoomDialogHost } from "../scient/room/RoomDialog";
 // SCIENT-FORK:START — the Share link dialog.
 import { ShareLinkDialogHost } from "../scient/cloud/ShareLinkDialog";
