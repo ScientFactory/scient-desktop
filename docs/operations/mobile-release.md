@@ -1,9 +1,11 @@
 # Mobile release
 
-Scient's phone app is not released. Every mobile workflow stays off until the owner
-sets repository variable `SCIENT_MOBILE_RELEASE` to `true`, and nothing here
-authorizes doing that. Until a release is published and checked on both stores,
-do not direct users to a Scient phone app, and never to T3's builds or update channel.
+The [Scient mobile page](https://scientfactory.com/mobile/) links to the App Store
+for iPhone and iPad and offers the Android APK directly. Use these destinations
+for downloads. Never send users to T3's builds or update channel.
+
+Mobile workflows still require the owner to set the repository variable
+`SCIENT_MOBILE_RELEASE` to `true`. Changing download links does not enable releases.
 
 This runbook covers what must exist first, the switches, and how dev, preview and
 production builds reach testers and the stores.

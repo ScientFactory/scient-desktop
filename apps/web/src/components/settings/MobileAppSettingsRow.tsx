@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
+import { MOBILE_APP_URL } from "../../branding";
 import { AndroidIcon, AppleIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -18,7 +19,7 @@ const stores = [
   {
     label: "Android",
     store: "scientfactory.com",
-    url: "https://scientfactory.com/mobile/",
+    url: MOBILE_APP_URL,
     Icon: AndroidIcon,
   },
 ];
