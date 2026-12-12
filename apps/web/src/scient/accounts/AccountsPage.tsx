@@ -1228,7 +1228,7 @@ function ApiKeysDialog({
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
-      {!shownKeys.length ? <EmptySearch /> : null}
+      {query.trim() && !shownKeys.length ? <EmptySearch /> : null}
       {shownKeys.map((row) =>
         row.stored === "accounts" ? (
           <AccountRow
@@ -1768,9 +1768,6 @@ function AccountsContent({
   const savedPasswords = snapshot.accounts.filter(isSavedPassword);
   const universities = shownUniversities(snapshot);
   const removeUniversity = useRemoveUniversity(environmentId);
-  const matchingPasswords = query
-    ? savedPasswords.filter((row) => matchesAccount(row, query))
-    : savedPasswords;
   const listedAccounts = snapshot.accounts.filter((account) => {
     if (isSavedPassword(account) || isBrowserSignIn(account) || account.details.kind === "api-key")
       return false;
@@ -1783,7 +1780,16 @@ function AccountsContent({
         group.rows.some((row) => matchesAccount(row, query)))
     );
   });
-  const needYou = matchingPasswords.filter(({ signIn }) => signIn?.state === "needs-you").length;
+  const grouped = (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2;
+  const logins = grouped
+    ? savedLogins(savedPasswords).map((login) => login.copies)
+    : savedPasswords.map((password) => [password]);
+  const matchingLogins = query
+    ? logins.filter((copies) => copies.some((row) => matchesAccount(row, query)))
+    : logins;
+  const needYou = matchingLogins.filter((copies) =>
+    copies.some(({ signIn }) => signIn?.state === "needs-you"),
+  ).length;
   const importingPasswords = useImportingPasswords();
   const externalIdentitiesQuery = useAccountsExternalIdentities(environmentId);
   const managedElsewhereWithExternal = [
@@ -1978,17 +1984,19 @@ function AccountsContent({
             }
           />
         ) : null}
-        <div className="px-3 py-2">
-          <Input
-            autoComplete="off"
-            type="search"
-            aria-label={gt`Search saved accounts, keys and secrets`}
-            placeholder={gt`Search saved accounts, keys and secrets`}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </div>
-        {query && !listedAccounts.length && !matchingPasswords.length && !matchingKeys.length ? (
+        {search || snapshot.accounts.length || keys.length ? (
+          <div className="px-3 py-2">
+            <Input
+              autoComplete="off"
+              type="search"
+              aria-label={gt`Search saved accounts, keys and secrets`}
+              placeholder={gt`Search saved accounts, keys and secrets`}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        ) : null}
+        {query && !listedAccounts.length && !matchingLogins.length && !matchingKeys.length ? (
           <EmptySearch />
         ) : null}
         {listedAccounts.map((account) => {
@@ -2020,7 +2028,7 @@ function AccountsContent({
             />
           );
         })}
-        {matchingPasswords.length || (importingPasswords && !query) ? (
+        {matchingLogins.length || (importingPasswords && !query) ? (
           <ListRow
             id="accounts-saved-passwords"
             icon={<KeyRoundIcon />}
@@ -2028,9 +2036,9 @@ function AccountsContent({
             openLabel={gt`Show saved passwords`}
             detail={
               importingPasswords && !query
-                ? gt`Importing… ${plural({ count: matchingPasswords.length }, { one: part`${{ count: matchingPasswords.length }} site`, other: part`${{ count: matchingPasswords.length }} sites` })}`
+                ? gt`Importing… ${plural({ count: matchingLogins.length }, { one: part`${{ count: matchingLogins.length }} site`, other: part`${{ count: matchingLogins.length }} sites` })}`
                 : [
-                    gt`${plural({ count: matchingPasswords.length }, { one: part`${{ count: matchingPasswords.length }} site`, other: part`${{ count: matchingPasswords.length }} sites` })}`,
+                    gt`${plural({ count: matchingLogins.length }, { one: part`${{ count: matchingLogins.length }} site`, other: part`${{ count: matchingLogins.length }} sites` })}`,
                     needYou
                       ? gt`${plural({ count: needYou }, { one: part`${{ count: needYou }} needs you`, other: part`${{ count: needYou }} need you` })}`
                       : undefined,
@@ -2041,7 +2049,7 @@ function AccountsContent({
             onOpen={() => setDialog("passwords")}
           />
         ) : null}
-        {snapshot.detachedKeyLinks?.length ? (
+        {!query && snapshot.detachedKeyLinks?.length ? (
           <SettingsRow
             title={snapshot.detachedKeyLinks
               .map(({ instanceId, variable }) => instanceId + " · " + variable)
@@ -2064,11 +2072,12 @@ function AccountsContent({
             onOpen={() => setDialog("api-keys")}
           />
         ) : null}
-        {snapshot.codeSourcesHost ||
-        snapshot.connectedCodeSources?.length ||
-        // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
-        ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
-          isMacPlatform(navigator.platform)) ? (
+        {!query &&
+        (snapshot.codeSourcesHost ||
+          snapshot.connectedCodeSources?.length ||
+          // A server older than protocol 2 doesn't say where it runs; a Mac viewer is the best guess.
+          ((snapshot.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_2 &&
+            isMacPlatform(navigator.platform))) ? (
           <ListRow
             id="accounts-sign-in-codes"
             icon={<MessageSquareIcon />}
@@ -2078,7 +2087,7 @@ function AccountsContent({
             onOpen={() => setDialog("sign-in-codes")}
           />
         ) : null}
-        {managedRows.length || githubRows.length || signedOut.length ? (
+        {!query && (managedRows.length || githubRows.length || signedOut.length) ? (
           <ListRow
             icon={<LinkIcon />}
             title={gt`Apps and connectors`}
@@ -2179,7 +2188,7 @@ function AccountsContent({
           environmentId={environmentId}
           canWrite={canWrite}
           agentAccess={snapshot.agentAccess}
-          grouped={(snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2}
+          grouped={grouped}
           onEdit={setEditing}
           onActivity={setActivity}
           onClose={() => setDialog(null)}
