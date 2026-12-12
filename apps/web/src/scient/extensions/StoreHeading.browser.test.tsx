@@ -22,13 +22,15 @@ const scient = {
   usesCodexRemotePlugins: true,
 };
 const loading = Atom.make(false).pipe(Atom.keepAlive);
-const ranking = Atom.make("old");
+const ranking = Atom.make("old").pipe(Atom.keepAlive);
 const initial = {
   reader: scient,
   marketplace: "openai-curated-remote",
   legacy: false,
   home: false,
   paging: false,
+  stale: false,
+  catalogError: "",
 };
 let state = { ...initial };
 function storeFixture() {
@@ -48,6 +50,8 @@ vi.mock("./ExtensionsPage", async (original) => ({
   ExtensionsPage: ({ children }: { children: React.ReactNode }) => children,
   useExtensionsEnvironment: () => ({
     environmentId: "local",
+    canWrite: true,
+    catalogError: state.catalogError,
     catalog: useAtomValue(loading)
       ? null
       : {
@@ -80,7 +84,9 @@ vi.mock("../../state/query", async (original) => ({
   ...(await original<typeof import("../../state/query")>()),
   useEnvironmentQuery: () => ({ data: { entries: [], icons: {} } }),
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: () => vi.fn().mockResolvedValue({ _tag: "Success" }),
+}));
 vi.mock("./AccountServicePages", () => ({
   accountServicesFor: () =>
     state.home
@@ -96,6 +102,25 @@ vi.mock("./AccountServicePages", () => ({
       : [],
   AccountServiceItem: () => null,
 }));
+// A cached continuation keeps its response until the caller refreshes it.
+const continuation = Atom.make(() =>
+  AsyncResult.success(
+    state.stale
+      ? { entries: [], message: "Refresh to continue" }
+      : {
+          entries: [
+            {
+              kind: "shared",
+              name: "second",
+              displayName: "Second",
+              apps: [],
+              installed: false,
+              id: "second@shared",
+            },
+          ],
+        },
+  ),
+).pipe(Atom.keepAlive);
 vi.mock("./extensionsState", async (original) => ({
   ...(await original<typeof import("./extensionsState")>()),
   extensionsDiscoverPage: () => Atom.make(null),
@@ -115,6 +140,7 @@ vi.mock("./extensionsState", async (original) => ({
       id: "demo@" + (kind === "codex" ? state.marketplace : kind),
     };
     if (state.paging && instanceId === "claudeAgent") {
+      if (cursor === "second") return continuation;
       const name = cursor ?? "first";
       return Atom.make((get) =>
         AsyncResult.success({
@@ -253,4 +279,38 @@ it("follows a refreshed first page's new cursor for already expanded results", a
   await act(() => registry.set(ranking, "new"));
   expect(screen.container.querySelector('[data-extension-row="old"]')).toBeNull();
   expect(screen.container.querySelector('[data-extension-row="new"]')).toBeTruthy();
+});
+
+it("refreshes a failed continuation even when the first page keeps the same cursor", async () => {
+  using fixture = storeFixture();
+  state.paging = true;
+  state.stale = true;
+  await act(() => fixture.registry.set(ranking, "second"));
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <ProviderStorePage instanceId="claudeAgent" />
+    </RegistryContext>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  expect(screen.container.textContent).toContain("Refresh to continue");
+  state.stale = false;
+  await userEvent.click(screen.getByRole("button", { name: "Refresh", exact: true }));
+  await expect
+    .poll(() => screen.container.querySelector('[data-extension-row="Second"]'))
+    .toBeTruthy();
+  expect(screen.container.textContent).not.toContain("Refresh to continue");
+});
+
+it("shows marketplace suggestions if the home catalog fails", async () => {
+  using fixture = storeFixture();
+  state.home = true;
+  state.catalogError = "Catalog unavailable";
+  await act(() => fixture.registry.set(loading, true));
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <DiscoverPage kind="plugins" />
+    </RegistryContext>,
+  );
+  expect(screen.container.textContent).toContain("Catalog unavailable");
+  expect(screen.container.querySelectorAll('a[href*="/item/store/"]')).toHaveLength(4);
 });

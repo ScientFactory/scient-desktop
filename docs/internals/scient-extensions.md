@@ -1036,8 +1036,9 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   Cursors retain their original order across refreshes. The server keeps the
   four most recent rankings. After a restart it can recover a ranking from
   the unchanged public file. If the original ranking is gone the page asks
-  for a refresh. The UI follows the new first page's cursors to reload as
-  many pages as were open.
+  for a refresh. Refresh retries all open pages even if their cursors stay
+  the same. When the first page changes, the UI follows the new cursors to
+  reload as many pages as were open.
   Searches and category filters skip the statistics read.
   Uncloned shared plugins show inline declarations
   until installation makes their remaining contents available. Uninstall and

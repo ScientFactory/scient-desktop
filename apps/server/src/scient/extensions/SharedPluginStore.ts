@@ -588,7 +588,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         return {
           entries: [],
           total: matching.length,
-          message: "The plugin list changed. Refresh the store to continue.",
+          message: "Refresh the store to load the remaining plugins.",
         };
       }
       if (!terms.length && input.preview) {

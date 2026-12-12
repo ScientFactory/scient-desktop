@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { useContext, useState } from "react";
+import { type Ref, useContext, useImperativeHandle, useRef, useState } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { Button } from "../../components/ui/button";
@@ -54,7 +54,7 @@ import {
   ThirdPartyNotice,
 } from "./StoreInstall";
 
-/** One page of one agent's store; the store page refreshes the same first page. */
+/** One page of one agent's store. */
 const storePageInput = (
   instanceId: ProviderInstanceId,
   query: string,
@@ -76,12 +76,14 @@ interface HomeRows {
 
 /** Keep the store link on Discover even if all its suggestions are already shown above. */
 function StoreList({
+  ref,
   providers,
   query,
   preview,
   kind,
   shown,
 }: {
+  readonly ref?: Ref<() => void>;
   readonly shown?: HomeRows | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly query: string;
@@ -130,7 +132,11 @@ function StoreList({
       }),
     ),
   );
-  useWindowFocusRefresh(() => pages.forEach(({ atom }) => registry.refresh(atom)));
+  // Refresh all expanded pages, including failed continuations whose cursor
+  // may stay the same after a successful first-page refresh.
+  const refreshPages = () => pages.forEach(({ atom }) => registry.refresh(atom));
+  useWindowFocusRefresh(refreshPages);
+  useImperativeHandle(ref, () => refreshPages, [refreshPages]);
   const seen = new Set<string>();
   const rows: Array<{ provider: ServerProvider; entry: ProviderStoreEntry }> = [];
   for (const { provider, result } of pages) {
@@ -304,7 +310,7 @@ function Store({ instanceId }: { readonly instanceId: string }) {
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), 300);
   const { environmentId } = useExtensionsEnvironment();
-  const registry = useContext(RegistryContext);
+  const refreshPages = useRef<() => void>(null);
   const act = useAtomCommand(actOnProviderPlugin);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const lock = useActionLock(JSON.stringify(["refresh-store", instanceId]));
@@ -346,13 +352,7 @@ function Store({ instanceId }: { readonly instanceId: string }) {
                   environmentId,
                   input: { instanceId: provider.instanceId, action: { type: "refresh-inventory" } },
                 });
-                for (const target of targets)
-                  registry.refresh(
-                    extensionsProviderStorePage({
-                      environmentId,
-                      input: storePageInput(target.instanceId, query, false),
-                    }),
-                  );
+                refreshPages.current?.();
                 return result;
               })
             }
@@ -362,7 +362,14 @@ function Store({ instanceId }: { readonly instanceId: string }) {
         ) : null}
         <ActionFeedback feedback={lock.feedback} />
         {provider ? (
-          <StoreList key={query} kind={kind} providers={targets} query={query} preview={false} />
+          <StoreList
+            ref={refreshPages}
+            key={query}
+            kind={kind}
+            providers={targets}
+            query={query}
+            preview={false}
+          />
         ) : (
           <MutedLine>
             <T>This agent is no longer available.</T>

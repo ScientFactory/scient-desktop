@@ -159,6 +159,10 @@ describe("shared marketplace store", () => {
         expect(stale.entries).toEqual([]);
         expect(stale.message).toContain("Refresh");
         expect(requests).toHaveLength(3);
+        const unavailable = yield* (yield* open()).search({ cursor: first.nextCursor! });
+        expect(unavailable.entries).toEqual([]);
+        expect(unavailable.message).toContain("Refresh");
+        expect(unavailable.message).not.toContain("changed");
         // An offline store keeps its manifest order.
         expect((yield* (yield* open()).search({})).entries.map((x) => x.name)).toEqual(names);
         yield* write(path.join(home, "plugins", "known_marketplaces.json"), {
