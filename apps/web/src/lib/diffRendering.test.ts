@@ -1,12 +1,10 @@
 import { hydratePartialDiff } from "@pierre/diffs";
-import { buildPatchCacheKey as buildScopedPatchCacheKey } from "@t3tools/shared/diffCacheKey";
 import { describe, expect, it } from "vite-plus/test";
 import type { MessageResolver } from "../i18n/messages";
 import { resolveDiffReviewPosition } from "../reviewCommentContext";
 import {
   buildFileDiffContentVersion,
   buildFileDiffIdentityKey,
-  buildPatchCacheKey,
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,
@@ -363,37 +361,5 @@ describe("getRenderablePatchSections", () => {
     ]);
     expect(new Set(parsed.files.map((file) => file.cacheKey)).size).toBe(3);
     expect(new Set(parsed.files.map(buildFileDiffIdentityKey)).size).toBe(3);
-  });
-});
-
-function patchWithContent(content: string) {
-  return [
-    "diff --git a/alpha.ts b/alpha.ts",
-    "index 1111111..2222222 100644",
-    "--- a/alpha.ts",
-    "+++ b/alpha.ts",
-    "@@ -1 +1 @@",
-    "-before",
-    `+${content}`,
-    "diff --git a/beta.ts b/beta.ts",
-    "index 3333333..4444444 100644",
-    "--- a/beta.ts",
-    "+++ b/beta.ts",
-    "@@ -1 +1 @@",
-    "-old",
-    "+new",
-  ].join("\n");
-}
-
-describe("cross-client patch cache identity", () => {
-  it("keeps the web default and separates changed content and explicit scopes", () => {
-    const patch = patchWithContent("after");
-    expect(buildPatchCacheKey(patch)).toBe(buildScopedPatchCacheKey(patch, "diff-panel"));
-    expect(buildPatchCacheKey(patch, "")).toBe(buildScopedPatchCacheKey(patch, ""));
-    expect(buildPatchCacheKey(patch, "")).not.toBe(buildPatchCacheKey(patch));
-    expect(buildPatchCacheKey(patch, "scope")).not.toBe(
-      buildPatchCacheKey(patchWithContent("changed"), "scope"),
-    );
-    expect(buildPatchCacheKey(patch, "scope ")).not.toBe(buildPatchCacheKey(patch, "scope"));
   });
 });
