@@ -2424,7 +2424,12 @@ unavailable or an article lacks authors or a journal, the resolver can ask
 Crossref directly within that budget. The returned DOI must match. Filling
 gaps in a titled record also requires matching titles. Registry group names
 are retained as literal authors and an article number can stand in for
-missing pages, with its own field provenance. A DOI that doi.org
+missing pages. A reference check leaves a cited page range intact when the
+registry only has an article number. Direct Crossref fields carry their
+Works field names and origin. Metadata requests to Crossref share a serial
+queue across DOI redirects, direct lookups and abstract enrichment.
+A usable partial record survives the deadline. A different returned DOI
+alone cannot establish an alias, so it never changes the source. A DOI that doi.org
 itself reports as unregistered, or a PMID PubMed has no summary for, returns
 `identifier-not-found`; a registered work whose title does not match the
 title the agent supplied returns `identifier-mismatch` with the registry's title, first

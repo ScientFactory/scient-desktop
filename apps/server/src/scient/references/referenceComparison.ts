@@ -300,7 +300,13 @@ export function detailFindings(
       fix: { field: "volume", value: metadata.volume },
     });
   }
-  if (claimed.pages && metadata.pages && firstPage(claimed.pages) !== firstPage(metadata.pages)) {
+  // A registry eLocator and a printed page range can both be correct.
+  if (
+    metadata.pageSource !== "article-number" &&
+    claimed.pages &&
+    metadata.pages &&
+    firstPage(claimed.pages) !== firstPage(metadata.pages)
+  ) {
     drafts.push({
       kind: "details-differ",
       message: `The pages are ${claimed.pages} here; the registry has ${metadata.pages}.`,

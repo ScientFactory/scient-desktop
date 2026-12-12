@@ -24,6 +24,34 @@ function respond(status: number, body: unknown, finalUrl?: string): MetadataRequ
 const doi = [{ scheme: "doi", value: "https://doi.org/10.1000/ABC.123" }];
 const pmid = [{ scheme: "pmid", value: "31452104" }];
 
+const baseCandidate: ScientSourceCandidate = {
+  sourceKey: "agent_key",
+  type: "other",
+  customType: "Guess",
+  title: "Agent title",
+  creators: [],
+  issuedRaw: null,
+  issuedYear: null,
+  identifiers: [{ scheme: "doi", value: "10.1000/abc" }],
+  abstract: "Agent abstract.",
+  containerTitle: null,
+  publisher: null,
+  volume: null,
+  issue: null,
+  pages: null,
+  language: "de",
+  url: null,
+  tags: ["reading"],
+  externalReferences: [],
+  fieldProvenance: [
+    { field: "title", origin: "agent", sourceField: null },
+    { field: "abstract", origin: "agent", sourceField: null },
+  ],
+  pdfAvailable: false,
+  pdfFileName: null,
+  pdfAttachmentCount: 0,
+};
+
 describe("resolveSourceIdentifier", () => {
   it("uses the matching Crossref work when DOI negotiation fails and keeps collective authors and eLocators", async () => {
     const request: MetadataRequest = async (url, headers) => {
@@ -41,6 +69,21 @@ describe("resolveSourceIdentifier", () => {
       })(url, headers);
     };
     const result = await resolveSourceIdentifier(doi, { request, now });
+    if (result?.status !== "found") throw new Error("Expected DOI metadata");
+    expect(applyResolvedSourceMetadata(baseCandidate, result).fieldProvenance).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "creators",
+          origin: "crossref",
+          sourceField: "works/{doi}/author",
+        }),
+        expect.objectContaining({
+          field: "pages",
+          origin: "crossref",
+          sourceField: "works/{doi}/article-number",
+        }),
+      ]),
+    );
     expect(result).toMatchObject({
       status: "found",
       metadata: {
@@ -52,6 +95,35 @@ describe("resolveSourceIdentifier", () => {
     });
   });
 
+  it("stops after a complete response, definitive absence or denied send", async () => {
+    for (const [status, expected] of [
+      [200, "found"],
+      [404, "not-found"],
+      [0, "unavailable"],
+    ] as const) {
+      const request = vi.fn(
+        respond(status, {
+          title: "Title",
+          type: "journal-article",
+          author: [{ name: "Team" }],
+          "container-title": "Journal",
+        }),
+      );
+      const result = await resolveSourceIdentifier(doi, { request });
+      expect(result?.status).toBe(expected);
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  });
+  it("keeps a titled DOI response at the deadline while the optional lookup is pending", async () => {
+    const result = await resolveSourceIdentifier(doi, {
+      deadlineMs: 50,
+      request: async (url, headers) =>
+        url.hostname === "doi.org"
+          ? respond(200, { title: "Known", type: "journal-article" })(url, headers)
+          : new Promise<never>(() => {}),
+    });
+    expect(result).toMatchObject({ status: "found", metadata: { title: "Known" } });
+  });
   it("does not verify a different DOI returned by either registry", async () => {
     const other = { DOI: "10.1000/other", title: "Another work" };
     const result = await resolveSourceIdentifier(doi, {
@@ -83,6 +155,17 @@ describe("resolveSourceIdentifier", () => {
             },
       )(url, headers);
     const result = await resolveSourceIdentifier(doi, { request });
+    if (result?.status !== "found") throw new Error("Expected DOI metadata");
+    expect(applyResolvedSourceMetadata(baseCandidate, result).fieldProvenance).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: "containerTitle",
+          origin: "crossref",
+          sourceField: "works/{doi}/container-title",
+        }),
+        expect.objectContaining({ field: "pages", origin: "doi", sourceField: "page" }),
+      ]),
+    );
     expect(result).toMatchObject({
       status: "found",
       metadata: {
@@ -350,33 +433,7 @@ describe("titlesAgree", () => {
 
 describe("applyResolvedSourceMetadata", () => {
   it("keeps the agent's language, tags and abstract where the registry has none", () => {
-    const candidate: ScientSourceCandidate = {
-      sourceKey: "agent_key",
-      type: "other",
-      customType: "Guess",
-      title: "Agent title",
-      creators: [],
-      issuedRaw: null,
-      issuedYear: null,
-      identifiers: [{ scheme: "doi", value: "10.1000/abc" }],
-      abstract: "Agent abstract.",
-      containerTitle: null,
-      publisher: null,
-      volume: null,
-      issue: null,
-      pages: null,
-      language: "de",
-      url: null,
-      tags: ["reading"],
-      externalReferences: [],
-      fieldProvenance: [
-        { field: "title", origin: "agent", sourceField: null },
-        { field: "abstract", origin: "agent", sourceField: null },
-      ],
-      pdfAvailable: false,
-      pdfFileName: null,
-      pdfAttachmentCount: 0,
-    };
+    const candidate = baseCandidate;
     const identifier = { scheme: "doi", value: "10.1000/abc" };
     const applied = applyResolvedSourceMetadata(candidate, {
       status: "found",

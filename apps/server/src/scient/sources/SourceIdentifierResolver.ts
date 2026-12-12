@@ -188,12 +188,16 @@ function sourceTypeFromCsl(value: string | undefined): ScientSourceType {
     case "article-magazine":
     case "article-newspaper":
       return "article";
+    case "proceedings-article":
     case "paper-conference":
       return "conference-paper";
+    case "book-chapter":
     case "chapter":
       return "book-chapter";
+    case "monograph":
     case "book":
       return "book";
+    case "dissertation":
     case "thesis":
       return "thesis";
     case "report":
@@ -252,6 +256,8 @@ export interface ResolvedSourceMetadata {
   readonly volume: string | null;
   readonly issue: string | null;
   readonly pages: string | null;
+  /** Direct Works API fields, distinct from the DOI resolver response. */
+  readonly crossrefFields?: "all" | ReadonlyArray<RegistryField>;
   readonly pageSource?: "article-number";
   readonly language: string | null;
   readonly url: string | null;
@@ -467,7 +473,12 @@ export interface LookupProgress {
 
 const isSuccess = (status: number) => status >= 200 && status < 300;
 
-async function lookupDoi(doi: string, request: MetadataRequest): Promise<Lookup> {
+async function lookupDoi(
+  doi: string,
+  request: MetadataRequest,
+  _keys: ResearchKeys,
+  progress?: LookupProgress,
+): Promise<Lookup> {
   const url = new URL(`https://doi.org/${doi.split("/").map(encodeURIComponent).join("/")}`);
   const response = await request(
     url,
@@ -475,7 +486,7 @@ async function lookupDoi(doi: string, request: MetadataRequest): Promise<Lookup>
       Accept: "application/vnd.citationstyles.csl+json",
       "User-Agent": METADATA_USER_AGENT,
     },
-    { deadlineMs: 4000 },
+    { deadlineMs: LOOKUP_DEADLINE_MS },
   ).catch(() => undefined);
   // A denial by the send gate is final. Only the resolver can say the DOI is unregistered.
   if (response?.status === 0) return { status: "unavailable" };
@@ -485,6 +496,7 @@ async function lookupDoi(doi: string, request: MetadataRequest): Promise<Lookup>
   if (response && isSuccess(response.status)) {
     try {
       const csl = decodeCslMetadata(response.body);
+      // A different DOI alone is not proof of an alias. Never silently retarget a source.
       if (!csl.DOI || canonicalIdentifier("doi", csl.DOI) === doi)
         primary = metadataFromCsl(csl, doi);
     } catch {
@@ -496,7 +508,9 @@ async function lookupDoi(doi: string, request: MetadataRequest): Promise<Lookup>
     (primary.type !== "article" || (primary.creators.length && primary.containerTitle))
   )
     return { status: "found", metadata: primary };
-  // Leave room for one independent request inside the original 6.5 second budget.
+  // A slow optional lookup must not cost a usable primary record at the outer deadline.
+  if (primary?.title) progress?.answer(doi, { status: "found", metadata: primary, origin: "doi" });
+  if (progress?.signal.aborted) return { status: "unavailable" };
   const fallback = await request(
     new URL("https://api.crossref.org/works/" + encodeURIComponent(doi)),
     { Accept: "application/json", "User-Agent": METADATA_USER_AGENT },
@@ -506,12 +520,18 @@ async function lookupDoi(doi: string, request: MetadataRequest): Promise<Lookup>
     .catch(() => undefined);
   if (fallback?.DOI && canonicalIdentifier("doi", fallback.DOI) === doi) {
     const extra = metadataFromCsl(fallback, doi);
-    if (extra.title && !primary?.title) return { status: "found", metadata: extra };
+    if (extra.title && !primary?.title)
+      return { status: "found", metadata: { ...extra, crossrefFields: "all" } };
     if (primary?.title && extra.title && titlesAgree(primary.title, extra.title)) {
+      // Keep the resolver's dates, edition and identifiers together. Fill only missing byline and journal.
+      const crossrefFields: RegistryField[] = [];
+      if (!primary.creators.length && extra.creators.length) crossrefFields.push("creators");
+      if (!primary.containerTitle && extra.containerTitle) crossrefFields.push("containerTitle");
       return {
         status: "found",
         metadata: {
           ...primary,
+          crossrefFields,
           creators: primary.creators.length ? primary.creators : extra.creators,
           containerTitle: primary.containerTitle ?? extra.containerTitle,
         },
@@ -563,16 +583,24 @@ interface IdentifierScheme {
 }
 
 const one =
-  (lookup: (value: string, request: MetadataRequest, keys: ResearchKeys) => Promise<Lookup>) =>
+  (
+    lookup: (
+      value: string,
+      request: MetadataRequest,
+      keys: ResearchKeys,
+      progress?: LookupProgress,
+    ) => Promise<Lookup>,
+  ) =>
   async (
     values: ReadonlyArray<string>,
     request: MetadataRequest,
     _pace: RequestPace | undefined,
     keys: ResearchKeys,
+    progress?: LookupProgress,
   ) =>
     new Map(
       await Promise.all(
-        values.map(async (value) => [value, await lookup(value, request, keys)] as const),
+        values.map(async (value) => [value, await lookup(value, request, keys, progress)] as const),
       ),
     );
 
@@ -609,6 +637,7 @@ function catalogue(lookup: typeof lookupOpenAlexWork) {
     request: MetadataRequest,
     pace: RequestPace | undefined,
     keys: ResearchKeys,
+    progress?: LookupProgress,
   ) =>
     new Map(
       await Promise.all(
@@ -616,7 +645,21 @@ function catalogue(lookup: typeof lookupOpenAlexWork) {
           async (value) =>
             [
               value,
-              await lookup(value, request, keys, followRegistry(request, keys, pace), pace),
+              await lookup(
+                value,
+                request,
+                keys,
+                followRegistry(
+                  request,
+                  keys,
+                  pace,
+                  progress && {
+                    signal: progress.signal,
+                    answer: (_, answer) => progress.answer(value, answer),
+                  },
+                ),
+                pace,
+              ),
             ] as const,
         ),
       ),
@@ -628,11 +671,19 @@ function followRegistry(
   request: MetadataRequest,
   keys: ResearchKeys,
   pace: RequestPace | undefined,
+  progress?: LookupProgress,
 ): FollowIdentifier {
   return async (scheme, value) => {
     const canonical = canonicalIdentifier(scheme, value);
     if (!IDENTIFIER_SCHEMES[scheme].wellFormed(canonical)) return { status: "not-found" };
-    const answers = await IDENTIFIER_SCHEMES[scheme].lookup([canonical], request, pace, keys);
+    if (progress?.signal.aborted) return { status: "unavailable" };
+    const answers = await IDENTIFIER_SCHEMES[scheme].lookup(
+      [canonical],
+      request,
+      pace,
+      keys,
+      progress,
+    );
     return answers.get(canonical) ?? { status: "unavailable" };
   };
 }
@@ -1037,16 +1088,21 @@ export function applyResolvedSourceMetadata(
     : candidate.abstractSections
       ? { abstractSections: candidate.abstractSections }
       : {};
-  const provenance: ReadonlyArray<ScientSourceFieldProvenance> = [...taken].map((field) => ({
-    field,
-    origin,
-    sourceField:
+  const doi = metadata.identifiers.find((id) => id.scheme === "doi");
+  const provenance: ReadonlyArray<ScientSourceFieldProvenance> = [...taken].map((field) => {
+    const direct = metadata.crossrefFields === "all" || metadata.crossrefFields?.includes(field);
+    const sourceField =
       field === "pages" && metadata.pageSource
         ? metadata.pageSource
-        : REGISTRY_SOURCE_FIELDS[origin][field],
-    sourceIdentifier: resolution.identifier,
-    retrievedAt: resolution.retrievedAt,
-  }));
+        : REGISTRY_SOURCE_FIELDS[origin][field];
+    return {
+      field,
+      origin: direct ? "crossref" : origin,
+      sourceField: direct && sourceField ? "works/{doi}/" + sourceField : sourceField,
+      sourceIdentifier: direct && doi ? doi : resolution.identifier,
+      retrievedAt: resolution.retrievedAt,
+    };
+  });
   return {
     ...withoutSections,
     ...abstractSections,
