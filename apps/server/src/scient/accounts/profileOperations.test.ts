@@ -11,7 +11,7 @@ import {
   type PreviewEvent,
   type SessionCookie,
 } from "@t3tools/contracts";
-import { Effect, PubSub } from "effect";
+import { Effect, Fiber, PubSub, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { makeHarness, memoryStore, website } from "./Accounts.testkit.ts";
 import { AccountsService, type ProfileStore } from "./AccountsService.ts";
@@ -582,6 +582,12 @@ describe("A profile's Remove, Clear and sign-out, with Undo", () => {
           Effect.forkScoped,
         );
         // regression: closing the tab left the attempt's record, and the profile stayed held.
+        const settled = yield* service.changes.pipe(
+          Stream.filter((snapshot) => snapshot.attempts?.length === 0),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkChild({ startImmediately: true }),
+        );
         yield* PubSub.publish(events, {
           type: "closed",
           threadId: chat,
@@ -590,7 +596,7 @@ describe("A profile's Remove, Clear and sign-out, with Undo", () => {
           serverEpoch: "epoch-lab",
           revision: 1,
         });
-        yield* Effect.yieldNow.pipe(Effect.repeat({ until: () => pending.size === 0, times: 100 }));
+        yield* Fiber.join(settled);
         expect(pending.size).toBe(0);
         expect(yield* service.attempts).toEqual([]);
         expect((yield* remove("op-after")).refused).toBeUndefined();

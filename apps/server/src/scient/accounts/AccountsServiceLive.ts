@@ -8,6 +8,7 @@ import {
   GOOGLE_SITE,
   ACCOUNT_SECRET_FIELDS,
   BACKUP_CODE_ID,
+  SAVED_KEY_CODE_ID,
   DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
   isBuiltInBrowserProfileId,
@@ -92,6 +93,7 @@ import {
   type AccountChangeBy,
   type FoundValue,
   type ProfileStore,
+  type HandoffCodeChoice,
 } from "./AccountsService.ts";
 import { withoutProfile, withProfileAsMain, withThreadChoice } from "./profileChoices.ts";
 import {
@@ -109,8 +111,14 @@ import {
 } from "./backupCodes.ts";
 import { sourceIdOf, sourceName, SOURCES_EXPIRE_MS, SOURCES_FRESH_MS } from "./browserSources.ts";
 import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
+import { codeSenderSites } from "./signIn/mailCodes.ts";
+import {
+  type ConnectedCodeReader,
+  listConnectedSources,
+  readConnectedSources,
+} from "./signIn/connectedCodeSources.ts";
 import { signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
-import { withNeedsYouSettled } from "./needsYou.ts";
+import { keyNeedId, withNeedsYouSettled } from "./needsYou.ts";
 import {
   pinBinds,
   pinRefusal,
@@ -121,6 +129,8 @@ import {
   UNREADABLE_PIN,
 } from "./taskPinRules.ts";
 import { clientProfile, issueJar, issueUnit, withSendLog, withShared } from "./sendLog.ts";
+import { capturedCredentialAnalytics, keyCredential } from "./accountCredentialAnalytics.ts";
+import { keyUseSignal, withAccountSignal } from "../../telemetry/AccountCredentialAnalytics.ts";
 import { AccountVault } from "./AccountVault.ts";
 import {
   AccountPersistence,
@@ -222,6 +232,25 @@ const GH_SIGN_IN_REFUSED =
 /** How often the leak check looks for passwords it hasn't asked about, and how long an answer holds. */
 const LEAK_CHECK_GAP = Duration.minutes(1);
 const LEAK_RECHECK_MS = 24 * 60 * 60_000;
+/** Senders kept for each site whose sign-in code they sent, and sites kept in all. */
+const CODE_SENDERS_PER_SITE = 8;
+const CODE_SENDER_SITES = 400;
+/** A sender whose code no site accepted for this long is forgotten. */
+const CODE_SENDER_KEPT_MS = 180 * 24 * 60 * 60_000;
+
+/** A site's saved code senders go with its last login. */
+const withCodeSendersOfLogins = (next: AccountsState): AccountsState => {
+  if (!next.codeSenderUses) return next;
+  const covered = new Set(
+    next.accounts.flatMap(({ summary }) =>
+      "sites" in summary.details ? codeSenderSites(summary.details.sites) : [],
+    ),
+  );
+  const kept = Object.entries(next.codeSenderUses).filter(([site]) => covered.has(site));
+  return kept.length === Object.keys(next.codeSenderUses).length
+    ? next
+    : { ...next, codeSenderUses: Object.fromEntries(kept) };
+};
 /** Between two prefixes of one turn: a gentle pace for a free service. */
 const LEAK_PREFIX_GAP = Duration.seconds(2);
 
@@ -662,6 +691,7 @@ export const layer = Layer.effect(
     const serviceScope = yield* Scope.Scope;
     const sourceControl = yield* Effect.serviceOption(SourceControlProviderRegistry);
     const githubCredential = yield* Effect.serviceOption(GitHubSourceControlCredential);
+    const credentialAnalytics = yield* capturedCredentialAnalytics;
     const writes = yield* Semaphore.make(1);
     const events = yield* PubSub.sliding<AccountsSnapshot>({ capacity: 1, replay: 1 });
     /** Cards this process opened and hasn't recorded; none survive a restart, nor need to. */
@@ -822,7 +852,7 @@ export const layer = Layer.effect(
     const filledTabs = new Map<string, { accountId: AccountId; url: string }>();
     const handoffReveals = new Map<string, Effect.Effect<void, AccountsError>>();
     const cancelledHandoffs = new Set<string>();
-    const chosenCodes = new Map<string, string>();
+    const chosenCodes = new Map<string, HandoffCodeChoice>();
     /** Hand-offs whose one click has been made: a second, from any device, is refused. */
     const claimedCodes = new Set<string>();
     /** The card revision each Use saved click was for, by hand-off. */
@@ -958,12 +988,89 @@ export const layer = Layer.effect(
           Exit.isSuccess(exit) && exit.value.complete ? Duration.minutes(1) : Duration.zero,
       },
     );
-    // The sources keep the reader's last answer briefly (`codesHost`); a snapshot shows that one,
-    // so a fresh check is on every row at once.
-    const codesHost = sources.codesHost ?? Effect.undefined;
     const externalIdentities = Cache.get(externalIdentitiesCache, "github");
-    const readModelConsumers = sources.modelCatalog?.connections ?? Effect.succeed([]);
-    const readTranscriptionConsumers = sources.transcriptionKeyConsumers ?? Effect.succeed([]);
+    /**
+     * What snapshots show of other services, never read under the write permit or awaited by a
+     * snapshot: each shows the last read, then reads again and publishes once more if it changed.
+     * Read first at start; until that read ends, key consumers are marked incomplete.
+     */
+    const readShown = Effect.suspend(() =>
+      Effect.all(
+        {
+          customModelKeys: sources.customModelKeys.pipe(Effect.orElseSucceed(() => [])),
+          connections: (sources.modelCatalog?.connections ?? Effect.succeed([])).pipe(
+            Effect.orElseSucceed(() => undefined),
+          ),
+          transcription: (sources.transcriptionKeyConsumers ?? Effect.succeed([])).pipe(
+            Effect.orElseSucceed(() => undefined),
+          ),
+          // The sources keep the reader's last answer briefly; a snapshot shows that one, so a
+          // fresh check is on every row at once.
+          host: sources.codesHost ?? Effect.undefined,
+          connectedSources: listConnectedSources(codeReaders),
+        },
+        { concurrency: "unbounded" },
+      ),
+    ).pipe(Effect.withSpan("AccountsService.readShown"));
+    let shown: Effect.Success<typeof readShown> = {
+      customModelKeys: [],
+      connections: undefined,
+      transcription: undefined,
+      host: undefined,
+      connectedSources: [],
+    };
+    /** Reads started, and the one `shown` holds: a slower, older read never replaces a newer one. */
+    let shownReads = 0;
+    let shownRead = 0;
+    /** Whether this read changed what snapshots show. */
+    const readShownNow = Effect.suspend(() => {
+      const read = ++shownReads;
+      return Effect.map(readShown, (next) => {
+        if (read < shownRead) return false;
+        shownRead = read;
+        const changed = !Equal.equals(shown, next);
+        shown = next;
+        return changed;
+      });
+    });
+    let refreshing = false;
+    let refreshAgain = false;
+    /** One read after each publish, at most one waiting behind it; never under the write permit. */
+    const refreshShown = Effect.suspend(() => {
+      if (refreshing) {
+        refreshAgain = true;
+        return Effect.void;
+      }
+      refreshing = true;
+      const round: Effect.Effect<void> = readShownNow.pipe(
+        Effect.flatMap((changed) =>
+          changed && initialized
+            ? locked(Effect.flatMap(snapshotNow, (next) => PubSub.publish(events, next))).pipe(
+                Effect.ignore,
+              )
+            : Effect.void,
+        ),
+        Effect.andThen(
+          Effect.suspend(() => {
+            if (!refreshAgain) {
+              refreshing = false;
+              return Effect.void;
+            }
+            refreshAgain = false;
+            return round;
+          }),
+        ),
+      );
+      return round.pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            refreshing = false;
+          }),
+        ),
+        Effect.forkIn(serviceScope),
+        Effect.asVoid,
+      );
+    });
     // Digests stay in this process; clients learn only which rows hold the same key.
     const keyDigests = new Map<string, string>();
     const sameKeys = Effect.gen(function* () {
@@ -1083,17 +1190,12 @@ export const layer = Layer.effect(
           },
         ];
       });
-      const customModelKeys = yield* sources.customModelKeys.pipe(Effect.orElseSucceed(() => []));
-      const connections = yield* readModelConsumers.pipe(Effect.result);
-      const transcription = yield* readTranscriptionConsumers.pipe(Effect.result);
-      const modelConsumers =
-        connections._tag === "Success"
-          ? connections.success.flatMap(({ accountId, id, name }) =>
-              accountId ? [{ accountId, id, name, kind: "custom-model" as const }] : [],
-            )
-          : [];
+      const { customModelKeys, connections, transcription, host, connectedSources } = shown;
+      const modelConsumers = (connections ?? []).flatMap(({ accountId, id, name }) =>
+        accountId ? [{ accountId, id, name, kind: "custom-model" as const }] : [],
+      );
       const unavailableCustomModelKeyIds: string[] = [];
-      for (const connection of connections._tag === "Success" ? connections.success : []) {
+      for (const connection of connections ?? []) {
         if (!connection.accountId) continue;
         const origin = URL.canParse(connection.baseUrl) ? new URL(connection.baseUrl).origin : "";
         const readable = yield* modelAccountKey(
@@ -1103,11 +1205,9 @@ export const layer = Layer.effect(
         ).pipe(Effect.option);
         if (Option.isNone(readable)) unavailableCustomModelKeyIds.push(connection.id);
       }
-      const transcriptionConsumers = transcription._tag === "Success" ? transcription.success : [];
-      const keyConsumersIncomplete =
-        connections._tag === "Failure" || transcription._tag === "Failure";
+      const transcriptionConsumers = transcription ?? [];
+      const keyConsumersIncomplete = connections === undefined || transcription === undefined;
       const migratedIds = new Set(modelConsumers.map(({ id }) => id));
-      const host = yield* codesHost;
       const hourOf = loginHours(state, yield* Clock.currentTimeMillis);
       const signInHours = state.accounts.flatMap(({ summary: { accountId } }) => {
         const hour = hourOf(accountId);
@@ -1194,6 +1294,14 @@ export const layer = Layer.effect(
         ...(signInHours.length ? { signInHours } : {}),
         ...(state.codeNotices?.length ? { codeNotices: state.codeNotices } : {}),
         ...(host ? { codeSourcesHost: host } : {}),
+        ...(connectedSources.length
+          ? {
+              connectedCodeSources: connectedSources.map((source) => ({
+                ...source,
+                on: connectedOn(source.id),
+              })),
+            }
+          : {}),
         ...(state.neverAsk?.length ? { neverAsk: state.neverAsk } : {}),
         ...(state.cards && Object.keys(state.cards).length
           ? {
@@ -1266,6 +1374,7 @@ export const layer = Layer.effect(
     const publish = Effect.fn("AccountsService.publish")(function* (invalidateKeys = true) {
       if (invalidateKeys) bindingRevision++;
       yield* PubSub.publish(events, yield* snapshotNow);
+      yield* refreshShown;
     });
     let resolutionWaitedForOpen = false;
     let reinstallModelKeyResolver: Effect.Effect<void> = Effect.void;
@@ -1512,7 +1621,12 @@ export const layer = Layer.effect(
           state,
           withSendLog(
             signInsBefore,
-            withNeedsYouSettled(withMainSignOutsCleared(signInsBefore, proposed)),
+            withNeedsYouSettled(
+              withMainSignOutsCleared(
+                signInsBefore,
+                proposed.accounts === state.accounts ? proposed : withCodeSendersOfLogins(proposed),
+              ),
+            ),
           ),
           at,
         ),
@@ -1830,6 +1944,22 @@ export const layer = Layer.effect(
       return lock;
     };
     let codeSourcesVersion = 0;
+    const codeReaders: Array<ConnectedCodeReader> = [];
+    const macCodesOn = () =>
+      sources.codesHost !== undefined && state.codeSources?.messages !== false;
+    /** A mailbox or WhatsApp is read only once the person turned it on. */
+    const connectedOn = (sourceId: string) =>
+      sourceId === "whatsapp"
+        ? state.codeSources?.whatsapp === true
+        : state.codeSources?.mailboxes?.includes(sourceId) === true;
+    /**
+     * A switch that is on, whether or not its source can be read this moment: a code already found
+     * stays usable while WhatsApp syncs or a connector's status flips.
+     */
+    const anyCodeSourceOn = () =>
+      macCodesOn() ||
+      state.codeSources?.whatsapp === true ||
+      (state.codeSources?.mailboxes?.length ?? 0) > 0;
     /** Sign-outs this process recorded, by sequence: an attempt compares them at each write. */
     let signOutSequence = 0;
     let recentSignOuts: ReadonlyArray<SignOut & { readonly sequence: number }> = [];
@@ -5011,6 +5141,7 @@ export const layer = Layer.effect(
       Effect.forever,
       Effect.forkIn(serviceScope),
     );
+    yield* refreshShown;
     const service = AccountsService.of({
       migrateCustomModelKeys: migrateOnUse,
       redactionValues: Effect.gen(function* () {
@@ -5262,29 +5393,41 @@ export const layer = Layer.effect(
           ),
         ),
       ),
-      insertHandoffCode: Effect.fn("AccountsService.insertHandoffCode")((handoffId, codeId) =>
+      insertHandoffCode: Effect.fn("AccountsService.insertHandoffCode")((handoffId, choice) =>
         locked(
           Effect.gen(function* () {
             const handoff = handoffs.get(handoffId);
+            // A text the person's phone read is theirs, like a backup code: any code step takes it.
+            const texted = Redacted.isRedacted(choice);
+            const backup = choice === BACKUP_CODE_ID;
+            const key = choice === SAVED_KEY_CODE_ID;
+            const found =
+              texted || backup || key
+                ? undefined
+                : handoff?.codes?.find((code) => code.codeId === choice);
             // Its sign-in takes a click until the wait's own deadline, and not after.
-            const backup = codeId === BACKUP_CODE_ID;
             if (
-              !(backup
-                ? handoff?.backupCodes
-                : handoff?.codes?.some((code) => code.codeId === codeId)) ||
+              !(texted
+                ? handoff?.kind === "code"
+                : backup
+                  ? handoff?.backupCodes
+                  : key
+                    ? handoff?.savedKey
+                    : found) ||
               Date.parse(handoff!.expiresAt) <= (yield* Clock.currentTimeMillis)
             )
               return yield* fail("not-found", "The code is no longer waiting.");
-            // A backup code is the person's own; the Mac's codes switch is about found ones.
+            // A backup code, the saved key and a text the phone read are the person's own; a found
+            // code goes in only while the switch it was found under is on, before the click counts.
             if (
-              !backup &&
-              !(sources.codesHost !== undefined && state.codeSources?.messages !== false)
+              found &&
+              !(found.sourceId === undefined ? macCodesOn() : connectedOn(found.sourceId))
             )
-              return yield* fail("denied", "Codes from this Mac are off.");
+              return yield* fail("denied", "Sign-in codes are off.");
             if (claimedCodes.has(handoffId))
               return yield* fail("conflict", "A code already went in for this sign-in.");
             claimedCodes.add(handoffId);
-            chosenCodes.set(handoffId, codeId);
+            chosenCodes.set(handoffId, choice);
           }),
         ),
       ),
@@ -5304,7 +5447,14 @@ export const layer = Layer.effect(
           return chosen;
         }),
       ),
-      snapshot: locked(snapshotNow),
+      snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
+      apiKeys: locked(
+        Effect.sync(() =>
+          state.accounts.flatMap(({ summary }) =>
+            summary.details.kind === "api-key" ? [summary] : [],
+          ),
+        ),
+      ),
       externalIdentities,
       recordBoundDenial: Effect.fn("AccountsService.recordBoundDenial")((ref, consumer) => {
         const id = boundAccountId(ref);
@@ -6731,6 +6881,56 @@ export const layer = Layer.effect(
           }),
         ).pipe(Effect.ignore),
       ),
+      codeSenders: Effect.fn("AccountsService.codeSenders")((sites) =>
+        locked(
+          Effect.gen(function* () {
+            const since = (yield* Clock.currentTimeMillis) - CODE_SENDER_KEPT_MS;
+            return new Set(
+              sites.flatMap((site) =>
+                (state.codeSenderUses?.[site] ?? []).flatMap(({ sender, usedAt }) =>
+                  usedAt > since ? [sender] : [],
+                ),
+              ),
+            );
+          }),
+        ).pipe(Effect.orElseSucceed(() => new Set<string>())),
+      ),
+      noteCodeSender: Effect.fn("AccountsService.noteCodeSender")((sites, sender) =>
+        locked(
+          Effect.gen(function* () {
+            const own = sites.filter(Boolean);
+            if (own.length === 0) return;
+            const at = yield* Clock.currentTimeMillis;
+            const live = <Entry extends { readonly usedAt: number }>(
+              entries: ReadonlyArray<Entry>,
+            ) => entries.filter(({ usedAt }) => usedAt > at - CODE_SENDER_KEPT_MS);
+            const kept = state.codeSenderUses ?? {};
+            // Newest last; a site keeps its last few senders and the store its last sites.
+            const touched = Object.fromEntries(
+              own.map((site) => [
+                site,
+                [
+                  ...live(kept[site] ?? []).filter((entry) => entry.sender !== sender),
+                  { sender, usedAt: at },
+                ].slice(-CODE_SENDERS_PER_SITE),
+              ]),
+            );
+            const rest = Object.entries(kept).flatMap(([site, entries]) => {
+              const left = site in touched ? [] : live(entries);
+              return left.length ? [[site, left] as const] : [];
+            });
+            yield* commit(
+              {
+                ...state,
+                codeSenderUses: Object.fromEntries(
+                  [...rest, ...Object.entries(touched)].slice(-CODE_SENDER_SITES),
+                ),
+              },
+              true,
+            );
+          }),
+        ).pipe(Effect.ignore),
+      ),
       taskPins: locked(Effect.sync(() => readTaskPins(state.taskPins).pins)).pipe(
         Effect.orElseSucceed(() => []),
       ),
@@ -7442,10 +7642,22 @@ export const layer = Layer.effect(
           }),
         ),
       ),
-      codeSourcesOn: Effect.sync(
-        () => sources.codesHost !== undefined && state.codeSources?.messages !== false,
+      codeSourcesOn: Effect.sync(anyCodeSourceOn),
+      macCodesOn: Effect.sync(macCodesOn),
+      codeSourceOn: Effect.fn("AccountsService.codeSourceOn")((sourceId) =>
+        Effect.sync(() => (sourceId === undefined ? macCodesOn() : connectedOn(sourceId))),
       ),
       codeSourcesVersion: Effect.sync(() => codeSourcesVersion),
+      registerCodeReader: Effect.fn("AccountsService.registerCodeReader")((reader) =>
+        Effect.sync(() => {
+          codeReaders.push(reader);
+        }).pipe(Effect.andThen(refreshShown)),
+      ),
+      readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")((look) =>
+        state.codeSources?.whatsapp !== true && !state.codeSources?.mailboxes?.length
+          ? Effect.succeed([])
+          : readConnectedSources(codeReaders, connectedOn, look),
+      ),
       undoPasswordUpdate: Effect.fn("AccountsService.undoPasswordUpdate")(function* (undoId) {
         const { result, mirrors } = yield* locked(
           Effect.gen(function* () {
@@ -7638,16 +7850,33 @@ export const layer = Layer.effect(
         yield* publish(false);
         return readable;
       }),
-      setCodeSources: Effect.fn("AccountsService.setCodeSources")((codeSources) =>
+      setCodeSources: Effect.fn("AccountsService.setCodeSources")((input) =>
         locked(
           Effect.suspend(() => {
-            // Only a Mac has Messages and Mail to read: elsewhere nothing is set, nothing starts.
-            if (sources.codesHost === undefined)
+            const mac = sources.codesHost !== undefined;
+            const mailboxesGiven = input.mailboxes !== undefined;
+            const whatsappGiven = input.whatsapp !== undefined;
+            // Only a Mac has Messages and Mail to read; elsewhere only the others can change.
+            if (!mac && !mailboxesGiven && !whatsappGiven)
               return fail("unavailable", "Sign-in codes come from a Mac's Messages and Mail.");
-            // The same switch again (the row's re-check) changes nothing, and stops no code wait.
-            if ((state.codeSources?.messages ?? true) === codeSources.messages) return Effect.void;
+            const current = state.codeSources ?? { messages: true };
+            const mailboxes = mailboxesGiven
+              ? [...new Set(input.mailboxes)].toSorted()
+              : current.mailboxes;
+            const next = {
+              messages: mac ? input.messages : current.messages,
+              ...(mailboxes?.length ? { mailboxes } : {}),
+              ...((whatsappGiven ? input.whatsapp : current.whatsapp) ? { whatsapp: true } : {}),
+            };
+            // The same switches again (the row's re-check) change nothing, and stop no code wait.
+            if (
+              next.messages === current.messages &&
+              (next.mailboxes ?? []).join("\n") === (current.mailboxes ?? []).join("\n") &&
+              (next.whatsapp ?? false) === (current.whatsapp ?? false)
+            )
+              return Effect.succeed(mac);
             codeSourcesVersion++;
-            return commit({ ...state, codeSources }, true);
+            return commit({ ...state, codeSources: next }, true).pipe(Effect.as(mac));
           }),
         ),
       ),
@@ -8945,18 +9174,22 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const account = findAccount(accountId);
             const version = account?.values.token;
-            if (!account || !version) return;
+            if (!account || !version) return undefined;
             const refused = account.summary.signIn?.state === "failed";
-            // Nearly every use works; only one following a refusal changes anything.
+            // Never answered for this value: a new value's row has no sign-in.
+            const untried = account.summary.signIn === undefined;
+            // Nearly every use works; only a value's first success, or one following a refusal,
+            // changes anything.
             if (
               outcome === "ok" &&
+              !untried &&
               !refused &&
               !state.keyRefusals?.some((entry) => entry.accountId === accountId)
             )
-              return;
+              return undefined;
             // An answer about the value it replaced says nothing about this one.
             const { token } = yield* resolve(accountId, ["token"]);
-            if (!token || typedDigest(Redacted.value(token)) !== sent) return;
+            if (!token || typedDigest(Redacted.value(token)) !== sent) return undefined;
             const at = yield* now;
             const next = withKeyUse(state.keyRefusals ?? [], {
               accountId,
@@ -8966,7 +9199,7 @@ export const layer = Layer.effect(
               outcome,
             });
             const summary =
-              next.key === "refused" || (next.key === "works" && refused)
+              next.key === "refused" || (next.key === "works" && (refused || untried))
                 ? withSignIn(
                     account.summary,
                     next.key === "refused"
@@ -8976,15 +9209,45 @@ export const layer = Layer.effect(
                     "look",
                   )
                 : account.summary;
+            const turnedRefused = next.key === "refused" && !refused;
+            const written =
+              summary === account.summary ? state : replaceAccount({ ...account, summary });
+            const needId = keyNeedId(accountId);
             yield* commit(
               {
-                ...(summary === account.summary ? state : replaceAccount({ ...account, summary })),
+                ...written,
                 keyRefusals: next.refusals,
+                // Asked once, whoever the work was for; it ends when the key works or is replaced.
+                ...(turnedRefused
+                  ? {
+                      needsYou: [
+                        ...(written.needsYou ?? []).filter((need) => need.needId !== needId),
+                        { needId, name: summary.name, detail: "Key refused", accountId, since: at },
+                      ],
+                    }
+                  : {}),
               },
               true,
             );
+            // The service's refusal reported once, when the key turns refused.
+            return turnedRefused ? summary : undefined;
           }),
-        ).pipe(Effect.ignore),
+        ).pipe(
+          // The refusal this write records breaks the key as the use that met it.
+          withAccountSignal(accountId, keyUseSignal(use)),
+          Effect.tap((refusedKey) =>
+            refusedKey === undefined
+              ? Effect.void
+              : credentialAnalytics((analytics) =>
+                  analytics.record(
+                    "credential.key",
+                    keyCredential(accountId, refusedKey, { dictation: use.kind === "voice" }),
+                    { action: "refused", reason: "service_refused" },
+                  ),
+                ),
+          ),
+          Effect.ignore,
+        ),
       ),
       keepPrivateKey: Effect.fn("AccountsService.keepPrivateKey")(({ use, sites, auth, value }) =>
         locked(

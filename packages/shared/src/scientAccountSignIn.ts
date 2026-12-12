@@ -177,6 +177,24 @@ export const automaticSignInOnHold = (account: SignInFields, nowMs: number, atte
  */
 export type AutomaticSignInCaller = "tab" | "attended" | "unattended";
 
+/** The row as its login stands: its own saved values, with the newest sign-in among its copies. */
+const asLogin = (account: SignInFields, newest: AccountSignIn | undefined): SignInFields => ({
+  ...(newest === undefined ? {} : { signIn: newest }),
+  ...(account.secrets === undefined ? {} : { secrets: account.secrets }),
+});
+
+/**
+ * Whether what the site said last holds every sign-in by itself for the login: `signInHeld` on the
+ * newest sign-in among its copies (`loginSignIn`), with this row's saved values. A stop on one copy
+ * holds them all; a newer success on any copy lifts an older stop.
+ */
+export const loginHeld = (
+  account: SignInFields,
+  newest: AccountSignIn | undefined,
+  nowMs: number,
+  attended = false,
+) => signInHeld(asLogin(account, newest), nowMs, attended);
+
 /**
  * Every reason Scient may not sign in to a login by itself now (none: it may). Tab autofill's
  * submit, agents, scheduled runs and renewal all ask here; the person's own Sign in never does.
@@ -194,12 +212,9 @@ export function automaticSignInBlocks(input: {
   readonly siteBudget?: "site-failed" | "site-busy" | undefined;
 }): ReadonlyArray<AutomaticSignInBlock> {
   const { account, newest, caller, nowMs } = input;
-  const login: SignInFields = {
-    ...(newest === undefined ? {} : { signIn: newest }),
-    ...(account.secrets === undefined ? {} : { secrets: account.secrets }),
-  };
+  const login = asLogin(account, newest);
   const blocks: AutomaticSignInBlock[] = [];
-  if (signInHeld(login, nowMs, caller !== "unattended"))
+  if (loginHeld(account, newest, nowMs, caller !== "unattended"))
     blocks.push(
       account.secrets?.["password"]?.refusedAt !== undefined ||
         newest?.state === "password-rejected"

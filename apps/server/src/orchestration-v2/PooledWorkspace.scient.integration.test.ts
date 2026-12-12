@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -181,5 +182,13 @@ it.effect(
         assert.equal((yield* Ref.get(state)).openCount, 1);
         assert.equal((yield* Ref.get(state)).closeCount, 0);
       }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, IdAllocator.layer)), Effect.scoped),
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+        ),
+      ),
+      Effect.scoped,
+    ),
 );

@@ -14,14 +14,21 @@ const task = (id: string, fields: { enabled?: boolean; projectId?: string } = {}
   projectId: ProjectId.make(fields.projectId ?? "project:a"),
 });
 
+// Each row its own login unless a test makes it a copy (`copy`).
 const row = (id: string, fields: Partial<AccountSummary> = {}) =>
   ({
     accountId: AccountId.make(`acc_${id}_fixture`),
     name: id,
-    details: { kind: "website", sites: ["example.com"], username: "someone" },
+    details: { kind: "website", sites: ["example.com"], username: id },
     secrets: { password: { source: { type: "scient" } } },
     ...fields,
   }) as AccountSummary;
+/** The same login (site and username) saved in another browser profile. */
+const copy = (id: string, profileId: string, fields: Partial<AccountSummary> = {}) =>
+  row(id, {
+    details: { kind: "website", sites: ["example.com"], username: "someone", profileId },
+    ...fields,
+  } as Partial<AccountSummary>);
 
 describe("which sign-in Scient renews next", () => {
   it("only rows not seen for a day, used ones first, then the longest unseen", () => {
@@ -59,6 +66,49 @@ describe("which sign-in Scient renews next", () => {
     // The turn began, then its sign-in failed: the failure is newer than the turn.
     const failed = row("failed", { signIn: { state: "failed", at: daysAgo(0.03) } });
     expect(dueRenewals([failed], now, { [failed.accountId]: daysAgo(0.031) })).toEqual([failed]);
+  });
+
+  it("a stop on one copy of a login holds renewal of every copy", () => {
+    const held = copy("held", "profile-b", { signIn: { state: "failed", at: daysAgo(0.01) } });
+    // Due by its own record: last seen three days ago, and one never seen but used.
+    const stale = copy("stale", "profile-a", { signIn: { state: "signed-in", at: daysAgo(3) } });
+    const unseen = copy("unseen", "profile-c", { lastUsedAt: daysAgo(2) });
+    // regression: renewal read each row's own record, so it visited a login the engine held.
+    expect(dueRenewals([stale, unseen, held], now, {})).toEqual([]);
+    // Neither a look for a task waiting on it nor a deferred look once someone is back.
+    const waitingOut = { ...stale, signIn: { state: "signed-out" as const, at: daysAgo(0.5) } };
+    expect(
+      renewalTurn({
+        accounts: [waitingOut, held],
+        now,
+        renewedAt: {},
+        deferred: new Set([waitingOut.accountId]),
+        personActive: true,
+        factors: {},
+        renewAutomatically: true,
+        pinWaits: { [waitingOut.accountId]: daysAgo(0.1) },
+      }),
+    ).toEqual([]);
+    // Another login on the same site keeps its own schedule.
+    const other = row("other", { signIn: { state: "signed-in", at: daysAgo(3) } });
+    expect(dueRenewals([other, held], now, {})).toEqual([other]);
+  });
+
+  it("a newer sign-in on another copy lifts a copy's older stop, as the engine judges it", () => {
+    // Failed twice: on its own it would wait a day.
+    const stopped = copy("stopped", "profile-a", {
+      signIn: { state: "failed", at: daysAgo(0.04), failures: 2 },
+    });
+    const working = copy("working", "profile-b", {
+      signIn: { state: "signed-in", at: daysAgo(0.02) },
+    });
+    // regression: renewal held it a day while the engine would sign it in, so its profile
+    // stayed signed out after the login was known to work.
+    expect(dueRenewals([stopped, working], now, {})).toEqual([stopped]);
+    // Each copy's session is its own profile's: another copy's sign-in moments ago neither renews
+    // nor delays a copy due its daily look.
+    const stale = copy("stale", "profile-c", { signIn: { state: "signed-in", at: daysAgo(3) } });
+    expect(dueRenewals([stale, working], now, {})).toEqual([stale]);
   });
 
   it("never looks at the same row twice in a day, across restarts", () => {

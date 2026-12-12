@@ -80,7 +80,8 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
         <div
           className={cn(
             "min-w-0 flex-1 text-secondary-label",
-            !wrapLabel && "truncate [&_*]:whitespace-nowrap",
+            // A wrapped label with no spaces still has to break, or the lane clips it unmarked.
+            wrapLabel ? "wrap-anywhere" : "truncate [&_*]:whitespace-nowrap",
           )}
         >
           {label}
@@ -94,7 +95,7 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
 function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
   return cn(
-    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-left transition-colors",
+    "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 text-start transition-colors",
     grouped ? "py-0" : "py-0.5",
     interactive && "cursor-pointer",
     focusable && focusRingClassName,

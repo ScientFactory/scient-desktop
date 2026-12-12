@@ -122,6 +122,31 @@ Revision 12 adds what update downloads transferred, slower startup buckets, upda
 and `app.install.timing`; the gateway accepts them unchanged.
 Legacy events may omit `contractRevision`; new events carry the revision.
 
+### Conversation language
+
+New client message submissions and initial messages on new client-launched threads add locally
+detected language categories to `client.turn.requested`. Detection runs on the user's server with
+TinyLD 1.3.4; its models are bundled, with no external detection request. Existing command replay
+and resumed-launch handling prevent those retries from recording another submission. Assistant
+responses, provider continuations and scheduled prompts do not use these client call sites.
+
+`messageLanguage` is an ISO language code, `mixed` or `unknown`. `messageLanguages` lists detected
+codes, so an installation can count in several language audiences; those audiences must not be
+added to obtain unique people. `messageLanguageVersion: 1` identifies this classifier. Aggregate
+by language and installation/day, keeping unknowns and the total number of classified submissions
+visible. Earlier builds omit these fields, and historical messages are not reprocessed.
+
+The classifier samples at most 16,384 source characters and 8,192 characters of Markdown prose,
+excluding fenced/inline code, math, HTML, links and path/email tokens. It requires at least 20
+letters and a clear detector result; short or uncertain text becomes unknown. Substantial
+sentences and script groups can establish mixed use when at least two confidently detected
+languages each have a sample covering 20% of the prose's letters. Incidental code identifiers do
+not establish another language. This is an estimate of message language, independent of the
+interface, operating-system locale and text-direction preference. Only the categories leave the
+server; prose and detector scores are discarded. A parser or detector error also becomes unknown
+so telemetry cannot fail an accepted submission. The existing analytics availability and outbox
+rules apply. These additional fields use the open wire contract and require no gateway deployment.
+
 The conformance corpus contains ordinary and hostile-input cases for each
 event with a normalizer. Each event's ordinary case supplies only the fields its normalizer uses;
 `passthrough` cases show fields the server records today with no normalizer. Regenerate and compare both repositories from the desktop root:
@@ -185,6 +210,39 @@ opens has no summary, and a start the provider rejects reports
 `providerTurns: 0`. A Stop that lands while a steering restart is starting ends
 the run without a summary. Collection is best effort, with no scan or backfill of
 provider history.
+
+**Skill discovery.** The request summary also measures Scient skill use on
+supported providers. `skillInputs` counts observed, accepted skill inputs,
+including steering. The arrays below contain only names from the embedded
+Scient releases. They are unions over the request. No user text, catalog
+digest, search, release key or personal skill name enters these fields.
+
+- `skillCatalog` distinguishes a full list, unchanged list, search pointer,
+  empty scope, selection alone, dropped marker or mixed deliveries.
+  `skillReminder` means at least one full list was accepted. It says nothing
+  about what the model read. `skillPartial` flags incomplete catalogs and
+  `skillCatalogSize` buckets the largest scope, including custom skills.
+- `skillAutomatic` lists eligible automatic built-ins. `skillSelected` lists
+  composer selections, which can include an automatic skill. A successful
+  resolution contributes to `skillSelectedLoaded` or `skillAutoLoaded` according
+  to the selection in that scope. A name can appear in both across inputs.
+- `skillLists`, `skillLoads` and `skillLoadFailures` count calls to the list
+  handler, successful loads and failed resolutions. `skillOtherLoads` counts
+  successes outside the built-in allowlist. `skillBuiltinRepeats` counts
+  successful built-in loads beyond the first for each name in this request.
+  `skillUnconfirmedLoads`, when present, counts successes under a published
+  scope whose input was never acknowledged. They count toward totals only.
+  All counts follow the active credential, which native children may share.
+
+For automatic discovery of a given skill, start with user requests with a
+complete lifecycle, one observed input, a full, complete catalog, no unconfirmed
+loads and no composer selection. Among requests where the skill was eligible,
+measure the fraction with that skill in `skillAutoLoaded`. Include zero-load
+requests. Keep follow-ups, other catalog modes and child requests separate.
+Missing exposure fields mean unknown. The overlapping tool and feature events
+must never be added to these counts. A load alone establishes neither relevance
+nor improvement. Comparing full lists with unchanged lists confounds reminder
+exposure with session history.
 
 Counts cover the main agent. `otherInputTokens` and `otherOutputTokens` are what
 a provider's own ledger recorded beyond it during the turn: Claude's per-process
@@ -710,8 +768,9 @@ Calls to an agent's own MCP servers do not pass through Scient, so their use is 
 
 Browser events report a site as its host only
 ([`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts): private, loopback,
-link-local, carrier-grade NAT (100.64.0.0/10) and single-label hosts are `local`, any other IP
-address `ip`, file pages `file`, other schemes `internal`), never the path,
+link-local, carrier-grade NAT (100.64.0.0/10) and single-label hosts, and names with no public
+suffix (`server.corp`, `john.smith`, checked with `tldts`), are `local`, any other IP address `ip`,
+file pages `file`, other schemes `internal`), never the path,
 query, title, page text, form values or user names. Each browser event has a closed normalizer in
 `contract.ts` that drops any other field and any site that is not a host name; its enum fields,
 `errorCodes` and `actActions` keep listed values only, never another code-shaped string. Tab-level
@@ -774,7 +833,8 @@ elements (`stale_ref`, `bad_locator`, `bad_selector`).
 The desktop renderer records what Accounts and the browser observe about sign-ins, as
 `feature.used` through [`accountBrowserAnalytics.ts`](../../apps/web/src/scient/analytics/accountBrowserAnalytics.ts),
 whose closed field types are the full list. Every event carries `browserPlatform`, the desktop
-app's own platform (`getClientPlatform`), not the server's, which can be another computer.
+app's own platform (`getClientPlatform`), not the server's, which can be another computer, and
+`site` where it knows one (`accountSite`; Google's own events name Google's sign-in host).
 
 - `accounts.google_signin.blocked`: Scient's browser stopped a Google sign-in page (`variant`:
   credentials, transit or rejected; `context`: tab, popup or frame), recorded once by the window hosting
@@ -801,6 +861,74 @@ copy's lifetime is followed only when the copy was made under the consent still 
 local record of copies (versioned, per environment and profile, in the window that owns Accounts)
 keeps that context, forgets a copy once it differs, and holds times and source kinds only, never
 addresses or cookies.
+
+### Credential lifecycles
+
+`credential.*` events give every holder of a sign-in or secret one shape (agent sign-ins,
+connectors, website and university sign-ins, API keys, Source Control, dictation), recorded on the
+server through [`CredentialAnalytics.ts`](../../apps/server/src/telemetry/CredentialAnalytics.ts),
+except `credential.repair`, which the renderer records and `AnalyticsUiAdapter` fences like the
+events above. The contract closes every field: `credentialOwner` comes from a list per kind (agent
+driver, generator or speech engine kind, forge) or, for a connector, the shape of a public MCP
+Registry or Scient catalog name; a website's owner is its site. Sites follow
+[`scientBrowserSite.ts`](../../packages/shared/src/scientBrowserSite.ts), the browser events' rule,
+so a host with no public suffix is `local` and a public numeric address `ip`. The contract applies
+the same rule again (DNS shape, then the public-suffix list), to credential events and to a
+`feature.used` that names a `site`, so no producer can send a private host name.
+
+- Nothing a holder stores says when a credential last signed in or since when it is broken, so a
+  local ledger (`analytics/credentials.json` in the state directory, keyed by a hash of the local
+  id) keeps those times. With analytics off it is neither read nor written. A broken spell sends
+  `credential.broke` once and only its end sends `credential.restored`; a person's own sign-out
+  removes the credential instead of breaking it.
+- `credential.inventory` (at most one per 20 hours, by kind, status and age bucket) is the survival
+  denominator. A source that cannot list yet (Source Control before its first discovery this run,
+  dictation while Accounts is locked) keeps its kinds' ledger entries rather than dropping them.
+  Ages are intervals seen while Scient ran, not exact lifetimes.
+- Website, university and API-key transitions are read from Accounts snapshots. The code acting on
+  a row names itself (`withAccountSignal`) around the writes it causes, kept 10 seconds after it
+  ends, so a transition says whether a renewal, a check, an agent or the person caused it; a
+  snapshot alone cannot.
+- An API key's row gets a status at its value's first successful use (Accounts records that one
+  success, and one after a refusal, never every use) or once uses refuse it. A key saved but never
+  used is left out of the inventory, and a new value starts untried again; keys last used before
+  this was recorded count again at their next working use. Two uses refusing a key break it
+  as `rejected`, `detectedBy: "connector_call"` for a connector's or plugin's use and
+  `turn_failure` for any other, when it was seen working; a later use that works restores it. A
+  dictation engine counts as working while the Accounts key it names, directly or through its
+  custom-model connection, is saved, not refused, and not refused to that engine itself (its own
+  401, which alone doesn't mark the key); an engine whose key was never seen working, or is the
+  connection's own (no status), is left out of the count.
+- Recording never waits: the ledger changes in memory, and one background fiber sends the events
+  and saves the file, in order.
+- `credential.needs_you` is read from the same snapshots, which are sampled (the changes stream
+  keeps only the latest), so an entry raised and cleared between two is never seen. Entries already
+  listed when the server starts report neither their raise nor their end. The code that clears an
+  entry says how it ended (`withNeedEnded`): `answered` (the sign-in, approval or secret it asked
+  for), `dismissed` (the person dismissed it or cancelled the sign-in) or `expired` (Scient withdrew
+  it). An entry that leaves without one is `answered` when its sign-in is seen working, else
+  `abandoned`.
+- `credential.transfer` (sign-ins sent to or received from another computer) is sent with
+  `credentialKind: "website"` and no site: the copies of one profile travel as a site count. Count
+  transfers by event name, not by kind, and leave them out of per-kind website counts.
+- `credential.check` before a scheduled run carries the pinned sign-in's kind and site once its row
+  is read; a check that ended before that (Accounts locked or unreadable, or an internal error)
+  carries `credentialKind: "unknown"`. An internal error is `outcome: "error"`, `verdict:
+  "internal_error"`: reading the pin failed, and the run goes ahead (`runProceeds: true`), or the
+  check of a pin it read failed, and the run waits for a sign-in (`runProceeds: false`).
+- `credential.renewal` with `blocked_by_policy` ("Sign in only when I ask") or `limited` for a
+  sign-in the one rule refused is read from the attempt's closed `block`, not its message. A
+  background renewal's `blocked_by_policy` is sent once per signed-out spell. Neither sent
+  anything, so `attemptsBucket` does not count them. A code from WhatsApp is `twoFactor:
+  "whatsapp"`.
+- `provider.lifecycle.*` sign-ins say `signInKind`: `reconnect` when this computer saw the
+  instance signed in before (this run, or the ledger from an earlier one), else `first`. A failed
+  turn's `authFailure` comes from the adapter, or from a code that names the account; a bare HTTP
+  403 is not one, since it also refuses a model, a region or a request. A status check that finds
+  the provider refused its sign-in (`auth.rejected`) breaks it as `rejected`, else `signed_out`.
+- An agent's Reconnect on Accounts opens its sign-in card in place and records
+  `credential.repair` `reconnect` with no `outcome`: whether it worked is that credential's
+  `credential.restored`, sent once the provider shows the sign-in working again.
 
 ## Whose failure, and what agents run outside Scient
 

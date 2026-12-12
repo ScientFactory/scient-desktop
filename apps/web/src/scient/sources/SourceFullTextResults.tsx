@@ -124,7 +124,7 @@ export function SourceFullTextResults(props: {
           <li key={`${hit.sourceId}\0${hit.attachmentId}\0${hit.page}\0${hit.start}`}>
             <button
               type="button"
-              className="w-full cursor-pointer rounded-md px-1 py-1.5 text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="w-full cursor-pointer rounded-md px-1 py-1.5 text-start outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onClick={() => props.onOpenHit(hit)}
             >
               <span className="flex min-w-0 items-baseline gap-2 text-sm">

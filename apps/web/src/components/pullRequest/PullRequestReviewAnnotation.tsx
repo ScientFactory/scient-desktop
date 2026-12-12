@@ -16,20 +16,24 @@ import {
   CircleCheckIcon,
   CircleIcon,
 } from "lucide-react";
-import { T, useGT, plural, part } from "gt-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { SpeechTextField, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
 import {
   editPullRequestThreadComment,
   mergePullRequestThreadComments,
+  trimCommentBody,
   visibleBody,
 } from "./pullRequestDetail.logic";
 import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPresentation";
@@ -94,6 +98,13 @@ function submitKeys(input: {
   };
 }
 
+export function explainUnanchoredReviewSelection() {
+  toastManager.add({
+    type: "info",
+    title: m(msg("Comments must be anchored to a line within the diff.")),
+  });
+}
+
 export function toViewerSide(side: PullRequestDiffSide) {
   return side === "left" ? ("deletions" as const) : ("additions" as const);
 }
@@ -137,14 +148,19 @@ export function PendingReviewCommentCard({
         <Button
           size="icon-xs"
           variant="ghost"
-          className="ml-auto"
+          className="ms-auto"
           aria-label={gt`Discard this comment`}
           onClick={onRemove}
         >
           <Trash2Icon className="size-3.5" />
         </Button>
       </div>
-      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{comment.body}</p>
+      <p
+        className="mt-2 whitespace-pre-wrap leading-relaxed"
+        dir={markdownProseDirection(comment.body)}
+      >
+        {comment.body}
+      </p>
     </div>
   );
 }
@@ -189,7 +205,7 @@ export function InlineReviewThreads({
               aria-label={label}
               aria-expanded={expanded}
               // Sits on the commented line, which is the row above this annotation.
-              className="absolute right-3 bottom-full flex h-[var(--diffs-line-height,20px)] cursor-pointer items-center -space-x-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="absolute end-3 bottom-full flex h-[var(--diffs-line-height,20px)] cursor-pointer items-center -space-x-1 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               contentEditable={false}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() =>
@@ -198,7 +214,7 @@ export function InlineReviewThreads({
             />
           }
           label={label}
-          side="left"
+          side="inline-start"
         >
           {[...authors].slice(0, 3).map(([login, author]) => (
             <PullRequestActorAvatar key={login} actor={author} className="ring-1 ring-background" />
@@ -312,7 +328,7 @@ export function ReviewThreadCard({
   };
 
   const send = async (text: string) => {
-    const trimmed = text.trim();
+    const trimmed = trimCommentBody(text);
     if (trimmed.length === 0 || pending || sendingRef.current) return;
     sendingRef.current = true;
     const result = await settlePromise(() => onReply(trimmed));
@@ -390,7 +406,7 @@ export function ReviewThreadCard({
           <Button
             size="compact"
             variant="ghost"
-            className="ml-auto"
+            className="ms-auto"
             disabled={pending || fixPending}
             onClick={onFix}
           >
@@ -402,7 +418,7 @@ export function ReviewThreadCard({
           <Button
             size="compact"
             variant="ghost"
-            className={onFix ? undefined : "ml-auto"}
+            className={onFix ? undefined : "ms-auto"}
             onClick={() => onAddToChat({ ...thread, comments })}
           >
             <MessageSquarePlusIcon className="size-3" />
@@ -413,7 +429,7 @@ export function ReviewThreadCard({
           <Button
             size="compact"
             variant="ghost"
-            className={onFix || onAddToChat ? undefined : "ml-auto"}
+            className={onFix || onAddToChat ? undefined : "ms-auto"}
             disabled={pending}
             onClick={onToggleResolved}
           >
@@ -433,7 +449,7 @@ export function ReviewThreadCard({
                     <RelativeTime timestamp={comment.createdAt} />
                   </span>
                   <PullRequestReactionBar
-                    className="ml-auto justify-end"
+                    className="ms-auto justify-end"
                     reactions={comment.reactions ?? []}
                     canReact={canReact}
                     subjectId={comment.id}

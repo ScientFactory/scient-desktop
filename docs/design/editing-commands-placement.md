@@ -33,11 +33,13 @@ same order.
 | Quote                                       | **Text › Paragraph style**                                                   |
 | Bold                                        | **Text › Formatting**                                                        |
 | Italic                                      | **Text › Formatting**                                                        |
-| Strikethrough                               | **Text › Formatting** (Markdown only)                                        |
+| Underline                                   | **Text › Formatting**                                                        |
+| Strikethrough                               | **Text › Formatting**                                                        |
 | Inline code                                 | **Text › Formatting**                                                        |
-| Subscript, Superscript                      | Not now (decided)                                                            |
-| Clear formatting                            | **Text › Formatting** (Markdown only)                                        |
-| Font size                                   | **Text › Size** (LaTeX only, later)                                          |
+| Subscript, Superscript                      | **Text › Formatting** (reverses the 2026-10-03 "Not now")                    |
+| Small caps                                  | **Text › Formatting**                                                        |
+| Clear formatting                            | **Text › Formatting**, last, after a separator                               |
+| Font, font size                             | **Text › Font / Size** (both)                                                |
 | Text direction (Auto, LTR, RTL)             | **Text › Direction** (Markdown only)                                         |
 | Bullet list, Numbered list, No list         | **Lists**                                                                    |
 | Task list                                   | **Lists** (Markdown only)                                                    |
@@ -79,7 +81,7 @@ same order.
 | 2   | How does the Insert button look?                         | **The word "Insert"**, not a plus icon.                                                                                                                                                                                      |
 | 3   | Math in Markdown?                                        | **The same Math menu as LaTeX**, replacing the Ω button and the "Math equation" item in Insert.                                                                                                                              |
 | 4   | Text direction?                                          | **Moves into the Text (Style) menu** (Markdown only), freeing a bar button.                                                                                                                                                  |
-| 5   | Subscript and superscript?                               | **Not now.**                                                                                                                                                                                                                 |
+| 5   | Subscript and superscript?                               | **Not now.** Reversed later: both are in **Text › Formatting**.                                                                                                                                                              |
 | 6   | Markdown's "hide formatting tools" handle?               | **Keep it.**                                                                                                                                                                                                                 |
 | 7   | How does the Math button look?                           | **The word "Math"** alone, no Σ icon, in both editors.                                                                                                                                                                       |
 | 8   | Where do Find and replace and Export go in LaTeX Visual? | **The Document menu**, with Title & authors and Document settings. The header's More then lists only what the row has no room for, and is hidden while everything fits. The Export card is only as wide as "PDF" and "Word". |
@@ -97,21 +99,29 @@ Undo/Redo. Markdown's final menu uses the Document icon and name. Formatting
 rows have equal side padding; their checkmark reuses the leading icon slot
 instead of reserving a separate left gutter.
 
-The bar button reads **Text** in both editors. Hover opens these categories:
+The bar button reads **Text** in both editors. Its categories are sorted by what
+a command acts on, in two titled sections: **Characters** (Font / Size,
+Formatting) then **Paragraph** (Paragraph style, Alignment, Direction). The
+menus of the bar follow the same thread: characters and paragraphs (Text), new
+content (Insert, Math, Lists), the whole file (Document). Hover opens these
+categories:
 
+- **Font / Size:** the shared panel (`writing/FontControls.tsx`).
+- **Formatting:** Bold, Italic, Underline, Strikethrough, Subscript, Superscript,
+  Small caps, Inline code, then Clear formatting after a separator, in both
+  editors. Subscript and superscript exclude each other. In LaTeX math only
+  Bold, Italic and Monospace apply. Active formatting has a checkmark; shortcuts
+  remain.
 - **Paragraph style:** Paragraph, heading levels, Quote. LaTeX also has its
   Numbered headings switch alongside its heading choices, Part and Long quotation.
   Part and Long quotation retain their existing block insertion behavior.
 - **Alignment (LaTeX):** Left-aligned text, Right-aligned text; existing block insertions.
-- **Formatting:** Bold, Italic, Inline code in both; Strikethrough and Clear
-  formatting in Markdown. Active formatting has a checkmark; shortcuts remain.
 - **Direction:** Auto, Left-to-right, Right-to-left in Markdown. In a table this
   category reads Table direction.
 
 Bold, Italic, Inline code and Markdown's Strikethrough are removed from the main
 bar. Clear formatting is removed from Markdown's More menu. The selection
-floating toolbar is unchanged. Size remains deferred; subscript/superscript
-remain out of scope. `apps/web/src/scient/writing/TextMenu.tsx` owns the shared
+floating toolbar is unchanged. `apps/web/src/scient/writing/TextMenu.tsx` owns the shared
 categories; each editor supplies its supported commands.
 
 ## Insert organisation (decided; implemented)
@@ -229,8 +239,8 @@ implementing it; use compact nonmodal controls and the shared source/save/undo p
 | Compiler, fonts and page furniture | Configure pdfLaTeX/XeLaTeX/LuaLaTeX, compatible installed main/sans/monospace fonts, and simple running headers/footers with page numbers or section/chapter titles. Preserve custom setups and apply only requested changes through document undo.                                                                                                            |
 
 Existing table, citation and contextual-footer improvements remain available.
-The deferred Text size decision still needs agreement on sizes and timing;
-subscript/superscript controls remain out of scope.
+Font size, subscript and superscript are now in **Text › Font / Size** and
+**Text › Formatting** (see the command table).
 
 ### Author request: fonts and colors (2026-10-07)
 

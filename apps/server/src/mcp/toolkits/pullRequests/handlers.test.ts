@@ -1159,6 +1159,140 @@ describe("source control tools", () => {
     }),
   );
 
+  // SCIENT-FORK:START — a name can identify more than one checkout, even with the same branch.
+  it.effect(
+    "creates only in the selected workspace repository and forwards the worktree branch",
+    () =>
+      Effect.gen(function* () {
+        const opened: Array<[string, string | undefined]> = [];
+        const harness = yield* makeHarness({
+          project: {
+            ...makeProject(null),
+            trackedFolders: [
+              { path: "/workspace/site", name: "site" },
+              { path: "/workspace/api", name: "api" },
+              { path: "/workspace/other/api", name: "api" },
+            ],
+          },
+          git: {
+            createPullRequest: (input) =>
+              Effect.sync(() => {
+                opened.push([input.cwd, input.headBranch]);
+                return {
+                  status: "created" as const,
+                  url: "https://github.com/acme/app/pull/43",
+                  number: 43,
+                  baseBranch: "main",
+                  headBranch: "docs",
+                  title: input.title,
+                };
+              }),
+          },
+        });
+        const create = (folder: string) =>
+          harness.call("pull_request_create", { folder, head: "docs", title: "Docs", body: "" });
+        for (const folder of ["api", "/outside", "../site"]) {
+          expect((yield* Effect.flip(create(folder))).message).toContain("folder");
+        }
+        yield* create("site");
+        yield* create("/workspace/other/api");
+        expect(opened).toEqual([
+          ["/workspace/site", "docs"],
+          ["/workspace/other/api", "docs"],
+        ]);
+      }),
+  );
+
+  it.effect("keeps a created PR on its original host and disambiguates identical branches", () =>
+    Effect.gen(function* () {
+      const edits: Array<unknown> = [];
+      const api = makeLink(88, {
+        source: "created",
+        headBranch: "docs",
+        host: "gitlab.com",
+        repository: "acme/api",
+        url: "https://gitlab.com/acme/api/-/merge_requests/88",
+      });
+      const site = makeLink(88, { source: "created", headBranch: "docs" });
+      const followUp = (links: Array<ThreadPullRequestLink>) =>
+        makeHarness({
+          thread: { ...makeThread(links), branch: "docs" },
+          pullRequests: { update: (input) => Effect.sync(() => void edits.push(input)) },
+        });
+      const single = yield* followUp([api]);
+      yield* single.call("pull_request_update", { body: "One" });
+      const several = yield* followUp([api, site]);
+      yield* Effect.flip(several.call("pull_request_update", { body: "Ambiguous" }));
+      yield* several.call("pull_request_update", { url: site.url, body: "Two" });
+      expect(edits).toEqual([
+        {
+          projectId: PROJECT_ID,
+          host: "gitlab.com",
+          repository: "acme/api",
+          number: 88,
+          body: "One",
+        },
+        {
+          projectId: PROJECT_ID,
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 88,
+          body: "Two",
+        },
+      ]);
+    }),
+  );
+
+  it.effect(
+    "edits the named PR from a parent workspace without falling back to the thread branch",
+    () =>
+      Effect.gen(function* () {
+        const edits: Array<unknown> = [];
+        const harness = yield* makeHarness({
+          project: makeProject(null),
+          thread: branchThread,
+          pullRequests: {
+            addressedProject: (_, target) =>
+              Effect.succeed(
+                makeProject(target?.repository === "t3tools/t3code" ? undefined : null),
+              ),
+            update: (input) => Effect.sync(() => void edits.push(input)),
+          },
+        });
+        const url = "https://github.com/acme/site/pull/88";
+        yield* harness.call("pull_request_update", { url, body: "One" });
+        yield* harness.call("pull_request_update", {
+          repository: "t3tools/t3code",
+          number: 88,
+          body: "Two",
+        });
+        yield* Effect.flip(
+          harness.call("pull_request_update", { repository: "acme/site", body: "Missing number" }),
+        );
+        yield* Effect.flip(
+          harness.call("pull_request_update", { url, number: 42, body: "Conflict" }),
+        );
+        yield* Effect.flip(harness.call("pull_request_update", { url: "broken", body: "Invalid" }));
+        expect(edits).toEqual([
+          {
+            projectId: PROJECT_ID,
+            host: "github.com",
+            repository: "acme/site",
+            number: 88,
+            body: "One",
+          },
+          {
+            projectId: PROJECT_ID,
+            host: "github.com",
+            repository: "t3tools/t3code",
+            number: 88,
+            body: "Two",
+          },
+        ]);
+      }),
+  );
+  // SCIENT-FORK:END
+
   it.effect("opens a PR from the one repository inside a project folder that is not one", () =>
     Effect.gen(function* () {
       const opened: Array<string> = [];

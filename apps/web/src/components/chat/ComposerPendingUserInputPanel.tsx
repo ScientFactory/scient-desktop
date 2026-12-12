@@ -227,7 +227,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       ])
       .join(" "),
   );
-  const questionTextAlign = promptDirection === "rtl" ? "text-right" : "text-left";
+  // SCIENT-FORK:START — text lines up with the question set's direction, even on a line whose own
+  // `dir` differs, so the side is named here rather than taken from each element.
+  const questionTextAlign =
+    // oxlint-disable-next-line t3code/no-physical-direction-classes -- side chosen from promptDirection above
+    promptDirection === "rtl" ? "text-right" : "text-left";
+  // SCIENT-FORK:END
 
   return (
     <Collapsible
@@ -406,7 +411,7 @@ function OptionRadio({ checked }: { checked: boolean }) {
       )}
     >
       {checked ? (
-        <span className="-inset-px absolute flex items-center justify-center rounded-full bg-primary before:size-2 before:rounded-full before:bg-primary-foreground sm:before:size-1.5" />
+        <span className="-inset-px absolute flex items-center justify-center rounded-full bg-primary before:size-2 before:rounded-full before:bg-primary-foreground sm:before:size-1.5 forced-colors:bg-[Highlight]" />
       ) : null}
     </span>
   );

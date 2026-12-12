@@ -15,7 +15,7 @@ import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 
 import {
   browserSurfaceElementId,
@@ -390,8 +390,6 @@ export function HostedBrowserWebview(props: {
   const wrapperStyle = resolveHostedBrowserWebviewWrapperStyle({
     active,
     renderingActive,
-    // Electron 43 can permanently blank a macOS webview after `visibility: hidden`.
-    keepPaintableWhenInactive: isMacPlatform(navigator.platform),
     cornerRadius: presentation.cornerRadius,
     zIndex: presentation.zIndex,
     rect: lastRect,
@@ -460,7 +458,7 @@ export function HostedBrowserWebview(props: {
             }
             aria-hidden={active ? undefined : true}
             className={cn(
-              "absolute top-0 left-0 flex overflow-hidden bg-white",
+              "absolute top-0 start-0 flex overflow-hidden bg-white",
               active && !layout.fillsPanel && "ring-1 ring-border/70 shadow-sm",
             )}
             style={{

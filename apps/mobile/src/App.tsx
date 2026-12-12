@@ -52,8 +52,6 @@ import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./
 import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
-import { environmentCatalog } from "./connection/catalog";
-import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
 import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
@@ -83,6 +81,9 @@ import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
+// SCIENT-FORK:START — Scient Accounts: texted codes are counted across every known server.
+import { TextedCodeSteps } from "./features/threads/TextedCodeSteps";
+// SCIENT-FORK:END
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
@@ -122,9 +123,7 @@ if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();
 }
 
-void SplashScreen.preventAutoHideAsync().catch(() => {});
 void hydrateWorkspaceSelections();
-prewarmDpopProofKeyPair();
 
 const linkingConfig = {
   initialRouteName: "Home",
@@ -228,10 +227,6 @@ function installForegroundReturns(): () => void {
 }
 
 const appServiceDisposers = [
-  // Building the connection runtime connects every saved environment. Starting here rather than at
-  // the first screen read lets the handshakes, several round trips on a slow network, overlap the
-  // first render instead of following it.
-  appAtomRegistry.mount(environmentCatalog.catalogValueAtom),
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
   subscribeComposerDraftModelReconciliation({
@@ -337,6 +332,9 @@ function AppContent() {
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />
+      {/* SCIENT-FORK:START — Scient Accounts: texted codes are counted across every known server. */}
+      <TextedCodeSteps />
+      {/* SCIENT-FORK:END */}
       <GestureHandlerRootView
         className="flex-1"
         onTouchStartCapture={perfProbe?.touchStart}

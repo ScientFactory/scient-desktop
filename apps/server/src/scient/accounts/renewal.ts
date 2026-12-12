@@ -4,7 +4,7 @@ import {
   type AccountSummary,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { attemptKeys, signInHeld, signInStopped } from "@t3tools/shared/scientAccountSignIn";
+import { loginHeld, loginIndex, signInStopped } from "@t3tools/shared/scientAccountSignIn";
 import { siteUnder } from "@t3tools/shared/scientSiteMatch";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -16,7 +16,9 @@ import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../../serverActivation.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
+import { signedOutOnPurpose } from "./AccountDecisions.ts";
 import { AccountsService } from "./AccountsService.ts";
+import { recordRenewal } from "./agent/guardedSignIn.ts";
 import { renewAccount, worthChecking } from "./checkAccounts.ts";
 import { mayAskCode, personActive, type SignInFactor } from "./signInCodes.ts";
 import { signedOutHere } from "./signOuts.ts";
@@ -61,21 +63,22 @@ export function pinWaitsOf(
 }
 
 /**
- * The rows due a turn, most overdue first. A row whose stop has lifted is due at once, by the
- * stop's own timing, unless renewal already tried it since; a held row isn't due; any other is
- * due a day after its last look or renewal, or, never seen, once it has been used. Google is left
- * to Google. Rows with uses come first, then the longest unseen.
+ * The rows due a turn, most overdue first. A row whose login any copy holds (`loginHeld`) isn't
+ * due; one whose own stop has lifted is due at once unless renewal tried it since; any other a day
+ * after its own last look or renewal, or, never seen, once used. Google is left to Google. Rows
+ * with uses come first, then the longest unseen.
  */
 export function dueRenewals(
   accounts: ReadonlyArray<AccountSummary>,
   now: number,
   renewedAt: Readonly<Record<string, string>>,
 ) {
+  const logins = loginIndex(accounts);
   const due = (account: AccountSummary) => {
+    if (loginHeld(account, logins.of(account).newest, now)) return false;
     const renewed = renewedOf(account, renewedAt);
     const { signIn } = account;
     if (signIn === undefined) return account.lastUsedAt !== undefined && now - renewed >= DUE_MS;
-    if (signInHeld(account, now)) return false;
     if (signInStopped(signIn) && renewed < Date.parse(signIn.at)) return true;
     return now - Math.max(Date.parse(signIn.at), renewed) >= DUE_MS;
   };
@@ -113,13 +116,9 @@ export function renewalTurn(input: {
   /** The last turn went to a row a pinned task waits on. */
   readonly pinWaitedLast?: boolean;
 }) {
-  // A login that keeps one session is only looked at: signing in would end the person's own.
-  const keyOf = attemptKeys(input.accounts);
-  const oneSession = (account: AccountSummary) =>
-    input.accounts.some(
-      (row) =>
-        keyOf(row) === keyOf(account) && row.details.kind === "website" && row.details.oneSession,
-    );
+  // Judged across the login's copies, as the engine does: a hold on any copy holds them all, and
+  // one keeping a single session is only looked at, since signing in would end the person's own.
+  const logins = loginIndex(input.accounts);
   // A deferred row stays waiting through a look that couldn't tell (the site unreachable).
   const waiting =
     input.personActive && input.renewAutomatically
@@ -129,8 +128,8 @@ export function renewalTurn(input: {
             (account.signIn?.state === "signed-out" ||
               account.signIn?.state === "unknown" ||
               account.signIn?.state === "needs-you") &&
-            !signInHeld(account, input.now) &&
-            !oneSession(account),
+            !loginHeld(account, logins.of(account).newest, input.now) &&
+            !logins.of(account).oneSession,
         )
       : [];
   const pinWaited = input.accounts
@@ -142,7 +141,7 @@ export function renewalTurn(input: {
         account.details.kind === "website" &&
         !googleRow(account) &&
         worthChecking(account) &&
-        !signInHeld(account, input.now) &&
+        !loginHeld(account, logins.of(account).newest, input.now) &&
         (renewed < Date.parse(since) || input.now - renewed >= PIN_WAIT_LOOK_MS)
       );
     })
@@ -160,7 +159,7 @@ export function renewalTurn(input: {
     ...(input.pinWaitedLast === true ? [...due, ...pinWaited] : [...pinWaited, ...due]),
   ].filter((account) => !listed.has(account.accountId) && listed.add(account.accountId));
   return rows.map((account) => {
-    const kept = oneSession(account);
+    const kept = logins.of(account).oneSession;
     const away = !input.personActive && mayAskCode(input.factors[account.accountId]);
     return {
       account,
@@ -187,6 +186,8 @@ export const accountRenewalLayer = Layer.effectDiscard(
     const misses = new Map<AccountId, number>();
     /** The last turn went to a row a pinned task waits on: the next gives a due renewal its turn. */
     let pinWaitedLast = false;
+    /** Rows whose signed-out spell already reported that the setting stopped their renewal. */
+    const blocked = new Set<AccountId>();
     const turn = Effect.gen(function* () {
       const accounts = yield* AccountsService;
       // Unattended: never opens a store whose key would ask the person. Closed, the turn waits for
@@ -195,6 +196,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         yield* accounts.changes.pipe(Stream.take(1), Stream.runDrain, Effect.timeoutOption(TURN));
       const snapshot = yield* accounts.snapshot;
       const now = yield* Clock.currentTimeMillis;
+      const renewAutomatically = yield* accounts.renewAutomatically;
       const pins = yield* accounts.taskPins;
       const pinWaits = pins.some((pin) => pin.waiting !== undefined)
         ? pinWaitsOf(pins, (yield* (yield* ScheduledTaskService).list()).tasks)
@@ -206,7 +208,7 @@ export const accountRenewalLayer = Layer.effectDiscard(
         deferred: new Set(yield* accounts.deferredRenewals),
         personActive: yield* personActive,
         factors: yield* accounts.signInFactors,
-        renewAutomatically: yield* accounts.renewAutomatically,
+        renewAutomatically,
         pinWaits,
         pinWaitedLast,
       });
@@ -214,6 +216,22 @@ export const accountRenewalLayer = Layer.effectDiscard(
         if (yield* signedOutHere(account)) continue;
         pinWaitedLast = pinWait === true;
         const seen = yield* renewAccount(account, yield* environment.getEnvironmentId, lookOnly);
+        // Found signed out with a password it would have typed: the person's setting stopped it,
+        // once per signed-out spell. Nothing was sent, so it is no attempt.
+        if (
+          !renewAutomatically &&
+          seen === "signed-out" &&
+          account.secrets.password !== undefined &&
+          !signedOutOnPurpose(account.signIn)
+        ) {
+          if (!blocked.has(account.accountId))
+            yield* recordRenewal(
+              account,
+              { trigger: "background", outcome: "blocked_by_policy" },
+              false,
+            );
+          blocked.add(account.accountId);
+        } else if (seen !== undefined && seen !== "unknown") blocked.delete(account.accountId);
         const looked = seen !== undefined;
         const after = (yield* accounts.snapshot).accounts.find(
           (row) => row.accountId === account.accountId,

@@ -997,7 +997,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const pathDirectories = yield* Effect.forEach(
     [
       ...xmlSafeInstallerDirectories,
-      // SCIENT-FORK: the service runs Scient's entry through this Node, not the CLI executable.
+      // SCIENT-FORK: the service runs Scient's entry through this Node, not the CLI executable,
+      // so the runtime an npm launcher ran from its default home never lands on this PATH.
       ...(serviceNodePath === undefined ? [] : [path.dirname(serviceNodePath)]),
       "/opt/homebrew/bin",
       "/usr/local/bin",

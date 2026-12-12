@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), load: vi.fn(), windows: [] as unknown[] }));
+const mocks = vi.hoisted(() => ({ read: vi.fn(), windows: [] as unknown[] }));
 vi.mock("./localConversationPreview.ts", async (original) => ({
   ...(await original<typeof import("./localConversationPreview.ts")>()),
   readLocalConversationPreview: mocks.read,
@@ -16,14 +16,14 @@ vi.mock("electron", async () => {
     destroyed = false;
     readonly webContents = Object.assign(new Emitter(), {
       mainFrame: {},
-      setWindowOpenHandler: vi.fn(),
+      setWindowOpenHandler() {},
       session: {
-        setPermissionCheckHandler: vi.fn(),
-        setPermissionRequestHandler: vi.fn(),
-        webRequest: { onBeforeRequest: vi.fn() },
+        setPermissionCheckHandler() {},
+        setPermissionRequestHandler() {},
+        webRequest: { onBeforeRequest() {} },
       },
     });
-    readonly urls: string[] = [];
+    html = "";
     readonly options: unknown;
     constructor(options: unknown) {
       super();
@@ -31,16 +31,17 @@ vi.mock("electron", async () => {
       mocks.windows.push(this);
     }
     setMenu() {}
-    readonly setResizable = vi.fn();
-    readonly setContentSize = vi.fn();
+    setResizable() {}
+    setContentSize() {}
     isDestroyed() {
       return this.destroyed;
     }
     async loadURL(url: string) {
-      this.urls.push(decodeURIComponent(url));
-      await mocks.load();
+      this.html = decodeURIComponent(url);
     }
-    show() {}
+    show() {
+      if (mocks.read.mock.calls.length > 0) this.emit("preview");
+    }
     close() {
       if (this.destroyed) return;
       this.destroyed = true;
@@ -66,13 +67,18 @@ interface FakeWindow extends NodeEvents.EventEmitter {
       partition: string;
     };
   };
-  urls: string[];
+  html: string;
   close(): void;
 }
 let directory: string;
 let file: string;
 let identity: { dev: string; ino: string; size: string; mtimeNs: string };
 const window = () => mocks.windows[0] as FakeWindow;
+async function expectShown(text: string) {
+  const view = window();
+  await new Promise<void>((resolve) => view.once("preview", resolve));
+  expect(view.html).toContain(text);
+}
 const action = (
   value: string,
   sender: object = window().webContents,
@@ -83,8 +89,6 @@ const action = (
 beforeEach(async () => {
   mocks.windows.length = 0;
   mocks.read.mockReset();
-  mocks.load.mockReset();
-  mocks.load.mockResolvedValue(undefined);
   directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-local-review-"));
   file = NodePath.join(directory, "test.scic");
   await NodeFSP.writeFile(file, "fixture");
@@ -124,21 +128,21 @@ describe("focused local conversation window", () => {
       }),
     );
     const result = reviewOpenedConversation(file);
-    await vi.waitFor(() => expect(window().urls.at(-1)).toContain('id="continue"'));
+    await expectShown('id="continue"');
     action("continue");
     expect(await result).toEqual(identity);
   });
   it("read-only mode cannot initiate an import, even through its action channel", async () => {
     const result = reviewOpenedConversation(file, true);
-    await vi.waitFor(() => expect(window().urls.at(-1)).toContain("Example"));
-    expect(window().urls.at(-1)).not.toContain('id="continue"');
+    await expectShown("Example");
+    expect(window().html).not.toContain('id="continue"');
     action("continue");
     action("cancel");
     expect(await result).toBeNull();
   });
   it("admits only an explicit action from its own main frame", async () => {
     const result = reviewOpenedConversation(file);
-    await vi.waitFor(() => expect(window().urls.at(-1)).toContain('id="continue"'));
+    await expectShown('id="continue"');
     expect(window().options.webPreferences).toMatchObject({
       sandbox: true,
       nodeIntegration: false,
@@ -153,34 +157,36 @@ describe("focused local conversation window", () => {
     expect(ipcMain.listenerCount("scient:conversation-review-action")).toBe(0);
   });
   it("cancels pending reads when the window closes", async () => {
-    mocks.read.mockImplementation(
-      (_path, signal: AbortSignal) =>
-        new Promise((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
-        }),
-    );
+    const reading = Promise.withResolvers<AbortSignal>();
+    mocks.read.mockImplementation((_path, signal: AbortSignal) => {
+      reading.resolve(signal);
+      return new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+      });
+    });
     const result = reviewOpenedConversation(file);
-    await vi.waitFor(() => expect(mocks.read).toHaveBeenCalledOnce());
+    const signal = await reading.promise;
+    expect(mocks.read).toHaveBeenCalledOnce();
     action("cancel");
     expect(await result).toBeNull();
-    expect(mocks.read.mock.calls[0]![1].aborted).toBe(true);
+    expect(signal.aborted).toBe(true);
   });
   it("refuses a changed file after preview", async () => {
     const result = reviewOpenedConversation(file);
-    await vi.waitFor(() => expect(window().urls.at(-1)).toContain('id="continue"'));
+    await expectShown('id="continue"');
     await NodeFSP.writeFile(file, "different file contents");
     action("continue");
-    await vi.waitFor(() => expect(window().urls.at(-1)).toContain("file changed"));
-    expect(window().urls.at(-1)).not.toContain('id="continue"');
+    await expectShown("file changed");
+    expect(window().html).not.toContain('id="continue"');
     action("cancel");
     expect(await result).toBeNull();
   });
   it("errors never expose an import action or raw parser error", async () => {
     mocks.read.mockRejectedValue(new Error("secret /private/path"));
     const result = reviewOpenedConversation(file);
-    await vi.waitFor(() => expect(window().urls.at(-1)).toContain("could not safely preview"));
-    expect(window().urls.at(-1)).not.toContain("/private/path");
-    expect(window().urls.at(-1)).not.toContain('id="continue"');
+    await expectShown("could not safely preview");
+    expect(window().html).not.toContain("/private/path");
+    expect(window().html).not.toContain('id="continue"');
     action("cancel");
     expect(await result).toBeNull();
   });

@@ -31,7 +31,11 @@
     "scripts/dev-identity.mjs",
     "apps/server/src/scient/extensions/connectors/connectorKeyMigration.ts",
     "apps/server/src/scient/extensions/connectors/connectorKeyMigration.test.ts",
-    "apps/server/src/sign-in-codes-worker.ts"
+    "apps/server/src/sign-in-codes-worker.ts",
+    "apps/server/src/telemetry/AccountCredentialAnalytics.ts",
+    "apps/server/src/telemetry/AccountCredentialAnalytics.test.ts",
+    "apps/server/src/telemetry/CredentialInventories.ts",
+    "apps/server/src/telemetry/CredentialInventories.test.ts"
   ],
   "accountsDiffSignals": [
     "scient/accounts",
@@ -136,6 +140,16 @@
       "path": "apps/mobile/src/features/home/HomeScreen.tsx",
       "anchor": "placement=\"empty-home\"",
       "purpose": "Home shows sign-ins waiting with no chat in the list, on an empty home and on an empty filtered list."
+    },
+    {
+      "path": "apps/mobile/src/App.tsx",
+      "anchor": "<TextedCodeSteps />",
+      "purpose": "The phone counts texted code steps on every known server, whatever Home or the screen shows."
+    },
+    {
+      "path": "apps/mobile/vite.config.ts",
+      "anchor": "\"src/features/threads/TextedCodeSteps.test.tsx\",",
+      "purpose": "Run the texted code steps test in the React test project."
     },
     {
       "path": "apps/server/src/orchestration-v2/runtimeLayer.ts",
@@ -576,7 +590,7 @@
     },
     {
       "path": "apps/server/src/telemetry/ScientFeatureUsage.ts",
-      "anchor": "[WS_METHODS.accountsSave]: () => use(\"accounts.save\")",
+      "anchor": "[WS_METHODS.accountsRemove]: () => use(\"accounts.remove\")",
       "purpose": "Count Accounts and paper actions as Scient feature use in analytics, with no account details."
     },
     {

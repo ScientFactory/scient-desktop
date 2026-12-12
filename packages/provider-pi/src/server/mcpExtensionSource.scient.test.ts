@@ -44,7 +44,16 @@ type RequestContext = Parameters<ContextHook>[1] & {
   model: { provider: string; contextWindow: number; maxTokens: number };
 };
 
-async function loadContextGuard(source = PI_T3_MCP_EXTENSION_SOURCE, contextWindow = 100_000) {
+function compileExtension(source: string) {
+  const executable = NodeModule.stripTypeScriptTypes(
+    source.replace(/^import .*;$/gm, "").replace("export default async function", "async function"),
+  );
+  return new NodeVM.Script(`${executable}\nt3McpExtension(pi)`);
+}
+
+const defaultExtension = compileExtension(PI_T3_MCP_EXTENSION_SOURCE);
+
+async function loadContextGuard(extension = defaultExtension) {
   const handlers = new Map<string, ContextHook[]>();
   const commands = new Map<string, Parameters<ContextApi["registerCommand"]>[1]>();
   const compactions: Array<Parameters<RequestContext["compact"]>[0]> = [];
@@ -56,7 +65,7 @@ async function loadContextGuard(source = PI_T3_MCP_EXTENSION_SOURCE, contextWind
   let aborts = 0;
   let nativeTokens: number | undefined;
   const ctx: RequestContext = {
-    model: { provider: "anthropic", contextWindow, maxTokens: 65_536 },
+    model: { provider: "anthropic", contextWindow: 100_000, maxTokens: 65_536 },
     getContextUsage: () => (nativeTokens === undefined ? undefined : { tokens: nativeTokens }),
     compact: (options) => compactions.push(options),
     abort: () => {
@@ -64,10 +73,7 @@ async function loadContextGuard(source = PI_T3_MCP_EXTENSION_SOURCE, contextWind
     },
     ui: { notify: (message, kind) => notices.push({ message, kind }) },
   };
-  const executable = NodeModule.stripTypeScriptTypes(
-    source.replace(/^import .*;$/gm, "").replace("export default async function", "async function"),
-  );
-  await NodeVM.runInNewContext(`${executable}\nt3McpExtension(pi)`, {
+  await extension.runInNewContext({
     TextEncoder,
     process: { env: {} },
     pi: {
@@ -152,6 +158,14 @@ const dataLines = (value: unknown, eol = "\n") =>
     .split("\n")
     .map((line) => `data: ${line}`)
     .join(eol);
+
+function startSession(bridge: Awaited<ReturnType<typeof loadMcpBridge>>) {
+  return bridge.handlers.get("session_start")!(
+    { systemPrompt: "" },
+    { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+  );
+}
+
 describe("Pi Scient connectors", () => {
   const linear = {
     serverName: "linear",
@@ -177,10 +191,7 @@ describe("Pi Scient connectors", () => {
       toolSearchAvailable: true,
       connectors: [linear, notion],
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-    );
+    await startSession(bridge);
     assert.deepEqual(
       bridge.tools.map((tool) => [tool.name, tool.exposure]),
       [
@@ -319,9 +330,10 @@ describe("Pi Scient connectors", () => {
     ];
     const first = await loadMcpBridge({ modern: true, connectors: [longServer] });
     const second = await loadMcpBridge({ modern: true, connectors: [longServer] });
-    assert.deepEqual(connectorNames(first), expected);
+    const names = connectorNames(first);
+    assert.deepEqual(names, expected);
     assert.deepEqual(connectorNames(second), expected);
-    for (const name of expected) {
+    for (const name of names) {
       assert.equal(name.length, 64);
       assert.match(name, VALID_TOOL_NAME);
     }
@@ -350,10 +362,7 @@ describe("Pi Scient connectors", () => {
         },
       ],
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-    );
+    await startSession(bridge);
     const names = connectorNames(bridge);
     assert.lengthOf(names, 4);
     for (const name of names) assert.include(bridge.getActiveTools(), name);
@@ -381,10 +390,7 @@ describe("Pi Scient connectors", () => {
         notion,
       ],
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-    );
+    await startSession(bridge);
     const names = bridge.tools.map((tool) => tool.name);
     assert.includeMembers(names, [
       "orchestrator_capabilities",
@@ -421,6 +427,14 @@ describe("Pi settings servers", () => {
     tools: [{ name: "search", description: "Search the lab." }],
   };
 
+  const labWithKey = (key: string) => ({
+    type: "http",
+    serverName: lab.serverName,
+    url: lab.url,
+    headers: { "X-Lab-Key": key },
+    secrets: [key],
+  });
+
   it("reaches a URL server with its own headers, never the session bearer, and deletes its file", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
@@ -429,10 +443,7 @@ describe("Pi settings servers", () => {
       ],
       servers: [lab],
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-    );
+    await startSession(bridge);
     const output = await bridge.tools
       .find((tool) => tool.name === "lab__search")!
       .execute("settings-call", {});
@@ -480,10 +491,7 @@ describe("Pi settings servers", () => {
       ],
     });
     try {
-      await bridge.handlers.get("session_start")!(
-        { systemPrompt: "" },
-        { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-      );
+      await startSession(bridge);
       const output = await bridge.tools
         .find((tool) => tool.name === "papers__whoami")!
         .execute("settings-call", {});
@@ -563,20 +571,11 @@ describe("Pi settings servers", () => {
     };
     const bridge = await loadMcpBridge({
       modern: true,
-      settingsServers: [
-        {
-          type: "http",
-          serverName: "lab",
-          url: lab.url,
-          headers: { "X-Lab-Key": key },
-          secrets: [key],
-        },
-      ],
+      settingsServers: [labWithKey(key)],
       servers: [echo],
       respond: (message, request) => {
         if (request.url !== lab.url || request.method !== "tools/call") return undefined;
-        const called = (JSON.stringify(message).includes("broken") ? "broken" : "search") as string;
-        return called === "broken"
+        return JSON.stringify(message).includes("broken")
           ? new Response(`bad key ${key}`, { status: 401 })
           : Response.json({
               jsonrpc: "2.0",
@@ -588,10 +587,7 @@ describe("Pi settings servers", () => {
             });
       },
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-    );
+    await startSession(bridge);
     const search = bridge.tools.find((tool) => tool.name === "lab__search")!;
     assert.equal(search.description, "Search the lab with key [REDACTED].");
     const output = await search.execute("settings-call", {});
@@ -628,15 +624,7 @@ describe("Pi settings servers", () => {
     };
     const bridge = await loadMcpBridge({
       modern: true,
-      settingsServers: [
-        {
-          type: "http",
-          serverName: "lab",
-          url: lab.url,
-          headers: { "X-Lab-Key": key },
-          secrets: [key],
-        },
-      ],
+      settingsServers: [labWithKey(key)],
       servers: [{ ...lab, tools: [] }],
       respond: (message, request) => {
         if (request.url !== lab.url) return undefined;
@@ -661,10 +649,7 @@ describe("Pi settings servers", () => {
         return Response.json({ ...message, result: results[called.slice("lab:".length)] });
       },
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-    );
+    await startSession(bridge);
     const registered = bridge.tools.filter((tool) => tool.name.startsWith("lab__"));
     assert.deepEqual(
       registered.map(({ name }) => name),
@@ -716,10 +701,7 @@ describe("Pi settings servers", () => {
         });
       },
     });
-    await bridge.handlers.get("session_start")!(
-      { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-    );
+    await startSession(bridge);
     const registered = bridge.tools.filter((tool) => tool.name.startsWith("lab__"));
     assert.deepEqual(
       registered.map(({ name, description }) => [name, description]),
@@ -1188,7 +1170,7 @@ describe("loaded native Pi serialized request guard", () => {
         assert.notProperty(launch.env, "T3_MCP_BEARER_TOKEN");
         assert.include(launch.args, extensionPath);
         const source = yield* fs.readFileString(extensionPath);
-        const h = yield* Effect.promise(() => loadContextGuard(source));
+        const h = yield* Effect.promise(() => loadContextGuard(compileExtension(source)));
         h.setNativeTokens(80_000);
         assert.equal(
           decodeBudget(h.request({ messages: [], max_tokens: 50_000 })).max_tokens,
@@ -1200,6 +1182,9 @@ describe("loaded native Pi serialized request guard", () => {
 });
 
 describe("native Pi Scient awareness channel", () => {
+  const hostInstructions = "## Scient orchestration\nUse the Scient capability catalog.";
+  const extension = compileExtension(makePiMcpExtensionSource(hostInstructions));
+
   it.each(
     [false, true].map((mcpAvailable) => ({
       caseTitle: `appends exact awareness through before_agent_start with MCP ${mcpAvailable}`,
@@ -1217,13 +1202,7 @@ describe("native Pi Scient awareness channel", () => {
         ? { T3_MCP_URL: "http://127.0.0.1:43123/mcp", T3_MCP_BEARER_TOKEN: "synthetic-token" }
         : {}),
     };
-    const hostInstructions = "## Scient orchestration\nUse the Scient capability catalog.";
-    const source = NodeModule.stripTypeScriptTypes(
-      makePiMcpExtensionSource(hostInstructions)
-        .replace(/^import .*;$/gm, "")
-        .replace("export default async function", "async function"),
-    );
-    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    await extension.runInNewContext({
       process: { env },
       pi: {
         on: (name: string, handler: Hook) => handlers.set(name, handler),
@@ -1231,7 +1210,6 @@ describe("native Pi Scient awareness channel", () => {
       },
     });
     const hook = handlers.get("before_agent_start");
-    assert.isDefined(hook);
     if (!hook) throw new Error("Missing native system prompt hook");
     const prompt = hook({ systemPrompt: "Native model instructions" })?.systemPrompt ?? "";
     assert.include(prompt, "Native model instructions\n\nScient orchestration guidance fixture");

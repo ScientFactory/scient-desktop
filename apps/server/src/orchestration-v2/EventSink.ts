@@ -46,6 +46,7 @@ import {
   NodeId,
   type ProjectId,
   type ScientConversationFork,
+  ProviderUserInputAnswers,
   ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
@@ -315,6 +316,7 @@ export interface EventSinkV2Shape {
     readonly conversationFork?: ScientConversationFork;
     // SCIENT-FORK:END
     readonly cancelUnsettledEffects?: {
+      readonly threadIds?: ReadonlyArray<ThreadId>;
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
     };
@@ -505,6 +507,62 @@ const layerBase: Layer.Layer<
         // SCIENT-FORK:END
       });
 
+    // Live adapters report a resolved question from their own pending copy, which
+    // never carries the user's answer. Keep the answer the orchestrator recorded.
+    const decodeStoredAnswers = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(ProviderUserInputAnswers),
+    );
+    // The enclosing write span already traces this projection bookkeeping.
+    const keepRecordedAnswer = Effect.fnUntraced(function* (
+      event: OrchestrationV2DomainEvent,
+    ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
+      if (
+        event.type === "runtime-request.updated" &&
+        event.payload.kind === "user_input" &&
+        event.payload.answers === undefined
+      ) {
+        const rows = yield* sql<{ readonly answers: string | null }>`
+          SELECT json_extract(payload_json, '$.answers') AS answers
+          FROM orchestration_v2_projection_runtime_requests
+          WHERE thread_id = ${event.threadId} AND runtime_request_id = ${event.payload.id}
+        `;
+        const stored = rows[0]?.answers;
+        if (stored != null) {
+          const answers = yield* decodeStoredAnswers(stored);
+          return { ...event, payload: { ...event.payload, answers } };
+        }
+      }
+      // SCIENT-FORK: retainCommittedQuestionAnswers already checks native callbacks
+      // during lifecycle writes. Only a provider without a native item needs this fallback.
+      if (
+        event.type === "turn-item.updated" &&
+        event.payload.type === "user_input_request" &&
+        event.payload.nativeItemRef === null &&
+        event.payload.status === "completed" &&
+        event.payload.questionAnswer === undefined
+      ) {
+        const current = yield* projectionStore.getTurnItem({
+          threadId: event.payload.threadId,
+          itemId: event.payload.id,
+        });
+        if (
+          current?.type === "user_input_request" &&
+          current.nativeItemRef === null &&
+          current.runId === event.payload.runId &&
+          current.nodeId === event.payload.nodeId &&
+          current.providerTurnId === event.payload.providerTurnId &&
+          current.providerThreadId === event.payload.providerThreadId &&
+          current.questionAnswer?.requestId === event.payload.requestId
+        ) {
+          return {
+            ...event,
+            payload: { ...event.payload, questionAnswer: current.questionAnswer },
+          };
+        }
+      }
+      return event;
+    });
+
     const normalizeEvents = (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
@@ -520,7 +578,8 @@ const layerBase: Layer.Layer<
       const consumeSourcePlan = makeSourcePlanConsumer({ sql, projectionStore });
       return Effect.gen(function* () {
         const normalized: OrchestrationV2DomainEvent[] = [];
-        for (const event of events) {
+        for (const input of events) {
+          const event = yield* keepRecordedAnswer(input);
           // SCIENT-FORK: forks showing what this event rewrites keep the stored version.
           yield* freezeShownHistory(sql, event);
           const positioned = yield* event.type === "turn-item.updated"
@@ -1005,6 +1064,12 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (commandId: CommandId) {
         const existing = yield* commandReceipts.getByCommandId(commandId);
         if (Option.isNone(existing)) {
+          const projectExisting = yield* commandReceipts.getProjectByCommandId(commandId);
+          if (Option.isSome(projectExisting)) {
+            return yield* Effect.fail(
+              `Command ${commandId} was already used by a project command.` as const,
+            );
+          }
           return yield* Effect.die(
             new Error(`Command receipt ${commandId} disappeared during its transaction.`),
           );
@@ -1179,14 +1244,15 @@ const layerBase: Layer.Layer<
           let cancelledEffectIds: ReadonlyArray<string> = [];
           const cancellation = input.cancelUnsettledEffects;
           if (cancellation !== undefined) {
-            const affectedThreadIds = new Set([input.threadId]);
+            const affectedThreadIds = new Set([input.threadId, ...(cancellation.threadIds ?? [])]);
             for (const { event } of storedEvents) {
               if (event.type === "thread.deleted") affectedThreadIds.add(event.threadId);
             }
-            const cancellations = yield* Effect.forEach(affectedThreadIds, (threadId) =>
-              effectOutbox.cancelUnsettled({ threadId, ...cancellation }),
-            );
-            cancelledEffectIds = cancellations.flat();
+            cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
+              threadId: input.threadId,
+              ...cancellation,
+              threadIds: [...affectedThreadIds],
+            });
           }
           // SCIENT-FORK:END
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };

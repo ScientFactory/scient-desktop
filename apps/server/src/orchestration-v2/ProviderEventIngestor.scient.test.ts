@@ -45,10 +45,17 @@ const layerTest = Layer.mergeAll(
   database,
   stores,
   sink,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   ProviderEventIngestor.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(instances, stores, sink, IdAllocator.layer, ThreadCommandExecutor.layer, git),
+      Layer.mergeAll(
+        instances,
+        stores,
+        sink,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+        ThreadCommandExecutor.layer,
+        git,
+      ),
     ),
   ),
 );
@@ -58,10 +65,19 @@ const layerWithExecutor = Layer.mergeAll(
   database,
   stores,
   sink,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   executor,
   ProviderEventIngestor.layer.pipe(
-    Layer.provide(Layer.mergeAll(instances, stores, sink, IdAllocator.layer, executor, git)),
+    Layer.provide(
+      Layer.mergeAll(
+        instances,
+        stores,
+        sink,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+        executor,
+        git,
+      ),
+    ),
   ),
 );
 

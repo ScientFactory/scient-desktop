@@ -33,6 +33,7 @@ import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfig
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
+import * as DesktopClockFormat from "../../app/DesktopClockFormat.ts";
 import * as DesktopCustomFrontend from "../../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
@@ -64,6 +65,7 @@ import {
   openComputerControlPermissionPane,
 } from "../../scient/computerControl/computerControlPermissions.ts";
 // SCIENT-FORK:END
+import { pickCustomFrontend } from "../../window/DesktopFrontendPicker.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
@@ -179,6 +181,20 @@ export const restoreBundledFrontend = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const chooseCustomFrontend = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.CHOOSE_CUSTOM_FRONTEND_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.window.chooseCustomFrontend")(function* () {
+    const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    yield* pickCustomFrontend(
+      settings.get.pipe(Effect.map((current) => current.customFrontend)),
+      frontend.choose,
+    );
+  }),
+});
+
 export const getAppBranding = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_APP_BRANDING_CHANNEL,
   result: Schema.NullOr(DesktopAppBrandingSchema),
@@ -225,7 +241,11 @@ export const getSystemLocale = DesktopIpc.makeSyncIpcMethod({
   result: Schema.String,
   handler: Effect.fn("desktop.ipc.window.getSystemLocale")(function* () {
     const electronApp = yield* ElectronApp.ElectronApp;
-    return yield* electronApp.systemLocale;
+    const clockFormat = yield* DesktopClockFormat.DesktopClockFormat;
+    const locale = yield* electronApp.systemLocale;
+    return clockFormat.hourCycle
+      ? ElectronApp.toSystemLocaleTag(locale, clockFormat.hourCycle)
+      : locale;
   }),
 });
 
@@ -244,21 +264,6 @@ export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getPreferredSystemLanguages")(function* () {
     const electronApp = yield* ElectronApp.ElectronApp;
     return yield* electronApp.preferredSystemLanguages;
-  }),
-});
-
-export const getWindowFullscreenState = DesktopIpc.makeSyncIpcMethod({
-  channel: IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
-  result: Schema.Boolean,
-  // SCIENT-FORK:START — each app window reports its own fullscreen state.
-  handler: Effect.fn("desktop.ipc.window.getWindowFullscreenState")(function* (event) {
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const senderWindow = yield* appWindowForSender(electronWindow, event?.sender?.id);
-    const window = Option.isSome(senderWindow)
-      ? senderWindow
-      : yield* electronWindow.currentMainOrFirst;
-    // SCIENT-FORK:END
-    return Option.isSome(window) && window.value.isFullScreen();
   }),
 });
 
@@ -561,23 +566,47 @@ export const readMedia = DesktopIpc.makeIpcMethod({
     return yield* Effect.tryPromise({
       try: async () => {
         // Like an <img>, send the session's cookies.
-        const response = await session.fetch(url, { credentials: "include" });
+        const abort = new AbortController();
+        const response = await session.fetch(url, {
+          credentials: "include",
+          signal: abort.signal,
+        });
         const mimeType = response.headers.get("content-type") ?? "";
         if (!response.ok || !response.body) {
           await response.body?.cancel();
           return { status: response.status, mimeType, data: new Uint8Array() };
         }
         // The whole body crosses IPC, so stop before a huge file can exhaust main-process memory.
+        // Aborting closes the connection; cancelling the body alone leaves it open in session.fetch.
+        const tooLarge = async () => {
+          abort.abort();
+          await response.body?.cancel().catch(() => undefined);
+          return { status: 413, mimeType, data: new Uint8Array() };
+        };
+        const declared = Number(response.headers.get("content-length") ?? "");
+        if (declared > READ_MEDIA_MAX_BYTES) return await tooLarge();
+        // Fill one buffer of the declared size so the file is held once, not as chunks plus a copy.
+        let buffer = Number.isSafeInteger(declared) && declared > 0 ? Buffer.alloc(declared) : null;
         const chunks: Uint8Array[] = [];
         let size = 0;
         for await (const chunk of response.body) {
-          size += chunk.byteLength;
-          if (size > READ_MEDIA_MAX_BYTES) {
-            return { status: 413, mimeType, data: new Uint8Array() };
+          if (size + chunk.byteLength > READ_MEDIA_MAX_BYTES) return await tooLarge();
+          if (buffer && size + chunk.byteLength <= buffer.byteLength) {
+            buffer.set(chunk, size);
+          } else {
+            // A decoded body can outgrow its Content-Length (gzip); collect the rest as chunks.
+            if (buffer) chunks.push(buffer.subarray(0, size));
+            buffer = null;
+            chunks.push(chunk);
           }
-          chunks.push(chunk);
+          size += chunk.byteLength;
         }
-        return { status: response.status, mimeType, data: Buffer.concat(chunks) };
+        const data = buffer
+          ? size === buffer.byteLength
+            ? buffer
+            : Buffer.from(buffer.subarray(0, size))
+          : Buffer.concat(chunks, size);
+        return { status: response.status, mimeType, data };
       },
       catch: (cause) => new MediaReadError({ message: "Could not read media.", cause }),
     }).pipe(Effect.orElseSucceed(() => null));

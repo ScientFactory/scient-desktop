@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { SCIENT_RELEASE_NOTES } from "./catalog";
 import {
+  formatScientReleaseMonth,
   resolveScientReleaseNotesDecision,
   sortScientReleaseNotes,
   validateScientReleaseNotesCatalog,
@@ -101,6 +102,10 @@ describe("Scient release-note presentation helpers", () => {
     const input = [release("2.9.0"), release("2.10.0")];
     expect(sortScientReleaseNotes(input).map((note) => note.version)).toEqual(["2.10.0", "2.9.0"]);
     expect(input.map((note) => note.version)).toEqual(["2.9.0", "2.10.0"]);
+  });
+
+  it("formats the release month in the interface language", () => {
+    expect(formatScientReleaseMonth("2030-03-04", "he")).toBe("מרץ 2030");
   });
 });
 

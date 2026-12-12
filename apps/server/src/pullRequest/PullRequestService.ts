@@ -271,6 +271,7 @@ export class PullRequestService extends Context.Service<
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
+      target?: { readonly repository: string | undefined }, // SCIENT-FORK: PR named by number.
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
@@ -1433,12 +1434,26 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
-  const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
+  // SCIENT-FORK:START — select a checkout only for a numbered PR. Creation must see the root.
+  const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId, target) =>
     listWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
-        // One of several tracked repositories is no default for a pull request named by number.
-        const own = supported.find((candidate) => candidate.project === root);
+        const repository = target?.repository?.toLowerCase();
+        const named =
+          repository === undefined
+            ? []
+            : supported.filter((candidate) => candidate.repository.toLowerCase() === repository);
+        if (new Set(named.map((candidate) => candidate.host)).size > 1) return undefined;
+        const sole =
+          target !== undefined &&
+          repository === undefined &&
+          root?.repositoryIdentity == null &&
+          supported.length === 1
+            ? supported[0]
+            : undefined;
+        const own = named[0] ?? supported.find((candidate) => candidate.project === root) ?? sole;
+        // SCIENT-FORK:END
         if (own === undefined) return root;
         const identity = own.project.repositoryIdentity;
         return identity == null || identity.provider === own.kind
@@ -2149,6 +2164,7 @@ export const make = Effect.gen(function* () {
     ...(changeRequest.autoMergeMethod === undefined
       ? {}
       : { autoMergeMethod: changeRequest.autoMergeMethod }),
+    ...(changeRequest.mergeQueue === undefined ? {} : { mergeQueue: changeRequest.mergeQueue }),
   });
 
   const summaryUncached: PullRequestService["Service"]["summary"] = (input) =>
@@ -2277,6 +2293,9 @@ export const make = Effect.gen(function* () {
             ...(changeRequest.autoMergeMethod === undefined
               ? {}
               : { autoMergeMethod: changeRequest.autoMergeMethod }),
+            ...(changeRequest.mergeQueue === undefined
+              ? {}
+              : { mergeQueue: changeRequest.mergeQueue }),
             ...(changeRequest.maintainerCanModify === undefined
               ? {}
               : { maintainerCanModify: changeRequest.maintainerCanModify }),
@@ -2583,21 +2602,20 @@ export const make = Effect.gen(function* () {
                           .removeAgentCreditsOnMerge,
                     ),
                     Effect.mapError(
-                      () =>
+                      (cause) =>
                         new PullRequestOperationError({
                           operation: "runAction",
                           detail: "Could not read merge settings.",
+                          cause,
                         }),
                     ),
                   )
                 : Effect.succeed(false);
             return pinnedHead(project, input, "runAction").pipe(
-              Effect.flatMap((expectedHeadSha) =>
-                Effect.map(mergeSettings, (removeAgentCreditsOnMerge) => ({
-                  expectedHeadSha,
-                  removeAgentCreditsOnMerge,
-                })),
-              ),
+              Effect.zipWith(mergeSettings, (expectedHeadSha, removeAgentCreditsOnMerge) => ({
+                expectedHeadSha,
+                removeAgentCreditsOnMerge,
+              })),
               Effect.flatMap(({ expectedHeadSha, removeAgentCreditsOnMerge }) =>
                 project.api
                   .runAction({
@@ -4152,9 +4170,7 @@ export const make = Effect.gen(function* () {
         return staleDiff.dropExpired;
       }),
     ),
-    Effect.flatMap((stale) =>
-      Effect.map(Cache.keys(diffCache), (keys) => stale + Array.from(keys).length),
-    ),
+    Effect.zipWith(Cache.keys(diffCache), (stale, keys) => stale + Array.from(keys).length),
     Effect.map((held) => {
       if (held > 0) armDiffSweep();
     }),
@@ -4251,9 +4267,7 @@ export const make = Effect.gen(function* () {
           number,
         })),
       } as unknown as PullRequestListStatsInput).pipe(
-        Effect.flatMap((result) =>
-          Clock.currentTimeMillis.pipe(Effect.map((at) => ({ result, at }))),
-        ),
+        Effect.zipWith(Clock.currentTimeMillis, (result, at) => ({ result, at })),
       );
     },
     {

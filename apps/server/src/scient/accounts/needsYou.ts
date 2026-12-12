@@ -2,10 +2,14 @@ import type { AccountNeedsYou, AccountSummary } from "@t3tools/contracts";
 
 import { readTaskPins, taskNeedId, waitReason } from "./taskPinRules.ts";
 
+/** The entry asking the person to replace an API key its services refused. */
+export const keyNeedId = (accountId: string) => `key:${accountId}`;
+
 /**
  * Entries whose item is gone or done leave with it: a removed row takes its entries, a row seen
- * signed in, by a look or a sign-in, settles its `sign-in:` entry, and a task's own entry lasts
- * only while its pin waits for this computer or a check.
+ * signed in, by a look or a sign-in, settles its `sign-in:` entry, a key no longer refused (it
+ * worked, or a new value replaced it) settles its `key:` entry, and a task's own entry lasts only
+ * while its pin waits for this computer or a check.
  */
 export function withNeedsYouSettled<
   S extends {
@@ -28,10 +32,9 @@ export function withNeedsYouSettled<
     if (need.needId.startsWith(taskNeedId("")) && !taskWaits.has(need.needId)) return false;
     if (need.accountId === undefined) return true;
     const row = rows.get(need.accountId);
-    return (
-      row !== undefined &&
-      !(need.needId === `sign-in:${need.accountId}` && row.signIn?.state === "signed-in")
-    );
+    if (row === undefined) return false;
+    if (need.needId === `sign-in:${need.accountId}`) return row.signIn?.state !== "signed-in";
+    return need.needId !== keyNeedId(need.accountId) || row.signIn?.state === "failed";
   });
   return kept.length === state.needsYou.length ? state : { ...state, needsYou: kept };
 }

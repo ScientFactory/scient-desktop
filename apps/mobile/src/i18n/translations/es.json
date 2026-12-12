@@ -1001,7 +1001,6 @@
   "06f372b474ad4cc7": "Entorno sin conexión",
   "d499607681259951": "Vuelve a conectarte para cargar issues.",
   "9d4dd7d1d3c2c1bf": "Issues no disponibles",
-  "129754340233135d": "Actualiza el servidor de T3 Code del entorno para explorar issues.",
   "a20baba0c6f9c47f": "Conectar un entorno",
   "6302509a41c43566": "Añade un entorno en Ajustes para explorar sus issues.",
   "ee07a37a7d4fa36f": "No se pudo cargar la página siguiente.",
@@ -2329,10 +2328,9 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "af6b4f3907152a1f": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Crea y edita los grupos en la web o en el escritorio.",
-  "1c1929d5704758d3": "Entornos vinculados",
-  "c7bf5f50c9f01bd4": "Permite que los agentes de una máquina trabajen en tus otras máquinas, y los de ellas en esta. Actívalo en cada máquina. Mientras esté desactivado, no se inicia nada nuevo a través de un vínculo; las tareas en curso terminan.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
+  "bfe8496c33b2169d": "Compactación en segundo plano",
   "6bcab932555ed08c": "Los informes se envían al equipo de T3. Los que solicitas se te muestran primero en una tarjeta, con un resumen de los turnos recientes. Activa «Incluir la conversación» ahí para añadir los mensajes de los turnos de los que trata el informe.",
   "e16a9dad2a2b646f": "Conecta un entorno para probar sus betas.",
   "115808deb6cce3ae": "Beta: Comentarios de agentes",
@@ -3099,7 +3097,6 @@
   "a30f97d7f85ecb99": "Selected",
   "de8c535b20542f32": "Olvidar",
   "c067130b3f0daf9d": ["Olvidar ", ["title"]],
-  "4c038f36c3acf7ca": ["Método en ", ["environment"]],
   "7fd64dbb5d3ef423": "Proveedor en la nube",
   "bd9f90b23eb90dc2": "Usar tu propia clave de API",
   "f524249a7d244eac": "Transcribir en",
@@ -3117,7 +3114,6 @@
     " en Ajustes para usar la entrada de voz."
   ],
   "71ed2e273170fb9a": "Permitir acceso al micrófono",
-  "8826d571202a4a94": "Orden preferido",
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
   "9eb02ae37e08e478": [
@@ -3569,7 +3565,6 @@
   "dbdf2bf688ab29ef": "Detener",
   "82da957e7e4f0b27": "No se pudo detener el flujo de trabajo",
   "00dc6c25d399e444": "No se pudo detener el agente",
-  "db457aeeb32629cc": "No hay agentes en este turno.",
   "c0ba1ec68e4e3faf": "Comando",
   "56a4f42d7088ad75": "Monitor",
   "51501c6c2d5a471e": "Tarea en segundo plano",
@@ -4310,6 +4305,11 @@
     "La política de ",
     ["organization"],
     " no permite comandos de diseño de worktrees de proyectos."
+  ],
+  "7f077a6f7a5a8548": [
+    "Prepara el contexto mientras el agente trabaja con ",
+    ["providers"],
+    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
   ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
@@ -7047,6 +7047,11 @@
     ["host"],
     ", y vuelve a intentarlo."
   ],
+  "9fbd54e4844ed560": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Reintenta o cierra sesión en el relay y vuelve a iniciar sesión."
+  ],
   "d77a3ea3a69c28f1": "Comprueba que este dispositivo haya iniciado sesión en la misma cuenta del relay que el host.",
   "213bbc1f4dcbbe2b": "Espera un minuto. Scient vuelve a intentarlo por sí solo.",
   "c4cf996223207192": "Espera unos minutos. Scient vuelve a intentarlo por sí solo.",
@@ -7074,6 +7079,11 @@
   "fb6e52db9824c766": "Una VPN, un cortafuegos o un bloqueador de anuncios en este dispositivo puede bloquear el relay.",
   "78e71c35396e1200": "Una VPN, un firewall o un filtro DNS en este dispositivo puede bloquear el túnel.",
   "1a91e028fcc66d25": "Prueba otra red o añade una ruta directa, como una dirección de Tailscale.",
+  "3d180b5c8858fa5f": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Reintenta o cierra sesión en el relay y vuelve a iniciar sesión."
+  ],
   "a13e24621d73dee1": [
     "El inicio de sesión de este dispositivo en ",
     ["host"],
@@ -7844,7 +7854,6 @@
   "a1dbcb6bfbe48af8": ["No se pudieron enviar los comentarios a OpenAI.\n\n", ["errorMessage"]],
   "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Más",
-  "d45dc451f6f567a2": "Organizar",
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Quitar de resueltos",
   "1fd83569bffef27c": "Cancelar posposición",
@@ -8077,7 +8086,6 @@
   "8596c2ed86e11334": "Respuesta no válida del flujo de voz.",
   "f821e2d5a7b9f13b": "La conexión de voz se cerró. Vuelve a grabar.",
   "08a665e9d68c0120": "No se pudo conectar con la transcripción en directo.",
-  "83d4b58f3b272668": "Las grabaciones de voz están limitadas a cinco minutos.",
   "e5dd1bc7e06d05c5": "No se pudo enviar el audio del micrófono.",
   "2aa7bc5b038bc9b2": "No se pudo terminar la transcripción en directo.",
   "aa4b408b896317da": "Falló el script de configuración del espacio de trabajo",
@@ -11205,8 +11213,6 @@
   "52df2c66071357de": "Filtrar hilos por proyecto",
   "e0b74d6b4e32d3af": "Restablecer filtros de hilos",
   "f046283284b14165": "Abre los ajustes del entorno",
-  "c690eb4cecfe1ee0": "Mostrar hilos de todos los entornos",
-  "95777969dc4e701b": "Mostrar hilos de todos los proyectos",
   "c9490daa2b447b64": "¿Descartar borrador?",
   "002002033d8524aa": ["Se quitará «", ["title"], "»."],
   "1abf6226cbbaa6cb": "Descartar",
@@ -12058,6 +12064,7 @@
   "b97458947ebf9019": "clonar en carpetas por host",
   "a9030c9eba6d00fd": "vincular máquina",
   "1760c55a7a195c2c": "caché de clones",
+  "356b52cd742988fa": "compactación en segundo plano",
   "e35396ecf826c594": "No se pudo importar el contenido compartido",
   "e081de9587c0d7b0": "No se pudo guardar el contenido compartido.",
   "d7bbfa130e6339e5": "Cancelar importación",
@@ -12235,6 +12242,7 @@
   "d71d9f0421ae5254": ["La app ", { "i": 1, "v": "v" }, " salió de su página y se detuvo"],
   "453dc3b2f0e25df0": ["No se puede cargar la app ", { "i": 1, "v": "v" }],
   "22061afc7cad5f74": "Dirección de la página que abrió tu navegador",
+  "bc9a8f3f6ee666c5": ["Desactivar ", ["server"], " para los agentes en Scient"],
   "8aecbd38f1facf71": "Aprueba el acceso en tu navegador. Después abrirá una página que puede no cargar: copia la dirección de esa página y pégala aquí.",
   "4740c38b2edd194d": "Solo lectura. Estos subagentes no pueden recibir mensajes.",
   "5a0125dd9241cdec": "Cargando…",
@@ -12376,7 +12384,15 @@
   "87b9a691320a0874": "Mail",
   "84173d68900b5a55": "Messages",
   "29637ede6f37b485": ["Insert code ", ["number"], " of ", ["count"]],
+  "e95373dff93a5ba0": "Esperando el SMS",
+  "069473ae5a67fd36": "Leer código del SMS",
+  "1c08b4acf0e6441d": "Ese SMS no contiene un único código.",
+  "1adad0c9634c8b4c": ["¿Insertar ", ["code"], "?"],
+  "0b9b3151200b6c0e": "Insertar",
+  "56f9340c66339f5b": "Ningún inicio de sesión seguía esperando ese SMS.",
+  "3a77929bb89a72dd": "El código de ese SMS es para otro sitio o un pago, no para este inicio de sesión. Si es el correcto, escríbelo en el ordenador.",
   "af549c13fbcbae49": "Use a backup code",
+  "03893e6a9e395173": "Insert authenticator code",
   "71dd7278cd6fdb75": "Open on the computer",
   "7a44370c28d258b0": ["Use saved ", ["username"]],
   "ed36f7ca3c91387a": "Use saved password",
@@ -12404,7 +12420,6 @@
   "721cb639ea5ceb9c": "Agente gestionado por el proveedor. Su trabajo aparece en la transcripción.",
   "80c7d5ba3fa1bc47": "Abre el hilo de este agente",
   "1d6d80b2f96bbc4e": ["Abre una vista de solo lectura del hilo de este agente en ", ["label"]],
-  "4c0433f2ec281a32": "No hay agentes en este turno.",
   "9f8dd2a1ed8088ef": ["Reordenar ", ["title"]],
   "dc00611d101531f3": "Subir y Bajar reordenan dentro de esta sección. Las demás acciones mueven entre secciones.",
   "667bf02685203ecc": "Cerrar Organizar hilos",
@@ -13208,5 +13223,243 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "702686f194689cec": "No volver a preguntar",
+  "fb333d76045b519b": "Este dispositivo ya no está disponible. Ábrelo de nuevo para continuar.",
+  "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
+  "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
+  "5d4c7b83f3d27ee4": [
+    "Scient en ",
+    ["host"],
+    " no recibió el inicio de sesión de este dispositivo"
+  ],
+  "cc4822b7f761a7b0": "El relay rechazó la prueba de inicio de sesión de este dispositivo",
+  "d599b6e624abea49": [
+    "Scient en ",
+    ["host"],
+    " rechazó la prueba de inicio de sesión de este dispositivo"
+  ],
+  "99764ff16fb386f2": ["Este dispositivo no tiene permiso para acceder a ", ["host"]],
+  "296de0abdaad2844": [
+    "La sesión de este dispositivo en ",
+    ["host"],
+    " caducó. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Reintenta o aprueba este dispositivo de nuevo en ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "El acceso de este dispositivo a ",
+    ["host"],
+    " fue revocado. Emparéjalo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "cbe02f7fcb43498c": "Reintenta. Si sigue fallando, cierra sesión en el relay y vuelve a iniciar sesión.",
+  "16c7db717f07a9cc": [
+    "Comprueba si un proxy inverso delante de ",
+    ["host"],
+    " está eliminando la cabecera Authorization, o empareja este dispositivo de nuevo con un enlace de emparejamiento nuevo de ",
+    ["host"],
+    "."
+  ],
+  "f6b8265f592c9ff9": [
+    "Reintenta. Si sigue fallando, revisa cualquier proxy entre este dispositivo y ",
+    ["host"],
+    ", o empareja este dispositivo de nuevo."
+  ],
+  "be9c037310085460": [
+    "El inicio de sesión de este dispositivo en ",
+    ["host"],
+    " no concede el acceso necesario. Emparéjalo de nuevo con un enlace de emparejamiento de ",
+    ["host"],
+    " que incluya los permisos necesarios."
+  ],
+  "fdcf4b141fe91459": [
+    "Scient en ",
+    ["host"],
+    " no aceptó el inicio de sesión de este dispositivo. Reintenta o cierra sesión en el relay y vuelve a iniciar sesión."
+  ],
+  "57b997ea239b01eb": "El entorno no recibió credenciales para esta solicitud.",
+  "4e35f20768655e8d": "La sesión del entorno ha caducado.",
+  "3db2fe8775c0c11c": "La sesión del entorno fue revocada.",
+  "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
+  "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
+  "20102b1884591f73": "Aún no hay agentes",
+  "c3a48b9bbe9004ae": "Mostrar uso consumido",
+  "9fb5b0ab2b41bf4d": "Llenar las barras de límites del 0 % al 100 % usado en lugar de vaciar la cuota restante.",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "usado"
+  ],
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% usado"
+  ],
+  "38d68ba0b865e92e": ["Segmento ", ["index"], ", ", ["account"], ", ", ["used"], " % usado"],
+  "97ae0f5d60afd341": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, queda un ",
+    ["timeLeft"],
+    "% de la ventana"
+  ],
+  "9bf9b364249a5911": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segmento ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % usado, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " crédito de restablecimiento acumulado"],
+        "other": [["credits"], " créditos de restablecimiento acumulados"]
+      }
+    ]
+  ],
+  "1eeeba74738311e6": "mostrar uso consumido",
+  "772245fdd12318ab": "barras de uso",
+  "71c594e13438765f": "dirección de barra",
+  "24c14f913d529100": "usado",
+  "5850f79d2878dffd": "restante",
+  "60c30249e2f08911": "cuota",
+  "d3763974939986f2": "porcentaje",
+  "0f31682a17c49180": [["used"], "% usado"],
+  "c7f781342da64658": ["Ritmo uniforme: ", ["elapsed"], "% usado a estas alturas"],
+  "7a394a97cf7b831e": "usado",
+  "e38451cf750023a4": [
+    "Ritmo uniforme: debería haberse usado un ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% a estas alturas"
+  ],
+  "771962ef67527f6f": "Espacio para usar",
+  "688280f8a1e75025": "Desactivar",
+  "2f534072153fe558": "Desactivado",
+  "a10f79215faceff5": [["preview"], ", desactivado"],
+  "675ace56292fd9f2": "Filtrar por proyecto",
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
+    ]
+  ],
+  "ed38905fcb789a13": [
+    "Tu sesión en ",
+    ["targetName"],
+    " no puede crear códigos de emparejamiento."
+  ],
+  "1ea17acfdb86b419": "Usar un código de emparejamiento en su lugar",
+  "0f383e3376d7de0b": ["Comprobando el acceso en ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " está desactivado en esta app."],
+  "99cddd640ca89e9f": "Actívalo para vincular sin un código de emparejamiento.",
+  "36f90da0385c22bf": ["Conectando con ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " aún no ha aprobado este dispositivo."],
+  "9a0dec0467a9d35e": ["No se pudo conectar con ", ["target"], "."],
+  "5524953e2b713738": [["target"], " no está en línea en Scient."],
+  "a6e6724906d23001": "Inicia Scient allí y vuelve a conectar para vincular sin un código de emparejamiento.",
+  "875130258f1dc96e": [
+    "No se pudo subir '",
+    ["name"],
+    "'. Comprueba la conexión y vuelve a intentarlo."
+  ],
+  "c582e63ceef6b938": "Script de control (opcional)",
+  "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "caba0d2991f8a230": "Avanzado",
+  "9915f362476c5c3d": ["Listo en ", ["environment"]],
+  "44393bcb4395f090": ["Recomendado para ", ["language"], " · ", ["size"]],
+  "245c4473a9c5c88f": "Modelos",
+  "bc80ec6e30170e5f": "Transcripción en el dispositivo",
+  "5d91deb6e6c5cb88": "Listo",
+  "b4239818d2052662": "No disponible en este dispositivo",
+  "e88db7d860006478": "Modelos, proveedores en la nube y micrófonos",
+  "514df1d43762b1f4": "Elige un entorno en Transcribir en para gestionar sus modelos y su proveedor en la nube.",
+  "5e35e364facce359": "Micrófonos",
+  "c58b93a7d1fc5b54": "Issue",
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "19263db00cd9f2e1": "Modelos, proveedores en la nube, micrófonos y lectura en voz alta",
+  "488fc9e2bd5323f0": ["Descargar ", ["model"]],
+  "af3f008d527296eb": "Detener la entrada de voz",
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Quitar de la cola",
+  "a8edc9a3b31cf829": "¿Quitar de la cola?",
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir",
+  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono."
 }

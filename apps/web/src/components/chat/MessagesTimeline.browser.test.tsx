@@ -489,7 +489,11 @@ describe("MessagesTimeline work rows", () => {
       const tasks = [
         task("original", "interrupted", "Old interrupted progress"),
         task("continued", "completed", "Final implementation report"),
-        task("follow-up", "completed", "Follow-up explanation"),
+        task(
+          "follow-up",
+          "completed",
+          "## Follow-up\n**Result:** `#` starts a comment in <Config>",
+        ),
       ];
       using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
         Atom.make({
@@ -518,7 +522,8 @@ describe("MessagesTimeline work rows", () => {
       );
       if (source === "delegated") {
         expect(screen.text()).toContain("Final implementation report");
-        expect(screen.text()).toContain("Follow-up explanation");
+        // A result is Markdown: the row shows its text, and text that is not syntax stays.
+        expect(screen.text()).toContain("Follow-up Result: # starts a comment in <Config>");
         expect(screen.text()).not.toContain("Old interrupted progress");
         await click(screen.buttons("Open Simplify delivery")[0]!);
         // A subagent's card says how it was clicked, so it opens beside the thread or in its place.
@@ -531,6 +536,50 @@ describe("MessagesTimeline work rows", () => {
       }
     },
   );
+
+  it("keeps a subagent group's disclosure per thread when a fork shares its rows", async () => {
+    setup();
+    using _threadAtom = vi
+      .spyOn(environmentThreadDetails, "threadAtom")
+      .mockReturnValue(Atom.make({ projection: { subagents: [] } }) as never);
+    const subagent = (id: string) =>
+      ({
+        id,
+        kind: "event",
+        createdAt: CREATED_AT,
+        projectedItem: v2Item("subagent", {
+          id,
+          status: "running",
+          subagentId: id,
+          origin: "app_owned",
+          driver: "codex",
+          providerInstanceId: "codex",
+          childThreadId: `${id}-thread`,
+          prompt: `Inspect ${id}`,
+          result: null,
+        }),
+      }) as Entry;
+    const props = baseProps();
+    const parent = props.routeThreadKey;
+    const fork = `${parent}-fork`;
+    const timeline = (routeThreadKey: string) => (
+      <MessagesTimeline
+        {...props}
+        routeThreadKey={routeThreadKey}
+        timelineEntries={[subagent("child-a"), subagent("child-b")]}
+      />
+    );
+    await using screen = await renderElement(timeline(parent));
+    const group = screen.getByRole("button", { name: "2 subagents" });
+    await group.click();
+    await expect.element(group).toHaveAttribute("aria-expanded", "true");
+
+    await screen.rerender(timeline(fork));
+    await expect.element(group).toHaveAttribute("aria-expanded", "false");
+
+    await screen.rerender(timeline(parent));
+    await expect.element(group).toHaveAttribute("aria-expanded", "true");
+  });
 
   it("wraps fetched file reads and highlights more lines as they scroll into view", async () => {
     setup();
@@ -707,6 +756,37 @@ describe("MessagesTimeline work rows", () => {
       expect(details?.textContent).not.toMatch(/L\d+-\d+/);
     },
   );
+
+  it("toggles an answered feedback report from the keyboard", async () => {
+    setup();
+    using consoleError = vi.spyOn(console, "error");
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("feedback_request", {
+            feedbackStatus: "sent",
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+            preview: {
+              kind: "bug",
+              subject: "Sample subject",
+              expected: "",
+              actual: "",
+              workaround: "",
+              trace: null,
+            },
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    const toggle = screen.getByRole("button", { name: /Feedback for the T3 team/ });
+    toggle.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard(" ");
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(consoleError).not.toHaveBeenCalled();
+  });
 });
 
 describe("MessagesTimeline messages", () => {
@@ -768,6 +848,72 @@ describe("MessagesTimeline messages", () => {
     });
     expect(maxNestedCommits).toBeLessThan(20);
   });
+
+  // SCIENT-FORK:START — the minimap right to left; needs this file's timeline helpers.
+  // Right to left the minimap sits in the gutter at the lane's start, on the right: its rail, its
+  // marks' growth and its turn buttons mirror the left-to-right layout.
+  it("mirrors the minimap in a right-to-left interface", async () => {
+    setup();
+    const pageSize = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _pageSize = {
+      [Symbol.asyncDispose]: () => page.viewport(pageSize.width, pageSize.height),
+    };
+    const entries = Array.from({ length: 6 }, (_, index) => [
+      message(`Question ${index}`, {}, `user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+    ]).flat();
+    const measure = async (dir: "ltr" | "rtl", laneInsetEnd: string) => {
+      document.documentElement.dir = dir;
+      using _direction = {
+        [Symbol.dispose]: () => document.documentElement.removeAttribute("dir"),
+      };
+      const props = baseProps();
+      await using screen = await renderElement(
+        <div
+          data-chat-canvas
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            height: 800,
+            width: 1024,
+            ["--chat-lane-inset-end" as string]: laneInsetEnd,
+          }}
+        >
+          <MessagesTimeline {...props} timelineEntries={entries} />
+        </div>,
+      );
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("[data-minimap-strip]")).not.toBeNull(),
+      );
+      const viewport = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
+      const fromStart = (rect: DOMRect) =>
+        dir === "ltr" ? rect.left - viewport.left : viewport.right - rect.right;
+      const rail = screen.buttons(/^Jump to message/)[0]!.getBoundingClientRect();
+      const strip = screen.container.querySelector<HTMLElement>("[data-minimap-strip]")!;
+      const previous = screen.buttons(/^Previous turn$/)[0]!.getBoundingClientRect();
+      return {
+        railStart: Math.round(fromStart(rail)),
+        railWidth: Math.round(rail.width),
+        stripGrowsFromStart:
+          getComputedStyle(strip).transformOrigin.split(" ")[0] ===
+          (dir === "ltr" ? "0px" : `${strip.offsetWidth}px`),
+        previousCentreFromRailStart: Math.round(
+          dir === "ltr"
+            ? previous.left + previous.width / 2 - rail.left
+            : rail.right - (previous.left + previous.width / 2),
+        ),
+      };
+    };
+    // A centred lane leaves a wide start gutter; a lane pushed toward its end, as with the details
+    // card open, a narrow one.
+    for (const laneInsetEnd of ["0px", "276px"]) {
+      const leftToRight = await measure("ltr", laneInsetEnd);
+      expect(await measure("rtl", laneInsetEnd)).toEqual(leftToRight);
+      expect(leftToRight.stripGrowsFromStart).toBe(true);
+    }
+  });
+  // SCIENT-FORK:END
 
   it("keeps rows in item order after a reload or thread switch, before any timer runs", async () => {
     setup();

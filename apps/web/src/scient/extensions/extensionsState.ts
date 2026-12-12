@@ -7,8 +7,9 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, ExtensionCategory, WS_METHODS } from "@t3tools/contracts";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 
@@ -21,7 +22,8 @@ const knownCategories = ExtensionCategory.literals;
 /**
  * Extensions state for one atom runtime. Queries re-read on every event of the
  * one revision feed (connectors, Scient plugins, delivery receipts), so the UI
- * only ever shows what the server committed.
+ * only ever shows what the server committed; provider-store reads follow only
+ * the provider-store changes of that feed.
  */
 export function createExtensionsAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
@@ -32,6 +34,20 @@ export function createExtensionsAtoms<R, E>(
   });
   const changesOf = ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
     changes({ environmentId, input: {} });
+  /**
+   * Changes that can alter provider stores or native inventory. Servers without the separate
+   * count report every change through `revision`, so nothing they announce is missed.
+   */
+  const providerStoreChanges = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      Option.match(AsyncResult.value(get(changes({ environmentId, input: {} }))), {
+        onNone: () => undefined,
+        onSome: (event) => event.providerStoreRevision ?? event.revision,
+      }),
+    ).pipe(Atom.withLabel(`environment-data:extensions:provider-store-changes:${environmentId}`)),
+  );
+  const providerStoreChangesOf = ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+    providerStoreChanges(environmentId);
   /** Re-read on every change; kept a minute after its last reader leaves. */
   const liveQuery = { staleTimeMs: 30_000, idleTtlMs: 60_000, refreshTrigger: changesOf } as const;
   /** Discover reads change rarely: fresh, and kept, for ten minutes. */
@@ -125,7 +141,7 @@ export function createExtensionsAtoms<R, E>(
       tag: WS_METHODS.extensionsProviderStoreSearch,
       execute: (input) =>
         request(WS_METHODS.extensionsProviderStoreSearch, { ...input, knownCategories }),
-      refreshTrigger: changesOf,
+      refreshTrigger: providerStoreChangesOf,
       staleTimeMs: 60_000,
       // Kept for a while after leaving a category, so going back shows it at once.
       idleTtlMs: 10 * 60_000,
@@ -158,7 +174,7 @@ export function createExtensionsAtoms<R, E>(
     providerStoreEntry: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:extensions:provider-store-entry",
       tag: WS_METHODS.extensionsProviderStoreEntry,
-      refreshTrigger: changesOf,
+      refreshTrigger: providerStoreChangesOf,
       staleTimeMs: 60_000,
       idleTtlMs: 60_000,
     }),

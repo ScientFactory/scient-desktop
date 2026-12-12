@@ -165,7 +165,7 @@ export function chooseSetupSpeechModel<
 
 const unspacedScripts = "\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}";
 const wordCharacter = `[[\\p{L}\\p{M}\\p{N}\\p{Pc}]--[${unspacedScripts}]]`;
-const spellingKey = (text: string) => text.normalize("NFC").toLowerCase();
+const spellingKey = (text: string) => text.normalize("NFC").toLowerCase().replaceAll("’", "'");
 
 export function dictationSpelling(words: readonly TranscriptionWord[]): (text: string) => string {
   const spellings = new Map<string, string>();
@@ -179,7 +179,7 @@ export function dictationSpelling(words: readonly TranscriptionWord[]): (text: s
   if (spellings.size === 0) return (text) => text;
   const pattern = [...new Set([...spellings.keys()].flatMap((key) => [key, key.normalize("NFD")]))]
     .sort((left, right) => right.length - left.length)
-    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("'", "['’]"))
     .join("|");
   const match = new RegExp(`(?<!${wordCharacter})(?:${pattern})(?!${wordCharacter})`, "giv");
   return (text) =>
@@ -211,30 +211,55 @@ export function legacyDictationVocabulary(input: {
   return { hints: [...hints.values()], spell: dictationSpelling(words) };
 }
 
-/** Binary requests contain a four-byte JSON length, UTF-8 options, then unencoded PCM. */
+/** 16 kHz mono PCM: Float32 bytes, or the 16-bit samples a phone records. */
+export type SpeechPcm = Uint8Array | { readonly s16le: Uint8Array };
+
+/** Widens 16-bit little-endian samples to the Float32 bytes speech models read. */
+export function speechPcm16ToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
+  // Samples that start on an odd byte are copied, because a typed array view must be aligned.
+  const aligned = bytes.byteOffset % 2 === 0 ? bytes : bytes.slice();
+  const samples = new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength / 2);
+  const pcm = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
+  return new Uint8Array(pcm.buffer);
+}
+
+const PCM16_FLAG = 0x8000_0000;
+
+/**
+ * Binary requests contain a four-byte JSON length, UTF-8 options, then unencoded PCM. The length's
+ * top bit marks 16-bit PCM, so a server that reads only Float32 rejects the request as too long.
+ */
 export function encodeSpeechPcmRequest(
-  pcm: Uint8Array,
+  pcm: SpeechPcm,
   options: SpeechTranscriptionOptions,
 ): Uint8Array<ArrayBuffer> {
   const metadata = new TextEncoder().encode(encodeOptions(options));
   if (metadata.byteLength > SPEECH_MAX_OPTIONS_BYTES)
     throw new Error("Speech options are too large.");
-  const body = new Uint8Array(4 + metadata.byteLength + pcm.byteLength);
-  new DataView(body.buffer).setUint32(0, metadata.byteLength, true);
+  const pcm16 = "s16le" in pcm;
+  const audio = pcm16 ? pcm.s16le : pcm;
+  const body = new Uint8Array(4 + metadata.byteLength + audio.byteLength);
+  new DataView(body.buffer).setUint32(0, metadata.byteLength + (pcm16 ? PCM16_FLAG : 0), true);
   body.set(metadata, 4);
-  body.set(pcm, 4 + metadata.byteLength);
+  body.set(audio, 4 + metadata.byteLength);
   return body;
 }
 
+/** Returns Float32 PCM, whichever samples the request carried. */
 export function decodeSpeechPcmRequest(body: Uint8Array) {
   if (body.byteLength < 4) throw new Error("Missing speech options.");
-  const length = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
+  const header = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
+  const pcm16 = header >= PCM16_FLAG;
+  const length = pcm16 ? header - PCM16_FLAG : header;
   if (length > SPEECH_MAX_OPTIONS_BYTES || 4 + length >= body.byteLength)
     throw new Error("Invalid speech options length.");
   const options = decodeOptions(
     new TextDecoder("utf-8", { fatal: true }).decode(body.subarray(4, 4 + length)),
   );
-  return { pcm: body.subarray(4 + length), options };
+  const audio = body.subarray(4 + length);
+  return { pcm: pcm16 ? speechPcm16ToFloat32(audio) : audio, options };
 }
 
 export const HEBREW_RECORDING_MODEL_ID = "vladkens/ivrit-whisper-large-v3-turbo-gguf";

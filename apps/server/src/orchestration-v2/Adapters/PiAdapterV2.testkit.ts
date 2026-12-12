@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../../config.ts";
+import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -211,7 +212,14 @@ class PiReplayController {
   private transcript: PiRpcReplayTranscript;
   private readonly bindings: PiReplaySessionBinding;
 
-  constructor(transcript: PiRpcReplayTranscript, stateRoot: string) {
+  private readonly releasedGates = new Set<number>();
+  private readonly replayGate: ProviderReplayGate | undefined;
+  constructor(
+    transcript: PiRpcReplayTranscript,
+    stateRoot: string,
+    replayGate?: ProviderReplayGate,
+  ) {
+    this.replayGate = replayGate;
     this.transcript = transcript;
     this.bindings = new PiReplaySessionBinding(transcript.entries, stateRoot);
   }
@@ -342,6 +350,19 @@ class PiReplayController {
       if (entry?.type !== "emit_inbound") return emitted;
       const process = this.processes[entryProcess(entry) - 1];
       if (process === undefined) return emitted;
+      const label = entryLabel(entry);
+      if (this.replayGate !== undefined && !this.releasedGates.has(this.cursor)) {
+        const gateIndex = this.cursor;
+        const released = this.replayGate.beforeEmit(label);
+        // Only gated labels are marked reached; the rest emit now.
+        if (label !== undefined && this.replayGate.hasReached(label)) {
+          void released.then(() => {
+            this.releasedGates.add(gateIndex);
+            this.advance();
+          });
+          return emitted;
+        }
+      }
       this.cursor += 1;
       emitted = true;
       if (!process.open) continue;
@@ -474,7 +495,7 @@ export function layer<E, R>(input: {
         layerServerConfig,
         NodeServices.layer,
         NodeCrypto.layer,
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       ),
     ),
   );
@@ -508,6 +529,7 @@ export const PiOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
                 },
                 ...(![
                   "multi_turn",
+                  "pi_late_extension_output",
                   "pi_compaction",
                   "provider_thread_resume",
                   "message_steering",
@@ -548,7 +570,7 @@ export const PiOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
             }),
       ),
     ),
-  makeProviderAdapterRegistryLayer: (transcript) => {
+  makeProviderAdapterRegistryLayer: (transcript, options) => {
     const registry = layer({
       scenario: transcript.scenario,
       binaryPath: "pi",
@@ -568,6 +590,7 @@ export const PiOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
           const controller = new PiReplayController(
             { ...transcript, entries: evidence.entries },
             root,
+            options?.replayGate,
           );
           yield* Effect.addFinalizer(() => Effect.sync(() => controller.assertComplete()));
           return makePiRecordingSpawner(makePiReplaySpawner(controller, fs), evidence.observed);

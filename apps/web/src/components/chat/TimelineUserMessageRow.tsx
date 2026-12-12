@@ -6,7 +6,7 @@ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
@@ -94,13 +94,13 @@ import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import {
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
+  MessageTimestamp,
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
@@ -120,9 +120,11 @@ const BUBBLE_CHIP_CLASS_NAME =
 function UserFileCard({
   file,
   copyMarkdown,
+  className,
 }: {
   readonly file: ChatFileAttachment;
   readonly copyMarkdown: string | undefined;
+  readonly className?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -157,7 +159,10 @@ function UserFileCard({
   return (
     <div
       data-markdown-copy={copyMarkdown}
-      className="flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground"
+      className={cn(
+        "flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground",
+        className,
+      )}
     >
       {file.downloadable === false ? (
         <>
@@ -172,7 +177,7 @@ function UserFileCard({
             type="button"
             aria-label={gt`Preview ${{ label }}`}
             onClick={() => ctx.onFileOpen(file)}
-            className="group/file focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
+            className="group/file focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
           >
             {identity}
           </button>
@@ -198,6 +203,57 @@ function UserFileCard({
         </>
       )}
     </div>
+  );
+}
+
+// Past this many, a message shows one fewer and folds the rest behind a toggle.
+const USER_FILE_CARDS_FOLD_AT = 4;
+
+function UserFileCards({
+  files,
+  copyMarkdownFor,
+  lastCardClassName,
+}: {
+  readonly files: ReadonlyArray<ChatFileAttachment>;
+  readonly copyMarkdownFor: (file: ChatFileAttachment) => string | undefined;
+  readonly lastCardClassName?: string | undefined;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const foldable = files.length > USER_FILE_CARDS_FOLD_AT;
+  const shown = foldable && !expanded ? files.slice(0, USER_FILE_CARDS_FOLD_AT - 1) : files;
+  const hiddenCount = files.length - shown.length;
+  return (
+    <>
+      {shown.map((file, index) => (
+        <UserFileCard
+          key={file.id}
+          file={file}
+          copyMarkdown={copyMarkdownFor(file)}
+          className={index === shown.length - 1 && !foldable ? lastCardClassName : undefined}
+        />
+      ))}
+      {foldable ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={expanded}
+          data-scroll-anchor-ignore
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded
+            ? gt`Show less`
+            : gt`${plural(
+                { count: hiddenCount },
+                {
+                  one: part`Show ${{ count: hiddenCount }} more`,
+                  other: part`Show ${{ count: hiddenCount }} more`,
+                },
+              )}`}
+        </Button>
+      ) : null}
+    </>
   );
 }
 
@@ -503,7 +559,7 @@ export function FoldedMessageHeader(props: {
       aria-expanded={props.expanded}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-start text-sm focus-visible:outline-2 focus-visible:outline-ring"
     >
       <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
       <span
@@ -683,6 +739,15 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
+  // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
+  const filesAboveText =
+    !folded &&
+    userMessage.attribution !== "guest" &&
+    !fileCardsOnly &&
+    !audioOnly &&
+    otherUserFiles.length > 0;
+  const fileCopyMarkdown = (file: ChatFileAttachment) =>
+    attachmentReferences.find((reference) => reference.attachmentId === file.id)?.source;
   const plainText = replaceComposerContextReferences(
     resolvedContext.text,
     (reference) => reference.label,
@@ -853,18 +918,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <T>Open thread</T>
         </InlineButton>
       ) : null}
-      <SharedTooltipTrigger
-        render={<p className="text-muted-foreground text-xs tabular-nums" />}
-        label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
-      >
-        {formatDayAwareTimestamp(
-          row.message.createdAt,
-          ctx.timestampFormat,
-          undefined,
-          undefined,
-          m,
-        )}
-      </SharedTooltipTrigger>
+      <MessageTimestamp at={row.message.createdAt} timestampFormat={ctx.timestampFormat} />
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
         {/* SCIENT-FORK:START — both folded and ordinary prompts retain Scient fork V2. */}
         {row.canForkConversation === true && ctx.onForkUserMessage ? (
@@ -963,11 +1017,28 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           {mediaBlock}
         </div>
       ) : null}
+      {filesAboveText ? (
+        <div
+          className="flex max-w-[80%] flex-col items-end gap-1"
+          onCopyCapture={onBodyCopyCapture}
+        >
+          {mediaAboveText ? null : (
+            <MessageAuthorHeading>
+              {gt({ context: "author of the user's own message" })`You`}
+            </MessageAuthorHeading>
+          )}
+          <UserFileCards
+            files={otherUserFiles}
+            copyMarkdownFor={fileCopyMarkdown}
+            lastCardClassName="rounded-ee-md"
+          />
+        </div>
+      ) : null}
       <div
         className={cn(
           "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
-          (mediaAboveText || row.groupedWithPrevious) && "rounded-tr-md",
-          row.groupedWithNext && "rounded-br-md",
+          (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-se-md",
+          row.groupedWithNext && "rounded-ee-md",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
@@ -978,7 +1049,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         data-user-message-bubble=""
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
-        {mediaAboveText ? null : (
+        {mediaAboveText || filesAboveText ? null : (
           <MessageAuthorHeading>
             {folded
               ? senderLabel
@@ -1031,21 +1102,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             ) : null}
             {fileCardsOnly ? (
               <div className="flex flex-col items-end gap-1" onCopyCapture={onBodyCopyCapture}>
-                {otherUserFiles.map((file) => (
-                  <UserFileCard
-                    key={file.id}
-                    file={file}
-                    copyMarkdown={
-                      attachmentReferences.find((reference) => reference.attachmentId === file.id)
-                        ?.source
-                    }
-                  />
-                ))}
+                <UserFileCards files={otherUserFiles} copyMarkdownFor={fileCopyMarkdown} />
               </div>
             ) : null}
-            {!fileCardsOnly && (unchippedFiles.length > 0 || unknownAttachments.length > 0) ? (
+            {!fileCardsOnly &&
+            ((!filesAboveText && unchippedFiles.length > 0) || unknownAttachments.length > 0) ? (
               <div className="mb-2 flex flex-col gap-1">
-                {unchippedFiles.map((file) => {
+                {(filesAboveText ? [] : unchippedFiles).map((file) => {
                   const pastedText = file.source?._tag === "pasted-text";
                   const label = userMessageFileLabel(file, m);
                   const fileIdentity = (
@@ -1076,7 +1139,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                           type="button"
                           aria-label={gt`Preview ${{ label }}`}
                           onClick={() => ctx.onFileOpen(file)}
-                          className="focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left text-sm hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
+                          className="focus-visible:ring-ring/70 flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-start text-sm hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
                         >
                           {fileIdentity}
                           <EyeIcon className="size-4 shrink-0" />
@@ -1293,7 +1356,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               aria-expanded={expanded}
               data-scroll-anchor-ignore
               onClick={() => setExpanded((value) => !value)}
-              className="-ml-1"
+              className="-ms-1"
             >
               {expanded ? <T>Show less</T> : <T>Show full message</T>}
             </Button>

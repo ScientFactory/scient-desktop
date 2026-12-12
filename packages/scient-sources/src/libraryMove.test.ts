@@ -1690,12 +1690,11 @@ describe("the sealed copy from before the move", () => {
       await exists(NodePath.join(theirs.root, "files/sha256", sha256.slice(0, 2), `${sha256}.pdf`)),
     ).toBe(true);
     expect(await exists(NodePath.join(theirs.root, "annotations/v1", `${sha256}.json`))).toBe(true);
-    expect(
-      (await readScientProjectPins(elsewhere)).find((pin) => pin.sourceId === a.sourceId)?.note,
-    ).toBe("Why this project cites A.");
-    expect((await readScientProjectPins(elsewhere)).map((pin) => pin.sourceId)).toContain(
-      b.sourceId,
+    const restoredPins = await readScientProjectPins(elsewhere);
+    expect(restoredPins.find((pin) => pin.sourceId === a.sourceId)?.note).toBe(
+      "Why this project cites A.",
     );
+    expect(restoredPins.map((pin) => pin.sourceId)).toContain(b.sourceId);
   });
 
   it("refuses a project import committed during staging, including on retry, without changing its bytes", async () => {

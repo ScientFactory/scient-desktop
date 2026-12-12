@@ -1,8 +1,9 @@
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
 import { msg, type Msg, T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, PlusIcon } from "lucide-react";
+import { ArrowLeftIcon, LanguagesIcon, PlusIcon } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { LanguageSelect } from "../../components/settings/LanguageSelect";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import {
@@ -14,6 +15,7 @@ import {
 } from "../../components/ui/select";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { ScientSymbol } from "../../components/ScientSymbol";
+import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { ProviderSetupFailureLine } from "../providerConnection/ProviderFailureInfo";
 import { ProviderSettingsLifecycleAction } from "../providerConnection/ProviderSettingsLifecycleAction";
@@ -52,64 +54,82 @@ export function ScientGettingStartedShell(props: {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="scrollbar-gutter-both min-h-0 min-w-0 flex-1 overflow-y-auto bg-background">
         <main className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center px-5 py-10 sm:px-8">
-          <section
-            className="relative isolate w-full -translate-y-5 overflow-hidden rounded-xl border border-border/70 bg-card px-5 py-5 shadow-sm sm:-translate-x-3 sm:-translate-y-6 sm:px-7 sm:py-6"
-            data-scient-getting-started-card="true"
-          >
-            <ScientSymbol className="pointer-events-none absolute right-6 top-16 z-0 size-48 opacity-[0.045] [mask-image:linear-gradient(to_right,black_0%,black_88%,transparent_100%)] sm:right-12 sm:top-12 sm:size-60 dark:opacity-[0.065]" />
-            <div className="relative z-10">
-              <p className="mx-auto w-fit text-center text-sm font-medium tracking-[-0.015em] text-foreground">
-                <T>Getting started with Scient</T>
-              </p>
-              <div className="mt-1 grid min-h-7 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-                <Button
-                  className="-ms-2 justify-self-start"
-                  disabled={!props.canGoBack}
-                  onClick={props.onBack}
-                  size="xs"
-                  type="button"
-                  variant="ghost-muted"
-                >
-                  <ArrowLeftIcon aria-hidden /> <T>Back</T>
-                </Button>
-                <ol
-                  aria-label={gt`Getting started steps`}
-                  className="flex w-fit items-center gap-4 text-[11px]"
-                >
-                  {props.journey.map((step, index) => {
-                    const current = index === currentIndex;
-                    return (
-                      <li
-                        key={step}
-                        aria-current={current ? "step" : undefined}
-                        className={
-                          current
-                            ? "border-b border-primary/70 pb-1 font-medium text-foreground"
-                            : "border-b border-transparent pb-1 text-muted-foreground/75 transition-colors"
-                        }
-                      >
-                        <span className="me-1 tabular-nums">{index + 1}</span>
-                        {messages(ONBOARDING_STEP_LABELS[step])}
-                      </li>
-                    );
-                  })}
-                </ol>
-                <Button
-                  className="-me-2 justify-self-end"
-                  onClick={props.onSkip}
-                  size="xs"
-                  type="button"
-                  variant="ghost-muted"
-                >
-                  <T context="skip onboarding">Skip</T>
-                </Button>
-              </div>
-              <div className="mt-2">{props.children}</div>
+          <div className="w-full -translate-y-5 sm:-translate-x-3 sm:-translate-y-6">
+            <div className="mb-2 flex justify-end">
+              <GettingStartedLanguage />
             </div>
-          </section>
+            <section
+              className="relative isolate w-full overflow-hidden rounded-xl border border-border/70 bg-card px-5 py-5 shadow-sm sm:px-7 sm:py-6"
+              data-scient-getting-started-card="true"
+            >
+              <ScientSymbol className="pointer-events-none absolute end-6 top-16 z-0 size-48 opacity-[0.045] ltr:[mask-image:linear-gradient(to_right,black_0%,black_88%,transparent_100%)] rtl:[mask-image:linear-gradient(to_left,black_0%,black_88%,transparent_100%)] sm:end-12 sm:top-12 sm:size-60 dark:opacity-[0.065]" />
+              <div className="relative z-10">
+                <p className="mx-auto w-fit text-center text-sm font-medium tracking-[-0.015em] text-foreground">
+                  <T>Getting started with Scient</T>
+                </p>
+                <div className="mt-1 grid min-h-7 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                  <Button
+                    className="-ms-2 justify-self-start"
+                    disabled={!props.canGoBack}
+                    onClick={props.onBack}
+                    size="xs"
+                    type="button"
+                    variant="ghost-muted"
+                  >
+                    <ArrowLeftIcon aria-hidden /> <T>Back</T>
+                  </Button>
+                  <ol
+                    aria-label={gt`Getting started steps`}
+                    className="flex w-fit items-center gap-4 text-[11px]"
+                  >
+                    {props.journey.map((step, index) => {
+                      const current = index === currentIndex;
+                      return (
+                        <li
+                          key={step}
+                          aria-current={current ? "step" : undefined}
+                          className={
+                            current
+                              ? "border-b border-primary/70 pb-1 font-medium text-foreground"
+                              : "border-b border-transparent pb-1 text-muted-foreground/75 transition-colors"
+                          }
+                        >
+                          <span className="me-1 tabular-nums">{index + 1}</span>
+                          {messages(ONBOARDING_STEP_LABELS[step])}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  <Button
+                    className="-me-2 justify-self-end"
+                    onClick={props.onSkip}
+                    size="xs"
+                    type="button"
+                    variant="ghost-muted"
+                  >
+                    <T context="skip onboarding">Skip</T>
+                  </Button>
+                </div>
+                <div className="mt-2">{props.children}</div>
+              </div>
+            </section>
+          </div>
         </main>
       </div>
     </SidebarInset>
+  );
+}
+
+function GettingStartedLanguage() {
+  const language = useClientSettings((settings) => settings.language);
+  return (
+    <LanguageSelect
+      icon={<LanguagesIcon aria-hidden />}
+      language={language}
+      onLanguageChange={(next) => void updateClientSettings({ language: next })}
+      variant="ghost"
+      width="content"
+    />
   );
 }
 
@@ -164,7 +184,7 @@ export function GettingStartedAgentStep(props: {
           title={gt`Choose an AI`}
         />
         <div
-          className="mt-5 border-t border-border/70 pt-5 [&_[data-antigravity-setup-surface=true]]:min-h-0 [&_[data-antigravity-setup-surface=true]]:items-start [&_[data-antigravity-setup-surface=true]]:px-0 [&_[data-antigravity-setup-surface=true]]:py-1 [&_[data-antigravity-setup-surface=true]]:text-left [&_[data-provider-onboarding-view]]:px-0 [&_[data-provider-onboarding-view]]:pb-0"
+          className="mt-5 border-t border-border/70 pt-5 [&_[data-antigravity-setup-surface=true]]:min-h-0 [&_[data-antigravity-setup-surface=true]]:items-start [&_[data-antigravity-setup-surface=true]]:px-0 [&_[data-antigravity-setup-surface=true]]:py-1 [&_[data-antigravity-setup-surface=true]]:text-start [&_[data-provider-onboarding-view]]:px-0 [&_[data-provider-onboarding-view]]:pb-0"
           data-scient-getting-started-provider="true"
         >
           <ProviderLifecycleSetupSurface

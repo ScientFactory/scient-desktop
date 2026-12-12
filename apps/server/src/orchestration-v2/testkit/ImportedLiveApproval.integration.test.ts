@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -418,7 +419,12 @@ it.live.each(
         ),
       );
     }).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, idAllocatorLayer)),
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          idAllocatorLayer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+        ),
+      ),
       Effect.timeout("45 seconds"),
     ),
   ),

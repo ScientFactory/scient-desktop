@@ -1,4 +1,4 @@
-import { render as _fixtureRender } from "../../../../test/render";
+import { render } from "../../../../test/render";
 import "../../../index.css";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -12,8 +12,6 @@ import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
 import { editorCompositions } from "../../editorFlush/editorComposition";
 
 it("types at the end after replacing a multiline source and acknowledging its save", async () => {
-  await using _fixture = _createFixture();
-
   const target = {
     environmentId: EnvironmentId.make("source-caret-browser"),
     cwd: "/source-caret-browser",
@@ -43,10 +41,9 @@ it("types at the end after replacing a multiline source and acknowledging its sa
   })!;
   const host = document.createElement("div");
   host.style.cssText = "display:flex;width:800px;height:500px";
-  document.body.append(host);
-  const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
   try {
-    await root.rerender(
+    // The lease supplies the document without a route.
+    await using _screen = await render(
       <MarkdownSourceSurface
         persistence={lease}
         {...target}
@@ -59,6 +56,7 @@ it("types at the end after replacing a multiline source and acknowledging its sa
         wordWrap={false}
         onPostRender={() => {}}
       />,
+      { container: host, router: false },
     );
     const source = page.getByRole("textbox");
     await userEvent.click(source);
@@ -78,15 +76,11 @@ it("types at the end after replacing a multiline source and acknowledging its sa
     expect(await lease.flushNow()).toBe(true);
     expect(disk.source).toBe("x\ny\nz\nw!");
   } finally {
-    await root.unmount();
-    host.remove();
     lease.release();
   }
 });
 
 it("tells a folder flush while an input method composes in the source editor", async () => {
-  await using _fixture = _createFixture();
-
   const target = {
     environmentId: EnvironmentId.make("source-composition-browser"),
     cwd: "/source-composition-browser",
@@ -111,12 +105,11 @@ it("tells a folder flush while an input method composes in the source editor", a
   })!;
   const host = document.createElement("div");
   host.style.cssText = "display:flex;width:800px;height:500px";
-  document.body.append(host);
-  const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
   const composing = () =>
     editorCompositions.composingWhere((file) => file.environmentId === target.environmentId);
   try {
-    await root.rerender(
+    // The lease supplies the document without a route.
+    await using _screen = await render(
       <MarkdownSourceSurface
         persistence={lease}
         {...target}
@@ -129,6 +122,7 @@ it("tells a folder flush while an input method composes in the source editor", a
         wordWrap={false}
         onPostRender={() => {}}
       />,
+      { container: host, router: false },
     );
     const source = page.getByRole("textbox");
     await userEvent.click(source);
@@ -138,26 +132,7 @@ it("tells a folder flush while an input method composes in the source editor", a
     source.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
     await expect.poll(composing).toEqual([]);
   } finally {
-    await root.unmount();
-    host.remove();
     lease.release();
   }
   expect(editorCompositions.targets()).not.toContainEqual(target);
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    stack,
-    cleanup,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

@@ -31,7 +31,12 @@ function withDroidAccountRejection(
   return {
     ...snapshot,
     status: "warning",
-    auth: { status: "unauthenticated", required: true, ...(usesApiKey ? { type: "apiKey" } : {}) },
+    auth: {
+      status: "unauthenticated",
+      required: true,
+      rejected: true,
+      ...(usesApiKey ? { type: "apiKey" } : {}),
+    },
     message: usesApiKey
       ? `Factory rejected FACTORY_API_KEY: ${rejection}. Correct the key in Droid's environment, then check again.`
       : `Factory rejected Droid's sign-in: ${rejection}. Sign in again.`,

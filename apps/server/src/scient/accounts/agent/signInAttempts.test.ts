@@ -14,6 +14,7 @@ import {
   SignInAttempts,
   layer,
   makeSignInAttempts,
+  noteAttempt,
   notePage,
   type Typed,
 } from "./signInAttempts.ts";
@@ -111,4 +112,14 @@ it("counts the person's password refused only when the site's answer shows the f
   submit();
   notePage(typed, form, 3);
   expect(typed.refusedBack).toBe(true);
+});
+
+it("counts sign-in attempts in the last hour; a stop that sent nothing reads without adding", () => {
+  const attempts = { attemptTimes: new Map<string, Array<number>>() };
+  expect(noteAttempt(attempts, "row", 0)).toBe(1);
+  expect(noteAttempt(attempts, "row", 10, false)).toBe(1);
+  expect(noteAttempt(attempts, "row", 20)).toBe(2);
+  expect(noteAttempt(attempts, "row", 3_600_015, false)).toBe(1);
+  expect(noteAttempt(attempts, "other", 0, false)).toBe(0);
+  expect(attempts.attemptTimes.has("other")).toBe(false);
 });

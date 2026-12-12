@@ -5,6 +5,7 @@ import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 export const MESSAGE_HEADING_LEVEL = 3;
 
@@ -24,11 +25,14 @@ export function TimelineRowTimestamp({
   alwaysVisible?: boolean;
 }) {
   const m = useMessages();
+  const time = formatDayAwareTimestamp(createdAt, timestampFormat, undefined, undefined, m);
   return (
     <SharedTooltipTrigger
       holdPositionOnExit={!alwaysVisible}
       render={
         <span
+          // The host-locale time ("3:50 PM") keeps its own order in a right-to-left interface.
+          {...ownDirectionProps(time)}
           className={cn(
             "pointer-events-none absolute me-1 shrink-0 whitespace-nowrap rounded-md text-muted-foreground text-xs tabular-nums opacity-0 group-hover/timeline-row:pointer-events-auto group-hover/timeline-row:static group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:pointer-events-auto group-focus-within/timeline-row:static group-focus-within/timeline-row:opacity-100",
             alwaysVisible && "pointer-events-auto static opacity-100",
@@ -38,7 +42,29 @@ export function TimelineRowTimestamp({
       }
       label={formatChatTimestampTooltip(createdAt, timestampFormat, m)}
     >
-      {formatDayAwareTimestamp(createdAt, timestampFormat, undefined, undefined, m)}
+      {time}
+    </SharedTooltipTrigger>
+  );
+}
+
+/** When a message was sent, under it; the host-locale time keeps its own order. */
+export function MessageTimestamp({
+  at,
+  timestampFormat,
+}: {
+  at: string;
+  timestampFormat: TimestampFormat;
+}) {
+  const m = useMessages();
+  const time = formatDayAwareTimestamp(at, timestampFormat, undefined, undefined, m);
+  return (
+    <SharedTooltipTrigger
+      render={
+        <p {...ownDirectionProps(time)} className="text-muted-foreground text-xs tabular-nums" />
+      }
+      label={formatChatTimestampTooltip(at, timestampFormat, m)}
+    >
+      {time}
     </SharedTooltipTrigger>
   );
 }

@@ -20,24 +20,18 @@ import {
 vi.mock("node:child_process", { spy: true });
 
 it("signs in in an ordinary window, and reads with the same storage", () => {
+  const storage = (args: ReadonlyArray<string>) =>
+    args.filter((arg) => arg === "--use-mock-keychain" || arg.startsWith("--password-store"));
   for (const platform of ["darwin", "win32", "linux"] as const) {
     const window = windowArgs("/scient/folder", "https://accounts.google.com/", platform);
     expect(window.filter((arg) => /debugging|automation|headless/.test(arg))).toEqual([]);
     expect(window).toContain("--user-data-dir=/scient/folder");
     const read = readArgs("/scient/folder", platform);
     expect(read).toContain("--remote-debugging-pipe");
-    const storage = (args: ReadonlyArray<string>) =>
-      args.filter((arg) => arg === "--use-mock-keychain" || arg.startsWith("--password-store"));
     expect(storage(read)).toEqual(storage(window));
+    // regression: the mock keychain and Linux's basic store kept cookies in plain text.
+    expect(storage(windowArgs("/f", "https://a.test/", platform))).toEqual([]);
   }
-  // regression: the mock keychain and Linux's basic store kept cookies in plain text in a folder
-  // that is now kept; the browser's own store encrypts them.
-  for (const platform of ["darwin", "linux", "win32"] as const)
-    expect(
-      windowArgs("/f", "https://a.test/", platform).filter(
-        (arg) => arg === "--use-mock-keychain" || arg.startsWith("--password-store"),
-      ),
-    ).toEqual([]);
 });
 
 it("takes only the sites the window signed in to", () => {
@@ -63,8 +57,7 @@ it("takes only the sites the window signed in to", () => {
   expect(cookies.map(({ domain }) => domain)).toEqual([".google.com", "accounts.google.com"]);
 });
 
-it("forgets the window's folder only when no window uses it and nothing signed in there since", async () => {
-  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "chrome-window-forget-"));
+function fakeBrowser() {
   const child = Object.assign(new NodeEvents.EventEmitter(), {
     kill: () => {
       child.emit("exit", null, "SIGKILL");
@@ -72,89 +65,73 @@ it("forgets the window's folder only when no window uses it and nothing signed i
     },
   });
   const spawned = Promise.withResolvers<void>();
-  using _spawn = vi.spyOn(NodeChildProcess, "spawn").mockImplementation(() => {
+  const spawn = vi.spyOn(NodeChildProcess, "spawn").mockImplementation(() => {
     queueMicrotask(() => {
       child.emit("spawn");
       spawned.resolve();
     });
     return child as NodeChildProcess.ChildProcess;
   });
-  try {
-    const read = signInInWindow({
-      browser: { name: "fixture", executable: "/fixture/browser" },
-      folder,
-      url: "http://fixture/",
-      platform: "win32",
-    });
-    await spawned.promise;
-    // Its window is open: not now, and the caller tries again.
-    expect(await forgetSignInWindow(folder)).toBe(false);
-    expect(NodeFS.existsSync(folder)).toBe(true);
-    endSignInWindow(false, "win32");
-    await read;
-    // Signed in to after the Clear: those sign-ins are newer than what the Clear took.
-    NodeFS.writeFileSync(NodePath.join(folder, "Local State"), "{}");
-    expect(await forgetSignInWindow(folder, "2000-01-01T00:00:00.000Z")).toBe(true);
-    expect(NodeFS.existsSync(folder)).toBe(true);
-    expect(await forgetSignInWindow(folder, "2999-01-01T00:00:00.000Z")).toBe(true);
-    expect(NodeFS.existsSync(folder)).toBe(false);
-  } finally {
-    NodeFS.rmSync(folder, { recursive: true, force: true });
-  }
+  return { spawned: spawned.promise, [Symbol.dispose]: () => spawn.mockRestore() };
+}
+
+it("forgets the window's folder only when no window uses it and nothing signed in there since", async () => {
+  using temp = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "chrome-window-"));
+  const folder = temp.path;
+  using browser = fakeBrowser();
+  const read = signInInWindow({
+    browser: { name: "fixture", executable: "/fixture/browser" },
+    folder,
+    url: "http://fixture/",
+    platform: "win32",
+  });
+  await browser.spawned;
+  // Its window is open: not now, and the caller tries again.
+  expect(await forgetSignInWindow(folder)).toBe(false);
+  expect(NodeFS.existsSync(folder)).toBe(true);
+  endSignInWindow(false, "win32");
+  await read;
+  // Signed in to after the Clear: those sign-ins are newer than what the Clear took.
+  NodeFS.writeFileSync(NodePath.join(folder, "Local State"), "{}");
+  expect(await forgetSignInWindow(folder, "2000-01-01T00:00:00.000Z")).toBe(true);
+  expect(NodeFS.existsSync(folder)).toBe(true);
+  expect(await forgetSignInWindow(folder, "2999-01-01T00:00:00.000Z")).toBe(true);
+  expect(NodeFS.existsSync(folder)).toBe(false);
 });
 
 it("keeps no folder without a protected store", async () => {
-  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "chrome-window-plain-"));
-  const child = Object.assign(new NodeEvents.EventEmitter(), {
-    kill: () => {
-      child.emit("exit", null, "SIGKILL");
-      return true;
-    },
+  using temp = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "chrome-window-"));
+  const folder = temp.path;
+  using browser = fakeBrowser();
+  const read = signInInWindow({
+    browser: { name: "fixture", executable: "/fixture/browser" },
+    folder,
+    url: "http://fixture/",
+    platform: "linux",
+    remember: false,
   });
-  const spawned = Promise.withResolvers<void>();
-  using _spawn = vi.spyOn(NodeChildProcess, "spawn").mockImplementation(() => {
-    queueMicrotask(() => {
-      child.emit("spawn");
-      spawned.resolve();
-    });
-    return child as NodeChildProcess.ChildProcess;
-  });
-  try {
-    const read = signInInWindow({
-      browser: { name: "fixture", executable: "/fixture/browser" },
-      folder,
-      url: "http://fixture/",
-      platform: "linux",
-      remember: false,
-    });
-    await spawned.promise;
-    endSignInWindow(false, "linux");
-    await read;
-    expect(NodeFS.existsSync(folder)).toBe(false);
-  } finally {
-    NodeFS.rmSync(folder, { recursive: true, force: true });
-  }
+  await browser.spawned;
+  endSignInWindow(false, "linux");
+  await read;
+  expect(NodeFS.existsSync(folder)).toBe(false);
 });
 
 it("opens no window on a folder while it is being forgotten (round 6d)", async () => {
-  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "chrome-window-race-"));
+  using temp = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "chrome-window-"));
+  const folder = temp.path;
   using spawn = vi.spyOn(NodeChildProcess, "spawn");
-  try {
-    NodeFS.writeFileSync(NodePath.join(folder, "Local State"), "{}");
-    // The forget has begun (it reads the folder's time before deleting it)...
-    const forgotten = forgetSignInWindow(folder, "2999-01-01T00:00:00.000Z");
-    // ...and a sign-in starts meanwhile: it waits as busy, and no browser starts on it.
-    const read = await signInInWindow({
-      browser: { name: "fixture", executable: "/fixture/browser" },
-      folder,
-      url: "http://fixture/",
-      platform: "linux",
-    });
-    expect(read).toEqual({ outcome: "busy" });
-    expect(spawn).not.toHaveBeenCalled();
-    expect(await forgotten).toBe(true);
-    expect(NodeFS.existsSync(folder)).toBe(false);
-  } finally {
-    NodeFS.rmSync(folder, { recursive: true, force: true });
-  }
+  NodeFS.writeFileSync(NodePath.join(folder, "Local State"), "{}");
+  // The forget has begun (it reads the folder's time before deleting it)...
+  const forgotten = forgetSignInWindow(folder, "2999-01-01T00:00:00.000Z");
+  // ...and a sign-in starts meanwhile: it waits as busy, and no browser starts on it.
+  const read = await signInInWindow({
+    browser: { name: "fixture", executable: "/fixture/browser" },
+    folder,
+    url: "http://fixture/",
+    platform: "linux",
+  });
+  expect(read).toEqual({ outcome: "busy" });
+  expect(spawn).not.toHaveBeenCalled();
+  expect(await forgotten).toBe(true);
+  expect(NodeFS.existsSync(folder)).toBe(false);
 });

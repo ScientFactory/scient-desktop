@@ -2,9 +2,14 @@ import {
   type EnvironmentId,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import {
-  clampFileAttachmentUploadBytes,
+  isDirectUploadConnection,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
+import {
+  directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { msg } from "gt-react";
@@ -58,7 +63,22 @@ export function composerDraftAttachmentFacts(draft: {
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
+  /** From `environmentFileAttachmentBytes`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
+}
+
+/** The largest file this client may upload to the environment now; null when its server takes none. */
+export function environmentFileAttachmentBytes(
+  config: Pick<ServerConfig, "environment"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): number | null {
+  const advertised = config?.environment.capabilities.fileAttachments;
+  return advertised === undefined
+    ? null
+    : directFileAttachmentUploadBytes(
+        advertised.maxUploadBytes,
+        isDirectUploadConnection(connection, advertised.tailscalePeer),
+      );
 }
 
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
@@ -138,6 +158,17 @@ export function rememberComposerImageBytes(file: File, bytes: Uint8Array): void 
   composerImageFingerprints.set(file, `${second >>> 0}:${first >>> 0}`);
 }
 
+export async function composerFilesHaveSameBytes(left: File, right: File): Promise<boolean> {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  const [leftBytes, rightBytes] = await Promise.all([left.arrayBuffer(), right.arrayBuffer()]).then(
+    (buffers) => buffers.map((buffer) => new Uint8Array(buffer)),
+    () => [null, null],
+  );
+  if (!leftBytes || !rightBytes) return false;
+  return leftBytes.every((byte, index) => byte === rightBytes[index]);
+}
+
 export async function readComposerImageBytes(file: File): Promise<void> {
   // An unreadable file keeps matching only itself.
   const bytes = await file.arrayBuffer().catch(() => null);
@@ -212,15 +243,18 @@ export function classifyComposerAttachmentFile(
   // SCIENT-FORK:END
 }
 
+function isFileUploadedTo(
+  file: Pick<ComposerFileAttachment, "uploadedAttachmentId" | "uploadEnvironmentId">,
+  environmentId: EnvironmentId,
+): boolean {
+  return file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId;
+}
+
 export function isPreviewableComposerVideo(
   file: ComposerFileAttachment,
   environmentId: EnvironmentId,
 ): boolean {
-  return (
-    isVideoAttachment(file) &&
-    (file.file !== null ||
-      (file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId))
-  );
+  return isVideoAttachment(file) && (file.file !== null || isFileUploadedTo(file, environmentId));
 }
 
 export function composerOtherFilesForPresentation(
@@ -233,6 +267,18 @@ export function composerOtherFilesForPresentation(
   );
 }
 
+/** A file the environment already stores does not upload again, so a smaller route limit skips it. */
+export function fileFitsUploadLimit(
+  file: Pick<ComposerFileAttachment, "sizeBytes" | "uploadedAttachmentId" | "uploadEnvironmentId">,
+  maxFileAttachmentBytes: number | null,
+  environmentId: EnvironmentId,
+): boolean {
+  return (
+    maxFileAttachmentBytes !== null &&
+    (file.sizeBytes <= maxFileAttachmentBytes || isFileUploadedTo(file, environmentId))
+  );
+}
+
 export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState): number | null {
   if (!input.attachmentUploadsCapabilityKnown) {
     return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
@@ -240,12 +286,18 @@ export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState)
   if (!input.supportsAttachmentUploads || input.maxFileAttachmentBytes === null) {
     return null;
   }
-  return clampFileAttachmentUploadBytes(input.maxFileAttachmentBytes);
+  return input.maxFileAttachmentBytes;
 }
 
 export function fileAttachmentCapabilityBlockReason(
   input: FileAttachmentCapabilityState & {
-    readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+    readonly files: ReadonlyArray<
+      Pick<
+        ComposerFileAttachment,
+        "name" | "sizeBytes" | "uploadedAttachmentId" | "uploadEnvironmentId"
+      >
+    >;
+    readonly environmentId: EnvironmentId;
   },
   resolve: MessageResolver = m,
 ): string | null {
@@ -261,7 +313,9 @@ export function fileAttachmentCapabilityBlockReason(
       msg("This server does not accept file attachments right now. Remove the files to send."),
     );
   }
-  const oversizedFile = input.files.find((file) => file.sizeBytes > maxFileAttachmentBytes);
+  const oversizedFile = input.files.find(
+    (file) => !fileFitsUploadLimit(file, maxFileAttachmentBytes, input.environmentId),
+  );
   if (oversizedFile) {
     return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
   }

@@ -1,4 +1,4 @@
-import { render as _fixtureRender, type Screen } from "../../../test/render";
+import { render } from "../../../test/render";
 import { EnvironmentId, OrchestrationV2TurnItem, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -10,19 +10,9 @@ import { V2LifecycleRow } from "./V2LifecycleRow";
 
 const decodeBoundaryItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 
-async function _cleanupFixture0(_fixture: _Fixture) {
-  await _fixture.root0?.unmount();
-  _fixture.host?.remove();
-  _fixture.root0 = undefined;
-  _fixture.host = undefined;
-}
-
 it.each(["run", "message"] as const)(
   "opens the exact origin of a persisted %s boundary",
   async (sourceType) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
     const sourceThreadId = ThreadId.make("origin-fork");
     const targetThreadId = ThreadId.make("destination-fork");
     const onOpenThread = vi.fn();
@@ -53,40 +43,18 @@ it.each(["run", "message"] as const)(
               position: "after",
             },
     });
-    _fixture.host = document.createElement("div");
-    document.body.append(_fixture.host);
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: _fixture.host, router: false }),
-    );
-    await _fixture.root0.rerender(
+    await using _screen = await render(
       <V2LifecycleRow
         item={item}
         environmentId={EnvironmentId.make("test-env")}
         runs={[]}
         onOpenThread={onOpenThread}
       />,
+      // The row delegates navigation to onOpenThread.
+      { router: false },
     );
     await page.getByRole("button", { name: "Open source conversation" }).click();
     expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(sourceThreadId);
     expect(onOpenThread).not.toHaveBeenCalledWith(targetThreadId);
   },
 );
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    host: undefined! as HTMLDivElement | undefined,
-    stack,
-    cleanup,
-    root0: undefined! as Screen | undefined,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

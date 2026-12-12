@@ -1,4 +1,4 @@
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -7,6 +7,7 @@ import { ScientPdfReader } from "./ScientPdfReader";
 import { workspacePdfSource } from "./pdfSource";
 import {
   DEFAULT_KEYBOARD_PREFERENCES,
+  KEYBOARD_PREFERENCES_KEY,
   reloadKeyboardPreferences,
   saveKeyboardPreferences,
 } from "../keyboard/preferences";
@@ -92,45 +93,42 @@ const resolver = {
 };
 
 function key(value: string, init: KeyboardEventInit = {}) {
-  const event = new KeyboardEvent("keydown", {
+  return new KeyboardEvent("keydown", {
     key: value,
     bubbles: true,
     cancelable: true,
     ...init,
   });
-  return event;
 }
-async function _setupFixture0(_fixture: _Fixture) {
-  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
-  _fixture.cleanup.defer(() => platform.mockRestore());
 
-  localStorage.clear();
+function mountReader(resources: DisposableStack) {
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
+  resources.defer(() => platform.mockRestore());
+  resources.defer(() => reloadKeyboardPreferences());
+  for (const key of [KEYBOARD_PREFERENCES_KEY, "scient.mathInputBindings.v1"]) {
+    const previous = localStorage.getItem(key);
+    resources.defer(() => {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    });
+    localStorage.removeItem(key);
+  }
   reloadKeyboardPreferences();
   vi.clearAllMocks();
-  _fixture.host = document.createElement("div");
-  _fixture.host.style.cssText = "position: relative; width: 600px; height: 400px; display: flex;";
-  document.body.append(_fixture.host);
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(null, { container: _fixture.host, router: false }),
-  );
-  await act(
-    async () =>
-      await _fixture.root0.rerender(<ScientPdfReader source={source} resolver={resolver} />),
-  );
+  const container = document.createElement("div");
+  container.style.cssText = "position: relative; width: 600px; height: 400px; display: flex;";
+  // The source and resolver are supplied directly to the reader.
+  return render(<ScientPdfReader source={source} resolver={resolver} />, {
+    container,
+    router: false,
+  });
 }
-async function _cleanupFixture1(_fixture: _Fixture) {
-  await act(async () => await _fixture.root0.unmount());
-  _fixture.host.remove();
-  localStorage.clear();
-  reloadKeyboardPreferences();
-  vi.unstubAllGlobals();
-}
-it("uses document zoom without claiming application zoom and updates active bindings", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
 
-  const target = _fixture.host.querySelector<HTMLElement>(".scient-pdf-reader")!;
+it("uses document zoom without claiming application zoom and updates active bindings", async () => {
+  using resources = new DisposableStack();
+  await using screen = await mountReader(resources);
+
+  const target = screen.container.querySelector<HTMLElement>(".scient-pdf-reader")!;
   const appZoom = key("=", { ctrlKey: true });
   target.dispatchEvent(appZoom);
   expect(appZoom.defaultPrevented).toBe(false);
@@ -150,11 +148,10 @@ it("uses document zoom without claiming application zoom and updates active bind
   expect(reader.setZoom).toHaveBeenCalledExactlyOnceWith(1.05);
 });
 it("pages the focused PDF with Space and Shift+Space instead of typing into the composer", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
+  using resources = new DisposableStack();
+  await using screen = await mountReader(resources);
 
-  const mount = _fixture.host.querySelector<HTMLElement>(".scient-pdf-presentation-mount")!;
+  const mount = screen.container.querySelector<HTMLElement>(".scient-pdf-presentation-mount")!;
   const scroller = mount.querySelector<HTMLElement>(".scient-pdf-viewer-container")!;
   expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
   const typedToComposer: boolean[] = [];
@@ -162,7 +159,7 @@ it("pages the focused PDF with Space and Shift+Space instead of typing into the 
     if (event.key === " ") typedToComposer.push(shouldTypeToFocusComposer(event));
   };
   window.addEventListener("keydown", watch, true);
-  _fixture.cleanup.defer(() => window.removeEventListener("keydown", watch, true));
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", watch, true) };
 
   // Keyboard focus on the reader.
   mount.focus();
@@ -184,21 +181,3 @@ it("pages the focused PDF with Space and Shift+Space instead of typing into the 
 
   expect(typedToComposer).toEqual([false, false, false, false]);
 });
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    host: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    root0: undefined! as Screen,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

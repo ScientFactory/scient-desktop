@@ -238,7 +238,7 @@ export function FileSurfaceMessage(props: {
             <Collapsible className="flex w-full flex-col items-center">
               <CollapsibleTrigger className="group inline-flex items-center gap-1 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                 <ChevronRightIcon
-                  className="size-3 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+                  className="size-3 transition-transform duration-150 group-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:group-data-panel-open:scale-x-100 motion-reduce:transition-none"
                   aria-hidden="true"
                 />
                 <T>Details</T>

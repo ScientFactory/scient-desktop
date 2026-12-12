@@ -89,8 +89,8 @@ function ResizeHandle(props: {
             className={cn("relative block size-3", mirrorCorner && "-scale-x-100")}
             aria-hidden="true"
           >
-            <span className="absolute bottom-[3px] left-0 h-px w-3 -rotate-45 rounded-full bg-current" />
-            <span className="absolute bottom-0 left-[5px] h-px w-2 -rotate-45 rounded-full bg-current" />
+            <span className="absolute bottom-[3px] start-0 h-px w-3 -rotate-45 rounded-full bg-current" />
+            <span className="absolute bottom-0 start-[5px] h-px w-2 -rotate-45 rounded-full bg-current" />
           </span>
         )}
       </span>

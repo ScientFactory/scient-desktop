@@ -35,7 +35,7 @@ import { makeGrokAcpAdapterFlavor, makeGrokAdapterV2 } from "./adapter.ts";
 
 const layerTest = Layer.mergeAll(
   NodeServices.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
   McpProviderSessions.layer,
   SecureRandom.layerWebCrypto,
   TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),

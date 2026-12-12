@@ -72,7 +72,9 @@ export function OfficePages(props: {
     if (!root || !row || !anchor.current) return;
     root.scrollTop =
       row.offsetTop + anchor.current.fraction * row.offsetHeight - root.clientHeight / 2;
-    root.scrollLeft = (root.scrollWidth - root.clientWidth) / 2;
+    // Right to left, scrollLeft starts at 0 on the right and goes negative.
+    const middle = (root.scrollWidth - root.clientWidth) / 2;
+    root.scrollLeft = root.matches(":dir(rtl)") ? -middle : middle;
   }, [zoom]);
   // And reports where the reader is, which a file reopens at.
   const reportPlace = () => {

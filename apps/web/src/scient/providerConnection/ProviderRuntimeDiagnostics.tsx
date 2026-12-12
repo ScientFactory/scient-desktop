@@ -49,7 +49,7 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
   if (!diagnostics) return null;
 
   return (
-    <details className="w-full text-left">
+    <details className="w-full text-start">
       <summary className="w-fit cursor-pointer text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
         <T>Runtime diagnostics</T>
       </summary>
@@ -64,31 +64,31 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
           <dt className="text-muted-foreground">
             <T>Runtime</T>
           </dt>
-          <dd className="min-w-0 truncate text-right text-foreground">
+          <dd className="min-w-0 truncate text-end text-foreground">
             {runtimeSourceTitle(props.provider.connection, messages)}
           </dd>
           <dt className="text-muted-foreground">
             <T>Version</T>
           </dt>
-          <dd className="min-w-0 truncate text-right text-foreground">
+          <dd className="min-w-0 truncate text-end text-foreground">
             {diagnostics.version ?? gt({ context: "version is not known" })`Unknown`}
           </dd>
           <dt className="text-muted-foreground">
             <T>Server backend</T>
           </dt>
-          <dd className="min-w-0 truncate text-right text-foreground">{diagnostics.backend}</dd>
+          <dd className="min-w-0 truncate text-end text-foreground">{diagnostics.backend}</dd>
           {installation ? (
             <>
               <dt className="text-muted-foreground">
                 <T>Installation</T>
               </dt>
-              <dd className="min-w-0 truncate text-right text-foreground">
+              <dd className="min-w-0 truncate text-end text-foreground">
                 {installation.agentId} · {installation.distribution}
               </dd>
               <dt className="text-muted-foreground">
                 <T>Installer</T>
               </dt>
-              <dd className="min-w-0 truncate text-right text-foreground">
+              <dd className="min-w-0 truncate text-end text-foreground">
                 <ScientTooltip content={installation.installer ?? gt`Not recorded`}>
                   <code>{installation.installer ?? gt`Not recorded`}</code>
                 </ScientTooltip>
@@ -96,7 +96,7 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
               <dt className="text-muted-foreground">
                 <T>Owned directory</T>
               </dt>
-              <dd className="min-w-0 truncate text-right text-foreground">
+              <dd className="min-w-0 truncate text-end text-foreground">
                 <ScientTooltip content={installation.installRoot}>
                   <code>{installation.installRoot}</code>
                 </ScientTooltip>
@@ -106,7 +106,7 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
           <dt className="text-muted-foreground">
             <T>Server account home</T>
           </dt>
-          <dd className="min-w-0 truncate text-right text-foreground">
+          <dd className="min-w-0 truncate text-end text-foreground">
             <ScientTooltip
               content={diagnostics.homePath ?? gt({ context: "default home folder" })`Default`}
             >
@@ -116,7 +116,7 @@ export function ProviderRuntimeDiagnosticsDetails(props: {
           <dt className="self-center text-muted-foreground">
             <T>Server executable</T>
           </dt>
-          <dd className="flex min-w-0 items-center justify-end gap-1 text-right text-foreground">
+          <dd className="flex min-w-0 items-center justify-end gap-1 text-end text-foreground">
             <ScientTooltip content={diagnostics.executable}>
               <code className="min-w-0 truncate font-mono">{diagnostics.executable}</code>
             </ScientTooltip>

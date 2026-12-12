@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import "../../index.css";
+import type { LessonCaption } from "./lessonCaptions";
 import { RecordingCapture } from "./RecordingCapture";
 import { openRecordingCapture } from "./recordingCaptureStore";
 
@@ -158,10 +159,9 @@ it("shows live captions, pauses the lesson while you talk, and opens the lesson 
   const context = new AudioContext();
   const stream = context.createMediaStreamDestination().stream;
   mocks.microphone.mockResolvedValue(stream);
-  mocks.captions.mockImplementation(async (input: { onCaption: (caption: object) => void }) => {
-    setTimeout(() =>
-      input.onCaption({ window: 0, start: 0, end: 12, text: "Entropy always increases." }),
-    );
+  let onCaption!: (caption: LessonCaption) => void;
+  mocks.captions.mockImplementation(async (input: { onCaption: typeof onCaption }) => {
+    onCaption = input.onCaption;
     return {
       cut: vi.fn(),
       setPaused: mocks.setPaused,
@@ -191,6 +191,9 @@ it("shows live captions, pauses the lesson while you talk, and opens the lesson 
     await screen.getByRole("button", { name: "Record", exact: true }).click();
     await expect.element(page.getByRole("heading", { name: "Record a session" })).toBeVisible();
     await page.getByRole("button", { name: "Start recording" }).click();
+    // RecordingCapture only accepts captions once it has installed the active session.
+    await expect.element(page.getByRole("button", { name: "Talk", exact: true })).toBeVisible();
+    await act(() => onCaption({ window: 0, start: 0, end: 12, text: "Entropy always increases." }));
     await expect.element(page.getByText(/Entropy always increases\./)).toBeVisible();
     await page.getByRole("button", { name: "Talk", exact: true }).click();
     await expect.element(page.getByText(/Paused · Talking/)).toBeVisible();

@@ -38,6 +38,7 @@ import {
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
   ServerSettings,
+  ServerSettingsFullWire,
   ServerSettingsWirePatch,
   SparseServerSettings,
   decodeSparseServerSettings,
@@ -88,6 +89,14 @@ export const ServerProviderAuth = Schema.Struct({
   endpoint: Schema.optional(TrimmedNonEmptyString),
   // SCIENT-FORK:START — where the custom endpoint was set, so Providers can point to it.
   endpointSource: Schema.optional(Schema.Literals(["claude-settings", "environment"])),
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — the provider refused this sign-in with a closed authentication error, so
+  // Reconnect is a repair; absent when no sign-in was tried or the person signed out.
+  rejected: Schema.optional(Schema.Literal(true)),
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — when the provider last verified this sign-in itself, kept through checks
+  // that cannot see it; absent when unknown.
+  lastVerifiedAt: Schema.optional(IsoDateTime),
   // SCIENT-FORK:END
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
@@ -1213,7 +1222,7 @@ export const ServerConfig = Schema.Struct({
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
-  settings: ServerSettings,
+  settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
@@ -1355,7 +1364,7 @@ export type ServerRemoveKeybindingResult = typeof ServerRemoveKeybindingResult.T
 export const ServerConfigUpdatedPayload = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviders,
-  settings: Schema.optional(ServerSettings),
+  settings: Schema.optional(ServerSettingsFullWire),
 });
 export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 
@@ -1382,7 +1391,7 @@ export type ServerConfigProviderStatusDeltasPayload =
   typeof ServerConfigProviderStatusDeltasPayload.Type;
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
-  settings: ServerSettings,
+  settings: ServerSettingsFullWire,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 

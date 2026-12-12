@@ -358,6 +358,11 @@
   ],
   "scientMounts": [
     {
+      "path": "apps/server/src/scient/accounts/AccountsRpcHandlers.ts",
+      "anchor": "import { observeFeature } from \"../extensions/connectors/observedFeature.ts\";",
+      "purpose": "Record each Accounts action's outcome and duration the way connector actions record theirs."
+    },
+    {
       "path": ".github/workflows/managed-provider-runtime-update-provider.yml",
       "anchor": "apps/server/src/scient/extensions/mcpServersPrecondition.ts",
       "purpose": "Void provider runtime publications when the MCP server edit check their qualifications load changes."
@@ -451,6 +456,21 @@
       "path": "apps/web/src/scient/accounts/AccountsPage.tsx",
       "anchor": "extensionsInventory",
       "purpose": "Read Extensions connector summaries as read-only Accounts rows linked to their owning Settings page."
+    },
+    {
+      "path": "apps/server/src/scient/accounts/mailboxCodeSource.ts",
+      "anchor": "runtime.callForCodes",
+      "purpose": "Read sign-in codes from a connected mailbox the person allowed in Accounts, through the connector runtime's own call."
+    },
+    {
+      "path": "apps/server/src/scient/accounts/signIn/connectorMailCodes.ts",
+      "anchor": "outlookCodeSearch",
+      "purpose": "Decide which Extensions connectors are mailboxes, build the one mail search a code look sends through the connector runtime, and keep only code candidates from its answer."
+    },
+    {
+      "path": "apps/server/src/scient/accounts/agent/signInCodes.ts",
+      "anchor": "accounts.readConnectedCodes",
+      "purpose": "Read switched-on connected code sources, including Extensions mailbox connectors, in the background of a sign-in's code step."
     },
     {
       "path": "apps/server/src/scient/accounts/AccountsConnectorCredentials.ts",

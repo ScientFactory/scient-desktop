@@ -58,7 +58,9 @@ back.
 A key's row names each place that uses it: Custom models, Voice, [text generators](text-generation.md),
 connectors, agent variables and the Library, and a file such as `.env` that has its own copy. A
 use whose service refused the key says so; the key shows **Key refused** once two uses refuse
-it, and the next use that works clears it. In the key's editor each use is a link to that
+it, and the next use that works clears it. A key refused that way is listed once in **Needs you**
+with **Replace key**, whether or not you were watching the work that used it; it goes when you
+replace the key or it works again. In the key's editor each use is a link to that
 connector, agent, connection or engine. A link to Accounts from those places opens that key.
 Every place that picks a key uses the same picker, which shows the keys that fit it, with their
 last four characters, projects and state, and one entry for keys saved twice with the same value.
@@ -157,7 +159,8 @@ You stay signed in across restarts and updates, on this computer and on remote o
 looks at one sign-in every ten minutes, each about once a day, in its own profile, and signs back in
 with the saved password and 2FA key when it finds you signed out. It runs with no window open,
 never makes a burst of visits, never signs back in where you used **Sign out**, and stops at the
-first lockout, rate-limit or CAPTCHA page. It ticks "Remember me" beside saved sign-ins, so codes
+first lockout, rate-limit or CAPTCHA page. A login saved in several profiles is paused in all of
+them when a sign-in in one fails, until that clears. It ticks "Remember me" beside saved sign-ins, so codes
 come back less often. While you're away from every Scient window, it signs back in by itself
 where nothing reaches you: sites that asked for no code last time, or whose only code comes from
 the saved 2FA key. Sites that text, mail or push a code only get a look while you're away, and
@@ -241,7 +244,9 @@ with no chat opens Accounts. On the phone, what waits with no chat shows at the 
 list and of Accounts & secrets, and a sign-in there has **Sign in**: Scient types what it may, and
 you approve the push or pick the code on the phone. When an agent's question goes unanswered, it waits here instead of
 holding up the agent: a sign-in with **Sign in**, an approval or a key or password an agent asked you
-to save with **Open chat**, where you can answer the agent again.
+to save with **Open chat**, where you can answer the agent again. A refused key and a connected
+service that lost its sign-in or key are listed here too, once each, with **Replace key**,
+**Sign in** or **Manage**; the work that met them carries on without waiting.
 
 **Sign in** opens the site's own sign-in beside your work. Scient types what it may and you finish
 the rest: a push, a CAPTCHA or a passkey. The password you type is kept once the site lets you in.
@@ -258,10 +263,35 @@ when you come back it says **Enabled**, with no restart. Elsewhere it names the 
 Scient on. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
+Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
+WhatsApp linked in Scient, on any computer. Each has its own switch in **Sign-in codes**, off until
+you turn it on: **Use this mailbox for sign-in codes**, **Use WhatsApp for sign-in codes**. This is
+separate from what agents may use: Scient reads only the code, agents never see the mail or the
+code, and the message's text stays on the computer that read it. For a mailbox Scient asks only for
+mail from the site's own domain, sent to your login's address, since the sign-in asked. Codes are
+matched to the login's own sites: a university login's code sent from a shared provider's domain,
+such as `microsoft.com`, isn't offered. From WhatsApp it reads only recent one-to-one chats, and
+only codes whose message names the service, showing who sent each. Codes from WhatsApp and from
+Outlook are always one click, never typed by Scient alone: neither says which address a message
+was sent to. Turning a source off stops its codes, including one already shown in a sign-in.
+
+Scient reads codes from an Outlook connector that has Outlook's mail search, such as Outlook MCP.
+It searches every folder, Junk Email included. Other connected mailboxes, and Outlook connectors
+without that search, show **Scient can't read codes from this mailbox yet**; if you had turned one
+on, its switch stays until you turn it off. Gmail can't be reached
+this way: the Gmail an AI app offers belongs to that app, not to Scient, so Scient can't read it. Reading Gmail would need a Gmail
+connector added to Scient itself, or IMAP access with an app password. On a Mac, Mail with your
+Gmail account already counts under **Codes from this Mac**.
+
 A code goes into the page by itself, for your own sign-ins, agents' and Scient's own, only when
-Scient is sure: the one code mailed to your login's address after the sign-in asked, from a sender
-whose code the site accepted before, with no other sign-in on that site under way. A texted code,
-and the first code from a sender, is always one click. Otherwise
+Scient is sure: the one new code that arrived after the sign-in asked, with no other sign-in on
+that site under way, and either a text that ends with the page's own address (`@example.com
+#123456`), or a message that names that service alone, from a sender whose code the site accepted
+before (remembered across restarts), mailed to your login's address when it is mail. The first
+code from a sender, and one
+from a sender many services share, is one click. A text bound to another site, or a card
+payment's code, is never offered for a sign-in.
+Otherwise
 **Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and
 on the phone: one click, and the server types it, so the code never reaches that device. A code
 mailed to another of your addresses is never offered. Scient types at most one found code by
@@ -269,6 +299,37 @@ itself for each code the site asks for; if the site refuses it, the next one wai
 If a code Scient typed can't be cleared from the page, the tab stays with you, out of agents'
 reach, until you clear it or the tab closes. Scient never types a code while the site shows a limit or a CAPTCHA. Where nothing arrives, a private card asks you on
 any of your devices, phone included; agents never see a code Scient found.
+
+The same holds when you sign in by hand in any Scient tab, or autofill signs you in, on a site with
+one saved login: when the site asks for a sign-in code, **Insert code** shows in that tab's toolbar,
+in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
+started typing in the box, the login keeps one session, you signed out of it on purpose or
+**Renew sign-ins automatically** is off; then it waits for your click. Scient types nothing else
+there and leaves the page where it is. While
+it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
+gift card box is not a sign-in code, and Scient leaves it alone.
+When the login has a saved two-factor key and the page asks for an authenticator's code,
+**Insert authenticator code** shows there too; it types the key's current code into that box, and
+never into one that says the code was texted or mailed. In your own tab, after Scient types any
+code there, the tab goes back to agents only once nothing on the page shows that code, in any form
+or frame; if the page still shows it, or Scient can't tell, the tab stays with you, out of agents'
+reach, until it doesn't. Scient never closes that tab: going on to a page that doesn't show the
+code, or closing the tab yourself, ends the wait. Two numbers that happen to read as the code side
+by side hold it the same way. Going **Back** to that page later counts too: the browser may show
+it again with the code in the box, so the tab is out of agents' reach again until Scient has
+cleared the code there or sees the page doesn't show it. A code a site shows only as a picture
+(an image, a video or a drawing on the page) isn't covered.
+
+On an Android phone, the Scient app reads a texted code for you, whatever computer Scient's server
+runs on, Windows and Linux included. While a sign-in waits for a code and the app is open, Android
+shows the next text that holds a code and asks whether Scient may read that one message; **Allow**
+sends its code to that sign-in, and the text stays on the phone. The app needs no permission to
+read your texts. It listens unasked only when one sign-in, on any of your computers, waits for a code
+sent by text and the app can see every one of your computers; otherwise tap **Read code from text**
+on the one the text is for. A text that arrived before the app started listening
+isn't offered: send a new code from the site. A text that says its code is for another site, or for
+a payment (a bank's card check), never goes into a sign-in: the app says so, and you can still type
+the code on the computer.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,
@@ -434,5 +495,10 @@ If you finish later, ask for the paper again to resume it.
 ## What Accounts doesn't protect against
 
 Hidden values stay out of agent conversations, but not away from a malicious program running as
-you. On Windows and Linux, other programs running as you can read keychain items. Without a usable
-keychain, Scient keeps its encryption key in a file only you can read.
+you. On Windows and Linux, other programs running as you can read keychain items.
+
+If no keychain was available when Accounts was first set up (common on Linux without GNOME Keyring
+or KWallet, over SSH or in WSL), Scient keeps the key that encrypts saved accounts in a file only you
+can read, and Accounts shows a notice saying so. Anyone who can read your user files can then
+decrypt your saved passwords. The key stays in that file even if a keychain becomes available
+later.

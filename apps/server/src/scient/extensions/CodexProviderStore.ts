@@ -304,6 +304,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     client: Client,
     refresh = false,
     localOnly = false,
+    /** A `plugin/installed` answer the caller just read, used instead of reading it again. */
+    given?: CodexSchema.V2PluginInstalledResponse,
   ) {
     return yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
@@ -349,8 +351,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             complete: !localOnly,
           };
         }
-        if (now - store.installedAt >= 30_000) {
-          const installed = yield* client.request("plugin/installed", {});
+        if (given || now - store.installedAt >= 30_000) {
+          const installed = given ?? (yield* client.request("plugin/installed", {}));
           if (installed.marketplaceLoadErrors?.length)
             return yield* fail("Codex did not list all installed plugins.");
           const installedIds = new Set(
@@ -710,12 +712,16 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         return { instructions };
       }),
     );
-  const enrichInstalled = (plugins: ReadonlyArray<ServerProviderPlugin>, refresh = false) =>
+  const enrichInstalled = (
+    plugins: ReadonlyArray<ServerProviderPlugin>,
+    refresh = false,
+    installed?: CodexSchema.V2PluginInstalledResponse,
+  ) =>
     withClient(
       Effect.fn("CodexProviderStore.enrichInstalled")(function* (client: Client) {
         const cached = yield* Ref.get(cache);
-        if (cached) yield* Ref.set(cache, { ...cached, installedAt: -Infinity });
-        const current = yield* state(client, false, true);
+        if (cached && !installed) yield* Ref.set(cache, { ...cached, installedAt: -Infinity });
+        const current = yield* state(client, false, true, installed);
         if (!current) return plugins;
         const references = yield* Effect.forEach(
           plugins,

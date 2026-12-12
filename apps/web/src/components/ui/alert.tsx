@@ -120,7 +120,7 @@ function Alert({
         {action.length > 0 && (
           <div
             className={cn(
-              "ml-auto flex shrink-0 items-center",
+              "ms-auto flex shrink-0 items-center",
               controlAlignment === "first-line" ? "h-lh self-start" : "self-center",
             )}
           >

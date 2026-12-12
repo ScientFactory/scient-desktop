@@ -35,7 +35,6 @@ import {
   SNAP_SHOT_EVENT_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
-  WINDOW_FULLSCREEN_STATE_CHANNEL,
 } from "../ipc/channels.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
@@ -48,6 +47,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRestartTiming from "../app/DesktopRestartTiming.ts";
@@ -397,6 +397,8 @@ function getWindowTitleBarOptions(
   if (platform === "darwin") {
     return {
       titleBarStyle: "hiddenInset",
+      // Reports where macOS put the buttons (left, or right in a right-to-left locale) to the page.
+      titleBarOverlay: true,
       trafficLightPosition: {
         x: 16,
         y: WORKSPACE_TOPBAR_HEIGHT / 2 - MACOS_WINDOW_BUTTON_RADIUS,
@@ -1040,9 +1042,40 @@ export const make = Effect.gen(function* () {
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
+    const altMenuTap =
+      environment.platform === "darwin"
+        ? undefined
+        : makeAltMenuTap(() => {
+            if (window.isDestroyed()) return;
+            Electron.Menu.getApplicationMenu()?.popup({
+              window,
+              x: 0,
+              y:
+                environment.platform === "win32"
+                  ? WINDOWS_TITLEBAR_HEIGHT
+                  : WORKSPACE_TOPBAR_HEIGHT,
+            });
+          });
+    if (altMenuTap) {
+      window.on("blur", altMenuTap.reset);
+      // A focused Browser page receives the keys instead of the app page.
+      window.webContents.on("did-attach-webview", (_event, contents) => {
+        contents.on("before-input-event", (_inputEvent, input) => {
+          // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
+          if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
+            return;
+          }
+          altMenuTap.onKey(input);
+        });
+        contents.on("input-event", (_inputEvent, input) => {
+          if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap.disarm();
+        });
+      });
+    }
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
+      altMenuTap?.onKey(input);
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
       window.webContents.setIgnoreMenuShortcuts(
         (environment.platform === "darwin" ? input.meta : input.control) &&
@@ -1059,6 +1092,7 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("input-event", (_event, input) => {
       if (window.isDestroyed()) return;
+      if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
       if (input.type === "gestureScrollBegin") {
         window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
       } else if (input.type === "gestureScrollEnd") {
@@ -1098,12 +1132,8 @@ export const make = Effect.gen(function* () {
         if (direction === "left" && history.canGoBack()) history.goBack();
         else if (direction === "right" && history.canGoForward()) history.goForward();
       });
-      window.on("enter-full-screen", () => {
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
-      });
       window.on("leave-full-screen", () => {
         syncMacosWindowButtons(window);
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
       });
     }
 

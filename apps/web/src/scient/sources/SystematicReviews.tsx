@@ -475,7 +475,7 @@ function RecordsTab(props: {
                   <button
                     key={sourceId}
                     type="button"
-                    className="block w-full cursor-pointer truncate text-left outline-none hover:underline focus-visible:underline"
+                    className="block w-full cursor-pointer truncate text-start outline-none hover:underline focus-visible:underline"
                     onClick={() => props.onOpenSource(sourceId)}
                   >
                     {title(sourceId)}
@@ -766,7 +766,7 @@ export function SystematicReviewsView(props: {
                   <li key={review.reviewId}>
                     <button
                       type="button"
-                      className="w-full cursor-pointer rounded-md px-1 py-2 text-left outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="w-full cursor-pointer rounded-md px-1 py-2 text-start outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       onClick={() => {
                         setTab("records");
                         reviews.open(review.reviewId);

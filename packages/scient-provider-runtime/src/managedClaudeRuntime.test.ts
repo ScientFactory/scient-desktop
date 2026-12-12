@@ -110,14 +110,15 @@ describe("ManagedClaudeRuntime", () => {
         await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true });
         await NodeFSP.writeFile(destination, "wrong-asset", { flag: "wx" });
       },
-      verify: async () => {
-        throw new Error("checksum mismatch");
-      },
     });
 
     await expect(
       runtime.install({ artifact: artifact!, signal: new AbortController().signal }),
-    ).rejects.toThrow("checksum mismatch");
+    ).rejects.toMatchObject({
+      failureClass: "checksum",
+      message: expect.stringContaining("checksum mismatch"),
+    });
     expect((await runtime.status(artifact!)).installed).toBe(false);
+    expect(await runtime.readState()).toBeUndefined();
   });
 });

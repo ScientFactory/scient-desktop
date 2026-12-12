@@ -18,7 +18,7 @@ export function ScientGettingStartedSettingsRow() {
             <T>Getting started</T>
             <ArrowRightIcon
               aria-hidden
-              className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1"
+              className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1 rtl:group-hover:-translate-x-1"
             />
           </span>
         }

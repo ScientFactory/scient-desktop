@@ -103,7 +103,7 @@ export function PackageImportsDialog(props: {
         </DialogHeader>
         <DialogPanel>
           {diagnostics.length > 0 ? (
-            <ul role="status" className="list-disc pl-5 text-sm text-muted-foreground">
+            <ul role="status" className="list-disc ps-5 text-sm text-muted-foreground">
               {diagnostics.map((message) => (
                 <li key={message}>{message}</li>
               ))}
@@ -192,7 +192,7 @@ export function PackageImportsDialog(props: {
                       <summary className="cursor-pointer">
                         {entry.canUndo ? gt`What Undo keeps` : gt`What stayed`}
                       </summary>
-                      <ul className="mt-2 list-disc space-y-1 pl-5 break-words">
+                      <ul className="mt-2 list-disc space-y-1 ps-5 break-words">
                         {[...new Set(entry.kept)].map((item) => (
                           <li key={`kept-${item}`}>
                             <T>
@@ -207,7 +207,7 @@ export function PackageImportsDialog(props: {
                     </details>
                   ) : null}
                   {entry.failed.length > 0 ? (
-                    <ul className="list-disc pl-5 break-words">
+                    <ul className="list-disc ps-5 break-words">
                       {entry.failed.map((failure) => (
                         <li key={JSON.stringify(failure)}>
                           <T>

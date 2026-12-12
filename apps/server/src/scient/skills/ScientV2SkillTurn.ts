@@ -19,6 +19,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import { validateProviderCurrentInput } from "../../orchestration-v2/ScientCurrentInput.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import { scientToolProjectionForProvider } from "../../provider/ScientToolProjection.ts";
+import { SkillDiscovery } from "../../telemetry/SkillDiscovery.ts";
 import { prepareScientSkillTurn } from "./ScientSkillInvocation.ts";
 import * as ScientSkillSession from "./ScientSkillSession.ts";
 
@@ -196,7 +197,17 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
   const text = skillTurn.input ?? input.text;
   const withoutCatalog = prepare(false);
   const withoutCatalogMarker = withoutCatalog.input ?? input.text;
+  const discovery =
+    deliverable && skillTurn.catalogMode
+      ? new SkillDiscovery(
+          skillTurn.catalogMode,
+          plan.catalogStatus !== "complete",
+          skillTurn.skillScope.skills,
+          input.selectedScientSkillNames,
+        )
+      : undefined;
   return {
+    discovery,
     baseText: input.text,
     runtimeInstruction: skillTurn.runtimeInstruction,
     runtimeInstructionWithoutCatalogMarker: withoutCatalog.runtimeInstruction,
@@ -207,6 +218,7 @@ export const prepareScientV2SkillScope = Effect.fnUntraced(function* (input: {
     publish: deliverable
       ? McpSessionRegistry.replaceActiveMcpSkillScope(input.threadId, {
           ...skillTurn.skillScope,
+          ...(discovery ? { discovery } : {}),
           disabledSkillNames: new Set(disabledSkills.map((name) => name.toLowerCase())),
         })
       : Effect.void,

@@ -69,7 +69,7 @@ export async function openProviderSignInPage(input: {
       error: m(blocked ? BLOCKED : OPEN_FAILURE),
       ...(blocked ? { blocked } : {}),
     });
-    if ((surfaces.get(signInKeyOf(input.key)) ?? 0) > 0) return;
+    if (hasProviderSignInSurface(input.key)) return;
     toastManager.add({
       type: blocked ? "warning" : "error",
       title: blocked
@@ -83,22 +83,35 @@ export async function openProviderSignInPage(input: {
   }
 }
 
+/** Whether a setup view of the instance is on screen in this window. */
+export function hasProviderSignInSurface(key: ProviderSignInKey): boolean {
+  return (surfaces.get(signInKeyOf(key)) ?? 0) > 0;
+}
+
+/** Counts a mounted setup view of the instance, which shows its sign-in in place of a toast. */
+export function useProviderSignInSurface(key: ProviderSignInKey): void {
+  const { environmentId, instanceId } = key;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts this surface in the sign-in openings registry until unmount
+  useEffect(() => {
+    const surface = signInKeyOf({ environmentId, instanceId });
+    surfaces.set(surface, (surfaces.get(surface) ?? 0) + 1);
+    notifyProviderSignIn();
+    return () => {
+      const left = (surfaces.get(surface) ?? 0) - 1;
+      if (left > 0) surfaces.set(surface, left);
+      else surfaces.delete(surface);
+      notifyProviderSignIn();
+    };
+  }, [environmentId, instanceId]);
+}
+
 /** This window's opening of the operation's page, while a setup view shows it. */
 export function useProviderSignInOpening(
   key: ProviderSignInKey,
   operationId: string | null,
 ): ProviderSignInOpening | null {
   const { environmentId, instanceId } = key;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts this surface in the sign-in openings registry until unmount
-  useEffect(() => {
-    const surface = signInKeyOf({ environmentId, instanceId });
-    surfaces.set(surface, (surfaces.get(surface) ?? 0) + 1);
-    return () => {
-      const left = (surfaces.get(surface) ?? 0) - 1;
-      if (left > 0) surfaces.set(surface, left);
-      else surfaces.delete(surface);
-    };
-  }, [environmentId, instanceId]);
+  useProviderSignInSurface(key);
   // Each snapshot is the stored value itself, so memoized renders see every change.
   const read = () =>
     operationId === null

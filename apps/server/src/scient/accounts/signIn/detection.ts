@@ -56,6 +56,11 @@ export const SignInDetection = Schema.Struct({
   otpContainer: Schema.optional(Schema.String),
   /** The submit button's instance, so a replacement that takes over its selector is told apart. */
   submitInstance: Schema.optional(Schema.String),
+  /**
+   * The code box holds something, or the person typed in it since Scient first read the page:
+   * theirs, so nothing goes in by itself.
+   */
+  otpTouched: Schema.optional(Schema.Literal(true)),
   submit: Schema.NullOr(Schema.String),
   challenge: Schema.NullOr(Schema.Literals(["captcha", "passkey", "push"])),
   number: Schema.optional(Schema.String),
@@ -417,6 +422,13 @@ export const signInDetectionScript = String.raw`(() => {
   const otpContainer = otpField !== undefined ? instanceOf(container) : undefined;
   const otpBox = otpField !== undefined ? otpField + ":" + otpContainer : undefined;
   const submitInstance = submit ? instanceOf(submit) : undefined;
+  // Only a trusted event is the person's: a page's script, and Scient's own fill, send untrusted ones.
+  if (instances && !instances.edits) {
+    const edits = new WeakSet();
+    instances.edits = edits;
+    document.addEventListener("input", (event) => { if (event.isTrusted) edits.add(event.target); }, true);
+  }
+  const otpTouched = !!otp && (otp.value !== "" || instances?.edits?.has(otp) === true);
   // Asked by the server of each control Chromium names with a code: whether it counts as a cue here.
   // The code's own submit counts too when Chromium's own name for it asks for a code ("Get code").
   if (instances) instances.counts = (element, asks) => visible(element) && !element.closest(frameOf) && (element !== ownSubmit || asks === true);
@@ -553,6 +565,7 @@ export const signInDetectionScript = String.raw`(() => {
     ...(otpContext ? { otpContext: true } : {}),
     ...(codeCue ? { codeCue: true } : {}),
     ...(otpDelivery ? { otpDelivery: true } : {}),
+    ...(otpTouched ? { otpTouched: true } : {}),
     ...(otpBox ? { otpBox, otpField, otpContainer } : {}),
     ...(submitInstance ? { submitInstance } : {}),
     origin: location.origin,

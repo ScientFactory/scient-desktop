@@ -30,7 +30,7 @@ export function LatexSelect(props: {
       width={props.width === "options" ? "content" : (props.width ?? "default")}
     >
       {props.width === "options" ? (
-        <span className="grid min-w-0 flex-1 text-left">
+        <span className="grid min-w-0 flex-1 text-start">
           <span className="col-start-1 row-start-1">
             <SelectValue />
           </span>

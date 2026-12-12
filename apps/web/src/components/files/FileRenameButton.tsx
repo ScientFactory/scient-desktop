@@ -615,7 +615,8 @@ export function FileRenameButton(props: FileRenameButtonProps) {
           <button
             type="button"
             aria-label={gt`Rename ${{ file: props.label }}`}
-            className="group/file-name -mx-1 inline-flex max-w-48 items-center gap-1 rounded-sm px-1 py-0.5 font-medium text-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-70"
+            // A name wider than the crumb strip (`@container` in FilePreviewPanel) ends in an ellipsis.
+            className="group/file-name -mx-1 inline-flex max-w-[min(12rem,calc(100cqw-3rem))] items-center gap-1 rounded-sm px-1 py-0.5 font-medium text-foreground outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-70"
             disabled={props.disabled && !pendingRename}
           >
             <span className="truncate">{props.label}</span>

@@ -121,6 +121,7 @@ export const accountsState = {
   googleSessionsSeen: lanedCommand("googleSessionsSeen", WS_METHODS.accountsGoogleSessionsSeen),
   sessionsSeen: lanedCommand("sessionsSeen", WS_METHODS.accountsSessionsSeen),
   keepTyped: command("keepTyped", WS_METHODS.accountsKeepTyped),
+  tabCode: command("tabCode", WS_METHODS.accountsTabCode),
   sessionEnded: lanedCommand("sessionEnded", WS_METHODS.accountsSessionEnded),
   setCodeSources: lanedCommand("setCodeSources", WS_METHODS.accountsSetCodeSources),
   checkCodeSources: command("checkCodeSources", WS_METHODS.accountsCheckCodeSources),

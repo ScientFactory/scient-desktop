@@ -90,10 +90,10 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           align="start"
         >
           <TriangleAlertIcon />
-          <span className="mr-5 min-w-0 truncate">{pillTitle}</span>
+          <span className="me-5 min-w-0 truncate">{pillTitle}</span>
         </SharedTooltipTrigger>
         {/* Same default as mobile's swipe; the popover still offers every duration. */}
-        <span className="absolute inset-y-0 right-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
+        <span className="absolute inset-y-0 end-1 flex items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/host-pressure:opacity-100 pointer-coarse:opacity-100">
           <Button
             variant="ghost-warning"
             size="icon-tiny"

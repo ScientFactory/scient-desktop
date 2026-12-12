@@ -578,7 +578,7 @@ export function ScientInlineWorkspaceImage(props: {
             revisionKey={revisionKey}
           />
         ) : (
-          <VisualCardToolbar className="absolute top-1 right-1 z-10" label={gt`Image actions`}>
+          <VisualCardToolbar className="absolute top-1 end-1 z-10" label={gt`Image actions`}>
             {loaded ? (
               <VisualCardActionButton label={gt`Expand image`} onClick={() => setExpanded(true)}>
                 <Maximize2Icon className="size-3" strokeWidth={1.5} />

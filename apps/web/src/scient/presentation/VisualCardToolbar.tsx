@@ -131,12 +131,12 @@ export function VisualCardToolbar(props: {
         className={cn(
           "relative z-10 inline-flex max-w-full flex-wrap items-center justify-end gap-0.5 focus-within:z-20 [&_button:disabled]:pointer-events-auto [&_button:disabled]:cursor-default",
           exploration
-            ? "touch-none cursor-grab rounded-md border border-border/40 bg-background/70 py-0.5 pr-0.5 pl-2.5"
+            ? "touch-none cursor-grab rounded-md border border-border/40 bg-background/70 py-0.5 pe-0.5 ps-2.5"
             : commandGroup
               ? "flex-nowrap gap-0"
               : "scient-visual-utility-controls",
-          directMovement && commandGroup && "touch-none cursor-grab pl-2.5",
-          moving && "pl-5",
+          directMovement && commandGroup && "touch-none cursor-grab ps-2.5",
+          moving && "ps-5",
           dragging && "cursor-grabbing",
           props.className,
         )}
@@ -168,7 +168,7 @@ export function VisualCardToolbar(props: {
                 aria-label={gt`Move ${{ toolbar: locale.startsWith("en") ? props.label.toLowerCase() : props.label }}`}
                 aria-describedby={movementDescriptionId}
                 className={cn(
-                  "absolute top-1/2 left-0 z-10 flex h-5 w-2.5 -translate-y-1/2 touch-none cursor-grab select-none items-center justify-center rounded-sm text-muted-foreground/50 outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground active:cursor-grabbing [&[hidden]]:hidden",
+                  "absolute top-1/2 start-0 z-10 flex h-5 w-2.5 -translate-y-1/2 touch-none cursor-grab select-none items-center justify-center rounded-sm text-muted-foreground/50 outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground active:cursor-grabbing [&[hidden]]:hidden",
                   dragging && "cursor-grabbing",
                 )}
                 type="button"

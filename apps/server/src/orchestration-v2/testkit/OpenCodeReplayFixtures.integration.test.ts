@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, it } from "@effect/vitest";
 import type { ProviderReplayEntry } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -41,6 +42,7 @@ function runOpenCodeReplayFixture(input: ReplayFixtureCase) {
           ),
       });
     }),
+    Effect.provide(NodeCrypto.layerSecureRandom),
   );
 }
 

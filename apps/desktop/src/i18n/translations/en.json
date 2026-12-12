@@ -215,5 +215,9 @@
   "a99041bf11de0677": "Desktop config",
   "4188ef53a7b02ef1": "Images",
   "e7526290d42a763c": ["Open ", ["appName"]],
-  "083c10d521789185": "Quit completely"
+  "083c10d521789185": "Quit completely",
+  "3dc72d36f773ee32": "Leave",
+  "21da1557b49dac2b": "Stay",
+  "91e43e48467582a4": "Leave this page?",
+  "024cc23f99870bbd": "Changes you made may not be saved."
 }

@@ -873,6 +873,14 @@ const makeLayerTest = (state: FixtureState) => {
     ScheduledTaskService.ScheduledTaskService,
     ScheduledTaskService.ScheduledTaskService.of({
       list: () => Ref.get(scheduledStore).pipe(Effect.map((tasks) => ({ tasks }))),
+      find: (id) =>
+        Ref.get(scheduledStore).pipe(
+          Effect.map((tasks) => tasks.find((task) => task.id === id) ?? null),
+        ),
+      findSettled: (id) =>
+        Ref.get(scheduledStore).pipe(
+          Effect.map((tasks) => tasks.find((task) => task.id === id) ?? null),
+        ),
       subscribeList: () => Stream.empty,
       upsert: (input) =>
         Effect.gen(function* () {
@@ -1090,7 +1098,7 @@ const makeHandle = (
             ProviderContinuationService.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
-                  IdAllocator.layer,
+                  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
                   Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
                   Layer.succeed(ProviderContinuationRequests.ProviderContinuationRequests, {
                     offer: (request) => Queue.offer(pendingOffers, request).pipe(Effect.asVoid),

@@ -140,6 +140,9 @@ export interface ProviderRegistryShape {
     value: string,
   ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
+  /** Runs each instance's `beforeUpdate` so nothing T3 keeps idle holds the binary being replaced. */
+  readonly prepareUpdate: (instanceIds: ReadonlyArray<ProviderInstanceId>) => Effect.Effect<void>;
+
   /** Only refreshed instances can verify an update; the published list still includes every row. */
   readonly refreshAfterUpdate: (
     provider: ProviderDriverKind,
@@ -575,20 +578,33 @@ const mergeProviderModels = (
 const carrySavedAntigravityAccount = (
   previousProvider: ServerProvider,
   nextProvider: ServerProvider,
-): Pick<ServerProvider, "auth" | "status"> | undefined => {
+): Pick<ServerProvider, "auth" | "status" | "message"> | undefined => {
   const antigravity = ProviderDriverKind.make("antigravity");
   if (
     nextProvider.driver !== antigravity ||
     previousProvider.driver !== antigravity ||
     !nextProvider.enabled ||
     nextProvider.auth.status !== "unknown" ||
-    previousProvider.auth.status !== "authenticated" ||
+    // SCIENT-FORK:START — a refusal (`auth.rejected`) also stays until a verified session.
+    (previousProvider.auth.status !== "authenticated" && previousProvider.auth.rejected !== true) ||
+    // SCIENT-FORK:END
     (nextProvider.auth.type !== undefined &&
       nextProvider.auth.type !== previousProvider.auth.type) ||
     (!nextProvider.installed && nextProvider.status !== "warning")
   ) {
     return undefined;
   }
+  // SCIENT-FORK:START — a failed probe's message names its own failure; others only say unchecked.
+  if (previousProvider.auth.rejected === true) {
+    return {
+      auth: previousProvider.auth,
+      status: nextProvider.status,
+      ...(nextProvider.status === "error" || previousProvider.message === undefined
+        ? {}
+        : { message: previousProvider.message }),
+    };
+  }
+  // SCIENT-FORK:END
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
   return { auth: previousProvider.auth, status };
@@ -1382,6 +1398,19 @@ export const layer = Layer.effect(
       const instanceIds = yield* instanceRegistryMutator.applySecret(reference, value);
       yield* Effect.forEach(instanceIds, refreshInstance, { discard: true });
       return yield* Ref.get(providersRef);
+    });
+
+    const prepareUpdate = Effect.fn("prepareUpdate")(function* (
+      instanceIds: ReadonlyArray<ProviderInstanceId>,
+    ) {
+      yield* Effect.forEach(
+        instanceIds,
+        (instanceId) =>
+          instanceRegistry
+            .getInstance(instanceId)
+            .pipe(Effect.flatMap((instance) => instance?.beforeUpdate ?? Effect.void)),
+        { concurrency: "unbounded", discard: true },
+      );
     });
 
     const refreshAfterUpdate = Effect.fn("refreshAfterUpdate")(function* (
@@ -2192,6 +2221,7 @@ export const layer = Layer.effect(
         applySecretAndRefresh(reference, value).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
+      prepareUpdate,
       refreshAfterUpdate,
       runtimeModeLimits,
       invalidateModelCaches,

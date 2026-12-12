@@ -1,6 +1,8 @@
 import { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 
 import { cn } from "~/lib/utils";
+// SCIENT-FORK: a card opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 import { usePortalContainer } from "./portal-container";
 
 const PreviewCard = PreviewCardPrimitive.Root;
@@ -23,7 +25,11 @@ function PreviewCardPopup({
   radius?: "default" | "small";
 }) {
   return (
-    <PreviewCardPrimitive.Portal container={usePortalContainer()}>
+    <PreviewCardPrimitive.Portal
+      container={usePortalContainer()}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       <PreviewCardPrimitive.Positioner
         align={align}
         className="z-[140] max-w-(--available-width) data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"

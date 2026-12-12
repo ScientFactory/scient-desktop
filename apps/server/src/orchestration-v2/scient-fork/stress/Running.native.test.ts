@@ -217,7 +217,7 @@ it.live(
               PortScanner.layerTest,
               factory,
               Layer.succeed(ServerConfig, config),
-              allocatorLayer,
+              allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,

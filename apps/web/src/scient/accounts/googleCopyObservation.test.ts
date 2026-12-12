@@ -13,12 +13,19 @@ const state = vi.hoisted(() => ({
   /** The consent context in force now; undefined while nothing may be collected. */
   context: "consent-a" as string | undefined,
   contexts: [] as string[],
+  events: [] as Array<[string, unknown]>,
 }));
 vi.mock("../analytics/accountBrowserAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../analytics/accountBrowserAnalytics")>()),
   beginAccountBrowserObservation: () => ({ context: state.context, record: () => undefined }),
-  recordInAccountBrowserContext: (_environmentId: string, context: string) => {
+  recordInAccountBrowserContext: (
+    _environmentId: string,
+    context: string,
+    name: string,
+    fields: unknown,
+  ) => {
     state.contexts.push(context);
+    state.events.push([name, fields]);
   },
 }));
 
@@ -31,6 +38,7 @@ const invalid = [{ email: "a@example.com", valid: false }];
 function setup({ storage = new Map<string, string>() } = {}) {
   state.context = "consent-a";
   state.contexts = [];
+  state.events = [];
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => void storage.set(key, value),
@@ -95,4 +103,21 @@ it("follows nothing after a sign-out through Scient, or past its bounds", () => 
   // Anything else in storage reads as no record.
   f.storage.set(`scient:google-copies:${environmentId}`, JSON.stringify({ work: { v: 2 } }));
   expect(googleCopyGeneration(environmentId, "work")).toBeUndefined();
+});
+
+it("reports Google's answers under Google's host, in buckets of the copy's age", () => {
+  using _ = setup();
+  note("main_copy", T0);
+  observe(valid, T0 + MINUTE);
+  observe(invalid, T0 + 3 * 3_600_000);
+  expect(state.events).toEqual([
+    [
+      "accounts.google_copy.checked",
+      { variant: "main_copy", outcome: "valid", site: "google.com" },
+    ],
+    [
+      "accounts.google_copy.ended",
+      { variant: "main_copy", ageBucket: "2h_24h", lastValidBucket: "lt_5m", site: "google.com" },
+    ],
+  ]);
 });

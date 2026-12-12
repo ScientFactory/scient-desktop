@@ -349,7 +349,7 @@ it.effect(
             McpProviderSessions.layer,
             layerProjection,
             layerSessionManager,
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
             McpAppModelContext.layerEmpty,
             ServerConfig.layerTest(process.cwd(), { prefix: "mandatory-input-service-" }).pipe(
               Layer.provideMerge(NodeServices.layer),

@@ -108,7 +108,7 @@ it.effect.each(["waiting"])(
             discardRepositorySnapshots: () => Effect.void,
           }),
           Layer.mock(EventSink.EventSinkV2)({}),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread,
             getCheckpointRollbackContext,
@@ -312,7 +312,7 @@ it.effect.each([
                 return [];
               }),
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
@@ -563,7 +563,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
               // SCIENT-FORK: Scient's rollback commits with its attachment-prune effect.
               writeWithEffects: () => Effect.succeed([]),
             }),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThread: () => Effect.succeed(projection.thread),
               getCheckpointRollbackContext: () => Effect.succeed(projection),
@@ -891,7 +891,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     Layer.provide(
       Layer.mergeAll(
         ThreadCommandExecutor.layer,
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           restore: ({ targets }) =>
             Effect.sync(() => {

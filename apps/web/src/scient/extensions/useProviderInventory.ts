@@ -5,7 +5,7 @@ import {
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -15,8 +15,22 @@ import {
   createProviderInventoryRequest,
   providerInventoryScope,
   type ProviderInventoryView,
+  type RetainedProviderInventory,
   UNKNOWN_PROVIDER_INVENTORY,
 } from "./providerInventory";
+
+/** Scopes whose last complete inventory a revisit shows at once; few pages share a session. */
+const RETAINED_SCOPES = 8;
+const retainedInventories = new Map<string, RetainedProviderInventory>();
+
+function retainInventory(scopeKey: string, inventory: RetainedProviderInventory) {
+  retainedInventories.delete(scopeKey);
+  retainedInventories.set(scopeKey, inventory);
+  for (const key of retainedInventories.keys()) {
+    if (retainedInventories.size <= RETAINED_SCOPES) break;
+    retainedInventories.delete(key);
+  }
+}
 
 export function useProviderInventory({
   environmentId,
@@ -45,7 +59,6 @@ export function useProviderInventory({
     canRead,
     permitted,
   ]);
-  const serial = useRef(Promise.resolve());
   const [result, setResult] = useState<{
     readonly scopeKey: string;
     readonly view: ProviderInventoryView;
@@ -58,30 +71,22 @@ export function useProviderInventory({
     const request = createProviderInventoryRequest({
       roots: new Set<string>(JSON.parse(rootsKey)),
       providerScope: providersKey,
-      read: (input) => {
-        const next = serial.current.then(async () => {
-          if (!active) throw new Error("Inventory request cancelled.");
-          const reply = await runAtomCommand(
-            registry,
-            serverEnvironment.refreshProviders,
-            {
-              environmentId,
-              input,
-            },
-            { reportFailure: false },
-          );
-          if (reply._tag === "Failure") throw new Error(formatEnvironmentQueryError(reply.cause));
-          return reply.value;
-        });
-        serial.current = next.then(
-          () => undefined,
-          () => undefined,
+      read: async (input) => {
+        if (!active) throw new Error("Inventory request cancelled.");
+        const reply = await runAtomCommand(
+          registry,
+          serverEnvironment.refreshProviders,
+          { environmentId, input },
+          { reportFailure: false },
         );
-        return next;
+        if (reply._tag === "Failure") throw new Error(formatEnvironmentQueryError(reply.cause));
+        return reply.value;
       },
       publish: (view) => setResult({ scopeKey, view }),
+      retained: retainedInventories.get(scopeKey),
+      retain: (inventory) => retainInventory(scopeKey, inventory),
     });
-    void request.refresh(null);
+    void request.start();
     const unsubscribe = registry.subscribe(
       extensionsChanges({ environmentId, input: {} }),
       (change) => {
@@ -89,7 +94,8 @@ export function useProviderInventory({
           request.changesFailed(formatEnvironmentQueryError(change.cause));
         } else if (change._tag === "Success") {
           request.changesFailed(null);
-          void request.refresh(change.value.revision);
+          // Servers without the separate count announce every change through `revision`.
+          void request.refresh(change.value.providerStoreRevision ?? change.value.revision);
         }
       },
       { immediate: true },
@@ -118,5 +124,9 @@ export function useProviderInventory({
       errors: ["This connection cannot read agent extensions."],
     };
   }
-  return result?.scopeKey === scopeKey ? result.view : UNKNOWN_PROVIDER_INVENTORY;
+  if (result?.scopeKey === scopeKey) return result.view;
+  const retained = retainedInventories.get(scopeKey);
+  return retained === undefined
+    ? UNKNOWN_PROVIDER_INVENTORY
+    : { providers: retained.providers, phase: "checking", errors: [] };
 }

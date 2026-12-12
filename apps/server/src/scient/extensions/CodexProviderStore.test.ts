@@ -386,6 +386,34 @@ it.effect("refreshes installed app summaries without reloading or publishing the
   ),
 );
 
+it.effect("publishes installed plugins from one installed read, without the marketplace", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = clientFixture([plugin("sample"), plugin("uninstalled")]);
+      fixture.state.installed.add("sample");
+      fixture.state.app.isAccessible = true;
+      fixture.state.app.pluginDisplayNames = [];
+      const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(fixture.client));
+      yield* inventory.actions.refreshInventory!({ force: false });
+      const report = yield* inventory.reports.pipe(Stream.runHead);
+      expect(report._tag === "Some" ? report.value.plugins : undefined).toMatchObject([
+        { id: "sample", apps: [{ name: "Sample", connected: true }] },
+      ]);
+      const count = (method: string) =>
+        fixture.calls.filter((call) => call.method === method).length;
+      expect(count("plugin/list")).toBe(0);
+      expect(count("plugin/installed")).toBe(1);
+
+      // An explicit refresh still refetches the marketplace, after the listing is published.
+      yield* inventory.actions.refreshInventory!({ force: true });
+      expect(count("plugin/list")).toBe(1);
+      expect(fixture.calls.findLast((call) => call.method === "plugin/list")?.params).toEqual({
+        forceRefetch: true,
+      });
+    }),
+  ),
+);
+
 it.effect(
   "reads cached skills for installed plugins absent from the marketplace and rejects foreign paths",
   () =>

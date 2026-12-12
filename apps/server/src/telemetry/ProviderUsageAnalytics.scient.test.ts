@@ -3,13 +3,19 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   type ServerProvider,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { providerTurnProperties } from "./ProviderUsageAnalytics.ts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as AnalyticsService from "./AnalyticsService.ts";
+import { SkillDiscovery, skillDiscoveryProperties } from "./SkillDiscovery.ts";
+import { layer, ProviderTurnAnalytics, providerTurnProperties } from "./ProviderUsageAnalytics.ts";
 import { reportedModelLabel } from "./ScientModelLabels.ts";
 
 const providers = [
@@ -101,4 +107,129 @@ describe("Scient provider turn models", () => {
       expect(reportedModelLabel(catalog, path)).toBe("other");
     }
   });
+});
+
+const descriptor = (name: string, origin = "scient") => ({
+  name,
+  origin,
+  id: "private-id",
+  releaseKey: "private-key",
+  description: "private-description",
+  activationScope: "user" as const,
+  invocationPolicy: "automatic" as const,
+});
+
+describe("Scient skill discovery", () => {
+  it("attributes loads in their own scope and excludes untrusted names and all content", () => {
+    const stats = descriptor("statistics-review");
+    const personal = descriptor("private-project-name", "project");
+    const shadow = descriptor("references", "personal");
+    const unknown = descriptor("private-unknown");
+    const first = new SkillDiscovery(
+      "full",
+      false,
+      [stats, personal, shadow, unknown],
+      [personal.name],
+    );
+    first.load(stats);
+    first.load(personal);
+    first.load(shadow);
+    first.load(unknown);
+    const steer = new SkillDiscovery("unchanged", true, [stats], [stats.name]);
+    steer.load(stats);
+    steer.load(stats);
+    const summary = skillDiscoveryProperties(
+      new Map([
+        [first, "delivered"],
+        [steer, "delivered"],
+      ]),
+    );
+    expect(summary).toEqual({
+      skillCatalog: "mixed",
+      skillReminder: true,
+      skillPartial: true,
+      skillInputs: 2,
+      skillCatalogSize: "1-10",
+      skillAutomatic: [stats.name],
+      skillSelected: [stats.name],
+      skillSelectedLoaded: [stats.name],
+      skillAutoLoaded: [stats.name],
+      skillLoads: 6,
+      skillOtherLoads: 3,
+      skillBuiltinRepeats: 2,
+      skillLoadFailures: 0,
+      skillLists: 0,
+    });
+  });
+
+  it.effect(
+    "settles accepted inputs once, including zero loads, without credit for a dropped reminder",
+    () => {
+      const requests: unknown[] = [];
+      const testLayer = layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(AnalyticsService.AnalyticsService)({
+              record: (event, properties) =>
+                Effect.sync(() => {
+                  if (event === "provider.request.completed") requests.push(properties);
+                  return true;
+                }),
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(providers),
+            }),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const analytics = yield* ProviderTurnAnalytics;
+        const skill = descriptor("grill-me");
+        for (const mode of ["full", "dropped", "rejected"]) {
+          const runId = RunId.make(mode);
+          const scope = new SkillDiscovery("full", false, [skill], []);
+          yield* analytics.runStarted({
+            runId,
+            driver: "codex",
+            context: {
+              runId,
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "example" },
+            },
+          });
+          analytics.observeSkills!(runId, scope, "published");
+          if (mode !== "rejected") {
+            analytics.observeSkills!(runId, scope, mode === "dropped" ? "dropped" : "delivered");
+            analytics.observeSkills!(runId, scope, mode === "dropped" ? "dropped" : "delivered");
+          }
+          if (mode === "dropped") scope.load(skill);
+          const report = {
+            runId,
+            status: "completed" as const,
+            completedAt: DateTime.makeUnsafe(4000),
+            childrenRunning: false,
+          };
+          yield* analytics.runSettled(report);
+          scope.load(skill);
+          analytics.observeSkills!(runId, scope, "delivered");
+          yield* analytics.runSettled(report);
+        }
+        expect(requests).toHaveLength(3);
+        expect(requests[0]).toMatchObject({
+          skillCatalog: "full",
+          skillReminder: true,
+          skillInputs: 1,
+          skillAutomatic: [skill.name],
+          skillAutoLoaded: [],
+          skillLoads: 0,
+        });
+        expect(requests[1]).toMatchObject({
+          skillCatalog: "dropped",
+          skillReminder: false,
+          skillLoads: 1,
+          skillAutoLoaded: [skill.name],
+        });
+        expect(requests[2]).not.toHaveProperty("skillReminder");
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
 });

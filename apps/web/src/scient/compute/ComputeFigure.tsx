@@ -183,7 +183,7 @@ function ComputeFigurePreview(
         <span
           aria-label={gt`Figure actions`}
           role="group"
-          className="scient-visual-utility-controls absolute top-1 right-1 z-10 flex items-center rounded-md bg-background/85 opacity-0 transition-opacity group-focus-within/figure:opacity-100 group-hover/figure:opacity-100 has-[[data-popup-open]]:opacity-100"
+          className="scient-visual-utility-controls absolute top-1 end-1 z-10 flex items-center rounded-md bg-background/85 opacity-0 transition-opacity group-focus-within/figure:opacity-100 group-hover/figure:opacity-100 has-[[data-popup-open]]:opacity-100"
         >
           <Tooltip>
             <TooltipTrigger

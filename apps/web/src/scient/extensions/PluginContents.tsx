@@ -149,7 +149,7 @@ function PluginContentsView({
                       type="button"
                       aria-label={gt`View ${{ name: app.name }} app`}
                       onClick={() => setAppDialog(app)}
-                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-3 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-3 text-start outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <ExtensionIcon name={app.name} iconUrl={app.iconUrl} />
                       <div className="min-w-0 flex-1">
@@ -219,7 +219,7 @@ function PluginContentsView({
               <button
                 key={skill.id}
                 type="button"
-                className="flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-3 text-left outline-none hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                className="flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-3 text-start outline-none hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={() => onSkill(skill)}
                 onMouseEnter={() => onSkillPrefetch(skill)}
                 onFocus={() => onSkillPrefetch(skill)}
@@ -303,7 +303,7 @@ function PluginContentsView({
                     if (tools.length === 0) return null;
                     return (
                       <Collapsible key={String(readOnly)}>
-                        <CollapsibleTrigger className="group flex w-full items-center gap-2 px-4 py-3 text-left text-sm outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                        <CollapsibleTrigger className="group flex w-full items-center gap-2 px-4 py-3 text-start text-sm outline-none transition-colors hover:bg-foreground/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                           {readOnly
                             ? gt({ context: "group of read-only tools" })`Read`
                             : gt({ context: "group of tools that make changes" })`Write`}{" "}
@@ -312,7 +312,7 @@ function PluginContentsView({
                           </span>
                           <ChevronRightIcon
                             aria-hidden
-                            className="ml-auto size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-90"
+                            className="ms-auto size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100 rtl:group-data-[panel-open]:scale-x-100"
                           />
                         </CollapsibleTrigger>
                         <CollapsiblePanel>

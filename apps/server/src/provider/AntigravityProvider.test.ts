@@ -415,11 +415,15 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };
       const harness = yield* makeHarness({ auth });
       yield* harness.initialize;
-      for (const clear of [harness.provider.onSignedOut, harness.provider.onAuthRequired]) {
+      for (const [clear, rejected] of [
+        [harness.provider.onSignedOut, undefined],
+        [harness.provider.onAuthRequired, true],
+      ] as const) {
         yield* harness.provider.onSessionStarted(started, "/workspace");
         yield* harness.provider.onAvailableCommands(commands, "/workspace");
         yield* clear;
-        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        const cleared = yield* harness.provider.snapshot.getSnapshot;
+        expect(cleared).toMatchObject({
           installed: true,
           status: "warning",
           auth: { status: "unauthenticated", type: auth.type, label: auth.label },
@@ -430,6 +434,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           workspaceSnapshots: [],
           supportsTextGeneration: false,
         });
+        // Only Antigravity refusing the account makes Reconnect a repair.
+        expect(cleared.auth.rejected).toBe(rejected);
         yield* harness.provider.onAvailableCommands(commands, "/workspace");
         yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
         expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual([]);
@@ -440,6 +446,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         status: "unauthenticated",
         type: auth.type,
         label: auth.label,
+        rejected: true,
       });
       expect(refreshed.message).toBe(
         "Connect with Gemini API key to use Antigravity and load models.",
@@ -681,6 +688,48 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect(snapshot.workspaceSnapshots?.[0]?.cwd).toBe("/workspace");
     }),
   );
+
+  // SCIENT-FORK:START — a started session records when it verified the sign-in.
+  it.effect("keeps a session's verification time through later health checks and restarts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const verified = yield* harness.provider.snapshot.getSnapshot;
+      expect(verified.auth.lastVerifiedAt).toBe(verified.checkedAt);
+
+      // A health check only initializes: it advances checkedAt but cannot see the sign-in.
+      yield* TestClock.adjust("1 day");
+      const checked = yield* harness.provider.snapshot.refresh;
+      expect(checked.checkedAt).not.toBe(verified.checkedAt);
+      expect(checked.auth).toMatchObject({
+        status: "authenticated",
+        lastVerifiedAt: verified.checkedAt,
+      });
+
+      const restarted = yield* makeHarness();
+      yield* restarted.initialize;
+      const restored = mergeProviderSnapshot(
+        checked,
+        yield* restarted.provider.snapshot.getSnapshot,
+      );
+      expect(restored.auth).toMatchObject({
+        status: "authenticated",
+        lastVerifiedAt: verified.checkedAt,
+      });
+
+      // Configured credentials can be replaced outside Scient, so they record no time.
+      const credentials = yield* makeHarness({
+        auth: { type: "gemini-api-key", label: "Gemini API key" },
+      });
+      yield* credentials.initialize;
+      yield* credentials.provider.onSessionStarted(started, "/workspace");
+      const connected = yield* credentials.provider.snapshot.getSnapshot;
+      expect(connected.auth.status).toBe("authenticated");
+      expect(connected.auth.lastVerifiedAt).toBeUndefined();
+    }),
+  );
+  // SCIENT-FORK:END
 
   it.effect("distinguishes missing executables from a failed installed executable", () =>
     Effect.gen(function* () {

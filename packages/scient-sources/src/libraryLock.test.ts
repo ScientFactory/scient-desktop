@@ -69,22 +69,26 @@ describe("withScientLibraryLock", () => {
     fixtures.push(root);
     let holders = 0;
     let most = 0;
-    let open!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      open = resolve;
-    });
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
     const write = () =>
       withScientLibraryLock(root, async () => {
         most = Math.max(most, ++holders);
         await withScientLibraryLock(root, async () => undefined);
-        await gate;
+        entered.resolve();
+        await gate.promise;
         holders -= 1;
       });
-    const writes = [write(), write(), write()];
-    // A few filesystem round trips let the other writers reach the lock while the first holds it.
-    for (let turn = 0; turn < 5; turn += 1) await NodeFSP.readdir(root);
-    open();
-    await Promise.all(writes);
+    const writes = Promise.all([write(), write(), write()]);
+    try {
+      await Promise.race([entered.promise, writes]);
+      await expect(
+        withScientLibraryLock(root, async () => undefined, { timeoutMs: 0 }),
+      ).rejects.toBeInstanceOf(ScientLibraryBusyError);
+    } finally {
+      gate.resolve();
+      await writes;
+    }
     expect(most).toBe(1);
   });
 });

@@ -14,7 +14,7 @@ import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { randomUUID } from "~/lib/utils";
 import { computeEnvironment } from "~/state/compute";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -179,7 +179,12 @@ export function useComputeSessionStart(input: {
           current?.sessionId === result.value.sessionId &&
           (current.lifecycle === "closing" || current.lifecycle === "close-failed")
         ) {
-          void stopComputeContext({ contextId: input.contextId, stopSession, getSession });
+          void stopComputeContext({
+            contextId: input.contextId,
+            resolve: m,
+            stopSession,
+            getSession,
+          });
         }
         return null;
       }
@@ -198,7 +203,7 @@ export function useComputeSessionStart(input: {
       void confirmFailedStart(sessionId, generation);
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportComputeFailure(m(msg("Unable to start compute")), result);
+      reportComputeFailure(m(msg("Unable to start compute")), result, m);
       runtimes.refresh();
       input.model.sessions.refresh();
     }
@@ -244,7 +249,7 @@ export function useComputeSessionStart(input: {
       return;
     }
     if (!isAtomCommandInterrupted(result))
-      reportComputeFailure(m(msg`Unable to stop ${{ name: session.label }}`), result);
+      reportComputeFailure(m(msg`Unable to stop ${{ name: session.label }}`), result, m);
   };
 
   return {

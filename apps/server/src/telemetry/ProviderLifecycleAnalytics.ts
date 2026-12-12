@@ -4,6 +4,8 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 
+import { analyticsSignInRef } from "./AnalyticsRunRef.ts";
+
 const MAX_INSTANCES = 1_000;
 
 interface Operation {
@@ -33,6 +35,40 @@ interface Snapshot {
 interface Event {
   readonly name: string;
   readonly properties: Readonly<Record<string, unknown>>;
+}
+
+type SignInKind = "first" | "reconnect";
+
+/** An operation whose start was reported; a sign-in keeps what its outcome repeats. */
+interface AdmittedStart {
+  readonly key: string;
+  readonly signInKind?: SignInKind;
+}
+
+/** A sign-in's start and outcome share its ref and kind, so the two pair. */
+function withSignIn(event: Event, start: AdmittedStart): Event {
+  return {
+    ...event,
+    properties: {
+      ...event.properties,
+      attemptRef: analyticsSignInRef(start.key),
+      ...(start.signInKind === undefined ? {} : { signInKind: start.signInKind }),
+    },
+  };
+}
+
+/** A started sign-in that left the snapshot without an outcome: it was dropped. */
+function droppedSignIn(provider: string, source: string, last: Operation | null): Event {
+  return {
+    name: "provider.lifecycle.cancelled",
+    properties: {
+      provider,
+      action: "sign-in",
+      source,
+      stage: last?.stage ?? "unknown",
+      signInPage: last?.details?.signInPage ?? "none",
+    },
+  };
 }
 
 /** How the download went: closed values and numbers the contract buckets, never hosts or paths. */
@@ -207,11 +243,20 @@ export function createProviderLifecycleAnalyticsMapper() {
   const previousInstallations = new Map<string, boolean>();
   const observedStarts = new Map<
     string,
-    Partial<Record<"runtime" | "connection" | "update", string>>
+    Partial<Record<"runtime" | "connection" | "update", AdmittedStart>>
   >();
+  // Instances seen signed in this server run, the provider status cache's first snapshot included.
+  const signedIn = new Set<string>();
   let initialized = false;
 
-  const observe = (providers: ReadonlyArray<ServerProvider>): ReadonlyArray<Event> => {
+  /**
+   * `signedInBefore` lists the instances an earlier run saw signed in, from the credential ledger,
+   * so a sign-in after a restart still counts as a reconnect.
+   */
+  const observe = (
+    providers: ReadonlyArray<ServerProvider>,
+    signedInBefore: ReadonlySet<string> = new Set(),
+  ): ReadonlyArray<Event> => {
     const events: Event[] = [];
     const present = new Set<string>();
     const presentDrivers = new Set<string>();
@@ -258,6 +303,8 @@ export function createProviderLifecycleAnalyticsMapper() {
       const before = previous.get(id);
       const next = keepSignInPage(before, snapshot(provider));
       previous.set(id, next);
+      const hadAccount = signedIn.has(id) || signedInBefore.has(id);
+      if (provider.auth.status === "authenticated") signedIn.add(id);
       const driver = String(provider.driver);
       const failure =
         (next.state === "error" || next.state === "warning") && next.checkFailure !== undefined
@@ -300,21 +347,34 @@ export function createProviderLifecycleAnalyticsMapper() {
       const admitted = observedStarts.get(id) ?? {};
       observedStarts.set(id, admitted);
       for (const key of ["runtime", "connection", "update"] as const) {
-        const event = lifecycleEvent(driver, before.source, before[key], next[key]);
-        if (!event) continue;
-        if (event.name === "provider.lifecycle.started") {
-          admitted[key] = next[key]!.key;
-        } else {
-          if (admitted[key] !== next[key]!.key) continue;
+        const started = admitted[key];
+        if (key === "connection" && started !== undefined && next.connection?.key !== started.key) {
+          events.push(withSignIn(droppedSignIn(driver, before.source, before.connection), started));
           delete admitted[key];
         }
-        events.push(event);
+        const event = lifecycleEvent(driver, before.source, before[key], next[key]);
+        if (!event) continue;
+        let start: AdmittedStart;
+        if (event.name === "provider.lifecycle.started") {
+          start = {
+            key: next[key]!.key,
+            ...(key === "connection" ? { signInKind: hadAccount ? "reconnect" : "first" } : {}),
+          };
+          admitted[key] = start;
+        } else {
+          const admittedStart = admitted[key];
+          if (admittedStart?.key !== next[key]!.key) continue;
+          start = admittedStart;
+          delete admitted[key];
+        }
+        events.push(key === "connection" ? withSignIn(event, start) : event);
       }
     }
     for (const key of previous.keys())
       if (!present.has(key)) {
         previous.delete(key);
         observedStarts.delete(key);
+        signedIn.delete(key);
       }
     initialized = true;
     return events;
@@ -326,6 +386,7 @@ export function createProviderLifecycleAnalyticsMapper() {
       previous.clear();
       previousInstallations.clear();
       observedStarts.clear();
+      signedIn.clear();
       initialized = false;
     },
   };

@@ -637,8 +637,9 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
           );
           yield* rememberPluginRoots(cwd, generation, response);
           const plugins = parseCodexInstalledPlugins(response);
+          // The machine listing's own answer stands in for the store's installed read.
           const enriched = yield* store
-            .enrichInstalled(plugins, refresh)
+            .enrichInstalled(plugins, refresh, cwd === undefined ? response : undefined)
             .pipe(Effect.orElseSucceed(() => plugins));
           return { plugins: enriched, sequence };
         }),
@@ -673,10 +674,11 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
         ),
         Effect.ignore,
       );
+      // Installed plugins never wait for the marketplace; only an explicit refresh refetches it.
       const plugins = Effect.gen(function* () {
-        if (!connectionsOnly) yield* store.search({ refresh: force, limit: 1 });
         const listing = yield* listPlugins(undefined, force || connectionsOnly === true);
         yield* publishMachine("plugins", listing);
+        if (force && !connectionsOnly) yield* store.search({ refresh: true, limit: 1 });
       });
       yield* Effect.all([plugins, accountApps], { concurrency: "unbounded", discard: true });
       // SCIENT-FORK:END

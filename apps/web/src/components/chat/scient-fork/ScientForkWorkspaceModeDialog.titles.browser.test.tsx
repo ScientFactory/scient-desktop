@@ -1,5 +1,5 @@
 import "../../../index.css";
-import { render as _fixtureRender, type Screen, act } from "../../../../test/render";
+import { act, render } from "../../../../test/render";
 import { type ComponentProps } from "react";
 
 import { expect, it, vi } from "vite-plus/test";
@@ -71,28 +71,27 @@ function titleInput() {
   if (input === null) throw new Error("Mounted title input is missing");
   return input;
 }
-async function render(
-  _fixture: _Fixture,
-  origin = original,
-  props: Partial<ComponentProps<typeof ScientForkDialog>> = {},
-) {
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <ScientForkDialog
-          origin={presentThreadShell(environmentId, origin)}
-          open
-          disabled={false}
-          source="this-response"
-          titleOverrideSupported
-          worktreeAvailability={{ available: true }}
-          onOpenChange={vi.fn()}
-          onConfirm={confirm}
-          {...props}
-        />,
-      ),
+function dialog(origin = original, props: Partial<ComponentProps<typeof ScientForkDialog>> = {}) {
+  return (
+    <ScientForkDialog
+      origin={presentThreadShell(environmentId, origin)}
+      open
+      disabled={false}
+      source="this-response"
+      titleOverrideSupported
+      worktreeAvailability={{ available: true }}
+      onOpenChange={vi.fn()}
+      onConfirm={confirm}
+      {...props}
+    />
   );
 }
+
+function renderDialog(...args: Parameters<typeof dialog>) {
+  // Title discovery uses the supplied shell and archive, independent of routing.
+  return render(dialog(...args), { router: false });
+}
+
 async function editTitle(value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   if (setter === undefined) throw new Error("Native input value setter is missing");
@@ -107,33 +106,22 @@ async function submit() {
   await act(() => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
 }
 
-async function _setupFixture0(_fixture: _Fixture) {
+function setup() {
   discovery.active = [original];
   discovery.archived = [];
   discovery.archiveReads.mockClear();
   confirm.mockReset();
-  _fixture.host = document.createElement("div");
-  document.body.append(_fixture.host);
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(null, { container: _fixture.host, router: false }),
-  );
-}
-async function _cleanupFixture1(_fixture: _Fixture) {
-  await act(async () => await _fixture.root0.unmount());
-  _fixture.host.remove();
 }
 
 it("uses the real presented caller's source lineage to number a fork of a fork", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
+  setup();
 
   const fork = child();
   discovery.active = [original, fork];
   const presented = presentThreadShell(environmentId, fork);
   expect("forkLineage" in presented).toBe(false);
   expect(presented.source.forkLineage?.originThreadId).toBe(originId);
-  await render(_fixture, fork);
+  await using _screen = await renderDialog(fork);
   expect(titleInput().value).toBe("Study (3)");
   await submit();
   expect(confirm).toHaveBeenCalledExactlyOnceWith(
@@ -144,39 +132,30 @@ it("uses the real presented caller's source lineage to number a fork of a fork",
 });
 
 it("reserves archived sibling titles from the same origin project and environment", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
+  setup();
 
   discovery.active = [original, child()];
   discovery.archived = [
     archive([shell("archived-grandchild", "Study (3)", { archivedAt: baseShell.createdAt })]),
   ];
-  await render(_fixture);
+  await using _screen = await renderDialog();
   expect(titleInput().value).toBe("Study (4)");
   expect(discovery.archiveReads).toHaveBeenLastCalledWith([environmentId]);
 });
 
-// The dialog treats null and undefined lineage alike (`forkLineage != null`).
-it.each([null])(
-  "does not revive stale wrapper lineage when source lineage is %s",
-  async (forkLineage) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const fork = child();
-    discovery.active = [original, fork];
-    const presented = presentThreadShell(environmentId, { ...fork, forkLineage });
-    await render(_fixture, fork, { origin: { ...presented, forkLineage: fork.forkLineage } });
-    expect(titleInput().value).toBe("Study (2) (2)");
-  },
-);
+it("does not revive stale wrapper lineage when source lineage is null", async () => {
+  setup();
+  const fork = child();
+  discovery.active = [original, fork];
+  const presented = presentThreadShell(environmentId, { ...fork, forkLineage: null });
+  await using _screen = await renderDialog(fork, {
+    origin: { ...presented, forkLineage: fork.forkLineage },
+  });
+  expect(titleInput().value).toBe("Study (2) (2)");
+});
 
 it("uses an archived unsuffixed witness but excludes other projects and environments", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
+  setup();
 
   const fork = child();
   discovery.active = [fork];
@@ -187,35 +166,28 @@ it("uses an archived unsuffixed witness but excludes other projects and environm
     ]),
     archive([shell("foreign-environment", "Study (3)")], otherEnvironment),
   ];
-  await render(_fixture, fork);
+  await using _screen = await renderDialog(fork);
   expect(titleInput().value).toBe("Study (3)");
 });
 
 // Numbering rules per title shape are covered in packages/shared/src/scientForkTitle.test.ts.
-it.each(["Renamed research (2)"])(
-  "preserves authored numeric titles without a matching base witness: %s",
-  async (title) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const fork = child(title);
-    discovery.active = [original, fork];
-    await render(_fixture, fork);
-    expect(titleInput().value).toBe(`${title} (2)`);
-  },
-);
+it("preserves authored numeric titles without a matching base witness", async () => {
+  setup();
+  const title = "Renamed research (2)";
+  const fork = child(title);
+  discovery.active = [original, fork];
+  await using _screen = await renderDialog(fork);
+  expect(titleInput().value).toBe(`${title} (2)`);
+});
 
 it("updates an untouched proposal after archived data arrives without submitting an override", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
+  setup();
 
   discovery.active = [original, child()];
-  await render(_fixture);
+  await using screen = await renderDialog();
   expect(titleInput().value).toBe("Study (3)");
   discovery.archived = [archive([shell("archived-grandchild", "Study (3)")])];
-  await render(_fixture);
+  await screen.rerender(dialog());
   expect(titleInput().value).toBe("Study (4)");
   await submit();
   expect(confirm).toHaveBeenCalledExactlyOnceWith(
@@ -226,15 +198,13 @@ it("updates an untouched proposal after archived data arrives without submitting
 });
 
 it("retains an authored title when archived siblings arrive and submits the explicit override", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
+  setup();
 
-  await render(_fixture);
+  await using screen = await renderDialog();
   await editTitle("My chosen research (2024)");
   expect(titleInput().value).toBe("My chosen research (2024)");
   discovery.archived = [archive([shell("new-sibling", "Study (2)")])];
-  await render(_fixture);
+  await screen.rerender(dialog());
   expect(titleInput().value).toBe("My chosen research (2024)");
   await submit();
   expect(confirm).toHaveBeenCalledExactlyOnceWith(
@@ -249,37 +219,16 @@ it("retains an authored title when archived siblings arrive and submits the expl
 });
 
 it("keeps the accepted retry title locked through late sibling updates", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
+  setup();
 
   const props = {
     locked: true,
     retryTitle: "Accepted custom fork",
     retryWorkspaceMode: "local" as const,
   };
-  await render(_fixture, original, props);
+  await using screen = await renderDialog(original, props);
   discovery.archived = [archive([shell("new-sibling", "Study (2)")])];
-  await render(_fixture, original, props);
+  await screen.rerender(dialog(original, props));
   expect(titleInput().value).toBe("Accepted custom fork");
   expect(titleInput().disabled).toBe(true);
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    host: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    root0: undefined! as Screen,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

@@ -268,7 +268,7 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
       <span
         data-scient-image-controls
         className={cn(
-          "absolute top-0 right-1 z-10 max-w-full",
+          "absolute top-0 end-1 z-10 max-w-full",
           props.authoring &&
             !props.selected &&
             "opacity-0 group-hover/scient-image:opacity-100 focus-within:opacity-100",
@@ -300,7 +300,7 @@ function ScientImageControlsForSource({ ref, ...props }: ScientImageControlsProp
       {message && !expanded ? (
         <span
           role="status"
-          className="absolute top-full left-0 z-20 mt-1 max-w-full rounded bg-background px-2 py-1 text-xs text-muted-foreground"
+          className="absolute top-full start-0 z-20 mt-1 max-w-full rounded bg-background px-2 py-1 text-xs text-muted-foreground"
         >
           {message}
         </span>

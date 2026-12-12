@@ -552,6 +552,26 @@ export function whenPreviewTabKnown(
   return stop;
 }
 
+/** Runs once the tab, seen in the thread's preview, is gone from it: closed. */
+export function whenPreviewTabClosed(
+  ref: ScopedThreadRef,
+  tabId: string,
+  action: () => void,
+): () => void {
+  const atom = previewStateAtom(scopedThreadKey(ref));
+  let seen = appAtomRegistry.get(atom).sessions[tabId] !== undefined;
+  const unsubscribe = appAtomRegistry.subscribe(atom, (state) => {
+    if (state.sessions[tabId]) {
+      seen = true;
+      return;
+    }
+    if (!seen) return;
+    unsubscribe();
+    action();
+  });
+  return unsubscribe;
+}
+
 export function rememberPreviewUrl(ref: ScopedThreadRef, url: string): void {
   if (url.trim().length === 0) return;
   updateThreadPreviewState(ref, (current) => ({

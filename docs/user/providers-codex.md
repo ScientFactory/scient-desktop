@@ -142,22 +142,15 @@ Use a completely separate **CODEX_HOME path**, with no shadow home, when you wan
 separate Codex sessions and configuration. That instance cannot continue threads
 from the other home.
 
-## Approve app access
-
 ## Connect a ChatGPT account
 
 Scient can also run its own Codex runtime on a ChatGPT account connection. Open **Settings > Providers > Add provider > Codex** and choose **Connect a ChatGPT account instead**. Connections you made earlier keep working as before.
 
-- Manage shared usage and credits through **Manage usage** in Scient.
+- **Usage limits**: Scient cannot show 5-hour and weekly limits for this connection. **Manage usage** opens shared usage and credits in ChatGPT. Use a Codex CLI subscription sign-in to see limits in Scient.
 - **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.
 - **Speed options**: Fast and Ultrafast speeds are not available on this connection. Use the Codex CLI sign-in for them.
 - **Use existing CLI** on the connection's settings switches it to the Codex CLI.
 - Disconnecting stops running threads while preserving history.
-
-Codex tools can request access to another app. Respond to the named app's request
-in the thread on web, desktop, or mobile. Some tools offer access for one request,
-the current session, or permanently. See [Permission modes](./permission-modes.md)
-for command and file approvals.
 
 ## Switch accounts in an existing thread
 
@@ -235,7 +228,7 @@ This works in the web, desktop, and mobile apps. Codex must support async questi
 
 ## Sub-agent models
 
-The web and desktop Agents panel shows each sub-agent's model and reasoning effort when Codex
+The web and desktop **Subagents** tab shows each sub-agent's model and reasoning effort when Codex
 reports them. If Codex does not report either value, Scient leaves it out instead of using the
 parent agent's settings.
 
@@ -252,10 +245,11 @@ integrations that provide separate light and dark logos use the logo for the cur
 
 ## Approve access to other apps
 
-When a Codex tool needs access to an app such as Safari, Scient shows the app name and asks for
-approval. You can approve, decline, or cancel the request from the desktop app
-or a connected web client. Some tools also offer approval for the current
-session or permanent approval.
+When a Codex tool needs access to another app, such as Safari, Scient shows the app name and asks
+for approval in the thread. You can approve, decline, or cancel the request from the desktop app,
+a connected web client, or the mobile app. Some tools offer approval for one request, the current
+session, or permanently. See [Permission modes](./permission-modes.md) for command and file
+approvals.
 
 ## I Want Work And Personal Codex Accounts
 

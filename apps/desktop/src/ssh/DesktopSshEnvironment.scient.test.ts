@@ -14,6 +14,7 @@ import serverPackageJson from "../../../server/package.json" with { type: "json"
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopSshEnvironment from "./DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "./DesktopSshPasswordPrompts.ts";
 
@@ -57,7 +58,11 @@ it.effect("preserves prompt presentation diagnostics through the desktop service
       disconnectEnvironment: () => Effect.void,
       finishTunnelClaim: () => Effect.die("Unexpected SSH tunnel claim"),
       closeAllTunnels: Effect.void,
+      markTunnelsUnverified: Effect.void,
     }),
+    Effect.provide(
+      Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
+    ),
     Effect.provideService(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {
       request: () => Effect.fail(cause),
       resolve: () => Effect.void,

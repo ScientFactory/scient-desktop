@@ -23,6 +23,7 @@ export function CitationActionBar({
   /** Replaces "Ask in chat" when the selection cannot be asked about. */
   readonly label?: string;
   readonly accessibleLabel?: string;
+  readonly assistantCiteAction?: "enabled" | "disabled" | undefined;
   readonly disabled?: boolean;
   /** Stays focusable, unlike `disabled`, so the label is read out, not skipped. */
   readonly refused?: boolean;
@@ -68,6 +69,7 @@ export function CitationActionBar({
         <button
           type="button"
           className={SEGMENT_CLASS}
+          data-assistant-cite-action={props.assistantCiteAction}
           disabled={props.disabled}
           aria-disabled={props.refused || undefined}
           aria-label={props.accessibleLabel ?? label}

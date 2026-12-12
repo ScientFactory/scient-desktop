@@ -46,7 +46,7 @@ const baseLayer = ServerConfig.layerTest(process.cwd(), {
 const providerDependenciesLayer = baseLayer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      IdAllocator.layer,
+      IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       ProviderContinuationRequests.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,

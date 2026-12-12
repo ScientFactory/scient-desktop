@@ -25,7 +25,8 @@ export interface AgentSpawnRowContext {
   readonly agentPanelModel: AgentPanelModel;
   readonly expandedSpawnEntryIds: ReadonlySet<string>;
   readonly onToggleSpawnRow: (entryId: string, expanded: boolean, runId?: RunId) => void;
-  readonly onOpenAgents: () => void;
+  /** Absent where the thread offers no Subagents tab. */
+  readonly onOpenSubagents: (() => void) | undefined;
 }
 
 /** Timeline renderers the spawn row shares with ordinary work rows. */
@@ -141,7 +142,8 @@ const AgentSpawnRow = memo(function AgentSpawnRow(
   const gt = useGT();
   const messages = useMessages();
   const { entryId, spawn, LiveActivityRow, WorkingTimer } = props;
-  const { agentPanelModel, expandedSpawnEntryIds, onToggleSpawnRow, onOpenAgents } = props.context;
+  const { agentPanelModel, expandedSpawnEntryIds, onToggleSpawnRow, onOpenSubagents } =
+    props.context;
   const expanded = expandedSpawnEntryIds.has(entryId);
 
   const memberIds = new Set(spawn.agentTaskIds);
@@ -205,7 +207,7 @@ const AgentSpawnRow = memo(function AgentSpawnRow(
         aria-expanded={expanded}
         onClick={toggleExpanded}
         className={cn(
-          "flex cursor-pointer select-none rounded-md text-left transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          "flex cursor-pointer select-none rounded-md text-start transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
           props.scientMembers && "min-w-0",
         )}
       >
@@ -262,13 +264,15 @@ const AgentSpawnRow = memo(function AgentSpawnRow(
               />
             );
           })}
-          <button
-            type="button"
-            onClick={onOpenAgents}
-            className="mt-1 self-start rounded-sm px-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <T>Open Agents panel ›</T>
-          </button>
+          {onOpenSubagents ? (
+            <button
+              type="button"
+              onClick={onOpenSubagents}
+              className="mt-1 self-start rounded-sm px-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <T>Show subagents ›</T>
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

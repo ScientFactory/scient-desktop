@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -685,7 +686,14 @@ it.live.each(
         const finish = yield* Deferred.await(nativeFinish);
         yield* finish;
       }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, idAllocatorLayer))),
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          idAllocatorLayer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+        ),
+      ),
+    ),
   ),
 );
 

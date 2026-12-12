@@ -95,14 +95,17 @@ const make = Effect.gen(function* () {
       if (!path.isAbsolute(directory)) return;
       const assetDirectory = yield* fileSystem.realPath(directory);
       const index = path.join(assetDirectory, "index.html");
-      const hasIndex = Effect.gen(function* () {
+      // Every build rewrites index.html; reads never touch it. Windows reports NTFS
+      // last-access updates as changes, so other files' events alone mean nothing.
+      const indexVersion = Effect.gen(function* () {
         const resolved = yield* fileSystem.realPath(index);
-        return (
-          resolved.startsWith(assetDirectory + path.sep) &&
-          (yield* fileSystem.stat(resolved)).type === "File"
-        );
-      }).pipe(Effect.orElseSucceed(() => false));
-      if (!(yield* hasIndex)) return;
+        if (!resolved.startsWith(assetDirectory + path.sep)) return undefined;
+        const info = yield* fileSystem.stat(resolved);
+        if (info.type !== "File") return undefined;
+        return `${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`;
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      let loadedVersion = yield* indexVersion;
+      if (loadedVersion === undefined) return;
 
       // Some builds replace dist itself. Its old watcher follows the old inode.
       const replacements = fileSystem
@@ -121,7 +124,15 @@ const make = Effect.gen(function* () {
             event === null ? changes : Stream.make(event).pipe(Stream.concat(changes)),
           ),
           Stream.debounce("300 millis"),
-          Stream.filterEffect(() => hasIndex),
+          Stream.filterEffect(() =>
+            indexVersion.pipe(
+              Effect.map((version) => {
+                if (version === undefined || version === loadedVersion) return false;
+                loadedVersion = version;
+                return true;
+              }),
+            ),
+          ),
           Stream.runForEach(() => reload),
           Effect.ignore,
           Effect.andThen(Effect.never),

@@ -11,7 +11,7 @@ For behavior shared by assisted providers, see
 
 ## Assisted setup
 
-Click **Set up** next to Antigravity on the Welcome page. Scient turns Antigravity on, installs Google's Antigravity CLI, then starts Google sign-in. If Google's installer fails or your platform has none, Scient downloads its managed runtime instead. Scient prefers a compatible `agy` already on `PATH` and falls back to the managed runtime.
+Click **Set up** next to Antigravity on the Welcome page. Scient turns Antigravity on, installs Google's Antigravity CLI, then starts Google sign-in. If Google's installer fails or your platform has none, Scient downloads its managed runtime instead. Scient prefers a compatible `agy` already on `PATH` and falls back to the managed runtime, unless you choose the managed runtime yourself.
 
 Open **Settings > Providers**, select Antigravity, and choose **Manage**. The
 model picker can open the same compact setup flow. On mobile, open
@@ -92,6 +92,10 @@ Scient supports both app-managed and existing installations:
 
 - With **Binary path** empty, Scient uses a compatible `agy` on the environment's
   `PATH` first, then its verified managed runtime.
+- **Use Scient-managed Antigravity** installs the managed runtime and switches to it,
+  even when a compatible `agy` is on `PATH`, which stays untouched. Updating or
+  repairing the managed runtime also keeps Scient on it. To return to the `agy` on
+  `PATH`, remove the managed installation.
 - An explicit ACP binary path takes priority. Its
   `localharness_external` helper must be beside it. Scient does not update or
   remove explicit or system installations.
@@ -258,7 +262,9 @@ times. Limits refresh with provider status, at most every five minutes, and incl
 outside Scient.
 
 A server restart keeps your Google sign-in. The provider shows the saved account
-until a session, a refresh, or a sign-out reports something new.
+until a session, a refresh, or a sign-out reports something new. For a Google sign-in,
+the setup card says when Antigravity last verified it: a chat session does, and so does
+the legacy `agy` model check, but a status check of the ACP runtime only starts it.
 
 To check access and reload models, use **Refresh provider status** in web or desktop
 provider settings, or **Refresh models** in mobile thread settings. If asked to

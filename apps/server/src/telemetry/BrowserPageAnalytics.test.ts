@@ -93,12 +93,15 @@ describe("createBrowserPageMapper", () => {
     expect(mapper.observe(navigated({ _tag: "Success", ...page, title: "New" }), 1_300)).toEqual(
       [],
     );
-    mapper.observe(navigated({ _tag: "Loading", url: "https://nowhere.test/", title: "" }), 2_000);
+    mapper.observe(
+      navigated({ _tag: "Loading", url: "https://nowhere.example.com/", title: "" }),
+      2_000,
+    );
     const failed = mapper.observe(
       {
         ...base,
         type: "failed",
-        url: "https://nowhere.test/",
+        url: "https://nowhere.example.com/",
         title: "",
         code: -105,
         description: "ERR_NAME_NOT_RESOLVED",
@@ -111,7 +114,7 @@ describe("createBrowserPageMapper", () => {
         {
           ...base,
           type: "failed",
-          url: "https://nowhere.test/",
+          url: "https://nowhere.example.com/",
           title: "",
           code: -105,
           description: "ERR_NAME_NOT_RESOLVED",
@@ -140,7 +143,7 @@ describe("createBrowserPageMapper", () => {
           runtime: "desktop",
           headless: false,
           profile: "main",
-          site: "nowhere.test",
+          site: "nowhere.example.com",
           loadMs: 400,
           outcome: "failed",
           errorCode: -105,

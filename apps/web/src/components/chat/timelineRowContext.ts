@@ -121,7 +121,7 @@ export interface TimelineRowSharedState {
   onToggleSpawnRow: (entryId: string, expanded: boolean, runId?: RunId) => void;
   agentPanelModel: AgentPanelModel;
   expandedSpawnEntryIds: ReadonlySet<string>;
-  onOpenAgents: () => void;
+  onOpenSubagents: (() => void) | undefined;
   // SCIENT-FORK:END
   workGroupViewState: WorkGroupViewState;
 }

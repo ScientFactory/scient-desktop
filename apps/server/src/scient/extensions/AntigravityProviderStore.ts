@@ -15,6 +15,7 @@ import type {
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -63,6 +64,9 @@ import { categoriesForClient } from "./discover/clientCategories.ts";
 
 type Failure = { readonly message: string };
 const fail = (message: string) => Effect.fail({ message } satisfies Failure);
+/** How long a store row waits for its icon before it is shown without it. */
+const ICON_WAIT = "1 second";
+const ICON_FETCH_CONCURRENCY = 8;
 
 const MAX_LISTED = 2_000;
 const Listed = Schema.Array(
@@ -486,12 +490,21 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
     ...(plugin.skills.length ? ["Skills"] : []),
     ...(plugin.mcpServers.length ? ["MCP servers"] : []),
   ];
+  const lifetime = yield* Effect.scope;
+  const iconFetches = yield* Semaphore.make(ICON_FETCH_CONCURRENCY);
+  /**
+   * A row waits at most ICON_WAIT for its catalog icon. A slower fetch keeps running in the
+   * store's scope and fills the catalog's icon cache, so the next read shows it.
+   */
   const withIcon = Effect.fn("AntigravityProviderStore.withIcon")(function* (
     entry: ProviderStoreEntry,
     plugin: AntigravityCatalogPlugin,
   ) {
+    const fetch = yield* iconFetches
+      .withPermits(1)(catalog.icon(plugin.logoUrl))
+      .pipe(Effect.forkIn(lifetime));
     const iconUrl =
-      (yield* catalog.icon(plugin.logoUrl)) ??
+      Option.getOrUndefined(yield* Fiber.join(fetch).pipe(Effect.timeoutOption(ICON_WAIT))) ??
       resolveBrandIcon(plugin.displayName) ??
       resolveBrandIcon(plugin.name);
     return iconUrl ? { ...entry, iconUrl } : entry;
@@ -551,7 +564,8 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
     const entries = yield* Effect.forEach(
       matching.slice(offset, offset + limit),
       ({ entry, plugin }) => withIcon(entry, plugin),
-      { concurrency: 8 },
+      // Each row's icon wait is bounded; waiting for them together bounds the page by one wait.
+      { concurrency: "unbounded" },
     );
     const message =
       current.unavailable ?? (current.installed === undefined ? INVENTORY_UNAVAILABLE : undefined);

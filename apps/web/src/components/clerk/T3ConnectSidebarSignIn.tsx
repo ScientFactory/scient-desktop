@@ -108,7 +108,7 @@ function ConfiguredT3ConnectRailAccount() {
             </SidebarMenuButton>
           }
         />
-        <TooltipPopup side="right">{label}</TooltipPopup>
+        <TooltipPopup side="inline-end">{label}</TooltipPopup>
       </Tooltip>
     </SidebarMenuItem>
   );

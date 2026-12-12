@@ -197,7 +197,7 @@ function ThreadGroupDialog({ request }: { request: Request }) {
                       type="button"
                       disabled={busy}
                       onClick={() => void apply(g)}
-                      className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
+                      className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-accent"
                     >
                       <ListTreeIcon className="size-4 shrink-0 text-muted-foreground" />
                       <span className="truncate">{g.name}</span>

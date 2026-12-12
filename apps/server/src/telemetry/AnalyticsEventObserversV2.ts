@@ -7,7 +7,9 @@ import type {
 } from "@t3tools/contracts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -27,7 +29,19 @@ import {
   browserTurnSummary,
   type BrowserToolCallLedger,
 } from "./ScientMcpAnalytics.ts";
-import { analyticsFailureClass, analyticsFailureCode, modelKey } from "@scientfactory/analytics";
+import {
+  analyticsAuthFailure,
+  analyticsFailureClass,
+  analyticsFailureCode,
+  modelKey,
+} from "@scientfactory/analytics";
+import { CredentialAnalytics } from "./CredentialAnalytics.ts";
+import {
+  createProviderCredentialMapper,
+  providerCredential,
+  ProviderSignOuts,
+  type ProviderCredentialAction,
+} from "./ProviderCredentialAnalytics.ts";
 
 type Observation = {
   readonly name: string;
@@ -285,6 +299,10 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
       for (const row of correlation.retries.values())
         retryAttempts += row.settledAttempts + row.attempt;
       const failure = latestRootProviderFailure(run, [...correlation.errors.values()]);
+      // The adapter's own reading of the account, else the one its code and status give.
+      const authFailure =
+        failure?.authFailure ??
+        analyticsAuthFailure(correlation.provider, failure?.code ?? undefined, failure?.httpStatus);
       const failureCode = analyticsFailureCode(correlation.provider, failure?.code ?? null);
       const outcome: Observation[] =
         run.status === "completed"
@@ -322,6 +340,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
                       ? {}
                       : { toolServerOwner: failure.toolServerOwner }),
                     ...(failure?.customEndpoint === undefined ? {} : { customEndpoint: true }),
+                    ...(authFailure === undefined ? {} : { authFailure }),
                     retryAttempts,
                   },
                 },
@@ -453,6 +472,11 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
   const lifecycle = createProviderLifecycleAnalyticsMapper();
   const accounts = createProviderAccountAnalyticsMapper();
   const extensions = createProviderExtensionAnalyticsMapper();
+  const credentialAnalytics = Option.getOrUndefined(
+    yield* Effect.serviceOption(CredentialAnalytics),
+  );
+  const credentials = createProviderCredentialMapper();
+  const signOuts = yield* ProviderSignOuts;
   const availability = yield* ScientAnalyticsAvailability;
   const enabled = Effect.sync(() => {
     const { available } = availability;
@@ -461,6 +485,7 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
       lifecycle.clear();
       accounts.clear();
       extensions.clear();
+      credentials.clear();
     }
     return available;
   });
@@ -468,22 +493,65 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     Effect.forEach(observations, (entry) => analytics.record(entry.name, entry.properties), {
       discard: true,
     });
+  const apply = (action: ProviderCredentialAction | undefined) =>
+    credentialAnalytics === undefined || action === undefined
+      ? Effect.void
+      : action.type === "signedIn"
+        ? credentialAnalytics.signedIn(action.credential, action.via)
+        : action.type === "working"
+          ? credentialAnalytics.working(action.credential)
+          : credentialAnalytics.broke(action.credential, {
+              detectedBy: action.detectedBy,
+              state: action.state,
+            });
   const event = Effect.fn("V2AnalyticsObservers.event")(function* (
     entry: OrchestrationV2DomainEvent,
     context?: EventContext,
   ) {
     if (!(yield* enabled)) return;
-    yield* record(mapper.event(entry, context));
+    const observations = mapper.event(entry, context);
+    yield* record(observations);
+    if (credentialAnalytics === undefined) return;
+    if (entry.type !== "run.created" && entry.type !== "run.updated") return;
+    for (const observation of observations) {
+      if (observation.name === "provider.turn.completed")
+        yield* apply(credentials.turn(entry.payload.providerInstanceId, { completed: true }));
+      else if (observation.name === "provider.turn.failed")
+        yield* apply(
+          credentials.turn(entry.payload.providerInstanceId, {
+            authFailure: observation.properties.authFailure,
+          }),
+        );
+    }
   });
   const providers = Effect.fn("V2AnalyticsObservers.providers")(function* (
     snapshot: ReadonlyArray<ServerProvider>,
   ) {
     if (!(yield* enabled)) return;
-    yield* record(lifecycle.observe(snapshot));
+    const signedInBefore = new Set<string>();
+    if (credentialAnalytics !== undefined)
+      for (const provider of snapshot)
+        if (
+          yield* credentialAnalytics.known(
+            providerCredential(String(provider.instanceId), String(provider.driver)),
+          )
+        )
+          signedInBefore.add(String(provider.instanceId));
+    yield* record(lifecycle.observe(snapshot, signedInBefore));
     yield* record(accounts.observe(snapshot));
     yield* record(extensions.observe(snapshot));
+    if (credentialAnalytics === undefined) return;
+    const now = yield* Clock.currentTimeMillis;
+    yield* Effect.forEach(credentials.observe(snapshot, signOuts, now), apply, { discard: true });
   });
-  return { enabled, event, providers, watchesFork: mapper.watchesFork };
+  return {
+    enabled,
+    event,
+    providers,
+    watchesFork: mapper.watchesFork,
+    /** The agent sign-ins the latest snapshot lists, for the daily credential inventory. */
+    credentialStates: Effect.sync(credentials.states),
+  };
 });
 
 /** Disabled hosts acquire no observers; only live committed V2 events are observed. */
@@ -513,6 +581,9 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
     return observer.providers(snapshot);
   };
   yield* observeProviders(yield* providers.getProviders);
+  const credentialAnalytics = yield* Effect.serviceOption(CredentialAnalytics);
+  if (Option.isSome(credentialAnalytics))
+    yield* credentialAnalytics.value.inventorySource(["provider"], observer.credentialStates);
   yield* providers.streamChanges.pipe(Stream.runForEach(observeProviders), Effect.forkScoped);
   if (!Number.isSafeInteger(cutoff) || cutoff < 0) return;
   yield* sink.stream({ afterSequence: cutoff }).pipe(

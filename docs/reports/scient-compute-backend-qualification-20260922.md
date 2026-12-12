@@ -17,7 +17,7 @@ fidelity, or packaged-app behavior.
 
 ### External corpus
 
-The corpus at `/Users/yaacov/AAA/Compute Test` was copied into a fresh temporary
+The external `Compute Test` corpus was copied into a fresh temporary
 Scient project for each language and executed through the backend gateway.
 
 | Runtime                     | Scenarios | Passed | Expected successful executions | Expected diagnostics | Cancellations |
@@ -31,10 +31,10 @@ sessions, known protocol-corruption checks, and process cleanup. Every
 journaled session was stopped and no owned bridge or runtime process remained
 alive.
 
-Local evidence is retained outside Git under:
+Local evidence paths are relative to the external corpus directory.
 
-- `/Users/yaacov/AAA/Compute Test/qa-output/review-runs/2026-09-22-backend-qualification-rebased/python`
-- `/Users/yaacov/AAA/Compute Test/qa-output/review-runs/2026-09-22-backend-qualification-rebased/matlab`
+- `qa-output/review-runs/2026-09-22-backend-qualification-rebased/python`
+- `qa-output/review-runs/2026-09-22-backend-qualification-rebased/matlab`
 
 ### Focused real-process integration
 

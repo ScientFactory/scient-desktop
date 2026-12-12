@@ -65,7 +65,7 @@ const withRepos = <A, E>(
   ).pipe(Effect.provide(NodeServices.layer));
 
 /** Builds a review of `folder` against `remote` over `base`, in a fresh private repository. */
-const review = Effect.fnUntraced(function* (
+const prepareReview = Effect.fnUntraced(function* (
   repos: OverleafRepository.OverleafRepository["Service"],
   input: {
     readonly root: string;
@@ -73,7 +73,6 @@ const review = Effect.fnUntraced(function* (
     readonly base: Record<string, string>;
     readonly remote: Record<string, string>;
     readonly select?: ReadonlyArray<string>;
-    readonly choices?: ReadonlyMap<string, ConflictChoice>;
   },
 ) {
   const repo = NodePath.join(input.root, `connection-${newOverleafId()}.git`);
@@ -95,34 +94,36 @@ const review = Effect.fnUntraced(function* (
     base: { commit: null, tree: baseTree, generation: 1 },
     managedPaths: Object.keys(input.base),
   };
-  const captured = yield* Effect.promise(() =>
-    captureOverleafInventory({
-      folder: input.folder,
-      managedPaths: connection.managedPaths,
-      localOnlyPaths: [],
-      selectedAdditions: input.select ?? [],
-      sendLocalOnly: [],
-      requestedPaths: [],
-      stagingPaths: [],
-      atCheckoutTop: false,
-    }),
-  );
-  if (captured._tag !== "captured") return yield* Effect.die(captured.refusal.reason);
-  const result = yield* buildOverleafReview({
-    repo,
-    connection,
-    inventory: captured.inventory,
-    remote: { commit: remoteCommit, tree: remoteTree },
-    collisionPaths: [],
-    choices: input.choices ?? new Map(),
-    interrupted: [],
-    markers: [],
-    releaseMarked: [],
-    epochs: { checkout: 1, credential: 1 },
-    scratch: NodePath.join(input.root, "scratch"),
-  }).pipe(Effect.provideService(OverleafRepository.OverleafRepository, repos));
-  if (result._tag !== "review") return yield* Effect.die(result._tag);
-  return result.review;
+  return Effect.fnUntraced(function* (choices: ReadonlyMap<string, ConflictChoice> = new Map()) {
+    const captured = yield* Effect.promise(() =>
+      captureOverleafInventory({
+        folder: input.folder,
+        managedPaths: connection.managedPaths,
+        localOnlyPaths: [],
+        selectedAdditions: input.select ?? [],
+        sendLocalOnly: [],
+        requestedPaths: [],
+        stagingPaths: [],
+        atCheckoutTop: false,
+      }),
+    );
+    if (captured._tag !== "captured") return yield* Effect.die(captured.refusal.reason);
+    const result = yield* buildOverleafReview({
+      repo,
+      connection,
+      inventory: captured.inventory,
+      remote: { commit: remoteCommit, tree: remoteTree },
+      collisionPaths: [],
+      choices,
+      interrupted: [],
+      markers: [],
+      releaseMarked: [],
+      epochs: { checkout: 1, credential: 1 },
+      scratch: NodePath.join(input.root, "scratch"),
+    }).pipe(Effect.provideService(OverleafRepository.OverleafRepository, repos));
+    if (result._tag !== "review") return yield* Effect.die(result._tag);
+    return result.review;
+  });
 });
 
 const targetContents = (built: OverleafReview) =>
@@ -139,8 +140,8 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("a review's plan, applied", () =>
           "chapters/renamed.tex": paragraphs("chapter"),
           "new.tex": "new",
         });
-        const built = await h.run(
-          review(repos, {
+        const review = await h.run(
+          prepareReview(repos, {
             root,
             folder: h.cwd,
             base: { "main.tex": paragraphs("one", "two"), "chapter.tex": paragraphs("chapter") },
@@ -152,11 +153,13 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("a review's plan, applied", () =>
             select: ["chapters/renamed.tex", "new.tex"],
           }),
         );
+        const built = await h.run(review());
         expect(built.confirmable).toBe(true);
         const result = await h.apply("two-way", built.applyPlan);
         expect(result).toMatchObject({ outcome: "complete", matchesTarget: true, interrupted: [] });
-        expect(await contents(h.cwd)).toEqual(targetContents(built));
-        expect(await contents(h.cwd)).toEqual({
+        const applied = await contents(h.cwd);
+        expect(applied).toEqual(targetContents(built));
+        expect(applied).toEqual({
           "main.tex": paragraphs("ONE", "TWO"),
           "chapters/renamed.tex": paragraphs("chapter"),
           "new.tex": "new",
@@ -173,30 +176,21 @@ describe.skipIf(!hasPrivateFoldersAndIdentity)("a review's plan, applied", () =>
       fixture(async (h) => {
         const base = { "main.tex": paragraphs("one") };
         const remote = { "main.tex": paragraphs("theirs") };
+        const review = await h.run(prepareReview(repos, { root, folder: h.cwd, base, remote }));
         const key = overleafConflictKey(["main.tex"]);
         for (const [choice, expected] of [
           ["theirs", paragraphs("theirs")],
           ["mine", paragraphs("mine")],
         ] as const) {
           await put(h.cwd, { "main.tex": paragraphs("mine") });
-          const built = await h.run(
-            review(repos, { root, folder: h.cwd, base, remote, choices: new Map([[key, choice]]) }),
-          );
+          const built = await h.run(review(new Map([[key, choice]])));
           const result = await h.apply(`choice-${choice}`, built.applyPlan);
           expect(result.outcome).toBe("complete");
           expect(await NodeFSP.readFile(NodePath.join(h.cwd, "main.tex"), "utf8")).toBe(expected);
         }
 
         await put(h.cwd, { "main.tex": paragraphs("mine") });
-        const markers = await h.run(
-          review(repos, {
-            root,
-            folder: h.cwd,
-            base,
-            remote,
-            choices: new Map([[key, "markers"]]),
-          }),
-        );
+        const markers = await h.run(review(new Map([[key, "markers"]])));
         const result = await h.apply("choice-markers", markers.applyPlan);
         expect(result.markerPaths).toEqual(["main.tex"]);
         expect(await NodeFSP.readFile(NodePath.join(h.cwd, "main.tex"), "utf8")).toContain(

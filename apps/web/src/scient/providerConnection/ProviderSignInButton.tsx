@@ -4,6 +4,7 @@ import { LogInIcon } from "lucide-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { recordCredentialRepair } from "../analytics/accountBrowserAnalytics";
 import { ModelPickerOverlayContext } from "./ModelPickerOverlayContext";
 
 // Imported on demand only to break a cycle: the card shows Scient Agent's own setup, which
@@ -49,7 +50,20 @@ export function ProviderSignInButton(props: {
         <Button
           ref={triggerRef}
           aria-label={gt`Reconnect ${{ provider: props.displayName }}`}
-          onClick={() => setDialogOpen(true)}
+          // The card records the sign-in itself; whether it worked is the server's
+          // `credential.restored`, sent once the provider proves the sign-in again.
+          onClick={() => {
+            recordCredentialRepair(
+              props.environmentId,
+              {
+                surface: "accounts",
+                credentialKind: "provider",
+                credentialOwner: props.provider.driver,
+              },
+              "reconnect",
+            );
+            setDialogOpen(true);
+          }}
           size="xs"
           type="button"
           variant="outline"

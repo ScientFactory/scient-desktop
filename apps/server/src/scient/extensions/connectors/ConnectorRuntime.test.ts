@@ -39,7 +39,11 @@ import { type ProjectRow, ProjectStoreV2 } from "../../../orchestration-v2/Proje
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { AccountsService } from "../../accounts/AccountsService.ts";
 import { accountTokenRef } from "../../accounts/AccountBoundRef.ts";
-import { noKeychain } from "../../accounts/Accounts.testkit.ts";
+import {
+  makeHarness as makeAccountsHarness,
+  noKeychain,
+  website,
+} from "../../accounts/Accounts.testkit.ts";
 import * as AccountsConnectorCredentials from "../../accounts/AccountsConnectorCredentials.ts";
 import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
@@ -69,6 +73,7 @@ import type { ConnectorSessionsShape } from "../../accounts/connectorSessions.ts
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SourceControlCredentialError } from "@t3tools/source-control-core/server/driver";
 import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
+import { mailboxCodeReader } from "../../accounts/mailboxCodeSource.ts";
 
 /**
  * A fake vendor: MCP endpoints without auth, behind OAuth (with and without
@@ -117,6 +122,10 @@ interface FakeVendor {
   moves: Map<string, { readonly status: number; readonly location: string }>;
   /** Every request: method, path, and whether it carried an authorization header. */
   requests: string[];
+  /** Tools listed beside `search`. */
+  extraTools: string[];
+  /** Every tool called, by name. */
+  called: string[];
 }
 
 let vendor: FakeVendor;
@@ -267,10 +276,12 @@ const handleMcp = async (
               },
               annotations: { readOnlyHint: true },
             },
+            ...vendor.extraTools.map((name) => ({ name, inputSchema: { type: "object" } })),
           ],
         }),
       );
     case "tools/call": {
+      vendor.called.push(message.params?.name ?? "");
       const token = authorization.replace(/^Bearer /, "");
       switch (message.params?.name) {
         case "hang":
@@ -335,6 +346,12 @@ const handleMcp = async (
           response.write(text.slice(0, middle), () => response.end(text.slice(middle)));
           return;
         }
+        case "long-answer":
+          return json(
+            response,
+            200,
+            result({ content: [{ type: "text", text: "m".repeat(6000) }] }),
+          );
         default:
           return json(response, 200, result({ content: [{ type: "text", text: "found" }] }));
       }
@@ -458,6 +475,8 @@ const resetVendor = (base: string): FakeVendor => ({
   issued: [],
   moves: new Map(),
   requests: [],
+  extraTools: [],
+  called: [],
 });
 
 const listen = async (target: NodeHttp.Server) => {
@@ -1490,6 +1509,33 @@ describe("connector token lifecycle", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("asks the person once to sign in again, whatever call met it, until signed in", () =>
+    Effect.gen(function* () {
+      const raised: Array<unknown> = [];
+      const open = new Set<string>();
+      const accounts = Layer.mock(AccountsService)({
+        setNeedsYou: (need) =>
+          Effect.sync(() => {
+            raised.push(need);
+            open.add(need.needId);
+          }),
+        clearNeedsYou: (needId) => Effect.sync(() => void open.delete(needId)),
+      });
+      const harness = yield* makeHarness().pipe(Effect.provide(accounts));
+      const connectorId = yield* harness.connectSecure();
+      vendor.validTokens.clear();
+      vendor.refreshMode = "invalid_grant";
+      yield* readJson(yield* harness.proxy(connectorId, toolCall(4)));
+      yield* readJson(yield* harness.proxy(connectorId, toolCall(5)));
+      const needId = `connector:${connectorId}`;
+      expect(raised).toEqual([{ needId, name: "Vendor", detail: "Needs sign-in", connectorId }]);
+      expect([...open]).toEqual([needId]);
+      yield* harness.signIn(connectorId);
+      expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
+      expect(open.size).toBe(0);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("keeps a rotated token in memory when it cannot be saved", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -2140,8 +2186,11 @@ const readEvents = (response: Response) =>
       .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
   });
 
-/** Accounts with API-key accounts kept in memory, as local connectors use them. */
-const fakeKeyAccounts = () => {
+/**
+ * Accounts with API-key accounts kept in memory, as local connectors use them. `stalled`: key reads
+ * never answer while it holds, as when the Accounts write permit is held.
+ */
+const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
   const keys = new Map<string, { name: string; value: string; envName?: string }>();
   let next = 0;
   let revision = 0;
@@ -2161,7 +2210,9 @@ const fakeKeyAccounts = () => {
   const layer = Layer.mock(AccountsService)({
     authorizeUse: () => Effect.void,
     rowVersion: () => Effect.succeed({ updatedAt: "2026-01-01T00:00:00.000Z" }),
-    snapshot: Effect.sync(() => ({ accounts: summaries() }) as never),
+    apiKeys: Effect.suspend(() =>
+      stalled() ? Effect.never : Effect.sync(() => summaries() as never),
+    ),
     bindingRevision: Effect.sync(() => revision),
     save: (input) =>
       Effect.sync(() => {
@@ -2326,6 +2377,49 @@ describe("local connectors", () => {
         local: { kind: "bundle", owned: true, missing: ["API key"] },
       });
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lists mailbox code sources without Accounts, a local connector installed", () =>
+    Effect.gen(function* () {
+      let stalled = false;
+      const accounts = fakeKeyAccounts(() => stalled);
+      const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
+      const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
+      yield* writeBundle(archive);
+      yield* harness.runtime.add({
+        target: { type: "local-bundle", path: archive, settings: {}, keys: {} },
+      });
+      // Accounts lists code sources while it builds a snapshot: a mailbox listing that waited on
+      // Accounts' key names would wait on that snapshot.
+      stalled = true;
+      const listed = yield* mailboxCodeReader(harness.runtime).sources.pipe(
+        Effect.timeoutOption("5 seconds"),
+      );
+      expect(Option.isSome(listed)).toBe(true);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "answers Accounts and connector reads at once with a local connector and the mailbox reader",
+    () =>
+      Effect.gen(function* () {
+        // Real Accounts and the real runtime, wired as the server wires them.
+        const accounts = (yield* makeAccountsHarness()).service;
+        const harness = yield* makeHarness().pipe(Effect.provideService(AccountsService, accounts));
+        yield* accounts.registerCodeReader(mailboxCodeReader(harness.runtime));
+        const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
+        yield* writeBundle(archive);
+        yield* harness.runtime.add({
+          target: { type: "local-bundle", path: archive, settings: {}, keys: {} },
+        });
+        // Each waited the 5 s connected-source limit when listing connectors and building an
+        // Accounts snapshot waited on each other.
+        const answered = yield* Effect.all(
+          [harness.runtime.list(), accounts.snapshot, accounts.save(website()), accounts.snapshot],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.timeoutOption("3 seconds"));
+        expect(Option.isSome(answered)).toBe(true);
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("refuses a bundle that puts its key on the command line", () =>
@@ -3385,6 +3479,43 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
       );
     });
 
+  const borrowConnector = Effect.fn("borrowConnector")(function* (
+    stateDir: string,
+    connectorId: ConnectorId,
+    server: NodeHttp.Server,
+  ) {
+    const port = (server.address() as { port: number }).port;
+    // The dev app: the same connector without a grant, borrowed from a home on this machine.
+    const homeRoot = NodePath.join(stateDir, "..", "identity-home");
+    const homeStateDir = NodePath.join(homeRoot, "scient-next-dev");
+    const state = JSON.parse(
+      yield* Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(stateDir, CONNECTOR_STATE_FILE), "utf8"),
+      ),
+    );
+    for (const connector of state.connectors) delete connector.auth.credentialRef;
+    yield* Effect.promise(async () => {
+      await NodeFSP.mkdir(homeStateDir, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(homeRoot, "dev-identity-home.json"), "{}");
+      await NodeFSP.writeFile(
+        NodePath.join(homeStateDir, "dev-connector-lease.json"),
+        JSON.stringify({ version: 1, host: "127.0.0.1", port, token: "lease-token" }),
+      );
+      await NodeFSP.writeFile(NodePath.join(stateDir, "dev-identity.json"), "{}");
+      await NodeFSP.writeFile(
+        NodePath.join(stateDir, "dev-connector-broker.json"),
+        JSON.stringify({
+          version: 1,
+          homeStateDir,
+          connectors: { [connectorId]: { url: `${vendor.base}/secure/mcp` } },
+        }),
+      );
+    });
+    const devApp = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
+    devApp.delivered.add(connectorId);
+    return { devApp, homeStateDir };
+  });
+
   it.live("never repeats a refused call as the account the home signed in since", () =>
     Effect.gen(function* () {
       const home = yield* makeHarness();
@@ -3399,35 +3530,7 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
           ),
         ),
       );
-      const port = (server.address() as { port: number }).port;
-      // The dev app: the same connector without a grant, borrowed from a home on this machine.
-      const homeRoot = NodePath.join(home.config.stateDir, "..", "identity-home");
-      const homeStateDir = NodePath.join(homeRoot, "scient-next-dev");
-      const state = JSON.parse(
-        yield* Effect.promise(() =>
-          NodeFSP.readFile(NodePath.join(home.config.stateDir, CONNECTOR_STATE_FILE), "utf8"),
-        ),
-      );
-      for (const connector of state.connectors) delete connector.auth.credentialRef;
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(homeStateDir, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(homeRoot, "dev-identity-home.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(homeStateDir, "dev-connector-lease.json"),
-          JSON.stringify({ version: 1, host: "127.0.0.1", port, token: "lease-token" }),
-        );
-        await NodeFSP.writeFile(NodePath.join(home.config.stateDir, "dev-identity.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(home.config.stateDir, "dev-connector-broker.json"),
-          JSON.stringify({
-            version: 1,
-            homeStateDir,
-            connectors: { [connectorId]: { url: `${vendor.base}/secure/mcp` } },
-          }),
-        );
-      });
-      const devApp = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
-      devApp.delivered.add(connectorId);
+      const { devApp } = yield* borrowConnector(home.config.stateDir, connectorId, server);
       vendor.validTokens.delete("vendor-access-token-1");
       const refused = yield* readJson(yield* devApp.proxy(connectorId, toolCall(1)));
       expect(JSON.stringify(refused)).toContain("signed in again");
@@ -3442,35 +3545,11 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
       const home = yield* makeHarness();
       const connectorId = yield* home.connectSecure();
       const server = yield* serveLeases(home.runtime.leaseForDevApp!);
-      const port = (server.address() as { port: number }).port;
-      // The dev app: the same connector without a grant, borrowed from a home on this machine.
-      const homeRoot = NodePath.join(home.config.stateDir, "..", "identity-home");
-      const homeStateDir = NodePath.join(homeRoot, "scient-next-dev");
-      const state = JSON.parse(
-        yield* Effect.promise(() =>
-          NodeFSP.readFile(NodePath.join(home.config.stateDir, CONNECTOR_STATE_FILE), "utf8"),
-        ),
+      const { devApp, homeStateDir } = yield* borrowConnector(
+        home.config.stateDir,
+        connectorId,
+        server,
       );
-      for (const connector of state.connectors) delete connector.auth.credentialRef;
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(homeStateDir, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(homeRoot, "dev-identity-home.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(homeStateDir, "dev-connector-lease.json"),
-          JSON.stringify({ version: 1, host: "127.0.0.1", port, token: "lease-token" }),
-        );
-        await NodeFSP.writeFile(NodePath.join(home.config.stateDir, "dev-identity.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(home.config.stateDir, "dev-connector-broker.json"),
-          JSON.stringify({
-            version: 1,
-            homeStateDir,
-            connectors: { [connectorId]: { url: `${vendor.base}/secure/mcp` } },
-          }),
-        );
-      });
-      const devApp = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
-      devApp.delivered.add(connectorId);
       expect(yield* readJson(yield* devApp.proxy(connectorId, toolCall(1)))).toMatchObject({
         id: 1,
         result: { content: [{ type: "text", text: "found" }] },
@@ -3906,6 +3985,73 @@ describe("kept removals", () => {
         id: 2,
         result: {},
       });
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("connectors read for sign-in codes", () => {
+  it.live("reads a mailbox the person allowed for codes, though agents may not use it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("long-answer");
+      yield* harness.runtime.update({
+        connectorId,
+        enabled: false,
+        availability: { type: "projects", projectIds: [PROJECT] },
+      });
+      // An agent's call is refused: the connector is off for agents.
+      const agentCall = yield* harness.runtime.test({
+        connectorId,
+        calls: [{ tool: "long-answer" }],
+      });
+      expect(agentCall).toMatchObject({ outcome: "error" });
+      expect(agentCall.calls).toBeUndefined();
+      // Scient's own read gets the whole answer: a search cut short can't be parsed.
+      const read = yield* harness.runtime.callForCodes!({
+        connectorId,
+        tool: "long-answer",
+        arguments: {},
+      });
+      expect(read).toEqual({ text: "m".repeat(6000) });
+      // A tool the connector doesn't list is never called: it is no mailbox Scient can read.
+      vendor.called.length = 0;
+      expect(
+        yield* harness.runtime.callForCodes!({
+          connectorId,
+          tool: "outlook_search_mail",
+          arguments: {},
+        }),
+      ).toBe("missing-tool");
+      expect(vendor.called).toEqual([]);
+      // A connector that no longer exists reads nothing, and fails nothing.
+      const gone = yield* harness.runtime.callForCodes!({
+        connectorId: "con_missing" as typeof connectorId,
+        tool: "long-answer",
+        arguments: {},
+      });
+      expect(gone).toBeUndefined();
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stops the request in flight when a read is cut off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("hang");
+      const arrived = Promise.withResolvers<NodeHttp.ServerResponse>();
+      vendor.heldArrived = () => arrived.resolve(vendor.held.at(-1)!);
+      const read = yield* harness.runtime.callForCodes!({
+        connectorId,
+        tool: "hang",
+        arguments: {},
+      }).pipe(Effect.forkScoped);
+      const response = yield* Effect.promise(() => arrived.promise);
+      const closed = new Promise<void>((resolve) => response.once("close", () => resolve()));
+      yield* Fiber.interrupt(read);
+      // The connector sees its request end, rather than answering into a read no one awaits.
+      yield* Effect.promise(() => closed);
+      expect(response.writableEnded).toBe(false);
     }).pipe(Effect.provide(testLayer)),
   );
 });

@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type * as Electron from "electron";
 import type { CdpCookie, CdpSend } from "@t3tools/shared/scientSessionCookies";
-import { expect, it } from "vite-plus/test";
+import { expect, it, onTestFinished } from "vite-plus/test";
 import { resolvePartitionScope } from "../../ipc/methods/preview.ts";
 import { accountsSessionIdentity, rememberAccountsSession } from "./sessionIdentity.ts";
 import {
@@ -20,7 +20,11 @@ import {
   sweepSignOutSaves,
 } from "./profileData.ts";
 
-const stateDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-profile-data-"));
+function stateDir() {
+  const dir = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "scient-profile-data-"));
+  onTestFinished(() => dir.remove());
+  return dir.path;
+}
 
 it("opens a cleared profile in a new partition and keeps the choice across restarts", () => {
   const dir = stateDir();
@@ -57,6 +61,11 @@ it("opens a cleared profile in a new partition and keeps the choice across resta
     persistent: true,
   });
 });
+
+const plainStore = {
+  encrypt: (plain: string) => Buffer.from(plain),
+  decrypt: (b: Buffer) => b.toString(),
+};
 
 const cdpJar = (cookies: ReadonlyArray<Partial<CdpCookie> & { name: string; domain: string }>) => {
   const jar: CdpCookie[] = cookies.map((cookie) => ({
@@ -120,10 +129,6 @@ const values = (jar: ReadonlyArray<CdpCookie>) =>
 
 it("copies only what the source has, over the same cookies, partitions kept apart", async () => {
   const dir = stateDir();
-  const crypto = {
-    encrypt: (plain: string) => Buffer.from(plain),
-    decrypt: (b: Buffer) => b.toString(),
-  };
   const embed = { topLevelSite: "https://embed.test", hasCrossSiteAncestor: true };
   const lab = cdpJar([
     { name: "sid", value: "lab-session", domain: ".example.com" },
@@ -148,7 +153,7 @@ it("copies only what the source has, over the same cookies, partitions kept apar
     sites: ["example.com", "partly.org", "missing.org"],
     inSite,
     move: true,
-    crypto,
+    crypto: plainStore,
   });
   expect(moved).toEqual({
     copied: 2,
@@ -178,7 +183,7 @@ it("copies only what the source has, over the same cookies, partitions kept apar
     operationId: "op-move",
     from: lab.send,
     into: home.send,
-    decrypt: crypto.decrypt,
+    decrypt: plainStore.decrypt,
   });
   expect(undone).toEqual({ restored: 0, refused: 0, newer: 1 });
   expect(values(home.jar)).toEqual([
@@ -205,10 +210,6 @@ it("copies only what the source has, over the same cookies, partitions kept apar
 
 it("keeps what a copy replaces before it writes anything", async () => {
   const dir = stateDir();
-  const crypto = {
-    encrypt: (plain: string) => Buffer.from(plain),
-    decrypt: (b: Buffer) => b.toString(),
-  };
   const lab = cdpJar([{ name: "sid", value: "lab-session", domain: ".example.com" }]);
   const home = cdpJar([{ name: "sid", value: "home-session", domain: ".example.com" }]);
   // The app stops at the first write: the save is already there for Undo.
@@ -242,7 +243,7 @@ it("keeps what a copy replaces before it writes anything", async () => {
       sites: ["example.com"],
       inSite,
       move: false,
-      crypto,
+      crypto: plainStore,
     }),
   ).toEqual({ copied: 0, uncovered: ["example.com"] });
   expect(atFirstWrite).toEqual([["home-session"]]);
@@ -317,20 +318,21 @@ it("signs a site out with its partitioned cookies, keeps them for Undo, names wh
   keepSaveForSweep(dir);
 });
 
+const savedCookie = {
+  name: "sid",
+  value: "x",
+  domain: ".example.com",
+  hostOnly: false,
+  path: "/",
+  secure: true,
+  httpOnly: true,
+  sameSite: "lax" as const,
+};
+
 /** A save made now is kept for its hour, and swept after it. */
 function keepSaveForSweep(dir: string) {
-  sealSignOut(dir, "op-old", [], (plain) => Buffer.from(plain));
-  const cookie = {
-    name: "sid",
-    value: "x",
-    domain: ".example.com",
-    hostOnly: false,
-    path: "/",
-    secure: true,
-    httpOnly: true,
-    sameSite: "lax" as const,
-  };
-  sealSignOut(dir, "op-old", [cookie], (plain) => Buffer.from(plain));
+  sealSignOut(dir, "op-old", [], plainStore.encrypt);
+  sealSignOut(dir, "op-old", [savedCookie], plainStore.encrypt);
   const saved = NodePath.join(dir, "scient-sign-outs", `${encodeURIComponent("op-old")}.bin`);
   const made = NodeFS.statSync(saved).mtimeMs;
   // Its receipt is still under way: kept however old, a restart's sweep included (round 6e).
@@ -356,80 +358,51 @@ function keepSaveForSweep(dir: string) {
   expect(NodeFS.existsSync(unseen)).toBe(false);
 }
 
-it("keeps its first seal when a copy is run again after a restart", async () => {
+function retryFixture(operationId: string, previous?: string) {
   const dir = stateDir();
-  const crypto = {
-    encrypt: (plain: string) => Buffer.from(plain),
-    decrypt: (b: Buffer) => b.toString(),
-  };
   const lab = cdpJar([{ name: "sid", value: "lab-session", domain: ".example.com" }]);
-  const home = cdpJar([{ name: "sid", value: "home-session", domain: ".example.com" }]);
-  const copy = () =>
-    copyProfileCookies({
-      stateDir: dir,
-      operationId: "op-again",
-      from: lab.send,
-      into: home.send,
-      sites: ["example.com"],
-      inSite,
-      move: false,
-      crypto,
-    });
+  const home = cdpJar(
+    previous === undefined ? [] : [{ name: "sid", value: previous, domain: ".example.com" }],
+  );
+  const transfer = { stateDir: dir, operationId, from: lab.send, into: home.send };
+  return {
+    home,
+    copy: (mayWrite?: () => Promise<boolean>) =>
+      copyProfileCookies({
+        ...transfer,
+        sites: ["example.com"],
+        inSite,
+        move: false,
+        crypto: plainStore,
+        ...(mayWrite ? { mayWrite } : {}),
+      }),
+    undo: () => undoProfileCopy({ ...transfer, decrypt: plainStore.decrypt }),
+  };
+}
+
+it("keeps its first seal when a copy is run again after a restart", async () => {
+  const { home, copy, undo } = retryFixture("op-again", "home-session");
   await copy();
   // The app stopped before it reported; the copy runs again over a jar that holds the copy now.
   await copy();
-  const undone = await undoProfileCopy({
-    stateDir: dir,
-    operationId: "op-again",
-    from: lab.send,
-    into: home.send,
-    decrypt: crypto.decrypt,
-  });
+  const undone = await undo();
   expect(undone).toEqual({ restored: 1, refused: 0 });
   // Home's own session is back, not the copy the second run took for "before".
   expect(values(home.jar)).toEqual(["sid .example.com home-session "]);
 });
 
 it("removes on Undo a session a retried copy brought where there was none (round 6e)", async () => {
-  const dir = stateDir();
-  const crypto = {
-    encrypt: (plain: string) => Buffer.from(plain),
-    decrypt: (b: Buffer) => b.toString(),
-  };
-  const lab = cdpJar([{ name: "sid", value: "lab-session", domain: ".example.com" }]);
-  // Home has no session for the site: the copy brings one.
-  const home = cdpJar([]);
-  const copy = () =>
-    copyProfileCookies({
-      stateDir: dir,
-      operationId: "op-absent",
-      from: lab.send,
-      into: home.send,
-      sites: ["example.com"],
-      inSite,
-      move: false,
-      crypto,
-    });
+  const { home, copy, undo } = retryFixture("op-absent");
   await copy();
   // Restarted before it reported: run again over a jar holding the copy.
   await copy();
-  await undoProfileCopy({
-    stateDir: dir,
-    operationId: "op-absent",
-    from: lab.send,
-    into: home.send,
-    decrypt: crypto.decrypt,
-  });
+  await undo();
   // regression: the retry sealed the copy as Home's "before", and Undo put it back.
   expect(values(home.jar)).toEqual([]);
 });
 
 it("moves no part of a site whose sign-in has a cookie that can't come over (round 6e)", async () => {
   const dir = stateDir();
-  const crypto = {
-    encrypt: (plain: string) => Buffer.from(plain),
-    decrypt: (b: Buffer) => b.toString(),
-  };
   const lab = cdpJar([
     { name: "sid", value: "lab-session", domain: ".example.com" },
     { name: "opaque", value: "x", domain: ".example.com", partitionKeyOpaque: true },
@@ -444,7 +417,7 @@ it("moves no part of a site whose sign-in has a cookie that can't come over (rou
     sites: undefined,
     inSite,
     move: true,
-    crypto,
+    crypto: plainStore,
   });
   expect(moved?.uncovered).toEqual(["example.com"]);
   // regression: example.com's session left Lab without its opaque cookie: a split sign-in.
@@ -452,25 +425,7 @@ it("moves no part of a site whose sign-in has a cookie that can't come over (rou
 });
 
 it("refuses a retried copy over a cookie someone set since its intent was kept (round 6f)", async () => {
-  const dir = stateDir();
-  const crypto = {
-    encrypt: (plain: string) => Buffer.from(plain),
-    decrypt: (b: Buffer) => b.toString(),
-  };
-  const lab = cdpJar([{ name: "sid", value: "lab-session", domain: ".example.com" }]);
-  const home = cdpJar([]);
-  const copy = (mayWrite?: () => Promise<boolean>) =>
-    copyProfileCookies({
-      stateDir: dir,
-      operationId: "op-intent",
-      from: lab.send,
-      into: home.send,
-      sites: ["example.com"],
-      inSite,
-      move: false,
-      crypto,
-      ...(mayWrite ? { mayWrite } : {}),
-    });
+  const { home, copy } = retryFixture("op-intent");
   // Its intent kept, then stopped before it wrote (as a crash would).
   expect(await copy(async () => false)).toBeNull();
   // The site signs Home in on its own meanwhile.
@@ -484,17 +439,7 @@ it("refuses a retried copy over a cookie someone set since its intent was kept (
 
 it("keeps a save its desktop never heard a deadline for while its work goes on (round 6f)", () => {
   const dir = stateDir();
-  const cookie = {
-    name: "sid",
-    value: "x",
-    domain: ".example.com",
-    hostOnly: false,
-    path: "/",
-    secure: true,
-    httpOnly: true,
-    sameSite: "lax" as const,
-  };
-  sealSignOut(dir, "op-unheard", [cookie], (plain) => Buffer.from(plain));
+  sealSignOut(dir, "op-unheard", [savedCookie], plainStore.encrypt);
   const save = NodePath.join(dir, "scient-sign-outs", "op-unheard.bin");
   // A week and a day on, its receipt's deadline still untold: it is still under way.
   sweepSignOutSaves(dir, NodeFS.statSync(save).mtimeMs + 8 * 24 * 60 * 60 * 1000);
@@ -503,26 +448,7 @@ it("keeps a save its desktop never heard a deadline for while its work goes on (
 });
 
 it("never overwrites, on a retry, a cookie the destination had and the site changed since (6h)", async () => {
-  const dir = stateDir();
-  const crypto = {
-    encrypt: (plain: string) => Buffer.from(plain),
-    decrypt: (b: Buffer) => b.toString(),
-  };
-  const lab = cdpJar([{ name: "sid", value: "lab-session", domain: ".example.com" }]);
-  // Home had its own session before the copy.
-  const home = cdpJar([{ name: "sid", value: "home-old", domain: ".example.com" }]);
-  const copy = (mayWrite?: () => Promise<boolean>) =>
-    copyProfileCookies({
-      stateDir: dir,
-      operationId: "op-prior",
-      from: lab.send,
-      into: home.send,
-      sites: ["example.com"],
-      inSite,
-      move: false,
-      crypto,
-      ...(mayWrite ? { mayWrite } : {}),
-    });
+  const { home, copy } = retryFixture("op-prior", "home-old");
   expect(await copy(async () => false)).toBeNull();
   // The site signs Home in again after the copy's intent was kept.
   await home.send("Network.setCookies", {
@@ -541,24 +467,7 @@ it.each([
 ])(
   "never writes again, on a retry, over its confirmed copy %s since (6i)",
   async (_since, renewed) => {
-    const dir = stateDir();
-    const crypto = {
-      encrypt: (plain: string) => Buffer.from(plain),
-      decrypt: (b: Buffer) => b.toString(),
-    };
-    const lab = cdpJar([{ name: "sid", value: "lab-session", domain: ".example.com" }]);
-    const home = cdpJar([]);
-    const copy = () =>
-      copyProfileCookies({
-        stateDir: dir,
-        operationId: "op-written",
-        from: lab.send,
-        into: home.send,
-        sites: ["example.com"],
-        inSite,
-        move: false,
-        crypto,
-      });
+    const { home, copy } = retryFixture("op-written");
     expect(await copy()).toMatchObject({ copied: 1 });
     if (renewed)
       await home.send("Network.setCookies", {

@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { onTestFinished } from "vite-plus/test";
 import type { DesktopUpdateFact } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -90,7 +91,9 @@ const nextOffers = Effect.fn("test.nextOffers")(function* (
 const ids = (facts: ReadonlyArray<DesktopUpdateFact>) => facts.map((fact) => fact.id);
 
 function temporaryHome(): string {
-  return NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-update-facts-"));
+  const dir = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "scient-update-facts-"));
+  onTestFinished(() => dir.remove());
+  return dir.path;
 }
 
 function journalFile(home: string): string {

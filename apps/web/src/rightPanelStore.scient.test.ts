@@ -488,13 +488,13 @@ describe("Scient right panel surfaces", () => {
       refA,
     ).surfaces;
     assert(file?.kind === "file");
-    useRightPanelStore.getState().open(refA, "agents");
+    useRightPanelStore.getState().open(refA, "subagents");
 
     useRightPanelStore.getState().reconcileFileSurfaces(refA, true);
 
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
-      activeSurfaceId: "agents",
+      activeSurfaceId: "subagents",
       surfaces: [
         {
           id: "file:paper.pdf",
@@ -503,7 +503,7 @@ describe("Scient right panel surfaces", () => {
           revealLine: null,
           revealRequestId: file.revealRequestId,
         },
-        { id: "agents", kind: "agents" },
+        { id: "subagents", kind: "subagents" },
       ],
     });
   });

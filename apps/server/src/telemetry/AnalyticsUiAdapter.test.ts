@@ -117,4 +117,26 @@ describe("UI operation collection context", () => {
       expect(yield* ui.status).toMatchObject({ available: true, consent: "diagnostic" });
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
+
+  it.effect("drops a repair answer whose consent context is gone", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const ui = makeAnalyticsUiAdapter(f.service, { available: true });
+      const context = (yield* ui.status).collectionContext;
+      const repair = {
+        name: "credential.repair",
+        properties: { surface: "needs_you", action: "reconnect", credentialKind: "website" },
+      };
+      expect(yield* ui.record(repair)).toEqual({ accepted: false });
+      expect(yield* ui.record({ ...repair, collectionContext: context })).toEqual({
+        accepted: true,
+      });
+      // Begun before a restart: the new server's context differs.
+      const restarted = makeAnalyticsUiAdapter(f.service, { available: true });
+      expect(yield* restarted.record({ ...repair, collectionContext: context })).toEqual({
+        accepted: false,
+      });
+      expect(f.events).toEqual([repair]);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
 });

@@ -18,7 +18,7 @@ import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
 const dependencies = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  allocatorLayer,
+  allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-native-child-stop-" }).pipe(
     Layer.provide(NodeServices.layer),

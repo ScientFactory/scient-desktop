@@ -58,6 +58,7 @@ import {
 import { useTransientRepairSuccess } from "./useTransientRepairSuccess";
 import { ProviderSignInReportButton } from "./ProviderSignInReport";
 import { providerSignInFailure } from "./providerSignInFailure";
+import { useProviderSignInSurface } from "./providerSignInOpenings";
 
 type PendingAction = "browser" | "device" | "submit-code" | "cancel" | "disconnect" | null;
 
@@ -312,6 +313,11 @@ function AssistedProviderConnectionDialog(props: ProviderConnectionDialogContent
 }
 
 function GenericProviderConnectionDialog(props: ProviderConnectionDialogContentProps) {
+  // This dialog shows the sign-in's code or link, so the app-level reminder stays away.
+  useProviderSignInSurface({
+    environmentId: props.environmentId,
+    instanceId: props.provider.instanceId,
+  });
   const startConnection = useAtomCommand(serverEnvironment.startProviderConnection, {
     reportFailure: false,
   });

@@ -935,7 +935,7 @@ it.live.each(
             PortScanner.layerTest,
             factoryLayer,
             Layer.succeed(ServerConfig.ServerConfig, config),
-            allocatorLayer,
+            allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,

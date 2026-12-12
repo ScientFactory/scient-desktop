@@ -56,7 +56,8 @@ type SteerProjectionField =
   | "subagents"
   | "attempts"
   | "nodes"
-  | "turnItems";
+  | "turnItems"
+  | "runtimeRequests";
 
 /** The admitted held input, replayed through the orchestrator's ordinary steer path. */
 interface AdmittedSteerInput {
@@ -200,6 +201,7 @@ export const makeDroidHeldSteer = ({
         "attempts",
         "nodes",
         "turnItems",
+        "runtimeRequests",
       ]);
       const run = projection.runs.find((run) => run.id === command.runId);
       const held = run?.heldDroidSteer;

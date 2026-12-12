@@ -485,18 +485,17 @@ describe("importing a project package", () => {
         expectedRevision: imported.revision,
       });
       await emptyScientSourceTrash(theirs);
-      let liveId: string | undefined;
       if (state === "reimported") {
         expect(await importInto(received, theirs, handoff)).toMatchObject({
           sources: { added: 1 },
         });
-        liveId = (await listScientSourceRecords(theirs)).find(
-          (record) => record.sourceId !== collision?.sourceId,
-        )!.sourceId;
       }
-      const before = (await listScientSourceRecords(theirs))
-        .map((record) => record.sourceId)
-        .toSorted();
+      const live = await listScientSourceRecords(theirs);
+      const liveId =
+        state === "reimported"
+          ? live.find((record) => record.sourceId !== collision?.sourceId)!.sourceId
+          : undefined;
+      const before = live.map((record) => record.sourceId).toSorted();
       const fresh = NodePath.join(base, "fresh");
       await NodeFSP.cp(source, fresh, { recursive: true });
       const [resolution] = await resolveScientProjectSources({
@@ -1328,12 +1327,9 @@ describe("importing a project package", () => {
       },
     });
     expect(imported).toMatchObject({ sources: { added: 2, matched: 1 }, pdfs: { added: 2 } });
-    const editedHere = (await listScientSourceRecords(theirs)).find(
-      (record) => record.title === edited.title,
-    )!;
-    const notedHere = (await listScientSourceRecords(theirs)).find(
-      (record) => record.title === noted.title,
-    )!;
+    const beforeUndo = await listScientSourceRecords(theirs);
+    const editedHere = beforeUndo.find((record) => record.title === edited.title)!;
+    const notedHere = beforeUndo.find((record) => record.title === noted.title)!;
     const notedPin = (await readScientProjectPins(received)).find(
       (pin) => pin.work.title === noted.title,
     )!;

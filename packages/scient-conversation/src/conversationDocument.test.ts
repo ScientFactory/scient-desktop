@@ -53,6 +53,16 @@ function bodies(markdown: string) {
   return parsed.messages.map((entry) => entry.body);
 }
 
+function quoteSnapshot(label: "PDF" | "Compute" | "Office", citation: object) {
+  const query = new URLSearchParams({ data: JSON.stringify(citation) });
+  const href = `scient-${label.toLowerCase()}-citation://v1/?${query}`;
+  return snapshotOf(
+    thread({
+      messages: [message({ id: "m1", role: "user", text: `See [${label} quote](${href}) here` })],
+    }),
+  );
+}
+
 describe("conversation document", () => {
   it("presents assistant citation prose without rewriting raw imports, user text or code", () => {
     const marker = "\uE200cite\uE202turn3view1\uE201";
@@ -261,12 +271,7 @@ describe("conversation document", () => {
       },
       comment: "Is it?",
     };
-    const href = `scient-pdf-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-    const snapshot = snapshotOf(
-      thread({
-        messages: [message({ id: "m1", role: "user", text: `See [PDF quote](${href}) here` })],
-      }),
-    );
+    const snapshot = quoteSnapshot("PDF", citation);
     expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
     const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
     expect(markdown).toContain("**Quote from `papers/smith.pdf`**, page 3:");
@@ -301,12 +306,7 @@ describe("conversation document", () => {
       prefix: "",
       suffix: "",
     };
-    const href = `scient-compute-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-    const snapshot = snapshotOf(
-      thread({
-        messages: [message({ id: "m1", role: "user", text: `See [Compute quote](${href}) here` })],
-      }),
-    );
+    const snapshot = quoteSnapshot("Compute", citation);
     expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
     expect(JSON.stringify(snapshot)).not.toContain("cell-a");
     const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
@@ -323,6 +323,58 @@ describe("conversation document", () => {
         comment: "Is it?",
       },
     ]);
+  });
+
+  it("renders a spreadsheet quote by its file and cells, never a local path", () => {
+    const citation = {
+      kind: "office",
+      version: 1,
+      environmentId: "environment-local",
+      threadId: "thread-1",
+      cwd: "/Users/someone/project",
+      path: "data/sleep.xlsx",
+      unit: "cells",
+      sheet: "תוצאות",
+      range: { top: 1, left: 0, bottom: 2, right: 1 },
+      text: "שינה מלאה\t82\nשינה חלקית\t64",
+      comment: "Is it?",
+    };
+    const snapshot = quoteSnapshot("Office", citation);
+    expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
+    const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
+    expect(markdown).toContain("**Quote from `data/sleep.xlsx · 'תוצאות'!A2:B3`:**");
+    expect(markdown).not.toContain("scient-office-citation:");
+    expect(document.bundle.citations).toEqual([
+      {
+        _tag: "compute-excerpt",
+        id: "c1",
+        place: "data/sleep.xlsx · 'תוצאות'!A2:B3",
+        text: citation.text,
+        comment: "Is it?",
+      },
+    ]);
+  });
+
+  it("exports a table quote whose column names are long enough to overflow its place", () => {
+    const name = (letter: string) => letter.repeat(2_100);
+    const citation = {
+      kind: "office",
+      version: 1,
+      environmentId: "environment-local",
+      threadId: "thread-1",
+      cwd: "/Users/someone/project",
+      path: "data/sleep.csv",
+      unit: "rows",
+      rows: { first: 1, last: 1 },
+      columns: { first: { index: 0, name: name("a") }, last: { index: 1, name: name("b") } },
+      text: `row\t${name("a")}\t${name("b")}\n1\t82\t40`,
+    };
+    const snapshot = quoteSnapshot("Office", citation);
+    expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
+    const { document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
+    const [quote] = document.bundle.citations;
+    expect(quote).toMatchObject({ _tag: "compute-excerpt", text: citation.text });
+    expect(quote && "place" in quote ? quote.place.length : 0).toBe(4_096);
   });
 
   it("renders inline references readably and records file-excerpt citations", () => {

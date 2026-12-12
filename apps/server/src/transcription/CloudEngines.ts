@@ -47,6 +47,8 @@ const Config = Schema.Struct({
   migrated: Schema.optionalKey(Schema.Boolean),
 });
 type Config = typeof Config.Type;
+/** One saved cloud speech engine, as `readCloudEngineConfigs` lists it. */
+export type CloudEngineConfig = Config;
 
 export const Request = Schema.Union([
   Schema.Struct({ action: Schema.Literal("list") }),
@@ -89,7 +91,10 @@ const consentRequired = () =>
   error("consent-required", "Allow audio uploads for this cloud engine first.");
 const io = () => error("io", "Could not access cloud speech configuration.");
 
-function endpoint(config: Config): URL | undefined {
+/** Where an engine sends audio; undefined for a configuration no engine accepts. */
+export function cloudEngineEndpoint(
+  config: Pick<Config, "provider" | "model" | "baseUrl">,
+): URL | undefined {
   if (config.provider !== "compatible" && config.baseUrl !== undefined) return;
   switch (config.provider) {
     case "openai":
@@ -322,7 +327,7 @@ export const layer = Layer.effect(
       const digest = (value: typeof binding) =>
         NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
       const fingerprint = digest(binding);
-      const url = endpoint(config);
+      const url = cloudEngineEndpoint(config);
       if (!url) return yield* error("invalid-input", "Invalid cloud speech endpoint or model.");
       const resolved = yield* resolveKey(config, url.origin, undefined, projectId, actor);
       const { name, token } = resolved;
@@ -468,7 +473,7 @@ export const layer = Layer.effect(
             // Consent is to the destination: a new key for the same endpoint keeps it.
             const config =
               previous?.uploadConsent === true &&
-              endpoint(previous)?.origin === endpoint(rebound)?.origin
+              cloudEngineEndpoint(previous)?.origin === cloudEngineEndpoint(rebound)?.origin
                 ? { ...rebound, uploadConsent: true }
                 : rebound;
             yield* bind(config, projectId);
@@ -481,7 +486,7 @@ export const layer = Layer.effect(
     const describe = Effect.fn("CloudEngines.describe")(function* (config: Config) {
       const snapshot = yield* accounts.snapshot.pipe(Effect.mapError(unavailable));
       const account = snapshot.accounts.find((entry) => entry.accountId === config.accountId);
-      const origin = endpoint(config)?.origin;
+      const origin = cloudEngineEndpoint(config)?.origin;
       return { ...(account ? { accountName: account.name } : {}), ...(origin ? { origin } : {}) };
     });
     const listDictationChoices = mutex.withPermit(
@@ -544,7 +549,7 @@ export const layer = Layer.effect(
         const accountSnapshot = yield* accounts.snapshot.pipe(Effect.mapError(io));
         return [
           ...configs.flatMap((config) => {
-            const url = endpoint(config);
+            const url = cloudEngineEndpoint(config);
             if (!url) return [];
             const custom = customModels.find(({ id }) => id === config.customModelConnectionId);
             const account = accountSnapshot.accounts.find(

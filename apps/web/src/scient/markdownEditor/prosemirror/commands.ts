@@ -32,7 +32,7 @@ import {
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
-import { scientMarkdownSchema } from "./schema";
+import { CODE_FREE_MARKS, scientMarkdownSchema } from "./schema";
 import { selectMarkdownTable } from "./tables";
 import { nextScientMarkdownFootnoteLabel } from "../footnotes";
 import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
@@ -89,10 +89,14 @@ export type ScientMarkdownCommand =
   | "result"
   | "select-table"
   | "split-cell"
+  | "small-caps"
   | "strike"
+  | "subscript"
+  | "superscript"
   | "table"
   | "task-list"
   | "toggle-header-cell"
+  | "underline"
   | "undo"
   | "wiki-link";
 
@@ -482,18 +486,25 @@ function setMarkdownBlockStyle(
   };
 }
 
-/** Strip every character mark in the selection (or stored marks at the caret). */
+/**
+ * Strip every character mark but links in the selection (or stored marks at the caret). A link
+ * is content, not formatting, as in LaTeX Visual.
+ */
 function clearMarkdownFormatting(): Command {
   return (state, dispatch) => {
     if (!dispatch) return true;
     const { from, to, empty } = state.selection;
+    const link = state.schema.marks.link;
     if (empty) {
-      dispatch(state.tr.setStoredMarks([]));
+      const kept = (state.storedMarks ?? state.selection.$from.marks()).filter(
+        (mark) => mark.type === link,
+      );
+      dispatch(state.tr.setStoredMarks(kept));
       return true;
     }
     let transaction = state.tr;
     for (const markType of Object.values(state.schema.marks)) {
-      transaction = transaction.removeMark(from, to, markType);
+      if (markType !== link) transaction = transaction.removeMark(from, to, markType);
     }
     if (transaction.docChanged || transaction.storedMarks !== state.storedMarks) {
       dispatch(transaction);
@@ -617,32 +628,28 @@ function stepMarkdownFontSize(
   };
 }
 
-/** Turn inline code on or off. The file cannot hold a font span around code, so turning it on drops the fonts. */
-const toggleInlineCode: Command = (state, dispatch) => {
-  const code = requiredMarkType("code");
-  const fonts = [requiredMarkType("font_size"), requiredMarkType("font_family")];
-  return toggleMark(code)(
-    state,
-    dispatch &&
-      ((transaction) => {
-        const ranges = state.selection.ranges.map((range) => [range.$from.pos, range.$to.pos]);
-        const turnedOn =
-          transaction.storedMarks?.some((mark) => mark.type === code) ||
-          ranges.some(([from, to]) => transaction.doc.rangeHasMark(from!, to!, code));
-        if (turnedOn) {
-          for (const font of fonts) {
-            for (const [from, to] of ranges) transaction.removeMark(from!, to!, font);
-          }
-          if (transaction.storedMarks) {
-            transaction.setStoredMarks(
-              transaction.storedMarks.filter((mark) => !fonts.includes(mark.type)),
-            );
-          }
-        }
-        dispatch(transaction);
-      }),
-  );
-};
+/**
+ * Toggle a mark written as an HTML tag. At a caret it changes the typing marks, like bold; on a
+ * selection it is added where any text lacks it and removed otherwise. Inline code excludes these
+ * marks in the schema, so code text is skipped and never counts as lacking the mark.
+ */
+function toggleCodeFreeMark(markName: (typeof CODE_FREE_MARKS)[number]): Command {
+  return (state, dispatch) => {
+    const type = requiredMarkType(markName);
+    const code = requiredMarkType("code");
+    if (state.selection.empty) return toggleMark(type)(state, dispatch);
+    // Only the selected part of each text node counts, and spaces never do: they carry no style.
+    let missing = false;
+    for (const { $from: start, $to: end } of state.selection.ranges) {
+      state.doc.nodesBetween(start.pos, end.pos, (node, position) => {
+        if (!node.isText || node.marks.some((mark) => mark.type === code)) return;
+        const text = (node.text ?? "").slice(Math.max(0, start.pos - position), end.pos - position);
+        if (/\S/u.test(text) && !type.isInSet(node.marks)) missing = true;
+      });
+    }
+    return setMarkdownFontMark(markName, missing ? {} : null)(state, dispatch);
+  };
+}
 
 /** Parses `font-size-12`, `font-size-default`, `font-family-Arial`, `font-family-default`. */
 function fontCommand(command: string): Command {
@@ -737,8 +744,17 @@ function commandFor(command: ScientMarkdownCommand): Command {
       return toggleMark(requiredMarkType("em"));
     case "strike":
       return toggleMark(requiredMarkType("strike"));
+    case "underline":
+      return toggleCodeFreeMark("underline");
+    case "subscript":
+      return toggleCodeFreeMark("subscript");
+    case "superscript":
+      return toggleCodeFreeMark("superscript");
+    case "small-caps":
+      return toggleCodeFreeMark("small_caps");
     case "inline-code":
-      return toggleInlineCode;
+      // Code excludes the HTML-tag marks in the schema, so turning it on drops them.
+      return toggleMark(requiredMarkType("code"));
     case "undo":
       return undo;
     case "redo":

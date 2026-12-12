@@ -230,5 +230,9 @@
   "a99041bf11de0677": "Configuration du bureau",
   "4188ef53a7b02ef1": "Images",
   "e7526290d42a763c": ["Ouvrir ", ["appName"]],
-  "083c10d521789185": "Quitter complètement"
+  "083c10d521789185": "Quitter complètement",
+  "3dc72d36f773ee32": "Quitter",
+  "21da1557b49dac2b": "Rester",
+  "91e43e48467582a4": "Quitter cette page ?",
+  "024cc23f99870bbd": "Les modifications apportées ne seront peut-être pas enregistrées."
 }

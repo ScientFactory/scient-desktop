@@ -532,6 +532,8 @@ export function DocumentGridSizeMenu({
           </div>
           <div
             data-scient-table-size-label
+            // Columns first, left to right, like a formula, in every interface direction.
+            dir="ltr"
             className="pt-1.5 pb-0.5 text-center text-muted-foreground text-xs leading-4 tabular-nums"
             aria-atomic="true"
             aria-live="polite"

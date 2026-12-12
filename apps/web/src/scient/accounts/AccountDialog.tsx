@@ -1266,7 +1266,7 @@ export function AccountDialog({
         {details ? (
           <DialogFooter>
             {!account && !initialApiKey ? (
-              <div className="mr-auto">
+              <div className="me-auto">
                 <Button
                   variant="ghost"
                   disabled={busy}

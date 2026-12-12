@@ -355,7 +355,7 @@ it.live(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            idAllocatorLayer,
+            idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             gateLayer,
             ServerSettings.layerTest(),
           ),

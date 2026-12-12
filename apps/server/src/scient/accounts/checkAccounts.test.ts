@@ -358,7 +358,7 @@ it.effect("a site the browser couldn't navigate to is unreachable, never signed 
       Effect.provideService(AccountsService, fake.service),
       Effect.provideService(PreviewAutomationBroker, unreachableBroker(operations)),
     );
-    expect(state).toEqual({ state: "unknown", unreachable: true });
+    expect(state).toEqual({ state: "unknown", unreachable: true, looked: false });
     expect(fake.checks.at(-1)).toMatchObject({ state: "unknown", unreachable: true });
     expect(operations).not.toContain("accountType");
   }),
@@ -379,7 +379,7 @@ it.effect("a pinned run's failed visit to a university that stays signed in is u
     // The row keeps its last signed-in; this visit reached nothing.
     expect(fake.checks).toEqual([]);
     // regression: the row's kept signed-in, with no unreachable mark, let the pinned run go ahead.
-    expect(look).toEqual({ state: "unknown", unreachable: true });
+    expect(look).toEqual({ state: "unknown", unreachable: true, looked: false });
   }),
 );
 

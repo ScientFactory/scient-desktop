@@ -1,3 +1,4 @@
+import * as Exit from "effect/Exit";
 /**
  * SCIENT-FORK: retain T3's native paired installer and service identity.
  * Scient adds qualified release receipts/selection, Windows filesystem handling,
@@ -24,7 +25,6 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -183,6 +183,10 @@ interface AntigravityInstallationService {
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
   ) => Effect.Effect<void, AntigravityInstallationError>;
+  // SCIENT-FORK:START — the user's explicit choice of the installed managed runtime, which
+  // `resolve` then prefers over a compatible agy on PATH. Removing the runtime clears it.
+  readonly selectManaged: Effect.Effect<void, AntigravityInstallationError>;
+  // SCIENT-FORK:END
 }
 
 export class AntigravityInstallation extends Context.Service<
@@ -325,6 +329,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
   const versionsDirectory = path.join(managedDirectory, "versions");
   const activePath = path.join(managedDirectory, "active.json");
+  // SCIENT-FORK:START — see selectManaged. The record lives in the managed directory, so
+  // removing the runtime also removes the choice.
+  const managedSelectionPath = path.join(managedDirectory, "scient-selection.json");
+  const managedSelected = fs.exists(managedSelectionPath).pipe(Effect.orElseSucceed(() => false));
+  // SCIENT-FORK:END
   // SCIENT-FORK: installerFs retries the renames and removals Windows briefly blocks after
   // taskkill or an antivirus scan, so T3's retryWhileWindowsHoldsHandles is not needed here.
   const manifestVersion = yield* SubscriptionRef.make<string | null>(releaseAsset?.version ?? null);
@@ -1075,6 +1084,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (override) {
         return yield* resolveOverride(override, processEnvironment);
       }
+      // SCIENT-FORK:START — a managed runtime the user chose outranks the agy on PATH.
+      if (yield* managedSelected) {
+        const chosen = yield* resolveManaged();
+        if (chosen !== null) return chosen;
+      }
+      // SCIENT-FORK:END
       const fromPath = yield* resolvePath(processEnvironment);
       if (fromPath?._tag === "compatible") return fromPath.executable;
       const managed = yield* resolveManaged();
@@ -1094,6 +1109,33 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       ),
     ),
   );
+
+  // SCIENT-FORK:START — see managedSelectionPath.
+  const selectManaged = withManagedLock(
+    "activate",
+    Effect.gen(function* () {
+      yield* ensureRealManagedRoot("activate");
+      if (!(yield* fs.exists(activePath))) {
+        return yield* installationError(
+          "activate",
+          "Install Scient's Antigravity runtime before choosing it.",
+        );
+      }
+      yield* writeFileStringAtomically({
+        filePath: managedSelectionPath,
+        contents: '{"selection":"managed"}\n',
+        mode: 0o600,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+    }),
+  ).pipe(
+    Effect.mapError(
+      wrapFailure("activate", "Scient could not switch Antigravity to its own runtime."),
+    ),
+  );
+  // SCIENT-FORK:END
 
   const resolveCompatiblePath: AntigravityInstallationService["resolveCompatiblePath"] = Effect.fn(
     "AntigravityInstallation.resolveCompatiblePath",
@@ -1963,39 +2005,35 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.mapError(
             wrapFailure("verify", "Could not verify the installed Antigravity runtime."),
           ),
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit)
-              ? SubscriptionRef.updateEffect(state, (value) =>
-                  Effect.gen(function* () {
-                    if (value.operationId !== operationId || value.phase === "succeeded")
-                      return value;
-                    const error = Cause.findErrorOption(exit.cause);
-                    const cancelled = Cause.hasInterruptsOnly(exit.cause);
-                    // A release withdrawn mid-install cannot be retried; offer what is still eligible.
-                    const offerWithdrawn =
-                      value.version !== null && (yield* isWithdrawn(value.version));
-                    const keepInstalled =
-                      value.installedVersion !== null &&
-                      !(yield* isWithdrawn(value.installedVersion));
-                    return {
-                      ...value,
-                      ...(offerWithdrawn
-                        ? {
-                            version:
-                              (yield* currentEligibleReleaseVersion) ??
-                              (keepInstalled ? value.installedVersion : null),
-                          }
-                        : {}),
-                      phase: cancelled ? "cancelled" : "failed",
-                      message: cancelled
-                        ? "Installation cancelled. The previous runtime is unchanged."
-                        : Option.isSome(error)
-                          ? error.value.detail
-                          : "Could not finish the Antigravity installation. Check disk space and directory access.",
-                    } satisfies ProviderInstallState;
-                  }),
-                )
-              : Effect.void,
+          Effect.onError((cause) =>
+            SubscriptionRef.updateEffect(state, (value) =>
+              Effect.gen(function* () {
+                if (value.operationId !== operationId || value.phase === "succeeded") return value;
+                const error = Cause.findErrorOption(cause);
+                const cancelled = Cause.hasInterruptsOnly(cause);
+                // A release withdrawn mid-install cannot be retried; offer what is still eligible.
+                const offerWithdrawn =
+                  value.version !== null && (yield* isWithdrawn(value.version));
+                const keepInstalled =
+                  value.installedVersion !== null && !(yield* isWithdrawn(value.installedVersion));
+                return {
+                  ...value,
+                  ...(offerWithdrawn
+                    ? {
+                        version:
+                          (yield* currentEligibleReleaseVersion) ??
+                          (keepInstalled ? value.installedVersion : null),
+                      }
+                    : {}),
+                  phase: cancelled ? "cancelled" : "failed",
+                  message: cancelled
+                    ? "Installation cancelled. The previous runtime is unchanged."
+                    : Option.isSome(error)
+                      ? error.value.detail
+                      : "Could not finish the Antigravity installation. Check disk space and directory access.",
+                } satisfies ProviderInstallState;
+              }),
+            ),
           ),
           Effect.ignoreCause,
           Effect.ensuring(
@@ -2303,5 +2341,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       localProbeCache.clear();
     }),
     remove,
+    // SCIENT-FORK:START — see selectManaged.
+    selectManaged,
+    // SCIENT-FORK:END
   });
 });

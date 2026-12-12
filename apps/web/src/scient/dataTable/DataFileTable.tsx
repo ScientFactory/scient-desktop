@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useComposerHandleContext } from "~/composerHandleContext";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 import { DataProfileButton } from "./DataProfileButton";
@@ -36,6 +37,13 @@ import {
   type ProfileTarget,
 } from "./dataTableState";
 import { DataViewActions, DataViewExportMenuItem, type DataWorkspaceFile } from "./DataViewActions";
+import { CellQuoteActions, type CellQuotable } from "../office/cellQuote";
+import {
+  OfficeFileContext,
+  takeOfficeReveal,
+  useOfficeReveal,
+  type OfficeFile,
+} from "../office/officeQuote";
 import { UseDataInAnalysis } from "./UseDataInAnalysis";
 
 const isDataViewError = Schema.is(DataViewError);
@@ -152,6 +160,27 @@ export function DataFileTable(props: {
   };
   const [sheet, setSheet] = useState(0);
   const [sheets, setSheets] = useState<ReadonlyArray<string>>([]);
+  // Ask in chat about the selected cells of a workspace file, and the rows its quotes reopen.
+  const officeFile: OfficeFile | null = workspace
+    ? {
+        citeThread: { environmentId: props.environmentId, threadId: props.threadId },
+        cwd: workspace.cwd,
+        path: workspace.path,
+      }
+    : null;
+  const composer = useComposerHandleContext();
+  const quoting = officeFile !== null && composer !== null;
+  const [quotable, setQuotable] = useState<CellQuotable | null>(null);
+  const pending = useOfficeReveal(officeFile);
+  const quotedRows = pending?.unit === "rows" ? pending : null;
+  const sheetName = sheets[sheet];
+  const quotedSheet = quotedRows?.sheet === undefined ? -1 : sheets.indexOf(quotedRows.sheet);
+  if (quotedSheet >= 0 && quotedSheet !== sheet) setSheet(quotedSheet);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a quote whose sheet the workbook no longer has, once it has named its sheets
+  useEffect(() => {
+    if (quotedRows?.sheet !== undefined && sheets.length > 0 && !sheets.includes(quotedRows.sheet))
+      takeOfficeReveal(quotedRows);
+  }, [quotedRows, sheets]);
   const loadPage = async (query: DataTableQuery) => {
     if (viewInput !== null) {
       const result = await readView({
@@ -201,6 +230,24 @@ export function DataFileTable(props: {
             : null
         }
         loadPage={loadPage}
+        {...(quoting
+          ? {
+              onQuotable: (offered: CellQuotable | null) =>
+                setQuotable(
+                  offered && sheetName !== undefined && offered.place.unit === "rows"
+                    ? { ...offered, place: { ...offered.place, sheet: sheetName } }
+                    : offered,
+                ),
+            }
+          : {})}
+        reveal={
+          quotedRows && (quotedRows.sheet === undefined || quotedRows.sheet === sheetName)
+            ? quotedRows
+            : null
+        }
+        onRevealed={() => {
+          if (quotedRows) takeOfficeReveal(quotedRows);
+        }}
         enableMinimumFilter={
           workspace !== undefined && (savedView !== null || canSaveDataView(workspace.path))
         }
@@ -264,7 +311,8 @@ export function DataFileTable(props: {
     </div>
   );
   return (
-    <>
+    <OfficeFileContext value={officeFile}>
+      <CellQuoteActions quotable={quotable} onDismiss={() => setQuotable(null)} />
       {savedView !== null && viewError !== null ? (
         <FileSurfaceFailure
           title={gt`Couldn't read this table`}
@@ -291,7 +339,7 @@ export function DataFileTable(props: {
           finalFocus={() => actionTrigger.current}
         />
       ) : null}
-    </>
+    </OfficeFileContext>
   );
 }
 

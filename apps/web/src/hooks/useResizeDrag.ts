@@ -10,6 +10,7 @@ export interface ResizeBounds {
 
 interface ResizeSession {
   width: number;
+  /** The handle's side in a left-to-right layout; a right-to-left handle sits on the other side. */
   edge: "left" | "right";
   /** The first `resize` argument is clamped; the second retains pointer intent. */
   bounds: ResizeBounds;
@@ -29,6 +30,9 @@ interface ActiveDrag<T extends HTMLElement> {
   pointerId: number;
   startX: number;
   pendingX: number;
+  // SCIENT-FORK:START — a mirrored layout puts the handle on the opposite side.
+  mirrored: boolean;
+  // SCIENT-FORK:END
   width: number;
   moved: boolean;
   frame: number | null;
@@ -41,7 +45,10 @@ function createResizeDrag<T extends HTMLElement>() {
   const flush = () => {
     const active = drag;
     if (!active) return;
-    const delta = (active.pendingX - active.startX) * (active.session.edge === "left" ? -1 : 1);
+    // SCIENT-FORK:START
+    const towardHandle = (active.session.edge === "left") !== active.mirrored ? -1 : 1;
+    const delta = (active.pendingX - active.startX) * towardHandle;
+    // SCIENT-FORK:END
     if (Math.abs(delta) > 2) active.moved = true;
     const rawWidth = active.session.width + delta;
     active.width = active.session.resize(clampToBounds(rawWidth, active.session.bounds), rawWidth);
@@ -102,6 +109,9 @@ function createResizeDrag<T extends HTMLElement>() {
         pointerId: event.pointerId,
         startX: event.clientX,
         pendingX: event.clientX,
+        // SCIENT-FORK:START
+        mirrored: event.currentTarget.matches(":dir(rtl)"),
+        // SCIENT-FORK:END
         width: session.width,
         moved: false,
         frame: null,

@@ -118,6 +118,7 @@ export function ComputeRunStop(
   },
 ) {
   const gt = useGT();
+  const messages = useMessages();
   const { session, execution } = props;
   const status = execution.result?.status;
   const cancelExecution = useAtomCommand(computeEnvironment.cancelExecution, {
@@ -134,7 +135,7 @@ export function ComputeRunStop(
       },
     });
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
-      reportComputeFailure(gt`Unable to cancel this run`, result);
+      reportComputeFailure(gt`Unable to cancel this run`, result, messages);
     }
   };
 

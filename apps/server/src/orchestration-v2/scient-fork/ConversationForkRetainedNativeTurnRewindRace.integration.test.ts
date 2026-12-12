@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -94,7 +95,7 @@ const layer = makeReplayLayer(
   Layer.provideMerge(NodeServices.layer),
   // The ingestor layer is composed inside the test so it can use the same
   // allocator and per-thread command lock as the replay runtime.
-  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
   Layer.provideMerge(ThreadCommandExecutor.layer),
 );
 

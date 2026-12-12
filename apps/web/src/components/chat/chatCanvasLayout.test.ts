@@ -55,6 +55,13 @@ describe("chat canvas layout", () => {
     });
     expect(result.chat).toMatchObject({ left: 48, width: 641 });
     expectClear(result);
+    // SCIENT-FORK: upstream lane padding.
+    const at = (width: number, x: number) =>
+      resolveAtUpstreamPadding(width, { ...preview, width: 240, position: { x, y: 200 } });
+    expect(at(953, 12).chat).toEqual({ left: 264, width: 641, insetStart: 216, insetEnd: 0 });
+    expectClear(at(953, 12));
+    expect(at(953, 300).chat).toEqual({ left: 265, width: 640, insetStart: 217, insetEnd: 0 });
+    expect(at(1600, 12).chat).toEqual(resolveAtUpstreamPadding(1600, null).chat);
   });
   it.each([900])("allows dragging across a %spx chat canvas", (width) => {
     const start = resolve(width, { ...preview, position: { x: width - 332, y: 200 } }).frame!;
@@ -105,6 +112,13 @@ describe("html preview lane", () => {
     expect(wide(1200).htmlPreview).toEqual({ left: 48, width: 1104 });
     expect(wide(1600, {}, 1600).htmlPreview).toEqual({ left: 48, width: 1504 });
   });
+  it("widens after a player on the left of chat", () => {
+    const result = wide(1600, { preview: { ...preview, width: 240, position: { x: 12, y: 200 } } });
+    const frame = result.frame!;
+    expect(frame.x + frame.width).toBeLessThan(result.chat.left);
+    expect(result.htmlPreview.width).toBeGreaterThan(result.chat.width);
+    expect(result.htmlPreview.left).toBeGreaterThanOrEqual(frame.x + frame.width + 12);
+  });
 });
 
 // SCIENT-FORK:START — Scient's compact chat lane (padding 20) moves the padding-dependent
@@ -122,4 +136,25 @@ describe("workspace card beside chat", () => {
   it("keeps chat centered while the card fits beside it", () => {
     expect(withCard(1500).chat).toEqual({ left: 382, width: 736, insetStart: 0, insetEnd: 0 });
   });
+  // SCIENT-FORK:START — Scient's compact chat lane defaults to padding 20; this case checks
+  // upstream's numbers at upstream's lane padding.
+  it("keeps chat inside its lane beside a resized preview on the left", () => {
+    const player = { ...preview, width: 240, position: { x: 12, y: 200 } };
+    expect(
+      resolveChatCanvasLayout({
+        container: { width: 1228, height: 900 },
+        maxChatWidth: 736,
+        composerHeight: 180,
+        detailsCard: { left: 1228 - 292, right: 1228 - 12, bottom: 400 },
+        preview: player,
+        padding: 48,
+      }).chat,
+    ).toEqual({
+      left: 264,
+      width: 640,
+      insetStart: 216,
+      insetEnd: 276,
+    });
+  });
+  // SCIENT-FORK:END
 });

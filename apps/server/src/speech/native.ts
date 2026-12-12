@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off - native inference and IPC cleanup need killable Promise boundaries outside the Effect runtime.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
 import * as NodeSea from "node:sea";
 import type { TranscriptionResult } from "transcribe-cpp";
 import type { SpeechStreamText } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ const entry = `
 const createSpeechAudio = ${createSpeechAudio.toString()};
 let speech;
 let model;
+let threads;
 let vadModel;
 let vad;
 let session;
@@ -34,7 +36,7 @@ const newAudio = (filterSilence) => createSpeechAudio({
 });
 const openAsr = async () => {
   if (nativeStreaming) {
-    session = model.createSession();
+    session = model.createSession(threads);
     stream = await session.stream(options);
   }
 };
@@ -69,8 +71,13 @@ const begin = async (message, live) => {
 };
 const transcribe = async (pcm) => {
   try {
-    const result = await model.transcribe(pcm, options);
-    texts.push(result.text);
+    // model.transcribe would open its session with the library's default thread count.
+    const offline = model.createSession(threads);
+    try {
+      texts.push((await offline.run(pcm, options)).text);
+    } finally {
+      offline.dispose();
+    }
   } catch (error) {
     if ((error?.constructor?.name !== "OutputTruncated" &&
          error?.constructor?.name !== "InputTooLong") || pcm.length <= 4000) throw error;
@@ -147,6 +154,7 @@ process.on("message", async (message) => {
       if (message.acceleration.startsWith("gpu:") && !device)
         throw new Error("The selected speech GPU is unavailable.");
       model = await TranscribeModel.load(message.path, device ? { device } : { backend: message.acceleration });
+      threads = { nThreads: message.nThreads };
       if (message.role === "vad") {
         process.send({ type: "t3-speech-reply", ok: true, backend: model.backend });
         return;
@@ -487,9 +495,20 @@ async function loadNativeSpeechModelOnce(
     stop();
     await exited.promise;
   };
+  const cores = NodeOS.availableParallelism();
   let loaded: Reply;
   try {
-    loaded = await send({ kind: "load", path, moduleUrl, acceleration, role });
+    loaded = await send({
+      kind: "load",
+      path,
+      moduleUrl,
+      acceleration,
+      role,
+      // The library default is a thread per core, and those threads spin while they wait on
+      // each other, so a decode on a machine busy with agents slows down several times over.
+      // Half the cores avoids most of that at a modest cost when the machine is idle.
+      nThreads: Math.min(cores, Math.max(2, Math.floor(cores / 2))),
+    });
   } catch (error) {
     await dispose();
     throw error;

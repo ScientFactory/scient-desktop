@@ -6,6 +6,7 @@ import type {
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { RelativeTime } from "~/components/RelativeTime";
 
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -17,7 +18,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const PULL_REQUEST_ROW_CLASS =
-  "group/pr-row flex w-full items-center gap-2 rounded-md py-1 pr-1 text-left";
+  "group/pr-row flex w-full items-center gap-2 rounded-md py-1 pe-1 text-start";
 
 export const PULL_REQUEST_PAGE_ROW_CLASS =
   "min-w-0 flex-1 cursor-pointer px-3 py-2.5 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
@@ -45,7 +46,7 @@ export function PullRequestRowGlyph({
       <span className="relative inline-flex">
         <PullRequestStateGlyph state={state} isDraft={isDraft} />
         {/* Offset the wrapper to keep the badge-sized tooltip trigger anchored. */}
-        <span className="absolute -right-1 -bottom-1 inline-flex">
+        <span className="absolute -end-1 -bottom-1 inline-flex">
           <PullRequestConflictGlyph
             state={state}
             isDraft={isDraft}
@@ -70,7 +71,7 @@ export function PullRequestRowLines({
   updatedAt,
 }: {
   number: ReactNode;
-  title: ReactNode;
+  title: string;
   status?: ReactNode;
   signals?: ReactNode;
   meta?: ReactNode;
@@ -81,12 +82,14 @@ export function PullRequestRowLines({
     <span className="min-w-0 flex-1">
       <span className="flex min-w-0 items-center gap-1.5">
         {number}
-        <span className="min-w-0 truncate text-sm">{title}</span>
+        <span className="min-w-0 truncate text-sm" dir={textDirection(title)}>
+          {title}
+        </span>
         {signals ? (
           <span className="flex shrink-0 items-center gap-1 text-2xs">{signals}</span>
         ) : null}
         {status ? (
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs">{status}</span>
+          <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs">{status}</span>
         ) : null}
       </span>
       <span
@@ -97,7 +100,7 @@ export function PullRequestRowLines({
       >
         {meta}
         {updatedAt ? (
-          <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
+          <span className="ms-auto shrink-0 whitespace-nowrap tabular-nums">
             <RelativeTime timestamp={updatedAt} />
           </span>
         ) : null}
@@ -131,7 +134,14 @@ export function PullRequestRowBranches({ head, base }: { head: string; base: str
   return (
     <span className="flex min-w-0 items-center gap-1 font-mono">
       <MiddleTruncate value={head} />
-      <span className="shrink-0">→</span>
+      <span
+        className="shrink-0"
+        // SCIENT-FORK:START
+        data-layout-arrow=""
+        // SCIENT-FORK:END
+      >
+        →
+      </span>
       <MiddleTruncate value={base} className="max-w-[45%] shrink-0" />
     </span>
   );

@@ -719,7 +719,7 @@ function OpenAgentSetup({
           </Button>
         }
       />
-      <ol className="mb-3 ml-8 grid gap-3 pt-1">
+      <ol className="mb-3 ms-8 grid gap-3 pt-1">
         {steps.map((step, index) => (
           <StepItem
             key={step.kind}

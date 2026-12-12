@@ -314,6 +314,7 @@ export function overlayScientProviderTransientState(
     auth: {
       ...providerWithRuntime.auth,
       status: "unauthenticated",
+      rejected: true,
     },
     connection: {
       ...providerWithRuntime.connection,

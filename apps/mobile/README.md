@@ -1,7 +1,8 @@
 # Scient Mobile
 
 > [!NOTE]
-> Scient's phone app is not released yet. This guide covers building it from source;
+> [Download Scient for iPhone, iPad or Android](https://scientfactory.com/mobile/).
+> This guide covers building it from source.
 > [Mobile release](../../docs/operations/mobile-release.md) covers accounts, store builds and
 > the switch that turns the release workflows on.
 
@@ -21,7 +22,8 @@ Run commands from `apps/mobile`.
 Scient Connect is optional. Public configuration belongs in the repository-root `.env` or
 `.env.local`, not an `apps/mobile/.env` file. See [`../../.env.example`](../../.env.example).
 EAS commands also need Scient's Expo project there: `T3CODE_EAS_OWNER` and
-`T3CODE_EAS_PROJECT_ID` (OTA updates stay off without the project ID).
+`T3CODE_EAS_PROJECT_ID`. Without the project ID the app still runs, with OTA updates and crash
+reports off.
 
 ## Development
 

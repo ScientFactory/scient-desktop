@@ -25,7 +25,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 const checkpointLayer = CheckpointService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      IdAllocator.layer,
+      IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       Layer.mock(CheckpointStore.CheckpointStore)({
         isGitRepository: () =>
           Effect.die("A corrupt workspace binding must fail before Git access"),
@@ -189,7 +189,7 @@ it.live(
       Effect.provide(
         Layer.mergeAll(
           checkpointLayer,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           ProjectionStore.layer.pipe(Layer.provide(SqlitePersistenceMemory)),
         ),
       ),

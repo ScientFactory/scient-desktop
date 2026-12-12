@@ -19,6 +19,7 @@ import {
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -197,6 +198,8 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
   ScheduledTaskService.ScheduledTaskService,
   ScheduledTaskService.ScheduledTaskService.of({
     list: () => Effect.succeed({ tasks: [] }),
+    find: () => Effect.succeed(null),
+    findSettled: () => Effect.succeed(null),
     subscribeList: () => Stream.succeed({ tasks: [] }),
     upsert: () => Effect.die("ScheduledTaskService.upsert is unused in this test"),
     setEnabled: () => Effect.die("ScheduledTaskService.setEnabled is unused in this test"),
@@ -257,6 +260,8 @@ describe("orchestrator MCP toolkit", () => {
         // SCIENT-FORK:START — the replay issues a real MCP credential and expects the derived child.
         replayHarness,
         {
+          // Exercise task_status acknowledgement before the worker can steer the parent.
+          runContinuationWorker: false,
           configureMcp: true,
           mcpSessionRegistryLayer: credentialRegistryLayer,
         },

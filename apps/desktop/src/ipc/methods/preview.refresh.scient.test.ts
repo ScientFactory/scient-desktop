@@ -61,16 +61,10 @@ vi.mock("../../scient/accounts/protectedStore.ts", () => ({
 }));
 
 const theJar = {};
-/** What this desktop's backend answers a write: no once the operation stops standing. */
-const backend = { ok: true };
-const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-refresh-turn-"));
 const layer = Layer.mergeAll(
   Layer.succeed(PreviewManager.PreviewManager, {
     getBrowserSession: () => Effect.succeed(theJar),
   } as unknown as PreviewManager.PreviewManager["Service"]),
-  Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-    stateDir,
-  } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
   Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
     primary: Effect.succeed({
       currentConfig: Effect.succeedSome({ httpBaseUrl: new URL("http://127.0.0.1:4100") }),
@@ -87,7 +81,7 @@ const layer = Layer.mergeAll(
         HttpClientResponse.fromWeb(
           request,
           request.url.endsWith(ACCOUNTS_DESKTOP_WRITE_CHECK_PATH)
-            ? new Response(JSON.stringify({ ok: backend.ok }), {
+            ? new Response(JSON.stringify({ ok: true }), {
                 headers: { "content-type": "application/json" },
               })
             : new Response("", { status: 500 }),
@@ -97,16 +91,16 @@ const layer = Layer.mergeAll(
   ),
 );
 
-/** What the test and the import see of each other. */
-const signals = {
-  order: [] as string[],
-  writing: Promise.withResolvers<void>(),
-  finish: Promise.withResolvers<void>(),
-};
-
 describe("an agent's refresh writes in its jar's turn (round 6h, B)", () => {
-  it.effect("keeps a sign-out waiting until the import has written", () =>
-    Effect.scoped(
+  it.effect("keeps a sign-out waiting until the import has written", ({ onTestFinished }) => {
+    const dir = NodeFS.mkdtempDisposableSync(
+      NodePath.join(NodeOS.tmpdir(), "scient-refresh-turn-"),
+    );
+    onTestFinished(() => dir.remove());
+    const order: string[] = [];
+    const writing = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    return Effect.scoped(
       Effect.gen(function* () {
         jar.clear();
         jar.set("sid", { name: "sid", value: "old", domain: ".example.com" });
@@ -133,21 +127,25 @@ describe("an agent's refresh writes in its jar's turn (round 6h, B)", () => {
             operationId: "op-refresh",
           },
         );
-        yield* Effect.promise(() => signals.writing.promise);
+        yield* Effect.promise(() => writing.promise);
         // A sign-out of the same jar, asked while the import holds it.
         const signOut = inJarTurn([theJar], async () => {
-          signals.order.push("sign-out");
+          order.push("sign-out");
           jar.delete("sid");
         });
-        for (let turn = 0; turn < 20; turn++) yield* Effect.promise(() => Promise.resolve());
+        // A later write to a different jar can finish while this one is still held.
+        yield* Effect.promise(() => inJarTurn([{}], async () => {}));
         // regression: the sign-out ran between the refresh's check and its writes.
-        expect(signals.order).toEqual([]);
-        signals.finish.resolve();
+        try {
+          expect(order).toEqual([]);
+        } finally {
+          finish.resolve();
+        }
         yield* Effect.promise(async () => {
           await importing;
           await signOut;
         });
-        expect(signals.order).toEqual(["import", "sign-out"]);
+        expect(order).toEqual(["import", "sign-out"]);
       }),
     ).pipe(
       Effect.provideService(BrowserImport.BrowserImport, {
@@ -155,14 +153,17 @@ describe("an agent's refresh writes in its jar's turn (round 6h, B)", () => {
           Effect.gen(function* () {
             // As BrowserImport.store does: asks at the write, then writes.
             expect(yield* input.mayWrite!).toBe(true);
-            signals.writing.resolve();
-            yield* Effect.promise(() => signals.finish.promise);
+            writing.resolve();
+            yield* Effect.promise(() => finish.promise);
             jar.set("sid", { name: "sid", value: "new", domain: ".example.com" });
-            signals.order.push("import");
+            order.push("import");
             return { imported: 1, skipped: 0, skippedDomains: [] };
           }),
       } as unknown as BrowserImport.BrowserImport["Service"]),
+      Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+        stateDir: dir.path,
+      } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
       Effect.provide(layer),
-    ),
-  );
+    );
+  });
 });
