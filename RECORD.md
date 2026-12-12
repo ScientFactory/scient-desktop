@@ -80,3 +80,12 @@ At `f7c6defbf3a` I repeated the small selection and quoted it, then selected a s
 | ![Restored RTL draft in light](rtl-light.png) | ![Restored RTL draft in dark](rtl-dark.png) |
 
 Editing live modules twice triggered a development reload error about SidebarProvider. A full reload restored the app. The clean reload and the file interactions above succeeded. Cross-window quote routing and grouped subagent disclosure were checked in browser tests. I did not use an authenticated conversation to exercise them.
+
+## Final desktop check
+
+At `f5a8401eda1` I opened the synthetic project on a fresh launch. In both themes I selected all three lines of summary.ts with the keyboard, then clicked **Quote**. Each click added one L1–L3 file excerpt. Neither the shared menu nor its fallback remained visible immediately after the click or after the editor settled. The screenshot pair in dark mode starts with the excerpt added in light mode. No messages were sent. The isolated app was stopped afterward.
+
+| Selection | After Quote |
+| --- | --- |
+| ![Selected in light mode](final-light.png) | ![One excerpt in light mode](final-quoted-light.png) |
+| ![Selected in dark mode](final-dark.png) | ![Second excerpt in dark mode](final-quoted-dark.png) |
