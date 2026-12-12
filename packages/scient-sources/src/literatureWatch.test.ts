@@ -31,6 +31,7 @@ import {
   readLiteratureWatchBriefing,
   readLiteratureWatchHeader,
   readLiteratureWatchSeen,
+  resumableLiteratureWatchRun,
 } from "./literatureWatchStore.ts";
 
 const makeFound = (overrides: Partial<LiteratureWatchFound> = {}): LiteratureWatchFound => ({
@@ -241,6 +242,45 @@ describe("literatureWatch v2 domain & split store", () => {
     expect(unread).toBe(2);
   });
 
+  it("does not hide a pick if the briefing index cannot commit before the run expires", async () => {
+    await withTempLibrary(async (library) => {
+      const { watchId } = await createLiteratureWatch(library, {
+        definition: {
+          title: header.title,
+          request: header.request,
+          queries: header.queries,
+          everyDays: 7,
+        },
+        actor: "user",
+        now,
+      });
+      const run = { ...baseRun, watchId };
+      await claimLiteratureWatchRun(library, run, now);
+      const picks = [
+        { candidateId: "c1", why: "Matches", details: [], evidence: "title" as const },
+      ];
+      await expect(
+        finishLiteratureWatchRun(library, watchId, run.runId, (h, seen, r) => {
+          const published = publishLiteratureWatchRun(h, seen, r, { picks }, now);
+          // Header validation fails after the briefing and its ledger have been written.
+          return { ...published, header: { ...published.header, title: "" } };
+        }),
+      ).rejects.toThrow();
+      const later = new Date(now.getTime() + 25 * 3600_000);
+      expect(await resumableLiteratureWatchRun(library, watchId, later)).toBeNull();
+      expect((await readLiteratureWatchHeader(library, watchId)).briefingIndex).toHaveLength(0);
+      const seen = await readLiteratureWatchSeen(library, watchId);
+      expect(literatureWatchCandidates([makeFound()], seen).candidates).toHaveLength(1);
+      const retry = { ...run, runId: "run-2026-12-03-abcdef12", startedAt: later.toISOString() };
+      await claimLiteratureWatchRun(library, retry, later);
+      await finishLiteratureWatchRun(library, watchId, retry.runId, (h, entries, r) =>
+        publishLiteratureWatchRun(h, entries, r, { picks }, later),
+      );
+      expect((await readLiteratureWatchHeader(library, watchId)).briefingIndex).toHaveLength(1);
+      expect(await readLiteratureWatchSeen(library, watchId)).toHaveLength(1);
+    });
+  });
+
   it("supports split-file persistence, O(1) triage updates, retune, and legacy v1 migration", async () => {
     await withTempLibrary(async (library) => {
       const now = new Date("2026-12-02T12:00:00Z");
@@ -261,7 +301,7 @@ describe("literatureWatch v2 domain & split store", () => {
       expect(listed.watches.map((w) => w.watchId)).toEqual([created.watchId]);
 
       const plan = literatureWatchPlan(created, "pubmed", now);
-      expect(plan.window.to).toBe("2026-12-02");
+      expect(plan.window).toEqual({ from: "2026-11-03", to: "2026-12-02" });
 
       const run: LiteratureWatchRun = {
         formatVersion: 1,

@@ -107,7 +107,7 @@ export function LiteratureWatchDialog(props: {
   readonly root: string;
   readonly mode: DialogMode;
   readonly returnFocus?: RefObject<HTMLButtonElement | null>;
-  readonly onOpenInChat?: () => void;
+  readonly onOpenInChat?: (definition: LiteratureWatchDefinition, runNow: boolean) => boolean;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -120,6 +120,7 @@ export function LiteratureWatchDialog(props: {
   const [runNow, setRunNow] = useState(true);
   const [pending, setPending] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const queryRevision = useRef(0);
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [probes, setProbes] = useState<ReadonlyArray<LiteratureWatchServiceProbe> | null>(null);
@@ -159,6 +160,7 @@ export function LiteratureWatchDialog(props: {
 
   const runProbe = async () => {
     if (!hasQuery || probing) return;
+    const revision = queryRevision.current;
     setProbing(true);
     setProbeError(null);
     await andFinally(
@@ -169,8 +171,9 @@ export function LiteratureWatchDialog(props: {
             queries: cleanedQueries,
             days: 30,
           });
-          setProbes(result.services);
+          if (revision === queryRevision.current) setProbes(result.services);
         } catch (cause) {
+          if (revision !== queryRevision.current) return;
           setProbeError(scientSourcesErrorMessage(cause, import.meta.env.DEV));
           setProbes(null);
         }
@@ -245,8 +248,7 @@ export function LiteratureWatchDialog(props: {
                 variant="outline"
                 disabled={pending}
                 onClick={() => {
-                  props.onClose();
-                  props.onOpenInChat?.();
+                  if (props.onOpenInChat?.(nextDefinition, runNow)) props.onClose();
                 }}
               >
                 <MessageSquarePlus />
@@ -311,7 +313,8 @@ export function LiteratureWatchDialog(props: {
                     key={preset.days}
                     type="button"
                     size="xs"
-                    variant={clampedDays === preset.days ? "secondary" : "outline"}
+                    aria-pressed={clampedDays === preset.days}
+                    variant={clampedDays === preset.days ? "default" : "outline"}
                     disabled={pending}
                     onClick={() => setEveryDays(preset.days)}
                   >
@@ -381,6 +384,8 @@ export function LiteratureWatchDialog(props: {
                         placeholder={meta.placeholder}
                         value={queries[service] ?? ""}
                         onChange={(event) => {
+                          queryRevision.current += 1;
+                          setProbeError(null);
                           setQueries({ ...queries, [service]: event.target.value });
                           setProbes(null);
                         }}

@@ -214,6 +214,9 @@ const manageWatch = Effect.fn("LiteratureWatchToolkit.manage")(function* (
     change,
     resolveIdentifiers,
     "agent",
+    change.action === "resume" || change.action === "run-now"
+      ? { runner: yield* callerRunner() }
+      : undefined,
   ).pipe(
     Effect.mapError((error) =>
       fail(
@@ -273,7 +276,7 @@ const publishWatch = Effect.fn("LiteratureWatchToolkit.publish")(function* (inpu
     readonly candidateId: string;
     readonly why: string;
     readonly details: ReadonlyArray<string>;
-    readonly evidence: "title" | "abstract" | "full-text";
+    readonly evidence: "title" | "abstract";
   }>;
 }) {
   const { library } = yield* resolveWholeLibrary("write");

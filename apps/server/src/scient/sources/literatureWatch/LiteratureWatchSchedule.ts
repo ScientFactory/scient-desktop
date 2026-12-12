@@ -60,7 +60,7 @@ function literatureWatchPrompt(watch: Pick<LiteratureWatchHeader, "watchId" | "t
 
 /**
  * Resolves a default runner when a watch is created directly from the Library UI (not from a chat):
- * uses the active project for `root` (or any active project) and its default model (or the first
+ * uses the active project for `root` (or the sole active project) and its default model (or the first
  * ready provider's first enabled model).
  */
 export const resolveDefaultWatchRunner = Effect.fn("LiteratureWatch.resolveDefaultRunner")(
@@ -71,12 +71,14 @@ export const resolveDefaultWatchRunner = Effect.fn("LiteratureWatch.resolveDefau
     const matched = yield* projectStore
       .findActiveByWorkspaceRoot(root)
       .pipe(Effect.orElseSucceed(() => Option.none()));
-    const project = Option.isSome(matched)
-      ? matched.value
-      : (yield* projectStore.list().pipe(Effect.orElseSucceed(() => []))).find(
-          (row) => row.deletedAt === null && row.archivedAt === null,
-        );
-    if (!project) return null;
+    let project = Option.getOrUndefined(matched);
+    if (!project) {
+      const active = (yield* projectStore.list().pipe(Effect.orElseSucceed(() => []))).filter(
+        (row) => row.deletedAt === null && row.archivedAt === null,
+      );
+      if (active.length !== 1) return null;
+      project = active[0]!;
+    }
     let selection = project.defaultModelSelection;
     if (!selection) {
       const providerRegistryOpt = yield* Effect.serviceOption(ProviderRegistry);

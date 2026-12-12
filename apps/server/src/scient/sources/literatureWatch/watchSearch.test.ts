@@ -60,6 +60,49 @@ describe("watchSearch & probeWatchQueries", () => {
     expect(result.found.map((f) => f.published)).toEqual(["2026", "2026-11"]);
   });
 
+  it.each([false, true])(
+    "screens book chapters even in mixed PubMed results (mixed=%s)",
+    async (mixed) => {
+      const ids = mixed ? ["101", "102"] : ["102"];
+      const window = { from: "2026-12-01", to: "2026-12-01" };
+      const result = await searchWatchService(
+        "pubmed",
+        "replay",
+        {
+          window,
+          spans: [{ ...window, lane: "regular" }],
+          retryFirst: false,
+        },
+        {
+          keys: {},
+          pace: noPace,
+          request: async (url) => ({
+            url,
+            status: 200,
+            body: url.pathname.includes("esearch")
+              ? JSON.stringify({ esearchresult: { count: String(ids.length), idlist: ids } })
+              : `<PubmedArticleSet>
+              ${mixed ? "<PubmedArticle><MedlineCitation><PMID>101</PMID><Article><ArticleTitle>Replay study</ArticleTitle></Article></MedlineCitation></PubmedArticle>" : ""}
+              <PubmedBookArticle><BookDocument><PMID>102</PMID>
+                <Book><BookTitle>Memory</BookTitle><PubDate><Year>2026</Year></PubDate></Book>
+                <ArticleTitle>Replay chapter</ArticleTitle>
+                <Abstract><AbstractText>Chapter abstract.</AbstractText></Abstract>
+              </BookDocument></PubmedBookArticle>
+            </PubmedArticleSet>`,
+          }),
+        },
+      );
+      expect(result.run.status).toBe("complete");
+      expect(result.found.map((row) => row.ids.pmid)).toEqual(ids);
+      expect(result.found.at(-1)).toMatchObject({
+        title: "Replay chapter",
+        venue: "Memory",
+        published: "2026",
+        abstract: "Chapter abstract.",
+      });
+    },
+  );
+
   it("uses cursor paging when an OpenAlex API key is present", async () => {
     const seenUrls: string[] = [];
     const request = async (url: URL) => {
@@ -203,7 +246,7 @@ describe("watchSearch & probeWatchQueries", () => {
       {
         service: "pubmed",
         status: "ok",
-        from: "2026-11-02",
+        from: "2026-11-03",
         to: "2026-12-02",
         count: 42,
         sampleTitles: ["PubMed sample paper on replay."],
@@ -211,7 +254,7 @@ describe("watchSearch & probeWatchQueries", () => {
       {
         service: "openalex",
         status: "ok",
-        from: "2026-11-02",
+        from: "2026-11-03",
         to: "2026-12-02",
         count: 87,
         sampleTitles: ["OpenAlex sample paper."],
@@ -219,7 +262,7 @@ describe("watchSearch & probeWatchQueries", () => {
       {
         service: "arxiv",
         status: "ok",
-        from: "2026-11-02",
+        from: "2026-11-03",
         to: "2026-12-02",
         count: 11,
         sampleTitles: ["arXiv sample preprint"],

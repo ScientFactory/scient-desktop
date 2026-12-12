@@ -81,8 +81,8 @@ function headerPath(library: ScientLibraryLocation, watchId: string) {
   return NodePath.join(watchDir(library, watchId), HEADER_FILE);
 }
 
-function seenPath(library: ScientLibraryLocation, watchId: string) {
-  return NodePath.join(watchDir(library, watchId), SEEN_FILE);
+function seenPath(library: ScientLibraryLocation, watchId: string, alternate = false) {
+  return NodePath.join(watchDir(library, watchId), alternate ? "seen-alt.json" : SEEN_FILE);
 }
 
 function runPath(library: ScientLibraryLocation, watchId: string) {
@@ -133,6 +133,7 @@ async function writeSeen(
   library: ScientLibraryLocation,
   watchId: string,
   entries: ReadonlyArray<LiteratureWatchSeen>,
+  alternate = false,
 ) {
   const dir = watchDir(library, watchId);
   await ensureDirectory(dir);
@@ -141,7 +142,20 @@ async function writeSeen(
   if (Buffer.byteLength(serialized, "utf8") > MAX_SEEN_BYTES) {
     throw new Error("Watch seen ledger exceeds the safe size limit.");
   }
-  await replaceFileAtomically(seenPath(library, watchId), serialized);
+  await replaceFileAtomically(seenPath(library, watchId, alternate), serialized);
+}
+
+// The atomic header replacement publishes both the ledger and the briefing index.
+// If it fails, the next attempt can safely overwrite the uncommitted slot.
+async function commitWithSeen(
+  library: ScientLibraryLocation,
+  header: LiteratureWatchHeader,
+  entries: ReadonlyArray<LiteratureWatchSeen>,
+) {
+  const next = { ...header, alternateSeen: !header.alternateSeen };
+  await writeSeen(library, next.watchId, entries, next.alternateSeen);
+  await writeHeader(library, next);
+  return next;
 }
 
 function legacyToHeader(legacy: LegacyLiteratureWatchV1): LiteratureWatchHeader {
@@ -228,7 +242,8 @@ export async function readLiteratureWatchSeen(
   library: ScientLibraryLocation,
   watchId: string,
 ): Promise<ReadonlyArray<LiteratureWatchSeen>> {
-  const filePath = seenPath(library, watchId);
+  const header = await readLiteratureWatchHeader(library, watchId);
+  const filePath = seenPath(library, watchId, header.alternateSeen);
   if ((await snapshot(filePath)) === "file") {
     const decoded = await readBoundedJson(filePath, MAX_SEEN_BYTES, LiteratureWatchSeenFile);
     return decoded.entries;
@@ -338,19 +353,21 @@ export async function changeLiteratureWatchHeader(
     const next = "header" in outcome ? outcome.header : outcome;
     const retuneSeen = "retuneSeen" in outcome ? outcome.retuneSeen === true : false;
     if (next === current && !retuneSeen) return current;
+    let committed = next;
     if (retuneSeen) {
       const seen = await readLiteratureWatchSeen(library, watchId);
-      await writeSeen(
+      committed = await commitWithSeen(
         library,
-        watchId,
+        next,
         seen.filter((entry) => entry.fate === "shown"),
       );
+    } else {
+      await writeHeader(library, next);
     }
-    await writeHeader(library, next);
     if ((next.revision ?? 0) !== (current.revision ?? 0)) {
       await NodeFSP.rm(runPath(library, watchId), { force: true });
     }
-    return next;
+    return committed;
   });
 }
 
@@ -493,12 +510,11 @@ export async function finishLiteratureWatchRun(
     const seen = await readLiteratureWatchSeen(library, watchId);
     const result = publish(header, seen, run);
     await writeBriefing(library, watchId, result.briefing);
-    await writeSeen(library, watchId, result.seen);
-    await writeHeader(library, result.header);
+    const committed = await commitWithSeen(library, result.header, result.seen);
     await NodeFSP.rm(runPath(library, watchId), { force: true });
     for (const evictedId of result.evictedBriefingIds) {
       await NodeFSP.rm(briefingPath(library, watchId, evictedId), { force: true });
     }
-    return { header: result.header, briefing: result.briefing };
+    return { header: committed, briefing: result.briefing };
   });
 }

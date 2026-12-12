@@ -1,4 +1,8 @@
-import { formatLiteratureWatchBriefingMarkdown } from "@scientfactory/scient-sources";
+import {
+  LITERATURE_WATCH_SERVICES,
+  formatLiteratureWatchBriefingMarkdown,
+  type LiteratureWatchDefinition,
+} from "@scientfactory/scient-sources";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -48,7 +52,7 @@ function insertComposerPrompt(
   if (handle && draft && !draft.answeringPendingUserInput) {
     if (handle.insertTextAtStart?.(text)) {
       handle.focusAtEnd();
-      return;
+      return true;
     }
   }
   toastManager.add({
@@ -56,6 +60,29 @@ function insertComposerPrompt(
     title: gt`Couldn't add to the chat`,
     description: gt`Open a chat alongside the Library, then try again.`,
   });
+  return false;
+}
+
+function watchDraftPrompt(draft: LiteratureWatchDefinition, runNow?: boolean) {
+  return [
+    draft.title && `Title: ${draft.title}`,
+    draft.request && `Topic: ${draft.request}`,
+    draft.details
+      ? `Extract per paper: ${draft.details}`
+      : runNow === undefined && "Clear the per-paper instructions.",
+    draft.everyDays === 1 ? "Run daily." : `Run every ${draft.everyDays} days.`,
+    ...LITERATURE_WATCH_SERVICES.map((service) => {
+      const query = draft.queries[service];
+      return query ? `${service}: ${query}` : runNow === undefined && `${service}: remove query`;
+    }),
+    runNow === undefined
+      ? ""
+      : runNow
+        ? "Run the first briefing now."
+        : "Wait for the scheduled run.",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** The Watches tab's actions in the Library header; labels give way as the Library's do. */
@@ -173,11 +200,16 @@ export function LiteratureWatchesView(props: {
 
   const insertChatPrompt = (text: string) => insertComposerPrompt(composer, text, gt);
 
-  const setupInChat = () => insertChatPrompt(WATCH_SETUP_CHAT_PROMPT);
-
-  const refineInChat = (current: NonNullable<typeof watch>) =>
+  const setupInChat = (draft?: LiteratureWatchDefinition, runNow?: boolean) =>
     insertChatPrompt(
-      `Use the literature-watch skill to update my literature watch "${current.title}" (${current.watchId}): `,
+      draft
+        ? `Use the literature-watch skill to finish setting up this watch. Test the queries first.\n${watchDraftPrompt(draft, runNow)}\n`
+        : WATCH_SETUP_CHAT_PROMPT,
+    );
+
+  const refineInChat = (current: NonNullable<typeof watch>, draft?: LiteratureWatchDefinition) =>
+    insertChatPrompt(
+      `Use the literature-watch skill to update my literature watch "${current.title}" (${current.watchId}): ${draft ? `\n${watchDraftPrompt(draft)}\n` : ""}`,
     );
 
   const askAboutBriefing = (
@@ -279,7 +311,7 @@ export function LiteratureWatchesView(props: {
                       <T>New watch</T>
                     </Button>
                     {composer ? (
-                      <Button size="sm" variant="ghost" onClick={setupInChat}>
+                      <Button size="sm" variant="ghost" onClick={() => setupInChat()}>
                         <MessageSquarePlus />
                         <T>Set up in chat</T>
                       </Button>
@@ -722,7 +754,12 @@ export function LiteratureWatchesView(props: {
                           ),
                       }}
                       returnFocus={settingsButton}
-                      {...(composer ? { onOpenInChat: () => refineInChat(watch) } : {})}
+                      {...(composer
+                        ? {
+                            onOpenInChat: (draft: LiteratureWatchDefinition) =>
+                              refineInChat(watch, draft),
+                          }
+                        : {})}
                       onClose={() => setEditingSettings(false)}
                     />
                   ) : null}

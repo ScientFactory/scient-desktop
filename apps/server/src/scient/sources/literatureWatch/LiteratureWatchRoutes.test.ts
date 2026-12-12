@@ -11,6 +11,8 @@ import {
 } from "@scientfactory/scient-sources/library-root";
 import {
   claimLiteratureWatchRun,
+  createLiteratureWatch,
+  readLiteratureWatchHeader,
   readLiteratureWatchBriefing,
 } from "@scientfactory/scient-sources/literature-watch-store";
 import {
@@ -24,6 +26,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import { vi } from "vite-plus/test";
 
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
@@ -157,6 +160,75 @@ const createWatch = (library: ScientLibraryLocation) =>
   });
 
 describe("LiteratureWatchRoutes", () => {
+  it.effect(
+    "rejects unschedulable creation and repairs a legacy watch once a model is available",
+    () => {
+      const { layer, tasks, runNowIds } = makeFakeScheduleLayer();
+      const definition = {
+        title: "Replay",
+        request: "Memory",
+        queries: { pubmed: "replay" },
+        everyDays: 7,
+      };
+      return withLibrary((library) =>
+        Effect.gen(function* () {
+          const failure = yield* Effect.flip(
+            createLibraryLiteratureWatch({
+              library,
+              root: library.root,
+              definition,
+              actor: "user",
+            }),
+          );
+          expect(failure.message).toContain("model");
+          expect((yield* listLibraryLiteratureWatches(library)).watches).toHaveLength(0);
+          const now = DateTime.toDateUtc(yield* DateTime.now);
+          const { watchId } = yield* Effect.promise(() =>
+            createLiteratureWatch(library, { definition, actor: "user", now, paused: true }),
+          );
+          const projects = Layer.mock(ProjectStoreV2)({
+            findActiveByWorkspaceRoot: () =>
+              Effect.succeedSome({
+                projectId: runner.projectId,
+                workspaceRoot: library.root,
+                title: "Test",
+                hasCustomTitle: false,
+                defaultModelSelection: runner.modelSelection,
+                defaultThreadEnvMode: null,
+                pinnedAt: null,
+                archivedAt: null,
+                autoPull: false,
+                faviconPath: null,
+                projectIcon: null,
+                scripts: [],
+                trackedFolders: [],
+                createdAt: now.toISOString(),
+                updatedAt: now.toISOString(),
+                deletedAt: null,
+              }),
+          });
+          yield* changeLibraryLiteratureWatch(
+            library,
+            watchId,
+            { action: "resume" },
+            async () => [],
+          ).pipe(Effect.provide(projects));
+          expect(
+            (yield* Effect.promise(() => readLiteratureWatchHeader(library, watchId))).runner,
+          ).toEqual(runner);
+          yield* changeLibraryLiteratureWatch(
+            library,
+            watchId,
+            { action: "run-now" },
+            async () => [],
+          );
+          expect(tasks.size).toBe(1);
+          expect(runNowIds).toEqual([...tasks.keys()]);
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect(
     "supports create, optimistic-concurrency update, briefing triage (keep-many/note/opened), pause, and delete",
     () =>

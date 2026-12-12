@@ -658,6 +658,7 @@ export const scientSourcesHttpApiLayer = HttpApiBuilder.group(
               args.payload.change,
               keyed.resolveIdentifiers,
               "user",
+              { root: args.payload.root },
             ).pipe(
               Effect.catch((cause) =>
                 failEnvironmentInternal("scient_sources_operation_failed", cause),

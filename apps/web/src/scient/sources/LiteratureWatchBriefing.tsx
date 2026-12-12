@@ -697,8 +697,8 @@ export function LiteratureWatchBriefingView(props: {
                               <span
                                 className={
                                   selectedId === id
-                                    ? "rounded bg-primary/15 px-1 font-semibold text-primary"
-                                    : "rounded bg-muted px-1 font-medium text-foreground hover:bg-primary/10"
+                                    ? "rounded bg-primary/15 font-semibold text-primary"
+                                    : "rounded bg-muted font-medium text-foreground hover:bg-primary/10"
                                 }
                               >
                                 {`[${at + 1}]`}

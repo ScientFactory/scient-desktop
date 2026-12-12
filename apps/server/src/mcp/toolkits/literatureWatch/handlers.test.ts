@@ -7,6 +7,11 @@ import { describe, expect, it } from "@effect/vitest";
 import { initializeScientProject } from "@scientfactory/project-init";
 import { literatureWatchScheduledTaskId } from "@scientfactory/scient-sources";
 import {
+  scientLibraryLocation,
+  scientLibraryRootFor,
+} from "@scientfactory/scient-sources/library-root";
+import { changeLiteratureWatchHeader } from "@scientfactory/scient-sources/literature-watch-store";
+import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -310,6 +315,24 @@ describe("ScientLiteratureWatchToolkit handlers", () => {
         expect(tasks.get(taskId)).toMatchObject({
           title: "Literature watch: Grid cells in bats",
           enabled: false,
+        });
+
+        // Legacy watches without a task must recover using the caller, even without a project registry.
+        tasks.delete(taskId);
+        yield* Effect.promise(() =>
+          changeLiteratureWatchHeader(
+            scientLibraryLocation(scientLibraryRootFor(stateDir)),
+            watchId,
+            ({ runner: _runner, ...watch }) => ({ ...watch, paused: true as const }),
+          ),
+        );
+        yield* result(
+          toolkit.handle("scient_watch_manage", { watchId, change: { action: "resume" } }),
+        );
+        expect(tasks.get(taskId)).toMatchObject({
+          projectId,
+          enabled: true,
+          modelSelection: { instanceId: providerInstanceId },
         });
       }).pipe(
         Effect.provide(makeToolkitLayer({ root: dir, stateDir, scheduledTaskId: null, tasks })),

@@ -248,6 +248,7 @@ export type LiteratureWatchLastRun = typeof LiteratureWatchLastRun.Type;
 /** Compact watch header stored in `watches/<id>/watch.json` (~2–4 KB). */
 export const LiteratureWatchHeader = Schema.Struct({
   formatVersion: Schema.Literal(2),
+  alternateSeen: Schema.optionalKey(Schema.Boolean),
   watchId: NonEmptyString,
   ...LiteratureWatchDefinition.fields,
   paused: Schema.optionalKey(Schema.Literal(true)),
@@ -462,7 +463,7 @@ function literatureWatchWindow(
   const to = literatureWatchDay(now);
   const first = daysBefore(
     [to, watch.createdAt.slice(0, 10)].toSorted()[0]!,
-    LITERATURE_WATCH_FIRST_DAYS,
+    LITERATURE_WATCH_FIRST_DAYS - 1,
   );
   const covered = watch.covered[service];
   if (!covered) return { from: first, to };
@@ -853,7 +854,7 @@ function retuneLiteratureWatchHeader(
   now: Date,
 ): LiteratureWatchHeader {
   const today = literatureWatchDay(now);
-  const back = daysBefore(today, LITERATURE_WATCH_FIRST_DAYS - OVERLAP_DAYS);
+  const back = daysBefore(today, LITERATURE_WATCH_FIRST_DAYS - 1 - OVERLAP_DAYS);
   const covered: Partial<Record<LiteratureWatchService, string>> = {};
   const unread: Partial<Record<LiteratureWatchService, LiteratureWatchUnread>> = {};
   for (const service of LITERATURE_WATCH_SERVICES) {

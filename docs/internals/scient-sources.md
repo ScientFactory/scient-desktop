@@ -4597,6 +4597,12 @@ Literature watches belong to the personal Library. Scheduled rounds publish
 recommendations; changing watch settings or triaging papers requires a user
 request. The UI and agent tools share the same mutation operations and Library
 lock, so neither may bypass settings-version or concurrent-triage checks.
+A watch needs a project and model before creation. Resume or Run now can bind
+an older watch that was saved without them.
+
+The watch header commits the briefing index and selects one of two seen ledgers.
+Publication and search changes write the inactive ledger before replacing the
+header. A failed header write leaves the previous screening history in force.
 
 Search coverage and evidence must remain honest across search, screening, and
 publication: unread titles leave days owed, and abstract evidence requires an

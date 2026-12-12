@@ -48,6 +48,7 @@ import {
   ensureLiteratureWatchSchedule,
   literatureWatchRunStatus,
   literatureWatchTaskId,
+  LiteratureWatchRunner,
   resolveDefaultWatchRunner,
   runLiteratureWatchNow,
   syncLiteratureWatchSchedule,
@@ -225,12 +226,38 @@ async function setLiteratureWatchPaused(
   });
 }
 
+type RunnerSource = { readonly root: string } | { readonly runner: unknown };
+const isWatchRunner = Schema.is(LiteratureWatchRunner);
+
+const requireWatchRunner = Effect.fn("LiteratureWatch.requireRunner")(function* (
+  source: RunnerSource,
+) {
+  const runner = "runner" in source ? source.runner : yield* resolveDefaultWatchRunner(source.root);
+  if (!isWatchRunner(runner)) {
+    return yield* new LiteratureWatchOperationError({
+      message: "Open a project and select a model, then try again.",
+    });
+  }
+  return runner;
+});
+
 const changeWatchSchedule = Effect.fn("LiteratureWatch.changeSchedule")(function* (
   library: ScientLibraryLocation,
   watchId: string,
   action: "pause" | "resume" | "delete" | "run-now",
   now: Date,
+  source: RunnerSource,
 ) {
+  // Older watches could be saved without a project or model. Only bind one when the user asks to run it.
+  if (action === "resume" || action === "run-now") {
+    const current = yield* attempt(() => readLiteratureWatchHeader(library, watchId));
+    if (!isWatchRunner(current.runner)) {
+      const runner = yield* requireWatchRunner(source);
+      yield* attempt(() =>
+        changeLiteratureWatchHeader(library, watchId, (watch) => ({ ...watch, runner })),
+      );
+    }
+  }
   switch (action) {
     case "pause":
     case "resume": {
@@ -352,7 +379,7 @@ export const probeLibraryLiteratureWatch = Effect.fn("LiteratureWatch.probe")(fu
   return { services };
 });
 
-/** Creates a watch directly from the Library UI (or agent), atomically setting runner & schedule. */
+/** Validate the runner before persisting a watch or reporting creation to the caller. */
 export const createLibraryLiteratureWatch = Effect.fn("LiteratureWatch.create")(function* (input: {
   readonly library: ScientLibraryLocation;
   readonly root: string;
@@ -368,15 +395,14 @@ export const createLibraryLiteratureWatch = Effect.fn("LiteratureWatch.create")(
     });
   }
   const now = DateTime.toDateUtc(yield* DateTime.now);
-  const runner =
-    input.runner !== undefined ? input.runner : yield* resolveDefaultWatchRunner(input.root);
+  const runner = yield* requireWatchRunner(input);
   const created = yield* attempt(() =>
     createLiteratureWatch(input.library, {
       definition: input.definition,
       actor: input.actor,
       now,
       ...(input.paused ? { paused: true } : {}),
-      ...(runner ? { runner } : {}),
+      runner,
     }),
   );
   yield* syncLiteratureWatchSchedule(created, input.paused === true).pipe(
@@ -388,7 +414,7 @@ export const createLibraryLiteratureWatch = Effect.fn("LiteratureWatch.create")(
         }),
     ),
   );
-  const shouldRunNow = !input.paused && input.runNow !== false && runner !== null;
+  const shouldRunNow = !input.paused && input.runNow !== false;
   const firstRunStarted = shouldRunNow
     ? yield* runLiteratureWatchNow(created.watchId).pipe(Effect.orElseSucceed(() => false))
     : false;
@@ -456,6 +482,7 @@ export const changeLibraryLiteratureWatch = Effect.fn("LiteratureWatch.changeFro
     change: ScientLiteratureWatchChange,
     resolveIdentifiers: ResolveSourceIdentifierBatch,
     actor: ScientSourceActor = "user",
+    source: RunnerSource = { root: library.root },
   ) {
     const now = DateTime.toDateUtc(yield* DateTime.now);
     switch (change.action) {
@@ -477,6 +504,7 @@ export const changeLibraryLiteratureWatch = Effect.fn("LiteratureWatch.changeFro
           watchId,
           change.action,
           now,
+          source,
         );
         return result;
       }

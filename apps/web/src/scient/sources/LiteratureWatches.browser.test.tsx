@@ -20,7 +20,14 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   change: vi.fn(),
   navigate: vi.fn(),
+  insert: vi.fn(),
   canChange: true,
+}));
+
+vi.mock("../../composerHandleContext", () => ({
+  useComposerHandleContext: () => ({
+    current: { getSendContext: () => ({}), insertTextAtStart: mocks.insert, focusAtEnd: vi.fn() },
+  }),
 }));
 
 vi.mock("./client", async (original) => ({
@@ -192,6 +199,57 @@ describe("LiteratureWatchesView v2", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Create & run" }));
     expect(mocks.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores an obsolete preview and keeps the draft until chat accepts it", async () => {
+    resetMocks();
+    mocks.list.mockResolvedValue({ watches: [], unread: 0 });
+    const pending = Promise.withResolvers<unknown>();
+    mocks.probe.mockReturnValueOnce(pending.promise);
+    await using _screen = await render(<Harness />);
+    await userEvent.click(page.getByRole("button", { name: "New watch" }).first());
+    await userEvent.fill(page.getByLabelText("What to look for"), "Replay studies");
+    await userEvent.fill(page.getByLabelText("PubMed"), "old query");
+    const probe = page.getByRole("button", { name: "Test queries (30 days)" });
+    await userEvent.click(probe);
+    await userEvent.fill(page.getByLabelText("PubMed"), "new query");
+    pending.resolve({
+      services: [{ service: "pubmed", status: "ok", count: 34, sampleTitles: ["Obsolete result"] }],
+    });
+    await expect.element(probe).toBeEnabled();
+    expect(page.getByText("Obsolete result").query()).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "Daily" }));
+    const chat = page.getByRole("dialog").getByRole("button", { name: "Set up in chat" });
+    mocks.insert.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await userEvent.click(chat);
+    await expect.element(page.getByLabelText("PubMed")).toHaveValue("new query");
+    await userEvent.click(chat);
+    expect(mocks.insert.mock.lastCall?.[0]).toContain("Replay studies");
+    expect(mocks.insert.mock.lastCall?.[0]).toContain("new query");
+    expect(mocks.insert.mock.lastCall?.[0]).toContain("Run daily.");
+    await expect.element(chat).not.toBeInTheDocument();
+  });
+
+  it("hands cleared settings to chat as explicit removals", async () => {
+    resetMocks();
+    const { watch } = sampleWatch();
+    const { watchId, title, everyDays, paused, unread } = watch;
+    mocks.list.mockResolvedValue({
+      watches: [{ watchId, title, everyDays, paused, unread }],
+      unread,
+    });
+    mocks.read.mockResolvedValue({ watch });
+    mocks.insert.mockReturnValueOnce(true);
+    await using _screen = await render(<Harness />);
+    await page.viewport(860, 760);
+    await userEvent.click(page.getByRole("button", { name: "Settings" }));
+    await userEvent.fill(page.getByLabelText(/What to extract per paper/), "");
+    await userEvent.fill(page.getByLabelText("PubMed"), "");
+    await userEvent.fill(page.getByLabelText("OpenAlex"), "replay");
+    await userEvent.click(page.getByRole("button", { name: "Refine in chat" }));
+    expect(mocks.insert.mock.lastCall?.[0]).toContain("Clear the per-paper instructions");
+    expect(mocks.insert.mock.lastCall?.[0]).toContain("pubmed: remove query");
+    expect(mocks.insert.mock.lastCall?.[0]).toContain("openalex: replay");
   });
 
   it("renders grouped citations, numbered papers, editable notes, and existing Library badge", async () => {

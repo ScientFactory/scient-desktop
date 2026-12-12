@@ -181,7 +181,7 @@ const pubmedParser = new XMLParser({
   parseTagValue: false,
   processEntities: true,
   trimValues: true,
-  stopNodes: ["*.ArticleTitle", "*.AbstractText"],
+  stopNodes: ["*.ArticleTitle", "*.BookTitle", "*.AbstractText"],
   isArray: (name) =>
     [
       "PubmedArticle",
@@ -229,24 +229,29 @@ function parsePubmed(
 ): ReadonlyArray<LiteratureWatchFound> {
   const set = node(node(pubmedParser.parse(xml))["PubmedArticleSet"]);
   const articles = nodes(set["PubmedArticle"]);
+  const books = nodes(set["PubmedBookArticle"]);
   const answered = [
     ...articles.map((entry) => text(node(entry["MedlineCitation"])["PMID"])),
-    ...nodes(set["PubmedBookArticle"]).map((entry) => text(node(entry["BookDocument"])["PMID"])),
+    ...books.map((entry) => text(node(entry["BookDocument"])["PMID"])),
   ];
   const wanted = new Set(asked);
   const matched = new Set(answered.filter((pmid) => pmid !== undefined && wanted.has(pmid)));
   if (answered.length !== asked.length || matched.size !== asked.length) {
     throw new WatchResponseError(`PubMed sent ${matched.size} of ${asked.length} records.`);
   }
-  return articles.map((entry) => {
-    const citation = node(entry["MedlineCitation"]);
-    const article = node(citation["Article"]);
-    const ids = nodes(node(node(entry["PubmedData"])["ArticleIdList"])["ArticleId"]);
+  return [...articles, ...books].map((entry) => {
+    const isBook = "BookDocument" in entry;
+    const citation = node(entry[isBook ? "BookDocument" : "MedlineCitation"]);
+    const article = isBook ? citation : node(citation["Article"]);
+    const book = node(citation["Book"]);
+    const data = node(entry[isBook ? "PubmedBookData" : "PubmedData"]);
+    const ids = nodes(node(data["ArticleIdList"] ?? citation["ArticleIdList"])["ArticleId"]);
     const id = (type: string) => text(ids.find((item) => item["@_IdType"] === type));
     const doi = id("doi")?.toLowerCase();
     const pmcid = id("pmc");
     const pmid = text(citation["PMID"]);
-    const published = pubmedDate(article);
+    const published = isBook ? pubmedDate({ ArticleDate: book["PubDate"] }) : pubmedDate(article);
+    const venue = isBook ? text(book["BookTitle"]) : text(node(article["Journal"])["Title"]);
     const authors = nodes(node(article["AuthorList"])["Author"]).flatMap((author) => {
       const last = text(author["LastName"]);
       const name = last
@@ -254,14 +259,12 @@ function parsePubmed(
         : text(author["CollectiveName"]);
       return name ? [name] : [];
     });
-    return record(text(article["ArticleTitle"]), {
+    return record(text(article["ArticleTitle"]) ?? text(book["BookTitle"]), {
       abstract: ((node(article["Abstract"])["AbstractText"] as ReadonlyArray<unknown>) ?? [])
         .map((part) => [text(node(part)["@_Label"]), text(part)].filter(Boolean).join(": "))
         .join(" "),
       authors,
-      ...(text(node(article["Journal"])["Title"])
-        ? { venue: text(node(article["Journal"])["Title"])! }
-        : {}),
+      ...(venue ? { venue } : {}),
       ...(published ? { published } : {}),
       ids: {
         ...(pmid ? { pmid } : {}),
@@ -752,7 +755,7 @@ export async function probeWatchQueries(
 ): Promise<ReadonlyArray<LiteratureWatchServiceProbe>> {
   const days = Math.max(1, Math.min(90, Math.round(options.days ?? 30)));
   const to = options.now.toISOString().slice(0, 10);
-  const from = dayOffset(to, -days);
+  const from = dayOffset(to, 1 - days);
   const window: Window = { from, to };
   return Promise.all(
     LITERATURE_WATCH_SERVICES.flatMap((service) => {
