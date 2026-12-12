@@ -1653,6 +1653,8 @@ export function EditableFileEditor({
         contents: currentContents(),
       }),
     );
+    // The fallback toolbar also observed the selection before the citation bar took over.
+    setSelectionDismissRevision((revision) => revision + 1);
     editorRef.current?.setSelections([]);
     surfaceRef.current?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
   };

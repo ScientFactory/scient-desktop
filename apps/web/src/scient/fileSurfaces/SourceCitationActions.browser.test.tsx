@@ -305,6 +305,8 @@ describe("source citation actions", () => {
       };
       await selectAll();
       await userEvent.click(page.getByRole("button", { name: "Quote", exact: true }));
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
+      expect(document.querySelector("[data-assistant-cite-action]")).toBeNull();
       const comments = useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments;
       expect(comments).toHaveLength(1);
       expect(comments?.[0]).toMatchObject({
