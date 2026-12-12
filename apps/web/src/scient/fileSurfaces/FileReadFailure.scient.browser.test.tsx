@@ -20,10 +20,9 @@ function characterLeft(root: HTMLElement, text: string, offset: number) {
   throw new Error(`no text node "${text}"`);
 }
 
-it.each([
-  ["the missing path", "/Users/me/.scient/notes.md"],
-  ["a candidate", ".scient/notes.md"],
-])("keeps %s left to right in a right-to-left interface", async (_, text) => {
+it("keeps the missing path and its candidate left to right in an RTL interface", async () => {
+  const path = "/Users/me/.scient/notes.md";
+  const candidate = ".scient/notes.md";
   await using screen = await render(
     <div dir="rtl" style={{ width: 600 }}>
       <FileReadFailure
@@ -32,15 +31,18 @@ it.each([
         message={null}
         retrying={false}
         onRetry={vi.fn()}
-        path="/Users/me/.scient/notes.md"
-        candidates={[".scient/notes.md"]}
+        path={path}
+        candidates={[candidate]}
         onOpenCandidate={vi.fn()}
       />
     </div>,
+    // Only the direction of the file paths is under test.
     { router: false },
   );
   // The first character, a "/" or a ".", sits left of the letter that follows it.
-  expect(characterLeft(screen.container, text, 0)).toBeLessThan(
-    characterLeft(screen.container, text, 1),
-  );
+  for (const text of [path, candidate]) {
+    expect(characterLeft(screen.container, text, 0), text).toBeLessThan(
+      characterLeft(screen.container, text, 1),
+    );
+  }
 });

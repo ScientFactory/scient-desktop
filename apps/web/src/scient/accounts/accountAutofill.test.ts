@@ -7,7 +7,7 @@ import {
   type DesktopSubmitAnswer,
 } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { watchAccountAutofill } from "./accountAutofill";
 import type { CookieMetadata } from "./sessionDetection";
@@ -171,7 +171,14 @@ function shopTab() {
 const results = () =>
   server.sent.filter(([command]) => command === "signInSeen").map(([, input]) => input);
 
+beforeEach(() => {
+  vi.useFakeTimers();
+  server.passwords = ["working-A"];
+});
+
 afterEach(() => {
+  listed.protocol = 3;
+  closeTab.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   server.sent = [];
@@ -189,7 +196,6 @@ listed.accounts = [
 ];
 
 it("proves a sign-in only by its own request's answer and the site's new session cookie", async () => {
-  vi.useFakeTimers();
   server.passwords = ["took-B"];
   // Past every box with a new session cookie, but no answer to this submit's request (a cookie
   // another tab set, a challenge page), or one the page loaded as an HTTP error: no proof.
@@ -223,7 +229,6 @@ it("proves a sign-in only by its own request's answer and the site's new session
 });
 
 it("takes a bot check's or a flow's new cookie as no proof of a sign-in", async () => {
-  vi.useFakeTimers();
   server.passwords = ["took-B"];
   for (const name of ["__cf_bm", "oauth_state"]) {
     const tab = shopTab();
@@ -237,7 +242,6 @@ it("takes a bot check's or a flow's new cookie as no proof of a sign-in", async 
 });
 
 it("types the next password into the form that comes back, after its refusal, for the person", async () => {
-  vi.useFakeTimers();
   server.passwords = ["never-took-B", "working-A"];
   const tab = shopTab();
   await tab.shows(form("doc-1"));
@@ -259,7 +263,6 @@ it("types the next password into the form that comes back, after its refusal, fo
 });
 
 it("waits on the same document's redrawn form, then replaces only Scient's refused typing", async () => {
-  vi.useFakeTimers();
   server.passwords = ["never-took-B", "working-A"];
   const tab = shopTab();
   await tab.shows(form("doc-1"));
@@ -290,7 +293,6 @@ it("waits on the same document's redrawn form, then replaces only Scient's refus
 });
 
 it("takes a form back without the page saying so as a refusal; a server error as nothing", async () => {
-  vi.useFakeTimers();
   server.passwords = ["never-took-B"];
   for (const status of [200, 503]) {
     const tab = shopTab();
@@ -310,7 +312,6 @@ it("takes a form back without the page saying so as a refusal; a server error as
 });
 
 it("never takes the form back as refused when the cookies couldn't be read", async () => {
-  vi.useFakeTimers();
   server.passwords = ["never-took-B"];
   const tab = shopTab();
   await tab.shows(form("doc-1"));
@@ -326,7 +327,6 @@ it("never takes the form back as refused when the cookies couldn't be read", asy
 });
 
 it("takes a 429, or a page saying so, as the site limiting sign-ins, never as a refusal", async () => {
-  vi.useFakeTimers();
   server.passwords = ["never-took-B"];
   for (const [limited, status] of [
     [true, 200],
@@ -351,8 +351,6 @@ it("takes a 429, or a page saying so, as the site limiting sign-ins, never as a 
 });
 
 it("answers the person's own submit only for the username and password Scient typed", async () => {
-  vi.useFakeTimers();
-  server.passwords = ["working-A"];
   // A form on another page: typed, not sent (its address isn't a sign-in page's).
   const elsewhere = { ...form("doc-1"), pageUrl: `${origin}/account` };
   for (const [username, answeredCount] of [
@@ -373,12 +371,11 @@ it("answers the person's own submit only for the username and password Scient ty
   ]);
 });
 
+const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
+
 it("hands a code step to the server at once, even while a submit awaits its result, never filling it", async () => {
-  vi.useFakeTimers();
-  server.passwords = ["working-A"];
   const tab = shopTab();
   await tab.shows(form("doc-1"));
-  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
   tab.state.page = { state: "code", url: `${origin}/verify` };
   // A server that can't answer it is never asked.
   await tab.shows(code);
@@ -390,14 +387,11 @@ it("hands a code step to the server at once, even while a submit awaits its resu
     ["tabCode", { threadId: "thread-fixture", tabId: "tab-fixture", origin, evidence: "sign-in" }],
   ]);
   expect(tab.fills).toHaveLength(1);
-  listed.protocol = 3;
 });
 
 it("hands a code box with no sign-in seen to the server with no evidence, for its page to prove", async () => {
-  vi.useFakeTimers();
   listed.protocol = 4;
   const tab = shopTab();
-  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
   tab.state.page = { state: "code", url: `${origin}/verify` };
   await tab.shows(code);
   // A box marked for a one-time code is a sign-in's by its own word.
@@ -411,20 +405,16 @@ it("hands a code box with no sign-in seen to the server with no evidence, for it
     { threadId: "thread-fixture", tabId: "tab-fixture", origin, evidence: "one-time-code" },
     { threadId: "thread-fixture", tabId: "tab-fixture", origin },
   ]);
-  listed.protocol = 3;
 });
 
 it("forgets a tab's sign-in form once the tab closes", async () => {
-  vi.useFakeTimers();
   listed.protocol = 4;
   const tab = shopTab();
   await tab.shows(form("doc-1"));
   closeTab.get("tab-fixture")!();
-  const code: DesktopLoginForm = { ...form("doc-2"), hasPassword: false, code: true };
   tab.state.page = { state: "code", url: `${origin}/verify` };
   await tab.shows(code);
   expect(server.sent.filter(([command]) => command === "tabCode").map(([, sent]) => sent)).toEqual([
     { threadId: "thread-fixture", tabId: "tab-fixture", origin },
   ]);
-  listed.protocol = 3;
 });

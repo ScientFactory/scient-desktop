@@ -17,7 +17,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { PiSettings } from "../settings.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { piUsageReader } from "./usage.ts";
+import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
+import { PiMaintenanceResolver } from "./maintenance.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
 import {
   makePiAdapterV2,
@@ -46,7 +47,6 @@ import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshot
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   makeCachedProviderMaintenanceResolution,
-  makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -58,14 +58,8 @@ export type PiRpcClientFactory = typeof makePiRpcClient;
 
 const decodePiSettings = Schema.decodeSync(PiSettings);
 const DRIVER_KIND = ProviderDriverKind.make("pi");
-const UPDATE = makePackageManagedProviderMaintenanceResolver({
-  provider: DRIVER_KIND,
-  npmPackageName: "@earendil-works/pi-coding-agent",
-  mise: { tool: "pi" },
-  nativeUpdate: { args: ["update", "--self"] },
-});
 // SCIENT-FORK:START — a host keeps its private Pi runtime out of this rule.
-export const piMaintenanceResolver = UPDATE;
+export const piMaintenanceResolver = PiMaintenanceResolver;
 // SCIENT-FORK:END
 
 export type PiDriverEnv =
@@ -125,7 +119,7 @@ export interface PiDriverOptions<Requirements = never, Extension extends object 
 export interface PiDriverFactory<
   Requirements = never,
   Extension extends object = {},
-> extends ProviderDriver<PiSettings, PiDriverEnv | Requirements, Path.Path> {
+> extends ProviderDriver<PiSettings, PiDriverEnv | Requirements, PiUsageReaderEnv> {
   readonly create: (
     input: ProviderDriverCreateInput<PiSettings>,
   ) => Effect.Effect<
@@ -205,13 +199,16 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
       };
 
       const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
-        resolveProviderMaintenanceCapabilitiesEffect(runtime.maintenanceResolver ?? UPDATE, {
-          ...(effectiveConfig.binaryPath === undefined
-            ? {}
-            : { binaryPath: effectiveConfig.binaryPath }),
-          env: effectiveEnvironment,
-          npmCacheDir: path.join(host.paths.providerStatusCacheDir, "npm"),
-        }).pipe(
+        resolveProviderMaintenanceCapabilitiesEffect(
+          runtime.maintenanceResolver ?? PiMaintenanceResolver,
+          {
+            ...(effectiveConfig.binaryPath === undefined
+              ? {}
+              : { binaryPath: effectiveConfig.binaryPath }),
+            env: effectiveEnvironment,
+            npmCacheDir: path.join(host.paths.providerStatusCacheDir, "npm"),
+          },
+        ).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),

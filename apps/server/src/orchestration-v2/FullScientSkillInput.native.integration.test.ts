@@ -906,7 +906,7 @@ const runConjunction = () =>
           DocumentText.layer.pipe(
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
           ),
-          idAllocatorLayer,
+          idAllocatorLayer.pipe(Layer.provide(NodePlatformCrypto.layerSecureRandom)),
         ),
       ),
     ),

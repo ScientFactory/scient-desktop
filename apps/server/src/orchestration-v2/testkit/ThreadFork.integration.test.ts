@@ -1,3 +1,5 @@
+import * as Layer from "effect/Layer";
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { materializeCodexOwnerReload } from "./CodexReplayOwnerReload.ts";
 import { assert, describe, it } from "@effect/vitest";
@@ -226,7 +228,10 @@ describe("orchestration V2 thread fork", () => {
             targetThreadId,
             commands,
           };
-        }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+        }).pipe(
+          Effect.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+          provideDeterministicTestRuntime,
+        );
 
         const result = yield* runOrchestratorV2ProviderReplayScenario(
           {
@@ -385,7 +390,10 @@ describe("orchestration V2 thread fork", () => {
           targetThreadId,
           commands,
         };
-      }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+      }).pipe(
+        Effect.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+        provideDeterministicTestRuntime,
+      );
 
       const result = yield* runOrchestratorV2ProviderReplayScenario(
         {
@@ -646,7 +654,10 @@ describe("orchestration V2 thread fork", () => {
           targetSecondRunId,
           commands,
         };
-      }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+      }).pipe(
+        Effect.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+        provideDeterministicTestRuntime,
+      );
 
       const result = yield* runOrchestratorV2ProviderReplayScenario(
         {

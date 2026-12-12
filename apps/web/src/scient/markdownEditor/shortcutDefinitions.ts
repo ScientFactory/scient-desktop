@@ -34,8 +34,12 @@ export type ScientMarkdownShortcutId =
   | "redo"
   | "replaceCurrent"
   | "selectAll"
+  | "smallCaps"
   | "strike"
+  | "subscript"
+  | "superscript"
   | "taskList"
+  | "underline"
   | "undo";
 
 /** Shortcuts owned while focus is within the Markdown editing surface. */
@@ -50,6 +54,10 @@ export const SCIENT_MARKDOWN_FOCUS_SHORTCUT_IDS = [
   "find",
   "bold",
   "italic",
+  "underline",
+  "subscript",
+  "superscript",
+  "smallCaps",
   "inlineCode",
   "strike",
   "link",
@@ -78,6 +86,10 @@ export const SCIENT_MARKDOWN_COMMAND_SHORTCUTS = [
   ["redo", "redo"],
   ["bold", "bold"],
   ["italic", "italic"],
+  ["underline", "underline"],
+  ["subscript", "subscript"],
+  ["superscript", "superscript"],
+  ["smallCaps", "small-caps"],
   ["inlineCode", "inline-code"],
   ["strike", "strike"],
   ["paragraph", "paragraph"],
@@ -131,6 +143,11 @@ export const SHORTCUTS = {
   find: { bindings: [mod("f")] },
   bold: { bindings: [mod("b")] },
   italic: { bindings: [mod("i")] },
+  underline: { bindings: [mod("u")] },
+  // Cmd+, is Settings and Cmd+= is zoom: these three are unbound until the user binds them.
+  subscript: { bindings: [] },
+  superscript: { bindings: [] },
+  smallCaps: { bindings: [] },
   inlineCode: { bindings: [mod("e")] },
   strike: { bindings: [mod("x", { shiftKey: true })] },
   link: { bindings: [mod("k")] },

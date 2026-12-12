@@ -63,6 +63,7 @@ export interface MuseSdkHostOptions {
   /** Called only after this host's native shutdown is confirmed, including failed initialization. */
   readonly onClosed?: () => void;
   readonly onProcessExit?: (exit: ProcessExit) => void;
+  readonly onProcessSpawn?: (pid: number) => void;
 }
 
 export function makeMuseEnvironment(
@@ -184,6 +185,7 @@ export async function createMuseSdkHost(
     env: options.environment ?? makeMuseEnvironment(),
     shutdownTimeoutMs: 10_000,
     ...(options.onProcessExit ? { onProcessExit: options.onProcessExit } : {}),
+    ...(options.onProcessSpawn ? { onProcessSpawn: options.onProcessSpawn } : {}),
   });
   let closePromise: Promise<void> | undefined;
   const close = () => {

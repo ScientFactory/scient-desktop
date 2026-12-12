@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -425,5 +426,8 @@ it.effect.each(
     const persisted = (yield* projection.getThreadProjection(thread.id)).providerTurns;
     assert.equal(persisted.length, 1);
     assert.deepEqual(persisted[0], latest);
-  }).pipe(Effect.provide(testLayer), Effect.scoped),
+  }).pipe(
+    Effect.provide(testLayer.pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom))),
+    Effect.scoped,
+  ),
 );

@@ -29,7 +29,7 @@ function mayDefineFootnote(text: string): boolean {
  */
 export function splitScientFileMarkdown(
   text: string,
-  options: { readonly math?: boolean } = {},
+  options: Parameters<typeof splitMarkdown>[2] = {},
 ): SplitMarkdown {
   if (text.length > WHOLE_FILE_MAX_CHARS || !mayDefineFootnote(text)) {
     return splitMarkdown(text, undefined, options);

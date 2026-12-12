@@ -362,6 +362,7 @@ describe("AgentScope service", () => {
           // SCIENT-FORK:START process-scope-identity
           expect(sliceOf(terminal)).toBe("app-scient-agents.slice");
           // SCIENT-FORK:END process-scope-identity
+          expect(terminal.args).toContain("--no-ask-password");
           expect(stopsOf(calls)).toHaveLength(1);
         }),
       { leftovers: true },

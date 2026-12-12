@@ -1304,6 +1304,34 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  // SCIENT-FORK:START — Scient's runtime is an entry script run by a Node.js, so the service PATH
+  // carries that Node's directory rather than the default home's runtime the npm launcher ran.
+  it.effect(
+    "keeps the default home's runtime off PATH when the npm launcher installs elsewhere",
+    () =>
+      Effect.gen(function* () {
+        const { makeService, fs, home, runtime } = yield* makeHarness("darwin");
+        const path = yield* Path.Path;
+        const serviceBaseDir = path.join(home, "service-home");
+        // npx runs the default home's pinned runtime, whatever base directory it installs for.
+        const updated = yield* makeService(
+          "/usr/bin:/bin",
+          "1.2.4",
+          serviceBaseDir,
+          false,
+          "/opt/node/bin/node",
+        );
+        const plan = yield* updated.install();
+        const unit = yield* fs.readFileString(plan.unitPath);
+
+        expect(unit).toContain(
+          `    <key>PATH</key>\n    <string>/usr/bin:/bin:/opt/node/bin:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
+        );
+        expect(unit).not.toContain(runtime.versionDir);
+      }),
+  );
+  // SCIENT-FORK:END
+
   it.effect("leaves project and package runner directories off the launch agent PATH", () =>
     Effect.gen(function* () {
       const project = yield* HostProcess.WorkingDirectory;

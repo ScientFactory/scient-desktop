@@ -121,12 +121,7 @@ describe("applyScientStructure", () => {
     expect(outer.map((block) => block.t)).toEqual(["Para", "Div", "Para"]);
   });
 
-  it("keeps every contiguous details sibling from one raw HTML block", () => {
-    const blocks: Array<PandocNode> = [
-      raw(
-        "<details><summary>First</summary><p>First body</p></details>\n<details><summary>Second</summary><p>Second body</p><script>hidden()</script></details>",
-      ),
-    ];
+  const expectDetailsSiblings = (blocks: Array<PandocNode>) => {
     applyScientStructure(blocks, { profile: "document", assets: [] });
     expect(blocks.map((block) => block.t)).toEqual(["Div", "Div"]);
     expect(
@@ -137,6 +132,15 @@ describe("applyScientStructure", () => {
       ["First", "First body"],
       ["Second", "Second body"],
     ]);
+  };
+
+  it("keeps every contiguous details sibling from one raw HTML block", () => {
+    const blocks: Array<PandocNode> = [
+      raw(
+        "<details><summary>First</summary><p>First body</p></details>\n<details><summary>Second</summary><p>Second body</p><script>hidden()</script></details>",
+      ),
+    ];
+    expectDetailsSiblings(blocks);
   });
 
   it("ignores tag-like text in inert HTML when grouping details siblings", () => {
@@ -145,16 +149,7 @@ describe("applyScientStructure", () => {
         '<details><summary>First</summary><!-- <details> --><script>"</details>"</script><style>"<details>"</style><p>First body</p></details>\n<details><summary>Second</summary><p>Second body</p></details>',
       ),
     ];
-    applyScientStructure(blocks, { profile: "document", assets: [] });
-    expect(blocks.map((block) => block.t)).toEqual(["Div", "Div"]);
-    expect(
-      blocks.map((block) =>
-        (block.c as [unknown, Array<PandocNode>])[1].map((child) => inlineText(child.c)),
-      ),
-    ).toEqual([
-      ["First", "First body"],
-      ["Second", "Second body"],
-    ]);
+    expectDetailsSiblings(blocks);
   });
 
   it("closes an open details before a complete sibling in the same raw block", () => {
@@ -163,16 +158,7 @@ describe("applyScientStructure", () => {
       para(textInlines("First body")),
       raw("</details>\n<details><summary>Second</summary><p>Second body</p></details>\n"),
     ];
-    applyScientStructure(blocks, { profile: "document", assets: [] });
-    expect(blocks.map((block) => block.t)).toEqual(["Div", "Div"]);
-    expect(
-      blocks.map((block) =>
-        (block.c as [unknown, Array<PandocNode>])[1].map((child) => inlineText(child.c)),
-      ),
-    ).toEqual([
-      ["First", "First body"],
-      ["Second", "Second body"],
-    ]);
+    expectDetailsSiblings(blocks);
   });
 
   it("preserves visible details paragraphs while omitting active HTML", () => {

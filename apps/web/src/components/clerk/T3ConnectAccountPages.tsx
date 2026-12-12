@@ -36,7 +36,7 @@ const T3_CONNECT_ACCOUNT_PAGES = [
 
 export type T3ConnectAccountPageUrl = (typeof T3_CONNECT_ACCOUNT_PAGES)[number]["url"];
 
-// SCIENT-FORK:START — no T3 Chat link on Scient's relay, and mobile only once the phone app ships.
+// SCIENT-FORK:START — no T3 Chat link on Scient's relay, and mobile clients require notification support.
 export const SCIENT_ACCOUNT_PAGES = T3_CONNECT_ACCOUNT_PAGES.filter(
   (page) =>
     page.url !== "t3-chat" &&

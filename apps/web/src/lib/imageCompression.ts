@@ -331,10 +331,15 @@ export function readComposerImageThumbnail(
 export function createComposerImageThumbnail(
   file: File,
   mode: ComposerImageThumbnailMode = "square",
+  options?: { resize?: boolean },
 ): Promise<string | null> {
   return (
     composerThumbnails.get(file)?.[mode] ??
-    cacheComposerImageThumbnail(file, mode, renderComposerImageThumbnail(file, mode))
+    cacheComposerImageThumbnail(
+      file,
+      mode,
+      renderComposerImageThumbnail(file, mode, options?.resize ?? true),
+    )
   );
 }
 
@@ -371,9 +376,10 @@ export async function inheritComposerImageThumbnail(source: File, target: File):
 async function renderComposerImageThumbnail(
   file: File,
   mode: ComposerImageThumbnailMode,
+  resize = true,
 ): Promise<string | null> {
   // SCIENT-FORK: HEIC tiles share the attachment's decode; snapshot mode only serves app captures.
-  if (mode === "square" && isHeicImageFile(file)) return prepareHeicImage(file).thumbnail;
+  if (mode === "square" && isHeicImageFile(file)) return prepareHeicImage(file, resize).thumbnail;
   // Placeholders decode the original source, before the attachment compressor can bound it.
   if (!canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
   try {
@@ -468,6 +474,7 @@ async function reencodeWithinBudget(
   file: File,
   budgetChars: number,
   preferredMimeType?: "image/jpeg",
+  resize = true,
 ): Promise<ReencodeResult> {
   if (!canRecompress()) {
     return { ok: false, reason: "too-large" };
@@ -484,10 +491,21 @@ async function reencodeWithinBudget(
 
   try {
     // Shrink the previous target; using MAX_DIMENSION leaves smaller images unchanged.
-    const baseDimension = Math.min(MAX_DIMENSION, Math.max(bitmap.width, bitmap.height));
+    const originalDimension = Math.max(bitmap.width, bitmap.height);
+    const baseDimension = resize ? Math.min(MAX_DIMENSION, originalDimension) : originalDimension;
+    const targetDimensions = [1, ...FALLBACK_SCALE_STEPS].map((dimensionScale) =>
+      Math.max(1, Math.round(baseDimension * dimensionScale)),
+    );
+    if (!resize && originalDimension > MAX_DIMENSION) {
+      for (const dimensionScale of [1, ...FALLBACK_SCALE_STEPS]) {
+        const targetDimension = Math.max(1, Math.round(MAX_DIMENSION * dimensionScale));
+        if (targetDimension < (targetDimensions.at(-1) ?? Number.POSITIVE_INFINITY)) {
+          targetDimensions.push(targetDimension);
+        }
+      }
+    }
     let encodeFailed = false;
-    for (const dimensionScale of [1, ...FALLBACK_SCALE_STEPS]) {
-      const targetDimension = Math.max(1, Math.round(baseDimension * dimensionScale));
+    for (const targetDimension of targetDimensions) {
       let encoded: Awaited<ReturnType<typeof encodeWithinBudget>>;
       try {
         encoded = await encodeWithinBudget(
@@ -520,6 +538,7 @@ async function reencodeWithinBudget(
 export async function compressImageForStash(
   file: File,
   budgetChars: number = MAX_STASH_IMAGE_DATA_URL_CHARS,
+  options?: { resize?: boolean },
 ): Promise<CompressStashImageResult> {
   try {
     if (dataUrlLength(file) <= budgetChars) {
@@ -533,7 +552,12 @@ export async function compressImageForStash(
         },
       };
     }
-    const reencoded = await reencodeWithinBudget(file, budgetChars);
+    const reencoded = await reencodeWithinBudget(
+      file,
+      budgetChars,
+      undefined,
+      options?.resize ?? true,
+    );
     if (!reencoded.ok) {
       return reencoded;
     }
@@ -574,18 +598,34 @@ async function fitImageFileToMaxEdge(
   }
 }
 
+/** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
+async function isDecodableImage(file: File): Promise<boolean> {
+  if (typeof createImageBitmap !== "function") return true;
+  try {
+    const inWorker = await runInImageWorker({ kind: "decode", file });
+    if (inWorker) return inWorker.value;
+    (await createImageBitmap(file)).close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function compressImageToByteLimit(
   file: File,
   maxBytes: number,
-  options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number },
+  options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number; resize?: boolean },
 ): Promise<CompressImageFileResult> {
   if (file.size === 0) return { ok: false, reason: "unreadable" };
-  const fitted = await fitImageFileToMaxEdge(file);
+  const resize = options?.resize ?? true;
+  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }
   if (!fitted && file.size <= maxBytes) {
-    return { ok: true, file, recompressed: false };
+    return (await isDecodableImage(file))
+      ? { ok: true, file, recompressed: false }
+      : { ok: false, reason: "unreadable" };
   }
   if ((options?.sourceSizeBytes ?? file.size) > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };
@@ -595,6 +635,7 @@ export async function compressImageToByteLimit(
     fitted?.file ?? file,
     budgetChars,
     options?.preferredMimeType,
+    resize,
   );
   if (!reencoded.ok) {
     return reencoded;
@@ -613,26 +654,30 @@ export async function compressImageToByteLimit(
 
 const heicPreparations = new WeakMap<
   File,
-  { image: Promise<CompressImageFileResult>; thumbnail: Promise<string | null> }
+  {
+    resize: boolean;
+    image: Promise<CompressImageFileResult>;
+    thumbnail: Promise<string | null>;
+  }
 >();
 // Preparing tiles share full-size decodes, so keep only one HEIC bitmap alive at a time.
 let heicPreparationQueue = Promise.resolve();
 
-function prepareHeicImage(file: File) {
+function prepareHeicImage(file: File, resize = true) {
   const cached = heicPreparations.get(file);
-  if (cached) return cached;
+  if (cached && cached.resize === resize) return cached;
   let resolveThumbnail!: (src: string | null) => void;
   const thumbnail = new Promise<string | null>((resolve) => {
     resolveThumbnail = resolve;
   });
   const image = heicPreparationQueue
-    .then(() => convertHeicImage(file, resolveThumbnail))
+    .then(() => convertHeicImage(file, resolveThumbnail, resize))
     .finally(() => resolveThumbnail(null));
   heicPreparationQueue = image.then(
     () => undefined,
     () => undefined,
   );
-  const preparation = { image, thumbnail };
+  const preparation = { resize, image, thumbnail };
   heicPreparations.set(file, preparation);
   return preparation;
 }
@@ -651,6 +696,7 @@ async function readPixelsAsDisplayP3(
 async function convertHeicImage(
   file: File,
   onThumbnail: (src: string | null) => void,
+  resize = true,
 ): Promise<CompressImageFileResult> {
   if (file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) {
     return { ok: false, reason: "too-large" };
@@ -669,7 +715,7 @@ async function convertHeicImage(
       // SCIENT-FORK: decode via imageDecode.worker so Vite bundles heic-to/csp once instead of twice.
       bitmap = await decodeHeifBitmap(file);
     }
-    const imageSize = fitImageAttachmentSize(bitmap) ?? {
+    const imageSize = (resize ? fitImageAttachmentSize(bitmap) : null) ?? {
       width: bitmap.width,
       height: bitmap.height,
     };
@@ -708,13 +754,16 @@ async function convertHeicImage(
 export async function prepareImageForAttachment(
   file: File,
   maxBytes: number,
+  options?: { resize?: boolean },
 ): Promise<CompressImageFileResult> {
-  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes);
-  const prepared = await prepareHeicImage(file).image;
+  const resize = options?.resize ?? true;
+  if (!isHeicImageFile(file)) return compressImageToByteLimit(file, maxBytes, { resize });
+  const prepared = await prepareHeicImage(file, resize).image;
   if (!prepared.ok || prepared.file.size <= maxBytes) return prepared;
   const result = await compressImageToByteLimit(prepared.file, maxBytes, {
     preferredMimeType: "image/jpeg",
     sourceSizeBytes: file.size,
+    resize,
   });
 
   return result.ok ? { ...result, recompressed: true } : result;

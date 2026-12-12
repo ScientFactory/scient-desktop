@@ -16,7 +16,7 @@ import { nativeOmpOrchestration as fixture } from "../../provider/testUtils/nati
 const dependencies = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  allocatorLayer,
+  allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-background-native-" }).pipe(
     Layer.provide(NodeServices.layer),

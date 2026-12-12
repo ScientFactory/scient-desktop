@@ -48,7 +48,7 @@ const settings = Schema.decodeSync(ClaudeSettings)({});
 const testLayer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-native-claude-auth-" }).pipe(
     Layer.provide(NodeServices.layer),
@@ -362,7 +362,10 @@ it.effect.each(
         .pipe(Stream.runCollect);
       assert.equal(
         persisted.filter(
-          (row) => row.event.type === "run.updated" && row.event.payload.status === "failed",
+          (row) =>
+            row.event.type === "run.updated" &&
+            row.event.payload.checkpointId === null &&
+            row.event.payload.status === "failed",
         ).length,
         1,
       );

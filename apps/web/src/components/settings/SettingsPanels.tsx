@@ -3,9 +3,14 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { NotificationSettings } from "./NotificationSettings";
 import { CheckIcon, LoaderCircleIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+import {
+  DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
+  useResizeImageAttachments,
+} from "../../hooks/useResizeImageAttachments";
+
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -44,6 +49,7 @@ import {
 import { AboutVersionTitle as CopyableVersionTitle } from "./AboutVersionTitle";
 // SCIENT-FORK:END
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 // SCIENT-FORK: Scient keeps running in the background.
 import { BackgroundRunningSetting } from "./BackgroundRunningSetting";
 import {
@@ -302,7 +308,13 @@ function AboutVersionSection() {
   };
 
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
-  const buttonTooltip = updateState ? getDesktopUpdateButtonTooltip(updateState, messages) : null;
+  const disabledReason = getDesktopUpdateDisabledReason(updateState, updatesDenial, messages);
+  const buttonTooltip =
+    action === "none" && disabledReason !== null
+      ? null
+      : updateState
+        ? getDesktopUpdateButtonTooltip(updateState, messages)
+        : null;
   const buttonDisabled =
     action === "none"
       ? !canCheckForUpdate(updateState)
@@ -325,8 +337,7 @@ function AboutVersionSection() {
         ? gt`Version ${{ version: offeredVersion }} is available.`
         : gt`Update available.`
       : // SCIENT-FORK:END
-        (getDesktopUpdateDisabledReason(updateState, updatesDenial, messages) ??
-        gt`Current version of the application.`);
+        (disabledReason ?? gt`Current version of the application.`);
 
   return (
     <>
@@ -438,6 +449,7 @@ export function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
+  const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
   const {
     theme,
     setTheme,
@@ -553,6 +565,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Rich text composer`]
       : []),
     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? [gt`Send shortcut`] : []),
+    ...(resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS
+      ? [gt`Resize image attachments`]
+      : []),
     ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
       ? [gt`Follow-up behavior`]
       : []),
@@ -753,6 +768,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
     setHiddenNavigationEntries([]);
+    setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
     onRestored?.();
   };
 
@@ -1229,6 +1245,7 @@ export function ChatSettingsPanel() {
   ] as const;
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
 
   return (
     <SettingsPageContainer>
@@ -1303,6 +1320,26 @@ export function ChatSettingsPanel() {
                 ))}
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          {...setting("resize-image-attachments")}
+          devicePreference
+          description={gt`Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.`}
+          resetAction={
+            resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset image attachment resizing to default`}
+                onClick={() => setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS)}
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={resizeImageAttachments}
+              onCheckedChange={(checked) => setResizeImageAttachments(Boolean(checked))}
+              aria-label={gt`Resize image attachments`}
+            />
           }
         />
         <AdvancedSettings targetIds={[setting("skills-in-slash-menu").id]}>
@@ -1805,6 +1842,45 @@ export function DiffsSettingsPanel() {
   );
 }
 
+function PromptSuggestionsRow() {
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(["promptSuggestionsEnabled"]);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("prompt-suggestions")}
+      settingKeys={["promptSuggestionsEnabled"]}
+      description={gt`Show a predicted next message in the empty composer after a Claude, Codex or Scient Agent turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+      resetAction={
+        mixed ||
+        settings.promptSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset suggest next prompt to default`}
+            onClick={() =>
+              updateSettings({
+                promptSuggestionsEnabled: DEFAULT_UNIFIED_SETTINGS.promptSuggestionsEnabled,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["promptSuggestionsEnabled"]}
+          checked={settings.promptSuggestionsEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Suggest next prompt`}
+        />
+      }
+    />
+  );
+}
+
 /** The Providers panel can render without a settings scope, as its tests do; this row needs one. */
 export function CompactIdleThreadsRow() {
   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
@@ -2265,6 +2341,7 @@ export function ThreadsSettingsPanel() {
             )
           }
         />
+        <PromptSuggestionsRow />
         <AdvancedSettings
           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
         >
@@ -2507,6 +2584,7 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
+        <MobileAppSettingsRow />
         {/* SCIENT-FORK:START — opens the version list of the What's new window. */}
         <SettingsRow
           title={gt`Release history`}

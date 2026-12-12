@@ -221,8 +221,8 @@ const outsideClient = Effect.fn("outsideTest.client")(function* (
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(McpHttpServer.ScientSourcesToolkitRegistrationLive).pipe(
       Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-      // On, so a peer link is refused by the Sources rule, not by the transport.
-      Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+      // Linked environments are always on, so a peer link is refused by the Sources rule.
+      Layer.provide(ServerSettings.layerTest()),
       Layer.provide(
         Layer.mock(ProjectService)({
           getById: (projectId) => Effect.succeed(Option.fromNullishOr(projects.get(projectId))),
@@ -480,7 +480,7 @@ it.effect(
       yield* HttpRouter.serve(
         McpHttpServer.layerMcpTransport(McpHttpServer.ScientSourcesToolkitRegistrationLive).pipe(
           Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-          Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+          Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
             Layer.mock(ProjectService)({
               getById: (projectId) =>

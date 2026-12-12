@@ -358,6 +358,11 @@
   ],
   "scientMounts": [
     {
+      "path": "evals/mcp-tool-use/cases/accounts.ndjson",
+      "anchor": "account-explicit-signin",
+      "purpose": "Check that an explicit request to sign in to a connector still starts sign-in."
+    },
+    {
       "path": "apps/server/src/provider/scient/ScientAgentNarration.ts",
       "anchor": "yield* prepareScientAgent(",
       "purpose": "Use the native provider's command preparation for podcast narration."

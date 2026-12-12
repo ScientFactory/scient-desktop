@@ -986,20 +986,29 @@ function makeBrowserAccessProject(projectId: ProjectId): Project {
   };
 }
 
-// Every settings read fails, as when the secret store can't be read.
-const unreadableSettings = (layer: ReturnType<typeof ServerSettings.layerTest>) =>
-  Layer.effect(
-    ServerSettings.ServerSettingsService,
-    Effect.gen(function* () {
-      const service = yield* ServerSettings.ServerSettingsService;
-      return ServerSettings.ServerSettingsService.of({
-        ...service,
-        getSettings: Effect.fail(
-          new ServerSettingsError({ settingsPath: "settings.json", operation: "read-secret" }),
-        ),
-      });
-    }),
-  ).pipe(Layer.provide(layer));
+// Settings reads fail after the first `readsBeforeFailure`, as when the secret store can't be read.
+const unreadableSettings =
+  (readsBeforeFailure: number) => (layer: ReturnType<typeof ServerSettings.layerTest>) =>
+    Layer.effect(
+      ServerSettings.ServerSettingsService,
+      Effect.gen(function* () {
+        const service = yield* ServerSettings.ServerSettingsService;
+        let reads = 0;
+        return ServerSettings.ServerSettingsService.of({
+          ...service,
+          getSettings: Effect.suspend(() =>
+            reads++ < readsBeforeFailure
+              ? service.getSettings
+              : Effect.fail(
+                  new ServerSettingsError({
+                    settingsPath: "settings.json",
+                    operation: "read-secret",
+                  }),
+                ),
+          ),
+        });
+      }),
+    ).pipe(Layer.provide(layer));
 
 function runBrowserAccessScenario(input: {
   readonly enableAgentBrowserAccess: boolean;
@@ -1012,8 +1021,10 @@ function runBrowserAccessScenario(input: {
   readonly delegatedBy?: ThreadId;
   readonly toolOverrides?: ThreadToolOverrides;
   readonly settingsUnreadable?: boolean;
+  readonly settingsReadsBeforeFailure?: number;
   readonly mcpServers?: ServerSettingsType["mcpServers"];
   readonly projectMcpServers?: McpServerProjectOverrides;
+  readonly disabledAgentMcpServers?: ReadonlyArray<string>;
 }) {
   return Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -1065,12 +1076,16 @@ function runBrowserAccessScenario(input: {
           mcpConfigs,
           projectServiceLayer: layerProjectService,
           ...(input.threadLookupFailure === true ? { threadLookupFailure: threadId } : {}),
-          serverSettingsLayer: (input.settingsUnreadable === true
-            ? unreadableSettings
+          serverSettingsLayer: (input.settingsUnreadable === true ||
+            input.settingsReadsBeforeFailure !== undefined
+            ? unreadableSettings(input.settingsReadsBeforeFailure ?? 0)
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(
             ServerSettings.layerTest({
               enableAgentBrowserAccess: input.enableAgentBrowserAccess,
               ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+              ...(input.disabledAgentMcpServers === undefined
+                ? {}
+                : { disabledAgentMcpServers: input.disabledAgentMcpServers }),
               ...(input.enableAgentDeviceAccess === undefined
                 ? {}
                 : { enableAgentDeviceAccess: input.enableAgentDeviceAccess }),
@@ -2151,6 +2166,57 @@ it.effect.each(["session metadata", "session status changes", "provider work"] a
     }),
 );
 
+it.effect.each(["completed", "interrupted"] as const)(
+  "ProviderSessionManagerV2 keeps a session while its baseline waits, then releases it (%s)",
+  (outcome) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-turn-start-waits-on-baseline");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${threadId}`,
+        });
+        const baselineDone = yield* Deferred.make<void>();
+        const baselineStarted = yield* Deferred.make<void>();
+        const waiting = yield* manager
+          .holdForTurnStart(
+            { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+            Deferred.succeed(baselineStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(baselineDone)),
+            ),
+          )
+          .pipe(Effect.forkChild);
+
+        yield* Deferred.await(baselineStarted);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        if (outcome === "interrupted") yield* Fiber.interrupt(waiting);
+        else {
+          yield* Deferred.succeed(baselineDone, undefined);
+          yield* Fiber.join(waiting);
+        }
+        yield* TestClock.adjust("2 seconds");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }),
+);
 it.effect("ProviderSessionManagerV2 interrupts event subscriptions on server shutdown", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -2679,6 +2745,24 @@ it.effect(
           }),
         ),
       );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 keeps the agent's own servers off when the thread can't be read",
+  () =>
+    Effect.gen(function* () {
+      const captured = yield* runBrowserAccessScenario({
+        enableAgentBrowserAccess: true,
+        projectOverride: true,
+        // SCIENT-FORK: Scient's harness fails the thread read instead of leaving the thread out.
+        threadLookupFailure: true,
+        disabledAgentMcpServers: ["figma"],
+        // A settings reload can fail after the first read; the list it already had must stay.
+        settingsReadsBeforeFailure: 1,
+      });
+      assert.equal(captured?.capabilities.has("preview"), false);
+      assert.deepEqual(captured?.tools?.disabledAgentMcpServers, ["figma"]);
     }),
 );
 
@@ -4295,9 +4379,6 @@ it.effect.each([
   ({ normalizeThreadLoadModelSelection }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
-      const settings = yield* ServerSettings.ServerSettingsService.pipe(
-        Effect.provide(ServerSettings.layerTest()),
-      );
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -4471,11 +4552,6 @@ it.effect.each([
         assert.equal((yield* Ref.get(state)).resumeCount, ++resumeCount);
         yield* resumeSecondThread;
         assert.equal((yield* Ref.get(state)).resumeCount, ++resumeCount);
-        // regression: #26722 a Linked environments change reloads only the idle thread's tools.
-        yield* settings.updateSettings({ linkedEnvironmentsEnabled: true });
-        yield* resumeSecondThread;
-        assert.equal((yield* Ref.get(state)).resumeCount, ++resumeCount);
-        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread-second"]);
         const subscribe = firstRuntime.subscribeEvents;
         assert.isDefined(subscribe);
         if (subscribe === undefined) return;
@@ -4509,11 +4585,8 @@ it.effect.each([
         yield* resumeSecondThread;
         assert.equal((yield* Ref.get(state)).resumeCount, ++resumeCount);
 
-        // Reloading its tools and later detaching are distinct native releases.
-        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [
-          "native-thread-second",
-          "native-thread-second",
-        ]);
+        // SCIENT-FORK: detaching releases the thread natively.
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread-second"]);
 
         const reloadCases = [
           {
@@ -4554,7 +4627,6 @@ it.effect.each([
         assert.equal((yield* Ref.get(state)).interruptCount, 1);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [
           "native-thread-second",
-          "native-thread-second",
           "native-thread",
         ]);
 
@@ -4572,7 +4644,7 @@ it.effect.each([
             ...(normalizeThreadLoadModelSelection === undefined
               ? {}
               : { normalizeThreadLoadModelSelection }),
-            serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+            serverSettingsLayer: ServerSettings.layerTest(),
           }),
         ),
       );
@@ -5290,13 +5362,10 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 rejects a second thread when the provider runtime is exclusive, and reopens it when Linked environments changes",
+  "ProviderSessionManagerV2 rejects a second thread when the provider runtime is exclusive",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
-      const settings = yield* ServerSettings.ServerSettingsService.pipe(
-        Effect.provide(ServerSettings.layerTest()),
-      );
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -5341,17 +5410,6 @@ it.effect(
 
         assert.equal(error._tag, "ProviderSessionOpenError");
         assert.equal((yield* Ref.get(state)).openCount, 1);
-
-        // regression: #26722 an exclusive runtime configures MCP at open, so it reopens.
-        yield* settings.updateSettings({ linkedEnvironmentsEnabled: true });
-        yield* manager.open({
-          threadId: firstThreadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
-        assert.equal((yield* Ref.get(state)).openCount, 2);
-        assert.equal((yield* Ref.get(state)).closeCount, 1);
       });
 
       yield* effect.pipe(
@@ -5360,7 +5418,7 @@ it.effect(
             state,
             idleTimeoutMs: 1000,
             capabilities: ExclusiveCapabilities,
-            serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+            serverSettingsLayer: ServerSettings.layerTest(),
           }),
         ),
       );

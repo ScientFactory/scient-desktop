@@ -8,7 +8,7 @@ import {
   scientPromptLinkDeepLink as promptLinkDeepLink,
 } from "@t3tools/shared/scientPromptLinks";
 // SCIENT-FORK:END
-import { useLocation } from "@tanstack/react-router";
+
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -22,6 +22,7 @@ import { isHostedStaticApp } from "~/hostedPairing";
 import { useEnvironments } from "~/state/environments";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { useRawLocationHref } from "./useRawLocationSearch";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
@@ -110,7 +111,7 @@ function summarize(
  * Returns that page, or null when the link should open in this browser as usual.
  */
 export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
-  const href = useLocation({ select: (location) => location.href });
+  const href = useRawLocationHref();
   const { environments, isReady } = useEnvironments();
   const [opener, setOpener] = useLocalStorage(OPENER_STORAGE_KEY, null, Opener);
   const [continued, setContinued] = useState(false);

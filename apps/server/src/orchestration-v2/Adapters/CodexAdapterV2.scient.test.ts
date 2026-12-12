@@ -84,7 +84,7 @@ import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 
 // Fresh per case: Effect.provide builds the layer again on every call.
 const adapterServices = Layer.mergeAll(
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   NodeServices.layer,
   NodeCrypto.layer,
   McpProviderSessions.layer,
@@ -1394,12 +1394,12 @@ describe("CodexAdapterV2 post-settle continuation (Media)", () => {
           }),
           imageStoresLayer,
           imageSinkLayer,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           layerGitVcsDriverWithoutBranches,
         ),
       ),
     ),
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
     McpProviderSessions.layer,
   ).pipe(
     Layer.provideMerge(
@@ -2169,7 +2169,7 @@ describe("CodexAdapterV2 post-settle continuation (Media)", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ThreadCommandExecutor.layer),
           ),
@@ -4403,11 +4403,18 @@ describe("Codex restored ResumeReasoning", () => {
                     result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
                   },
                 },
+                // The restart continuation reads the goal Codex may continue on load.
+                {
+                  type: "expect_outbound",
+                  label: "goal",
+                  frame: { id: 4, method: "thread/goal/get", params: { threadId: nativeThreadId } },
+                },
+                { type: "emit_inbound", label: "goal", frame: { id: 4, result: { goal: null } } },
                 {
                   type: "expect_outbound",
                   label: "continue",
                   frame: {
-                    id: 4,
+                    id: 5,
                     method: "turn/start",
                     params: {
                       threadId: nativeThreadId,
@@ -4424,6 +4431,7 @@ describe("Codex restored ResumeReasoning", () => {
                           kind: "application",
                           value: buildScientRuntimeInstructions({
                             harness: "Codex",
+                            pullRequestLinking: false,
                             model: "gpt-5.4",
                             reasoningEffort: "medium",
                           }),
@@ -4437,7 +4445,7 @@ describe("Codex restored ResumeReasoning", () => {
                   type: "emit_inbound",
                   label: "continue",
                   frame: {
-                    id: 4,
+                    id: 5,
                     result: {
                       turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
                     },

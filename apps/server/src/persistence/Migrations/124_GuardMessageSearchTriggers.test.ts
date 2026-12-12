@@ -55,6 +55,8 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [136, "WorkflowRunResultPreviews"],
       [137, "DropCommandReceiptSequenceIndex"],
       [138, "StripStoredToolOutputImageBytes"],
+      [139, "RefreshLinkLabelSearchText"],
+      [140, "ScheduledTaskGateScript"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

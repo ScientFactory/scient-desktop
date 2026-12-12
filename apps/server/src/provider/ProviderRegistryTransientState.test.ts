@@ -30,7 +30,6 @@ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { layer as ProviderRegistryLive } from "./ProviderRegistry.ts";
 
 const DRIVER = ProviderDriverKind.make("cursor");
 const INSTANCE_ID = ProviderInstanceId.make("cursor");
@@ -197,7 +196,7 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
     subscribeChanges: PubSub.subscribe(registryChanges),
   });
   const services = yield* Layer.build(
-    ProviderRegistryLive.pipe(
+    ProviderRegistry.layer.pipe(
       Layer.provide(
         Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({}),
       ),
@@ -239,12 +238,26 @@ const makeHarness = Effect.fn("ProviderRegistryTransientState.makeHarness")(func
   };
 });
 
+const makeAuthenticatedHarness = Effect.fn("ProviderRegistryTransientState.authenticated")(
+  function* () {
+    const harness = yield* makeHarness();
+    yield* Ref.set(harness.snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
+    yield* harness.registry.refreshInstance(INSTANCE_ID);
+    return harness;
+  },
+);
+
 const nextRegistryEmission = Effect.fn("ProviderRegistryTransientState.nextEmission")(function* (
   registry: ProviderRegistry.ProviderRegistry["Service"],
+  matches: (providers: ReadonlyArray<ServerProvider>) => boolean = () => true,
 ) {
-  const fiber = yield* registry.streamChanges.pipe(Stream.runHead, Effect.forkChild);
-  yield* Effect.yieldNow;
-  return fiber;
+  const fiber = yield* registry.streamChanges.pipe(
+    Stream.filter(matches),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+    Effect.forkChild({ startImmediately: true }),
+  );
+  return Fiber.join(fiber);
 });
 
 describe("ProviderRegistry transient lifecycle overlays", () => {
@@ -257,12 +270,12 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
           yield* Ref.set(snapshotRef, provider("2026-08-24T00:00:01.000Z"));
           yield* registry.refreshInstance(INSTANCE_ID);
 
-          const publishedFiber = yield* nextRegistryEmission(registry);
+          const publishedReceipt = yield* nextRegistryEmission(registry);
           const withConnection = yield* registry.setProviderConnectionOperation({
             instanceId: INSTANCE_ID,
             operation: connectionOperation,
           });
-          const published = Option.getOrThrow(yield* Fiber.join(publishedFiber));
+          const published = yield* publishedReceipt;
           assert.deepStrictEqual(published, withConnection);
           assert.deepStrictEqual(withConnection[0]?.connection?.operation, connectionOperation);
 
@@ -388,15 +401,15 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
           message: "Provider authentication expired. Sign in again.",
         });
 
-        const removedFiber = yield* nextRegistryEmission(registry);
+        const removedReceipt = yield* nextRegistryEmission(registry);
         yield* Ref.set(instancesRef, []);
         yield* PubSub.publish(registryChanges, undefined);
-        assert.deepStrictEqual(Option.getOrThrow(yield* Fiber.join(removedFiber)), []);
+        assert.deepStrictEqual(yield* removedReceipt, []);
 
-        const rebuiltFiber = yield* nextRegistryEmission(registry);
+        const rebuiltReceipt = yield* nextRegistryEmission(registry);
         yield* Ref.set(instancesRef, [makeInstance()]);
         yield* PubSub.publish(registryChanges, undefined);
-        const rebuilt = Option.getOrThrow(yield* Fiber.join(rebuiltFiber));
+        const rebuilt = yield* rebuiltReceipt;
 
         assert.strictEqual(rebuilt[0]?.connection?.operation, null);
         assert.strictEqual(rebuilt[0]?.connection?.runtime?.source, "system");
@@ -409,9 +422,8 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
   it.effect("keeps runtime-proven authentication failure until a verified account transition", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { registry, snapshotRef, beforeRefreshSnapshotRef, cachePath } = yield* makeHarness();
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-        yield* registry.refreshInstance(INSTANCE_ID);
+        const { registry, snapshotRef, beforeRefreshSnapshotRef, cachePath } =
+          yield* makeAuthenticatedHarness();
 
         const failed = yield* registry.setProviderAuthenticationFailure({
           instanceId: INSTANCE_ID,
@@ -460,9 +472,7 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const { registry, snapshotRef, credentialChanges, beforeRefreshSnapshotRef } =
-          yield* makeHarness();
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-        yield* registry.refreshInstance(INSTANCE_ID);
+          yield* makeAuthenticatedHarness();
         yield* TestClock.setTime(1_000);
         yield* registry.setProviderAuthenticationFailure({
           instanceId: INSTANCE_ID,
@@ -476,17 +486,15 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
           }),
         );
 
-        const cleared = yield* registry.streamChanges.pipe(
-          Stream.filter((providers) => providers[0]?.auth.status === "authenticated"),
-          Stream.runHead,
-          Effect.forkChild,
+        const cleared = yield* nextRegistryEmission(
+          registry,
+          (providers) => providers[0]?.auth.status === "authenticated",
         );
-        yield* Effect.yieldNow;
         yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:02.000Z"));
         // Saved before the failure: the sign-in it proved broken, so nothing is checked.
         yield* PubSub.publish(credentialChanges, { changedAt: 1_000 });
         yield* PubSub.publish(credentialChanges, { changedAt: 2_000 });
-        const recovered = Option.getOrThrow(yield* Fiber.join(cleared));
+        const recovered = yield* cleared;
         assert.strictEqual(probes, 1);
         assert.strictEqual(recovered[0]?.status, "ready");
         assert.isUndefined(recovered[0]?.message);
@@ -497,9 +505,7 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
   it.effect("keeps a failure recorded after the sign-in saved outside Scient", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { registry, snapshotRef } = yield* makeHarness();
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-        yield* registry.refreshInstance(INSTANCE_ID);
+        const { registry } = yield* makeAuthenticatedHarness();
         // A newer failure landed after the check for a sign-in saved at 1_500 began.
         yield* TestClock.setTime(2_000);
         yield* registry.setProviderAuthenticationFailure({
@@ -520,23 +526,19 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
   it.effect("keeps a failure when the sign-in saved outside Scient is still signed out", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { registry, snapshotRef, credentialChanges } = yield* makeHarness();
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-        yield* registry.refreshInstance(INSTANCE_ID);
+        const { registry, snapshotRef, credentialChanges } = yield* makeAuthenticatedHarness();
         yield* registry.setProviderAuthenticationFailure({
           instanceId: INSTANCE_ID,
           message: "Codex sign-in expired. Sign in again.",
         });
 
-        const checked = yield* registry.streamChanges.pipe(
-          Stream.filter((providers) => providers[0]?.checkedAt === "2026-08-24T00:00:02.000Z"),
-          Stream.runHead,
-          Effect.forkChild,
+        const checked = yield* nextRegistryEmission(
+          registry,
+          (providers) => providers[0]?.checkedAt === "2026-08-24T00:00:02.000Z",
         );
-        yield* Effect.yieldNow;
         yield* Ref.set(snapshotRef, provider("2026-08-24T00:00:02.000Z"));
         yield* PubSub.publish(credentialChanges, { changedAt: 2_000 });
-        const stillFailed = Option.getOrThrow(yield* Fiber.join(checked));
+        const stillFailed = yield* checked;
         assert.strictEqual(stillFailed[0]?.auth.status, "unauthenticated");
         assert.strictEqual(stillFailed[0]?.message, "Codex sign-in expired. Sign in again.");
 
@@ -652,10 +654,8 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { registry, snapshotRef, sourceChanges, beforeRefreshSnapshotRef } =
-            yield* makeHarness();
-          yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-          yield* registry.refreshInstance(INSTANCE_ID);
+          const { registry, sourceChanges, beforeRefreshSnapshotRef } =
+            yield* makeAuthenticatedHarness();
           yield* registry.setProviderAuthenticationFailure({
             instanceId: INSTANCE_ID,
             message: "OAuth access token has been revoked. Sign in again.",
@@ -676,9 +676,9 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
             .pipe(Effect.result, Effect.forkChild);
           yield* Deferred.await(refreshStarted);
 
-          const publicationFiber = yield* nextRegistryEmission(registry);
+          const publicationReceipt = yield* nextRegistryEmission(registry);
           yield* PubSub.publish(sourceChanges, authenticatedProvider("2026-08-24T00:00:02.000Z"));
-          const publication = Option.getOrThrow(yield* Fiber.join(publicationFiber));
+          const publication = yield* publicationReceipt;
           assert.strictEqual(publication[0]?.status, "warning");
           assert.strictEqual(publication[0]?.auth.status, "unauthenticated");
 
@@ -694,9 +694,7 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
   it.effect("does not clear a newer authentication failure after successful verification", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { registry, snapshotRef, beforeRefreshSnapshotRef } = yield* makeHarness();
-        yield* Ref.set(snapshotRef, authenticatedProvider("2026-08-24T00:00:01.000Z"));
-        yield* registry.refreshInstance(INSTANCE_ID);
+        const { registry, beforeRefreshSnapshotRef } = yield* makeAuthenticatedHarness();
         yield* registry.setProviderAuthenticationFailure({
           instanceId: INSTANCE_ID,
           message: "Original authentication failure.",

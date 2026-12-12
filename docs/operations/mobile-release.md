@@ -1,9 +1,11 @@
 # Mobile release
 
-Scient's phone app is not released. Every mobile workflow stays off until the owner
-sets repository variable `SCIENT_MOBILE_RELEASE` to `true`, and nothing here
-authorizes doing that. Until a release is published and checked on both stores,
-do not direct users to a Scient phone app, and never to T3's builds or update channel.
+The [Scient mobile page](https://scientfactory.com/mobile/) links to the App Store
+for iPhone and iPad and offers the Android APK directly. Use these destinations
+for downloads. Never send users to T3's builds or update channel.
+
+Mobile workflows still require the owner to set the repository variable
+`SCIENT_MOBILE_RELEASE` to `true`. Changing download links does not enable releases.
 
 This runbook covers what must exist first, the switches, and how dev, preview and
 production builds reach testers and the stores.
@@ -156,6 +158,7 @@ Add internal testers there; external testers need beta review.
 testers in Play Console, then promote a release to closed, open or production testing
 there.
 
-**Store release.** Submit for review in App Store Connect and Play Console. Then
-replace the "not released" note at the top of this page with version-qualified install
-instructions, checked on the published iOS and Android apps.
+**Store release.** Submit for review in App Store Connect and Play Console.
+Verify each listing and the installation steps on a device before changing its
+public download link. Keep the Android link on Scient's mobile page until the
+Google Play listing is available and checked.

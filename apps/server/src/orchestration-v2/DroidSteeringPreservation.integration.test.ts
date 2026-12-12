@@ -91,7 +91,7 @@ const decodeNativePrompt = Schema.decodeUnknownSync(
 const fixtureServices = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   Config.layerTest(process.cwd(), { prefix: "droid-steer-preservation-" }).pipe(
     Layer.provide(NodeServices.layer),

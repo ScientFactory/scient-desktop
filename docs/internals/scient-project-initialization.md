@@ -1,102 +1,57 @@
 # Scient project initialization
 
-Status: implemented migration M1 foundation; user visual acceptance remains a
-separate gate.
-
 ## Ownership boundary
 
-The T3-derived project system continues to own project registration,
-environments, source providers, cloning, thread creation, and navigation.
-Scient initialization is a bounded service invoked from that existing entry
-flow; it does not replace or fork the host project model.
+Registering a folder and [setting up a Scient project](../user/projects.md#optional-scient-project-setup)
+are separate operations. The host owns registration, navigation and threads.
+The selected environment's [server](../../apps/server/src/scientProject/http.ts)
+checks the orchestration permission for both inspection and initialization.
+Both use [project-init](../../packages/scient-project-init/src/index.ts) on the
+server's filesystem. Use the resolved root it returns for registration and setup.
 
-The Scient-owned boundary is split into four narrow seams:
+The entry point determines when to initialize.
 
-1. `@scientfactory/project-init` owns filesystem inspection and initialization.
-2. `@t3tools/contracts` owns the typed environment HTTP request and response
-   schemas.
-3. The server exposes authenticated inspect and initialize endpoints for the
-   selected environment.
-4. A Scient-owned hook adds the inspection, user decision, initialization, and
-   retry lifecycle. Small project-entry helpers and a dedicated drop target
-   connect it to the existing command palette without replacing its provider
-   or picker flows.
-
-This shape keeps scientific project meaning out of host internals, works
-through the existing local, remote, relay, and future cloud connection model,
-and minimizes the T3-owned surface that future upstream merges can touch.
+- **Add project** inspects the folder before registration. The
+  [setup hook](../../apps/web/src/hooks/useScientProjectInitialization.ts)
+  lets the user skip setup or cancel opening. Inspection failure leaves setup
+  off. Selected setup runs in the background for new and existing projects.
+  A failure offers a retry without undoing registration.
+- The [project Library](../../apps/web/src/scient/sources/ScientSourcesPanel.tsx)
+  offers setup inside an open folder. The [sidebar Library](../../apps/web/src/scient/sidebar/SidebarNavRail.tsx)
+  uses a scratch project and attempts setup there when inspection allows it.
+- [Overleaf](../../apps/web/src/scient/overleaf/createProjectForOverleaf.ts)
+  attempts setup for a newly registered ordinary folder before linking the
+  paper subfolder. It uses an already registered project as is.
 
 ## File contract and ordering
 
-Initialization creates only missing files:
+The [starters](../../packages/scient-project-init/src/templates.ts) separate
+current project context in `PROJECT.md` from guidance across tasks in
+`AGENTS.md`. Setup creates only missing documents. It never updates existing
+ones when templates change. It leaves project skills and their lock alone.
+[Skills](scient-skills.md) owns activation and trust.
 
-- `PROJECT.md` — broad project context intended to be refined by the user;
-- `AGENTS.md` — broad agent guidance intended to be refined with the project;
-- `.scient/project.json` — versioned durable local identity; and
-- `.scient/project-init.json` — a temporary recovery record removed on
-  success.
-
-Existing project and agent documents are preserved byte for byte. The identity
-is written after those documents, then the temporary transaction record is
-removed as the final operation. Setup is complete only when a valid identity
-exists without a pending transaction. The transaction includes hashes of files
-that setup intended to create. Recovery continues only when those files are
-absent or still exactly match the recorded contents.
-
-Initialization and interrupted recovery never create, rewrite, activate, or
-remove `.scient/skills`. Existing project-owned skill files are outside the
-initializer's known-file transaction and are preserved byte for byte.
-
-The durable identity retains the compatible format already written by the
-previous Scient app. Project initialization never writes or trusts a skills
-lock. The separate skills core recognizes only its exact current lock format,
-and even a valid lock remains inactive until Scient records an app-owned trust
-receipt for its exact bytes. An unfinished transaction owned by the previous
-app blocks new writes until it is recovered or rolled back with that
-implementation; the two transaction formats are never guessed across.
+Inspection checks only known setup paths. It trims surrounding whitespace
+from the supplied path, expands `~` and resolves the root. Setup rejects
+symlinks at metadata and document paths. Concurrent requests for the same
+resolved root share one operation within the server process.
 
 ## State model
 
-- `ordinary`: no Scient identity or pending setup; setup may be offered.
-- `initialized`: a valid identity exists; missing optional documents are not
-  treated as damage because users may remove them deliberately.
-- `recoverable`: a valid unfinished transaction exists and its pending files
-  are unchanged.
-- `conflicting`: an identity or transaction is invalid, pending content was
-  changed, or the two records disagree. Automatic writes are blocked.
+- `ordinary` — No identity or pending setup. Write `.scient/project-init.json`
+  first with the intended identity and the contents and hashes of missing
+  documents. Create those documents exclusively, write `.scient/project.json`
+  last, then remove the unchanged transaction record.
+- `initialized` — Valid identity and no pending transaction. Leave the folder
+  alone, even if a user removed one or both starter documents.
+- `recoverable` — Replay the recorded contents, even if the templates have
+  changed. Pending files must be absent or match exactly. A matching identity
+  with a pending transaction still needs recovery.
+- `conflicting` — Stop writes on invalid records, mismatches or changed pending
+  files. A compatible identity from the previous app is valid, but an unfinished
+  `.scient/init-transaction.json` needs that app's recovery or rollback.
 
-Inspection reads only these known paths. It does not crawl the project, parse
-scientific content, or decide whether an ordinary folder is healthy.
-
-## Failure and concurrency behavior
-
-Project registration and navigation do not wait for selected initialization to
-finish. If Scient inspection or initialization fails, the project remains
-usable. Initialization is idempotent and concurrent requests for the same
-resolved root are coalesced within the server process. Exclusive file creation
-prevents replacement during a race, known files are read with size bounds, and
-symlinked setup paths are rejected. A retry resumes only the recorded safe
-work.
-
-## Deliberate exclusions
-
-Project initialization does not create or activate project skills, write a
-skills lock, migrate old-app data, ingest PDFs or sources, change providers,
-add annotations or scientific operations, or add cloud/mobile UI. Those remain
-separate product slices. The environment API keeps the project foundation
-usable by remote and selected-cloud clients later; mobile presentation should
-be designed when its product flow is scheduled.
-
-Folders whose names differ only by boundary whitespace remain an inherited
-filesystem-transport limitation. This slice deliberately does not broaden the
-shared filesystem contract to address that rare edge case.
-
-## Verification boundary
-
-The package regressions cover ordinary setup, exact preservation,
-idempotency, invalid or mismatched identity, interrupted recovery before and
-after identity creation, modified pending content, and concurrent requests.
-Contract and project-entry helpers are also tested.
-Visual and interactive acceptance is performed by Yaacov in the managed
-Scient (Dev) app; automated browser, screenshot, geometry, and visual-regression
-checks are intentionally outside this slice.
+The [filesystem tests](../../packages/scient-project-init/src/index.test.ts)
+exercise preservation, concurrent setup and recovery on both sides of the
+identity write. Keep entry-point tests separate so a registration change
+cannot silently turn optional setup into a prerequisite.

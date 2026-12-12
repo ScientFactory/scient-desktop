@@ -39,7 +39,7 @@ import { forkConversation } from "../../orchestration-v2/testkit/ConversationFor
 
 const dependencies = Layer.mergeAll(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
-  allocatorLayer,
+  allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   OmpExecutableGate.layer,
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-native-continuity-cli-" }).pipe(

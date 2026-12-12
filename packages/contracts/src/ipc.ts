@@ -1205,7 +1205,7 @@ export type DesktopAppleSpeechResult = typeof DesktopAppleSpeechResultSchema.Typ
 export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   hints: Schema.optionalKey(DictationRecognitionHints),
   locale: Schema.String.check(Schema.isMaxLength(64)),
-  // 16 kHz mono Float32 PCM, at most five minutes.
+  // 16 kHz mono Float32 PCM.
   pcm: Schema.Uint8Array,
 });
 
@@ -1224,6 +1224,7 @@ export interface DesktopBridge extends ScientDesktopBridge {
   // SCIENT-FORK:END
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
+  chooseCustomFrontend?: () => Promise<void>;
   readonly connectConfig?: {
     readonly clerkPublishableKey: string;
     readonly clerkJwtTemplate: string;
@@ -1343,10 +1344,19 @@ export interface DesktopBridge extends ScientDesktopBridge {
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;
-  pasteAsText: () => Promise<void>;
+  /**
+   * Pastes the clipboard in the focused page of the main window, or of the thread pop-out
+   * `threadPopoutName`. Does nothing when another window has the keyboard by then.
+   */
+  pasteAsText: (threadPopoutName?: string) => Promise<void>;
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
+  /** Hears fullscreen changes for the thread pop-out `threadPopoutName`. */
+  onWindowFullscreenStateChange: (
+    listener: (fullscreen: boolean) => void,
+    threadPopoutName: string,
+  ) => () => void;
   getWindowZoomFactor: () => number;
   getUpdateState: () => Promise<DesktopUpdateState>;
   /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */

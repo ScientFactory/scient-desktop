@@ -1,4 +1,5 @@
 import MarkdownIt from "markdown-it";
+import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import type Token from "markdown-it/lib/token.mjs";
 import {
   defaultMarkdownParser,
@@ -25,10 +26,15 @@ import { tableNodes } from "prosemirror-tables";
 
 import {
   MARKDOWN_FONT_SPAN_CLOSE,
+  MARKDOWN_SMALL_CAPS_STYLE,
+  MARKDOWN_STYLE_MARK_EXCLUDES,
+  MARKDOWN_STYLE_TAGS,
   catalogueFont,
   markdownFontSpanOpen,
   normalizeFontSize,
   parseMarkdownFontSpanOpen,
+  markdownStyleTagPairKey,
+  readMarkdownStyleTagOpen,
 } from "@scientfactory/scient-markdown";
 import {
   findScientBackslashMathSpans,
@@ -74,49 +80,137 @@ type InternalMarkdownSerializerStateConstructor = new (
 const InternalMarkdownSerializerState =
   MarkdownSerializerState as unknown as InternalMarkdownSerializerStateConstructor;
 
-/** Marks that `**`, `*`, `~~` and `<span>` cannot open or close on a space. */
-const WHITESPACE_NEUTRAL_MARKS = new Set(["em", "strong", "strike", "font_size", "font_family"]);
+/**
+ * Marks written as `**`, `*` and `~~`: they cannot open or close on a space, and the writer closes
+ * and reopens them wherever the styles around them change.
+ */
+const DELIMITER_MARKS = new Set(["em", "strong", "strike"]);
 
-function withoutNeutralMarks(marks: readonly Mark[]): readonly Mark[] {
-  return marks.filter((mark) => !WHITESPACE_NEUTRAL_MARKS.has(mark.type.name));
+/** Size and font: a space at the edge of one carries none. */
+const FONT_MARKS = ["font_size", "font_family"];
+
+/** The style tags hold the spaces written inside them, so only a change unstyles their edges. */
+const TAG_MARKS = Object.keys(MARKDOWN_STYLE_TAGS);
+
+/** Range in a textblock's content. */
+interface ContentRange {
+  readonly from: number;
+  readonly to: number;
+}
+
+/** Widen `bounds` to the first and last non-whitespace content of `node`, at `offset`. */
+function measureContent(
+  node: ProseMirrorNode,
+  offset: number,
+  bounds: { first: number; last: number },
+): void {
+  if (node.isText) {
+    const text = node.text!;
+    const lead = text.search(/\S/u);
+    if (lead >= 0) {
+      bounds.first = Math.min(bounds.first, offset + lead);
+      bounds.last = offset + text.trimEnd().length;
+    }
+  } else if (node.type.name !== "hard_break") {
+    bounds.first = Math.min(bounds.first, offset);
+    bounds.last = offset + node.nodeSize;
+  }
 }
 
 /**
- * Whitespace where the styles change loses the `WHITESPACE_NEUTRAL_MARKS` (links and code keep
- * it), as the file cannot hold them there; shared by the writer and the round-trip guard.
- * Find the first and last non-whitespace content of each equal-mark run in one pass.
+ * Whitespace at the edges of each run of one mark (by value) of `names`, within `within`, loses
+ * that mark.
  */
-export function unstyleBoundaryWhitespace(block: ProseMirrorNode): Fragment {
+function unstyleMarkEdges(
+  children: readonly ProseMirrorNode[],
+  names: readonly string[],
+  within: ContentRange,
+): readonly ProseMirrorNode[] {
+  const removals: Array<{ from: number; to: number; mark: Mark }> = [];
+  for (const name of names) {
+    let run: { mark: Mark; start: number; first: number; last: number } | null = null;
+    const close = (end: number) => {
+      if (!run) return;
+      const edges: Array<readonly [number, number]> =
+        run.first === Infinity
+          ? [[run.start, end]]
+          : [
+              [run.start, run.first],
+              [run.last, end],
+            ];
+      for (const [from, to] of edges) {
+        const start = Math.max(from, within.from);
+        const stop = Math.min(to, within.to);
+        if (start < stop) removals.push({ from: start, to: stop, mark: run.mark });
+      }
+      run = null;
+    };
+    let offset = 0;
+    for (const node of children) {
+      const mark = node.marks.find((candidate) => candidate.type.name === name);
+      if (!mark || !run?.mark.eq(mark)) close(offset);
+      if (mark) {
+        run ??= { mark, start: offset, first: Infinity, last: offset };
+        measureContent(node, offset, run);
+      }
+      offset += node.nodeSize;
+    }
+    close(offset);
+  }
+  if (removals.length === 0) return children;
+  const result: ProseMirrorNode[] = [];
+  let offset = 0;
+  for (const node of children) {
+    const end = offset + node.nodeSize;
+    const cuts = [
+      ...new Set(
+        removals.flatMap(({ from, to }) => [from, to]).filter((cut) => cut > offset && cut < end),
+      ),
+      end,
+    ].sort((a, b) => a - b);
+    let start = offset;
+    for (const cut of cuts) {
+      let piece = node.isText ? node.cut(start - offset, cut - offset) : node;
+      for (const { from, to, mark } of removals) {
+        if (from <= start && cut <= to) piece = piece.mark(mark.removeFromSet(piece.marks));
+      }
+      result.push(piece);
+      start = cut;
+    }
+    offset = end;
+  }
+  return result;
+}
+
+/**
+ * The styles the file cannot hold, or does not give, on whitespace at their edges, taken off:
+ * `DELIMITER_MARKS` wherever the styles change, a size or font at its own edges, and a style tag
+ * at its own edges inside `changed` (absent for the writer, which keeps authored tag spaces).
+ * Shared by the writer and the live document, so the file and the editor agree.
+ */
+export function unstyleBoundaryWhitespace(
+  block: ProseMirrorNode,
+  changed?: ContentRange,
+): Fragment {
   const result: ProseMirrorNode[] = [];
   const children = Array.from({ length: block.childCount }, (_, i) => block.child(i));
   for (let start = 0; start < children.length;) {
     const marks = children[start]!.marks;
     let end = start;
     let offset = 0;
-    let first = Infinity;
-    let last = 0;
+    const bounds = { first: Infinity, last: 0 };
     while (end < children.length && Mark.sameSet(marks, children[end]!.marks)) {
       const node = children[end++]!;
-      if (node.isText) {
-        const text = node.text!;
-        const lead = text.search(/\S/u);
-        if (lead >= 0) {
-          first = Math.min(first, offset + lead);
-          last = offset + text.trimEnd().length;
-        }
-      } else if (node.type.name !== "hard_break") {
-        first = Math.min(first, offset);
-        last = offset + node.nodeSize;
-      }
+      measureContent(node, offset, bounds);
       offset += node.nodeSize;
     }
-    const edge = withoutNeutralMarks(marks);
+    const edge = marks.filter((mark) => !DELIMITER_MARKS.has(mark.type.name));
     offset = 0;
     for (let i = start; i < end; i++) {
       const node = children[i]!;
       const size = node.nodeSize;
-      const left = Math.max(0, Math.min(size, first - offset));
-      const right = Math.max(left, Math.min(size, last - offset));
+      const left = Math.max(0, Math.min(size, bounds.first - offset));
+      const right = Math.max(left, Math.min(size, bounds.last - offset));
       if (edge.length === marks.length || (left === 0 && right === size)) result.push(node);
       else if (right === left) result.push(node.mark(edge));
       else {
@@ -128,7 +222,8 @@ export function unstyleBoundaryWhitespace(block: ProseMirrorNode): Fragment {
     }
     start = end;
   }
-  return Fragment.fromArray(result);
+  const fonts = unstyleMarkEdges(result, FONT_MARKS, { from: 0, to: block.content.size });
+  return Fragment.fromArray(changed ? unstyleMarkEdges(fonts, TAG_MARKS, changed) : fonts);
 }
 
 /** The same document with `unstyleBoundaryWhitespace` applied to every paragraph and heading. */
@@ -335,6 +430,61 @@ const footnoteDefinitionSpec: NodeSpec = {
 const strikeSpec: MarkSpec = {
   parseDOM: [{ tag: "s" }, { tag: "del" }, { tag: "strike" }],
   toDOM: () => ["s", 0],
+};
+
+/** A pasted style rule that becomes a mark only for the one CSS value it stands for. */
+function styleRule(style: string, value: RegExp) {
+  return { style, getAttrs: (css: string) => (value.test(css) ? null : false) } as const;
+}
+
+const underlineSpec: MarkSpec = {
+  parseDOM: [
+    { tag: "u" },
+    {
+      // CSS underline, except inside a link: Google Docs, Word and web pages underline links
+      // for display. Not consuming, so the element still becomes its own node or mark.
+      tag: "*",
+      consuming: false,
+      getAttrs: (element) =>
+        /\bunderline\b/u.test(element.style.getPropertyValue("text-decoration")) &&
+        element.closest("a") === null
+          ? null
+          : false,
+    },
+  ],
+  toDOM: () => ["u", 0],
+};
+
+// Subscript and superscript exclude each other, as in Word: applying one removes the other.
+const subscriptSpec: MarkSpec = {
+  excludes: MARKDOWN_STYLE_MARK_EXCLUDES.subscript.join(" "),
+  parseDOM: [{ tag: "sub" }, styleRule("vertical-align", /^sub$/u)],
+  toDOM: () => ["sub", 0],
+};
+
+const superscriptSpec: MarkSpec = {
+  excludes: MARKDOWN_STYLE_MARK_EXCLUDES.superscript.join(" "),
+  parseDOM: [{ tag: "sup" }, styleRule("vertical-align", /^super$/u)],
+  toDOM: () => ["sup", 0],
+};
+
+/**
+ * Marks written as HTML tags, which the file cannot hold around inline code (a tag around a
+ * code span reads back as literal text). Code excludes them, so commands and pastes alike
+ * drop them where text is code.
+ */
+export const CODE_FREE_MARKS = [
+  "underline",
+  "subscript",
+  "superscript",
+  "small_caps",
+  "font_size",
+  "font_family",
+] as const;
+
+const smallCapsSpec: MarkSpec = {
+  parseDOM: [styleRule("font-variant", /^small-caps$/u)],
+  toDOM: () => ["span", { style: MARKDOWN_SMALL_CAPS_STYLE }, 0],
 };
 
 const fontSizeSpec: MarkSpec = {
@@ -599,9 +749,18 @@ export const scientMarkdownSchema: Schema = new Schema({
   nodes,
   marks: defaultMarkdownParser.schema.spec.marks
     .remove("link")
+    .update("code", {
+      ...defaultMarkdownParser.schema.spec.marks.get("code"),
+      excludes: ["code", ...CODE_FREE_MARKS].join(" "),
+    })
     .addBefore("code", "strike", strikeSpec)
-    // Rank sets nesting: a link stays whole, and size and font tags go outside bold, italic and
-    // strike, so their delimiters never touch a span tag inside a word (CommonMark misreads it).
+    // Rank sets nesting: a link stays whole, size and font tags go outside every other style, and
+    // the other HTML tags outside bold, italic and strike, so a `**`, `*` or `~~` never touches a
+    // tag inside a word (CommonMark misreads it there).
+    .addToStart("small_caps", smallCapsSpec)
+    .addToStart("superscript", superscriptSpec)
+    .addToStart("subscript", subscriptSpec)
+    .addToStart("underline", underlineSpec)
     .addToStart("font_family", fontFamilySpec)
     .addToStart("font_size", fontSizeSpec)
     .addToStart("link", { ...linkSpec, attrs: { ...linkSpec.attrs, ...referenceAttributes } }),
@@ -671,64 +830,48 @@ gfmTokenizer.inline.ruler.before("html_inline", "scient_hard_break", (state, sil
   return true;
 });
 
-// HTML is disabled, so only the exact font spans the package lists are read here.
-// Tokenizing the content between the tags guarantees every open token its close.
-const FONT_SPAN_OPEN_TAG = /^<span\b[^>]*>/u;
-const FONT_SPAN_TAG = /<span\b[^>]*>|<\/span>/gu;
-
-function fontSpanEnd(src: string, from: number, max: number): number {
-  FONT_SPAN_TAG.lastIndex = from;
-  let depth = 1;
-  for (let tag = FONT_SPAN_TAG.exec(src); tag && tag.index < max; tag = FONT_SPAN_TAG.exec(src)) {
-    depth += tag[0] === "</span>" ? -1 : 1;
-    if (depth === 0) return tag.index;
-  }
-  return -1;
-}
-
 /**
- * Whether a span of the same kind (size or family) sits inside `src[from, to)`. A mark of one
- * kind cannot nest in itself, so the outer span would lose its font after the inner one closes;
- * such text is left as source instead.
+ * Offset of `close` at the top level of `src[from, state.posMax)`, or -1. Every other inline
+ * rule skips its whole span, so a tag inside math, code, a link or a nested pair is not seen.
  */
-function hasNestedSpanOfKind(src: string, from: number, to: number, kind: "size" | "family") {
-  FONT_SPAN_TAG.lastIndex = from;
-  for (let tag = FONT_SPAN_TAG.exec(src); tag && tag.index < to; tag = FONT_SPAN_TAG.exec(src)) {
-    const inner = parseMarkdownFontSpanOpen(tag[0]);
-    if (inner !== null && kind in inner) return true;
+function styleTagCloseOffset(state: StateInline, from: number, close: string): number {
+  const start = state.pos;
+  state.pos = from;
+  let found = -1;
+  while (state.pos < state.posMax) {
+    if (state.src.startsWith(close, state.pos) && state.pos + close.length <= state.posMax) {
+      found = state.pos;
+      break;
+    }
+    state.md.inline.skipToken(state);
   }
-  return false;
+  state.pos = start;
+  return found;
 }
 
-gfmTokenizer.inline.ruler.before("html_inline", "scient_font_span", (state, silent) => {
-  const tag = FONT_SPAN_OPEN_TAG.exec(state.src.slice(state.pos, state.posMax))?.[0];
-  const span = tag === undefined ? null : parseMarkdownFontSpanOpen(tag);
-  if (tag === undefined || span === null) return false;
-  const contentStart = state.pos + tag.length;
-  const contentEnd = fontSpanEnd(state.src, contentStart, state.posMax);
+// HTML is disabled, so only the exact style tags the package lists are read here: font spans,
+// `<u>`, `<sub>`, `<sup>` and the small caps span. Each pair is reported in `env.styleTags`, for
+// the projection to check against the source ledger, which decides which pairs are faithful.
+// Tokenizing the content between the tags guarantees every open token its close.
+gfmTokenizer.inline.ruler.before("html_inline", "scient_style_tag", (state, silent) => {
+  const tag = readMarkdownStyleTagOpen(state.src, state.pos, state.posMax);
+  if (tag === null) return false;
+  const contentStart = state.pos + tag.open.length;
+  const contentEnd = styleTagCloseOffset(state, contentStart, tag.close);
   if (contentEnd < 0) return false;
-  // Code spans, comments and escapes hide tags from a raw scan: such text stays source.
-  if (
-    /\x60|<!--|\\</u.test(state.src.slice(contentStart, contentEnd + 1)) ||
-    hasNestedSpanOfKind(state.src, contentStart, contentEnd, "size" in span ? "size" : "family")
-  ) {
-    if (!silent && state.env) state.env.unsupportedFontSpan = true;
-    return false;
-  }
   if (!silent) {
-    const kind = "size" in span ? "font_size" : "font_family";
-    const open = state.push(`${kind}_open`, "span", 1);
-    open.meta = span;
-    const oldPos = state.pos;
+    const content = state.src.slice(contentStart, contentEnd);
+    state.env.styleTags?.push(markdownStyleTagPairKey(tag.open, content));
+    const open = state.push(`${tag.mark}_open`, "", 1);
+    open.meta = parseMarkdownFontSpanOpen(tag.open);
     const oldMax = state.posMax;
     state.pos = contentStart;
     state.posMax = contentEnd;
     state.md.inline.tokenize(state);
-    state.pos = oldPos;
     state.posMax = oldMax;
-    state.push(`${kind}_close`, "span", -1);
+    state.push(`${tag.mark}_close`, "", -1);
   }
-  state.pos = contentEnd + MARKDOWN_FONT_SPAN_CLOSE.length;
+  state.pos = contentEnd + tag.close.length;
   return true;
 });
 
@@ -980,6 +1123,10 @@ export const scientMarkdownParser = new MarkdownParser(scientMarkdownSchema, gfm
     }),
   },
   s: { mark: "strike" },
+  underline: { mark: "underline" },
+  subscript: { mark: "subscript" },
+  superscript: { mark: "superscript" },
+  small_caps: { mark: "small_caps" },
   font_size: { mark: "font_size", getAttrs: (token) => ({ size: token.meta.size }) },
   font_family: { mark: "font_family", getAttrs: (token) => ({ family: token.meta.family }) },
   scient_inline_math: {
@@ -1215,6 +1362,14 @@ export const scientMarkdownSerializer = new ScientMarkdownSerializer(
       mixable: true,
       open: "~~",
     },
+    ...Object.fromEntries(
+      Object.entries(MARKDOWN_STYLE_TAGS).map(([name, tag]) => [
+        name,
+        // Not mixable: the writer would reorder them inside the delimiters already open. A tag can
+        // hold a space at its edge, so a space written inside one stays there.
+        { open: tag.open, close: tag.close },
+      ]),
+    ),
   },
   { escapeExtraCharacters: /[<&$]/gu },
 );

@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -45,7 +46,9 @@ const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
 );
 const TestLayer = Layer.mergeAll(
   ProjectionReplay.layer.pipe(Layer.provideMerge(StoreLayer)),
-  ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)),
+  ContextHandoffService.layer.pipe(
+    Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+  ),
 );
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const now = DateTime.makeUnsafe("2026-11-17T00:00:00Z");

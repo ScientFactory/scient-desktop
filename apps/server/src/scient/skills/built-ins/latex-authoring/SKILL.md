@@ -17,7 +17,7 @@ When you change equations, symbols, units, numbers or labels, compare them with 
 
 ## Build and look
 
-Compile with `scient_latex_build` from the real root. Fix undefined citations and references and missing files even when a PDF was produced, look at overfull boxes, especially in two-column layouts, and confirm the PDF is where the result says.
+Compile with `scient_latex_build` from the real root and confirm the PDF at the returned path. Even a successful build can leave undefined citations, unresolved references, missing files or overfull boxes, especially in two-column layouts. Fix issues within the requested scope and flag unrelated ones. Use a prior log or baseline build to distinguish inherited warnings from new ones when that matters.
 
 Then render the pages to images and look at them: `pdftoppm` if it is installed, otherwise `pdf-authoring`'s `scripts/render_pdf.py` and `references/visual-check.md` (read them with `scient_skill_read_resource`). Look at every page of a short document; for a long one, the changed pages, page breaks and each distinct layout, and say which you skipped. Check figures, tables, equations, glyphs and cross-references, and rebuild and look again after fixes. A clean log doesn't show the page; if you couldn't look, say "visual inspection not performed" and why.
 

@@ -56,6 +56,7 @@ const layerCliRuntime = Layer.mergeAll(
   NetService.layer,
   // SCIENT-FORK: Scient's command tree authorities.
   layerCliAuthority,
+  FetchHttpClient.layer,
 );
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));

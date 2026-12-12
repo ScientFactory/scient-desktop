@@ -87,7 +87,7 @@ describe("openAccessPdf", () => {
           ),
         ),
       );
-      expect(bytes).toBeDefined();
+      expect(bytes && [...bytes]).toEqual([...PDF]);
     }),
   );
 });

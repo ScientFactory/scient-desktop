@@ -114,6 +114,18 @@ Webhook tasks only run when their URL is called, so they can't be run
 immediately.
 Leaving an edited form asks before discarding unsaved changes.
 
+## Skip a scheduled run when there is nothing to do
+
+In **Settings → Scheduled tasks**, enter a command in **Gate script**. For
+example, `test -f ready.txt` on macOS or Linux starts the agent only when
+`ready.txt` exists. The command runs on the task’s environment in the existing
+worktree or project folder. It uses `/bin/sh` on macOS and Linux and `cmd.exe`
+on Windows.
+
+A zero exit code starts the task. Any other exit code skips that run. The
+command has 60 seconds to finish. Running the task yourself bypasses the
+check. Webhook tasks have no gate script.
+
 ## Webhook automations
 
 In **Settings → Scheduled tasks**, choose **On webhook**

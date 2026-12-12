@@ -1098,7 +1098,7 @@ const makeHandle = (
             ProviderContinuationService.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
-                  IdAllocator.layer,
+                  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
                   Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
                   Layer.succeed(ProviderContinuationRequests.ProviderContinuationRequests, {
                     offer: (request) => Queue.offer(pendingOffers, request).pipe(Effect.asVoid),

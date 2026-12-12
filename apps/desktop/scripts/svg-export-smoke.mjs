@@ -42,7 +42,7 @@ async function run() {
       logLevel: "error",
       appType: "custom",
       cacheDir: NodePath.join(state, "vite"),
-      resolve: { alias: { "~": NodePath.join(webRoot, "src") } },
+      resolve: { tsconfigPaths: true, alias: { "~": NodePath.join(webRoot, "src") } },
       server: { host: "127.0.0.1", port: 0 },
       // Scan the modules this page imports, not index.html, whose scan needs the app's own
       // config. Otherwise each dependency is found at import time and its re-bundling

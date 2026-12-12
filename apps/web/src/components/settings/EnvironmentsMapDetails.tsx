@@ -636,7 +636,9 @@ function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
   }
   switch (node.outgoing) {
     case "off":
-      return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
+      // SCIENT-FORK: linked environments are always on, so "off" means the server
+      // has no link support or an administrator's policy turned links off.
+      return gt`${{ label: node.label }} does not offer links. Its version may not support them, or an administrator turned them off.`;
     case "unknown":
       return gt`This app may not read the links ${{ label: node.label }} holds.`;
     case "error":

@@ -1,4 +1,9 @@
-import { AccountId, ThreadId, type AccountSummary } from "@t3tools/contracts";
+import {
+  AccountId,
+  ThreadId,
+  type AccountCodeSources,
+  type AccountSummary,
+} from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
@@ -6,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts, makeHarness } from "../Accounts.testkit.ts";
+import type { ConnectedCodeReader } from "../signIn/connectedCodeSources.ts";
 import type { CodeCandidate } from "../signIn/messageCodes.ts";
 import { signInCodes } from "./signInCodes.ts";
 
@@ -153,26 +159,30 @@ const bothReady = Effect.succeed([
 ]);
 const codesOf = ({ offered }: Look) => offered.map(({ code }) => code);
 
+const mailboxOn = { messages: true, mailboxes: ["mailbox:con_outlook"] };
+const bothOn = { ...mailboxOn, whatsapp: true };
+const connectedCodes = Effect.fn("connectedCodes")(function* (
+  sources: AccountCodeSources,
+  read: ConnectedCodeReader["read"],
+) {
+  const { service } = yield* makeHarness();
+  yield* service.registerCodeReader({ sources: bothReady, read });
+  yield* service.setCodeSources(sources);
+  const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+    Effect.provideService(AccountsService, service),
+  );
+  return { service, codes };
+});
+
 describe("sign-in codes from a connected mailbox", () => {
   it.effect("stops reading a mailbox the moment it is turned off, mid-wait", () =>
     Effect.gen(function* () {
-      const { service } = yield* makeHarness();
       const reads: Array<string> = [];
-      yield* service.registerCodeReader({
-        sources: bothReady,
-        read: (sourceId) =>
-          Effect.sync(() => {
-            reads.push(sourceId);
-            return sourceId === "whatsapp" ? [] : [mailCode(sourceId)];
-          }),
-      });
-      yield* service.setCodeSources({
-        messages: true,
-        mailboxes: ["mailbox:con_outlook"],
-        whatsapp: true,
-      });
-      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
-        Effect.provideService(AccountsService, service),
+      const { service, codes } = yield* connectedCodes(bothOn, (sourceId) =>
+        Effect.sync(() => {
+          reads.push(sourceId);
+          return sourceId === "whatsapp" ? [] : [mailCode(sourceId)];
+        }),
       );
       const lookNow = codes.look({ since: 1_000, requestedAt: 2_000 });
       // The first look starts the read and doesn't wait for it; the next uses what it found.
@@ -198,19 +208,9 @@ describe("sign-in codes from a connected mailbox", () => {
 
   it.effect("never holds a wait on a connector that doesn't answer", () =>
     Effect.gen(function* () {
-      const { service } = yield* makeHarness();
       // The mailbox's connector hangs on every read; WhatsApp answers.
-      yield* service.registerCodeReader({
-        sources: bothReady,
-        read: (sourceId) => (sourceId === "whatsapp" ? Effect.succeed([chatCode]) : Effect.never),
-      });
-      yield* service.setCodeSources({
-        messages: true,
-        mailboxes: ["mailbox:con_outlook"],
-        whatsapp: true,
-      });
-      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
-        Effect.provideService(AccountsService, service),
+      const { service, codes } = yield* connectedCodes(bothOn, (sourceId) =>
+        sourceId === "whatsapp" ? Effect.succeed([chatCode]) : Effect.never,
       );
       const lookNow = codes.look({ since: 1_000, requestedAt: 2_000 });
       // Every look returns while the read hangs, so the wait reads the person's click and its
@@ -255,19 +255,8 @@ describe("sign-in codes from a connected mailbox", () => {
 
   it.effect("a code from a source turned off is that source's alone to drop", () =>
     Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      yield* service.registerCodeReader({
-        sources: bothReady,
-        read: (sourceId) =>
-          Effect.succeed(sourceId === "whatsapp" ? [chatCode] : [mailCode(sourceId)]),
-      });
-      yield* service.setCodeSources({
-        messages: true,
-        mailboxes: ["mailbox:con_outlook"],
-        whatsapp: true,
-      });
-      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
-        Effect.provideService(AccountsService, service),
+      const { service, codes } = yield* connectedCodes(bothOn, (sourceId) =>
+        Effect.succeed(sourceId === "whatsapp" ? [chatCode] : [mailCode(sourceId)]),
       );
       const mailbox = mailCode("mailbox:con_outlook");
       expect(yield* codes.sourceOn(mailbox)).toBe(true);
@@ -282,15 +271,9 @@ describe("sign-in codes from a connected mailbox", () => {
 
   it.effect("a second code step in one sign-in never offers the first step's code", () =>
     Effect.gen(function* () {
-      const { service } = yield* makeHarness();
       // A mailbox that answers by day, as Outlook's search does: older mail comes back too.
-      yield* service.registerCodeReader({
-        sources: bothReady,
-        read: (sourceId) => Effect.succeed(sourceId === "whatsapp" ? [] : [mailCode(sourceId)]),
-      });
-      yield* service.setCodeSources({ messages: true, mailboxes: ["mailbox:con_outlook"] });
-      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
-        Effect.provideService(AccountsService, service),
+      const { codes } = yield* connectedCodes(mailboxOn, (sourceId) =>
+        Effect.succeed(sourceId === "whatsapp" ? [] : [mailCode(sourceId)]),
       );
       const first = codes.look({ since: 1_000, requestedAt: 2_000 });
       yield* first;
@@ -307,18 +290,11 @@ describe("sign-in codes from a connected mailbox", () => {
 
   it.effect("drops the first step's codes though they came within the clock's slack", () =>
     Effect.gen(function* () {
-      const { service } = yield* makeHarness();
       let answers = true;
       // Found at 55 s for a step that asked at 40 s; the next step asks at 60 s, and its reads fail.
       const late = { ...mailCode("mailbox:con_outlook"), at: 55_000 };
-      yield* service.registerCodeReader({
-        sources: bothReady,
-        read: (sourceId) =>
-          Effect.succeed(sourceId === "whatsapp" ? [] : answers ? [late] : undefined),
-      });
-      yield* service.setCodeSources({ messages: true, mailboxes: ["mailbox:con_outlook"] });
-      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
-        Effect.provideService(AccountsService, service),
+      const { codes } = yield* connectedCodes(mailboxOn, (sourceId) =>
+        Effect.succeed(sourceId === "whatsapp" ? [] : answers ? [late] : undefined),
       );
       const first = codes.look({ since: 40_000, requestedAt: 40_000 });
       yield* first;
@@ -335,12 +311,11 @@ describe("sign-in codes from a connected mailbox", () => {
 
   it.effect("reads again at once for a new code step, and a late earlier read never lands", () =>
     Effect.gen(function* () {
-      const { service } = yield* makeHarness();
       const earlier = yield* Deferred.make<void>();
       const later = { ...chatCode, key: "whatsapp:2", code: "909090", at: 61_000 };
-      yield* service.registerCodeReader({
-        sources: bothReady,
-        read: (_sourceId, look) =>
+      const { codes } = yield* connectedCodes(
+        { messages: true, whatsapp: true },
+        (_sourceId, look) =>
           look.sinceMs < 0
             ? // The first step's read is slow, and finishes only after the second step's.
               Deferred.await(earlier).pipe(
@@ -348,10 +323,6 @@ describe("sign-in codes from a connected mailbox", () => {
                 Effect.uninterruptible,
               )
             : Effect.succeed([later]),
-      });
-      yield* service.setCodeSources({ messages: true, whatsapp: true });
-      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
-        Effect.provideService(AccountsService, service),
       );
       yield* codes.look({ since: 1_000, requestedAt: 2_000 });
       const second = codes.look({ since: 60_000, requestedAt: 60_000 });
@@ -367,24 +338,13 @@ describe("sign-in codes from a connected mailbox", () => {
 
   it.effect("keeps a source's codes when a later read of it fails or times out", () =>
     Effect.gen(function* () {
-      const { service } = yield* makeHarness();
       let answers = true;
-      yield* service.registerCodeReader({
-        sources: bothReady,
-        read: (sourceId) =>
-          sourceId === "whatsapp"
-            ? Effect.succeed([])
-            : answers
-              ? Effect.succeed([mailCode(sourceId)])
-              : Effect.undefined,
-      });
-      yield* service.setCodeSources({
-        messages: true,
-        mailboxes: ["mailbox:con_outlook"],
-        whatsapp: true,
-      });
-      const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
-        Effect.provideService(AccountsService, service),
+      const { codes } = yield* connectedCodes(bothOn, (sourceId) =>
+        sourceId === "whatsapp"
+          ? Effect.succeed([])
+          : answers
+            ? Effect.succeed([mailCode(sourceId)])
+            : Effect.undefined,
       );
       const lookNow = codes.look({ since: 1_000, requestedAt: 2_000 });
       yield* lookNow;

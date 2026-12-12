@@ -149,38 +149,33 @@ def square(x):
     },
   );
 
-  it.each([String.raw`\protect\unknown{content}`])(
-    "keeps unsupported protected commands as exact source: %s",
-    (body) => {
-      const projection = projectLatexVisualDocument(document(body));
-      expect(projection.rawBlocks).toBe(1);
-      expect(projection.blocks[0]!.source).toBe(body);
-    },
-  );
+  it("keeps unsupported protected commands as exact source", () => {
+    const body = String.raw`\protect\unknown{content}`;
+    const projection = projectLatexVisualDocument(document(body));
+    expect(projection.rawBlocks).toBe(1);
+    expect(projection.blocks[0]!.source).toBe(body);
+  });
 
-  it.each([12])(
-    "undoes %s prose additions after marked text without changing command spelling or trailing spaces",
-    (count) => {
-      const source = document(
-        "Before $x+y$.\n\n" +
-          String.raw`Plain \textbf{bold} and \textit{italic} ending.` +
-          "\n\nAfter $z^2$.",
-      );
-      const projection = projectLatexVisualDocument(source);
-      const content = structuredClone(projection.content);
-      const last = content.content![1]!.content!.at(-1)!;
-      const addition = " additional wrapping words ".repeat(count);
-      last.text += addition;
-      const inserted = applyLatexVisualDocumentChange(source, projection, content);
-      expect(inserted?.source).toBe(source.replace("ending.", "ending." + addition));
-      const restored = applyLatexVisualDocumentChange(
-        inserted!.source,
-        inserted!.projection,
-        projection.content,
-      );
-      expect(restored?.source).toBe(source);
-    },
-  );
+  it("undoes long prose additions without changing command spelling or trailing spaces", () => {
+    const source = document(
+      "Before $x+y$.\n\n" +
+        String.raw`Plain \textbf{bold} and \textit{italic} ending.` +
+        "\n\nAfter $z^2$.",
+    );
+    const projection = projectLatexVisualDocument(source);
+    const content = structuredClone(projection.content);
+    const last = content.content![1]!.content!.at(-1)!;
+    const addition = " additional wrapping words ".repeat(12);
+    last.text += addition;
+    const inserted = applyLatexVisualDocumentChange(source, projection, content);
+    expect(inserted?.source).toBe(source.replace("ending.", "ending." + addition));
+    const restored = applyLatexVisualDocumentChange(
+      inserted!.source,
+      inserted!.projection,
+      projection.content,
+    );
+    expect(restored?.source).toBe(source);
+  });
 
   it("keeps text-run boundaries equivalent across TeX syntax and Unicode accents", () => {
     const body =
@@ -197,9 +192,9 @@ def square(x):
     expect(nodes.find((node) => node.marks?.some((mark) => mark.type === "bold"))?.text).toBe(
       "bold prose",
     );
-    expect(
-      applyLatexVisualDocumentChange(source, projection, projection.content)?.source ?? source,
-    ).toBe(source);
+    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+      source,
+    );
   });
 
   it("changes only the edited range, retaining preamble, comments and unknown commands", () => {

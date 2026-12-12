@@ -497,13 +497,23 @@ show them:
 - Compute with `compute`, and PDF builds plus Overleaf with `documents:build`, each only while the
   thread's project workspace verifies, the same rule tool discovery uses;
 - devices with `device`; skills with `skills:read`;
-- papers and sign-ins with `accounts`; its `preview_open` sign-in sentence also needs `preview`.
+- Library with `sources:read` in a verified workspace;
+- papers, connectors and sign-ins with `accounts`. The `preview_open` sign-in sentence also needs `preview`.
 
 The session manager writes these grants into the provider-facing manifest that adapters read,
 leaving out the project grants when the workspace does not verify; the credential itself keeps
 them, and every call is still checked. Claude's text names tools as `mcp__scient__*` and says how
-to load them through ToolSearch, because Claude Code defers MCP tools. Sources mechanics remain in
-tool descriptions rather than consuming every turn's instruction context.
+to load them through ToolSearch, because Claude Code defers MCP tools. The Library block covers
+discovery and evidence rules. Tool descriptions carry operation details.
+
+The turn note owns the active skill names. A complete list can change within a session.
+Keep named skills out of the standing Library, Overleaf and connector instructions so a
+disabled skill stays disabled. For an unchanged list, reuse the earlier list or retrieve
+it if it has left the context. Follow the note's search instructions for a partial index.
+
+Claude, Codex and Scient Agent omit PR instructions without a Scient tool session.
+Scient Agent's native `task` can choose a different model for each role. Route an explicit
+model request through `delegate_task` if the native tool cannot select or confirm it.
 
 Each built-in driver has an explicit delivery decision, kept in `ScientAwareness.test.ts` and
 guarded against `BUILT_IN_DRIVERS`:

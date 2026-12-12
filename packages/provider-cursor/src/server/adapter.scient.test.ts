@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -171,7 +172,9 @@ describe("CursorAdapterV2 host first-run copy", () => {
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer).pipe(
+          Layer.provide(NodeCrypto.layerSecureRandom),
+        ),
       ),
     ),
   );

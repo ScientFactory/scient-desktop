@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
+  MessageId,
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
@@ -253,6 +254,49 @@ const make = Effect.gen(function* () {
           (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
         ),
       );
+
+  /**
+   * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
+   * the move, so it is woken with the reason, as a link request's answer wakes its agent.
+   */
+  const failMove = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    expected: HandoffState,
+    failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+  ) {
+    yield* setHandoff(threadId, expected, failed, "failed");
+    yield* Effect.gen(function* () {
+      const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["handoff_request"],
+        messageRoles: [],
+      });
+      const asked = records.turnItems.some(
+        (item) =>
+          item.type === "handoff_request" &&
+          item.acceptedHandoffId === failed.handoffId &&
+          item.failure !== undefined,
+      );
+      if (!asked || records.thread.archivedAt !== null || records.thread.deletedAt !== null) {
+        return;
+      }
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:handoff:${threadId}:${failed.handoffId}:tell-agent`),
+        threadId,
+        messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
+        text: `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "failed",
+          summary: `Could not move to ${failed.label}`,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    }).pipe(Effect.ignoreCause({ log: true }));
+  });
 
   /**
    * The thread's mode there: its own, lowered to the most its link allows. The other
@@ -520,10 +564,11 @@ const make = Effect.gen(function* () {
           ),
         ),
         Effect.mapError(
-          () =>
+          (cause) =>
             new ThreadHandoffError({
               reason: "failed",
               message: "The conversation could not be read.",
+              cause,
             }),
         ),
       );
@@ -553,10 +598,11 @@ const make = Effect.gen(function* () {
       );
     const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ThreadHandoffError({
             reason: "failed",
             message: "The bundle could not be read.",
+            cause,
           }),
       ),
     );
@@ -685,10 +731,11 @@ const make = Effect.gen(function* () {
               : [];
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ThreadHandoffError({
               reason: "failed",
               message: "No temp space for the move.",
+              cause,
             }),
         ),
       );
@@ -818,18 +865,13 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
-      yield* setHandoff(
-        threadId,
-        "departing",
-        {
-          state: "failed",
-          handoffId: handoff.handoffId,
-          environmentId: handoff.environmentId,
-          label: handoff.label,
-          lastError: result.failure.message,
-        },
-        "failed",
-      );
+      yield* failMove(threadId, "departing", {
+        state: "failed",
+        handoffId: handoff.handoffId,
+        environmentId: handoff.environmentId,
+        label: handoff.label,
+        lastError: result.failure.message,
+      });
       stopRecovering();
       return yield* result.failure;
     }
@@ -848,14 +890,16 @@ const make = Effect.gen(function* () {
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
   const departing = new Set<string>();
   const depart = Effect.fn("ThreadHandoff.departCurrent")(function* (threadId: ThreadId) {
-    const { thread } = yield* threads
-      .getThreadRecords(threadId, [])
-      .pipe(
-        Effect.mapError(
-          () =>
-            new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-        ),
-      );
+    const { thread } = yield* threads.getThreadRecords(threadId, []).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "not_found",
+            message: "The thread was not found.",
+            cause,
+          }),
+      ),
+    );
     const handoff = thread.handoff;
     if (handoff?.state !== "departing") {
       recovering.delete(threadId);
@@ -880,14 +924,16 @@ const make = Effect.gen(function* () {
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
-      const records = yield* threads
-        .getThreadRecords(threadId, [])
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
-          ),
-        );
+      const records = yield* threads.getThreadRecords(threadId, []).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadHandoffError({
+              reason: "not_found",
+              message: "The thread was not found.",
+              cause,
+            }),
+        ),
+      );
       const listed = yield* links.list.pipe(
         Effect.mapError(
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
@@ -1299,12 +1345,11 @@ const make = Effect.gen(function* () {
         }
         if (yield* subagentsStillWork(threadId)) {
           const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
-          yield* setHandoff(
-            threadId,
-            "pending",
-            { ...failed, state: "failed", lastError: SUBAGENTS_STILL_WORK },
-            "failed",
-          );
+          yield* failMove(threadId, "pending", {
+            ...failed,
+            state: "failed",
+            lastError: SUBAGENTS_STILL_WORK,
+          });
           return;
         }
         const { acceptedAt: _accepted, ...moving } = handoff;

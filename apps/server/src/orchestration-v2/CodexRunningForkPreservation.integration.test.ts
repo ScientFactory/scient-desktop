@@ -214,6 +214,7 @@ function codexReplayPreamble(input: {
               kind: "application",
               value: buildScientRuntimeInstructions({
                 harness: "Codex",
+                pullRequestLinking: false,
                 model: "gpt-5.4",
                 reasoningEffort: "medium",
               }),
@@ -436,7 +437,7 @@ it.live(
               PortScanner.layerTest,
               factoryLayer,
               Layer.succeed(ServerConfig.ServerConfig, config),
-              allocatorLayer,
+              allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,

@@ -1152,15 +1152,19 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
 
   it.effect("does not reopen a cancelled sign-in for a question that comes too late", () =>
     Effect.gen(function* () {
+      const listening = yield* Deferred.make<void>();
       const asked = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
       const actions: ProviderConnectionActions = {
         methods: ["scient_agent_account"],
         requiresAccount: true,
         start: () =>
           Effect.succeed({
             initialStatus: "waiting_for_browser" as const,
-            nextQuestion: Deferred.await(asked).pipe(
+            nextQuestion: Deferred.succeed(listening, undefined).pipe(
+              Effect.andThen(Deferred.await(asked)),
               Effect.as({ submitAuthorizationCode: () => Effect.void }),
+              Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
             ),
             waitForCompletion: Effect.never,
             cancel: Effect.void,
@@ -1176,12 +1180,13 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
         method: "scient_agent_account",
         account: "openai-codex",
       });
+      yield* Deferred.await(listening);
       yield* manager.cancel({
         instanceId: SCIENT_INSTANCE,
         operationId: started.providers[0]!.connection!.accountOperation!.operationId,
       });
+      assert.isTrue(yield* Deferred.isDone(stopped));
       yield* Deferred.succeed(asked, undefined);
-      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
       const operation = (yield* SubscriptionRef.get(providersRef))[0]?.connection?.accountOperation;
       assert.strictEqual(operation?.status, "cancelled");
       assert.notStrictEqual(operation?.acceptsAuthorizationCode, true);

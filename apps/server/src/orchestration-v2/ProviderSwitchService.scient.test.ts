@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
@@ -110,7 +111,11 @@ it.effect.each([
     }
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      Layer.mergeAll(
+        IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+        McpProviderSessions.layer,
+        NodeServices.layer,
+      ),
     ),
     Effect.scoped,
   ),

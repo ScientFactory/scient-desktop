@@ -61,6 +61,8 @@ const commandPackages: Readonly<Record<string, readonly string[]>> = {
   hypertarget: ["hyperref"],
   autoref: ["hyperref"],
   url: ["url"],
+  uline: ["ulem"],
+  sout: ["ulem"],
   // Computer Modern has only fixed sizes; fix-cm makes any `\fontsize` exact.
   fontsize: ["fix-cm"],
   fontspec: ["fontspec"],
@@ -188,6 +190,12 @@ export function latexPackageInventory(source: string) {
   };
 }
 
+/** Options written when Scient adds a package; normalem keeps `\emph` italic under ulem. */
+const ADDED_PACKAGE_OPTIONS: Readonly<Record<string, string>> = {
+  wasysym: "[nointegrals]",
+  ulem: "[normalem]",
+};
+
 /** Only add missing declarations; keep user options and never remove packages on undo. */
 export function ensureLatexPackages(
   source: string,
@@ -245,7 +253,7 @@ export function ensureLatexPackages(
       classOffset ?? Math.min(end, directionBoundary ?? end, ...before.map(({ from }) => from));
     const lines = insertions.get(at) ?? [];
     lines.push(
-      `\\${name === "fix-cm" ? "RequirePackage" : "usepackage"}${name === "wasysym" ? "[nointegrals]" : ""}{${name}}${eol}`,
+      `\\${name === "fix-cm" ? "RequirePackage" : "usepackage"}${ADDED_PACKAGE_OPTIONS[name] ?? ""}{${name}}${eol}`,
     );
     insertions.set(at, lines);
   }

@@ -1379,7 +1379,7 @@ it.live(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            idAllocatorLayer,
+            idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             ServerConfig.layerTest(process.cwd(), { prefix: "first-codex-capacity-" }).pipe(
               Layer.provide(NodeServices.layer),
             ),

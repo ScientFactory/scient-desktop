@@ -234,7 +234,7 @@ it("keeps an environment Markdown file read-only and its nested links canonical"
       />
     </RegistryContext.Provider>,
   );
-  await expect.element(screen.getByRole("link", { name: /linked\.md/ })).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Linked file" })).toBeVisible();
   const checkbox = screen.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   expect(checkbox.disabled).toBe(true);
   expect(checkbox.readOnly).toBe(true);

@@ -273,13 +273,15 @@ describe("MarkdownPersistenceRegistry", () => {
     const { registry, externalChange, transport } = setup();
     const base = "First\n\nSecond\n";
     const first = registry.acquire(target, { ...initial, contents: base })!;
-    first.registerExternalProjection(() => "defer");
+    const projection = Promise.withResolvers<void>();
+    first.registerExternalProjection(() => {
+      projection.resolve();
+      return "defer";
+    });
     first.change(base.replace("First", "Local"), 0);
     externalChange(base + "\nAgent\n");
     const flushed = first.flushNow();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await projection.promise;
     expect(first.getSnapshot()).toMatchObject({ pending: true, conflict: null });
     first.release();
     expect(await flushed).toBe(true);

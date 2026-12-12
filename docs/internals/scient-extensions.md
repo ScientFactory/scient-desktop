@@ -996,12 +996,19 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
 
 - **Codex**: `plugin/installed` and paged `mcpServerStatus/list`, enriched outside
   health checks. App summaries combine `app/installed` with targeted `app/read`
-  requests. The store keeps one app-server lease for its provider scope, caches
-  `plugin/read` for the catalog lifetime, and checks account identity on reads.
-  Installed plugin pages can load without decoding the full marketplace catalog.
-  Catalogs expire after an hour; installed membership refreshes after 30 seconds
-  or an inventory refresh. Account changes and explicit store refresh discard
-  plugin details. Icon downloads do not serialize plugin and skill reads.
+  requests. The first machine listing can publish before app details arrive.
+  Up to four plugin detail reads run concurrently per listing.
+  The store keeps one browsing client per provider. Codex returns the whole directory
+  in one `plugin/list` response. Scient indexes compact summaries, reads full details
+  on demand and projects only the requested page. When remote listings share a native
+  ID, store links distinguish them by remote ID. An installed copy keeps its native ID.
+  Catalogs expire after an hour. Installed membership refreshes after 30 seconds or
+  an inventory refresh. Installed plugin pages can load without the directory.
+  Explicit refreshes share a temporary Codex process for the remote download, which
+  can take minutes. Browsing continues on the last complete catalog. A successful
+  refresh replaces it after checking the account and installed list. Account changes
+  and successful refreshes discard cached details and skill documents.
+  Icon downloads do not serialize plugin and skill reads.
   Local logos and skill documents stay inside the real plugin source directory
   and are capped at 256 KB. Skill reads fail visibly after 15 seconds.
   Discover previews show featured, uninstalled Codex plugins; shared previews

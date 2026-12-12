@@ -584,6 +584,11 @@
   ],
   "scientMounts": [
     {
+      "path": "apps/server/src/provider/ScientAwareness.ts",
+      "anchor": "scient_account_request",
+      "purpose": "Guide agents to use existing access for the same account and target before asking the user to sign in."
+    },
+    {
       "path": "apps/server/src/mcp/toolkits/podcasts/tools.ts",
       "anchor": "import { accountSessionScope } from \"../../../scient/accounts/agent/scope.ts\";",
       "purpose": "Forward the agent's account authorization when starting podcast narration."

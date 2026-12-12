@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProviderDriverKind,
@@ -40,7 +41,7 @@ export const configMap = (revision = 1): ProviderInstanceConfigMap => ({
 });
 export const TestLayer = Layer.mergeAll(
   NodeServices.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   Layer.mock(SecretResolver.SecretResolver)({}),
 );
 const unused = () =>

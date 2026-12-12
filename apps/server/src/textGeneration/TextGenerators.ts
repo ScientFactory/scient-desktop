@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import {
   // SCIENT-FORK:START — Scient Accounts: a generator's key can name an Accounts key.
   referencedAccountId,
@@ -22,7 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 // SCIENT-FORK:END
 import * as Ref from "effect/Ref";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 
 // SCIENT-FORK:START — Scient Accounts: a generator's key can name an Accounts key.
 import * as TextGeneratorKeys from "../scient/accounts/textGeneratorKeys.ts";
@@ -84,8 +85,11 @@ export const make = Effect.gen(function* () {
   const readConfig = Effect.fn("TextGenerators.readConfig")(function* (id: ProviderInstanceId) {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.mapError(
-        () =>
-          new TextGeneratorRequestError({ detail: "Couldn't read this environment's settings." }),
+        (cause) =>
+          new TextGeneratorRequestError({
+            detail: "Couldn't read this environment's settings.",
+            cause,
+          }),
       ),
     );
     return textGeneratorForSelection(settings, id);

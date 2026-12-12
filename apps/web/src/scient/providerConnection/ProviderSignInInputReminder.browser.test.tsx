@@ -1,4 +1,4 @@
-import { act, render, type Screen } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import {
   EnvironmentId,
   ProviderDriverKind,
@@ -95,50 +95,30 @@ function SetupView() {
   return null;
 }
 
-/** The rendered reminder, released with everything it set up when the test ends. */
-function createFixture() {
-  const stack = new AsyncDisposableStack();
-  const host = document.createElement("div");
-  document.body.append(host);
-  stack.defer(() => {
-    host.remove();
-    resetProviderSignInForTests();
-  });
-  let screen: Screen | undefined;
-  return {
-    host,
-    async show(provider: ServerProvider, extra: React.ReactNode = null) {
-      state.providers = new Map([[environmentId, [provider]]]);
-      state.environments = [
-        { environmentId, entry: { target: { _tag: "RemoteConnectionTarget" } } },
-      ];
-      screen ??= stack.use(await render(null, { container: host, router: false }));
-      await act(async () =>
-        screen!.rerender(
-          <>
-            {/* A setup view that is already open, as one is before the app-level reminder looks. */}
-            {extra}
-            <ProviderSignInInputReminder />
-          </>,
-        ),
-      );
-    },
-    [Symbol.asyncDispose]: () => stack.disposeAsync(),
-  };
+function reminder(provider: ServerProvider, setupOpen = false) {
+  state.providers = new Map([[environmentId, [provider]]]);
+  state.environments = [{ environmentId, entry: { target: { _tag: "RemoteConnectionTarget" } } }];
+  return (
+    <>
+      {setupOpen ? <SetupView /> : null}
+      <ProviderSignInInputReminder />
+    </>
+  );
 }
 
 it("offers the code entry for this window's sign-in until a setup view shows it", async () => {
-  await using fixture = createFixture();
+  using _requests = { [Symbol.dispose]: () => resetProviderSignInForTests() };
   using add = vi.spyOn(toastManager, "add");
   using close = vi.spyOn(toastManager, "close");
   const provider = waitingForCode(await holdRequest());
 
   // Another view of the instance is on screen: it shows the code itself.
-  await fixture.show(provider, <SetupView />);
+  // The reminder observes sign-in state independently of the current route.
+  await using screen = await render(reminder(provider, true), { router: false });
   expect(add).not.toHaveBeenCalled();
 
   // The view closed while the sign-in still waits.
-  await fixture.show(provider);
+  await screen.rerender(reminder(provider));
   await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(1));
   const toast = add.mock.calls[0]![0];
   expect(toast.title).toBe("Antigravity sign-in is waiting for a code");
@@ -148,17 +128,15 @@ it("offers the code entry for this window's sign-in until a setup view shows it"
   const openSetup = toast.actionProps?.onClick;
   if (typeof openSetup !== "function") throw new Error("The reminder has no action.");
   await act(async () => (openSetup as () => void)());
-  await vi.waitFor(() =>
-    expect(fixture.host.textContent).toContain("Setup dialog for Antigravity"),
-  );
+  await expect.element(screen.getByText("Setup dialog for Antigravity")).toBeVisible();
   expect(close).toHaveBeenCalled();
   expect(add).toHaveBeenCalledTimes(1);
 });
 
 it("leaves alone a sign-in this window did not start", async () => {
-  await using fixture = createFixture();
+  using _requests = { [Symbol.dispose]: () => resetProviderSignInForTests() };
   using add = vi.spyOn(toastManager, "add");
-  await fixture.show(waitingForCode(undefined));
-  await act(async () => undefined);
+  // The reminder observes sign-in state independently of the current route.
+  await using _screen = await render(reminder(waitingForCode(undefined)), { router: false });
   expect(add).not.toHaveBeenCalled();
 });

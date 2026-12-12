@@ -67,7 +67,11 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 8. **Client-side code execution.** Untrusted content running script in the web
    origin, the desktop renderer, or with access to preload or IPC.
 9. **Filesystem writes escaping workspace path rules.** Reads are separate:
-   `filesystem:read` intentionally covers the whole OS account.
+   `filesystem:read` intentionally covers the whole OS account. Files can also
+   save an existing external text file at a known revision when the session
+   already holds both filesystem scopes and host command authority
+   (`terminal:operate` or `orchestration:operate`). A filesystem-only grant
+   still cannot write outside a workspace.
 
 ## Intended, not vulnerabilities
 

@@ -5,11 +5,15 @@ description: Connect a service, or build, fix, sign in to or test a Scient conne
 
 # Connector authoring
 
-Finish with a connector that answers the user's real questions, proven by a real read through the installed connector whose data you compared with the source, or with the exact step that blocked it. Startup and `ok: true` only prove the transport.
+Use `scient_connector_list` to find the relevant connector and its status. Match the work to the request.
 
-Start with what exists: `scient_connector_list` finds installed and catalogue connectors, and `scient_connector_add` adds one that fits. Build only the missing access, and use the user's actual tasks as acceptance cases.
+- **Diagnosis only.** Inspect the status, available code and evidence of failure. Leave the installation and settings alone. `scient_connector_check` actually runs the connector and any calls you supply. For a diagnosis from existing evidence, stop with findings. For a test, use read-only calls unless a specific write was authorized.
+- **Setup or sign-in.** Use `scient_connector_setup` for missing settings or keys and `scient_connector_control` with `sign-in` for a hosted sign-in. If the user closes or declines a card, leave it closed this turn and report where setup stopped.
+- **Connect a service.** Reuse an installed connector or add one that fits with `scient_connector_add`. Build only the missing access. For broken tools, see Repair below.
 
-Guardrails: passwords, tokens, cookies and captured sessions stay out of chat, code, manifests and logs; CAPTCHAs, two-factor prompts and bot protection are the user's to pass, never the connector's. A read-only diagnosis inspects status and code and stops there; `scient_connector_check` runs the connector and the calls you give it, so give it only reads.
+To verify that a connector works, compare a real installed read with the source. Use `scient_connector_check` with `connector` and no `folder`, even for a connector just added in this chat. Startup and `ok: true` only prove the transport. Report installed, configured and verified separately, including the exact step that blocked further work.
+
+Keep passwords, tokens, cookies and captured sessions out of chat, code, manifests and logs. Leave human challenges to the user. Stop and report persistent rate limits or bot protection.
 
 ## Build
 
@@ -17,13 +21,15 @@ Guardrails: passwords, tokens, cookies and captured sessions stay out of chat, c
 2. `scient_connector_copy` gives a working folder (`name` for a new connector, `connector` for an installed local one). Read its README and code, replace the example tools and update the manifest. Scient supplies Node; keep any dependencies inside the folder, since npm may be absent.
 3. Test the folder with `scient_connector_check`: startup, the tool list, then sample calls. Read each call's `isError` and `text`, plus `missing`, `error` and `log`, and compare the data with the source. Try a next page, an empty result and bad input where they apply. Done when each tool has a checked result and every page cap or cut field (such as shortened author lists) is written down.
 4. For a keyed service, confirm in the folder check that a protected read returns a setup message without the key. For website sign-ins, read `references/auth-and-sessions.md`.
-5. Save once with `scient_connector_save`. If the returned connector needs a key, run `scient_connector_setup` for it; if the user closes or declines the card, report where it stopped and leave it closed this turn. Then test one real read with `scient_connector_check` giving `connector` and no `folder`. Report installed, configured and verified as separate states. Persistent rate limits or bot protection end the attempt; report them.
+5. Save once with `scient_connector_save`, complete any needed setup and verify the installed read as above.
 
 ## Repair
 
-A hosted connector has no local code: follow its setup or sign-in status (`scient_connector_control`). For a local one, copy it and read `references/fixing.md`: reproduce the failing read, make the smallest change that keeps its tools' contracts, retest that case and the reads that already worked, and save over that same connector, leaving every other connector as it is.
+For a hosted connector, follow the setup or sign-in guidance above or report the service failure. For local code, read `references/fixing.md` and use `scient_connector_copy` with the installed connector’s name. Reproduce the failing read, make the smallest change that preserves the tools’ contracts, retest that case and previously working reads, then save over that same connector and verify the installed result.
 
-Read `references/testing.md` before calling it done. Report what the connector does, its tools, a real result you inspected and the gaps, with links to its source. Tell the user they can remove it from its page in **Settings → Extensions** (**Remove**), and after a repair that **Undo last change** is there.
+## After a build or repair
+
+Test the user’s actual task using `references/testing.md`. Report what the connector does, its tools, a real result you inspected and the gaps, with links to its source. Tell the user they can remove it from its page in **Settings → Extensions** (**Remove**), and after a repair that **Undo last change** is there.
 
 ## References
 

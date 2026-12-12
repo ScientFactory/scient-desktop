@@ -53,23 +53,15 @@ describe("interface direction in the i18n runtime", () => {
     expect(documentElement.dir).toBe("ltr");
   });
 
-  it("keeps the current language and direction when a catalog fails to load", async () => {
+  it.each([
+    { locale: "fr", outcome: "is empty" },
+    { locale: "de", outcome: "rejects" },
+  ])("retains Hebrew and RTL when the $locale catalog load $outcome", async ({ locale }) => {
     const { getI18nSnapshot, setI18nLanguage, startI18n } = await import("./runtime");
     startI18n();
     await setI18nLanguage("he");
 
-    await setI18nLanguage("fr");
-
-    expect(getI18nSnapshot().locale).toBe("he");
-    expect(documentElement.dir).toBe("rtl");
-  });
-
-  it("keeps the current language and direction when a catalog load rejects", async () => {
-    const { getI18nSnapshot, setI18nLanguage, startI18n } = await import("./runtime");
-    startI18n();
-    await setI18nLanguage("he");
-
-    await setI18nLanguage("de");
+    await setI18nLanguage(locale);
 
     expect(getI18nSnapshot().locale).toBe("he");
     expect(documentElement.dir).toBe("rtl");

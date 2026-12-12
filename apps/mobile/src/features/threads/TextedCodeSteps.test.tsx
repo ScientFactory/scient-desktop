@@ -88,10 +88,13 @@ function HomeCard(props: { readonly environmentId: string }) {
 }
 
 function mount() {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.mocked(Alert.alert).mockClear();
+  card = undefined;
   mocks.reads.length = 0;
   mocks.inserted.length = 0;
   mocks.snapshots.clear();
+  mocks.snapshots.set("mac", waitingForText("a"));
   const root = createRoot(document.createElement("div"));
   return {
     // The mocked query isn't reactive: a fresh server list re-renders every server.
@@ -106,14 +109,19 @@ function mount() {
         ),
       );
     },
-    unmount: () => act(() => root.unmount()),
+    async [Symbol.asyncDispose]() {
+      try {
+        await act(async () => root.unmount());
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
   };
 }
 
 it("listens unasked only when one texted code step waits and every known server is seen", async () => {
-  const app = mount();
+  await using app = mount();
   // At startup the other server's snapshot hasn't loaded: a text could be for it.
-  mocks.snapshots.set("mac", waitingForText("a"));
   await app.render();
   expect(mocks.reads).toHaveLength(0);
 
@@ -134,24 +142,20 @@ it("listens unasked only when one texted code step waits and every known server 
   // It comes back with nothing waiting: the listen starts again.
   await app.render();
   expect(mocks.reads).toHaveLength(2);
-  app.unmount();
 });
 
 it("still reads a text on a tap while another server is unknown", async () => {
-  const app = mount();
-  mocks.snapshots.set("mac", waitingForText("a"));
+  await using app = mount();
   await app.render();
   expect(mocks.reads).toHaveLength(0);
   expect(card?.canRead("a")).toBe(true);
   await act(async () => card?.read("a"));
   expect(mocks.reads).toHaveLength(1);
   expect(card?.listeningFor).toBe("a");
-  app.unmount();
 });
 
 it("refuses a text bound to another site and says so, sending no code", async () => {
-  const app = mount();
-  mocks.snapshots.set("mac", waitingForText("a"));
+  await using app = mount();
   mocks.snapshots.set("linux", nothingWaiting());
   await app.render();
   expect(mocks.reads).toHaveLength(1);
@@ -167,12 +171,10 @@ it("refuses a text bound to another site and says so, sending no code", async ()
     "Code not inserted",
     expect.stringContaining("another site or a payment"),
   );
-  app.unmount();
 });
 
 it("asks before inserting the number a code word names among others", async () => {
-  const app = mount();
-  mocks.snapshots.set("mac", waitingForText("a"));
+  await using app = mount();
   mocks.snapshots.set("linux", nothingWaiting());
   await app.render();
   await act(async () =>
@@ -185,5 +187,4 @@ it("asks before inserting the number a code word names among others", async () =
   expect(buttons?.map(({ text }) => text)).toEqual(["Cancel", "Insert"]);
   buttons?.find(({ text }) => text === "Insert")?.onPress?.();
   expect(mocks.inserted.map(({ handoffId }) => handoffId)).toEqual(["a"]);
-  app.unmount();
 });

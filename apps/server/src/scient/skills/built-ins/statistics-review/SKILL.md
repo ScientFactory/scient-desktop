@@ -5,7 +5,7 @@ description: Check the statistics in my results, table or analysis before I send
 
 # Statistics review
 
-The goal is a review the researcher can act on: every reported test checked, each problem located and explained, with a concrete fix. It is a review, so leave the draft and the analysis as they are unless asked to change them, and finish it in this turn. Questions for the researcher go at the end, after the finished review.
+Check each test and estimate in scope. Leave the draft and analysis unchanged unless asked to edit them. Finish the review in this turn and put questions at the end.
 
 ## Read
 
@@ -20,8 +20,10 @@ Keep a ledger of every reported test and estimate: where it is, the estimate wit
 - **Multiplicity and selection.** Many outcomes, subgroups or analyses with no plan or correction, outcomes that differ from the plan, or selection that reuses the data being tested.
 - **Conclusions the numbers don't support.** A difference claimed from one significant and one non-significant result without a test of the difference; non-significance read as no effect; causal claims without a design and stated assumptions that support them; statistical significance read as importance; post-hoc power used to explain a null.
 
-Say also what is done well, so the researcher knows what to keep. Every number in the review comes from the draft, the outputs or your own recomputation. Done when every ledger row has a status (checked, problem, or not checkable and why).
+Every number in the review comes from the draft, the outputs or your own recomputation. Give every ledger row a status (checked, problem, or not checkable and why).
 
 ## Report
 
-For a project draft, save `<draft-stem>.statistics-review.md` next to it, without overwriting an existing file. Put the most consequential problems first, each with location, what is wrong, why it matters and the fix. Then give the ledger and what you couldn't check. Reply with a short summary and a link to the report. For a short passage pasted into chat, answer in chat.
+Lead with the problems most likely to change a conclusion. Give the location, evidence, consequence and fix for each. Distinguish a demonstrated analysis error from an omission that prevents verification. Include the ledger, what to keep and any unresolved questions.
+
+Honor the requested format and destination. Answer brief checks in chat. Save a single report for a full audit, combining related checks. Before linking it, reopen the saved file and verify it contains the requested findings. For a standalone audit use a new file such as `<draft-stem>.statistics-review.md`. Keep private files outside known shared or synced folders. Check Overleaf links offline with `scient_overleaf_status` when relevant. If the whole project is shared and no private destination is known, use chat.

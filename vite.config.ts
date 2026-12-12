@@ -386,7 +386,7 @@ export default defineConfig({
     overrides: [
       {
         files: [
-          "**/*.{test,spec,testkit}.{ts,tsx}",
+          "**/*.{test,spec,story,testkit}.{ts,tsx}",
           "**/{test,tests,testkit,testing,fixtures,integration}/**",
           "packages/provider-testing/**",
         ],
@@ -442,7 +442,7 @@ export default defineConfig({
       {
         files: [
           "packages/client-runtime/src/rpc/**",
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
         rules: { "t3code/no-rpc-permission-bypass": "off" },
       },
@@ -577,7 +577,7 @@ export default defineConfig({
         files: ["apps/web/src/**"],
         excludeFiles: [
           "apps/web/src/lib/observeResize.ts",
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
         rules: { "t3code/no-raw-resize-observer": "error" },
       },
@@ -592,7 +592,7 @@ export default defineConfig({
       // SCIENT-FORK:START — the interface mirrors in Hebrew; tests keep their own fixtures.
       {
         files: ["apps/web/src/**"],
-        excludeFiles: ["**/*.{test,spec,bench}.{ts,tsx}"],
+        excludeFiles: ["**/*.{test,spec,story,bench}.{ts,tsx}"],
         rules: { "t3code/no-physical-direction-classes": "error" },
       },
       // SCIENT-FORK:END
@@ -603,7 +603,7 @@ export default defineConfig({
       {
         files: ["apps/*/src/**", "packages/*/src/**"],
         excludeFiles: [
-          "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+          "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**",
           "**/_generated/**",
           // Real user quotes stay verbatim.
@@ -686,7 +686,7 @@ export default defineConfig({
           "packages/client-runtime/src/**",
         ],
         excludeFiles: [
-          "**/*.{test,spec,bench}.{ts,tsx}",
+          "**/*.{test,spec,story,bench}.{ts,tsx}",
           "**/{test,testkit,testing,fixtures}/**",
           "**/*.test-fixtures.ts",
           "**/{test-fixtures,*TestFixtures}.ts",
@@ -733,7 +733,7 @@ export default defineConfig({
           "packages/contracts/src/**",
           "packages/shared/src/**",
         ],
-        excludeFiles: ["**/*.test.ts", "**/*.test.tsx"],
+        excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
         rules: { "t3code/no-hermes-unsupported-apis": "error" },
       },
       {
@@ -748,7 +748,7 @@ export default defineConfig({
       {
         // React Compiler caches use* functions only if they call a hook.
         files: ["apps/web/src/**/*.{ts,tsx}", "apps/mobile/src/**/*.{ts,tsx}"],
-        excludeFiles: ["**/*.test.ts", "**/*.test.tsx"],
+        excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
         rules: { "t3code/no-hookless-use-function": "error" },
       },
       {

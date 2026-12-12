@@ -27,7 +27,7 @@ The official tip is one commit past nightly
 - History-preserving merge: `e06b78ac25e77ee10612b274bf9c07ad7a4b2148`
 - Integration branch: `agent/t3-sync-6ae9662d8e-20260815`
 - Isolated worktree:
-  `/Users/yaacov/REPOs/ScientFactory-worktrees/scient-desktop-next-t3-sync-6ae9662d8e-20260815`
+  `scient-desktop-next-t3-sync-6ae9662d8e-20260815`
 - Inspection time: 2026-08-15 11:05 Asia/Jerusalem / 08:05 UTC
 - Donor write boundary: the `upstream` push URL remains `DISABLED`
 

@@ -6,8 +6,7 @@ A test that failed CI on content that also passed it, with no fix merged yet.
 
 A failure that exactly matches an open quarantine row does not fail the required
 `Check`. It does not remove a pull request from the merge queue, and it does not
-fail main's required check. The rule is in
-[AGENTS.md](../../AGENTS.md#git-upstream-and-delivery).
+fail main's required check.
 
 - **Exact match.** A match needs the job, the failed step, the test id and the
   failure signature. `Check` reads each failed job's log. A job passes only when
@@ -41,6 +40,43 @@ appears. The daily CI care task adds every occurrence of a row to its line below
 date, run link and running count. Rows that are near expiry or frequent go first
 for a fix.
 
+## When the queue drops a pull request
+
+After a removal for `failed_checks` on an unchanged authorized head, read its timeline
+and match every failure against the rows below.
+
+- **Re-add once.** If this is that head's first removal and every failure matches a
+  listed, unquarantined signature, re-add it right away. If it was removed before, stop
+  and tell the user.
+- **Never re-add** a typecheck, build, provenance or unknown failure. Investigate a
+  failure that matches no row, and list a newly confirmed flake with an owner before
+  trying to deliver again.
+
+Outside an admin merge, only a quarantine row waives a failure.
+
+### Admin merge
+
+Only with the owner's explicit approval for that PR's reviewed head and its accepted
+failures. One informed approval can cover both the temporary protection change and the
+merge.
+
+- **Conditions.** All checks finished; the head contains current main; every failure
+  matches an open flake signature and every other underlying check passed (a red
+  aggregate qualifies only when accepted flakes alone caused it). Never bypass unknown,
+  build/typecheck, format/lint, documentation or provenance failures. Recheck head,
+  checks and main immediately before merging; a head pin does not lock main. If the
+  conditions can't hold, return to the queue.
+- **Procedure.** Inspect the `Main merge queue` ruleset and record its pre-state, dequeue
+  the PR, temporarily add the `Repository admin` role as bypass actor, merge the pinned
+  head with a merge commit, then remove that bypass at once in `finally`, on success or
+  failure, and verify restoration. The bypass is repository-wide while present. This
+  assumes no standing bypass actors; if live controls differ, stop and report rather
+  than disabling protection or substituting another actor. Preserve unrelated fields and
+  concurrent edits; don't restore a stale full snapshot. Report unexpected state or
+  unverified restoration immediately.
+- **After.** Verify the merge is on main, tell the user that already-queued runs
+  restart, and give the main-push CI link. This is not permission to release or monitor.
+
 ## Quarantined rows
 
 None.
@@ -48,7 +84,7 @@ None.
 ## Listed, not quarantined
 
 These block. A first removal from the queue on an unchanged head may be re-added
-once, under AGENTS.md.
+once ([above](#when-the-queue-drops-a-pull-request)).
 
 | Test                                                                                                                                                        | Signature                                                                                                                | First seen                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -58,6 +94,10 @@ once, under AGENTS.md.
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself | `AssertionError: expected [] to deeply equal [ [ '127.0.0.1' ] ]` on `outcome.units` after `outcome.outcome` was `read`  | 11-28, PR run [46133493187](https://github.com/ScientFactory/scient-desktop/actions/runs/46133493187/job/140943715286), passed on the same head on attempt 2 (1)                                                                                                                                                                                                                                                                                                          | Listed. Cause open. The test reached the read assertion and got no units. Trace the cookie read and the test page's requests on the next occurrence. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ## Fixed
+
+`readerScrolling.browser.test.tsx` › lets a wheel over a covered opening take over where the reader is timed out at 30 s twice on 2026-12-11, both in Web 9: [queue run 48773321276](https://github.com/ScientFactory/scient-desktop/actions/runs/48773321276/job/149943073281), which removed #1125, and [PR run 48803032944](https://github.com/ScientFactory/scient-desktop/actions/runs/48803032944/job/150045999196). Both traces stopped in the `wheel` step on `.scient-reading-ui > div > div:nth-child(3)`, the opening cover. The fault was in the test. Vitest advances an installed fake clock by 50 ms every 50 ms while a browser action waits for its target, and the cover's fallback removes it 1 s into the opening, so a wheel that took more than 1 s on the runner waited for an element that was gone. A 1.5 s delay before the provider's wheel failed with the CI signature 3 of 3 times. The test now wheels through a `wheelOver` browser command, which does not move the fake clock, and passed 3 of 3 with the same delay and 2 of 2 with 3 s at `SCIENT_TEST_CPU_THROTTLE=6`. With the cover's wheel forwarding removed it still fails. Owner: chat timeline.
+
+`RightPanelTabs.browser.test.tsx` › slides a passed tab right by the width of a dragged selection failed in [Web 10 on 2026-12-12](https://github.com/ScientFactory/scient-desktop/actions/runs/48915011330/job/150440034744). Playwright scrolled to “Linked items” during the drag, then reported `Element is outside of the viewport`. The three tabs needed 254 px and the strip had 117 px. A 350 ms delay between scrolling and measuring the target reproduced the failure. The sorting fixture now gives all three tabs room and restores the viewport afterward. The same delay passed with CPU throttled 6×. Reversing the sort direction or dropping the gap still failed the distance checks. Owner: web panels.
 
 `ScientSourcesPanel.browser.test.tsx` › saves My note across a deferred metadata revision (left editor: false) was fixed on 2026-12-09. It failed once that day, in Web 6 of [PR run 48288850953](https://github.com/ScientFactory/scient-desktop/actions/runs/48288850953/job/148250883787) (#1302, a server-only change), with `AssertionError: expected "vi.fn()" to be called 2 times, but got 3 times`. The fault was in the test. My note autosaves 600 ms after the last edit, and the test typed its second edit key by key: on the runner the seven keys of ", again" took 1.66 s, so a pause between two keys saved a half-typed note before the blur saved the whole one. A 700 ms pause in the middle of that typing failed the same way locally. Each edit is now entered as one input (`userEvent.fill`); with a 700 ms pause before each blur it passed 3 of 3 runs. Owner: Sources.
 

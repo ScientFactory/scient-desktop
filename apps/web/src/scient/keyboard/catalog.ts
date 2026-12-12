@@ -16,6 +16,10 @@ export interface SurfaceCommand {
 const markdownActions = [
   ["bold", msg("Bold")],
   ["italic", msg("Emphasis / italic")],
+  ["underline", msg("Underline")],
+  ["subscript", msg("Subscript")],
+  ["superscript", msg("Superscript")],
+  ["smallCaps", msg("Small caps")],
   ["inlineCode", msg("Inline code")],
   ["strike", msg("Strikethrough")],
   ["link", msg("Link")],

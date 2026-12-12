@@ -264,6 +264,7 @@ function filePreview(
   workspaceMutationId: string | null = null,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  onCiteFile?: import("~/scient/markdownEditor/markdownCitation").MarkdownCiteHandler,
 ) {
   return (
     <FilePreviewPanel
@@ -278,6 +279,7 @@ function filePreview(
       openInShortcutEnabled={false}
       revealLine={reveal?.line ?? null}
       revealRequestId={reveal?.requestId ?? 0}
+      {...(onCiteFile ? { onCiteFile } : {})}
       onOpenFile={vi.fn()}
       htmlPresentationRequest={null}
       latexPresentationRequest={null}
@@ -310,6 +312,77 @@ function sized(children: ReactNode) {
     </div>
   );
 }
+
+it("quotes formatted prose from the original external path without allowing edits", async () => {
+  using _settings = setup();
+  using _style = withAppCss();
+  const relativePath = "/other/notes.md";
+  const contents = "Check **both** sites.";
+  state.file = {
+    relativePath,
+    contents,
+    byteLength: contents.length,
+    truncated: false,
+    outsideWorkspace: true,
+    readOnly: true,
+  };
+  const cite = vi.fn(() => true);
+  await using screen = await render(sized(filePreview(relativePath, null, null, threadRef, cite)));
+  await expect.element(screen.getByText("both", { exact: true })).toBeVisible();
+  const paragraph = screen.container.querySelector("p")!;
+  expect(paragraph.isContentEditable).toBe(false);
+  const range = document.createRange();
+  range.selectNodeContents(paragraph);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+  const ask = await vi.waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>('[aria-label="Ask in chat"]');
+    if (!button) throw new Error("Missing quote action");
+    return button;
+  });
+  await userEvent.click(ask);
+  expect(cite).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "file",
+      path: relativePath,
+      cwd: "/workspace",
+      text: "Check both sites.",
+      origin: "saved",
+    }),
+    expect.anything(),
+    expect.anything(),
+  );
+});
+
+it("keeps an external Markdown draft visible when the host revokes editing", async () => {
+  using _settings = setup();
+  using _style = withAppCss();
+  const relativePath = "/other/draft.md";
+  const contents = "# Field notes\n";
+  const initial = {
+    relativePath,
+    contents,
+    byteLength: contents.length,
+    truncated: false,
+    outsideWorkspace: true,
+    readOnly: false,
+    revision: "sha256:6dee00912e04967cbd753e929428d5844cd40a9a7122df24484a0fd5cb4f4972",
+  };
+  state.file = initial;
+  state.writeFile.mockImplementation(async () => AsyncResult.success(initial));
+  await using screen = await render(sized(filePreview(relativePath)));
+  await userEvent.click(screen.getByText("Field notes"));
+  const editor = screen.container.querySelector(".ProseMirror[contenteditable=true]");
+  expect(editor).not.toBeNull();
+  await userEvent.keyboard("Edited");
+  await vi.waitFor(() => expect(editor?.textContent).toContain("Edited"));
+  state.file = { ...initial, readOnly: true };
+  await screen.rerender(sized(filePreview(relativePath)));
+  expect(screen.container.querySelector(".ProseMirror")).toBe(editor);
+  expect(editor?.textContent).toContain("Edited");
+});
 
 // A refresh renews a PDF.js preview's document.
 describe("workspace PDF preview refresh", () => {

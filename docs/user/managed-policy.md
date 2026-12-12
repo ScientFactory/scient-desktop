@@ -130,11 +130,6 @@ Each key under `settings` is a setting's path in the server's `settings.json`, s
 `storageCleanup.logsAfterDays`. Run `scient policy settings` to list every path a policy can manage,
 with its default.
 
-Locking `linkedEnvironmentsEnabled` to `false` also disables existing links. Scient stops reading,
-waiting on, or interrupting threads through those links and stops checking whether linked machines
-are reachable. You can still unlink and revoke access. Saved links work again after you remove the
-policy and restart Scient, if the links are still valid and linked environments are on.
-
 - `"locked": false` sets a default. It applies wherever the user has not chosen a value of their
   own, and users can change it.
 - `"locked": true` sets the value. Users and agents cannot change it, in Settings or in a project's
@@ -268,6 +263,11 @@ so restart Scient after that.
   `t3.json` declares, whether or not a user approved them. Such a project gets no new worktree
   threads; existing thread folders are restored as plain checkouts and removed without the
   project's `remove` command.
+- `linkedEnvironments: false`: [linked environments](./remote-access.md#link-another-environment)
+  are off, existing links included. Scient stops reading, waiting on, or interrupting threads
+  through them and stops checking whether linked machines are reachable. Users can still unlink and
+  revoke access. A policy that locks the older `linkedEnvironmentsEnabled` setting to `false` keeps
+  working and means the same.
 - `telemetry: false`: the server and desktop app send no [product usage data](./telemetry.md) or
   relay connection traces, and neither does a browser opened from the server. A policy cannot turn
   them on.

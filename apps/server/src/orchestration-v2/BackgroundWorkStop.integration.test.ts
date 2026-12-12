@@ -903,6 +903,8 @@ const stopEarlierBackgroundWork = ({
           });
           assert.isTrue(Option.isNone(yield* sessions.get(ownerThread.providerSessionId!)));
           yield* Fiber.join(failed);
+          // Drain the failed run’s checkpoint before restoring the orphan fixture.
+          yield* worker.drain();
           // Restore any missed terminal writes before testing targeted orphan repair.
           fixtureEvents.push(
             {

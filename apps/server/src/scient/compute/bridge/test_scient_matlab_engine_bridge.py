@@ -183,14 +183,22 @@ class TestMatlabBridge(unittest.IsolatedAsyncioTestCase):
     async def test_shutdown_acknowledges_native_exit_not_just_engine_quit(self):
         instance, output = make_bridge(self, FakeEngine(figure=False))
         observer = Mock()
-        observer.exited.return_value = False
+        checked = asyncio.Event()
+        exited = False
+
+        def native_exit():
+            checked.set()
+            return exited
+
+        observer.exited.side_effect = native_exit
         instance._engine_process = observer
         closing = asyncio.create_task(instance._shutdown())
         try:
-            await asyncio.sleep(0.01)
+            await asyncio.wait_for(checked.wait(), timeout=2)
+            await instance._flush()
             self.assertFalse(closing.done())
             self.assertFalse(any(message["type"] == "shutdown-complete" for message in decode_frames(output.getvalue())))
-            observer.exited.return_value = True
+            exited = True
             await closing
             await instance._flush()
             self.assertEqual(decode_frames(output.getvalue())[-1]["type"], "shutdown-complete")

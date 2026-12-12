@@ -1,7 +1,7 @@
 {
   "apiVersion": "scient.skills/v1alpha1",
   "id": "scient.reporting-guideline-check",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "Analysis",
   "categoryDescription": "Check research methods, results and manuscript reporting.",
   "displayOrder": 150,

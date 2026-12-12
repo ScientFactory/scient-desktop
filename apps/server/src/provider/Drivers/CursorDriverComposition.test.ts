@@ -38,7 +38,7 @@ const testLayer = Layer.mergeAll(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   ),
   ManagedRuntimeCatalog.layerTest,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   ModelManifest.layerTest,
   ProviderLatestVersions.layer,
   McpProviderSessions.layer,

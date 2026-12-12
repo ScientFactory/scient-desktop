@@ -57,10 +57,10 @@ Restart `vp run dev --share` and open its printed pairing URL once per browser p
 
 ## Checks
 
-- `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, i18n catalogs, affected typechecks, nearby tests, and React Compiler coverage).
-- Focused iteration: `vp test run <files>`, `vp lint <files>`, `vp run --filter <pkg> typecheck`, `vp run knip:check`, `vp run lint:mobile`.
+- `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, i18n catalogs, lint and type check of the affected packages, nearby tests, and React Compiler coverage).
+- Focused iteration: `vp test run <files>`, `vp run check <paths>`, `vp run knip:check`, `vp run lint:mobile`.
 - `apps/web` uses real Chromium (`*.browser.test.{ts,tsx}`) for DOM/React tests (no jsdom) and Node for `*.test.ts`.
-- Typechecking uses `effect-tsgo tsrs --noEmit` (`@effect/tsgo`), not `typescript` (except `apps/marketing` for Astro). On Windows, open the workspace through WSL for VS Code's `.vscode/tsdk/tsgo`.
+- `vp run check` is the one static check: format, lint, type errors and the Effect rules in Oxlint's type-aware pass, plus `astro check` for `apps/marketing`. Pass paths to check part of the workspace. It runs `effect-tsgo vp check`, the Effect build of Oxlint; stock `vp lint` and `vp check` reject the config's `effecttsgo` plugin. On Windows, open the workspace through WSL for VS Code's `.vscode/tsdk/tsgo`.
 
 ## Desktop artifacts
 
@@ -112,7 +112,8 @@ WSL support also requires passing the Linux CLI archive via `--wsl-runtime`; see
 
 Where Scient differs from the T3 text above:
 
-- **Remotes.** `origin` is `ScientFactory/scient-desktop` on GitHub; the official T3 repository is
+- **Remotes.** Clone `https://github.com/ScientFactory/scient-desktop.git`, not the T3 URL in
+  First checkout. `origin` is `ScientFactory/scient-desktop` on GitHub; the official T3 repository is
   the fetch-only `upstream` remote with push URL `DISABLED`. Do not point either at the forge
   mirror: it helps read-only upstream research but carries none of Scient's issues, reviews, CI or
   release authority ([AGENTS.md](../../AGENTS.md#git-upstream-and-delivery)).
@@ -138,6 +139,6 @@ Where Scient differs from the T3 text above:
   support lives in `*.testkit.ts` modules, outside product brand checks. Before concurrent desktop
   suites, run `pnpm --filter @t3tools/desktop exec install-electron` so workers do not race
   Electron's lazy installer.
-- **Final gate.** Scient's local verification gate is in [AGENTS.md](../../AGENTS.md#verification);
-  hosted CI lanes, shards and selectors are in [CI gates](../internals/ci.md). Release signing
+- **Checks.** What to run locally is in [AGENTS.md](../../AGENTS.md#verification); hosted CI
+  lanes, shards and selectors are in [CI gates](../internals/ci.md). Release signing
   and WSL payloads follow the [Scient release runbook](./scient-release.md).

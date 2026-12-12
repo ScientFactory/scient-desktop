@@ -1,7 +1,8 @@
 # Scient Mobile
 
 > [!NOTE]
-> Scient's phone app is not released yet. This guide covers building it from source;
+> [Download Scient for iPhone, iPad or Android](https://scientfactory.com/mobile/).
+> This guide covers building it from source.
 > [Mobile release](../../docs/operations/mobile-release.md) covers accounts, store builds and
 > the switch that turns the release workflows on.
 

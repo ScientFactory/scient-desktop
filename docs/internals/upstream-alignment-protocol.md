@@ -26,9 +26,9 @@ mobile activation, or a product-policy change.
 7. Simplicity means one truthful path. Avoid compatibility hacks, mount-time side effects, duplicate
    state owners, provider behavior forced into an unsuitable shared base, and explanatory UI for
    actions that do not exist.
-8. Evidence can improve the plan. This protocol is a strong default, not permission to ignore the
-   actual range. If implementation evidence invalidates a decision, stop, explain it, and update the
-   protocol through review rather than working around it.
+8. Adapt the implementation to the actual range. If evidence rules out the planned approach,
+   explain what changed and how the alternative preserves the required behavior. If a product
+   decision must change, pause that part for the owner's decision.
 9. Agents get at least the access T3 gives them, and T3's own limits stay. When T3 loosens a limit,
    Scient loosens it in the same alignment. This covers permission modes, projects, linked machines,
    tool grants, approval prompts and agent instructions. A limit stricter than T3's needs a recorded
@@ -44,8 +44,8 @@ mobile activation, or a product-policy change.
 Align once a day: one batch up to the official tip at the time it starts, with one owner and one
 open alignment at a time. Each alignment costs about the same review and CI work whatever its size
 up to a few hundred commits, so more frequent alignments mostly add sessions. A fix upstream ships
-for security, data loss or a broken release aligns at once, on its own. Ranges past about 300
-commits took 36–44 hours to land; split them at a reviewed boundary instead.
+for security, data loss or a broken release aligns at once, on its own. Use review cost and dependencies to choose where to split a large range. As a guide,
+past ranges over about 300 commits took 36–44 hours to land.
 
 ## 1. Freeze exact boundaries
 
@@ -56,8 +56,8 @@ Before mutation:
   local `main` only when its checkout is clean and that move is safe. A dirty or independently used
   local `main` must remain untouched and must not block an isolated alignment;
 - fetch `origin` and the official `upstream` remote, and verify upstream's push URL is `DISABLED`;
-- read `AGENTS.md`, `UPSTREAM.md`, `upstream-state.json`, the D4 bootstrap record, and the latest
-  dated alignment receipt;
+- read `AGENTS.md`, the update procedure and affected Scient decisions in `UPSTREAM.md`,
+  `upstream-state.json`, the D4 bootstrap record and the latest dated alignment receipt;
 - record the owned base, previous `integrationBase`, exact upstream target, commit count, tag
   relationship, and branch name; and
 - create a dedicated short-lived worktree and `codex/` branch from the exact owned base.
@@ -240,7 +240,8 @@ Every alignment explicitly reviews:
   `apps/server/src/mcp/scientToolFacts.snapshot.json` with
   `vp test run apps/server/src/mcp/ScientToolFacts.test.ts -u` and review each changed entry;
 - agent limits (principle 9): compare Scient's access checks, tool grants, approval prompts and agent
-  instructions with T3's, including any the range loosens. Check Scient-only tools the range touches
+  instructions with T3's, including any the range loosens. Distinguish a tool preference
+  from a permission boundary. Check what agents receive through each affected provider. Check Scient-only tools the range touches
   for limits people don't have. List each stricter limit in the receipt, with the owner's decision.
   Remove any without a decision, unless an `AGENTS.md` exception applies or `UPSTREAM.md` lists it
   as waiting for the owner. Report each exception to the owner with its evidence. If removal needs a check first, report that check and the next step;
@@ -496,39 +497,16 @@ Use an existing generic variant when it preserves behavior. Put genuinely reusab
 small shared variant or size; keep feature-specific composition feature-owned. Check focus,
 disabled, responsive, pointer, and dark/light behavior when visuals change.
 
-After the upstream merge, expected owned-main catch-up, and code composition stabilize, run the
-complete local gate once using the repository versions of Node and pnpm:
+Follow [Verification](../../AGENTS.md#verification) and run `pnpm brand:check`.
+Use hosted CI for equivalent coverage. Choose additional local checks for risks the
+merge introduces or coverage CI lacks, such as native startup on the affected OS.
+For a broader local run, [`pnpm alignment:gates`](./scripts.md#alignment-gates-and-receipt-facts)
+isolates the checks from live profiles. Use `--only` to select a subset.
 
-```text
-pnpm exec vp fmt --check
-pnpm exec vp lint --report-unused-disable-directives
-pnpm run knip:check
-pnpm run typecheck
-pnpm run test
-pnpm run build
-pnpm run test:desktop-smoke
-pnpm run brand:check
-git diff --cached --check
-git diff --check
-```
-
-`pnpm alignment:gates` runs this list without the desktop host's live-profile variables,
-continues past failures and prints the receipt table. Its test gate runs every package even
-when one fails and runs the server files in parallel, then reruns a few failed server files
-alone as a diagnostic. Full runs from different worktrees queue behind one lock. Its typecheck includes workspace Vite
-tasks, but a failed aggregate can leave packages unscheduled; record task coverage and qualify
-missing packages separately ([details](./scripts.md#alignment-gates-and-receipt-facts)). On Windows,
-where the repository-wide aggregate is not yet a supported local lane, record the test row as
-"not run — hosted test qualification pending" and cite the hosted result for the pushed
-candidate; that result does not establish Windows-wide test compatibility.
-
-Record the checked revision and results. If later edits change only maintainer documentation or
-formatting, reuse unaffected runtime-test evidence after inspecting the exact diff. For code,
-fixtures, generated inputs, contracts, or dependencies, rerun the checks those edits can affect;
-shared contracts and test setup commonly require wider requalification. Diagnose a single failed
-or load-sensitive lane before rerunning the entire matrix, and report a partial aggregate result
-honestly. Hosted CI still checks the final pushed revision. This ordering does not remove any final
-gate or replace behavioral, visual, or protected-seam review.
+Investigate failures. Record the revision, results and gaps, including skipped packages
+or platforms. After a fix, repeat the checks it could affect. Shared contracts, test
+setup and dependency changes can warrant a wider run. Required CI checks must pass
+on the final candidate.
 
 The four Scient seam commands now share one snapshot/diff implementation and their existing
 manifests. During composition, run

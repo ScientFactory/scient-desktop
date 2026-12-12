@@ -40,7 +40,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
@@ -230,6 +229,18 @@ const RELAY_AGENT_ACTIVITY_HEARTBEAT_INTERVAL_MS = 4 * 60 * 1000;
 // Waiting phases are left out: Android keys alerts by phase and time, so a fresh time would re-alert.
 function isHeartbeatPhase(phase: RelayAgentActivityState["phase"] | undefined): boolean {
   return phase === "starting" || phase === "running";
+}
+
+function isWaitingPhase(phase: RelayAgentActivityState["phase"] | undefined): boolean {
+  return phase === "waiting_for_approval" || phase === "waiting_for_input";
+}
+
+// The same wait reads the same apart from the project title, which a rename changes.
+function waitIdentity(
+  state: RelayAgentActivityState,
+  subagentRequest: SubagentRequestAwareness | null,
+): string {
+  return agentAwarenessPublishIdentity({ ...state, projectTitle: "" }, subagentRequest);
 }
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
@@ -580,6 +591,12 @@ export const make = Effect.gen(function* () {
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
+  // A project rename emits no thread event, so the sweep re-reads waiting threads. The thread's time
+  // can move without a new wait, so a rename keeps the published time and Android does not re-alert.
+  const publishedWaitByThread = new Map<
+    ThreadId,
+    { readonly identity: string; readonly updatedAt: string }
+  >();
   // Android keys alerts by phase and time, so a child's unchanged request keeps
   // its first alert time through parent renames, relinks and the parent's own requests.
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
@@ -619,7 +636,7 @@ export const make = Effect.gen(function* () {
     HttpApiClient.make(RelayApi, {
       baseUrl: relayConfig.url,
       transformClient: relayEnvironmentClient(relayConfig.environmentCredential),
-    }).pipe(Effect.provide(FetchHttpClient.layer));
+    });
 
   let cachedRelayClient: Effect.Success<ReturnType<typeof makeRelayClient>> | undefined;
   // SCIENT-FORK:START — Scient Accounts: a publish begun on an older connection doesn't stand for the new one.
@@ -750,6 +767,7 @@ export const make = Effect.gen(function* () {
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
     heartbeatDueByWorkingThread.clear();
+    publishedWaitByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
 
@@ -998,6 +1016,7 @@ export const make = Effect.gen(function* () {
         if (stale()) return yield* publishAgain(threadId);
         // SCIENT-FORK:END
         heldCompletions.delete(threadId);
+        publishedWaitByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
           new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
@@ -1025,12 +1044,17 @@ export const make = Effect.gen(function* () {
 
     const childRequestId = snapshot.subagentWait?.requestId;
     const childAlert = childAlertByThread.get(threadId);
+    const publishedWait = publishedWaitByThread.get(threadId);
     const projectedState =
       snapshot.state !== null &&
       childRequestId !== undefined &&
       childAlert?.requestId === childRequestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
-        : snapshot.state;
+        : snapshot.state !== null &&
+            publishedWait !== undefined &&
+            publishedWait.identity === waitIdentity(snapshot.state, snapshot.subagentWait)
+          ? { ...snapshot.state, updatedAt: publishedWait.updatedAt }
+          : snapshot.state;
     // A fresh time makes the relay push again, which renews the activity's stale date.
     const state =
       heartbeatDue && projectedState !== null
@@ -1067,6 +1091,14 @@ export const make = Effect.gen(function* () {
       heartbeatDueByWorkingThread.set(threadId, false);
     } else {
       heartbeatDueByWorkingThread.delete(threadId);
+    }
+    if (state !== null && isWaitingPhase(state.phase)) {
+      publishedWaitByThread.set(threadId, {
+        identity: waitIdentity(state, snapshot.subagentWait),
+        updatedAt: state.updatedAt,
+      });
+    } else {
+      publishedWaitByThread.delete(threadId);
     }
     // SCIENT-FORK:START — Scient Accounts: recorded only while its connection is still the current one.
     yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
@@ -1430,7 +1462,13 @@ export const make = Effect.gen(function* () {
                 // Marked before any enqueue yields, so a thread that finishes meanwhile stays gone.
                 const threadIds = [...heartbeatDueByWorkingThread.keys()];
                 for (const threadId of threadIds) heartbeatDueByWorkingThread.set(threadId, true);
-                return Effect.forEach(threadIds, enqueueThreadPublish, { discard: true });
+                return Effect.forEach(
+                  [...threadIds, ...publishedWaitByThread.keys()],
+                  enqueueThreadPublish,
+                  {
+                    discard: true,
+                  },
+                );
               }),
             ),
             Effect.catchCause((cause) =>

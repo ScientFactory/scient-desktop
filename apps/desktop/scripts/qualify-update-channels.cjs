@@ -16,6 +16,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const semver = requireScient("semver");
+const { HttpError } = requireScient("builder-util-runtime");
 const libraryVersion = requireScient("./package.json").version;
 process.env.TEST_UPDATER_ARCH = "x64";
 
@@ -57,7 +58,9 @@ async function feedCase({
         // Stable releases carry latest manifests only. Beta releases carry beta manifests only.
         const manifest = options.path.split("/").at(-1);
         if (!tag.includes("-") && manifest.startsWith("beta"))
-          throw new Error("synthetic missing beta manifest on stable release");
+          // GitHub answers a missing release asset with 404, which the updater reads as a
+          // missing channel file and may fall back from.
+          throw new HttpError(404, "synthetic missing beta manifest on stable release");
         return `version: ${tag.slice(1)}\nfiles: []\nreleaseName: Synthetic ${tag}\nreleaseNotes: Synthetic notes\n`;
       }
       throw new Error("Unexpected synthetic request: " + options.path);

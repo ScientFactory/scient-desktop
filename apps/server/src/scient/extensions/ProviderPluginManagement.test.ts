@@ -9,6 +9,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 
@@ -325,60 +326,47 @@ describe("ProviderPluginManagement uninstall", () => {
   );
 });
 
-/**
- * A sign-in seam that counts every provider process, both the one each
- * validation opens and the one each sign-in keeps, and lets tests hold each
- * phase.
- */
 const makeSignInGeneration = Effect.fn("makeSignInGeneration")(function* (options?: {
-  readonly holdValidation?: Effect.Effect<void>;
   readonly holdStart?: Effect.Effect<void>;
   readonly holdClose?: Effect.Effect<void>;
   readonly authorizationUrl?: string;
 }) {
   const processes = yield* Ref.make({ opened: 0, closed: 0 });
-  const validations = yield* Ref.make({ opened: 0, closed: 0 });
-  const live = yield* Ref.make({ now: 0, peak: 0 });
-  const completions = yield* Ref.make<
-    ReadonlyArray<Deferred.Deferred<void, ProviderPluginActionFailure>>
-  >([]);
-  const openProcess = (counter: typeof processes, holdClose: Effect.Effect<void>) =>
-    Effect.acquireRelease(
-      Ref.update(counter, (count) => ({ ...count, opened: count.opened + 1 })).pipe(
-        Effect.andThen(
-          Ref.update(live, ({ now, peak }) => ({ now: now + 1, peak: Math.max(peak, now + 1) })),
-        ),
-      ),
-      () =>
-        holdClose.pipe(
-          Effect.andThen(Ref.update(counter, (count) => ({ ...count, closed: count.closed + 1 }))),
-          Effect.andThen(Ref.update(live, ({ now, peak }) => ({ now: now - 1, peak }))),
-        ),
-    );
+  const started = yield* Queue.unbounded<void>();
+  // The worker closes the process before releasing its slot and deciding whether to refresh.
+  const closing = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+  const completions =
+    yield* Queue.unbounded<Deferred.Deferred<void, ProviderPluginActionFailure>>();
   const generation = yield* makeGeneration({
-    readMcpServer: ({ serverName }) =>
-      Effect.gen(function* () {
-        yield* openProcess(validations, Effect.void);
-        yield* options?.holdValidation ?? Effect.void;
-        return baseProvider.mcpServers?.find((server) => server.name === serverName);
-      }).pipe(Effect.scoped),
     startMcpSignIn: () =>
       Effect.gen(function* () {
-        yield* openProcess(processes, options?.holdClose ?? Effect.void);
+        yield* Effect.acquireRelease(
+          Ref.update(processes, (count) => ({ ...count, opened: count.opened + 1 })),
+          () =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(closing, yield* Effect.fiber);
+              yield* options?.holdClose ?? Effect.void;
+              yield* Ref.update(processes, (count) => ({ ...count, closed: count.closed + 1 }));
+            }),
+        );
+        yield* Queue.offer(started, undefined);
         yield* options?.holdStart ?? Effect.void;
         const completed = yield* Deferred.make<void, ProviderPluginActionFailure>();
-        yield* Ref.update(completions, (all) => [...all, completed]);
+        yield* Queue.offer(completions, completed);
         return {
           authorizationUrl: options?.authorizationUrl ?? "https://auth.example.com/authorize",
           waitForCompletion: Deferred.await(completed),
         } satisfies ProviderMcpSignInAttempt;
       }),
   });
-  return { ...generation, processes, validations, live, completions };
-});
-
-const settle = Effect.fn("settle")(function* () {
-  for (let attempt = 0; attempt < 200; attempt++) yield* Effect.yieldNow;
+  return {
+    ...generation,
+    processes,
+    nextCompletion: Queue.take(completions),
+    started: Queue.take(started),
+    closing: Deferred.await(closing),
+    settled: Deferred.await(closing).pipe(Effect.flatMap(Fiber.await)),
+  };
 });
 
 describe("ProviderPluginManagement MCP sign-in", () => {
@@ -392,9 +380,8 @@ describe("ProviderPluginManagement MCP sign-in", () => {
         assert.deepStrictEqual(yield* Ref.get(generation.processes), { opened: 1, closed: 0 });
         assert.strictEqual(yield* Ref.get(refreshes), 0);
 
-        const [completed] = yield* Ref.get(generation.completions);
-        yield* Deferred.succeed(completed!, undefined);
-        yield* settle();
+        yield* Deferred.succeed(yield* generation.nextCompletion, undefined);
+        yield* generation.settled;
         assert.deepStrictEqual(yield* Ref.get(generation.processes), { opened: 1, closed: 1 });
         assert.strictEqual(yield* Ref.get(refreshes), 1);
       }),
@@ -408,10 +395,16 @@ describe("ProviderPluginManagement MCP sign-in", () => {
         const generation = yield* makeSignInGeneration({ holdStart: Deferred.await(startGate) });
         const { management } = yield* makeHarness({ actions: generation.actions });
         // Forked from this fiber, so every start runs concurrently and stays alive.
+        const refusedWhileStarting = yield* Deferred.make<void>();
         const starts = yield* Effect.forEach(serverNames, (name) =>
-          management.act(signIn(name)).pipe(Effect.exit, Effect.forkChild),
+          management.act(signIn(name)).pipe(
+            Effect.tapError(() => Deferred.succeed(refusedWhileStarting, undefined)),
+            Effect.exit,
+            Effect.forkChild,
+          ),
         );
-        yield* settle();
+        for (let i = 0; i < MAX_PENDING_PROVIDER_MCP_SIGN_INS; i++) yield* generation.started;
+        yield* Deferred.await(refusedWhileStarting);
         assert.strictEqual(
           (yield* Ref.get(generation.processes)).opened,
           MAX_PENDING_PROVIDER_MCP_SIGN_INS,
@@ -426,9 +419,8 @@ describe("ProviderPluginManagement MCP sign-in", () => {
         );
 
         // Completing one frees its slot for the refused server.
-        const [first] = yield* Ref.get(generation.completions);
-        yield* Deferred.succeed(first!, undefined);
-        yield* settle();
+        yield* Deferred.succeed(yield* generation.nextCompletion, undefined);
+        yield* generation.settled;
         const refusedName = serverNames[exits.findIndex(Exit.isFailure)]!;
         yield* management.act(signIn(refusedName));
         assert.strictEqual(
@@ -442,7 +434,6 @@ describe("ProviderPluginManagement MCP sign-in", () => {
   it.effect("frees the slot and the process when a start fails or is cancelled", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const startGate = yield* Deferred.make<void>();
         const unusable = yield* makeSignInGeneration({ authorizationUrl: "javascript:alert(1)" });
         const failing = yield* makeHarness({ actions: unusable.actions });
         for (const name of serverNames) {
@@ -455,11 +446,11 @@ describe("ProviderPluginManagement MCP sign-in", () => {
           closed: serverNames.length,
         });
 
-        const slow = yield* makeSignInGeneration({ holdStart: Deferred.await(startGate) });
+        const slow = yield* makeSignInGeneration({ holdStart: Effect.never });
         const cancelling = yield* makeHarness({ actions: slow.actions });
         for (const name of serverNames) {
           const start = yield* cancelling.management.act(signIn(name)).pipe(Effect.forkChild);
-          yield* settle();
+          yield* slow.started;
           yield* Fiber.interrupt(start);
         }
         assert.deepStrictEqual(yield* Ref.get(slow.processes), {
@@ -478,7 +469,7 @@ describe("ProviderPluginManagement MCP sign-in", () => {
         yield* management.act(signIn("notion"));
         yield* management.act(signIn("notion"));
         assert.deepStrictEqual(yield* Ref.get(generation.processes), { opened: 2, closed: 1 });
-        yield* settle();
+        yield* generation.settled;
         // A replaced attempt is not a completed sign-in.
         assert.strictEqual(yield* Ref.get(refreshes), 0);
       }),
@@ -489,22 +480,19 @@ describe("ProviderPluginManagement MCP sign-in", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const closeGate = yield* Deferred.make<void>();
-        let holdClose = true;
-        const generation = yield* makeSignInGeneration({
-          holdClose: Effect.suspend(() => (holdClose ? Deferred.await(closeGate) : Effect.void)),
-        });
+        const generation = yield* makeSignInGeneration({ holdClose: Deferred.await(closeGate) });
         const { management, serviceScope } = yield* makeHarness({ actions: generation.actions });
         yield* management.act(signIn("notion"));
 
         // The replacement waits while the older process shuts down slowly.
         const replacing = yield* management.act(signIn("notion")).pipe(Effect.forkChild);
-        yield* settle();
-        const interrupting = yield* Fiber.interrupt(replacing).pipe(Effect.forkChild);
-        yield* settle();
-        holdClose = false;
+        yield* generation.closing;
+        const interrupting = yield* Fiber.interrupt(replacing).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
         yield* Deferred.succeed(closeGate, undefined);
         yield* Fiber.join(interrupting);
-        yield* settle();
+        yield* generation.settled;
         const afterInterrupt = yield* Ref.get(generation.processes);
         assert.strictEqual(afterInterrupt.opened, afterInterrupt.closed);
 
@@ -524,7 +512,7 @@ describe("ProviderPluginManagement MCP sign-in", () => {
         const { management, refreshes } = yield* makeHarness({ actions: generation.actions });
         yield* management.act(signIn("notion"));
         yield* generation.retire;
-        yield* settle();
+        yield* generation.settled;
         assert.deepStrictEqual(yield* Ref.get(generation.processes), { opened: 1, closed: 1 });
         assert.strictEqual(yield* Ref.get(refreshes), 0);
         // A retired generation starts nothing new.

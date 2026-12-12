@@ -211,7 +211,14 @@ export default mergeConfig(
       fileParallelism: false,
       sequence: { sequencer: WeightedShardSequencer },
       projects: [
-        { extends: true, test: { name: "server-isolated", exclude: pureUnitFiles } },
+        {
+          extends: true,
+          test: {
+            name: "server-isolated",
+            include: baseTestConfig.include ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
+            exclude: pureUnitFiles,
+          },
+        },
         {
           extends: true,
           test: {

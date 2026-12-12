@@ -1,4 +1,4 @@
-import { render as _fixtureRender, act } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import type {
   EnvironmentId,
   ScientSourcesOverviewResult,
@@ -68,38 +68,15 @@ function overviewWith(sourceIds: ReadonlyArray<string>): ScientSourcesOverviewRe
   };
 }
 
-interface HookProbe {
-  overview: ScientSourcesOverviewResult | null;
-  preflight: ScientSourcesPreflightResult | null;
-  busy: boolean;
-  importing: boolean;
-  overviewLoading: boolean;
-  error: string | null;
-  retryError: ReturnType<typeof useScientSources>["retryError"];
-  overviewError: string | null;
-  reloadOverview: () => Promise<unknown>;
-  previewImport: (itemKeys: ReadonlyArray<string>) => Promise<unknown>;
-  selectZoteroScope: ReturnType<typeof useScientSources>["selectZoteroScope"];
-  importZoteroScope: ReturnType<typeof useScientSources>["importZoteroScope"];
-  importReferenceFile: ReturnType<typeof useScientSources>["importReferenceFile"];
-  uploadLocalFiles: ReturnType<typeof useScientSources>["uploadLocalFiles"];
-  operation: ReturnType<typeof useScientSources>["operation"];
-  selectScope: ReturnType<typeof useScientSources>["selectScope"];
-  loadSource: ReturnType<typeof useScientSources>["loadSource"];
-  sourceDetails: ReturnType<typeof useScientSources>["sourceDetails"];
-}
+type HookProbe = ReturnType<typeof useScientSources>;
 
 async function withMountedHook(
-  _fixture: _Fixture,
   run: (
     probe: { current: HookProbe },
     controls: { rerender: (nextRoot: string) => Promise<void> },
   ) => Promise<void>,
 ): Promise<void> {
-  const appRoot = _fixture.stack.use(
-    await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-  );
-  const probe = { current: { overview: null } as HookProbe };
+  const probe: { current: HookProbe } = { current: null! };
 
   function Harness(props: { readonly projectRoot: string }) {
     const sources = useScientSources({ environmentId, root: props.projectRoot });
@@ -108,32 +85,23 @@ async function withMountedHook(
     }, [sources]);
     return null;
   }
-  const flush = async () => {
-    // The mocked fetch resolves on the microtask queue; drain enough turns
-    // for the response dispatch and the render it triggers to settle.
-    for (let turn = 0; turn < 10; turn += 1) {
-      await Promise.resolve();
-    }
-  };
-  try {
-    await act(async () => {
-      await appRoot.rerender(<Harness projectRoot="/project" />);
-      await flush();
+  // The project is passed directly to the hook.
+  await using screen = await render(<Harness projectRoot="/project" />, { router: false });
+  const ready = () =>
+    vi.waitFor(() => {
+      expect(probe.current.overview).not.toBeNull();
+      expect(probe.current.overviewLoading).toBe(false);
     });
-    await run(probe, {
-      rerender: async (nextRoot) => {
-        await act(async () => {
-          await appRoot.rerender(<Harness projectRoot={nextRoot} />);
-          await flush();
-        });
-      },
-    });
-  } finally {
-    await act(async () => await appRoot.unmount());
-  }
+  await ready();
+  await run(probe, {
+    rerender: async (nextRoot) => {
+      await screen.rerender(<Harness projectRoot={nextRoot} />);
+      await ready();
+    },
+  });
 }
 
-async function _setupFixture0(_fixture: _Fixture) {
+function setup() {
   mocks.readScientSources.mockReset();
   mocks.preflightZoteroItems.mockReset();
   mocks.importScientSourcesFile.mockReset();
@@ -142,8 +110,7 @@ async function _setupFixture0(_fixture: _Fixture) {
 
 describe("useScientSources mounted behavior", () => {
   it("runs a reference file import to the end and counts entries already in the Library", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
 
     mocks.readScientSources.mockResolvedValue(overviewWith([]));
     const operation = (state: "pending" | "imported", running: boolean) => ({
@@ -182,7 +149,7 @@ describe("useScientSources mounted behavior", () => {
     });
     mocks.advanceSourcesImport.mockResolvedValue(operation("imported", false));
 
-    await withMountedHook(_fixture, async (probe) => {
+    await withMountedHook(async (probe) => {
       let result: Awaited<ReturnType<HookProbe["importReferenceFile"]>> = null;
       await act(async () => {
         result = await probe.current.importReferenceFile(
@@ -200,8 +167,7 @@ describe("useScientSources mounted behavior", () => {
   });
 
   it("lists the Library view on request and imports from it without pinning here", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
 
     const scoped = (listed: "project" | "library", sourceIds: ReadonlyArray<string>) => ({
       ...overviewWith(sourceIds),
@@ -228,7 +194,7 @@ describe("useScientSources mounted behavior", () => {
       },
     });
 
-    await withMountedHook(_fixture, async (probe) => {
+    await withMountedHook(async (probe) => {
       expect(mocks.readScientSources).toHaveBeenLastCalledWith(
         environmentId,
         "/project",
@@ -259,8 +225,7 @@ describe("useScientSources mounted behavior", () => {
   });
 
   it("sends the revision it holds and keeps its rows when the list is unchanged", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
 
     const full = {
       ...overviewWith(["one", "two"]),
@@ -272,7 +237,7 @@ describe("useScientSources mounted behavior", () => {
       .mockResolvedValueOnce({ ...overviewWith([]), revision: "rev-1", unchanged: true })
       .mockResolvedValueOnce({ ...overviewWith(["three"]), revision: "rev-2" });
 
-    await withMountedHook(_fixture, async (probe) => {
+    await withMountedHook(async (probe) => {
       expect(mocks.readScientSources).toHaveBeenLastCalledWith(
         environmentId,
         "/project",
@@ -304,8 +269,7 @@ describe("useScientSources mounted behavior", () => {
   });
 
   it("accepts the first import preflight after the initial context reset", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
 
     mocks.readScientSources.mockResolvedValue(overviewWith([]));
     mocks.preflightZoteroItems.mockResolvedValue({
@@ -344,7 +308,7 @@ describe("useScientSources mounted behavior", () => {
       ],
     } satisfies ScientSourcesPreflightResult);
 
-    await withMountedHook(_fixture, async (probe) => {
+    await withMountedHook(async (probe) => {
       let outcome: unknown;
       await act(async () => {
         outcome = await probe.current.previewImport(["zotero-item-1"]);
@@ -357,8 +321,7 @@ describe("useScientSources mounted behavior", () => {
   });
 
   it("sends the PDF of a paper already here to the import, to be added to it", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
     mocks.readScientSources.mockResolvedValue(overviewWith([]));
     const staged = (sourceKey: string, kind: "new" | "same-identifier") => ({
       item: {
@@ -413,7 +376,7 @@ describe("useScientSources mounted behavior", () => {
     mocks.beginLocalSourcesImport.mockReset().mockResolvedValue(operation);
     mocks.discardLocalSourcePdfs.mockReset().mockResolvedValue({ discarded: 0 });
 
-    await withMountedHook(_fixture, async (probe) => {
+    await withMountedHook(async (probe) => {
       await act(async () => {
         await probe.current.uploadLocalFiles([
           new File(["%PDF-1.7"], "fresh.pdf", { type: "application/pdf" }),
@@ -429,27 +392,23 @@ describe("useScientSources mounted behavior", () => {
   });
 
   it("rejects a late overview from the previous project context", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
 
-    let releaseOldReload: ((value: ScientSourcesOverviewResult) => void) | undefined;
-    const oldReloadGate = new Promise<ScientSourcesOverviewResult>((resolve) => {
-      releaseOldReload = resolve;
-    });
+    const oldReloadGate = Promise.withResolvers<ScientSourcesOverviewResult>();
     mocks.readScientSources
       .mockResolvedValueOnce(overviewWith(["project-a"]))
-      .mockImplementationOnce(() => oldReloadGate)
+      .mockReturnValueOnce(oldReloadGate.promise)
       .mockResolvedValueOnce(overviewWith(["project-b"]));
 
-    await withMountedHook(_fixture, async (probe, controls) => {
+    await withMountedHook(async (probe, controls) => {
       let oldReload: Promise<unknown> | undefined;
       await act(async () => {
         oldReload = probe.current.reloadOverview();
-        await Promise.resolve();
       });
+      expect(probe.current.overviewLoading).toBe(true);
       await controls.rerender("/project-b");
       await act(async () => {
-        releaseOldReload?.(overviewWith(["stale-project-a"]));
+        oldReloadGate.resolve(overviewWith(["stale-project-a"]));
         await oldReload;
       });
 
@@ -461,8 +420,7 @@ describe("useScientSources mounted behavior", () => {
   });
 
   it("reads the list without marking work busy, and a read cannot end an import's busy", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
 
     const read = Promise.withResolvers<ScientSourcesOverviewResult>();
     const preflight = Promise.withResolvers<ScientSourcesPreflightResult>();
@@ -472,7 +430,7 @@ describe("useScientSources mounted behavior", () => {
       .mockResolvedValue(overviewWith(["one"]));
     mocks.preflightZoteroItems.mockImplementationOnce(() => preflight.promise);
 
-    await withMountedHook(_fixture, async (probe) => {
+    await withMountedHook(async (probe) => {
       let reload: Promise<unknown> | undefined;
       await act(async () => {
         reload = probe.current.selectScope("library");
@@ -504,8 +462,7 @@ describe("useScientSources mounted behavior", () => {
   });
 
   it("tries Import all again as the same import, so one already begun goes on", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
 
     mocks.readScientSources.mockResolvedValue(overviewWith([]));
     mocks.readZoteroLibrary.mockResolvedValue({
@@ -521,7 +478,7 @@ describe("useScientSources mounted behavior", () => {
     mocks.beginZoteroScopeImport.mockRejectedValueOnce(new Error("The connection was lost."));
     mocks.beginZoteroScopeImport.mockRejectedValueOnce(new Error("Still offline."));
 
-    await withMountedHook(_fixture, async (probe) => {
+    await withMountedHook(async (probe) => {
       await act(async () => {
         await probe.current.selectZoteroScope({ kind: "library" });
       });
@@ -539,8 +496,7 @@ describe("useScientSources mounted behavior", () => {
   });
 
   it("revalidates Library source details when reopened even if revision and pin state are unchanged", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
+    setup();
 
     const libraryOverview = {
       ...overviewWith(["one"]),
@@ -597,7 +553,7 @@ describe("useScientSources mounted behavior", () => {
         ],
       });
 
-    await withMountedHook(_fixture, async (probe) => {
+    await withMountedHook(async (probe) => {
       await act(async () => {
         await probe.current.loadSource("one");
       });
@@ -618,20 +574,3 @@ describe("useScientSources mounted behavior", () => {
     });
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    stack,
-    cleanup,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

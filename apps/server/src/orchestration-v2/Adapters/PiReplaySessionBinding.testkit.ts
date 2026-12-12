@@ -333,6 +333,10 @@ function reconcilePiSimpleSettleTail(input: {
 const recordedPiSchedules: Readonly<
   Record<string, { readonly digest: string; readonly states: ReadonlyArray<number> }>
 > = {
+  pi_late_extension_output: {
+    digest: "bfdd5ab7d4523541247bb44685fab060b6e735199b2db8c97b981d7e39241d06",
+    states: [41, 75],
+  },
   multi_turn: {
     digest: "ff4d9816808398c07daa988990fcc85b08851c97a68f5d4524c3980413cecc26",
     states: [41, 74],

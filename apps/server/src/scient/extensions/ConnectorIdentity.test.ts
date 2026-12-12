@@ -6,12 +6,12 @@ import { connectorRecordIdentity, settingsServerIdentity } from "./ConnectorIden
 import { ConnectorRecord } from "./connectors/ConnectorStateStore.ts";
 
 const decodeRecord = Schema.decodeUnknownSync(ConnectorRecord);
-const connector = (url: string, auth: unknown = { type: "none" }) =>
+const connector = (url: string, auth: unknown = { type: "none" }, name = "service") =>
   connectorRecordIdentity(
     decodeRecord({
-      connectorId: "con_abcdefgh",
-      serverName: "service",
-      displayName: "Service",
+      connectorId: `con_${name}00000000`,
+      serverName: name,
+      displayName: name,
       url,
       source: { type: "url" },
       auth,
@@ -59,8 +59,10 @@ describe("ConnectorIdentity", () => {
 
   it("matches connectors only when they use the same credential", () => {
     const url = "https://mcp.example.com/mcp";
-    expect(connector(url, bound("secret:a"))).toBe(connector(url, bound("secret:a")));
-    expect(connector(url, bound("secret:a"))).not.toBe(connector(url, bound("secret:b")));
-    expect(connector(url, bound("secret:a"))).not.toBe(connector(url));
+    const identity = connector(url, bound("secret:a"));
+    expect(identity).toBeDefined();
+    expect(connector(url, bound("secret:a"), "second")).toBe(identity);
+    expect(connector(url, bound("secret:b"))).not.toBe(identity);
+    expect(connector(url)).not.toBe(identity);
   });
 });

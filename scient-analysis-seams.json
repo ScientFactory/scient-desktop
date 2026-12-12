@@ -199,6 +199,11 @@
       "purpose": "Offer result package verification in the active Compute environment."
     },
     {
+      "path": "apps/web/src/components/ChatMarkdown.tsx",
+      "anchor": "requestActiveSurfaceDeparture(",
+      "purpose": "Settle pending file saves before a chat link opens its turn in the changes panel."
+    },
+    {
       "path": "apps/web/src/components/ChatView.tsx",
       "anchor": "ScientRightPanelContent",
       "purpose": "Mount Scient artifacts and compute in the inherited right panel; useScientBrowserPresentation consumes fresh browser reveal intents and suppresses only the matching browser surface."
