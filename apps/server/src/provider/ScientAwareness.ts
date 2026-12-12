@@ -53,8 +53,8 @@ Fetch papers with \`${tools.name("scient_paper_get")}\` first (find DOI/link for
 
 const buildScientConnectorsAwareness = (tools: ScientToolProjection): string =>
   `## Scient connectors
-Honor explicit tool choices. Try existing access for the same account and target first (CLI, tool or \`${tools.name("scient_accounts_list")}\` then \`${tools.name("scient_account_request")}\`). Check writes before retrying.
-Find via \`${tools.name("scient_connector_list")}\`, add via \`${tools.name("scient_connector_add")}\` or offer to build. Offer fixes via \`${tools.name("scient_connector_copy")}\`. If needed, use \`${tools.name("scient_connector_control")}\` with \`sign-in\` for the user to finish. Approval isn't sign-in. Don't repeat pending or failed sign-ins until access changes.`;
+Honor tool choices. First try existing access to the same account and target (CLI, tool or \`${tools.name("scient_accounts_list")}\` then \`${tools.name("scient_account_request")}\`). Check writes before retrying.
+Find via \`${tools.name("scient_connector_list")}\`, add via \`${tools.name("scient_connector_add")}\` or offer to build. Offer fixes via \`${tools.name("scient_connector_copy")}\`. For signed-out connectors or MCP servers use \`${tools.name("scient_connector_control")}\` with \`sign-in\`. Approval isn't signing in. Don't repeat pending or failed sign-ins until access changes.`;
 
 /**
  * Included with Library access, so literature work starts in the Library rather than on the web.
