@@ -7,6 +7,7 @@ import {
   accountServiceForApp,
   installedAccountServices,
   accountServiceRoutes,
+  serviceInventoryRead,
   isAccountRoute,
   isAccountServiceStoreEntry,
   nextAccountServiceStep,
@@ -441,4 +442,40 @@ describe("account services", () => {
       isAccountServiceStoreEntry(entry("figma@antigravity-plugins-partners", "figma", "Figma")),
     ).toBe(false);
   });
+});
+
+it("requires evidence from the relevant field before offering setup", () => {
+  const missing = { ...codex, mcpServers: [] };
+  const store = service("imessage");
+  const routes = accountServiceRoutes(
+    store,
+    [missing, { ...claude(false), plugins: [] }],
+    serviceInventoryRead("partial"),
+  );
+  expect(routes.map((route) => route.state)).toEqual(["unavailable", "add"]);
+  expect(nextAccountServiceStep(routes)?.family).toBe("claude-store");
+  expect(accountServiceRoutes(store, [missing], serviceInventoryRead("checking"))[0]?.state).toBe(
+    "checking",
+  );
+  const gmailRoutes = accountServiceRoutes(
+    gmail,
+    [{ ...codex, plugins: [] }, claude(true)],
+    serviceInventoryRead("partial"),
+  );
+  expect(gmailRoutes.map((route) => route.state)).toEqual(["unavailable", "connected"]);
+  expect(nextAccountServiceStep(gmailRoutes)).toBeUndefined();
+  expect(
+    accountServiceRoutes(
+      gmail,
+      [{ ...codex, mcpServers: [], plugins: [] }],
+      serviceInventoryRead("error"),
+    )[0]?.state,
+  ).toBe("unavailable");
+  expect(
+    accountServiceRoutes(
+      gmail,
+      [{ ...codex, mcpServers: [], plugins: [] }],
+      serviceInventoryRead("partial"),
+    )[0]?.state,
+  ).toBe("connect");
 });

@@ -32,6 +32,7 @@ import {
   type AccountServiceRoute,
   accountServiceAudience,
   accountServiceRoutes,
+  serviceInventoryRead,
   isAccountRoute,
   NOT_SIGNED_IN_REASON,
   nextAccountServiceStep,
@@ -71,17 +72,17 @@ export function useAccountService(service: AccountService) {
   // A provider page the browser would not open, offered as a link instead.
   const [blocked, setBlocked] = useState<string | null>(null);
   // Each agent counts once its own inventory arrives; a slow one never holds the others back.
-  const finished = ["ready", "partial", "error"].includes(providerInventory.phase);
   const messages = useMessages();
   const routes = accountServiceRoutes(
     service,
     providerInventory.providers.length > 0 ? providerInventory.providers : providers,
-    (provider) => finished || provider.mcpServers !== undefined,
+    serviceInventoryRead(providerInventory.phase),
     messages,
   );
   const step = nextAccountServiceStep(routes);
   // A Claude plugin added for one agent reaches the others that load Claude's plugins too.
   const reread = () => {
+    if (providerInventory.readDenied) return;
     for (const route of routes)
       void act({
         environmentId,
@@ -106,6 +107,7 @@ export function useAccountService(service: AccountService) {
   };
   return {
     routes,
+    readDenied: providerInventory.readDenied,
     step,
     environmentId,
     /** The agents as last read, for an inline sign-in or install. */
@@ -190,6 +192,7 @@ const ROUTE_STATE_TEXT = {
   "sign-in": msg("Sign-in needed"),
   off: msg("Off in Codex"),
   checking: msg("Checking…"),
+  unavailable: msg("Unavailable"),
   update: msg("Update needed"),
   add: msg("Not added"),
   added: msg("Added"),
@@ -398,7 +401,7 @@ function AntigravityServiceRow({
     (entry.data?.installed
       ? provider.plugins?.find((item) => item.name === entry.data?.name)
       : undefined);
-  if (entry.error) return null;
+
   if (entry.data?.storeUnavailable) {
     // The live snapshot follows an update as it runs; the inventory's copy is an earlier read.
     const live = providers.find((item) => item.instanceId === route.instanceId) ?? provider;
@@ -432,14 +435,20 @@ function AntigravityServiceRow({
       </CardRow>
     );
   }
+  // Antigravity can answer through its store before the provider scan has plugins.
+  // Retry refreshes this entry, so its answer must be sufficient to recover the row.
   const state =
-    entry.data === null || entry.data.installationStateKnown === false
-      ? "checking"
-      : route.state === "add" && plugin !== undefined
-        ? plugin.enabled
-          ? "added"
-          : "off"
-        : route.state;
+    entry.error || entry.data?.installationStateKnown === false
+      ? "unavailable"
+      : entry.data === null
+        ? "checking"
+        : plugin
+          ? plugin.enabled
+            ? "added"
+            : "off"
+          : entry.data.installed
+            ? "added"
+            : "add";
   return (
     <CardRow>
       <ProviderInstanceIcon
@@ -461,7 +470,11 @@ function AntigravityServiceRow({
               : gt`Through its Antigravity Marketplace plugin`}
         </span>
       </span>
-      {state === "checking" ? (
+      {state === "unavailable" ? (
+        <Button variant="ghost-muted" size="sm" onClick={() => registry.refresh(atom)}>
+          <T>Retry</T>
+        </Button>
+      ) : state === "checking" ? (
         <span className="shrink-0 text-xs text-muted-foreground">
           <T>Checking…</T>
         </span>
@@ -498,7 +511,7 @@ function AntigravityServiceRow({
 /** Each agent's place for a service, with its action, as on Gmail's page and plugin pages. */
 export function ServiceAgents({ service }: { readonly service: AccountService }) {
   const gt = useGT();
-  const { routes, open, environmentId, providers, expectReturn, reread, blocked } =
+  const { routes, open, environmentId, providers, expectReturn, reread, blocked, readDenied } =
     useAccountService(service);
   const [signingIn, setSigningIn] = useState<string | null>(null);
   if (routes.length === 0)
@@ -597,11 +610,13 @@ export function ServiceAgents({ service }: { readonly service: AccountService })
           );
         })}
       </div>
-      <div>
-        <Button size="xs" variant="ghost-muted" onClick={reread}>
-          <T>Check again</T>
-        </Button>
-      </div>
+      {readDenied ? null : (
+        <div>
+          <Button size="xs" variant="ghost-muted" onClick={reread}>
+            <T>Check again</T>
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -256,7 +256,8 @@ servers that each agent manages in its own configuration. Scient lists them so
 you can see everything in one place, but the agent remains in charge. Project-scoped
 items include all known projects in the selected environment, even projects you have
 not opened recently. The list reports when inventory is still being checked or could
-not be fully read.
+not be fully read. If an agent shows **Unavailable** on a service page, choose
+**Check again** to refresh its status.
 **Uninstall** and **Sign in** appear only where that agent allows Scient to do
 them. When a plugin needs you to sign in, look for **Sign in** beside its server
 on the plugin page or in **Installed**.
