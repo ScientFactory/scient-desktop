@@ -2212,7 +2212,10 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   (`routeLogin`: OpenAthens for a domain, a proxy's origin with its port and path, a sign-in
   service) are one try. Only a second university route that actually asks for a sign-in calls
   `takeFallback`. Opening an article with a valid session costs no credential retries.
-  The Library and agents resolve DOI links before choosing the publisher lane. Each university
+  The Library and agents resolve DOI links before choosing the publisher lane. Only a
+  matching DOI Handle not-found response (HTTP 404 with code 100) ends the lookup as
+  unregistered after checking for a saved copy. A timeout or generic error still allows
+  the usual access routes. Each university
   opens in its own profile, Main by default, as it does for sign-in. Button routes stay with their university. One route set per university: the OpenAthens redirector (which knows every journal the university subscribes to
   and resolves DOI links), the library link, then the journal platform's institutional link
   (`institutionLink`: Atypon, Shibboleth, Elsevier, Springer, IEEE and JSTOR hosts, each checked

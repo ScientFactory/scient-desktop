@@ -758,6 +758,7 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
     const host = asked.url && parseUrl(asked.url)?.hostname;
     if (!paper?.doi || (asked.url && host !== "doi.org" && host !== "dx.doi.org")) return paper;
     const articleUrl = yield* articleAddress(paper.doi);
+    if (articleUrl === null) return { ...paper, unregistered: true };
     return articleUrl ? { ...paper, articleUrl } : paper;
   }).pipe(lookups.withPermits(1));
   if (!found?.landingUrl)
@@ -775,6 +776,12 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       route: "saved-before" as const,
       published: before.version === "published",
       version: before.version,
+    } satisfies PaperOutcome;
+  if ("unregistered" in found)
+    return {
+      state: "not-found" as const,
+      message: `DOI ${paper.doi} is not registered. Check the DOI and try again.`,
+      paper,
     } satisfies PaperOutcome;
   const { free, otherCopies } = yield* Effect.gen(function* () {
     const published = (copies: Paper["openAccess"]) =>

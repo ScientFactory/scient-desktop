@@ -170,17 +170,19 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
       ),
     articleAddress: (doi: string) =>
       succeed(
-        doi.includes("registered-check")
-          ? "https://check.example.org/" + doi
-          : doi.includes("session-confirm")
-            ? "https://" + doi.slice(8) + ".example.org/" + doi
-            : doi.includes("registered-article")
-              ? "https://registered.example.org/" + doi
-              : doi.includes("-article")
-                ? "https://same.example.org/" + doi
-                : doi.startsWith("10.1010/")
-                  ? "https://www.nature.com/articles/" + doi.slice(8)
-                  : undefined,
+        doi.endsWith("/missing-handle")
+          ? null
+          : doi.includes("registered-check")
+            ? "https://check.example.org/" + doi
+            : doi.includes("session-confirm")
+              ? "https://" + doi.slice(8) + ".example.org/" + doi
+              : doi.includes("registered-article")
+                ? "https://registered.example.org/" + doi
+                : doi.includes("-article")
+                  ? "https://same.example.org/" + doi
+                  : doi.startsWith("10.1010/")
+                    ? "https://www.nature.com/articles/" + doi.slice(8)
+                    : undefined,
       ),
   };
 });
@@ -553,6 +555,14 @@ it.effect(
         clearHolds();
       }
     }),
+);
+
+it.effect("an unregistered DOI ends without a browser or a user verification request", () =>
+  Effect.gen(function* () {
+    const result = yield* fetchAs("10.1000/missing-handle", () => false);
+    expect(result.outcome).toMatchObject({ state: "not-found" });
+    expect(result.opened).toEqual([]);
+  }),
 );
 
 it.effect("Library and agent DOI links reach the publisher in the university's Main profile", () =>

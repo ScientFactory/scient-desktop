@@ -23,10 +23,20 @@ const decodeDoi = (doi: string) => {
 
 /** A DOI anywhere in a link or text: `10.1038/s41586-020-2649-2`, minus trailing punctuation. */
 export function doiIn(text: string | undefined): string | undefined {
-  const match = text?.match(/\b(10\.\d{4,9}\/[^\s"<>]+)/u)?.[1];
+  if (!text) return undefined;
+  const url = URL.parse(text);
+  const parts =
+    url && /^https?:$/u.test(url.protocol)
+      ? [url.pathname, ...url.searchParams.values(), url.hash]
+      : [text];
+  const match = parts.join(" ").match(/\b(10\.\d{4,9}\/[^\s"<>]+)/u)?.[1];
   if (!match) return undefined;
-  const clean = match.replace(/[).,;\]]+$/u, "").toLowerCase();
-  return URL.canParse(`https://doi.org/${clean}`) ? decodeDoi(clean) : undefined;
+  // Parenthesized suffixes occur in real DOIs. Strip only unmatched citation punctuation.
+  let clean = match.replace(/[.,;\]]+$/u, "");
+  const excess = clean.split(")").length - clean.split("(").length;
+  if (excess > 0)
+    clean = clean.slice(0, clean.length - Math.min(excess, clean.match(/\)+$/u)?.[0].length ?? 0));
+  return URL.canParse(`https://doi.org/${clean}`) ? decodeDoi(clean).toLowerCase() : undefined;
 }
 
 const Biblio = Schema.Struct({
@@ -66,6 +76,11 @@ const decodeUnpaywall = Schema.decodeUnknownOption(Schema.fromJsonString(Unpaywa
 const Handle = Schema.Struct({
   values: Schema.Array(Schema.Struct({ data: Schema.Struct({ value: Schema.Unknown }) })),
 });
+const decodeMissingHandle = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ responseCode: Schema.Literal(100), handle: Schema.String }),
+  ),
+);
 const decodeHandle = Schema.decodeUnknownOption(Schema.fromJsonString(Handle));
 export type PaperVersion = "published" | "accepted" | "preprint" | "unknown";
 
@@ -186,8 +201,25 @@ const arxivIn = (url: string | undefined) =>
 /** Where a DOI points. Elsevier's address needs its article page, not its redirector. */
 export const articleAddress = Effect.fn("Papers.articleAddress")(function* (doi: string) {
   const http = yield* HttpClient.HttpClient;
-  const text = yield* getText(http, `https://doi.org/api/handles/${encodeURI(doi)}?type=URL`);
-  const handle = text === undefined ? Option.none() : decodeHandle(text);
+  const address = `https://doi.org/api/handles/${doi.split("/").map(encodeURIComponent).join("/")}?type=URL`;
+  const reply = yield* http.get(address, { headers: { accept: "application/json" } }).pipe(
+    Effect.flatMap((response) =>
+      response.status === 200 || response.status === 404
+        ? Effect.map(response.text, (body) => ({ status: response.status, body }))
+        : Effect.undefined,
+    ),
+    Effect.timeout("15 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (!reply) return undefined;
+  // Only a matching HANDLE_NOT_FOUND is conclusive. A generic 404 still permits a browser lookup.
+  if (reply.status === 404) {
+    const missing = decodeMissingHandle(reply.body);
+    return Option.isSome(missing) && missing.value.handle.toLowerCase() === doi.toLowerCase()
+      ? null
+      : undefined;
+  }
+  const handle = decodeHandle(reply.body);
   const url = Option.isSome(handle) ? handle.value.values[0]?.data.value : undefined;
   if (typeof url !== "string" || !URL.canParse(url)) return undefined;
   const pii = url.match(/^https?:\/\/linkinghub\.elsevier\.com\/retrieve\/pii\/([^/?#]+)/u)?.[1];

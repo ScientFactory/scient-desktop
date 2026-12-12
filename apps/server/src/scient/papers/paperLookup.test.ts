@@ -5,6 +5,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as Redacted from "effect/Redacted";
 import {
+  articleAddress,
   additionalCopies,
   citationPdfUrl,
   doiIn,
@@ -18,6 +19,9 @@ import { setRegistryContactEmail } from "../sources/metadataHttp.ts";
 
 describe("paper lookup", () => {
   it("finds a DOI in links and citations, without trailing punctuation", () => {
+    expect(doiIn("https://example.org/?doi=10.1000%2Fpaper&ref=x")).toBe("10.1000/paper");
+    expect(doiIn("(doi:10.1000/paper(1)).")).toBe("10.1000/paper(1)");
+    expect(doiIn("https://doi.org/10.1000/paper(1)?ref=x#abstract")).toBe("10.1000/paper(1)");
     expect(doiIn("https://doi.org/10.1038/s41586-020-2649-2")).toBe("10.1038/s41586-020-2649-2");
     expect(doiIn("Nature 585 (2020), doi:10.1038/S41586-020-2649-2.")).toBe(
       "10.1038/s41586-020-2649-2",
@@ -71,6 +75,27 @@ describe("openAccessPdf", () => {
         return Effect.succeed(HttpClientResponse.fromWeb(request, page as never));
       }),
     );
+
+  it.effect("distinguishes a missing DOI from an ambiguous resolver failure", () =>
+    Effect.gen(function* () {
+      const doi = "10.1016/s0140-6736(24)00539-9";
+      const query = (response: Response) =>
+        articleAddress(doi).pipe(
+          Effect.provide(
+            serving({
+              ["https://doi.org/api/handles/" + doi + "?type=URL"]: response,
+            }),
+          ),
+        );
+      const missing = { responseCode: 100, handle: doi.toUpperCase() };
+      expect(yield* query(Response.json(missing, { status: 404 }))).toBeNull();
+      expect(
+        yield* query(Response.json({ ...missing, handle: "10.1000/other" }, { status: 404 })),
+      ).toBeUndefined();
+      expect(yield* query(Response.json(missing, { status: 503 }))).toBeUndefined();
+      expect(yield* query(new Response("not found", { status: 404 }))).toBeUndefined();
+    }),
+  );
 
   it.effect("only opens the requested DOI's publisher PDF, including APA's own delivery host", () =>
     Effect.gen(function* () {
