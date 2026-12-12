@@ -536,6 +536,7 @@ it.effect(
         providerSession: undefined,
         providerTurns: [],
         rootNodes: [],
+        rollbackAttachmentIds: [],
         targetAttempt: undefined,
         rolledBackAttemptIds: [],
         staleCheckpoints: [],
@@ -599,7 +600,13 @@ it.effect(
               // A real restore leaves ignored files alone.
               restore: () => Effect.void,
             }),
-            Layer.mock(EventSinkV2)({ write: () => Effect.succeed([]) }),
+            Layer.mock(EventSinkV2)({
+              writeWithEffects: ({ effects }) =>
+                Effect.sync(() => {
+                  assert.deepEqual(effects, []);
+                  return [];
+                }),
+            }),
             Layer.mock(ProviderSessionManagerV2)({
               checkCompatible: () => Effect.void,
               open: () =>

@@ -913,8 +913,8 @@ describe("DesktopShellEnvironment", () => {
               }
             }
             pwshProbes += 1;
-            // Both startup probes and their slow retries outlast their timeouts.
-            if (failure === "timeout" && pwshProbes <= 4) {
+            // Both startup probes outlast their timeouts.
+            if (failure === "timeout" && pwshProbes <= 2) {
               return Deferred.succeed(slowProbeStarted, undefined).pipe(
                 Effect.as(makeSlowProcess("", "1 hour")),
               );

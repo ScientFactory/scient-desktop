@@ -801,7 +801,7 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         },
       });
 
-      const answered = yield* call(trusted, "t3_pending_request", {
+      const answered = yield* call(trusted, "scient_pending_request", {
         action: "respond",
         threadId,
         requestId,

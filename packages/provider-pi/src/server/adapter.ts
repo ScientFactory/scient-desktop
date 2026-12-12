@@ -4089,7 +4089,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       );
 
       // SCIENT-FORK: the same confirmed native selection policy as discovery and one-shot generation.
-      const selectionClient = makePiSelectionClient((record) => request(record));
+      // Pi waits for extension model_select hooks before replying to set_model.
+      const selectionClient = makePiSelectionClient((record) =>
+        request(
+          record,
+          record.type === "set_model" ? PI_SESSION_TIMEOUT_MS : PI_REQUEST_TIMEOUT_MS,
+        ),
+      );
       const resolveSelectedModel = Effect.fnUntraced(function* (slug: string) {
         // Extensions and models.json edits can add providers after the first discovery.
         if (slug !== appliedModel && findReportedPiModel(slug, discoveredModels) === undefined) {

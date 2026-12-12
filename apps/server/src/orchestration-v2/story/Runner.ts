@@ -109,7 +109,6 @@ const run = Effect.fn("Story.run")(function* (
         ),
         // Stories drive the effect worker one claim at a time instead of running its daemon.
         {
-          runContinuationWorker: true,
           useScenarioWorkspace: true,
           ...harnessOptions,
           databaseLayer: layerDatabase,

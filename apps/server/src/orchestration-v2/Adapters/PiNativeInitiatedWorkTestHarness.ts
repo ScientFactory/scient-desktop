@@ -469,7 +469,6 @@ export default function(pi) {
               };
             }),
           ).pipe(Layer.provide(VcsProcess.layer), Layer.provide(NodeServices.layer)),
-          runContinuationWorker: true,
         },
       );
       yield* Effect.gen(function* () {

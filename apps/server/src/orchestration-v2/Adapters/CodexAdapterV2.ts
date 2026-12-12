@@ -101,7 +101,6 @@ import {
   dynamicToolTitle,
 } from "@t3tools/shared/toolActivity";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
-import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
 import { parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -3254,15 +3253,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 readonly transparentBackground: boolean | null;
               }
             >;
-            readonly saved: Map<string, string>;
             pending: boolean;
-            answer?: { readonly id: string; readonly text: string; readonly interrupted?: boolean };
           }
         >();
         const imageTurn = (nativeTurnId: string) => {
           let state = imageTurns.get(nativeTurnId);
           if (state === undefined) {
-            state = { running: new Map(), saved: new Map(), pending: false };
+            state = { running: new Map(), pending: false };
             imageTurns.set(nativeTurnId, state);
           }
           return state;
@@ -3869,7 +3866,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return true;
             }
             const images = imageTurns.get(nativeTurnId);
-            if (images !== undefined && (images.running.size > 0 || images.saved.size > 0)) {
+            if (images !== undefined && images.running.size > 0) {
               return true;
             }
             const tools = (yield* Ref.get(runningDynamicToolsByTurn)).get(nativeTurnId);
@@ -5298,7 +5295,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 turnItem: artifacts.turnItem,
               });
               if (finalAnswerItem && update.completed && !update.discarded) {
-                imageTurn(update.turnId).answer = message;
                 yield* Ref.update(completedFinalAnswerTextsByTurn, (current) => {
                   const updated = new Map(current);
                   const texts = new Set(updated.get(update.turnId) ?? []);
@@ -8470,43 +8466,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
         );
 
-        const projectGeneratedImages = Effect.fn("CodexAdapterV2.projectGeneratedImages")(
-          function* (context: ActiveCodexTurnContext, nativeTurnId: string) {
-            const state = imageTurns.get(nativeTurnId);
-            const firstImageItemId = state?.saved.keys().next().value;
-            if (state === undefined || firstImageItemId === undefined) return;
-            const finalAnswer = state.answer;
-            const text = appendGeneratedImageEmbeds(finalAnswer?.text ?? "", state.saved.values());
-            if (text === (finalAnswer?.text ?? "")) {
-              state.saved.clear();
-              return;
-            }
-            const message = {
-              id: finalAnswer?.id ?? `generated-image-message:${firstImageItemId}`,
-              text,
-              interrupted: finalAnswer?.interrupted === true,
-            };
-            state.answer = message;
-            const artifacts = yield* buildAgentMessageArtifacts(context, message, true);
-            yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
-              type: "message.updated",
-              driver: CODEX_PROVIDER,
-              message: artifacts.message,
-            });
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem: artifacts.turnItem,
-            });
-            state.saved.clear();
-          },
-        );
-
         const interruptStalledRetry = Effect.fn("CodexAdapterV2.interruptStalledRetry")(function* (
           nativeThreadId: string,
           nativeTurnId: string,
@@ -8635,7 +8594,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   input.completedAt,
                 );
               }
-              yield* projectGeneratedImages(input.context, input.nativeTurnId);
               if (input.status !== "completed") {
                 yield* clearImageWork(input.context);
               } else {
@@ -10082,7 +10040,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return true;
             }
             for (const state of imageTurns.values()) {
-              if (state.running.size > 0 || state.saved.size > 0) return true;
+              if (state.running.size > 0) return true;
             }
             for (const subagent of (yield* Ref.get(subagentThreads)).values()) {
               if (subagent.task.status === "running") {

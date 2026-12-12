@@ -141,7 +141,7 @@ if(r.id)emit({type:'response',id:r.id,command:r.type,success:true,data});
     const runtime = makeOrchestratorV2ReplayLayerWithRegistry(
       { name: `pi-observed-${name}` },
       registry,
-      { databaseLayer: database, layerServerConfig: configLayer, runContinuationWorker: true },
+      { databaseLayer: database, layerServerConfig: configLayer },
     );
     const result = yield* Effect.gen(function* () {
       const orchestrator = yield* OrchestratorV2;

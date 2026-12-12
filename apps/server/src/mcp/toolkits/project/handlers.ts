@@ -1,3 +1,4 @@
+import { scientAgentCopy } from "../../../provider/ScientAgentCopy.ts";
 import {
   CommandId,
   type EnvironmentId,
@@ -329,7 +330,7 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
       commandId: CommandId.make(`server:launch-notice:${key}`),
       threadId: launched.callerId,
       messageId: MessageId.make(`message:launch-notice:${key}`),
-      text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with t3_thread_read threadId ${launched.threadId}${where}.`,
+      text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with ${scientAgentCopy("t3_thread_read")} threadId ${launched.threadId}${where}.`,
       notification: {
         source: { kind: "system" },
         outcome:

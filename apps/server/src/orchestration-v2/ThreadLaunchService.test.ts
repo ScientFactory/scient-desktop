@@ -303,7 +303,6 @@ function makeHarness(options: HarnessOptions = {}) {
         layerExternalServices,
         layerLaunchThreads,
         layerReceipts,
-        layerOrchestrator,
         // SCIENT-FORK: Scient's replay harness also provides a real checkpoint store.
         layerCheckpointStore,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),

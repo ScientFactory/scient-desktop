@@ -112,6 +112,12 @@ describe("buildSidebarThreadMenuItems", () => {
       "group",
       "move-workspace",
       "continue-elsewhere",
+      "export-conversation",
+      "export-conversation:markdown",
+      "export-conversation:pdf",
+      "export-conversation:docx",
+      "export-conversation:scic",
+      "copy-conversation-markdown",
       "archive",
       "delete",
     ]);

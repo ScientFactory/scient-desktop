@@ -2623,6 +2623,11 @@ describe("PiAdapterV2", () => {
       ).pipe(Effect.exit, Effect.forkChild);
       const modelRequest = yield* fake.takeRequest("set_model");
       yield* TestClock.adjust(Duration.seconds(20));
+      // A deferred reply bypasses the fake's normal state mutation. Confirm the same selection.
+      fake.queueState({
+        model: { provider: "anthropic", id: "claude-sonnet" },
+        thinkingLevel: "low",
+      });
       yield* fake.emit({
         type: "response",
         id: modelRequest["id"],

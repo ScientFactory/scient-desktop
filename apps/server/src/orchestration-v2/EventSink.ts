@@ -532,9 +532,13 @@ const layerBase: Layer.Layer<
           return { ...event, payload: { ...event.payload, answers } };
         }
       }
+      // SCIENT-FORK: retainCommittedQuestionAnswers already checks native callbacks
+      // during lifecycle writes. Only a provider without a native item needs this fallback.
       if (
         event.type === "turn-item.updated" &&
         event.payload.type === "user_input_request" &&
+        event.payload.nativeItemRef === null &&
+        event.payload.status === "completed" &&
         event.payload.questionAnswer === undefined
       ) {
         const current = yield* projectionStore.getTurnItem({
@@ -543,6 +547,11 @@ const layerBase: Layer.Layer<
         });
         if (
           current?.type === "user_input_request" &&
+          current.nativeItemRef === null &&
+          current.runId === event.payload.runId &&
+          current.nodeId === event.payload.nodeId &&
+          current.providerTurnId === event.payload.providerTurnId &&
+          current.providerThreadId === event.payload.providerThreadId &&
           current.questionAnswer?.requestId === event.payload.requestId
         ) {
           return {

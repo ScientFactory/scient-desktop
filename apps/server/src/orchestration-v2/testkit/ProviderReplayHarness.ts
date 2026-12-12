@@ -226,7 +226,6 @@ export interface ProviderReplayLayerOptions {
   >;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
-  readonly runContinuationWorker?: boolean;
   readonly replayGate?: ProviderReplayGate;
   readonly useScenarioWorkspace?: boolean;
   readonly recoverOnStartup?: boolean;
@@ -396,8 +395,14 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.merge(layerContinuationRequests, layerMcpProviderSessions)),
   );
   const layerServerSettings = Layer.unwrap(
-    Effect.map(ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy), (policy) =>
-      ServerSettings.layerTest(
+    Effect.gen(function* () {
+      const policy = yield* ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy);
+      // The real thread service checks the instance on every redispatch, including a late steer.
+      const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+      const instances = yield* Effect.forEach(yield* registry.list(), (id) =>
+        registry.get(id).pipe(Effect.map(({ driver }) => [id, { driver, enabled: true }] as const)),
+      );
+      return ServerSettings.layerTest(
         {
           // SCIENT-FORK: a test may choose the streaming mode.
           promptSuggestionsEnabled: false,
@@ -408,12 +413,14 @@ export function layerWithRegistry<Error>(
           ...(options.threadGroupsEnabled === undefined
             ? {}
             : { threadGroupsEnabled: options.threadGroupsEnabled }),
+          providerInstances: Object.fromEntries(instances),
           ...options.settings,
         },
         policy.summary,
-      ),
-    ),
+      );
+    }),
   ).pipe(
+    Layer.provide(layerProvidedRegistry),
     Layer.orDie,
     // SCIENT-FORK: a test may supply its own settings.
     ScientReplay.replaceWith(options.layerServerSettings),
@@ -666,18 +673,15 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
-  const layerContinuationWorkerProvided =
-    options.runContinuationWorker === true
-      ? ProviderContinuationService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              layerContinuationRequests,
-              layerThreadManagementProvided,
-              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
-            ),
-          ),
-        )
-      : Layer.empty;
+  const layerContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerContinuationRequests,
+        layerThreadManagementProvided,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+      ),
+    ),
+  );
   const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
     Layer.provide(
       Layer.mergeAll(

@@ -62,6 +62,7 @@ describe("ClaudeAdapterV2 background-wait recovery", () => {
         // The id an agent invents before the start result returns.
         assert.deepStrictEqual(yield* wait(["bash_1"]), {
           matched: [],
+          unmatchedKind: "never_listed",
           running: [
             { taskId: WAKE_TASK_ID, description: "npm test" },
             { taskId: "dev-server", description: "npm run dev" },
@@ -71,6 +72,7 @@ describe("ClaudeAdapterV2 background-wait recovery", () => {
         // An awaited task is no longer offered as the one to wait on.
         assert.deepStrictEqual(yield* wait(["bash_1"]), {
           matched: [],
+          unmatchedKind: "never_listed",
           running: [{ taskId: "dev-server", description: "npm run dev" }],
         });
 
@@ -81,6 +83,7 @@ describe("ClaudeAdapterV2 background-wait recovery", () => {
         assert.deepStrictEqual(yield* wait([WAKE_TASK_ID]), {
           matched: [],
           settled: [WAKE_TASK_ID],
+          unmatchedKind: "finished",
         });
       }).pipe(
         Effect.provide(

@@ -6819,7 +6819,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   it.effect.each([
     {
-      name: "a text reply gains each saved image once",
+      name: "unimportable images keep the text reply and their own notices",
       reply: "Done.",
       images: [
         { savedPath: "/tmp/a.png" },
@@ -6831,15 +6831,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         },
         { savedPath: null },
       ],
-      expected: "Done.\n\n![](</tmp/a.png>)",
     },
     {
-      name: "an image-only result becomes the reply",
+      name: "an unimportable image-only result still gets a notice",
       reply: null,
       images: [{ savedPath: "/tmp/a.png" }],
-      expected: "![](</tmp/a.png>)",
     },
-  ])("projects generated images: $name", ({ reply, images, expected }) =>
+  ])("projects generated images: $name", ({ reply, images }) =>
     Effect.gen(function* () {
       const scenario = "codex-generated-images";
       const result = "aW1hZ2UtYnl0ZXMtbXVzdC1uZXZlci1yZWFjaC1jbGllbnRz";
@@ -6923,10 +6921,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         );
       }
       const messages = assistantMessages(harness.events);
-      assert.strictEqual(messages.at(-1)?.message.text, expected);
-      assert.strictEqual(messages.at(-1)?.message.streaming, false);
-      assert.strictEqual(new Set(messages.map(({ message }) => message.id)).size, 1);
-      // Image bytes stay with Codex; clients load the saved file.
+      // SCIENT-FORK: an untrusted /tmp path never becomes a Markdown embed. The
+      // tool row and the attachment notice belong to different native item ids.
+      const final = messages.filter(({ message }) => !message.streaming);
+      const notices = final.filter(({ message }) =>
+        message.text.startsWith("Codex generated an image"),
+      );
+      assert.strictEqual(notices.length, images.length);
+      assert.strictEqual(new Set(notices.map(({ message }) => message.id)).size, images.length);
+      assert.deepEqual(
+        final
+          .filter(({ message }) => !message.text.startsWith("Codex generated an image"))
+          .map(({ message }) => message.text),
+        reply === null ? [] : [reply],
+      );
+      assert.isFalse(messages.some(({ message }) => message.text.includes("/tmp/")));
       assert.notInclude(encodeUnknownJson(harness.events), result);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
