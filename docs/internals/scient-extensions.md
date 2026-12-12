@@ -212,7 +212,9 @@ Installed, details and avatars. Normalization removes a leading
 and folds case and whitespace. Only exact names and explicit aliases match.
 For listings with generic names such as Data or Sales, the source list can specify
 `codexRemoteId`. These tiles match only that exact ID in `openai-curated-remote`
-and never enter the shared name lookup. Images stay outside provider snapshots and reach clients through the read-only
+and never enter the shared name lookup. A name alone cannot supply these tiles
+to avatars or chat links. Images stay outside provider snapshots and reach
+clients through the read-only
 `extensions.brandIcon` RPC (up to 50 names of 200 characters), cached for an hour
 in the client. Antigravity and Codex can also supply store images. Codex downloads
 use strict egress to `files.openai.com` or `chatgpt.com/images/ecosystem/apps/`,

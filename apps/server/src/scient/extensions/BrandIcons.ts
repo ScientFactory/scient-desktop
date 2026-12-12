@@ -13,10 +13,10 @@ function lookup(alias: string): ExtensionIconDataUri | undefined {
   return isExtensionIconDataUri(icon) ? icon : undefined;
 }
 
-export function resolveBrandIcon(name: string) {
+export function resolveBrandIcon(name: string): ExtensionIconDataUri | undefined {
   return lookup(normalizeBrandIconName(name));
 }
 
-export function resolveCodexPluginIcon(remoteId: string) {
+export function resolveCodexPluginIcon(remoteId: string): ExtensionIconDataUri | undefined {
   return lookup("codex:" + remoteId);
 }

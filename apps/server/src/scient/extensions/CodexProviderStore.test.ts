@@ -188,6 +188,11 @@ describe("Codex provider store", () => {
         expect(entries).toHaveLength(2);
         expect(entries[0]?.iconUrl).toBeUndefined();
         expect(entries[1]?.iconUrl).toMatch(/^data:image\/webp;base64,/);
+
+        fixture.state.marketplace = "other";
+        const other = yield* store.search({ query: "Data", refresh: true });
+        expect(other.entries).toHaveLength(2);
+        expect(other.entries[1]?.iconUrl).toBeUndefined();
       }),
     ),
   );

@@ -1426,15 +1426,15 @@
     "source": {
       "kind": "official",
       "url": "repo:scripts/brand-icon-sources/earthquakes.svg",
-      "brandSource": "https://earthquake.usgs.gov/theme/hazdev/DrupalVisID/images/usgs.svg (wave symbol)",
+      "brandSource": "https://earthquake.usgs.gov/theme/hazdev/DrupalVisID/images/usgs.svg (wave symbol on USGS green)",
       "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
-      "mode": "tile",
-      "rendering": "tile",
-      "background": "#056342",
+      "mode": "mark",
+      "rendering": "mark",
+      "background": "#ffffff",
       "sourceWidth": 581,
       "sourceHeight": 606,
       "sourceFormat": "svg",
-      "outputBytes": 6128
+      "outputBytes": 4394
     }
   },
   {
@@ -1651,15 +1651,15 @@
     "source": {
       "kind": "official",
       "url": "repo:scripts/brand-icon-sources/fred.svg",
-      "brandSource": "https://fred.stlouisfed.org/images/FRED_Logo_for_Waffle.svg",
+      "brandSource": "https://fred.stlouisfed.org/images/FRED_Logo_for_Waffle.svg (chart paths without the outer frame)",
       "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
-      "mode": "tile",
-      "rendering": "tile",
+      "mode": "mark",
+      "rendering": "mark",
       "background": "#ffffff",
       "sourceWidth": 51,
       "sourceHeight": 51,
       "sourceFormat": "svg",
-      "outputBytes": 6918
+      "outputBytes": 4634
     }
   },
   {
