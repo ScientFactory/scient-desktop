@@ -146,7 +146,15 @@ const makeHarness = (
         if (next._tag === "Event" && next.event.type === "test_barrier") return delivered;
         delivered.push(next);
       }
-    });
+    }).pipe(
+      Effect.raceFirst(
+        Deferred.await(ended).pipe(
+          Effect.andThen(
+            Effect.die(new Error("OMP client ended before delivering the test barrier")),
+          ),
+        ),
+      ),
+    );
     return { stdout, stdin, seen, ended, client, takeCommand, respond, drain };
   });
 
