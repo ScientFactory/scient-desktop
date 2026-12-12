@@ -93,6 +93,10 @@ sign out and back in, until you turn it on again. Signing out leaves the
 computer reachable for your account; turn Scient Connect off to stop that.
 Signing in with another account moves the computer to that account.
 
+When your sign-in expires, your computer stays linked. In the desktop app,
+hover over the person icon at the bottom of the sidebar to check this
+computer's Scient Connect status. Select the icon to sign in again.
+
 On a server without a screen, run `scient connect` and open the printed link on
 any device to sign in. `scient connect status` checks the connection from that
 computer. When a connection fails, see
