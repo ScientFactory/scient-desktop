@@ -82,6 +82,7 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
     readonly version: number;
     readonly sinceMs: number;
     readonly found: ReadonlyArray<CodeCandidate>;
+    readonly issue?: "empty" | "timeout" | "unavailable";
   } = { at: -Infinity, version: -1, sinceMs: Number.NaN, found: [] };
   /** A read under way: the wait never waits on a connector, it uses the latest read's codes. */
   let reading: { readonly sinceMs: number; fiber?: Fiber.Fiber<void> } | undefined;
@@ -155,7 +156,9 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
                 Effect.map((at) => {
                   // A read a later one replaced is stale: an earlier step's, or older switches'.
                   if (reading !== run) return;
-                  const read = new Set(answered.map(({ sourceId }) => sourceId));
+                  const read = new Set(
+                    answered.filter((r) => !r.issue).map(({ sourceId }) => sourceId),
+                  );
                   // A source that failed or didn't answer this time keeps what it found before.
                   const kept =
                     connected.sinceMs === sinceMs
@@ -165,6 +168,15 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
                     at,
                     version,
                     sinceMs,
+                    ...(answered.length
+                      ? {
+                          issue: answered.some((r) => r.issue === "timeout")
+                            ? ("timeout" as const)
+                            : answered.some((r) => r.issue)
+                              ? ("unavailable" as const)
+                              : ("empty" as const),
+                        }
+                      : {}),
                     found: [...kept, ...answered.flatMap(({ found }) => found)],
                   };
                 }),
@@ -186,7 +198,7 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
             )
           : [];
         const found = [...onMac, ...stillOn];
-        return chooseCodeFor(found, {
+        const choice = chooseCodeFor(found, {
           used: new Set(attempts.usedCodes.keys()),
           alone: alone(),
           requestedAt: look.requestedAt,
@@ -194,6 +206,13 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
           sites: new Set(own),
           host: look.host,
         });
+        const codeIssue =
+          choice.offered.length > 1
+            ? ("multiple" as const)
+            : !choice.offered.length && sameStep && connected.version === version
+              ? connected.issue
+              : undefined;
+        return codeIssue ? { ...choice, codeIssue } : choice;
       }),
       used: (candidate: CodeCandidate) =>
         Clock.currentTimeMillis.pipe(

@@ -1276,6 +1276,7 @@ export const AccountHandoff = Schema.Struct({
   number: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{1,3}$/))),
   /** How the factor reaches the person: a hardware key for `passkey`, a text for `code`. */
   via: Schema.optional(Schema.Literals(["security-key", "text"])),
+  codeIssue: Schema.optional(Schema.Literals(["unavailable", "timeout", "empty", "multiple"])),
   /** Why an agent asked the user to sign in here. */
   reason: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
   /** Codes found for this step that weren't certain enough to insert alone: one click inserts. */

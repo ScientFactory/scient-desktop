@@ -86,6 +86,7 @@ export interface SignInOptions {
     }) => Effect.Effect<{
       readonly automatic: CodeCandidate | undefined;
       readonly offered: ReadonlyArray<CodeCandidate>;
+      readonly codeIssue?: AccountHandoff["codeIssue"];
     }>;
     readonly used: (candidate: CodeCandidate) => Effect.Effect<void>;
     /** Whether the source a code came from is still on: one turned off stops its codes alone. */
@@ -990,6 +991,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               )
             : Effect.never;
         /** The codes offered for Insert, by the id the person's click sends; digits stay here. */
+        let codeIssue: AccountHandoff["codeIssue"];
         let offered = new Map<string, CodeCandidate>();
         const codeIds = new Map<string, string>();
         /** The offer the person's click claimed, read once from the hand-off, and the switch then. */
@@ -1046,7 +1048,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 ? page.via
                 : undefined;
             const savedKey = action.kind === "code" && keyOffered(page);
-            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
+            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${codeIssue ?? ""}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
             if (signature === published) return;
             yield* accounts.setHandoff(
               {
@@ -1061,6 +1063,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 ...(via === undefined ? {} : { via }),
                 ...(options.reason === undefined ? {} : { reason: options.reason }),
                 ...(codes.length ? { codes } : {}),
+                ...(action.kind === "code" && codeIssue ? { codeIssue } : {}),
                 ...(action.kind === "code" &&
                 options.backupCode &&
                 (account.secrets["recovery"]?.left ?? 0) > 0
@@ -1189,6 +1192,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 requestedAt,
                 host: new URL(codeOrigin ?? page.origin).host,
               });
+              codeIssue = look.codeIssue;
               const previous = offered;
               offered = new Map(
                 look.offered.map((candidate) => {

@@ -275,6 +275,10 @@ when you come back it says **Enabled**, with no restart. Elsewhere it names the 
 Scient on. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
+While you wait, the sign-in prompt tells you if a connected source timed out, was unavailable,
+or found no matching code. If several codes arrive, choose the one for this sign-in. You can
+always enter the code yourself.
+
 Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
 WhatsApp linked in Scient, on any computer. Each has its own switch in **Sign-in codes**, off until
 you turn it on: **Use this mailbox for sign-in codes**, **Use WhatsApp for sign-in codes**. This is
