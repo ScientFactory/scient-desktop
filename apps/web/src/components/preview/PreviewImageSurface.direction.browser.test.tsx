@@ -11,42 +11,27 @@ const url = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="black"/></svg>',
 )}`;
 
-async function renderViewer(dir: "ltr" | "rtl") {
-  document.documentElement.dir = dir;
-  const host = document.createElement("div");
-  host.style.cssText = "width: 600px; height: 400px; display: flex;";
-  const screen = await render(
-    <PreviewImageSurface source={{ url, alt: "Figure" }} className="size-full" />,
-    { container: host, router: false },
-  );
-  const viewport = host.querySelector<HTMLElement>("[data-preview-image-surface]")!;
-  await vi.waitFor(() => expect(host.querySelector("img[alt='Figure']")).not.toBeNull());
-  return {
-    viewport,
-    hint: () =>
-      [...host.querySelectorAll<HTMLElement>("div")].findLast(
-        (node) => node.textContent === "Pinch or Ctrl-scroll to zoom",
-      )!,
-    async [Symbol.asyncDispose]() {
-      await screen[Symbol.asyncDispose]();
-      document.documentElement.removeAttribute("dir");
-    },
-  };
-}
-
-it.each(["ltr", "rtl"] as const)("centres the zoom hint (%s)", async (dir) => {
-  await using viewer = await renderViewer(dir);
-  const port = viewer.viewport.getBoundingClientRect();
-  const hint = viewer.hint().getBoundingClientRect();
-  expect(Math.abs(hint.left + hint.width / 2 - (port.left + port.width / 2))).toBeLessThan(1);
-});
-
+// regression: 14a7688c600 fix(web): geometry measured from the left works right to left
 it.each(["ltr", "rtl"] as const)(
-  "keeps the point under the pointer while zooming (%s)",
+  "centres the zoom hint and keeps the point under the pointer while zooming (%s)",
   async (dir) => {
-    await using viewer = await renderViewer(dir);
-    const { viewport } = viewer;
+    document.documentElement.dir = dir;
+    using _direction = { [Symbol.dispose]: () => document.documentElement.removeAttribute("dir") };
+    const host = document.createElement("div");
+    host.style.cssText = "width: 600px; height: 400px; display: flex;";
+    await using _screen = await render(
+      <PreviewImageSurface source={{ url, alt: "Figure" }} className="size-full" />,
+      // The wheel gesture is local to this viewport.
+      { container: host, router: false },
+    );
+    const viewport = host.querySelector<HTMLElement>("[data-preview-image-surface]")!;
+    await vi.waitFor(() => expect(host.querySelector("img[alt='Figure']")).not.toBeNull());
     const port = viewport.getBoundingClientRect();
+    const hint = [...host.querySelectorAll<HTMLElement>("div")]
+      .findLast((node) => node.textContent === "Pinch or Ctrl-scroll to zoom")!
+      .getBoundingClientRect();
+    expect(Math.abs(hint.left + hint.width / 2 - (port.left + port.width / 2))).toBeLessThan(1);
+
     const point = { clientX: port.left + 150, clientY: port.top + 100 };
     const content = () => viewport.firstElementChild!.getBoundingClientRect();
     const before = content();

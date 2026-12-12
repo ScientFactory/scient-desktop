@@ -53,6 +53,16 @@ function bodies(markdown: string) {
   return parsed.messages.map((entry) => entry.body);
 }
 
+function quoteSnapshot(label: "PDF" | "Compute" | "Office", citation: object) {
+  const query = new URLSearchParams({ data: JSON.stringify(citation) });
+  const href = `scient-${label.toLowerCase()}-citation://v1/?${query}`;
+  return snapshotOf(
+    thread({
+      messages: [message({ id: "m1", role: "user", text: `See [${label} quote](${href}) here` })],
+    }),
+  );
+}
+
 describe("conversation document", () => {
   it("presents assistant citation prose without rewriting raw imports, user text or code", () => {
     const marker = "\uE200cite\uE202turn3view1\uE201";
@@ -261,12 +271,7 @@ describe("conversation document", () => {
       },
       comment: "Is it?",
     };
-    const href = `scient-pdf-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-    const snapshot = snapshotOf(
-      thread({
-        messages: [message({ id: "m1", role: "user", text: `See [PDF quote](${href}) here` })],
-      }),
-    );
+    const snapshot = quoteSnapshot("PDF", citation);
     expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
     const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
     expect(markdown).toContain("**Quote from `papers/smith.pdf`**, page 3:");
@@ -301,12 +306,7 @@ describe("conversation document", () => {
       prefix: "",
       suffix: "",
     };
-    const href = `scient-compute-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-    const snapshot = snapshotOf(
-      thread({
-        messages: [message({ id: "m1", role: "user", text: `See [Compute quote](${href}) here` })],
-      }),
-    );
+    const snapshot = quoteSnapshot("Compute", citation);
     expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
     expect(JSON.stringify(snapshot)).not.toContain("cell-a");
     const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
@@ -339,12 +339,7 @@ describe("conversation document", () => {
       text: "שינה מלאה\t82\nשינה חלקית\t64",
       comment: "Is it?",
     };
-    const href = `scient-office-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-    const snapshot = snapshotOf(
-      thread({
-        messages: [message({ id: "m1", role: "user", text: `See [Office quote](${href}) here` })],
-      }),
-    );
+    const snapshot = quoteSnapshot("Office", citation);
     expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
     const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
     expect(markdown).toContain("**Quote from `data/sleep.xlsx · 'תוצאות'!A2:B3`:**");
@@ -374,12 +369,8 @@ describe("conversation document", () => {
       columns: { first: { index: 0, name: name("a") }, last: { index: 1, name: name("b") } },
       text: `row\t${name("a")}\t${name("b")}\n1\t82\t40`,
     };
-    const href = `scient-office-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-    const snapshot = snapshotOf(
-      thread({
-        messages: [message({ id: "m1", role: "user", text: `See [Office quote](${href}) here` })],
-      }),
-    );
+    const snapshot = quoteSnapshot("Office", citation);
+    expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
     const { document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
     const [quote] = document.bundle.citations;
     expect(quote).toMatchObject({ _tag: "compute-excerpt", text: citation.text });

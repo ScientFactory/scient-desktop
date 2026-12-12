@@ -1,4 +1,4 @@
-import { act as _fixtureAct, render as _fixtureRender, type Screen } from "../../../test/render";
+import { render } from "../../../test/render";
 import "../../index.css";
 
 import {
@@ -89,19 +89,10 @@ function snapshot(driver: string, name: string, methods: Methods): ServerProvide
   };
 }
 
-async function _cleanupFixture0(_fixture: _Fixture) {
-  await _fixture.root0?.unmount();
-  _fixture.host?.remove();
-  _fixture.root0 = undefined;
-  _fixture.host = undefined;
-  runtime.plan.mockReset();
-  runtime.start.mockReset();
-}
-
 const isVisible = (element: Element | null) =>
   element !== null && element.getBoundingClientRect().width > 0;
-const visibleButton = (_fixture: _Fixture, label: string) =>
-  [..._fixture.host!.querySelectorAll("button")].find(
+const visibleButton = (host: HTMLElement, label: string) =>
+  [...host.querySelectorAll("button")].find(
     (button) =>
       isVisible(button) &&
       button.closest("details")?.open !== false &&
@@ -115,61 +106,32 @@ describe("optional provider runtime summaries", () => {
   ] as const)(
     "keeps %s hook order when a summary appears and disappears",
     async (driver, name, methods) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
+      runtime.plan.mockReset();
+      runtime.start.mockReset();
       const provider = snapshot(driver, name, [...methods]);
       const withoutRuntime: ServerProvider = {
         ...provider,
         connection: { methods: [...methods], canDisconnect: false, operation: null },
       };
-      _fixture.host = document.createElement("div");
-      document.body.append(_fixture.host);
-      _fixture.root0 = _fixture.stack.use(
-        await _fixtureRender(null, { container: _fixture.host, router: false }),
+      const section = (next: ServerProvider) => (
+        <ProviderRuntimeSection
+          displayName={name}
+          environmentId={EnvironmentId.make("local")}
+          provider={next}
+        />
       );
-      const render = async (next: ServerProvider) => {
-        await _fixtureAct(async () => {
-          await _fixture.root0!.rerender(
-            <ProviderRuntimeSection
-              displayName={name}
-              environmentId={EnvironmentId.make("local")}
-              provider={next}
-            />,
-          );
-        });
-      };
-
-      await render(withoutRuntime);
-      expect(_fixture.host.childElementCount).toBe(0);
-      await render(provider);
-      expect(_fixture.host.textContent).toContain(
+      // The snapshot controls the section, independently of the route.
+      await using screen = await render(section(withoutRuntime), { router: false });
+      expect(screen.container.childElementCount).toBe(0);
+      await screen.rerender(section(provider));
+      expect(screen.container.textContent).toContain(
         driver === "cursor" ? "Cursor CLI managed by Scient" : "Managed by Scient",
       );
-      expect(visibleButton(_fixture, "Repair")).toBeTruthy();
-      await render(withoutRuntime);
-      expect(_fixture.host.childElementCount).toBe(0);
+      expect(visibleButton(screen.container, "Repair")).toBeTruthy();
+      await screen.rerender(section(withoutRuntime));
+      expect(screen.container.childElementCount).toBe(0);
       expect(runtime.plan).not.toHaveBeenCalled();
       expect(runtime.start).not.toHaveBeenCalled();
     },
   );
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    host: undefined! as HTMLDivElement | undefined,
-    stack,
-    cleanup,
-    root0: undefined! as Screen | undefined,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

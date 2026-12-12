@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Real Git repositories and manuscript folders.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -72,10 +73,17 @@ const withScenario = <A, E>(
         repo,
         gitUrl: "https://git.overleaf.com/0123456789abcdef01234567",
       });
+      const blobs = new Map<string, string>();
       const tree = Effect.fnUntraced(function* (files: Record<string, string>) {
         const entries = [];
-        for (const [path, content] of Object.entries(files))
-          entries.push({ path, oid: yield* repos.writeBlob({ repo, bytes: bytes(content) }) });
+        for (const [path, content] of Object.entries(files)) {
+          let oid = blobs.get(content);
+          if (oid === undefined) {
+            oid = yield* repos.writeBlob({ repo, bytes: bytes(content) });
+            blobs.set(content, oid);
+          }
+          entries.push({ path, oid });
+        }
         return yield* repos.writeTree({ repo, entries });
       });
       const folder = NodePath.join(root, "paper");
@@ -87,7 +95,10 @@ const withScenario = <A, E>(
         }
       });
       const baseTree = scenario.base === null ? null : yield* tree(scenario.base);
-      const remoteTree = yield* tree(scenario.remote);
+      const remoteTree =
+        baseTree !== null && NodeUtil.isDeepStrictEqual(scenario.base, scenario.remote)
+          ? baseTree
+          : yield* tree(scenario.remote);
       const remoteCommit = yield* repos.commit({
         repo,
         tree: remoteTree,

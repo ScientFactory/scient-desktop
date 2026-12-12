@@ -632,8 +632,7 @@ describe("ManagedProviderRuntime contract", () => {
     });
 
     expect(await runtime.readState()).toBeUndefined();
-    expect((await runtime.status(recipe)).installed).toBe(false);
-    expect((await runtime.status(recipe)).selected).toBe(false);
+    expect(await runtime.status(recipe)).toMatchObject({ installed: false, selected: false });
     expect(events).toEqual(["download", "verify", "materialize", "smoke"]);
   });
 

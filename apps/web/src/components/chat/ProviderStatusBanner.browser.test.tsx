@@ -1,5 +1,4 @@
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { type ReactNode } from "react";
+import { render } from "../../../test/render";
 
 import {
   EnvironmentId,
@@ -7,7 +6,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { getProviderStatusBannerKey, ProviderStatusBanner } from "./ProviderStatusBanner";
 
@@ -58,11 +57,17 @@ function assistedCursorProvider(): ServerProvider {
   };
 }
 
+async function bannerMarkup(status: ServerProvider) {
+  await using screen = await render(
+    <ProviderStatusBanner environmentId={environmentId} status={status} onDismiss={() => {}} />,
+    // The banner is rendered independently of any active thread route.
+    { router: false },
+  );
+  return screen.container.innerHTML;
+}
+
 describe("ProviderStatusBanner", () => {
   it("does not duplicate expected assisted installation and sign-in states", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
     const installed = assistedCursorProvider();
     const missing: ServerProvider = {
       ...installed,
@@ -99,22 +104,10 @@ describe("ProviderStatusBanner", () => {
     expect(getProviderStatusBannerKey(missing)).toBeNull();
     expect(getProviderStatusBannerKey(installing)).toBeNull();
     expect(getProviderStatusBannerKey(installed)).toBeNull();
-    expect(
-      await renderMarkup(
-        _fixture,
-        <ProviderStatusBanner
-          environmentId={environmentId}
-          status={missing}
-          onDismiss={() => {}}
-        />,
-      ),
-    ).toBe("");
+    expect(await bannerMarkup(missing)).toBe("");
   });
 
   it("keeps genuine assisted lifecycle failures visible", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
     const installed = assistedCursorProvider();
     const failed: ServerProvider = {
       ...installed,
@@ -134,76 +127,21 @@ describe("ProviderStatusBanner", () => {
       },
     };
 
-    const markup = await renderMarkup(
-      _fixture,
-      <ProviderStatusBanner environmentId={environmentId} status={failed} onDismiss={() => {}} />,
-    );
+    const markup = await bannerMarkup(failed);
     expect(getProviderStatusBannerKey(failed)).not.toBeNull();
     expect(markup).toContain("Cursor setup failed");
     expect(markup).toContain("Cursor verification failed.");
   });
 
   it("keeps an unexplained provider failure visible when assisted sign-in is available", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
     const failed: ServerProvider = {
       ...assistedCursorProvider(),
       auth: { status: "unknown", required: true },
       message: "Cursor provider failed its health check.",
     };
 
-    const markup = await renderMarkup(
-      _fixture,
-      <ProviderStatusBanner environmentId={environmentId} status={failed} onDismiss={() => {}} />,
-    );
+    const markup = await bannerMarkup(failed);
     expect(getProviderStatusBannerKey(failed)).not.toBeNull();
     expect(markup).toContain("Cursor provider failed its health check.");
   });
 });
-
-async function _cleanupFixture0(_fixture: _Fixture) {
-  for (const root of _fixture.root0.splice(0)) await act(async () => await root.unmount());
-  _clearOwnedDOM(_fixture);
-  vi.unstubAllGlobals();
-}
-async function renderMarkup(_fixture: _Fixture, node: ReactNode): Promise<string> {
-  const container = document.body.appendChild(_ownDOM(_fixture, document.createElement("div")));
-  const root = _fixture.stack.use(
-    await _fixtureRender(null, { container: container, router: false }),
-  );
-  _fixture.root0.push(root);
-  await act(async () => await root.rerender(node));
-  return container.innerHTML;
-}
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    _ownedDOM: [] as Node[],
-
-    stack,
-    cleanup,
-    root0: [] as Screen[],
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;
-
-function _ownDOM<T extends Node>(_fixture: _Fixture, node: T): T {
-  _fixture._ownedDOM.push(node);
-  _fixture.stack.defer(() => {
-    node.parentNode?.removeChild(node);
-  });
-  return node;
-}
-function _clearOwnedDOM(_fixture: _Fixture) {
-  for (const node of _fixture._ownedDOM.splice(0)) node.parentNode?.removeChild(node);
-}

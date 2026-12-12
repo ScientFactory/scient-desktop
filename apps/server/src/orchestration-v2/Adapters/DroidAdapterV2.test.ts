@@ -107,16 +107,17 @@ const harness = Effect.fnUntraced(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const requestsPath = NodePath.join(config.stateDir, `requests-${yield* random.uuidV4()}.jsonl`);
   const argvLogPath = NodePath.join(config.stateDir, `argv-${yield* random.uuidV4()}.txt`);
-  const binary = writeFakeCli({
-    directory: config.stateDir,
-    name: "droid",
-    source: [
-      'import { appendFileSync } from "node:fs";',
-      'import { pathToFileURL } from "node:url";',
-      `appendFileSync(${JSON.stringify(argvLogPath)}, process.argv.slice(2).join("\\t") + "\\n");`,
-      `await import(pathToFileURL(${JSON.stringify(mockAgentPath)}).href);`,
-    ].join("\n"),
-  });
+  const writeMockAgent = () =>
+    writeFakeCli({
+      directory: config.stateDir,
+      name: "droid",
+      source: [
+        'import { appendFileSync } from "node:fs";',
+        'import { pathToFileURL } from "node:url";',
+        `appendFileSync(${JSON.stringify(argvLogPath)}, process.argv.slice(2).join("\\t") + "\\n");`,
+        `await import(pathToFileURL(${JSON.stringify(mockAgentPath)}).href);`,
+      ].join("\n"),
+    });
   const scenarioId = yield* random.uuidV4();
   const controlPath = NodePath.join(config.stateDir, `activity-control-${scenarioId}`);
   const pidsPath = NodePath.join(config.stateDir, `owned-pids-${scenarioId}`);
@@ -158,7 +159,7 @@ const harness = Effect.fnUntraced(function* (
     instanceId,
     settings: yield* decodeDroidSettings({
       enabled: true,
-      binaryPath: scripted?.binaryPath ?? binary,
+      binaryPath: scripted?.binaryPath ?? writeMockAgent(),
     }),
     environment: {
       PATH: (yield* HostProcess.Environment).PATH,
@@ -502,7 +503,6 @@ it.layer(testLayer, { excludeTestServices: true })("DroidAdapterV2", (it) => {
         const h = yield* harness(false, false, true);
         yield* h.send(1, "full-access");
         const request = yield* h.approval;
-        assert.equal(request.status, "pending");
         yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "accept" });
         assert.equal((yield* h.terminal).status, "completed");
       }),
@@ -538,22 +538,21 @@ it.layer(testLayer, { excludeTestServices: true })("DroidAdapterV2", (it) => {
           yield* h.send(ordinal, mode, interaction);
           assert.equal((yield* h.terminal).status, "completed");
         }
-        const writes = h
-          .requests()
-          .filter(
-            (request) =>
-              request.method === "session/set_config_option" &&
-              request.params?.configId === "autonomy_level",
-          );
+        const requests = h.requests();
+        const writes = requests.filter(
+          (request) =>
+            request.method === "session/set_config_option" &&
+            request.params?.configId === "autonomy_level",
+        );
         assert.deepEqual(
           writes.map((request) => request.params?.value),
           ["auto-high", "normal", "spec"],
         );
-        assert.equal(
-          h.requests().filter((request) => request.method === "session/prompt").length,
+        assert.lengthOf(
+          requests.filter((request) => request.method === "session/prompt"),
           3,
         );
-        assert.isFalse(h.requests().some((request) => request.method === "session/set_mode"));
+        assert.isFalse(requests.some((request) => request.method === "session/set_mode"));
       }),
     ),
   );

@@ -5,6 +5,7 @@ import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { ScientStandaloneBrand } from "../branding/ScientStandaloneBrand";
 import "../../index.css";
 
 vi.mock(import("../../components/Sidebar"), () => ({ default: (() => null) as never }));
@@ -79,6 +80,13 @@ it.each(["ltr", "rtl"] as const)(
     else expect(controls.fromRight).toBe(13);
   },
 );
+
+it.each(["ltr", "rtl"] as const)("keeps the standalone brand's order (%s)", async (direction) => {
+  using _direction = interfaceDirection(direction);
+  await using screen = await render(<ScientStandaloneBrand />);
+  const [symbol, name] = [...screen.container.querySelector("[data-brand-lockup]")!.children];
+  expect(rect(symbol).left).toBeLessThan(rect(name).left);
+});
 
 it.each(["ltr", "rtl"] as const)(
   "shows the brand symbol before its name, past the toggle (%s)",

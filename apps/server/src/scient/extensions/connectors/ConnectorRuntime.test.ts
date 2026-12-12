@@ -3479,6 +3479,43 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
       );
     });
 
+  const borrowConnector = Effect.fn("borrowConnector")(function* (
+    stateDir: string,
+    connectorId: ConnectorId,
+    server: NodeHttp.Server,
+  ) {
+    const port = (server.address() as { port: number }).port;
+    // The dev app: the same connector without a grant, borrowed from a home on this machine.
+    const homeRoot = NodePath.join(stateDir, "..", "identity-home");
+    const homeStateDir = NodePath.join(homeRoot, "scient-next-dev");
+    const state = JSON.parse(
+      yield* Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(stateDir, CONNECTOR_STATE_FILE), "utf8"),
+      ),
+    );
+    for (const connector of state.connectors) delete connector.auth.credentialRef;
+    yield* Effect.promise(async () => {
+      await NodeFSP.mkdir(homeStateDir, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(homeRoot, "dev-identity-home.json"), "{}");
+      await NodeFSP.writeFile(
+        NodePath.join(homeStateDir, "dev-connector-lease.json"),
+        JSON.stringify({ version: 1, host: "127.0.0.1", port, token: "lease-token" }),
+      );
+      await NodeFSP.writeFile(NodePath.join(stateDir, "dev-identity.json"), "{}");
+      await NodeFSP.writeFile(
+        NodePath.join(stateDir, "dev-connector-broker.json"),
+        JSON.stringify({
+          version: 1,
+          homeStateDir,
+          connectors: { [connectorId]: { url: `${vendor.base}/secure/mcp` } },
+        }),
+      );
+    });
+    const devApp = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
+    devApp.delivered.add(connectorId);
+    return { devApp, homeStateDir };
+  });
+
   it.live("never repeats a refused call as the account the home signed in since", () =>
     Effect.gen(function* () {
       const home = yield* makeHarness();
@@ -3493,35 +3530,7 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
           ),
         ),
       );
-      const port = (server.address() as { port: number }).port;
-      // The dev app: the same connector without a grant, borrowed from a home on this machine.
-      const homeRoot = NodePath.join(home.config.stateDir, "..", "identity-home");
-      const homeStateDir = NodePath.join(homeRoot, "scient-next-dev");
-      const state = JSON.parse(
-        yield* Effect.promise(() =>
-          NodeFSP.readFile(NodePath.join(home.config.stateDir, CONNECTOR_STATE_FILE), "utf8"),
-        ),
-      );
-      for (const connector of state.connectors) delete connector.auth.credentialRef;
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(homeStateDir, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(homeRoot, "dev-identity-home.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(homeStateDir, "dev-connector-lease.json"),
-          JSON.stringify({ version: 1, host: "127.0.0.1", port, token: "lease-token" }),
-        );
-        await NodeFSP.writeFile(NodePath.join(home.config.stateDir, "dev-identity.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(home.config.stateDir, "dev-connector-broker.json"),
-          JSON.stringify({
-            version: 1,
-            homeStateDir,
-            connectors: { [connectorId]: { url: `${vendor.base}/secure/mcp` } },
-          }),
-        );
-      });
-      const devApp = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
-      devApp.delivered.add(connectorId);
+      const { devApp } = yield* borrowConnector(home.config.stateDir, connectorId, server);
       vendor.validTokens.delete("vendor-access-token-1");
       const refused = yield* readJson(yield* devApp.proxy(connectorId, toolCall(1)));
       expect(JSON.stringify(refused)).toContain("signed in again");
@@ -3536,35 +3545,11 @@ describe("connector sign-ins a dev app borrows from the dev identity home", () =
       const home = yield* makeHarness();
       const connectorId = yield* home.connectSecure();
       const server = yield* serveLeases(home.runtime.leaseForDevApp!);
-      const port = (server.address() as { port: number }).port;
-      // The dev app: the same connector without a grant, borrowed from a home on this machine.
-      const homeRoot = NodePath.join(home.config.stateDir, "..", "identity-home");
-      const homeStateDir = NodePath.join(homeRoot, "scient-next-dev");
-      const state = JSON.parse(
-        yield* Effect.promise(() =>
-          NodeFSP.readFile(NodePath.join(home.config.stateDir, CONNECTOR_STATE_FILE), "utf8"),
-        ),
+      const { devApp, homeStateDir } = yield* borrowConnector(
+        home.config.stateDir,
+        connectorId,
+        server,
       );
-      for (const connector of state.connectors) delete connector.auth.credentialRef;
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(homeStateDir, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(homeRoot, "dev-identity-home.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(homeStateDir, "dev-connector-lease.json"),
-          JSON.stringify({ version: 1, host: "127.0.0.1", port, token: "lease-token" }),
-        );
-        await NodeFSP.writeFile(NodePath.join(home.config.stateDir, "dev-identity.json"), "{}");
-        await NodeFSP.writeFile(
-          NodePath.join(home.config.stateDir, "dev-connector-broker.json"),
-          JSON.stringify({
-            version: 1,
-            homeStateDir,
-            connectors: { [connectorId]: { url: `${vendor.base}/secure/mcp` } },
-          }),
-        );
-      });
-      const devApp = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
-      devApp.delivered.add(connectorId);
       expect(yield* readJson(yield* devApp.proxy(connectorId, toolCall(1)))).toMatchObject({
         id: 1,
         result: { content: [{ type: "text", text: "found" }] },

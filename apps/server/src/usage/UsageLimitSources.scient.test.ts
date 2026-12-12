@@ -18,57 +18,37 @@ const spent = (id: string, hours: number): ServerProviderUsageWindow => ({
   usedPercent: 100,
   resetsAt: at(hours),
 });
-const hub = (
-  accounts: ReadonlyArray<{
-    driver?: string;
-    models?: ReadonlyArray<string>;
-    windows?: ReadonlyArray<ServerProviderUsageWindow>;
-    unavailable?: true;
-  }>,
-): UsageLimitSourceSnapshot => ({
-  id: UsageLimitSourceId.make("hub"),
-  kind: "cliproxy",
-  label: "hub",
-  checkedAt: at(0),
-  accounts: accounts.map((account, index) => ({
-    id: `account-${index}`,
-    driver: ProviderDriverKind.make(account.driver ?? "claudeAgent"),
-    ...(account.models ? { models: account.models } : {}),
-    usageLimits: {
-      checkedAt: at(0),
-      windows: account.windows ?? [],
-      ...(account.unavailable ? { unavailable: { reason: "probeFailed" as const } } : {}),
-    },
-  })),
-});
 
 // Scient keeps Antigravity, whose accounts hold separate Gemini and third-party quotas.
 it.each([
   {
     name: "a spent Gemini quota does not hold back Claude on Antigravity",
-    accounts: [
-      {
-        driver: "antigravity",
-        models: ["claude-opus-4-6-thinking"],
-        windows: [spent("3p-5h", 1), spent("gemini-5h", 24)],
-      },
-    ],
+    windows: [spent("3p-5h", 1), spent("gemini-5h", 24)],
     model: "claude-opus-4-6-thinking",
     expected: at(1),
   },
   {
     name: "an alias of unknown family is held back by every Antigravity quota",
-    accounts: [{ driver: "antigravity", models: ["fast"], windows: [spent("gemini-5h", 24)] }],
+    windows: [spent("gemini-5h", 24)],
     model: "fast",
     expected: at(24),
   },
-])("hub pool reset: $name", ({ accounts, model, expected }) => {
+])("hub pool reset: $name", ({ windows, model, expected }) => {
+  const hub: UsageLimitSourceSnapshot = {
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy",
+    label: "hub",
+    checkedAt: at(0),
+    accounts: [
+      {
+        id: "account-0",
+        driver: ProviderDriverKind.make("antigravity"),
+        models: [model],
+        usageLimits: { checkedAt: at(0), windows },
+      },
+    ],
+  };
   expect(
-    UsageLimitSources.hubPoolResetAt(
-      [hub(accounts)],
-      ProviderDriverKind.make("claudeAgent"),
-      model,
-      NOW,
-    ),
+    UsageLimitSources.hubPoolResetAt([hub], ProviderDriverKind.make("claudeAgent"), model, NOW),
   ).toBe(expected);
 });

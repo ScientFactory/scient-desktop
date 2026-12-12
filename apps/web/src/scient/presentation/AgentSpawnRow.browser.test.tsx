@@ -1,4 +1,4 @@
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { type ReactNode } from "react";
 
 import {
@@ -43,20 +43,6 @@ function member(id: string): Member {
     result: "Observed result",
     progress: "Checking the changed path",
   };
-}
-
-async function mount(_fixture: _Fixture, node: ReactNode) {
-  _fixture.container = document.createElement("div");
-  document.body.append(_fixture.container);
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(null, { container: _fixture.container, router: false }),
-  );
-  await _fixture.root0.rerender(node);
-}
-async function _cleanupFixture0(_fixture: _Fixture) {
-  await act(async () => await _fixture.root0?.unmount());
-  _fixture.container?.remove();
-  vi.unstubAllGlobals();
 }
 
 function fixture(
@@ -112,61 +98,30 @@ function fixture(
 }
 
 it("renders missing Scient roster members from retained items without inventing a model", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
   const f = fixture([member("one")], true, true);
-  await act(async () => {
-    await mount(_fixture, f.render());
-  });
-  const detail = _fixture.container.querySelector<HTMLElement>('[role="button"]')!;
+  // Roster rows delegate navigation through onOpenThread.
+  await using screen = await render(f.render(), { router: false });
+  const detail = screen.container.querySelector<HTMLElement>('[role="button"]')!;
   await act(async () => detail.click());
-  expect(_fixture.container.querySelector("pre")!.textContent).toContain(assignment);
+  expect(screen.container.querySelector("pre")!.textContent).toContain(assignment);
   expect(f.onOpenThread).not.toHaveBeenCalled();
 });
 
 it("keeps retained first-seen order while a partial Scient roster catches up", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
   const members = [
     { ...member("one"), title: "First child" },
     { ...member("two"), title: "Second child" },
   ];
   const knownIds = ["two"];
   const f = fixture(members, true, knownIds);
-  await act(async () => {
-    await mount(_fixture, f.render());
-  });
-  expect(
-    [..._fixture.container.querySelectorAll<HTMLElement>('[role="button"]')].map(
+  // Roster rows delegate navigation through onOpenThread.
+  await using screen = await render(f.render(), { router: false });
+  const order = () =>
+    [...screen.container.querySelectorAll<HTMLElement>('[role="button"]')].map(
       (row) => row.ariaLabel!.split(",")[0],
-    ),
-  ).toEqual(["First child", "Second child"]);
+    );
+  expect(order()).toEqual(["First child", "Second child"]);
   knownIds.push("one");
-  await act(async () => await _fixture.root0!.rerender(f.render()));
-  expect(
-    [..._fixture.container.querySelectorAll<HTMLElement>('[role="button"]')].map(
-      (row) => row.ariaLabel!.split(",")[0],
-    ),
-  ).toEqual(["First child", "Second child"]);
+  await screen.rerender(f.render());
+  expect(order()).toEqual(["First child", "Second child"]);
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    container: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    root0: undefined! as Screen | undefined,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

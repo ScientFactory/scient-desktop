@@ -2,7 +2,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { inspectScientSeams } from "./scient-seam-check.mjs";
 
@@ -12,9 +12,7 @@ afterEach(() => {
     NodeFS.rmSync(directory, { recursive: true, force: true });
 });
 
-function fixture() {
-  const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-seam-test-"));
-  directories.push(cwd);
+function repository(cwd) {
   const git = (...args) =>
     NodeChildProcess.execFileSync("git", args, {
       cwd,
@@ -25,16 +23,25 @@ function fixture() {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(cwd, path)), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(cwd, path), content);
   };
-  git("init", "--initial-branch=main");
-  git("config", "user.name", "Seam test");
-  git("config", "user.email", "seam-test@example.invalid");
-  git("config", "commit.gpgsign", "false");
-  git("config", "core.hooksPath", NodePath.join(cwd, "no-hooks"));
   const commit = () => {
     git("add", "--all");
     git("commit", "-m", "fixture");
     return git("rev-parse", "HEAD");
   };
+  return { git, write, commit };
+}
+
+// Build the two common commits once. Each test gets its own index, refs and object store.
+let seed;
+beforeAll(() => {
+  const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-seam-seed-"));
+  seed = { cwd };
+  const { git, write, commit } = repository(cwd);
+  git("init", "--initial-branch=main");
+  git("config", "user.name", "Seam test");
+  git("config", "user.email", "seam-test@example.invalid");
+  git("config", "commit.gpgsign", "false");
+  git("config", "core.hooksPath", NodePath.join(cwd, "no-hooks"));
   write("host.ts", "export const host = true;\n");
   write("next-host.ts", "export const nextHost = true;\n");
   const upstream = commit();
@@ -51,9 +58,21 @@ function fixture() {
     ],
     onboardingDiffSignals: ["ScientFeature"],
   };
+  write("scient-onboarding-seams.json", JSON.stringify(manifest));
+  seed = { cwd, upstream, base: commit(), manifest };
+});
+afterAll(() => {
+  if (seed) NodeFS.rmSync(seed.cwd, { recursive: true, force: true });
+});
+
+function fixture() {
+  const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-seam-test-"));
+  directories.push(cwd);
+  NodeFS.cpSync(seed.cwd, cwd, { recursive: true });
+  const { git, write, commit } = repository(cwd);
+  const { base, upstream } = seed;
+  const manifest = structuredClone(seed.manifest);
   const saveManifest = () => write("scient-onboarding-seams.json", JSON.stringify(manifest));
-  saveManifest();
-  const base = commit();
   const inspect = (args = ["--base", base], names = ["onboarding"]) =>
     inspectScientSeams(args, { cwd, names });
   const messages = (result) =>
@@ -235,8 +254,9 @@ describe("Scient seam snapshot verification", () => {
   it("does not confuse inventory checks with changed-path coverage", () => {
     const f = fixture();
     f.write("unclassified.ts", "ScientFeature();\n");
-    expect(f.inspect([]).coverage).toBe("inventory-only (no diff audited)");
-    expect(f.inspect([]).checks[0].status).toBe("passed");
+    const inventory = f.inspect([]);
+    expect(inventory.coverage).toBe("inventory-only (no diff audited)");
+    expect(inventory.checks[0].status).toBe("passed");
     expect(f.inspect().checks[0].status).toBe("review-needed");
   });
 
@@ -497,33 +517,22 @@ describe("Scient seam snapshot verification", () => {
     expect(f.inspect(["--base", f.upstream, "--head", f.base]).checks[0].status).toBe("passed");
   });
 
-  it.each(["onboarding"])(
-    "keeps the %s CLI independently usable with truthful exit status",
-    (name) => {
-      const f = fixture();
-      const signals = `${name}DiffSignals`;
-      f.write(
-        `scient-${name}-seams.json`,
-        JSON.stringify({
-          ...f.manifest,
-          schemaVersion: 2,
-          [signals]: ["ScientFeature"],
-        }),
+  it("keeps the onboarding CLI independently usable with truthful exit status", () => {
+    const f = fixture();
+    const name = "onboarding";
+    const script = new URL("./scient-seam-check.mjs", import.meta.url);
+    const run = () =>
+      NodeChildProcess.spawnSync(
+        process.execPath,
+        [script.pathname, "--seam", name, "--base", f.base, "--format", "json"],
+        { cwd: f.cwd, encoding: "utf8" },
       );
-      const script = new URL("./scient-seam-check.mjs", import.meta.url);
-      const run = () =>
-        NodeChildProcess.spawnSync(
-          process.execPath,
-          [script.pathname, "--seam", name, "--base", f.base, "--format", "json"],
-          { cwd: f.cwd, encoding: "utf8" },
-        );
-      const good = run();
-      expect(good.status).toBe(0);
-      expect(JSON.parse(good.stdout).checks.map((check) => check.name)).toEqual([name]);
-      f.write("host.ts", "missing\n");
-      expect(run().status).toBe(1);
-    },
-  );
+    const good = run();
+    expect(good.status).toBe(0);
+    expect(JSON.parse(good.stdout).checks.map((check) => check.name)).toEqual([name]);
+    f.write("host.ts", "missing\n");
+    expect(run().status).toBe(1);
+  });
 });
 
 describe("Scient tests placed in T3's test files", () => {

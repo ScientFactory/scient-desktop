@@ -1,46 +1,52 @@
-// How the browser lays out a number the translation tool isolates in a right-to-left sentence
-// (`scripts/lib/i18n-isolate.ts`): a bound sign and joined numbers stay in order only when they
-// share the number's isolate.
 import { expect, it } from "vite-plus/test";
 
-const FSI = "⁨";
-const PDI = "⁩";
+import hebrew from "../../i18n/translations/he.json";
 
-/** Horizontal centre of the first `character` in a right-to-left line holding `sentence`. */
-function layout(sentence: string) {
+// GT stores plain messages as text interleaved with single-name argument tuples.
+function sentence(id: string, values: Record<string, string>) {
+  const entry = (hebrew as Record<string, unknown>)[id] as
+    | string
+    | ReadonlyArray<string | readonly [string]>;
+  if (typeof entry === "string") return entry;
+  return entry.map((part) => (typeof part === "string" ? part : values[part[0]])).join("");
+}
+
+function expectLeftOf(value: string, left: number, right: number) {
   const line = document.createElement("p");
   line.dir = "rtl";
   line.style.cssText = "font: 16px sans-serif; white-space: nowrap; width: max-content";
-  line.textContent = sentence;
+  line.textContent = value;
   document.body.append(line);
+  using _line = { [Symbol.dispose]: () => line.remove() };
   const text = line.firstChild as Text;
-  const centre = (character: string) => {
+  const centre = (index: number) => {
     const range = document.createRange();
-    const index = sentence.indexOf(character);
     range.setStart(text, index);
     range.setEnd(text, index + 1);
     const rect = range.getBoundingClientRect();
     return rect.left + rect.width / 2;
   };
-  return { centre, [Symbol.dispose]: () => line.remove() };
+  expect(centre(left)).toBeLessThan(centre(right));
 }
 
 it.each([
-  ["#", `קישרתי pull request ${FSI}#128${PDI}`, "#", "1"],
-  ["$", `עלות ${FSI}$5${PDI} בחודש`, "$", "5"],
-  ["%", `מוריד (${FSI}50%${PDI}).`, "5", "%"],
-  ["+", `${FSI}100+${PDI} תוצאות`, "1", "+"],
-  ["/", `משימות ${FSI}3/10${PDI}`, "3", "/"],
-])("keeps %s on its side of the number inside the isolate", (_sign, sentence, left, right) => {
-  using line = layout(sentence);
-  expect(line.centre(left)).toBeLessThan(line.centre(right));
+  ["#", "8d8ea0e6429a03f8", { number: "128" }, "#", "1"],
+  ["$", "6bbf019322d4310a", {}, "$", "0"],
+  ["%", "2aed9f73e41e16ca", { percent: "50" }, "5", "%"],
+  ["+", "bf958fcb92f93b93", { count: "100" }, "1", "+"],
+  ["/", "b7d926d5c759ab58", { done: "3", total: "10" }, "3", "/"],
+] as const)("keeps %s on its side of the number in Hebrew", (_sign, id, values, left, right) => {
+  const value = sentence(id, values);
+  expectLeftOf(value, value.indexOf(left), value.indexOf(right));
+  if (right === "/") expectLeftOf(value, value.indexOf("/"), value.indexOf("1"));
 });
 
-it.each([
-  ["#", `קישרתי pull request #${FSI}128${PDI}`, "1", "#"],
-  ["%", `מוריד (${FSI}50${PDI}%).`, "%", "5"],
-  ["/", `משימות ${FSI}3${PDI}/${FSI}10${PDI}`, "1", "3"],
-])("moves %s to the wrong side when it stays outside", (_sign, sentence, left, right) => {
-  using line = layout(sentence);
-  expect(line.centre(left)).toBeLessThan(line.centre(right));
-});
+// "Your unsaved edit in “{title}” was discarded."
+it.each(["What is RTL?", "(draft) Plan v2", "Plan v2 (draft)", "2024 → 2025 budget"])(
+  "keeps %s in its own order inside a Hebrew sentence",
+  (title) => {
+    const value = sentence("93da381284a75ab3", { title });
+    const start = value.indexOf(title);
+    expectLeftOf(value, start, start + title.length - 1);
+  },
+);

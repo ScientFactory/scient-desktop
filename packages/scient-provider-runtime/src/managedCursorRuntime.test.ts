@@ -70,7 +70,8 @@ describe("ManagedCursorRuntime", () => {
         signal,
       }),
     ).rejects.toThrow("native identity mismatch");
-    expect((await reopened.status(artifact)).activeArtifact?.supersedes).toEqual([a]);
-    expect((await reopened.status(artifact)).previousArtifact?.version).toBe(a);
+    const afterFailure = await reopened.status(artifact);
+    expect(afterFailure.activeArtifact).toEqual(state.activeArtifact);
+    expect(afterFailure.previousArtifact).toEqual(state.previousArtifact);
   });
 });

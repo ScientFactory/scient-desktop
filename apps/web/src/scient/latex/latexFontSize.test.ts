@@ -41,7 +41,7 @@ describe("numeric font size in LaTeX", () => {
       [" after.", undefined],
     ]);
     const unchanged = applyLatexVisualDocumentChange(source, projection, projection.content, {});
-    expect(unchanged === null || unchanged.source === source).toBe(true);
+    expect(unchanged?.source).toBe(source);
   });
 });
 
@@ -161,12 +161,8 @@ describe("fix-cm for exact sizes", () => {
       "\\usepackage{lmodern}\n\\begin{document}",
     );
     const second = projectLatexVisualDocument(withPackage);
-    const again = applyLatexVisualDocumentChange(
-      withPackage,
-      second,
-      { ...sized, content: sized.content },
-      {},
-    );
+    const again = applyLatexVisualDocumentChange(withPackage, second, sized, {});
+    expect(again?.source).toContain("{\\fontsize{13}{15.6}\\selectfont Plain text.}");
     expect(again?.source).not.toContain("fix-cm");
   });
 });

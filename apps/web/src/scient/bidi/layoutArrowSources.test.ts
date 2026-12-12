@@ -50,13 +50,28 @@ function enclosingTags(source: string, index: number) {
   return source.slice(start, index);
 }
 
-it("keeps every arrow character pointing along its reading direction", () => {
+// Rotated icons need an explicit RTL turn because the shared mirror rule skips them.
+const rotatedIcons = [
+  [/<ChevronDownIcon\b[\s\S]*?\/>/gu, "-rotate-90", "rtl:rotate-90"],
+  [/<ArrowRightIcon\b[\s\S]*?\/>/gu, "-rotate-45", "rtl:-rotate-135"],
+] as const;
+
+it("keeps layout arrows, chevrons and diagonal arrows pointing along the line", () => {
   const unmarked: string[] = [];
   for (const file of componentFiles(sourceRoot)) {
     const relative = NodePath.relative(sourceRoot, file);
-    if (EXEMPT_FILES.has(relative)) continue;
     const source = NodeFS.readFileSync(file, "utf8");
     const lineOf = (index: number) => source.slice(0, index).split("\n").length;
+    if (relative.endsWith(".tsx")) {
+      for (const [icon, turn, mirror] of rotatedIcons) {
+        for (const match of source.matchAll(icon)) {
+          if (match[0].includes(turn) && !match[0].includes(mirror)) {
+            unmarked.push(`${relative}:${lineOf(match.index)} missing ${mirror}`);
+          }
+        }
+      }
+    }
+    if (EXEMPT_FILES.has(relative)) continue;
     if (relative.endsWith(".tsx")) {
       for (const match of source.matchAll(LAYOUT_ARROW)) {
         const tags = enclosingTags(source, match.index + 1);

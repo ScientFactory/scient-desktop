@@ -1,4 +1,4 @@
-import { act, render as _fixtureRender, type Screen } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import "../../index.css";
 
 import { useEffect } from "react";
@@ -23,18 +23,15 @@ it("keeps the upgrade card pending when the list opened from About closes", asyn
     useEffect(() => onRender(next));
     return null;
   }
-  const stack = new AsyncDisposableStack();
-  const host = document.createElement("div");
-  document.body.append(host);
-  let root: Screen | undefined;
   try {
-    root = stack.use(await _fixtureRender(null, { container: host, router: false }));
-    await root.rerender(
+    // The hook reads the upgrade state directly from storage.
+    await using _screen = await render(
       <Probe
         onRender={(next) => {
           controller = next;
         }}
       />,
+      { router: false },
     );
     expect(controller!.isCardVisible).toBe(true);
 
@@ -51,8 +48,6 @@ it("keeps the upgrade card pending when the list opened from About closes", asyn
     expect(controller!.isCardVisible).toBe(false);
     expect(JSON.parse(localStorage.getItem(storageKey)!).lastHandledVersion).toBe(newest!.version);
   } finally {
-    await root?.unmount();
-    host.remove();
     localStorage.removeItem(storageKey);
   }
 });

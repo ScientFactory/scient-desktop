@@ -1,5 +1,5 @@
 import "../../index.css";
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import {
   ArtifactAuthority,
   ArtifactId,
@@ -103,10 +103,6 @@ const assetB = {
   refresh: refreshB,
 } satisfies PdfSourceResolution;
 const failedB = { _tag: "Failure", refresh: refreshB } satisfies PdfSourceResolution;
-let currentAsset: PdfSourceResolution = assetA;
-const resolver: PdfSourceResolver = { useResolve: () => currentAsset };
-const saveCopy = vi.fn<PdfSourceActions["saveCopy"]>();
-const actions: PdfSourceActions = { saveCopy };
 
 function presentation(revisionId: string, sourceUrl: string) {
   return {
@@ -117,76 +113,43 @@ function presentation(revisionId: string, sourceUrl: string) {
   };
 }
 
-async function render(
-  _fixture: _Fixture,
-  requestedSource: PdfSourceDescriptor,
-  asset: PdfSourceResolution,
-  painted: ReturnType<typeof presentation>,
-) {
-  currentAsset = asset;
-  _fixture.publishPresentation(painted);
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <StrictMode>
-          <ScientPdfReader source={requestedSource} resolver={resolver} actions={actions} />
-        </StrictMode>,
-      ),
-  );
-}
-
-async function savePaintedCopy(_fixture: _Fixture) {
-  await _fixture.root0.getByRole("button", { name: "More PDF actions" }).click();
-  await page.getByRole("menuitem", { name: "Save a copy" }).click();
-}
-
-async function _setupFixture0(_fixture: _Fixture) {
-  _fixture.mount = document.createElement("div");
-  document.body.append(_fixture.mount);
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(null, { container: _fixture.mount, router: false }),
-  );
-  _fixture.publishPresentation(null);
-  mocks.readPresentation = _fixture.readPresentation;
-  _fixture.stack.defer(() => {
-    mocks.readPresentation = () => null;
-  });
-  currentAsset = assetA;
-  saveCopy.mockReset().mockResolvedValue({ _tag: "cancelled" });
-  refreshA.mockReset();
-  refreshB.mockReset();
-}
-
-async function _cleanupFixture1(_fixture: _Fixture) {
-  await act(async () => await _fixture.root0.unmount());
-  _fixture.mount.remove();
-}
-
 it("saves the painted PDF while a newer source stages, is held, or fails", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const paintedA = presentation("revision-a", assetA.url);
-  await render(_fixture, sourceA, assetA, paintedA);
-  await savePaintedCopy(_fixture);
+  let currentAsset: PdfSourceResolution = assetA;
+  const resolver: PdfSourceResolver = { useResolve: () => currentAsset };
+  const saveCopy = vi.fn<PdfSourceActions["saveCopy"]>().mockResolvedValue({ _tag: "cancelled" });
+  const actions: PdfSourceActions = { saveCopy };
+  let painted = presentation("revision-a", assetA.url);
+  using _presentation = vi.spyOn(mocks, "readPresentation").mockImplementation(() => painted);
+  const reader = (requestedSource: PdfSourceDescriptor) => (
+    <StrictMode>
+      <ScientPdfReader source={requestedSource} resolver={resolver} actions={actions} />
+    </StrictMode>
+  );
+  // The reader gets its source directly from the host.
+  await using screen = await render(reader(sourceA), { router: false });
+  async function savePaintedCopy() {
+    await screen.getByRole("button", { name: "More PDF actions" }).click();
+    await page.getByRole("menuitem", { name: "Save a copy" }).click();
+  }
+  await savePaintedCopy();
 
   // B is requested and may stage or remain held, but A still owns the canvas.
-  await render(_fixture, sourceB, assetB, paintedA);
-  await savePaintedCopy(_fixture);
+  currentAsset = assetB;
+  await screen.rerender(reader(sourceB));
+  await savePaintedCopy();
 
   // Resolver failure also keeps A's descriptor and authorization paired together.
-  await render(_fixture, sourceB, failedB, paintedA);
-  await savePaintedCopy(_fixture);
-  expect(saveCopy.mock.calls.slice(0, 3)).toEqual([
-    [sourceA, { url: assetA.url, expiresAt: assetA.expiresAt, refresh: refreshA }],
-    [sourceA, { url: assetA.url, expiresAt: assetA.expiresAt, refresh: refreshA }],
-    [sourceA, { url: assetA.url, expiresAt: assetA.expiresAt, refresh: refreshA }],
-  ]);
+  currentAsset = failedB;
+  await screen.rerender(reader(sourceB));
+  await savePaintedCopy();
+  const savedA = [sourceA, { url: assetA.url, expiresAt: assetA.expiresAt, refresh: refreshA }];
+  expect(saveCopy.mock.calls).toEqual([savedA, savedA, savedA]);
 
   // The action switches only with the atomic publication of B.
-  await render(_fixture, sourceB, assetB, presentation("revision-b", assetB.url));
-  await savePaintedCopy(_fixture);
+  currentAsset = assetB;
+  painted = presentation("revision-b", assetB.url);
+  await screen.rerender(reader(sourceB));
+  await savePaintedCopy();
   expect(saveCopy).toHaveBeenLastCalledWith(sourceB, {
     url: assetB.url,
     expiresAt: assetB.expiresAt,
@@ -196,8 +159,8 @@ it("saves the painted PDF while a newer source stages, is held, or fails", async
   // While the host's Save dialog is open, the action shows its progress and cannot start twice.
   const held = Promise.withResolvers<Awaited<ReturnType<PdfSourceActions["saveCopy"]>>>();
   saveCopy.mockReturnValueOnce(held.promise);
-  await savePaintedCopy(_fixture);
-  await _fixture.root0.getByRole("button", { name: "More PDF actions" }).click();
+  await savePaintedCopy();
+  await screen.getByRole("button", { name: "More PDF actions" }).click();
   await expect.element(page.getByRole("menuitem", { name: "Saving copy…" })).toBeDisabled();
   await act(async () => {
     held.resolve({ _tag: "cancelled" });
@@ -206,27 +169,3 @@ it("saves the painted PDF while a newer source stages, is held, or fails", async
   await expect.element(page.getByRole("menuitem", { name: "Save a copy" })).toBeEnabled();
   expect(saveCopy).toHaveBeenCalledTimes(5);
 });
-
-function _createFixture() {
-  let painted: ReturnType<typeof presentation> | null = null;
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    readPresentation: () => painted,
-    publishPresentation(next: typeof painted) {
-      painted = next;
-    },
-    mount: undefined! as HTMLDivElement,
-    stack,
-    cleanup,
-    root0: undefined! as Screen,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

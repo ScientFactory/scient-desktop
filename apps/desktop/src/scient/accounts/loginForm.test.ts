@@ -11,9 +11,10 @@ import {
 import { installLoginFormDetection } from "./autofill.ts";
 import { installSignInCapture } from "./capture.ts";
 
-function fixture() {
-  document.body.innerHTML =
-    '<form><input autocomplete="username"><input type="password"><input autocomplete="one-time-code"><button type="submit"><span>Go</span></button></form>';
+function fixture(
+  html = '<form><input autocomplete="username"><input type="password"><input autocomplete="one-time-code"><button type="submit"><span>Go</span></button></form>',
+) {
+  document.body.innerHTML = html;
   const inputs = [...document.querySelectorAll("input")];
   const stack = new DisposableStack();
   for (const input of inputs)
@@ -203,14 +204,10 @@ it("replaces a refused password only while the box still holds Scient's own typi
 });
 
 it("never fills an automatic password whose username fits no box, as on HUJI's email tab", () => {
-  document.body.innerHTML =
-    '<form><label for="mail">Email</label><input id="mail" name="username"><input type="password"></form>';
-  const [mail, password] = [...document.querySelectorAll("input")] as HTMLInputElement[];
-  const stack = new DisposableStack();
-  for (const input of [mail!, password!])
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  using _rects = stack;
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
+  using f = fixture(
+    '<form><label for="mail">Email</label><input id="mail" name="username"><input type="password"></form>',
+  );
+  const [mail, password] = f.inputs;
   using _detection = {
     [Symbol.dispose]: installLoginFormDetection(
       () => true,
@@ -227,18 +224,10 @@ it("never fills an automatic password whose username fits no box, as on HUJI's e
 });
 
 it("fills a change form's new boxes and its current one, reports its rules, and sends the new one", () => {
-  document.body.innerHTML =
-    '<form><p>Use at least 12 characters, with a symbol. Your code is 482913.</p><input type="password" name="old"><input type="password" name="next" minlength="12"><input type="password" name="again"><button type="submit">Change</button></form>';
-  const inputs = [...document.querySelectorAll("input")] as [
-    HTMLInputElement,
-    HTMLInputElement,
-    HTMLInputElement,
-  ];
-  const stack = new DisposableStack();
-  for (const input of inputs)
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  using _rects = stack;
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
+  using f = fixture(
+    '<form><p>Use at least 12 characters, with a symbol. Your code is 482913.</p><input type="password" name="old"><input type="password" name="next" minlength="12"><input type="password" name="again"><button type="submit">Change</button></form>',
+  );
+  const { inputs } = f;
   const reports: Array<{ readonly newPassword?: object }> = [];
   using _detection = {
     [Symbol.dispose]: installLoginFormDetection(
@@ -279,14 +268,10 @@ it("fills a change form's new boxes and its current one, reports its rules, and 
 
 it("fills one change form only, never one naming another account, and sends only a valid one", () => {
   // The change form for "bea", and another form with a new-password box below it.
-  document.body.innerHTML =
-    '<form id="change"><input type="email" name="email" value="bea@example.test"><input type="password" name="next" autocomplete="new-password" required><button type="submit">Change</button></form><form id="other"><input type="password" name="pin" autocomplete="new-password"></form>';
-  const inputs = [...document.querySelectorAll("input")];
-  const stack = new DisposableStack();
-  for (const input of inputs)
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  using _rects = stack;
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
+  using f = fixture(
+    '<form id="change"><input type="email" name="email" value="bea@example.test"><input type="password" name="next" autocomplete="new-password" required><button type="submit">Change</button></form><form id="other"><input type="password" name="pin" autocomplete="new-password"></form>',
+  );
+  const { inputs } = f;
   const fresh = NodeCrypto.randomUUID();
   // The first new-password box's form, and nothing outside it.
   expect(window.eval(loginFillScript({ newPassword: fresh }, location.origin))).toBe(true);
@@ -332,7 +317,7 @@ it("never fills a password for another username than the one in the username box
 it("submits only a complete sign-in, and only when asked", () => {
   using f = fixture();
   const form = document.querySelector("form")!;
-  const submitted = vi.spyOn(form, "requestSubmit").mockImplementation(() => undefined);
+  using submitted = vi.spyOn(form, "requestSubmit").mockImplementation(() => undefined);
   const username = NodeCrypto.randomBytes(8).toString("hex");
   const password = NodeCrypto.randomBytes(8).toString("hex");
   window.eval(loginFillScript({ username, password }, location.origin));
@@ -361,11 +346,7 @@ it("ticks remember me beside a filled password, but never a shared-computer opti
 
 it("tells a finished sign-in from a code step: only no login or code box left is done", () => {
   const shows = (html: string) => {
-    document.body.innerHTML = html;
-    const stack = new DisposableStack();
-    for (const input of document.querySelectorAll("input"))
-      stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-    using _rects = stack;
+    using _page = fixture(html);
     return window.eval(signInPageStateScript) as string;
   };
   expect(shows('<form><input autocomplete="username"><input type="password"></form>')).toBe(
@@ -374,19 +355,14 @@ it("tells a finished sign-in from a code step: only no login or code box left is
   // regression: a redirect to a code-only step read as no login form, so as success.
   expect(shows('<form><input autocomplete="one-time-code"></form>')).toBe("code");
   expect(shows('<main><input type="search" name="q"></main>')).toBe("done");
-  document.body.replaceChildren();
 });
 
 it("fills a formless change box only inside its own container, never by a search's button", () => {
   // No forms: the change box with its button, then a search box with its own password field.
-  document.body.innerHTML =
-    '<div id="change"><input type="password" name="next" autocomplete="new-password"><input type="password" name="again" autocomplete="new-password"><button>Change password</button></div><div id="search"><input type="password" name="pin" autocomplete="new-password"><button>Find</button></div>';
-  const inputs = [...document.querySelectorAll("input")];
-  const stack = new DisposableStack();
-  for (const input of inputs)
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  using _rects = stack;
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
+  using f = fixture(
+    '<div id="change"><input type="password" name="next" autocomplete="new-password"><input type="password" name="again" autocomplete="new-password"><button>Change password</button></div><div id="search"><input type="password" name="pin" autocomplete="new-password"><button>Find</button></div>',
+  );
+  const { inputs } = f;
   // The change box's own container only, nothing in the search's.
   const fresh = NodeCrypto.randomUUID();
   expect(window.eval(loginFillScript({ newPassword: fresh }, location.origin))).toBe(true);
@@ -397,10 +373,9 @@ it("fills a formless change box only inside its own container, never by a search
   expect(window.eval(loginFillScript({ newPassword: fresh }, location.origin))).toBe(false);
   expect(inputs.map((input) => input.value)).toEqual(["", "", ""]);
   // A wrapper whose only "Save" sits above its boxes (another section's) is no change form.
-  document.body.innerHTML =
-    '<div><button>Save layout</button><input type="password" name="next" autocomplete="new-password"><input type="password" name="again" autocomplete="new-password"></div>';
-  for (const input of document.querySelectorAll("input"))
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
+  using _layout = fixture(
+    '<div><button>Save layout</button><input type="password" name="next" autocomplete="new-password"><input type="password" name="again" autocomplete="new-password"></div>',
+  );
   expect(window.eval(loginFillScript({ newPassword: fresh }, location.origin))).toBe(false);
 });
 
@@ -428,24 +403,18 @@ it("reads a page's secrets only in the document its form report named", () => {
 it("fills a formless change box with no container of its own nowhere, never the whole page", () => {
   // regression: no form and no button beside the box used to fall back to the whole document,
   // and a button anywhere on the page made the body its container.
-  document.body.innerHTML =
-    '<div><div><input type="password" name="next" autocomplete="new-password"></div></div><div><input type="password" name="pin" autocomplete="new-password"></div><button>Search</button>';
-  const inputs = [...document.querySelectorAll("input")];
-  const stack = new DisposableStack();
-  for (const input of inputs)
-    stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
-  using _rects = stack;
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
+  using f = fixture(
+    '<div><div><input type="password" name="next" autocomplete="new-password"></div></div><div><input type="password" name="pin" autocomplete="new-password"></div><button>Search</button>',
+  );
+  const { inputs } = f;
   const fresh = NodeCrypto.randomUUID();
   expect(window.eval(loginFillScript({ newPassword: fresh }, location.origin))).toBe(false);
   expect(inputs.map((input) => input.value)).toEqual(["", ""]);
 });
 
 it("refreshes a code only over Scient's own earlier one, never over what the person typed", () => {
-  document.body.innerHTML = '<form><input autocomplete="one-time-code" name="code"></form>';
-  const box = document.querySelector("input")!;
-  using _rect = vi.spyOn(box, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList);
-  using _page = { [Symbol.dispose]: () => document.body.replaceChildren() };
+  using f = fixture('<form><input autocomplete="one-time-code" name="code"></form>');
+  const box = f.inputs[0]!;
   box.value = "123456";
   expect(
     window.eval(loginFillScript({ otp: "654321", otpExpected: "111111" }, location.origin)),
@@ -481,22 +450,18 @@ it("reads the page right after a change's answer: boxes gone, and its alerts' re
 
 it("reports a code step on its own, as a code and never as a form to fill", () => {
   const reports = (html: string) => {
-    document.body.innerHTML = html;
-    const stack = new DisposableStack();
-    for (const input of document.querySelectorAll("input"))
-      stack.use(vi.spyOn(input, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList));
+    using _page = fixture(html);
     const sent: Array<{
       readonly code?: true;
       readonly oneTimeCode?: true;
       readonly hasPassword: boolean;
     }> = [];
-    stack.defer(
-      installLoginFormDetection(
+    using _detection = {
+      [Symbol.dispose]: installLoginFormDetection(
         () => true,
         (form) => void sent.push(form),
       ),
-    );
-    using _stack = stack;
+    };
     return sent.at(-1);
   };
   expect(
@@ -530,5 +495,4 @@ it("reports a code step on its own, as a code and never as a form to fill", () =
     reports('<form><input type="password"><input autocomplete="one-time-code"></form>')?.code,
   ).toBeUndefined();
   expect(reports('<main><input type="search" name="q"></main>')).toBeUndefined();
-  document.body.replaceChildren();
 });

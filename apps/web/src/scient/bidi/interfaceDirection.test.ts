@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { interfaceDirection, PSEUDO_RTL_STORAGE_KEY } from "./interfaceDirection";
+import {
+  interfaceDirection,
+  ownDirectionProps,
+  PSEUDO_RTL_STORAGE_KEY,
+  workEntryLabelDirectionProps,
+} from "./interfaceDirection";
 
 describe("interfaceDirection", () => {
   afterEach(() => {
@@ -28,4 +33,13 @@ describe("interfaceDirection", () => {
     });
     expect(interfaceDirection("en")).toBe("ltr");
   });
+});
+
+it("leaves Hebrew text, even one starting with a Latin name, in the interface's direction", () => {
+  expect(ownDirectionProps("Scient מחבר את הדפדפן.")).toEqual({});
+  expect(ownDirectionProps(undefined)).toEqual({});
+});
+
+it("leaves a Hebrew work entry label in the interface's direction", () => {
+  expect(workEntryLabelDirectionProps("קריאת הקובץ README.md", false)).toEqual({});
 });

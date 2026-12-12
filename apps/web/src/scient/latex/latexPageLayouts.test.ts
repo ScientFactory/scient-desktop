@@ -5,7 +5,7 @@ import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./la
 import { latexMinipageSeparator, latexPageLayoutOpening } from "./latexPageLayouts";
 
 describe("mixed column and panel layouts", () => {
-  it("projects the full mixed-layout fixture without source-only blocks", () => {
+  it("projects and edits bottom-aligned content without source-only blocks", () => {
     const projection = projectLatexVisualDocument(fixture);
     expect(
       projection.blocks
@@ -13,10 +13,8 @@ describe("mixed column and panel layouts", () => {
         .map((block) => block.node.attrs?.raw),
     ).toEqual([]);
     expect(projection.rawBlocks).toBe(0);
-  });
 
-  it.each(["Bottom-aligned content"])("edits %s while preserving surrounding source", (text) => {
-    const projection = projectLatexVisualDocument(fixture);
+    const text = "Bottom-aligned content";
     const next = structuredClone(projection.content);
     let found = false;
     const visit = (node: JSONContent) => {
@@ -69,7 +67,8 @@ describe("mixed column and panel layouts", () => {
     expect(latexMinipageSeparator("\\hspace{\\unknown}\\begin{minipage}")).toBeNull();
   });
 
-  it.each(["This box stays"])("inserts math in %s without replacing the layout", (text) => {
+  it("inserts math in a box without replacing the layout", () => {
+    const text = "This box stays";
     const projection = projectLatexVisualDocument(fixture);
     const next = structuredClone(projection.content);
     let found = false;

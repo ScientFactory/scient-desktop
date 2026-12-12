@@ -48,21 +48,19 @@ it("keeps an English sentence's full stop at its end, aligned with the interface
   expect(Math.abs(stop.right - paragraph.p.getBoundingClientRect().right)).toBeLessThan(2);
 });
 
-it("cuts a long English tagline at its end, not its start", () => {
-  using paragraph = hebrewInterfaceParagraph(
-    "Drive a real browser: open, click and read pages",
-    "truncate",
-  );
+const tagline = "Drive a real browser: open, click and read pages";
+const warning = "compaction: Compaction cannot create headroom, pausing automatic maintenance";
+
+it.each([
+  ["tagline", tagline, ownDirectionProps(tagline)],
+  ["work entry", warning, workEntryLabelDirectionProps(warning, false)],
+] as const)("cuts an English %s at its end", (_kind, value, props) => {
+  using paragraph = hebrewInterfaceParagraph(value, "truncate", props);
   const text = paragraph.p.firstChild as Text;
   const box = paragraph.p.getBoundingClientRect();
   const first = character(text, 0);
   expect(first.left).toBeGreaterThanOrEqual(box.left - 1);
   expect(first.right).toBeLessThanOrEqual(box.right + 1);
-});
-
-it("leaves Hebrew text, even one starting with a Latin name, in the interface's direction", () => {
-  expect(ownDirectionProps("Scient מחבר את הדפדפן.")).toEqual({});
-  expect(ownDirectionProps(undefined)).toEqual({});
 });
 
 // An agent's command reads left to right like in a terminal, even when its first letter is Hebrew:
@@ -80,21 +78,52 @@ it("keeps a command that starts with a Hebrew letter in left-to-right order", ()
   expect(dotSlash.left).toBeLessThan(flag.left);
 });
 
-// A work entry label in English (a server warning) cut to one line loses its end, not its start.
-it("cuts an English work entry label at its end", () => {
-  const label = "compaction: Compaction cannot create headroom, pausing automatic maintenance";
-  using paragraph = hebrewInterfaceParagraph(
-    label,
-    "truncate",
-    workEntryLabelDirectionProps(label, false),
-  );
-  const text = paragraph.p.firstChild as Text;
-  const box = paragraph.p.getBoundingClientRect();
-  const first = character(text, 0);
-  expect(first.left).toBeGreaterThanOrEqual(box.left - 1);
-  expect(first.right).toBeLessThanOrEqual(box.right + 1);
+it.each([
+  ["input", "rtl", "plaintext", "right"],
+  ["input", "ltr", "normal", "start"],
+  ["textarea", "rtl", "plaintext", "right"],
+  ["textarea", "ltr", "normal", "start"],
+] as const)("lets a %s take its text's direction (%s)", (tag, direction, bidi, align) => {
+  document.documentElement.dir = direction;
+  const field = document.createElement(tag);
+  field.value = "http://192.168.1.20:3773/";
+  document.body.append(field);
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      field.remove();
+      document.documentElement.removeAttribute("dir");
+    },
+  };
+  const style = getComputedStyle(field);
+  expect([style.unicodeBidi, style.textAlign]).toEqual([bidi, align]);
+  if (tag === "input" && direction === "rtl") {
+    field.dir = "ltr";
+    expect(getComputedStyle(field).unicodeBidi).not.toBe("plaintext");
+  }
 });
 
-it("leaves a Hebrew work entry label in the interface's direction", () => {
-  expect(workEntryLabelDirectionProps("קריאת הקובץ README.md", false)).toEqual({});
+/** Renders a widely tracked label under the given interface language until disposed. */
+function label(lang: string) {
+  document.documentElement.lang = lang;
+  const node = document.createElement("span");
+  node.className = "tracking-wide";
+  node.textContent = "הגדרות";
+  document.body.append(node);
+  return {
+    node,
+    [Symbol.dispose]() {
+      node.remove();
+      document.documentElement.lang = "en";
+    },
+  };
+}
+
+// Hebrew letters read as joined shapes; added letter spacing pulls words apart.
+it("drops added letter spacing in a Hebrew interface only", () => {
+  {
+    using english = label("en");
+    expect(getComputedStyle(english.node).letterSpacing).not.toBe("normal");
+  }
+  using hebrew = label("he");
+  expect(getComputedStyle(hebrew.node).letterSpacing).toBe("normal");
 });
