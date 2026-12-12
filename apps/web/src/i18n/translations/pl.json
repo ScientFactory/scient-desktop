@@ -23411,82 +23411,7 @@
   "8da2cb2319c96a81": "Odrzuć",
   "6df030df225b5a28": "Zachowaj zapisane",
   "34859ca9bed228a4": "Nie przyjęła",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " artykuły czekają"],
-        "many": [["count"], " artykułów czeka"],
-        "one": [["count"], " artykuł czeka"],
-        "other": [["count"], " artykułu czeka"]
-      }
-    ],
-    " na Twój uniwersytet."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " artykuły czekają"],
-        "many": [["count"], " artykułów czeka"],
-        "one": [["count"], " artykuł czeka"],
-        "other": [["count"], " artykułu czeka"]
-      }
-    ],
-    ", aż zalogujesz się do ",
-    ["site"],
-    "."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " artykuły czekają"],
-        "many": [["count"], " artykułów czeka"],
-        "one": [["count"], " artykuł czeka"],
-        "other": [["count"], " artykułu czeka"]
-      }
-    ],
-    ", aż przejdziesz weryfikację ",
-    ["site"],
-    "."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " artykuły czekają"],
-        "many": [["count"], " artykułów czeka"],
-        "one": [["count"], " artykuł czeka"],
-        "other": [["count"], " artykułu czeka"]
-      }
-    ],
-    ", aż przejrzysz i zaakceptujesz warunki ",
-    ["site"],
-    "."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " artykuły czekają"],
-        "many": [["count"], " artykułów czeka"],
-        "one": [["count"], " artykuł czeka"],
-        "other": [["count"], " artykułu czeka"]
-      }
-    ],
-    ": ta rozmowa może nie mieć dostępu do ",
-    ["site"],
-    "."
-  ],
   "32ddc4259729c0cf": "Połącz swój uniwersytet",
-  "0ed17cf7067faef0": "Otwórz",
-  "41f5894e95e9b9c7": "Otwórz",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -23498,56 +23423,6 @@
         "other": ["Nie udało się pobrać ", ["count"], " artykułu."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    "Pobieranie: ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " artykuły"],
-        "many": [["count"], " artykułów"],
-        "one": [["count"], " artykuł"],
-        "other": [["count"], " artykułu"]
-      }
-    ],
-    ", zapisano ",
-    ["saved"],
-    ". ",
-    ["sites"],
-    " poprosiło Scient o zwolnienie"
-  ],
-  "d4fde70e2348bb99": [
-    "Pobieranie ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " artykułów"],
-        "many": [["count"], " artykułów"],
-        "one": [["count"], " artykułu"],
-        "other": [["count"], " artykułu"]
-      }
-    ],
-    ", zapisano ",
-    ["saved"],
-    " przez ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    "Pobieranie: ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " artykuły"],
-        "many": [["count"], " artykułów"],
-        "one": [["count"], " artykuł"],
-        "other": [["count"], " artykułu"]
-      }
-    ],
-    ", zapisano ",
-    ["saved"]
   ],
   "85dce58cc95211df": "Pokaż",
   "d95c0ec500affcbd": "Ukryj",
@@ -31789,7 +31664,6 @@
   "149ba1ed9afbb5e1": "Wiersz nie został odrzucony",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "Nie udało się przenieść źródła do kosza",
-  "38220835c392a579": "Pobieranie artykułów wymaga Twojej uwagi",
   "3f52041cca3206f7": [
     [
       "count",
@@ -35994,5 +35868,42 @@
   "39dc524cf670e680": "Brak wyników. Wypróbuj domenę adresu e-mail lub wklej link z biblioteki.",
   "0ea0ef2e09b7a0df": "Wyszukiwanie uczelni jest niedostępne. Spróbuj ponownie lub wklej link z biblioteki.",
   "67800116bf24f279": "Podaj link biblioteki zaczynający się od https://.",
-  "57f3452056f36e23": "Edytuj zapisane dane logowania"
+  "57f3452056f36e23": "Edytuj zapisane dane logowania",
+  "86457a2812589dfb": "Potrzebny dostęp przez uczelnię",
+  "cd3361cdece794c5": ["Zaloguj się w serwisie ", ["site"]],
+  "397dd94c9734eccc": ["Serwis ", ["site"], " wymaga weryfikacji"],
+  "b6e03a128d551345": "Wydawca wymaga weryfikacji",
+  "dcad6cede0e0fe91": ["Przejrzyj warunki serwisu ", ["site"]],
+  "c6b5b60cd92dbf40": "Przejrzyj warunki wydawcy",
+  "837b60ef89a7f2dc": ["Ten czat potrzebuje dostępu do serwisu ", ["site"]],
+  "d7fb944c4e0cbe5a": "Ten czat potrzebuje dostępu do przeglądarki",
+  "3b599db736884bc5": "Zweryfikuj",
+  "f681cf5b59111b30": "Sprawdź warunki",
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " artykuł czeka"],
+        "few": [["count"], " artykuły czekają"],
+        "many": [["count"], " artykułów czeka"],
+        "other": [["count"], " artykułu czeka"]
+      }
+    ]
+  ],
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["waiting"], " artykuł w toku"],
+        "few": [["waiting"], " artykuły w toku"],
+        "many": [["waiting"], " artykułów w toku"],
+        "other": [["waiting"], " artykułu w toku"]
+      }
+    ]
+  ],
+  "9bc3b17a7995beca": ["Zapisano: ", ["saved"]],
+  "ff20ee2f57de4955": ["Serwisy ", ["sites"], " poprosiły Scient o spowolnienie pobierania"],
+  "fadae63d02b89470": "Pobieranie artykułów"
 }

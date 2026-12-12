@@ -20633,57 +20633,7 @@
   "8da2cb2319c96a81": "Kasta",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artikel väntar"], "other": [["count"], " artiklar väntar"] }
-    ],
-    " på ditt universitet."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artikel väntar"], "other": [["count"], " artiklar väntar"] }
-    ],
-    " på att du loggar in på ",
-    ["site"],
-    "."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artikel väntar"], "other": [["count"], " artiklar väntar"] }
-    ],
-    " på att du klarar kontrollen på ",
-    ["site"],
-    "."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artikel väntar"], "other": [["count"], " artiklar väntar"] }
-    ],
-    " på att du granskar och godkänner villkoren på ",
-    ["site"],
-    "."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artikel väntar"], "other": [["count"], " artiklar väntar"] }
-    ],
-    ": den här konversationen får inte använda ",
-    ["site"],
-    "."
-  ],
   "32ddc4259729c0cf": "Anslut ditt universitet",
-  "0ed17cf7067faef0": "Öppna",
-  "41f5894e95e9b9c7": "Öppna",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -20693,30 +20643,6 @@
         "other": [["count"], " artiklar kunde inte nås."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    "Hämtar ",
-    ["count", "plural", { "one": [["count"], " artikel"], "other": [["count"], " artiklar"] }],
-    ", ",
-    ["saved"],
-    " sparade. ",
-    ["sites"],
-    " bad Scient att sakta ned"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    ["count", "plural", { "one": [["count"], " paper"], "other": [["count"], " papers"] }],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    "Hämtar ",
-    ["count", "plural", { "one": [["count"], " artikel"], "other": [["count"], " artiklar"] }],
-    ", ",
-    ["saved"],
-    " sparade"
   ],
   "85dce58cc95211df": "Visa",
   "d95c0ec500affcbd": "Dölj",
@@ -28157,7 +28083,6 @@
   "149ba1ed9afbb5e1": "Raden stängdes inte",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "Källan kunde inte flyttas till papperskorgen",
-  "38220835c392a579": "Hämtning av artiklar behöver dig",
   "3f52041cca3206f7": [
     [
       "count",
@@ -31736,5 +31661,32 @@
   "39dc524cf670e680": "Inga träffar. Prova din e-postdomän eller klistra in en bibliotekslänk.",
   "0ea0ef2e09b7a0df": "Universitetssökningen är inte tillgänglig. Försök igen eller klistra in en bibliotekslänk.",
   "67800116bf24f279": "Ange en bibliotekslänk som börjar med https://.",
-  "57f3452056f36e23": "Redigera sparade inloggningsuppgifter"
+  "57f3452056f36e23": "Redigera sparade inloggningsuppgifter",
+  "86457a2812589dfb": "Universitetsåtkomst krävs",
+  "cd3361cdece794c5": ["Logga in på ", ["site"]],
+  "397dd94c9734eccc": [["site"], " kräver verifiering"],
+  "b6e03a128d551345": "Förlaget kräver verifiering",
+  "dcad6cede0e0fe91": ["Granska villkoren för ", ["site"]],
+  "c6b5b60cd92dbf40": "Granska förlagets villkor",
+  "837b60ef89a7f2dc": ["Den här chatten behöver åtkomst till ", ["site"]],
+  "d7fb944c4e0cbe5a": "Den här chatten behöver åtkomst till webbläsaren",
+  "3b599db736884bc5": "Verifiera",
+  "f681cf5b59111b30": "Granska villkor",
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " artikel väntar"], "other": [["count"], " artiklar väntar"] }
+    ]
+  ],
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      { "one": [["waiting"], " artikel behandlas"], "other": [["waiting"], " artiklar behandlas"] }
+    ]
+  ],
+  "9bc3b17a7995beca": ["Sparade: ", ["saved"]],
+  "ff20ee2f57de4955": [["sites"], " har bett Scient att sänka takten"],
+  "fadae63d02b89470": "Artikelnedladdningar"
 }

@@ -21176,57 +21176,7 @@
   "8da2cb2319c96a81": "Descartar",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    " sua universidade."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    " você entrar em ",
-    ["site"],
-    "."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    " você passar pela verificação de ",
-    ["site"],
-    "."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    " você revisar e aceitar os termos de ",
-    ["site"],
-    "."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    ": esta conversa não pode usar ",
-    ["site"],
-    "."
-  ],
   "32ddc4259729c0cf": "Conectar sua universidade",
-  "0ed17cf7067faef0": "Abrir",
-  "41f5894e95e9b9c7": "Abrir",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -21236,30 +21186,6 @@
         "other": ["Não foi possível acessar ", ["count"], " artigos."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    "Obtendo ",
-    ["count", "plural", { "one": [["count"], " artigo"], "other": [["count"], " artigos"] }],
-    ", ",
-    ["saved"],
-    " salvos. ",
-    ["sites"],
-    " pediu que o Scient fosse mais devagar"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    ["count", "plural", { "one": [["count"], " paper"], "other": [["count"], " papers"] }],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    "Obtendo ",
-    ["count", "plural", { "one": [["count"], " artigo"], "other": [["count"], " artigos"] }],
-    ", ",
-    ["saved"],
-    " salvos"
   ],
   "85dce58cc95211df": "Mostrar",
   "d95c0ec500affcbd": "Ocultar",
@@ -28775,7 +28701,6 @@
   "149ba1ed9afbb5e1": "A linha não foi dispensada",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "Não foi possível mover a fonte para a Lixeira",
-  "38220835c392a579": "Obter artigos precisa de você",
   "3f52041cca3206f7": [
     [
       "count",
@@ -32343,5 +32268,40 @@
   "39dc524cf670e680": "Nenhum resultado. Tente o domínio do seu e-mail ou cole um link da biblioteca.",
   "0ea0ef2e09b7a0df": "Busca de universidades indisponível. Tente novamente ou cole um link da biblioteca.",
   "67800116bf24f279": "Insira um link da biblioteca que comece com https://.",
-  "57f3452056f36e23": "Editar login salvo"
+  "57f3452056f36e23": "Editar login salvo",
+  "86457a2812589dfb": "É necessário acesso pela universidade",
+  "cd3361cdece794c5": ["Entrar em ", ["site"]],
+  "397dd94c9734eccc": [["site"], " exige verificação"],
+  "b6e03a128d551345": "A editora exige verificação",
+  "dcad6cede0e0fe91": ["Revisar os termos de ", ["site"]],
+  "c6b5b60cd92dbf40": "Revisar os termos da editora",
+  "837b60ef89a7f2dc": ["Esta conversa precisa de acesso a ", ["site"]],
+  "d7fb944c4e0cbe5a": "Esta conversa precisa de acesso ao navegador",
+  "3b599db736884bc5": "Verificar",
+  "f681cf5b59111b30": "Revisar termos",
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " artigo aguardando"],
+        "many": [["count"], " artigos aguardando"],
+        "other": [["count"], " artigos aguardando"]
+      }
+    ]
+  ],
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["waiting"], " artigo em andamento"],
+        "many": [["waiting"], " artigos em andamento"],
+        "other": [["waiting"], " artigos em andamento"]
+      }
+    ]
+  ],
+  "9bc3b17a7995beca": ["Salvos: ", ["saved"]],
+  "ff20ee2f57de4955": [["sites"], " solicitaram que o Scient reduza o ritmo"],
+  "fadae63d02b89470": "Downloads de artigos"
 }

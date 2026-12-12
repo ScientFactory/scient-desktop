@@ -21169,74 +21169,7 @@
   "8da2cb2319c96a81": "Abandonner",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " article attend votre université."],
-        "other": [["count"], " articles attendent votre université."]
-      }
-    ]
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " article attend que vous vous connectiez à ", ["site"], "."],
-        "other": [["count"], " articles attendent que vous vous connectiez à ", ["site"], "."]
-      }
-    ]
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " article attend que vous passiez la vérification de ", ["site"], "."],
-        "other": [
-          ["count"],
-          " articles attendent que vous passiez la vérification de ",
-          ["site"],
-          "."
-        ]
-      }
-    ]
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " article attend que vous examiniez et acceptiez les conditions de ",
-          ["site"],
-          "."
-        ],
-        "other": [
-          ["count"],
-          " articles attendent que vous examiniez et acceptiez les conditions de ",
-          ["site"],
-          "."
-        ]
-      }
-    ]
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " article en attente"], "other": [["count"], " articles en attente"] }
-    ],
-    " : cette conversation ne peut pas utiliser ",
-    ["site"],
-    "."
-  ],
   "32ddc4259729c0cf": "Connecter votre université",
-  "0ed17cf7067faef0": "Ouvrir",
-  "41f5894e95e9b9c7": "Ouvrir",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -21246,30 +21179,6 @@
         "other": [["count"], " articles n’ont pas pu être atteints."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    "Récupération de ",
-    ["count", "plural", { "one": [["count"], " article"], "other": [["count"], " articles"] }],
-    ", ",
-    ["saved"],
-    " enregistrés. ",
-    ["sites"],
-    " ont demandé à Scient de ralentir"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    ["count", "plural", { "one": [["count"], " paper"], "other": [["count"], " papers"] }],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    "Récupération de ",
-    ["count", "plural", { "one": [["count"], " article"], "other": [["count"], " articles"] }],
-    ", ",
-    ["saved"],
-    " enregistrés"
   ],
   "85dce58cc95211df": "Afficher",
   "d95c0ec500affcbd": "Masquer",
@@ -28862,7 +28771,6 @@
   "149ba1ed9afbb5e1": "La ligne n’a pas été ignorée",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "La source n’a pas pu être placée dans la corbeille",
-  "38220835c392a579": "La récupération des articles nécessite votre intervention",
   "3f52041cca3206f7": [
     [
       "count",
@@ -32559,5 +32467,40 @@
   "39dc524cf670e680": "Aucun résultat. Essayez le domaine de votre adresse e-mail ou collez un lien de la bibliothèque.",
   "0ea0ef2e09b7a0df": "Recherche d’universités indisponible. Réessayez ou collez un lien de la bibliothèque.",
   "67800116bf24f279": "Saisissez un lien de la bibliothèque commençant par https://.",
-  "57f3452056f36e23": "Modifier les identifiants enregistrés"
+  "57f3452056f36e23": "Modifier les identifiants enregistrés",
+  "86457a2812589dfb": "Accès universitaire requis",
+  "cd3361cdece794c5": ["Se connecter à ", ["site"]],
+  "397dd94c9734eccc": [["site"], " demande une vérification"],
+  "b6e03a128d551345": "Vérification requise par l’éditeur",
+  "dcad6cede0e0fe91": ["Consulter les conditions de ", ["site"]],
+  "c6b5b60cd92dbf40": "Consulter les conditions de l’éditeur",
+  "837b60ef89a7f2dc": ["Cette conversation doit avoir accès à ", ["site"]],
+  "d7fb944c4e0cbe5a": "Cette conversation doit avoir accès au navigateur",
+  "3b599db736884bc5": "Vérifier",
+  "f681cf5b59111b30": "Voir les conditions",
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " article en attente"],
+        "many": [["count"], " articles en attente"],
+        "other": [["count"], " articles en attente"]
+      }
+    ]
+  ],
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["waiting"], " article en cours"],
+        "many": [["waiting"], " articles en cours"],
+        "other": [["waiting"], " articles en cours"]
+      }
+    ]
+  ],
+  "9bc3b17a7995beca": ["Enregistrés : ", ["saved"]],
+  "ff20ee2f57de4955": [["sites"], " ont demandé à Scient de ralentir"],
+  "fadae63d02b89470": "Téléchargements d’articles"
 }

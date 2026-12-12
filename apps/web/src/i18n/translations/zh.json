@@ -16308,62 +16308,8 @@
   "8da2cb2319c96a81": "放弃",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    ["count", "plural", { "other": ["有 ", ["count"], " 篇论文"] }],
-    "正在等待你的大学访问。"
-  ],
-  "6819b645bbc3956f": [
-    ["count", "plural", { "other": ["有 ", ["count"], " 篇论文"] }],
-    "正在等待你登录 ",
-    ["site"],
-    "。"
-  ],
-  "f047461e22cd9974": [
-    ["count", "plural", { "other": ["有 ", ["count"], " 篇论文"] }],
-    "正在等待你通过 ",
-    ["site"],
-    " 的验证。"
-  ],
-  "2d16a06559516217": [
-    ["count", "plural", { "other": ["有 ", ["count"], " 篇论文"] }],
-    "正在等待你查看并接受 ",
-    ["site"],
-    " 的条款。"
-  ],
-  "8df85299219e008f": [
-    ["count", "plural", { "other": ["有 ", ["count"], " 篇论文"] }],
-    "在等待：此对话不能使用 ",
-    ["site"],
-    "。"
-  ],
   "32ddc4259729c0cf": "连接你的大学",
-  "0ed17cf7067faef0": "打开",
-  "41f5894e95e9b9c7": "打开",
   "a8ac74e0ca9ff63d": [["count", "plural", { "other": ["有 ", ["count"], " 篇论文无法访问。"] }]],
-  "be7f858a61de87bd": [
-    "正在获取 ",
-    ["count", "plural", { "other": [["count"], " 篇论文"] }],
-    "，已保存 ",
-    ["saved"],
-    " 篇。",
-    ["sites"],
-    " 要求 Scient 放慢速度"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    ["count", "plural", { "one": [["count"], " paper"], "other": [["count"], " papers"] }],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    "正在获取 ",
-    ["count", "plural", { "other": [["count"], " 篇论文"] }],
-    "，已保存 ",
-    ["saved"],
-    " 篇"
-  ],
   "85dce58cc95211df": "显示",
   "d95c0ec500affcbd": "隐藏",
   "328d5134c1ac7e5c": "密码文件太大",
@@ -23090,7 +23036,6 @@
   "149ba1ed9afbb5e1": "该行未被关闭",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "无法将文献移到回收站",
-  "38220835c392a579": "获取论文需要你处理",
   "3f52041cca3206f7": [["count", "plural", { "other": ["正在获取 ", ["count"], " 篇论文"] }]],
   "ccaa1c5545837999": "部分论文无法访问",
   "31eb4c39f1fe95d0": "无法加载文献库",
@@ -25839,5 +25784,20 @@
   "39dc524cf670e680": "未找到匹配项。请尝试输入邮箱域名或粘贴图书馆链接。",
   "0ea0ef2e09b7a0df": "暂时无法搜索大学。请重试或粘贴图书馆链接。",
   "67800116bf24f279": "请输入以 https:// 开头的图书馆链接。",
-  "57f3452056f36e23": "编辑已保存的登录信息"
+  "57f3452056f36e23": "编辑已保存的登录信息",
+  "86457a2812589dfb": "需要通过大学访问",
+  "cd3361cdece794c5": ["登录 ", ["site"]],
+  "397dd94c9734eccc": [["site"], " 要求验证"],
+  "b6e03a128d551345": "出版商要求验证",
+  "dcad6cede0e0fe91": ["查看 ", ["site"], " 的条款"],
+  "c6b5b60cd92dbf40": "查看出版商条款",
+  "837b60ef89a7f2dc": ["此对话需要访问 ", ["site"]],
+  "d7fb944c4e0cbe5a": "此对话需要访问浏览器",
+  "3b599db736884bc5": "验证",
+  "f681cf5b59111b30": "查看条款",
+  "d17091385064ffb1": [["count", "plural", { "other": [["count"], " 篇论文正在等待"] }]],
+  "8e2ca0f67da67da0": [["count", "plural", { "other": ["正在处理 ", ["waiting"], " 篇论文"] }]],
+  "9bc3b17a7995beca": ["已保存 ", ["saved"], " 篇"],
+  "ff20ee2f57de4955": [["sites"], " 要求 Scient 降低请求频率"],
+  "fadae63d02b89470": "论文下载"
 }
