@@ -272,10 +272,9 @@ after changing either one.
 Each developer can share one local identity across trusted worktrees. One dev app, the
 **identity home**, keeps the owner's Accounts & secrets, custom models, provider
 settings, connectors, Overleaf token and website sign-ins in
-`~/.scient-next/dev-identity`. Each candidate copies that identity when
-`pnpm dev:app:start` launches it, before Electron or the server start. The copy
-goes one way: the home is the only writer, and candidates never read its
-Keychain items.
+`~/.scient-next/dev-identity`. The original file-based setup copies the identity
+when a candidate starts. Protected copies use explicit sync and reuse their
+own local state at launch. Changes in a candidate never sync back to the home.
 
 Set it up once, from an up-to-date checkout:
 
@@ -306,9 +305,8 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   (Touch ID or the Mac login). If Keychain asks about this helper, choose
   **Allow** for this import. The helper re-encrypts a snapshot without giving
   Node the installed master key. Cancelling leaves the previous home intact.
-  A separate Safe Storage request from Node is possible only for a missing
-  browser session with encrypted cookies. Decline that request to skip those
-  sessions. Never grant Node lasting Keychain access for this.
+  The command skips website sessions that would require a Safe Storage
+  prompt. Sign in again inside the app for any missing sessions.
 - To refresh an existing home, run `pnpm dev:identity refresh` in an updated
   checkout. It shows the last import date and installed provider and profile
   counts without opening Keychain. After a week, candidate startup also reminds
@@ -325,8 +323,24 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   use `SCIENT_DEV_IDENTITY=replace-preferences pnpm dev:app:start` for one
   launch. Both options overwrite matching local preferences. Keybindings,
   themes and personal skills copy at first setup or a full `seed --force`.
-- The home and each candidate keep separate file keys in their own `secrets/`
-  folders. A trusted checkout that gets a copy can use the credentials. Use
+- For protected sync on macOS, update both checkouts to protocol 4. In a
+  fresh candidate run `SCIENT_DEV_IDENTITY=off pnpm dev:app:start`. Open
+  Accounts & secrets. If the vault uses a file or legacy key, choose **Manage**
+  and move it to Keychain. You can do the same in the identity home. Each
+  protected vault has a separate key. Older checkouts cannot open it.
+- Stop the candidate with `pnpm dev:app:stop` there. From the registered
+  identity checkout run `pnpm dev:identity trust /path/to/candidate`, then
+  `pnpm dev:identity sync /path/to/candidate`. Check the destination in the
+  Mac confirmation each time. The signed development tool uses a temporary
+  transfer key over private pipes. Restart the candidate. Repeat only the
+  stop, sync and start steps for later updates. After the first grant the
+  launcher skips automatic copies for all candidates using this home.
+- Run `pnpm dev:identity revoke /path/to/candidate` in the home to stop
+  future syncs. Revocation preserves data already copied. Review existing
+  sign-ins and connector access separately. Trust extends to anyone who can
+  edit the checkout or run code as your Mac user. The registry prevents
+  accidental copies and cannot contain malicious code running as you.
+- File-based copies keep a key in each app's own `secrets/` folder. Use
   `SCIENT_DEV_IDENTITY=off pnpm dev:app:start` in a **fresh** checkout for
   signed-out testing. Turning off future imports leaves earlier copies in place.
 - Website sign-ins travel as cookies. A site that keeps its sign-in in local
@@ -339,9 +353,8 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   browser profiles only it has. An account whose changed password still waits
   to be copied to a password store stays the dev app's, password included,
   until that copy is written. The home's records are re-encrypted under the dev
-  app's key. A dev app whose accounts
-  data has no file key to open it (a Keychain key, or a missing key) is left as
-  it is; move its `.scient-next` aside to start it with the identity. Connector folders
+  app's key. If a key is missing, keep the original
+  data intact and recover access before syncing. Connector folders
   inside the home are copied with the connector; a folder elsewhere is used in
   place and never deleted by a dev app.
 - Website sign-ins are read and decrypted only in a private

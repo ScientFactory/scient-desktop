@@ -64,6 +64,7 @@ describe("desktop credential service", () => {
         yield* vault.encrypt("record", value).pipe(Effect.flip);
         expect(yield* vault.openWithoutPrompt).toBe(false);
         expect(opens).toBe(1);
+        expect(vault.usesHelper()).toBe(true);
         connected = true;
         expect(yield* vault.protection).toBe("keychain");
         expect(opens).toBe(2);
@@ -89,6 +90,17 @@ describe("desktop credential service", () => {
       yield* vault.protection.pipe(Effect.flip);
       expect(calls).toBe(1);
       expect([...blobs.keys()]).toEqual(["accounts-state"]);
+      for (const name of [
+        "accounts-model-escrow-v1-id",
+        "accounts-value-id",
+        "secret-request-" + "a".repeat(32),
+        "custom-model-test",
+      ]) {
+        blobs.clear();
+        blobs.set(name, new Uint8Array([255, 1]));
+        yield* Effect.flip(vault.protection);
+        expect(calls).toBe(1);
+      }
     }),
   );
 });

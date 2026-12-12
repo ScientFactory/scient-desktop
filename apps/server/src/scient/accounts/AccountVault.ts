@@ -169,6 +169,8 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
   const lock = yield* Semaphore.make(1);
   type Opened = VaultCipher & { native?: boolean; protection: "keychain" | "file" };
   let loaded: Opened | undefined;
+  // Losing a transport does not change the vault format shown in Settings.
+  let helperVault = false;
   const localCipher = (
     key: Redacted.Redacted<Uint8Array>,
     protection: Opened["protection"],
@@ -232,6 +234,26 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
         }
         if (keychain.openNative && (!existing || sentinel.value[0] === 2)) {
           if (!existing) {
+            // A lost check record must not strand already-encrypted account data.
+            const names = store.listNames
+              ? yield* store.listNames.pipe(Effect.mapError(unavailable))
+              : [];
+            for (const name of names) {
+              if (/^(?:accounts-value-|accounts-model-escrow-v1-)/u.test(name))
+                return yield* unavailable();
+              if (
+                /^(?:custom-model-|secret-request-[a-f0-9]{32}$|connector-[a-f0-9-]{36}$)/u.test(
+                  name,
+                )
+              ) {
+                const data = yield* store.get(name).pipe(Effect.mapError(unavailable));
+                if (
+                  Option.isSome(data) &&
+                  data.value[0] === (name.startsWith("connector-") ? 1 : 255)
+                )
+                  return yield* unavailable();
+              }
+            }
             for (const name of ["accounts-state", "accounts-activity"]) {
               if (Option.isSome(yield* store.get(name).pipe(Effect.mapError(unavailable))))
                 return yield* unavailable();
@@ -246,10 +268,12 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
             yield* cipher.decrypt(SENTINEL, sentinel.value.subarray(17));
           } else {
             const check = yield* cipher.encrypt(SENTINEL, Redacted.make(new Uint8Array()));
+            if (cipher.probe) yield* cipher.probe(check);
             yield* store
               .create(SENTINEL, Uint8Array.from([2, ...generation, ...check]))
               .pipe(Effect.mapError(unavailable));
           }
+          helperVault = true;
           loaded = { ...cipher, native: true, protection: "keychain" };
           return loaded;
         }
@@ -305,6 +329,7 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
       .pipe(Effect.option);
     if (Option.isNone(resumed)) return false;
     yield* resumed.value.decrypt(SENTINEL, sentinel.subarray(17));
+    helperVault = true;
     loaded = { ...resumed.value, native: true, protection: "keychain" };
     return true;
   });
@@ -379,7 +404,7 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
     protection: load.pipe(Effect.map((value) => value.protection)),
     ...info,
     credentialsHelper: keychain.openNative !== undefined,
-    usesHelper: () => loaded?.native === true,
+    usesHelper: () => helperVault,
     probe: Effect.gen(function* () {
       const current = loaded;
       if (!current?.native || !current.probe) return undefined;

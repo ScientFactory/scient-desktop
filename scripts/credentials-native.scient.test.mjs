@@ -91,3 +91,27 @@ it.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
     }
   },
 );
+
+it.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "compiles the development transfer and rejects an incomplete request before authentication",
+  () => {
+    const root = NodeURL.fileURLToPath(new URL("../native/credentials/", import.meta.url));
+    const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-transfer-test-"));
+    try {
+      const bin = NodePath.join(scratch, "transfer");
+      NodeChildProcess.execFileSync("/usr/bin/xcrun", [
+        "swiftc",
+        "-parse-as-library",
+        NodePath.join(root, "Vault.swift"),
+        NodePath.join(root, "Development.swift"),
+        "-o",
+        bin,
+      ]);
+      const result = NodeChildProcess.spawnSync(bin, [], { input: "{}\n", timeout: 5000 });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout.length, 0);
+    } finally {
+      NodeFS.rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
