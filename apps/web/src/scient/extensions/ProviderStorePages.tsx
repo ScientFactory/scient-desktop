@@ -2,6 +2,7 @@ import { PluginContents } from "./PluginContents";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   ProviderInstanceId,
+  type DiscoverEntry,
   type ProviderStoreEntry,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -36,7 +37,11 @@ import {
 } from "./extensionsState";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { storeMatches } from "./extensionsView";
-import { isAccountServiceStoreEntry, storeEntryAudience } from "./accountServices";
+import {
+  type AccountService,
+  isAccountServiceStoreEntry,
+  storeEntryAudience,
+} from "./accountServices";
 import { StoreEntryAgents } from "./ServiceAgents";
 import { WorksWithValue } from "./WorksWith";
 import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
@@ -64,17 +69,20 @@ const storePageInput = (
   ...(cursor ? { cursor } : {}),
 });
 
-/**
- * One store's plugins merged across every agent instance that reads it, each plugin once. A
- * preview shelf with nothing to show and nothing to say is left out; the full list says once
- * that nothing matched.
- */
+interface HomeRows {
+  readonly services: readonly AccountService[];
+  readonly entries: readonly DiscoverEntry[];
+}
+
+/** Keep the store link on Discover even if all its suggestions are already shown above. */
 function StoreList({
   providers,
   query,
   preview,
   kind,
+  shown,
 }: {
+  readonly shown?: HomeRows | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly query: string;
   readonly preview: boolean;
@@ -83,7 +91,8 @@ function StoreList({
   const gt = useGT();
   const title = storeTitle(kind, useMessages());
   const { environmentId, providers: allProviders, catalog } = useExtensionsEnvironment();
-  const connectors = catalog?.sections.flatMap((section) => section.entries) ?? [];
+  const connectors =
+    shown?.entries ?? catalog?.sections.flatMap((section) => section.entries) ?? [];
   const registry = useContext(RegistryContext);
   const act = useAtomCommand(actOnProviderPlugin);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
@@ -115,7 +124,7 @@ function StoreList({
         seen.has(key) ||
         (preview &&
           ((entry.kind === "codex" && entry.installed) ||
-            isAccountServiceStoreEntry(entry) ||
+            isAccountServiceStoreEntry(entry, shown?.services) ||
             connectors.some((connector) => storeMatches(entry, connector))))
       )
         continue;
@@ -157,7 +166,7 @@ function StoreList({
       });
   const loading = pages.some(({ result }) => AsyncResult.isInitial(result));
   const empty = !loading && rows.length === 0 && messages.length === 0;
-  if (preview && empty && addStoreTo === undefined) return null;
+  if (preview && empty && addStoreTo === undefined && !shown) return null;
   const visible = preview ? rows.slice(0, 6) : rows;
   const contents = (
     <>
@@ -205,7 +214,7 @@ function StoreList({
           />
         ))}
       </ExtensionGrid>
-      {empty ? (
+      {empty && !shown ? (
         <MutedLine>
           <T>No plugins found.</T>
         </MutedLine>
@@ -248,12 +257,25 @@ function StoreList({
   );
 }
 
-export function ProviderStoreShelves({ query = "" }: { readonly query?: string }) {
+export function ProviderStoreShelves({
+  query = "",
+  shown,
+}: {
+  readonly query?: string;
+  readonly shown?: HomeRows;
+}) {
   const { providers } = useExtensionsEnvironment();
   return (["shared", "codex", "antigravity"] as const).map((kind) => {
     const targets = storeProviders(providers, kind);
     return targets.length ? (
-      <StoreList key={kind + ":" + query} kind={kind} providers={targets} query={query} preview />
+      <StoreList
+        key={kind + ":" + query}
+        kind={kind}
+        providers={targets}
+        query={query}
+        preview
+        shown={shown}
+      />
     ) : null;
   });
 }

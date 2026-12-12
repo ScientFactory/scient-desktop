@@ -250,13 +250,17 @@ describe("AntigravityProviderStore", () => {
           });
           for (const preview of [true, false]) {
             const first = yield* store.search({ preview, limit: 1 });
-            expect(first.entries[0]?.name).toBe(preview ? "scientific-literature" : "alpha");
+            expect(first.entries[0]?.name).toBe(preview ? "gsheets" : "alpha");
             inventory.listOutput = "unreadable";
             expect(
               (yield* store.search({ preview, cursor: first.nextCursor! })).entries.map(
                 (x) => x.name,
               ),
-            ).toEqual(["gsheets", preview ? "alpha" : "scientific-literature", "canva"]);
+            ).toEqual(
+              preview
+                ? ["scientific-literature", "alpha", "canva"]
+                : ["gsheets", "scientific-literature", "canva"],
+            );
             inventory.listOutput = "[]";
           }
           expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual([

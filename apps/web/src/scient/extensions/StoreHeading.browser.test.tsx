@@ -1,7 +1,7 @@
 import { Atom, AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
-import { CategoryPage } from "./DiscoverPages";
+import { CategoryPage, DiscoverPage } from "./DiscoverPages";
 import { ProviderStorePage, ProviderStoreShelves } from "./ProviderStorePages";
 
 const provider = (driver: string) => ({
@@ -21,19 +21,37 @@ const scient = {
 };
 function storeFixture() {
   const previous = state;
-  state = { reader: scient, marketplace: "openai-curated-remote", legacy: false };
+  state = { reader: scient, marketplace: "openai-curated-remote", legacy: false, home: false };
   return {
     [Symbol.dispose]() {
       state = previous;
     },
   };
 }
-let state = { reader: scient, marketplace: "openai-curated-remote", legacy: false };
+let state = { reader: scient, marketplace: "openai-curated-remote", legacy: false, home: false };
 vi.mock("./ExtensionsPage", async (original) => ({
   ...(await original<typeof import("./ExtensionsPage")>()),
   ExtensionsPage: ({ children }: { children: React.ReactNode }) => children,
   useExtensionsEnvironment: () => ({
     environmentId: "local",
+    catalog: {
+      sections: state.home
+        ? [
+            {
+              category: "communication",
+              title: "Communication",
+              total: 5,
+              entries: ["one", "two", "three", "four", "demo"].map((name) => ({
+                name,
+                title: name,
+                description: name,
+                remotes: [],
+                installable: false,
+              })),
+            },
+          ]
+        : [],
+    },
     providers: [
       provider("claudeAgent"),
       provider("codex"),
@@ -65,7 +83,14 @@ vi.mock("./extensionsState", async (original) => ({
       installed: false,
       id: "demo@" + (kind === "codex" ? state.marketplace : kind),
     };
-    return Atom.make(AsyncResult.success({ entries: instanceId === "scient" ? [] : [entry] }));
+    const entries = state.home
+      ? instanceId === "codex"
+        ? [{ ...entry, id: "one@remote", name: "one", displayName: "One" }, entry]
+        : []
+      : instanceId === "scient"
+        ? []
+        : [entry];
+    return Atom.make(AsyncResult.success({ entries }));
   },
 }));
 
@@ -132,4 +157,18 @@ it("keeps a category twin in the first marketplace and labels only the remaining
   const groups = screen.container.querySelectorAll('[aria-label="Works with"]');
   expect(groups).toHaveLength(1);
   expect(groups[0]?.textContent).toBe("ClaudeScient Agent");
+});
+
+it("keeps a marketplace suggestion when its catalog entry fell beyond the visible grid", async () => {
+  using _fixture = storeFixture();
+  state.home = true;
+  await using screen = await render(<DiscoverPage kind="plugins" />);
+  // Five candidates fill two complete rows. Only the fifth belongs on the shelf.
+  const links = Array.from(
+    screen.container.querySelectorAll('a[href*="/item/store/codex/"]'),
+    (link) => link.getAttribute("href"),
+  );
+  expect(links).toHaveLength(1);
+  expect(links[0]).toContain("demo");
+  expect(screen.container.querySelector('a[href$="/store/antigravity"]')).toBeTruthy();
 });

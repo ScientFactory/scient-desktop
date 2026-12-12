@@ -172,19 +172,25 @@ describe("Codex provider store", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const id = "zotero@openai-curated-remote";
-          const remotePluginId = "Plugin_a572ec6bf27481919ce6fa6e5651eb7b";
+          const id = "granola@openai-curated-remote";
+          const remotePluginId = "plugin_asdk_app_697761cab6f48191b5ed345919a3ce8b";
           const fixture = clientFixture([
             plugin("featured"),
             plugin(id, { remotePluginId: "other" }),
-            plugin("scite@openai-curated-remote", {
-              remotePluginId: "plugin_asdk_app_6952b3a3f1e881918951582d59483c78",
+            plugin("airtable@openai-curated-remote", {
+              remotePluginId: "plugin_asdk_app_693ca6ce2db08191bb52d66743c65184",
               availability: "DISABLED_BY_ADMIN",
             }),
             plugin(id, { remotePluginId }),
           ]);
           fixture.state.marketplace = "openai-curated-remote";
-          fixture.state.featured = [id, "missing", "featured", "featured"];
+          fixture.state.featured = [
+            id,
+            "airtable@openai-curated-remote",
+            "missing",
+            "featured",
+            "featured",
+          ];
           const store = yield* makeCodexProviderStore(
             () => Effect.succeed(fixture.client),
             () => Effect.undefined,
@@ -197,10 +203,10 @@ describe("Codex provider store", () => {
           expect(ids(first)).toEqual(["featured"]);
           expect(ids(yield* store.search({ cursor: first.nextCursor! }))).toEqual([
             "codex:other:" + id,
-            "scite@openai-curated-remote",
+            "airtable@openai-curated-remote",
             picked,
           ]);
-          expect(ids(yield* store.search({ query: "zotero" }))).toEqual([
+          expect(ids(yield* store.search({ query: "granola" }))).toEqual([
             "codex:other:" + id,
             picked,
           ]);
@@ -236,6 +242,15 @@ describe("Codex provider store", () => {
           "app-a",
           "app-b",
           "app-c",
+        ]);
+        fixture.state.installed.add("app-c");
+        yield* TestClock.adjust("31 seconds");
+        expect((yield* store.search({ limit: 1 })).entries[0]).toMatchObject({
+          id: "app-c",
+          installed: true,
+        });
+        expect((yield* store.search({ preview: true })).entries.map((x) => x.id)).toEqual([
+          "app-a",
         ]);
       }),
     ),

@@ -1,4 +1,5 @@
 import {
+  type DiscoverCatalogSection,
   type DiscoverEntry,
   type DiscoverSearchInput,
   EXTENSION_CATEGORIES_BEFORE_KNOWN_CATEGORIES,
@@ -245,11 +246,30 @@ function homeSectionRows(available: number): number {
   return shown - (shown % 2);
 }
 
+// Use the same rows for rendering and for suppressing duplicates on the store shelves.
+function homeSection(section: DiscoverCatalogSection) {
+  const all = accountServicesFor(section.category);
+  if (section.category !== "most-used" && section.total + all.length < 4)
+    return { section, preview: null };
+  const services = all.filter((service) => !service.categoryPageOnly?.includes(section.category));
+  const available = services.length + section.entries.length;
+  const rows = section.category === "most-used" ? available : homeSectionRows(available);
+  return {
+    section,
+    preview: {
+      services: services.slice(0, rows),
+      entries: section.entries.slice(0, Math.max(0, rows - services.length)),
+    },
+  };
+}
+
 function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const gt = useGT();
   const messages = useMessages();
   const { catalog, catalogError, inventory } = useExtensionsEnvironment();
   const prefetchCategory = usePrefetchCategory();
+  const sections =
+    !catalogError && showsKind(kind, "plugins") ? (catalog?.sections.map(homeSection) ?? []) : [];
   const builtIns = inventory?.plugins.filter((plugin) => plugin.origin === "built-in") ?? [];
   return (
     <SettingsSearchTarget
@@ -264,55 +284,39 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
         </MutedLine>
       ) : (
         <>
-          {catalog.sections
-            .filter(
-              (section) =>
-                section.category === "most-used" ||
-                section.total + accountServicesFor(section.category).length >= 4,
-            )
-            .map((section) => {
-              const services = accountServicesFor(section.category).filter(
-                (service) => !service.categoryPageOnly?.includes(section.category),
-              );
-              const rows =
-                section.category === "most-used"
-                  ? services.length + section.entries.length
-                  : homeSectionRows(services.length + section.entries.length);
-              return (
-                <ExtensionsSection
-                  key={section.category}
-                  title={
-                    <Link
-                      to="/settings/extensions/category/$category"
-                      params={{ category: section.category }}
-                      className={SECTION_TITLE_LINK_CLASS}
-                      onPointerEnter={() => prefetchCategory(section.category)}
-                      onFocus={() => prefetchCategory(section.category)}
-                    >
-                      {extensionCategoryTitle(section, messages)}
-                      <SectionTitleChevron />
-                    </Link>
-                  }
-                >
-                  <ExtensionGrid label={extensionCategoryTitle(section, messages)}>
-                    {services.slice(0, rows).map((service) => (
-                      <AccountServiceItem key={`account:${service.id}`} service={service} />
-                    ))}
-                    {section.entries.slice(0, Math.max(0, rows - services.length)).map((entry) => (
-                      <EntryItem key={entry.name} entry={entry} />
-                    ))}
-                  </ExtensionGrid>
-                </ExtensionsSection>
-              );
-            })}
+          {sections.map(({ section, preview }) => {
+            if (!preview) return null;
+            return (
+              <ExtensionsSection
+                key={section.category}
+                title={
+                  <Link
+                    to="/settings/extensions/category/$category"
+                    params={{ category: section.category }}
+                    className={SECTION_TITLE_LINK_CLASS}
+                    onPointerEnter={() => prefetchCategory(section.category)}
+                    onFocus={() => prefetchCategory(section.category)}
+                  >
+                    {extensionCategoryTitle(section, messages)}
+                    <SectionTitleChevron />
+                  </Link>
+                }
+              >
+                <ExtensionGrid label={extensionCategoryTitle(section, messages)}>
+                  {preview.services.map((service) => (
+                    <AccountServiceItem key={`account:${service.id}`} service={service} />
+                  ))}
+                  {preview.entries.map((entry) => (
+                    <EntryItem key={entry.name} entry={entry} />
+                  ))}
+                </ExtensionGrid>
+              </ExtensionsSection>
+            );
+          })}
           <nav aria-label={gt`More categories`} className="flex flex-wrap gap-x-6 gap-y-3">
-            {catalog.sections
-              .filter(
-                (section) =>
-                  section.category !== "most-used" &&
-                  section.total + accountServicesFor(section.category).length < 4,
-              )
-              .map((section) => (
+            {sections
+              .filter(({ preview }) => !preview)
+              .map(({ section }) => (
                 <Link
                   key={section.category}
                   to="/settings/extensions/category/$category"
@@ -337,7 +341,14 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
           </ExtensionGrid>
         </ExtensionsSection>
       ) : null}
-      {showsKind(kind, "plugins") ? <ProviderStoreShelves /> : null}
+      {showsKind(kind, "plugins") ? (
+        <ProviderStoreShelves
+          shown={{
+            services: sections.flatMap(({ preview }) => preview?.services ?? []),
+            entries: sections.flatMap(({ preview }) => preview?.entries ?? []),
+          }}
+        />
+      ) : null}
       {showsKind(kind, "skills") ? <SkillSections /> : null}
     </SettingsSearchTarget>
   );

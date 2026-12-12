@@ -17,8 +17,9 @@ its agents can do, regardless of who owns it:
 
 Discover prefers Scient's connector where it is the same service as an agent
 store's entry (`storeMatches`: the curated catalog's `agentStores` mapping, or a
-matching name or website). The store shelves and category store lists hide those
-entries. Google's account apps remain in the account layer; Scient does not add
+matching name or website). Home shelves suppress only the connector and
+account service rows actually visible above them. A category's store list
+checks the full category. Google's account apps remain in the account layer; Scient does not add
 Google's official MCP servers.
 
 Store headings name the marketplace. The labels beside them identify available
@@ -80,9 +81,7 @@ Claude" address (`claude.ai/directory/<id>`) from Anthropic's public directory,
 refreshed with `node scripts/generate-claude-connectors.mjs`. A ChatGPT app with
 no claude.ai connector of the same name (or an alias, such as Outlook to
 Microsoft 365) gets no Claude route at all. Returning, or adding a plugin,
-refreshes the agents' inventories. The provider sections no longer repeat these
-services' rows, and the store shelves and a category's store list hide a store
-entry that is one of them (`isAccountServiceStoreEntry`). Adding a service is a
+refreshes the agents' inventories. `isAccountServiceStoreEntry` identifies store listings covered by a service. Adding a service is a
 data change in that file.
 
 The library is a **projection**, never a new owner. Each entry is read from its
@@ -122,7 +121,11 @@ access.
   showing a preview with its title linking to the category page (a field section shows its
   account services, less any whose `categoryPageOnly` names it, then its catalog preview, cut to
   whole two-column rows of at most eight; Most used shows everything), then the
-  built-in Scient plugins, shared plugins, Codex store previews, and a link to the full registry. Store headings open searchable, paged store pages. Search replaces the
+  built-in Scient plugins, marketplace shelves and a link to the full registry.
+  The shelves mix everyday work, research and development. Each shows up
+  to six suggestions, with the marketplace link available even when every
+  suggestion is already visible. Store headings open searchable, paged
+  store pages. Search replaces the
   sections with one grid: matching installed connectors and plugins first, then
   curated matches, then registry matches as they arrive (see
   [Discover](#discover-curated-catalog-and-mcp-registry)). A slow or failing

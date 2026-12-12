@@ -76,7 +76,7 @@ describe("shared marketplace store", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const { home, clone, write, path } = yield* fixture;
-        const names = ["alpha", "canva", "duckdb-skills", "math-proof"];
+        const names = ["alpha", "code-review", "duckdb-skills", "math-proof"];
         yield* write(path.join(clone, ".claude-plugin", "marketplace.json"), {
           name: "claude-plugins-official",
           plugins: names.map((name) => ({
@@ -96,7 +96,7 @@ describe("shared marketplace store", () => {
                   "math-proof@claude-plugins-official": { unique_installs: 900 },
                   "duckdb-skills@claude-plugins-official": { unique_installs: 200 },
                   "alpha@other": { unique_installs: 999 },
-                  "canva@claude-plugins-official": {},
+                  "code-review@claude-plugins-official": {},
                 },
               }),
             ),
@@ -121,7 +121,9 @@ describe("shared marketplace store", () => {
             run: () => Effect.die("read only"),
           });
         const store = yield* open().pipe(Effect.provideService(HttpClient.HttpClient, http));
-        expect((yield* store.search({ preview: true, limit: 1 })).entries[0]?.name).toBe("canva");
+        expect((yield* store.search({ preview: true, limit: 1 })).entries[0]?.name).toBe(
+          "code-review",
+        );
         expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual(
           names,
         );
@@ -133,7 +135,7 @@ describe("shared marketplace store", () => {
           "math-proof",
           "duckdb-skills",
           "alpha",
-          "canva",
+          "code-review",
         ]);
         expect(next.entries[0]?.displayName).toBe("DuckDB Skills");
         expect(requests).toHaveLength(1);

@@ -3,30 +3,32 @@ import type { ProviderStoreEntry } from "@t3tools/contracts";
 // Keep the first six useful across several kinds of work. Later choices fill gaps
 // when Discover already has a service or connector for one of the first six.
 export const claudePicks = [
+  "frontend-design",
+  "skill-creator",
+  "adobe-for-creativity",
   "duckdb-skills",
-  "canva",
-  "huggingface-skills",
-  "math-proof",
-  "mapbox",
-  "fiftyone",
-  "data-engineering",
+  "code-review",
   "learn-with-coursera",
-  "mlflow",
-  "miro",
-  "github",
-  "bigquery-data-analytics",
+  "superpowers",
+  "huggingface-skills",
+  "firecrawl",
+  "browser-use",
+  "mapbox",
+  "discord",
 ];
 export const antigravityPicks = [
-  "scientific-literature",
   "gsheets",
   "gdocs",
-  "data-agent-kit-plugin",
+  "scientific-literature",
   "gslides",
-  "science-overview",
-  "mass-spectrometry",
+  "chrome-devtools-plugin",
+  "data-agent-kit-plugin",
+  "google_maps_platform",
+  "firebase",
+  "looker",
+  "cad",
   "genomics",
   "chemistry",
-  "structural-biology",
 ];
 
 /** Only promote listings from the intended source. Sort the filtered
@@ -50,14 +52,16 @@ export function prioritizeStorePicks<T extends { readonly entry: ProviderStoreEn
 // OpenAI can list multiple plugins with one name. Pin the remote listing as
 // well as the native ID so an unrelated publisher never inherits its spot.
 export const codexPicks = [
-  ["life-sciences-literature", "Plugin_3d180245a1a881918476af7b5061e1e4"],
   ["data-analytics", "Plugin_fc9843a6fb34819195d6c7802398a8a7"],
-  ["zotero", "Plugin_a572ec6bf27481919ce6fa6e5651eb7b"],
-  ["scite", "plugin_asdk_app_6952b3a3f1e881918951582d59483c78"],
-  ["canva", "plugin_connector_68df33b1a2d081918778431a9cfca8ba"],
-  ["life-sciences-databases", "Plugin_054ff933a434819187c4f95db80afc7f"],
-  ["ngs-analysis-workbench", "Plugin_32edf73dc4f48191980d50e2cad2b3e4"],
   ["granola", "plugin_asdk_app_697761cab6f48191b5ed345919a3ce8b"],
-  ["notion", "plugin_asdk_app_69c18c28f1188191bf5b8445c4ab0a2e"],
-  ["figma", "plugin_connector_68df038e0ba48191908c8434991bbac2"],
+  ["creative-production", "Plugin_9e6ca248b5248191ac8c599038990ad9"],
+  ["airtable", "plugin_asdk_app_693ca6ce2db08191bb52d66743c65184"],
+  ["life-sciences-literature", "Plugin_3d180245a1a881918476af7b5061e1e4"],
+  ["product-design", "Plugin_fa77aec24fc08191bc6e57f377126d76"],
+  ["icloud-calendar", "plugin_connector_6a99cb684648819088fe4d6a0e373614"],
+  ["visualize", "plugin_connector_1p_e27075fa9af48191968b90b68ab08ba3"],
+  ["hubspot", "plugin_asdk_app_697acb8e53d88191bf7a79e62012ae14"],
+  ["lovable", "plugin_asdk_app_693a0a79ffe48191901173077edcf914"],
+  ["life-sciences-databases", "Plugin_054ff933a434819187c4f95db80afc7f"],
+  ["sales", "Plugin_af5b4b796b588191b3f2c610aa093799"],
 ] as const;
