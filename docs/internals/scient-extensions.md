@@ -210,10 +210,13 @@ match takes precedence over the provider's inline image across shelves, stores,
 Installed, details and avatars. Normalization removes a leading
 `claude.ai ` and marketplace suffix, replaces hyphens and underscores with spaces,
 and folds case and whitespace. Only exact names and explicit aliases match.
-Images stay outside provider snapshots and reach clients through the read-only
+For listings with generic names such as Data or Sales, the source list can specify
+`codexRemoteId`. These tiles match only that exact ID in `openai-curated-remote`
+and never enter the shared name lookup. Images stay outside provider snapshots and reach clients through the read-only
 `extensions.brandIcon` RPC (up to 50 names of 200 characters), cached for an hour
 in the client. Antigravity and Codex can also supply store images. Codex downloads
-use strict egress to `files.openai.com`, a 64 KiB limit and matching PNG, JPEG,
+use strict egress to `files.openai.com` or `chatgpt.com/images/ecosystem/apps/`,
+a 64 KiB limit and matching PNG, JPEG,
 WebP or SVG signatures; SVG additionally requires `image/svg+xml`.
 
 The checked-in source list is `scripts/scient-extension-brands.json`. Run
@@ -221,7 +224,8 @@ The checked-in source list is `scripts/scient-extension-brands.json`. Run
 from its recorded sources and license notes. To rebuild only selected artwork, run
 `node scripts/generate-extension-brand-icons.mjs --only=figma,boltz`, then format
 the source list with `vp fmt scripts/scient-extension-brands.json`. Aliases for
-curated keys outside the list are preserved. The generator creates opaque 256×256 WebP tiles
+curated keys outside the list are preserved. The optical audit and failure logs
+cover the selected keys for that run. The generator creates opaque 256×256 WebP tiles
 at quality 90, with a 25 KiB per-icon and 4 MB combined JSON budget. Raster inputs
 below 128 pixels on either side are rejected; SVG inputs are rendered at high
 resolution. Brand tiles retain their backgrounds; transparent marks are trimmed

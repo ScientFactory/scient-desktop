@@ -7,8 +7,16 @@ import curated from "./discover/curatedIcons.json" with { type: "json" };
 const images: Readonly<Record<string, string>> = { ...curated, ...icons };
 const names = new Map(Object.entries(aliases));
 
-export function resolveBrandIcon(name: string): ExtensionIconDataUri | undefined {
-  const key = names.get(normalizeBrandIconName(name));
+function lookup(alias: string): ExtensionIconDataUri | undefined {
+  const key = names.get(alias);
   const icon = key === undefined ? undefined : images[key];
   return isExtensionIconDataUri(icon) ? icon : undefined;
+}
+
+export function resolveBrandIcon(name: string) {
+  return lookup(normalizeBrandIconName(name));
+}
+
+export function resolveCodexPluginIcon(remoteId: string) {
+  return lookup("codex:" + remoteId);
 }

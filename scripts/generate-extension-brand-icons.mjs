@@ -131,6 +131,7 @@ const siteIcons = async (website) => {
   ];
 };
 const refreshSources = process.argv.includes("--refresh-sources");
+if (process.argv.includes("--only")) throw new Error("Supply --only=key1,key2");
 const only = process.argv
   .find((arg) => arg.startsWith("--only="))
   ?.slice(7)
@@ -412,6 +413,7 @@ const audit = [];
 const icons = only
   ? JSON.parse(await NodeFSP.readFile(new URL("brandIcons.json", pack), "utf8"))
   : {};
+for (const key of Object.keys(icons)) if (!active.has(key)) delete icons[key];
 // Some curated entries are maintained directly in curatedIcons.json, outside this list.
 const previous = JSON.parse(await NodeFSP.readFile(new URL("aliases.json", pack), "utf8"));
 const aliases = Object.fromEntries(
@@ -419,8 +421,11 @@ const aliases = Object.fromEntries(
 );
 for (const brand of brands) {
   if (brand.omitted) continue;
-  for (const name of [brand.key, ...brand.names]) {
-    const key = normalize(name);
+  // Keep generic names such as Data and Sales out of the global name lookup.
+  const keys = brand.codexRemoteId
+    ? ["codex:" + brand.codexRemoteId]
+    : [brand.key, ...brand.names].map(normalize);
+  for (const key of keys) {
     if (aliases[key] && aliases[key] !== brand.key) throw new Error(`Ambiguous alias: ${key}`);
     aliases[key] = brand.key;
   }
@@ -582,7 +587,7 @@ await NodeFSP.writeFile(
 );
 const escape = (value) =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
-const shipped = brands.filter((brand) => aliases[normalize(brand.key)]);
+const shipped = brands.filter((brand) => active.has(brand.key));
 const examples = new Set([
   "hex",
   "motherduck",
