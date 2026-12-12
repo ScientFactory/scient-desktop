@@ -34,7 +34,11 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
-import { resolveTarget, type ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
+import {
+  PullRequestTargetIncompleteError,
+  resolveTarget,
+  type ResolvedTarget,
+} from "../../../pullRequest/pullRequestTarget.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
@@ -478,9 +482,10 @@ const make = Effect.gen(function* () {
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
       | typeof PullRequestForgeError,
+    target?: { readonly repository: string | undefined }, // SCIENT-FORK: PR named by number.
   ) =>
     pullRequests
-      .addressedProject(thread.projectId)
+      .addressedProject(thread.projectId, target)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
@@ -488,14 +493,17 @@ const make = Effect.gen(function* () {
   const pullRequestCwd = Effect.fn("PullRequestsToolkit.pullRequestCwd")(function* (
     thread: OrchestrationV2ThreadShell,
     project: OrchestrationProjectShell,
+    folder?: string, // SCIENT-FORK: explicit workspace checkout.
   ) {
     const own = thread.worktreePath ?? project.workspaceRoot;
-    if (project.repositoryIdentity != null) return own;
+    // SCIENT-FORK:START — an explicit folder must resolve uniquely, even in a Git root.
+    if (folder === undefined && project.repositoryIdentity != null) return own;
     // A repository with no remote also has no identity; its PR must not go to a nested one.
     const ownIsRepository = yield* fileSystem
       .exists(path.join(own, ".git"))
       .pipe(Effect.orElseSucceed(() => false));
-    if (ownIsRepository) return own;
+    if (folder === undefined && ownIsRepository) return own;
+    // SCIENT-FORK:END
     const { folders } = yield* workspaceFolders
       .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
       .pipe(
@@ -509,13 +517,28 @@ const make = Effect.gen(function* () {
         ),
       );
     const repositories = folders.filter((folder) => folder.isGitRepository);
+    // SCIENT-FORK:START — never pass caller-supplied paths through to Git.
+    if (folder !== undefined) {
+      if (ownIsRepository || project.repositoryIdentity != null) {
+        repositories.push({ name: path.basename(own), path: own, isGitRepository: true });
+      }
+      const matches = repositories.filter(
+        (entry) => entry.name === folder || entry.path === folder,
+      );
+      if (matches.length === 1) return matches[0]!.path;
+      return yield* new PullRequestForgeError({
+        local: matches.length ? "several-repositories" : "project-unreadable",
+        detail: `Choose one Git folder by its workspace path. Available: ${repositories.map((entry) => entry.path).join(", ") || "none"}.`,
+      });
+    }
     if (repositories.length <= 1) return repositories[0]?.path ?? own;
     return yield* new PullRequestForgeError({
       local: "several-repositories",
       detail: `This project's folder is not a repository and holds several (${repositories
         .map((folder) => folder.name)
-        .join(", ")}), so pull_request_create cannot tell which one to open a PR from.`,
+        .join(", ")}). Pass folder to select one.`,
     });
+    // SCIENT-FORK:END
   });
 
   const dispatchFailure =
@@ -730,28 +753,56 @@ const make = Effect.gen(function* () {
   });
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  // SCIENT-FORK:START — only read callers pass an explicit URL.
+  // SCIENT-FORK:START — preserve URL precedence for reads, reject mixed write targets.
   const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
     input: ThreadPullRequestInput,
-    url?: string,
+    readOnly = false,
   ) {
-    // SCIENT-FORK:END
     const thread = yield* requireThread(PullRequestForgeError, undefined);
-    const project = yield* projectOf(thread, PullRequestForgeError);
+    const { url, repository, number } = input;
+    if (url !== undefined && !readOnly && (repository !== undefined || number !== undefined)) {
+      return yield* new PullRequestTargetIncompleteError({});
+    }
+    if (url === undefined && repository !== undefined && number === undefined) {
+      return yield* new PullRequestTargetIncompleteError({});
+    }
+    const project = yield* projectOf(
+      thread,
+      PullRequestForgeError,
+      url === undefined && number !== undefined ? { repository } : undefined,
+    );
+    // SCIENT-FORK:END
     if (project === undefined) {
+      if (repository !== undefined && url === undefined) {
+        return yield* new PullRequestForgeError({
+          detail: "Cannot identify a unique project and host. Pass the full PR URL.",
+        });
+      }
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
     // unless it is another branch's.
-    const opened =
-      thread.branchPullRequest === null || thread.branchPullRequest === undefined
-        ? threadPullRequestsOf(thread).findLast(
+    // SCIENT-FORK:START — identical branch names across repositories cannot select a PR.
+    const candidates =
+      thread.branchPullRequest == null && url === undefined && number === undefined
+        ? threadPullRequestsOf(thread).filter(
             (link) =>
               link.source === "created" &&
               (link.snapshot === null || link.snapshot.headBranch === thread.branch),
           )
-        : undefined;
+        : [];
+    const opened = candidates.at(-1);
+    if (
+      opened &&
+      candidates.some((link) => link.host !== opened.host || link.repository !== opened.repository)
+    ) {
+      return yield* new PullRequestForgeError({
+        local: "several-repositories",
+        detail: "This thread opened PRs in several repositories. Pass the PR URL.",
+      });
+    }
     const branchPullRequest = thread.branchPullRequest ?? opened ?? null;
+    // SCIENT-FORK:END
     const branchRepository =
       project.repositoryIdentity == null
         ? undefined
@@ -759,9 +810,7 @@ const make = Effect.gen(function* () {
     const named =
       input.number !== undefined
         ? { number: input.number, repository: input.repository ?? branchRepository }
-        : branchPullRequest === null
-          ? null
-          : { number: branchPullRequest.number, repository: branchPullRequest.repository };
+        : branchPullRequest; // SCIENT-FORK: preserve the linked URL, including its host.
     // SCIENT-FORK:START — explicit URLs go through the same target resolver.
     const selected = url === undefined ? named : { url };
     if (selected === null) return yield* new PullRequestBranchHasNoneError();
@@ -1223,12 +1272,10 @@ const make = Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
         // SCIENT-FORK:START — explicit URLs can name repositories outside the checkout.
-        const { thread, project, target, ref } = yield* locate(input, input.url);
-        const localCheckout =
-          input.url === undefined ||
-          ownPullRequestRepositories(project.repositoryIdentity).some(
-            ({ key }) => key.host === target.host && key.repository === target.repository,
-          );
+        const { thread, project, target, ref } = yield* locate(input, true);
+        const localCheckout = ownPullRequestRepositories(project.repositoryIdentity).some(
+          ({ key }) => key.host === target.host && key.repository === target.repository,
+        );
         // SCIENT-FORK:END
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
@@ -1311,7 +1358,7 @@ const make = Effect.gen(function* () {
         if (project === undefined) {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
-        const cwd = yield* pullRequestCwd(thread, project);
+        const cwd = yield* pullRequestCwd(thread, project, input.folder); // SCIENT-FORK: workspace choice.
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1580,7 +1627,7 @@ const make = Effect.gen(function* () {
     ),
     ci_logs: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input, input.url); // SCIENT-FORK: explicit PR URLs.
+        const { target, ref } = yield* locate(input, true); // SCIENT-FORK: explicit PR URLs.
         const checks = yield* pullRequests
           .checkLogs({
             ...ref,

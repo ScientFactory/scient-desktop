@@ -271,6 +271,7 @@ export class PullRequestService extends Context.Service<
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
+      target?: { readonly repository: string | undefined }, // SCIENT-FORK: PR named by number.
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
@@ -1433,12 +1434,26 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
-  const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
+  // SCIENT-FORK:START — select a checkout only for a numbered PR. Creation must see the root.
+  const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId, target) =>
     listWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
-        // One of several tracked repositories is no default for a pull request named by number.
-        const own = supported.find((candidate) => candidate.project === root);
+        const repository = target?.repository?.toLowerCase();
+        const named =
+          repository === undefined
+            ? []
+            : supported.filter((candidate) => candidate.repository.toLowerCase() === repository);
+        if (new Set(named.map((candidate) => candidate.host)).size > 1) return undefined;
+        const sole =
+          target !== undefined &&
+          repository === undefined &&
+          root?.repositoryIdentity == null &&
+          supported.length === 1
+            ? supported[0]
+            : undefined;
+        const own = named[0] ?? supported.find((candidate) => candidate.project === root) ?? sole;
+        // SCIENT-FORK:END
         if (own === undefined) return root;
         const identity = own.project.repositoryIdentity;
         return identity == null || identity.provider === own.kind

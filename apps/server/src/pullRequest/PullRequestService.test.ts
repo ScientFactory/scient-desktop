@@ -354,6 +354,40 @@ it.effect(
       );
       yield* service.detail({ projectId: "p1" as ProjectId, repository: "acme/api", number: 2 });
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
+      // SCIENT-FORK:START — a named repository supplies the missing host.
+      assert.strictEqual(
+        (yield* service.addressedProject("p1" as ProjectId, { repository: "Acme/API" }))
+          ?.workspaceRoot,
+        "/ws/api",
+      );
+      assert.notExists(
+        (yield* service.addressedProject("p1" as ProjectId, { repository: "acme/missing" }))
+          ?.repositoryIdentity,
+      );
+      assert.notExists(
+        (yield* service.addressedProject("p1" as ProjectId, { repository: undefined }))
+          ?.repositoryIdentity,
+      );
+      const single = yield* makeService({
+        projects: [
+          {
+            ...project({ id: "single", title: "workspace", workspaceRoot: "/ws" }),
+            trackedFolders: [{ name: "api", path: "/ws/api", discovered: true }],
+          },
+        ],
+        providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"), {})],
+        resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
+      });
+      assert.strictEqual(
+        (yield* single.addressedProject("single" as ProjectId))?.workspaceRoot,
+        "/ws",
+      );
+      assert.strictEqual(
+        (yield* single.addressedProject("single" as ProjectId, { repository: undefined }))
+          ?.workspaceRoot,
+        "/ws/api",
+      );
+      // SCIENT-FORK:END
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),
