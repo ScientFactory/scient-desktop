@@ -20812,6 +20812,7 @@
   "21182646b77ce226": ["Quem Main usa em ", ["site"]],
   "f3d39ca50cdc2419": "Abrir Modelos personalizados",
   "a15d1114b9706ec4": ["Abrir as configurações de ", ["label"]],
+  "a8b9ac8ffb919997": "Pesquisar chaves de API",
   "937948f01934a0e1": ["Used by ", ["consumers"]],
   "2faa33a40786d3f1": ["Refused by ", ["uses"]],
   "b2cf7dc7796d2320": ["From ", ["files"]],
@@ -20838,6 +20839,7 @@
   "e3d169c8cba2908c": "Permitir que os agentes usem suas contas",
   "5945595049df77f3": "Renovar logins automaticamente",
   "6db68c8488c4233f": "Nenhuma conta",
+  "f554ee7972b35d55": "Pesquisar contas, chaves e segredos salvos",
   "d2031f79fee07b71": "Mostrar senhas salvas",
   "26370267db5dfa6d": [
     "Importando… ",
@@ -20880,6 +20882,7 @@
   "e6531b817c56c9ed": ["Usando ", { "i": 1, "v": "v" }],
   "a18736f1777cc02b": "Importar de um navegador…",
   "5a9483aad56f80a9": ["Copiar de ", { "i": 1, "v": "v" }],
+  "e082466cc5345dcf": "Nenhum resultado",
   "7587337f838a5b64": ["Parar de usar em ", { "i": 1, "v": "v" }],
   "b6de85e36c77c72f": "Manter em Contas",
   "69d8a686f074e085": "Could not check everything that uses this key. Try again before removing it.",

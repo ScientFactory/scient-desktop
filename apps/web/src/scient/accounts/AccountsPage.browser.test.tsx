@@ -632,6 +632,42 @@ const savedLogin = (accountId: string, username: string, extra: Partial<AccountS
     ...extra,
   }) as AccountSummary;
 
+it("carries account search into the password list and keeps all copies and other logins available", async () => {
+  using _fixture = fixture();
+  state.protocol = 7;
+  const logins = ["work", "default"].map((profileId, i) =>
+    savedLogin(i ? "acc_search001" : "acc_search002", "ada", {
+      name: i ? "Research" : "Lab",
+      details: { kind: "website", sites: ["example.org"], username: "ada", profileId },
+    }),
+  );
+  await using _screen = await render(
+    <SavedPasswordsDialog
+      initialQuery="  LAB "
+      accounts={[...logins, savedLogin("acc_search003", "other")]}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      agentAccess
+      grouped
+      onEdit={() => undefined}
+      onActivity={() => undefined}
+      onClose={() => undefined}
+    />,
+  );
+  const search = page.getByRole("searchbox");
+  await expect.element(search).toHaveValue("  LAB ");
+  expect(page.getByRole("button", { name: /Details for/ }).elements()).toHaveLength(1);
+  const copies = page.getByRole("button", { name: "2 copies" });
+  await copies.click();
+  await expect.element(page.getByRole("button", { name: "Show password" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Turn off login and profile access" }))
+    .toBeVisible();
+  await copies.click();
+  await search.fill("");
+  expect(page.getByRole("button", { name: /Details for/ }).elements()).toHaveLength(2);
+});
+
 it("reports partial removal, retries the failed copy and undoes only the removed copy", async () => {
   using _fixture = fixture();
   state.protocol = 6;

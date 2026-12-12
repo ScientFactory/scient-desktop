@@ -23011,6 +23011,7 @@
   "21182646b77ce226": ["Konto używane przez profil Main w witrynie: ", ["site"]],
   "f3d39ca50cdc2419": "Otwórz modele niestandardowe",
   "a15d1114b9706ec4": ["Otwórz ustawienia: ", ["label"]],
+  "a8b9ac8ffb919997": "Szukaj kluczy API",
   "937948f01934a0e1": ["Used by ", ["consumers"]],
   "2faa33a40786d3f1": ["Odrzucone przez ", ["uses"]],
   "b2cf7dc7796d2320": ["Z ", ["files"]],
@@ -23037,6 +23038,7 @@
   "e3d169c8cba2908c": "Pozwól agentom korzystać z Twoich kont",
   "5945595049df77f3": "Automatycznie odnawiaj logowania",
   "6db68c8488c4233f": "Brak kont",
+  "f554ee7972b35d55": "Szukaj zapisanych kont, kluczy i sekretów",
   "d2031f79fee07b71": "Pokaż zapisane hasła",
   "26370267db5dfa6d": [
     "Importowanie… ",
@@ -23115,6 +23117,7 @@
   "e6531b817c56c9ed": ["Używane: ", { "i": 1, "v": "v" }],
   "a18736f1777cc02b": "Importuj z przeglądarki…",
   "5a9483aad56f80a9": ["Skopiuj z ", { "i": 1, "v": "v" }],
+  "e082466cc5345dcf": "Brak wyników",
   "7587337f838a5b64": ["Przestań używać w ", { "i": 1, "v": "v" }],
   "b6de85e36c77c72f": "Zachowaj w Kontach",
   "69d8a686f074e085": "Could not check everything that uses this key. Try again before removing it.",

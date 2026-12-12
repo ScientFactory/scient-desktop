@@ -1342,6 +1342,36 @@ export type ApiKeyRow = {
   | { readonly stored: "files"; readonly file: string }
 );
 
+/** Search only metadata shown in Accounts. Never search free-form notes, files or secret fields. */
+export function matchesAccount({ name, details }: AccountSummary, query: string) {
+  const text = query.trim().toLowerCase();
+  return (
+    !text ||
+    [
+      name,
+      ...("sites" in details ? details.sites : []),
+      details.kind === "website" ? details.username : undefined,
+      details.kind === "database" ? details.host : undefined,
+      details.kind === "cli-login"
+        ? details.simpleSecret
+          ? details.simpleSecret.identifier
+          : details.tool
+        : undefined,
+    ].some((value) => value?.toLowerCase().includes(text))
+  );
+}
+
+export function matchesKey(row: ApiKeyRow, query: string) {
+  const text = query.trim().toLowerCase();
+  return (
+    !text ||
+    (row.stored === "accounts" && matchesAccount(row.account, text)) ||
+    [row.name, row.service, ...row.uses.flatMap((use) => [use.label, use.consumerName])].some(
+      (value) => value?.toLowerCase().includes(text),
+    )
+  );
+}
+
 /** Where a key not kept in Accounts lives, or nothing when it is kept. */
 export function onlyIn(row: ApiKeyRow, resolve: MessageResolver = m) {
   if (row.stored === "agent")

@@ -21149,6 +21149,7 @@
   "21182646b77ce226": ["Wen Main auf ", ["site"], " verwendet"],
   "f3d39ca50cdc2419": "Benutzerdefinierte Modelle öffnen",
   "a15d1114b9706ec4": ["Einstellungen für ", ["label"], " öffnen"],
+  "a8b9ac8ffb919997": "API-Schlüssel suchen",
   "937948f01934a0e1": ["Used by ", ["consumers"]],
   "2faa33a40786d3f1": ["Refused by ", ["uses"]],
   "b2cf7dc7796d2320": ["From ", ["files"]],
@@ -21175,6 +21176,7 @@
   "e3d169c8cba2908c": "Agenten deine Konten verwenden lassen",
   "5945595049df77f3": "Anmeldungen automatisch erneuern",
   "6db68c8488c4233f": "Keine Konten",
+  "f554ee7972b35d55": "Gespeicherte Konten, Schlüssel und Geheimnisse suchen",
   "d2031f79fee07b71": "Gespeicherte Passwörter anzeigen",
   "26370267db5dfa6d": [
     "Wird importiert… ",
@@ -21217,6 +21219,7 @@
   "e6531b817c56c9ed": ["Verwendet ", { "i": 1, "v": "v" }],
   "a18736f1777cc02b": "Aus einem Browser importieren…",
   "5a9483aad56f80a9": ["Aus ", { "i": 1, "v": "v" }, " kopieren"],
+  "e082466cc5345dcf": "Keine Treffer",
   "7587337f838a5b64": ["Nicht mehr in ", { "i": 1, "v": "v" }, " verwenden"],
   "b6de85e36c77c72f": "In Konten behalten",
   "69d8a686f074e085": "Could not check everything that uses this key. Try again before removing it.",
