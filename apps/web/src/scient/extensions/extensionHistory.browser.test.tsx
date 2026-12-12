@@ -1,7 +1,15 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { it, vi, expect } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { Link, useLocation } from "@tanstack/react-router";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Link,
+  RouterProvider,
+  useLocation,
+} from "@tanstack/react-router";
 import { render } from "../../../test/render";
 import { AllServersPage } from "./DiscoverPages";
 import { BackToList } from "./ExtensionsPage";
@@ -129,4 +137,41 @@ it("finds a late row after falling back to its neighbor, until the user takes ov
     await vi.waitFor(() => expect(first()?.textContent).toBe("Index 1"));
     expect(document.activeElement).toBe(cancel ? input : first());
   }
+});
+
+it("keeps the list as the parent while an item route is loading", async () => {
+  const root = createRootRoute();
+  const list = createRoute({
+    getParentRoute: () => root,
+    path: "/settings/extensions/all",
+    component: AllServersPage,
+  });
+  const pending = Promise.withResolvers<void>();
+  const item = createRoute({
+    getParentRoute: () => root,
+    path: "/settings/extensions/item/server/$",
+    loader: () => pending.promise,
+    component: () => (
+      <ExtensionVisit environmentId="local">
+        <BackToList fallback="/settings/extensions/installed" fallbackLabel="Installed" />
+      </ExtensionVisit>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([list, item]),
+    history: createMemoryHistory({ initialEntries: ["/settings/extensions/all"] }),
+    defaultPreload: "intent",
+  });
+  await router.load();
+  await using screen = await render(<RouterProvider router={router} />, { router: false });
+  const row = () => screen.container.querySelector<HTMLAnchorElement>("[data-extension-row] a")!;
+  await vi.waitFor(() => expect(row()).toBeTruthy());
+  await userEvent.click(row());
+  await vi.waitFor(() => expect(router.state.isLoading).toBe(true));
+  pending.resolve();
+  await vi.waitFor(() => expect(row()).toBeNull());
+  expect(screen.container.querySelector("button")?.textContent).toBe("All MCP servers");
+  await userEvent.click(screen.getByRole("button", { name: "All MCP servers" }));
+  await vi.waitFor(() => expect(router.state.location.state.__TSR_index).toBe(0));
+  await vi.waitFor(() => expect(document.activeElement).toBe(row()));
 });

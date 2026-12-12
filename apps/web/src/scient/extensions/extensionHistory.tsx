@@ -1,4 +1,4 @@
-import { useLocation, useRouter } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { createContext, type ReactNode, useContext, useLayoutEffect, useState } from "react";
 
 // Only UI state for recent history entries in this window. The normal queries
@@ -20,6 +20,15 @@ function visit(key: string): Visit {
   return entry;
 }
 
+// During a pending navigation the old list is still mounted. Keep its effects
+// on its own entry so they cannot overwrite the incoming item's parent.
+function useVisitState() {
+  return useRouterState({
+    select: (state) =>
+      (state.isLoading && state.resolvedLocation ? state.resolvedLocation : state.location).state,
+  });
+}
+
 export function ExtensionVisit({
   environmentId,
   children,
@@ -28,7 +37,7 @@ export function ExtensionVisit({
   children: ReactNode;
 }) {
   const router = useRouter();
-  const id = useLocation({ select: (location) => location.state.__TSR_key });
+  const id = useVisitState().__TSR_key;
   const key = JSON.stringify([environmentId, id]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the outgoing settings scroller before the router swaps pages
   useLayoutEffect(
@@ -105,7 +114,7 @@ function rowLinks(scroller: Element) {
 
 export function useRememberListPage(label: string) {
   const key = useContext(VisitKey);
-  const index = useLocation({ select: (location) => location.state.__TSR_index });
+  const index = useVisitState().__TSR_index;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the router's return label current when a store name arrives
   useLayoutEffect(() => {
     if (key) visit(key).parent = { label, index };
@@ -160,7 +169,8 @@ export function useListParent() {
   const key = useContext(VisitKey);
   const router = useRouter();
   const parent = visits.get(key)?.parent;
-  const steps = parent ? router.state.location.state.__TSR_index - parent.index : 0;
+  const index = useVisitState().__TSR_index;
+  const steps = parent ? index - parent.index : 0;
   return parent && steps > 0
     ? { label: parent.label, back: () => router.history.go(-steps) }
     : null;
