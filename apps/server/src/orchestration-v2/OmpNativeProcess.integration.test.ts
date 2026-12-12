@@ -72,7 +72,7 @@ const decodeTranscript = Schema.decodeEffect(Schema.Array(Schema.fromJsonString(
 const dependencies = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   gateLayer,
   ServerSettings.layerTest(),
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-native-process-" }).pipe(

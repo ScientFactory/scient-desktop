@@ -60,7 +60,7 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
     ),
   ),
   // SCIENT-FORK:END
-  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(ProviderLatestVersions.layer), // SCIENT-FORK
 );

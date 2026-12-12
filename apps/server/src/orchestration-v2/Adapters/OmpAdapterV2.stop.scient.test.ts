@@ -39,7 +39,7 @@ const TestLayer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
   Layer.succeed(HostProcess.Platform, "darwin"),
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-stop-" }).pipe(
     Layer.provide(NodeServices.layer),

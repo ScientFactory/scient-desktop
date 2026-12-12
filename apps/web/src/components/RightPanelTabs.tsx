@@ -168,6 +168,7 @@ import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 // SCIENT-FORK:START
 import { horizontalScrollRoom } from "~/scient/bidi/horizontalScrollRoom";
@@ -1467,7 +1468,7 @@ function RightPanelTab(
           "min-w-0 flex-1 truncate text-start",
           isPreviewFileSurface(surface) && "italic",
         )}
-        dir="auto"
+        dir={textDirection(title)}
       >
         {title}
       </span>
@@ -1498,7 +1499,7 @@ function RightPanelTab(
         render={titleButton}
         className="text-start"
         label={
-          <span dir="auto">
+          <span dir={textDirection(title)}>
             {surface.kind === "device" ? (
               <DeviceTabTooltip
                 surface={surface}

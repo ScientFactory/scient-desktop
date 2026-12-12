@@ -381,6 +381,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
           ? Ref.get(currentProject).pipe(Effect.asSome)
           : Effect.succeed(options.readProject(projectId)),
     }),
+    Effect.provide(FetchHttpClient.layer),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
     // SCIENT-FORK:START — Scient Accounts: what Accounts says waits for the person.

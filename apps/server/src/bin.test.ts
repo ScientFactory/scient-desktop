@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 // @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises Node HTTP and filesystem boundaries.
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -19,6 +20,7 @@ import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 const CliRuntimeLayer = Layer.mergeAll(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
   NetService.layer,
+  FetchHttpClient.layer,
   ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
 );
 const noConnectCli = makeCli({ cloudEnabled: false });

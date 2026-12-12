@@ -74,7 +74,7 @@ export const selection = { instanceId, model: "droid-native" };
 const fixtureServices = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   Config.layerTest(process.cwd(), { prefix: "droid-native-scheduling-" }).pipe(
     Layer.provide(NodeServices.layer),

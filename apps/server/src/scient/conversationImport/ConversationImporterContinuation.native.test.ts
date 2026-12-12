@@ -256,7 +256,13 @@ const withImporter = <A, E, R>(
       Effect.provideService(Clock.Clock, clock),
     );
   }).pipe(
-    Effect.provide(Layer.mergeAll(idAllocatorLayer, NodeServices.layer, NodeCrypto.layer)),
+    Effect.provide(
+      Layer.mergeAll(
+        idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+        NodeServices.layer,
+        NodeCrypto.layer,
+      ),
+    ),
     Effect.scoped,
   );
 

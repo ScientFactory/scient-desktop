@@ -96,9 +96,7 @@ export const make = Effect.gen(function* () {
     const target = normalizeProjectPathForComparison(path);
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: Schema.Schema.Type<
-        typeof ProjectToolkit.tools.scient_project_list.successSchema
-      > = yield* call(
+      const page: typeof ProjectToolkit.tools.scient_project_list.successSchema.Type = yield* call(
         environment,
         "scient_project_list",
         ProjectToolkit.tools.scient_project_list.successSchema,

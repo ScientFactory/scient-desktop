@@ -9015,7 +9015,6 @@
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać informacji zwrotnej do OpenAI.\n\n", ["errorMessage"]],
   "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Więcej",
-  "d45dc451f6f567a2": "Uporządkuj",
   "9d8419ae066f8832": "Zmień kolejność",
   "912fa18b4e5bb780": "Cofnij dokończenie",
   "1fd83569bffef27c": "Obudź",
@@ -15023,5 +15022,27 @@
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "19263db00cd9f2e1": "Modele, dostawcy chmury, mikrofony i czytanie na głos",
   "488fc9e2bd5323f0": ["Pobierz ", ["model"]],
-  "af3f008d527296eb": "Zatrzymaj wejście głosowe"
+  "af3f008d527296eb": "Zatrzymaj wejście głosowe",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Usuń z kolejki",
+  "a8edc9a3b31cf829": "Usuń z kolejki?",
+  "41c31c6ea26aba37": "Organizuj",
+  "cdba86ce40c29852": "Przekaż",
+  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu."
 }

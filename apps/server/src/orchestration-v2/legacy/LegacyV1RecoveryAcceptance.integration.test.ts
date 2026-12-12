@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as DocumentText from "../../provider/DocumentText.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- SQLite's supported backup API snapshots both disposable databases, including their WALs.
 import * as NodeSqlite from "node:sqlite";
@@ -291,7 +292,7 @@ it.live(
           const services = Layer.mergeAll(
             runtime,
             databaseLayer,
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
             ServerSettings.layerTest({ continueThreadsAfterServerUpdate: false }).pipe(Layer.orDie),
           );
           const recovery = ProviderRecovery.layer.pipe(Layer.provideMerge(services));
@@ -504,7 +505,7 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.merge(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
             DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
           ),
         ),

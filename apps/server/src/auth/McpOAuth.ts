@@ -638,42 +638,41 @@ export const layerMcpClientAuthenticator = Layer.effect(
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {
           return environmentAuth.authenticateMcpClient(request).pipe(
-            Effect.flatMap((client) =>
-              Clock.currentTimeMillis.pipe(
-                Effect.map((issuedAt): McpInvocationContext.McpInvocationScope => ({
-                  environmentId,
-                  requestNamespace: `client:${client.sessionId}`,
-                  thread: undefined,
-                  client: {
-                    sessionId: client.sessionId,
-                    label: client.label,
-                    access: client.access,
-                    linked: client.peerLink,
-                    linkExpiresAt: client.linkExpiresAt,
-                    ...(client.peerLink
-                      ? {}
-                      : { hostedAppUrl: hostedAppUrl ?? requestUrls(request).issuer }),
-                  },
-                  capabilities: new Set<McpInvocationContext.McpCapability>([
-                    "orchestration",
-                    "worktree",
-                    "pull-requests",
-                    // SCIENT-FORK:START — the Library, as the approved mode allows; never a peer link.
-                    ...(client.peerLink
-                      ? []
-                      : client.access === "read-only"
-                        ? (["sources:read"] as const)
-                        : (["sources:read", "sources:write"] as const)),
-                    // SCIENT-FORK:END
-                    // SCIENT-FORK:START — a machine linked with full access uses WhatsApp here as a thread here does.
-                    ...(client.peerLink && client.access === "full-access"
-                      ? (["whatsapp"] as const)
-                      : []),
-                    // SCIENT-FORK:END
-                  ]),
-                  issuedAt,
-                })),
-              ),
+            Effect.zipWith(
+              Clock.currentTimeMillis,
+              (client, issuedAt): McpInvocationContext.McpInvocationScope => ({
+                environmentId,
+                requestNamespace: `client:${client.sessionId}`,
+                thread: undefined,
+                client: {
+                  sessionId: client.sessionId,
+                  label: client.label,
+                  access: client.access,
+                  linked: client.peerLink,
+                  linkExpiresAt: client.linkExpiresAt,
+                  ...(client.peerLink
+                    ? {}
+                    : { hostedAppUrl: hostedAppUrl ?? requestUrls(request).issuer }),
+                },
+                capabilities: new Set<McpInvocationContext.McpCapability>([
+                  "orchestration",
+                  "worktree",
+                  "pull-requests",
+                  // SCIENT-FORK:START — the Library, as the approved mode allows; never a peer link.
+                  ...(client.peerLink
+                    ? []
+                    : client.access === "read-only"
+                      ? (["sources:read"] as const)
+                      : (["sources:read", "sources:write"] as const)),
+                  // SCIENT-FORK:END
+                  // SCIENT-FORK:START — a machine linked with full access uses WhatsApp here as a thread here does.
+                  ...(client.peerLink && client.access === "full-access"
+                    ? (["whatsapp"] as const)
+                    : []),
+                  // SCIENT-FORK:END
+                ]),
+                issuedAt,
+              }),
             ),
             Effect.catch((error) =>
               (EnvironmentAuth.isServerAuthCredentialError(error)

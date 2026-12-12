@@ -556,7 +556,7 @@ function makeTestLayer(input: {
           getInstance: () => Effect.undefined,
         }),
         configuredEventSinkLayer,
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         TestStoresLayer,
       ),
     ),
@@ -564,7 +564,7 @@ function makeTestLayer(input: {
   return Layer.mergeAll(
     TestStoresLayer,
     configuredEventSinkLayer,
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
     TestMcpRegistryLayer,
     ProviderSessionManager.layerWithOptions({
       ...(input.configureMcp === undefined ? {} : { configureMcp: input.configureMcp }),
@@ -582,7 +582,7 @@ function makeTestLayer(input: {
                 Effect.die("Unexpected authentication invalidation in scripted manager test.")),
           }),
           configuredEventSinkLayer,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           providerEventIngestorTestLayer,
           TestMcpRegistryLayer,
           TestStoresLayer,

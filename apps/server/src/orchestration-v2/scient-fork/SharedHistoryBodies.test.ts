@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   ContextHandoffId,
@@ -27,7 +28,9 @@ import { shareLegacyContextHistories } from "./ContextHistorySource.ts";
 
 const TestLayer = Layer.mergeAll(
   Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(Layer.provideMerge(layerMemory)),
-  ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)),
+  ContextHandoffService.layer.pipe(
+    Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+  ),
 );
 const now = DateTime.makeUnsafe("2026-10-12T00:00:00Z");
 const threadId = ThreadId.make("shared-bodies");

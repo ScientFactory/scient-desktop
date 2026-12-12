@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 // @effect-diagnostics nodeBuiltinImport:off
 import { assert } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -260,7 +261,7 @@ export default function(pi) {
         Layer.provideMerge(
           Layer.mergeAll(
             NodeServices.layer,
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
             Layer.succeed(ServerConfig.ServerConfig, h.serverConfig),
           ),
         ),

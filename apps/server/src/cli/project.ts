@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import {
   AuthStandardClientScopes,
   CommandId,
@@ -21,7 +22,7 @@ import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
+import { HttpClient, HttpClientError } from "effect/http";
 
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 
@@ -393,22 +394,21 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const realPath = (value: string) =>
     fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
-  const resolved =
-    exactWorkspaceMatch ??
-    (yield* Effect.gen(function* () {
-      const target = yield* realPath(normalizedWorkspaceRoot);
-      const matches = yield* Effect.filter(activeProjects, (project) =>
-        realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
-      );
-      if (matches.length > 1) {
-        return yield* new ProjectAmbiguousError({
-          operation: "resolveProjectTarget",
-          identifier: trimmedIdentifier,
-          workspaceRoots: matches.map((project) => project.workspaceRoot),
-        });
-      }
-      return matches[0];
-    }));
+  let resolved = exactWorkspaceMatch;
+  if (resolved === undefined) {
+    const target = yield* realPath(normalizedWorkspaceRoot);
+    const matches = yield* Effect.filter(activeProjects, (project) =>
+      realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
+    );
+    if (matches.length > 1) {
+      return yield* new ProjectAmbiguousError({
+        operation: "resolveProjectTarget",
+        identifier: trimmedIdentifier,
+        workspaceRoots: matches.map((project) => project.workspaceRoot),
+      });
+    }
+    resolved = matches[0];
+  }
   if (!resolved) {
     return yield* new ProjectNotFoundError({
       operation: "resolveProjectTarget",
@@ -486,7 +486,6 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
     Effect.scoped,
     Effect.provide(
       Layer.mergeAll(EnvironmentAuth.layerRuntime, WorkspacePaths.layer).pipe(
-        Layer.provideMerge(FetchHttpClient.layer),
         Layer.provideMerge(ServerConfig.layer(config)),
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),

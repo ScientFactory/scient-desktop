@@ -8345,7 +8345,6 @@
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
   "7c3356f5c9b20257": "<1m",
   "99176868269d7231": "More",
-  "d45dc451f6f567a2": "Arrange",
   "9d8419ae066f8832": "Reorder",
   "912fa18b4e5bb780": "Unsettle",
   "1fd83569bffef27c": "Unsnooze",
@@ -14421,5 +14420,27 @@
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "19263db00cd9f2e1": "Models, cloud providers, microphones, and read aloud",
   "488fc9e2bd5323f0": ["Download ", ["model"]],
-  "af3f008d527296eb": "Stop voice input"
+  "af3f008d527296eb": "Stop voice input",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
+  "c868b348e6b2f4b0": "Remove from queue",
+  "a8edc9a3b31cf829": "Remove from queue?",
+  "41c31c6ea26aba37": "Organize",
+  "cdba86ce40c29852": "Hand off",
+  "a5f87c8cf33a6fcb": "No microphone found."
 }

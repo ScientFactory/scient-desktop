@@ -1,3 +1,6 @@
+import { MessageSquareIcon } from "lucide-react";
+import type { ShortcutMatchContext } from "~/keybindings";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import type { TimelineResponseFollow } from "./responseFollow";
 import { deriveTimelineSendMotion } from "./timelineEntranceMotion";
 import { useWorkingRowExit } from "./workingRowExit";
@@ -273,6 +276,7 @@ interface MessagesTimelineProps {
   onRespondToApproval?: TimelineRowSharedState["onRespondToApproval"];
   citationRequest?: AssistantCitationRequest | null;
   citationHistory?: CitedHistory;
+  getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
   onCiteAssistantText?: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
@@ -445,6 +449,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onRespondToApproval,
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
+  getShortcutContext,
   onCiteAssistantText,
   // SCIENT-FORK:START
   agentPanelModel,
@@ -2245,9 +2250,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
             </div>
           )}
           {hideEmptyPlaceholder ? null : (
-            <p className="text-placeholder text-sm">
-              <T>Send a message to start the conversation.</T>
-            </p>
+            <Empty size="compact">
+              <EmptyMedia variant="icon">
+                <MessageSquareIcon />
+              </EmptyMedia>
+              <EmptyHeader>
+                <EmptyTitle>
+                  <T>No messages yet</T>
+                </EmptyTitle>
+                <EmptyDescription>
+                  <T>Send a message to start the conversation.</T>
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           )}
         </div>
       </TooltipProvider>
@@ -2276,6 +2291,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             >
               {(onCiteAssistantText || readFromHere) && citationThreadRef ? (
                 <AssistantSelectionToolbar
+                  getShortcutContext={getShortcutContext}
                   viewport={timelineViewportElement}
                   threadRef={citationThreadRef}
                   {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}

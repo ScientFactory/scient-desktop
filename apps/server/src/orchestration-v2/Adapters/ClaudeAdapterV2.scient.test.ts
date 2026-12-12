@@ -95,7 +95,7 @@ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGa
 
 // Fresh per case: Effect.provide builds the layer again on every call.
 const adapterServices = Layer.mergeAll(
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   NodeServices.layer,
   NodeCrypto.layer,
   McpProviderSessions.layer,
@@ -1475,7 +1475,7 @@ describe("ClaudeAdapterV2 executable path (Sessions)", () => {
     ).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           NodeServices.layer,
           NodeCrypto.layer,
           McpProviderSessions.layer,

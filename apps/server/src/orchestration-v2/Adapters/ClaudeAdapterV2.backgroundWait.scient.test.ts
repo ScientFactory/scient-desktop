@@ -85,7 +85,7 @@ describe("ClaudeAdapterV2 background-wait recovery", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             NodeServices.layer,
             NodeCrypto.layer,
             McpProviderSessions.layer,

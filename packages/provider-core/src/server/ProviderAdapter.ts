@@ -219,6 +219,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     plan: OrchestrationV2PlanArtifact,
   }),
+  /** Ends a root turn. The server ends its stored provider turn too; no terminal provider_turn.updated is needed. */
   Schema.Struct({
     type: Schema.Literal("turn.terminal"),
     driver: ProviderDriverKind,
@@ -993,6 +994,8 @@ export interface ProviderAdapterV2SessionRuntime extends ScientTextSnapshotRunti
       /** Running, not-yet-awaited tasks on this thread, for a request that matched none. */
       readonly running?: ReadonlyArray<ProviderAdapterV2BackgroundTaskSummary>;
       // SCIENT-FORK:END
+      /** For analytics when nothing matched: whether this session ever listed one of the ids. */
+      readonly unmatchedKind?: "finished" | "never_listed";
     },
     ProviderAdapterV2Error
   >;

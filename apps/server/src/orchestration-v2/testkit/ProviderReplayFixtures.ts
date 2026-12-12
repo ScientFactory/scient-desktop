@@ -18,6 +18,7 @@ import {
   type ProviderOrchestratorReplayVariant,
 } from "./fixtures/shared.ts";
 import {
+  enabledInstanceSettings,
   runOrchestratorV2ProviderReplayScenario,
   type OrchestratorV2ProviderReplayHarness,
 } from "./ProviderReplayHarness.ts";
@@ -150,6 +151,7 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
   };
 
   const result = yield* runOrchestratorV2ProviderReplayScenario(scenario, input.harness, {
+    settings: enabledInstanceSettings(input.driver),
     ...(input.driver.runContinuationWorker === true ? { runContinuationWorker: true } : {}),
     ...(input.providerInstances === undefined
       ? {}

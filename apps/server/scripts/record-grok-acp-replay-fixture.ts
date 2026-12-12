@@ -398,7 +398,10 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
     fixtureInput,
     driver: GROK_PROVIDER,
     modelSelection: variant.modelSelection,
-  }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+  }).pipe(
+    Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
+    provideDeterministicTestRuntime,
+  );
   const scenario = {
     name: `${fixtureName}/grok-record`,
     commands: materialized.commands,
@@ -466,7 +469,7 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
         ),
         NodeServices.layer,
         NodeCrypto.layer,
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       ),
     ),
   );

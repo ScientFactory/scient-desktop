@@ -90,7 +90,7 @@ async function run() {
       logLevel: "error",
       appType: "custom",
       cacheDir: NodePath.join(state, "vite"),
-      resolve: { alias: { "~": NodePath.join(webRoot, "src") } },
+      resolve: { tsconfigPaths: true, alias: { "~": NodePath.join(webRoot, "src") } },
       server: { host: "127.0.0.1", port: 0 },
       optimizeDeps: { include: ["pele/lazy", "dompurify", "react", "react/jsx-runtime"] },
       plugins: [
@@ -457,7 +457,8 @@ async function run() {
             failure = error;
           }
           check(
-            failure?.code === "syntax",
+            // A partial edit can leave accessibility headers before the diagram type.
+            failure?.code === "syntax" || failure?.code === "unsupported-diagram",
             "Combined fixture no longer proves multiple required fixes",
           );
         }

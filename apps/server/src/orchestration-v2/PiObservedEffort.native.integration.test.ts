@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 /** Controlled native Pi JSONL peer; real adapter, manager, worker and file-backed V2 SQL. */
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
@@ -41,7 +42,10 @@ const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeWire = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ type: Schema.String })),
 );
-const outer = Layer.mergeAll(NodeServices.layer, IdAllocator.layer);
+const outer = Layer.mergeAll(
+  NodeServices.layer,
+  IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+);
 const known = {
   status: "known",
   source: "provider",

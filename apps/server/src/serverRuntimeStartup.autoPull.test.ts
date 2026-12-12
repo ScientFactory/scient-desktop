@@ -82,7 +82,11 @@ it.effect("parks automatic pull until activation without delaying command readin
     const importSummary = { importedThreadCount: 0, importedMessageCount: 0 };
     const dependencies = Layer.mergeAll(
       NodeServices.layer,
-      Layer.mergeAll(CommandReceiptStore.layer, EventSink.layer, IdAllocator.layer).pipe(
+      Layer.mergeAll(
+        CommandReceiptStore.layer,
+        EventSink.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+      ).pipe(
         Layer.provideMerge(Layer.mergeAll(EventStore.layer, ProjectionStore.layer)),
         Layer.provideMerge(Sqlite.layerMemory),
       ),
