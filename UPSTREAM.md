@@ -1853,6 +1853,15 @@ does not mint a credential or advertise MCP-delivered Skills. Managed OpenCode
 opts in; an externally managed OpenCode server does not.
 See [workspace authority and agent capabilities](docs/internals/scient-workspace-binding.md).
 
+Keep T3's PR linking, watch lifecycle and child handoff in
+`packages/provider-core/src/server/runtimeInstructions.ts`. Scient prefers its
+PR and CI tools and allows alternatives such as `gh` for ordinary work. When
+waiting on a PR, including its CI, use the Desktop watch and end the turn.
+This keeps monitoring visible and the thread free. An active watch survives a
+wake. A standalone workflow has no PR to watch. Preserve this distinction in
+the shared constant because some providers consume it directly. See
+[Scient awareness](docs/internals/scient-providers.md#scient-awareness).
+
 Scient's injected MCP connection is named `scient`, and the omitted-history
 reader is `scient_thread_inspect` (upstream `t3_thread_read`). Scient's own
 `scient_handoff_summary_read` pages saved handoff summaries that upstream's

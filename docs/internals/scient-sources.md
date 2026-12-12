@@ -4398,15 +4398,13 @@ provider carries its own copy. They cost 299 bytes in the canonical tool names
 (`scientAwarenessAllCapabilitiesBytes` 4,940 to 5,239), more where the provider
 prefixes tool names.
 
-With `skills:read` as well, the block ends by sending reference checks to the
-`references` skill by name, as the Overleaf block does for `overleaf-sync`. The
-turn's skill scope note carries only a count, and an agent that already has
-the Library rules starts on the Library tools without listing skills: in the
-support-check pilot the plain request "Check the references in X" loaded the
-skill in 0 of 3 runs, and with the sentence in 3 of 3
-(`reviews/sources-roadmap-20261110/support-check/followup-1` in the
-workspace). It costs 76 bytes (`scientAwarenessAllCapabilitiesBytes` 5,239 to
-5,315).
+For reference checks, the turn's active skill catalog now routes to `references`.
+The earlier count-only pilot loaded the skill in 0 of 3 runs without a name in
+the Library block and 3 of 3 with it
+(`reviews/sources-roadmap-20261110/support-check/followup-1` in the workspace).
+The turn note now lists active skills or explains how to find them. Naming the
+skill in session text can send the agent to a disabled skill. Test both enabled
+and disabled catalogs when changing this route.
 
 The `references` skill keeps a check-only request out of the project:
 `scient_paper_get` saves a PDF and a queue file there, so the skill forbids it

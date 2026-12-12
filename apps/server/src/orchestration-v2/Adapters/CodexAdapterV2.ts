@@ -1133,6 +1133,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               kind: "application" as const,
               value: buildScientRuntimeInstructions({
                 harness: "Codex",
+                pullRequestLinking: false,
                 model: input.modelSelection.model,
                 reasoningEffort: effort ?? "medium",
               }),
