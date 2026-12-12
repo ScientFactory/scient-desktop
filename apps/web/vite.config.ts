@@ -227,6 +227,13 @@ const browserTestProject = {
         // SCIENT-FORK:START — SCIENT_TEST_CPU_THROTTLE (test/scientCpuThrottle.ts).
         applyCpuThrottle,
         // SCIENT-FORK:END
+        // SCIENT-FORK:START — userEvent advances fake timers while an action waits for its
+        // target; this wheel leaves the test's clock where the test put it.
+        wheelOver: async ({ iframe, page }, selector: string, deltaY: number) => {
+          await iframe.locator(selector).hover();
+          await page.mouse.wheel(0, deltaY);
+        },
+        // SCIENT-FORK:END
       },
     },
   },

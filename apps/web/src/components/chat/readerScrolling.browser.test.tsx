@@ -12,7 +12,7 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { StrictMode, createRef, useLayoutEffect, useState } from "react";
 
 import { expect, it, vi, type TestContext } from "vite-plus/test";
-import { userEvent } from "vitest/browser";
+import { commands } from "vite-plus/test/browser";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import { readerAtReadingEnd, readingEndGapOnScreen, withReadingEnd } from "./readerScrollPolicy";
 import { MessagesTimeline } from "./MessagesTimeline";
@@ -1226,7 +1226,8 @@ it("lets a wheel over a covered opening take over where the reader is", async (c
   expect(cover()).not.toBeNull();
   // A real wheel lands on the cover, which passes it on to the timeline: the reader's navigation
   // ends the wait and the thread reports positioned (the fallback only uncovers, it reports nothing).
-  await userEvent.wheel(cover()!, { delta: { y: 200 } });
+  // userEvent.wheel would advance the fake clock while it waits, past the fallback on a slow runner.
+  await commands.wheelOver("[data-timeline-opening-cover]", 200);
   await vi.waitFor(() => {
     expect(onPositioned).toHaveBeenCalledWith(key);
   });
