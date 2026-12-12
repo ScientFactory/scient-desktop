@@ -2226,6 +2226,8 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A paper asked for the Library is filed on its
   Sources record after it is saved (see [Scient Sources](scient-sources.md)); the queue item then
   carries its `sourceId` and the PDF's `version`.
+  JAMA's `/crawlprevention/governor` is a human check even when the server returns HTTP 200.
+  A linked AsPredicted preregistration does not supply the article PDF.
   NEJM SAML legal-consent forms produce a `terms` request, distinct from a bot check.
   Its live tab stays open because `authenticateSharedSP` can require a POST; the explicit
   user Open action reveals that tab, never submits consent, and starts bounded retries in
