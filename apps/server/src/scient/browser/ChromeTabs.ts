@@ -103,11 +103,14 @@ function remaining(deadline: number) {
   return left;
 }
 
+function requireNoDialog(loan: Loan) {
+  if (loan.dialog) throw new Error("Answer the pending Chrome dialog with preview_dialog first.");
+}
+
 async function act(loan: Loan, request: Request, deadline: number) {
   const { page, cdp } = loan;
   const input = request.input;
-  if (loan.dialog && request.operation !== "dialog")
-    throw new Error("Answer the pending Chrome dialog first.");
+  if (request.operation !== "dialog") requireNoDialog(loan);
   if (
     (["click", "hover", "drag", "type", "select", "press", "scroll"].includes(request.operation) ||
       (request.operation === "snapshot" &&
@@ -119,10 +122,6 @@ async function act(loan: Loan, request: Request, deadline: number) {
     );
   const timeout = remaining(deadline);
   switch (request.operation) {
-    case "open":
-      if ((input as Preview.PreviewAutomationOpenInput).open !== false)
-        await cdp.send("Page.bringToFront");
-      return status(request.tabId!, loan);
     case "snapshot": {
       const options = input as { pixelsRequired?: boolean; fullScreenshot?: boolean };
       const render = {
@@ -256,7 +255,7 @@ async function runWithPicker(loan: Loan, request: Request, deadline: number) {
   try {
     const result = await act(loan, request, deadline);
     if (opening) {
-      timer = setTimeout(ready.resolve, Math.min(1000, Math.max(0, deadline - performance.now())));
+      timer = setTimeout(ready.resolve, Math.max(0, deadline - performance.now()));
       await ready.promise;
     }
     return result;
@@ -479,10 +478,16 @@ export class ChromeTabs {
       await loan.release();
       return {};
     }
-    loan.idle.refresh();
-
-    // A dialog may be blocking the operation at the front of this queue.
+    // A prompt can block the input queue. The owner must still be able to
+    // show the tab, read the prompt and answer it without waiting for input.
+    if (operation === "open") {
+      if ((request.input as Preview.PreviewAutomationOpenInput).open !== false)
+        await loan.cdp.send("Page.bringToFront");
+      return status(tabId, loan);
+    }
     if (operation === "dialog") return act(loan, request, deadline);
+    requireNoDialog(loan);
+    loan.idle.refresh();
 
     // Only an action which has started can wedge the browser. A queued timeout
     // must never disconnect a different operation or dispatch the expired input.
@@ -494,7 +499,7 @@ export class ChromeTabs {
       }, timeout);
     });
     // Return the prompt to a sequential caller while the original action still
-    // owns the queue. Only a dialog answer can overtake it.
+    // owns the queue. Later page input must wait for it to finish.
     const paused = Promise.withResolvers<Status>();
     const work = loan.control.agent(
       owner,
@@ -503,10 +508,14 @@ export class ChromeTabs {
         clearTimeout(expire);
         signal.throwIfAborted();
         const cancel = () => loan.lifetime.abort();
-        const wedged = setTimeout(cancel, remaining(deadline) + 5000);
+        let wedged = setTimeout(cancel, remaining(deadline) + 5000);
+        const resume = () => {
+          wedged = setTimeout(cancel, Math.max(0, deadline - performance.now()) + 5000);
+        };
         signal.addEventListener("abort", cancel, { once: true });
         const onDialog = () => {
           clearTimeout(wedged);
+          loan.cdp.once("Page.javascriptDialogClosed", resume);
           signal.removeEventListener("abort", cancel);
           paused.resolve(status(tabId, loan));
         };
@@ -515,6 +524,7 @@ export class ChromeTabs {
           return await runWithPicker(loan, request, deadline);
         } finally {
           loan.page.off("dialog", onDialog);
+          loan.cdp.off("Page.javascriptDialogClosed", resume);
           clearTimeout(wedged);
           signal.removeEventListener("abort", cancel);
         }

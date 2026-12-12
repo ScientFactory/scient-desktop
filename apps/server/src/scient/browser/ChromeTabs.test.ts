@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodeEvents from "node:events";
 import { chromeRegistries } from "./ChromeRelay.ts";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   EnvironmentId,
   ThreadId,
@@ -169,19 +170,50 @@ it("shows a background tab only when the owner requests it and bounds locator sc
   await invoke("close", tabId!);
 });
 
-it("waits for an intercepted picker to resolve its input after the key action", async () => {
+it("allows a slow picker lookup to use the remaining action budget", async () => {
+  vi.useFakeTimers();
+  try {
+    const { invoke, choose, page, cdp } = fixture();
+    const { tabId } = await invoke("open", await choose());
+    Object.assign(page, {
+      keyboard: {
+        press: async () => {
+          cdp.emit("Page.fileChooserOpened");
+        },
+      },
+    });
+    const key = invoke("press", tabId!, { key: "Enter" }, scope, 2000);
+    await vi.advanceTimersByTimeAsync(1500);
+    page.emit("filechooser", { isMultiple: () => true });
+    await key;
+    expect((await invoke("status", tabId!)).fileChooser?.multiple).toBe(true);
+    expect(page.listenerCount("filechooser")).toBe(0);
+    expect(cdp.listenerCount("Page.fileChooserOpened")).toBe(0);
+    await invoke("close", tabId!);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("expires a queued key without sending it or releasing the current action", async () => {
   const { invoke, choose, page, cdp } = fixture();
   const { tabId } = await invoke("open", await choose());
+  const done = Promise.withResolvers<void>();
+  let presses = 0;
   Object.assign(page, {
     keyboard: {
       press: async () => {
-        cdp.emit("Page.fileChooserOpened");
-        setImmediate(() => page.emit("filechooser", { isMultiple: () => true }));
+        presses++;
+        await done.promise;
       },
     },
   });
-  await invoke("press", tabId!, { key: "Enter" });
-  expect((await invoke("status", tabId!)).fileChooser?.multiple).toBe(true);
+  const key = invoke("press", tabId!, { key: "Enter" });
+  await expect(invoke("press", tabId!, { key: "Enter" }, scope, 50)).rejects.toThrow("queue");
+  done.resolve();
+  await key;
+  await invoke("scroll", tabId!, { deltaY: 1 });
+  expect(presses).toBe(1);
   expect(page.listenerCount("filechooser")).toBe(0);
   expect(cdp.listenerCount("Page.fileChooserOpened")).toBe(0);
   await invoke("close", tabId!);
@@ -202,7 +234,7 @@ it("keeps the same tab after an ordinary wait timeout and recovers the caller's 
   await invoke("close", tabId!);
 });
 
-it("answers a blocking dialog outside the action queue, drops an expired waiter and clears a human answer", async () => {
+it("reopens a dialog outside the action queue, rejects new input and clears a human answer", async () => {
   const { invoke, choose, page, cdp, loans } = fixture();
   const { tabId } = await invoke("open", await choose());
   const accepted = Promise.withResolvers<void>();
@@ -224,10 +256,13 @@ it("answers a blocking dialog outside the action queue, drops an expired waiter 
   const press = await invoke("press", tabId!, { key: "Enter" });
   expect(press.dialog?.message).toBe("Continue?");
   expect(page.listenerCount("filechooser")).toBe(1);
-  await expect(invoke("press", tabId!, { key: "Enter" }, scope, 50)).rejects.toThrow("queue");
+  expect((await invoke("open", tabId!, {}, scope, 100)).dialog).toEqual(press.dialog);
+  await expect(invoke("press", tabId!, { key: "Enter" }, scope, 100)).rejects.toThrow(
+    "preview_dialog",
+  );
   expect(loans[0]?.signal.aborted).toBe(false);
   await invoke("dialog", tabId!, { accept: true });
-  await invoke("open", tabId!, { open: false });
+  await invoke("scroll", tabId!, { deltaY: 1 });
   expect(presses).toBe(1);
   expect(page.listenerCount("filechooser")).toBe(0);
   page.emit("dialog", { type: () => "alert", message: () => "Done", defaultValue: () => "" });
@@ -235,6 +270,36 @@ it("answers a blocking dialog outside the action queue, drops an expired waiter 
   cdp.emit("Page.javascriptDialogClosed");
   expect((await invoke("status", tabId!)).dialog).toBeNull();
   await invoke("close", tabId!);
+});
+
+it("restarts the stalled-action timer after a human answers a blocking dialog", async () => {
+  vi.useFakeTimers();
+  const done = Promise.withResolvers<void>();
+  try {
+    const { invoke, choose, page, cdp, loans } = fixture();
+    const { tabId } = await invoke("open", await choose());
+    Object.assign(page, {
+      keyboard: {
+        press: async () => {
+          page.emit("dialog", {
+            type: () => "alert",
+            message: () => "Pause",
+            defaultValue: () => "",
+          });
+          await done.promise;
+        },
+      },
+    });
+    await invoke("press", tabId!, { key: "Enter" }, scope, 100);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(loans[0]?.signal.aborted).toBe(false);
+    cdp.emit("Page.javascriptDialogClosed");
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(loans[0]?.signal.aborted).toBe(true);
+  } finally {
+    done.resolve();
+    vi.useRealTimers();
+  }
 });
 
 it("resolves configured standalone and managed Agent registries on the server only", async () => {
