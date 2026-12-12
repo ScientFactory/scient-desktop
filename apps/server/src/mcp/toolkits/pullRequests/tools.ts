@@ -587,21 +587,13 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
 
 export const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  number: Schema.optional(PositiveInt.annotate({ description: "Default: the branch's PR." })),
+  // SCIENT-FORK:START — share explicit URLs across reads and writes.
+  url: Schema.optional(TrimmedNonEmptyString),
+  number: Schema.optional(PositiveInt.annotate({ description: "Default: branch PR." })),
   repository: Schema.optional(TrimmedNonEmptyString),
+  // SCIENT-FORK:END
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
-
-// SCIENT-FORK:START — these read tools accept explicit PR URLs alongside branch defaults.
-const readThreadPullRequestFields = {
-  ...ThreadPullRequestInput.fields,
-  url: Schema.optional(
-    TrimmedNonEmptyString.annotate({
-      description: "Full pull request URL. Takes precedence over repository and number.",
-    }),
-  ),
-};
-// SCIENT-FORK:END
 
 export const PullRequestReadSection = Schema.Literals([
   "body",
@@ -739,7 +731,7 @@ export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 const ReadPullRequestTool = Tool.make("pull_request_read", {
   description: "PR state and check counts. `include` for more.",
   parameters: Schema.Struct({
-    ...readThreadPullRequestFields, // SCIENT-FORK: explicit PR URLs.
+    ...ThreadPullRequestInput.fields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
         description: "threads: unresolved review threads.",
@@ -759,7 +751,7 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
   .annotate(Tool.OpenWorld, true); // SCIENT-FORK: explicit URLs can route without a project remote.
 
 const ListPullRequestsTool = Tool.make("pull_request_list", {
-  description: "List PRs in this thread's repository, recently updated first.",
+  description: "List workspace PRs, latest updates first.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     state: Schema.optional(PullRequestListState.annotate({ description: "Default: open." })),
@@ -786,9 +778,16 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
+    "Push the branch. Open and link a PR or return one. For another worktree pass its branch as `head`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    // SCIENT-FORK:START — constrain checkout selection to the thread's Git folders.
+    folder: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Workspace Git folder name or absolute path.",
+      }),
+    ),
+    // SCIENT-FORK:END
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
@@ -812,8 +811,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
 const UpdatePullRequestTool = Tool.make("pull_request_update", {
-  description:
-    "Edit a PR's title, body, labels, or reviewers, close or reopen it, or set ready (false: back to draft).",
+  description: "Edit, close or reopen a PR. Set ready=false for a draft.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     title: Schema.optional(TrimmedNonEmptyString),
@@ -949,7 +947,7 @@ export type RerunChecksResult = typeof RerunChecksResult.Type;
 const CheckLogsTool = Tool.make("ci_logs", {
   description: "Tail failing or named checks.",
   parameters: Schema.Struct({
-    ...readThreadPullRequestFields, // SCIENT-FORK: explicit PR URLs.
+    ...ThreadPullRequestInput.fields,
     check: Schema.optional(TrimmedNonEmptyString),
     tailLines: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2000 })).annotate({
@@ -968,7 +966,7 @@ const CheckLogsTool = Tool.make("ci_logs", {
   .annotate(Tool.OpenWorld, true); // SCIENT-FORK: explicit URLs can route without a project remote.
 
 const RerunChecksTool = Tool.make("ci_rerun", {
-  description: "Re-run a PR's failing checks, or one named check.",
+  description: "Rerun failed checks or a named check.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     check: Schema.optional(TrimmedNonEmptyString),
