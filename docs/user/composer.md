@@ -272,8 +272,7 @@ has disappeared or its location is ambiguous, the saved quote remains intact
 and Scient explains that it could not verify the location. The agent receives
 the captured quote and its source information, not an automatic read of a newer
 file version. If the conversation has moved to another worktree, the original
-file opens in the existing read-only host-file preview instead of resolving the
-same filename against the new workspace.
+file opens at its original path, even if a file with the same name exists in the new workspace.
 
 ## Quote code or source
 
@@ -730,9 +729,10 @@ are not supported; use the Markdown embed syntax above.
 ## Files outside the workspace
 
 When an agent links to a file it wrote outside the workspace, such as a Markdown report in
-`/tmp`, select the link to open it in the file viewer. The viewer shows the file read-only, with
-rendered Markdown available as usual; it cannot edit files outside the workspace. The workspace
-file tree stays hidden because it does not describe the open file. HTML and PDF files outside the
+another worktree, select the link to open it in Files. Edit writable text files in place.
+Select a passage in rendered Markdown or Source and choose **Ask in chat**, even when
+the file is read-only. Opening the file leaves its folder outside your project.
+The workspace file tree stays hidden. HTML and PDF files outside the
 workspace open the same way as ones inside it. Because such a file is served on its own, an HTML
 page outside the workspace cannot load scripts, styles, or images from files beside it.
 

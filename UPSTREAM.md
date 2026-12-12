@@ -2329,6 +2329,12 @@ and contract export points. Rendering, readiness, request policy, capture,
 validation, and publication must stay outside inherited T3 files. See
 [Scient document PDF export](docs/internals/scient-document-pdf-export.md).
 
+Files keeps the project boundary for workspace mutations. Preserve Scient's
+viewer-only external text saves in `ws.ts` and `WorkspaceFileSystem.ts`, the
+explicit host admission in `FilePreviewPanel.tsx`, and Markdown quoting on
+both writable and read-only files. The connection and path rules live in
+`docs/internals/scient-universal-file-opening.md`.
+
 The rich Markdown editor is isolated under `packages/scient-markdown`,
 `packages/scient-document` (its format-neutral session and persistence coordinator),
 `apps/web/src/scient/markdownEditor`, `apps/web/src/scient/presentation`, and

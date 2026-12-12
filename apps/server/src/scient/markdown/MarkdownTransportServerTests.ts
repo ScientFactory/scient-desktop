@@ -47,6 +47,96 @@ export function registerMarkdownTransportTests(
 ): void {
   const { buildAppUnderTest, exchangeAccessToken, getWsServerUrl, withWsRpcClient } = harness;
 
+  it.effect("keeps filesystem-only sessions confined to workspace writes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const outside = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const relativePath = path.join(outside, "notes.md");
+      yield* fs.writeFileString(relativePath, "# Original");
+      yield* buildAppUnderTest();
+      const { body } = yield* exchangeAccessToken(undefined, {
+        scope: "filesystem:read filesystem:write",
+      });
+      const ticketResponse = yield* HttpClient.post("/api/auth/websocket-ticket", {
+        headers: { authorization: `Bearer ${body.access_token}` },
+      });
+      assert.equal(ticketResponse.status, 200);
+      const { ticket } = (yield* ticketResponse.json) as { ticket: string };
+      const url = yield* getWsServerUrl("/ws", { authenticated: false });
+      yield* Effect.scoped(
+        withWsRpcClient(`${url}&wsTicket=${encodeURIComponent(ticket)}`, (client) =>
+          Effect.gen(function* () {
+            const opened = yield* client[WS_METHODS.projectsReadFile]({ cwd, relativePath });
+            assert.equal(opened.readOnly, true);
+            yield* client[WS_METHODS.projectsWriteFile]({
+              cwd,
+              relativePath: "inside.md",
+              contents: "inside",
+              createOnly: true,
+            });
+            yield* client[WS_METHODS.projectsWriteFile]({
+              cwd,
+              relativePath,
+              contents: "outside",
+              expectedRevision: opened.revision,
+            }).pipe(Effect.flip);
+            assert.equal(yield* fs.readFileString(relativePath), "# Original");
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("edits an external file by revision without granting folder writes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const outside = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const relativePath = path.join(outside, "notes.md");
+      const input = { cwd, relativePath };
+      yield* fs.writeFileString(relativePath, "# Original");
+      yield* buildAppUnderTest();
+      const url = yield* getWsServerUrl("/ws");
+      yield* Effect.scoped(
+        withWsRpcClient(url, (client) =>
+          Effect.gen(function* () {
+            const read = client[WS_METHODS.projectsReadFile];
+            const write = client[WS_METHODS.projectsWriteFile];
+            const opened = yield* read(input);
+            assert.equal(opened.outsideWorkspace, true);
+            assert.equal(opened.readOnly, false);
+            const edit = { ...input, expectedRevision: opened.revision, contents: "# Edited" };
+            const saved = yield* write(edit);
+            assert.equal(saved.relativePath, relativePath);
+            assert.equal((yield* read(input)).revision, saved.revision);
+            const stale = yield* write({ ...edit, contents: "stale" }).pipe(Effect.flip);
+            assert.equal(stale._tag, "ProjectWriteFileError");
+            if (stale._tag === "ProjectWriteFileError")
+              assert.equal(stale.failure, "revision_conflict");
+            yield* write({ ...input, contents: "unguarded" }).pipe(Effect.flip);
+            yield* write({
+              ...edit,
+              relativePath: path.join(outside, "new.md"),
+              createOnly: true,
+            }).pipe(Effect.flip);
+            const managed = path.join(outside, ".scient", "sources", "records", "data.md");
+            yield* fs.makeDirectory(path.dirname(managed), { recursive: true });
+            yield* fs.writeFileString(managed, "# Original");
+            assert.equal((yield* read({ cwd, relativePath: managed })).readOnly, true);
+            yield* write({ ...edit, relativePath: managed }).pipe(Effect.flip);
+            assert.equal(yield* fs.readFileString(relativePath), "# Edited");
+            yield* fs.remove(relativePath);
+            yield* write(edit).pipe(Effect.flip);
+            assert.isFalse(yield* fs.exists(relativePath));
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("preserves Markdown revisions and competing saves across websocket RPC", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

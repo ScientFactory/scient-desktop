@@ -32,6 +32,7 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 // SCIENT-FORK:START — saves, creates, renames and the open-file watch.
+import { workspaceEntryDisposition } from "../scient/workspace/WorkspaceEntryPolicy.ts";
 import { isInSourceFileStore } from "../scient/sources/sourceFileStore.ts";
 import {
   isNodeError,
@@ -208,25 +209,24 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
-    // SCIENT-FORK:START viewer-only reads outside the workspace.
-    /** Viewer-only reads may follow absolute paths, escaping relatives and symlinks read-only.
-     * Project processing and mutations must use contained reads. */
+    // SCIENT-FORK:START — only the authenticated file viewer can request a host edit.
     readonly viewFile: (
       input: ProjectReadFileInput,
+      hostEditing?: boolean,
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
-    // SCIENT-FORK:END
-    /** Writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
+      hostEditing?: boolean,
     ) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — the Files panel's moves, copies, new folders and Trash.
     /**
      * A project entry as named, for changing it as a whole: inside the root
@@ -854,9 +854,46 @@ export const make = Effect.gen(function* () {
         ),
     );
   });
+  // A Files save may replace one existing file. Its parent never becomes a known workspace.
+  const externalEditTarget = Effect.fn("WorkspaceFileSystem.externalEditTarget")(function* (
+    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
+  ) {
+    const name = input.relativePath;
+    if (!path.isAbsolute(name) || isNetworkPath(name)) return null;
+    const file = path.resolve(name);
+    const segments = file.split(path.sep);
+    if (
+      workspaceEntryDisposition(file).mutation === "owner" ||
+      segments.some(
+        (part, index) =>
+          (part === ".scient" || part === ".scient-next") &&
+          workspaceEntryDisposition(segments.slice(index).join("/")).mutation === "owner",
+      ) ||
+      isInSourceFileStore(file) ||
+      (yield* isServerInternalPath(file))
+    )
+      return null;
+    return yield* Effect.promise(async () => {
+      try {
+        const root = await realpathWithFallback(path.resolve(input.cwd));
+        const canonical = await realpathWithFallback(file);
+        if (
+          canonical !== file ||
+          isInsideRealRoot(root, file) ||
+          !(await NodeFSP.lstat(file)).isFile() ||
+          (await isInGitFolder(file))
+        )
+          return null;
+        await NodeFSP.access(file, NodeFS.constants.R_OK | NodeFS.constants.W_OK);
+        return { cwd: path.dirname(file), relativePath: path.basename(file) };
+      } catch {
+        return null;
+      }
+    });
+  });
   const viewFile: WorkspaceFileSystem["Service"]["viewFile"] = Effect.fn(
     "WorkspaceFileSystem.viewFile",
-  )(function* (input) {
+  )(function* (input, hostEditing = false) {
     yield* assertNetworkPathWithinRoot(input);
     const hostPath = yield* toHostPath(input.relativePath);
     const rootExists = yield* fileSystem.exists(input.cwd).pipe(
@@ -873,7 +910,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (!rootExists) return yield* readResolvedFile(input, "view", hostPath);
-    return yield* withSettledWorkspaceRead(
+    const result = yield* withSettledWorkspaceRead(
       { ...input, relativePath: hostPath },
       (attention, settlement) =>
         readResolvedFile(input, "view", hostPath).pipe(
@@ -885,6 +922,16 @@ export const make = Effect.gen(function* () {
           ),
         ),
     );
+    if (
+      hostEditing &&
+      result.outsideWorkspace &&
+      !result.truncated &&
+      result.revision !== PROJECT_MISSING_FILE_REVISION &&
+      (yield* externalEditTarget(input))
+    ) {
+      return { ...result, readOnly: false };
+    }
+    return result;
   });
   // SCIENT-FORK:END
 
@@ -1053,8 +1100,16 @@ export const make = Effect.gen(function* () {
   const bomDecisions = new Map<string, boolean>();
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
-    const target = yield* assertWritableTarget(input);
+  )(function* (input, hostEditing = false) {
+    const external = hostEditing && path.isAbsolute(input.relativePath);
+    if (external) yield* knownWorkspaces.assertContains(path.resolve(input.cwd));
+    const target = external ? yield* externalEditTarget(input) : yield* assertWritableTarget(input);
+    if (!target || (external && (!input.expectedRevision || input.createOnly))) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
     const { realTargetPath } = yield* resolveWriteTarget(target);
     const decided = input.mutationId === undefined ? undefined : bomDecisions.get(input.mutationId);
     const replacesFile =
@@ -1071,7 +1126,8 @@ export const make = Effect.gen(function* () {
       if (bomDecisions.size > 512) bomDecisions.delete(bomDecisions.keys().next().value!);
     }
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
-    return yield* mutations.writeFile({ ...input, ...target, contents });
+    const saved = yield* mutations.writeFile({ ...input, ...target, contents });
+    return external ? { ...saved, relativePath: input.relativePath } : saved;
   });
   const createBinaryFile: WorkspaceFileSystem["Service"]["createBinaryFile"] = (input) =>
     assertWritableTarget(input).pipe(

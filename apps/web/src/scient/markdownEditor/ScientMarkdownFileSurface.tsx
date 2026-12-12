@@ -3,7 +3,7 @@ import { useLayoutEffect } from "react";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import type { FileCitation } from "@t3tools/contracts";
 import type { MarkdownCiteHandler } from "./markdownCitation";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
@@ -33,6 +33,10 @@ import { savedMarkdownRevision } from "../documentExport/markdownSavedRevision";
 import { WordFileExportDialog } from "../wordExport/WordFileExportDialog";
 import { ReferenceCheckDialog } from "../references/ReferenceCheckDialog";
 import { DockCommandItem } from "../writing/dockChrome";
+import { ScientMarkdownDocument } from "./ScientMarkdownDocument";
+import { MarkdownCitationActions } from "./MarkdownCitationActions";
+import { ScientMarkdownEditorView, type ScientMarkdownEditorViewOptions } from "./prosemirror/view";
+import { useFinalUnmount } from "./useFinalUnmount";
 import { ScientMarkdownWorkspaceSurface } from "./ScientMarkdownWorkspaceSurface";
 import type { ScientMarkdownLinkCopyRequest, ScientMarkdownLinkKind } from "./linkContextMenu";
 import { isScientMarkdownDocumentPath } from "./markdownDocumentPaths";
@@ -98,7 +102,11 @@ function workspacePathParent(relativePath: string): {
       };
 }
 
-export interface ScientMarkdownFileSurfaceProps {
+type Snapshot = { readonly contents: string; readonly revision: string };
+export type ScientMarkdownFileSurfaceProps = (
+  | { readonly persistence: MarkdownPersistenceLease }
+  | { readonly persistence: null; readonly readOnlyFile: Snapshot }
+) & {
   readonly onCite?: MarkdownCiteHandler;
   readonly citationReveal?: FileCitation | undefined;
   readonly citationRevealId?: number;
@@ -106,11 +114,10 @@ export interface ScientMarkdownFileSurfaceProps {
   readonly cwd: string;
   readonly relativePath: string;
   readonly threadRef: ScopedThreadRef;
-  readonly persistence: MarkdownPersistenceLease;
   readonly resolvedTheme: "light" | "dark";
   readonly onOpenFile: (relativePath: string) => void;
   readonly onOpenFileSource?: (relativePath: string, line?: number) => void;
-}
+};
 
 export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps) {
   const gt = useGT();
@@ -392,11 +399,11 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
       }
       return openHomeRelativeFile(homeRelativePath, anchor);
     }
-    const path = resolveMarkdownUrlPath(props.relativePath, target);
+    const path = isHostPath(props.relativePath)
+      ? null
+      : resolveMarkdownUrlPath(props.relativePath, target);
     if (!path) {
       beginLinkOpen();
-      // A link that leaves the project still names a file on this machine;
-      // it opens read-only, and a missing one says so in the panel.
       const hostPath = resolveMarkdownHostLinkPath(props.relativePath, props.cwd, target);
       if (hostPath) {
         // An absolute spelling of a workspace file stays an editable workspace file.
@@ -422,6 +429,10 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
     void openWorkspaceFile(path, anchor);
   };
   const resolveLinkFullPath = (kind: ScientMarkdownLinkKind, target: string): string | null => {
+    if (isHostPath(props.relativePath) && kind !== "wiki-link")
+      return target.startsWith("#")
+        ? props.relativePath
+        : resolveMarkdownHostLinkPath(props.relativePath, props.cwd, target);
     const relativePath =
       kind === "wiki-link"
         ? resolveWikiLinkPath(props.relativePath, target)
@@ -543,6 +554,28 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
       });
     },
   };
+  if (props.persistence === null) {
+    return (
+      <ReadOnlyMarkdown
+        file={props}
+        options={{
+          source: props.readOnlyFile.contents,
+          revision: props.readOnlyFile.revision,
+          mode: "read",
+          ariaLabel: gt`${{ path: props.relativePath }} Markdown document`,
+          onOpenLink: handleOpenLink,
+          onOpenWikiLink: handleOpenWikiLink,
+          resolveLinkFullPath,
+          onCopyLink: handleCopyLink,
+          resolveImageSource,
+          imageOptions,
+          onOpenCitation: openCitation,
+          resolveTheme: () => props.resolvedTheme,
+        }}
+      />
+    );
+  }
+  const external = isHostPath(props.relativePath);
   return (
     <>
       <ScientMarkdownWorkspaceSurface
@@ -587,21 +620,23 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
             }
           : {})}
         documentActions={
-          <>
-            <MarkdownPdfExportMenuItems
-              environmentId={props.environmentId}
-              cwd={props.cwd}
-              relativePath={props.relativePath}
-              threadRef={props.threadRef}
-              persistence={props.persistence}
-              onWordExport={() => setWordExportOpen(true)}
-            />
-            <DockCommandItem onClick={() => setReferenceCheckOpen(true)}>
-              <T>Check references</T>
-            </DockCommandItem>
-          </>
+          !external && (
+            <>
+              <MarkdownPdfExportMenuItems
+                environmentId={props.environmentId}
+                cwd={props.cwd}
+                relativePath={props.relativePath}
+                threadRef={props.threadRef}
+                persistence={props.persistence}
+                onWordExport={() => setWordExportOpen(true)}
+              />
+              <DockCommandItem onClick={() => setReferenceCheckOpen(true)}>
+                <T>Check references</T>
+              </DockCommandItem>
+            </>
+          )
         }
-        uploadImage={uploadImage}
+        {...(external ? {} : { uploadImage })}
         onImageUploadFailure={(error) => {
           toastManager.add({
             type: "error",
@@ -637,5 +672,31 @@ export function ScientMarkdownFileSurface(props: ScientMarkdownFileSurfaceProps)
         />
       ) : null}
     </>
+  );
+}
+
+// A read-only document uses the same selection mapping without opening a save session.
+function ReadOnlyMarkdown({
+  file,
+  options,
+}: {
+  file: ScientMarkdownFileSurfaceProps;
+  options: ScientMarkdownEditorViewOptions;
+}) {
+  const [controller] = useState(() => new ScientMarkdownEditorView(options));
+  useFinalUnmount(() => controller.destroy());
+  return (
+    <div className="scient-markdown-workspace">
+      <div className="scient-markdown-rich-pane">
+        <ScientMarkdownDocument mode="read" controller={controller} />
+        <MarkdownCitationActions
+          controller={controller}
+          source={{ ...file.threadRef, cwd: file.cwd, path: file.relativePath }}
+          onCite={file.onCite}
+          reveal={file.citationReveal}
+          revealId={file.citationRevealId}
+        />
+      </div>
+    </div>
   );
 }

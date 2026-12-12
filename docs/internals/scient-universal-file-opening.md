@@ -3,8 +3,8 @@
 ## Product contract
 
 A primary click on a file link in chat opens the file inside Scient first.
-Workspace files retain the inherited editable Files panel. A file outside that
-workspace opens in the same Files panel, read-only, by its absolute path,
+Workspace files and external text files share the Files editor. A file outside the
+workspace opens by its absolute path,
 except HTML, which opens in the existing integrated Browser because Browser
 already owns navigation and executable page state. The context menu retains
 explicit editor and Browser actions. The separate Scient right-panel file
@@ -111,16 +111,19 @@ different environments remain isolated.
 
 ## Viewing is independent of the workspace boundary
 
-Where a file lives decides only whether it is editable, never whether it can be
-viewed. `projects.readFile` and its change subscription read a host file in
-place, read-only, however the path is spelled: an absolute path, a relative
+`projects.readFile` and its change subscription can read a host file in
+place however the path is spelled: an absolute path, a relative
 path that climbs out of the workspace, or a symlink inside the workspace that
 leads out of it. Only the viewer's read (`WorkspaceFileSystem.viewFile`) is
 relaxed. `readFile`, which export, analysis, compute, saves, and renames use to
 work on project files, still keeps a relative path inside the root, symlinks
-included; a rename confirms its destination with it. Writes, renames, and
-creates keep every containment check. A
-workspace asset request for such a symlink is served as that exact target
+included. The Files RPC alone can replace an existing writable external text
+file by absolute path and expected revision. It requires filesystem read and
+write plus existing host command authority. The server rechecks the target
+and protects Git metadata, managed files and server state before each save.
+The canonical parent scopes the existing mutation and backup machinery for
+this save only. It never becomes a known workspace. Relative escapes, symbolic
+links, creates, renames and deletes gain no new write path. A workspace asset request for such a symlink is served as that exact target
 alone, the same capability an absolute media path grants, with no sibling
 access.
 
@@ -131,7 +134,8 @@ path, which also repairs tabs persisted before this rule existed. The only
 reasons a file cannot be shown are that it does not exist, that the operating
 system denies the read, or that it is not a regular file; each is reported as
 itself. A successful read of a file that lives outside the workspace says so
-(`outsideWorkspace`), so the read-only line can give that as the reason. Read
+(`outsideWorkspace`). Only an explicit `readOnly: false` on that result
+admits the external editor. Read
 failures carry the operating system's reason (`not_found`,
 `permission_denied`) as an optional refinement of `operation_failed`, and the
 system's own error code (`osErrorCode`) beside it. The code is an optional

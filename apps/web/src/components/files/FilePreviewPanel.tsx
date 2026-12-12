@@ -1912,8 +1912,7 @@ function FilePreviewPanelContent({
       officePreviewKind({ name: relativePath }) !== null ||
       isWorkspaceFontPreviewPath(relativePath));
   const isHtml = relativePath !== null && !isPdf && isBrowserPreviewFile(relativePath);
-  // Attachments and absolute host paths are preview-only and never enter the
-  // workspace editor or explorer.
+  // Host files do not belong to the workspace tree, even when editable.
   const isHostFile =
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
   const fileAccess = useFilesystemReadAccess(environmentId, m);
@@ -1939,14 +1938,6 @@ function FilePreviewPanelContent({
   // SCIENT-FORK:START — attachments and files outside the project keep the read-only preview.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
   // SCIENT-FORK:END
-  // Files whose saving belongs to a document session, not to this panel's
-  // generic saver: one owner per file for every view of it.
-  const usesDocumentSession =
-    !isHostFile &&
-    relativePath !== null &&
-    (isRichMarkdown ||
-      (documentSessionIsCurrent &&
-        (isLatexPreviewFile(relativePath) || /\.bib$/i.test(relativePath))));
   const {
     automaticRefreshUnavailable,
     cancelReloadNotice,
@@ -1975,10 +1966,22 @@ function FilePreviewPanelContent({
     // SCIENT-FORK:END
     sourcePending: effectiveSourcePending,
     workspaceMutationId,
-    // Host files outside the workspace are watched too: they stay read-only,
-    // but an agent or another app can still change them while they are open.
     watchChanges: attachment === undefined && !quietMarkdownPaths.has(relativePath ?? ""),
   });
+  // SCIENT-FORK:START — require explicit admission from the host, including on older servers.
+  const externalEditor =
+    isHostFile &&
+    attachment === undefined &&
+    canWriteFiles &&
+    queriedFile.authoritativeData?.outsideWorkspace === true &&
+    queriedFile.authoritativeData.readOnly === false;
+  const usesDocumentSession =
+    relativePath !== null &&
+    ((isRichMarkdown && (!isHostFile || externalEditor)) ||
+      (!isHostFile &&
+        documentSessionIsCurrent &&
+        (isLatexPreviewFile(relativePath) || /\.bib$/i.test(relativePath))));
+  // SCIENT-FORK:END
   const sessionWatch = useSessionFileWatch(
     environmentId,
     cwd,
@@ -2607,7 +2610,7 @@ function FilePreviewPanelContent({
   const genericSaveEnabled =
     !usesDocumentSession &&
     !isDocument &&
-    !isHostFile &&
+    (!isHostFile || externalEditor) &&
     !isFolder &&
     attachment === undefined &&
     relativePath !== null &&
@@ -3008,7 +3011,7 @@ function FilePreviewPanelContent({
               }
             />
           ) : null}
-          {canSaveCopy && isRichMarkdown && markdownLease && relativePath ? (
+          {canSaveCopy && !isHostFile && isRichMarkdown && markdownLease && relativePath ? (
             // A Markdown file downloads as itself, or as a PDF or Word document.
             <MarkdownDownloadMenu
               environmentId={environmentId}
@@ -3096,7 +3099,7 @@ function FilePreviewPanelContent({
       {relativePath && !markdownLease && !isPdf && file.data?.readOnly ? (
         <div className="shrink-0 border-b border-border/50 bg-muted/35 px-3 py-1.5 scient-reading-micro text-muted-foreground">
           {/* SCIENT-FORK: the read-only notice in the active language. */}
-          {readOnlyNotice(file.data.outsideWorkspace === true, m)}
+          {readOnlyNotice(m)}
         </div>
       ) : null}
       {/* SCIENT-FORK:START — only the source text preview uses the byte-limit notice. */}
@@ -3332,7 +3335,7 @@ function FilePreviewPanelContent({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
-            ) : file.data.readOnly || !canWriteFiles ? (
+            ) : file.data.readOnly || !canWriteFiles || (isHostFile && !externalEditor) ? (
               tableDelimiter && renderTable ? (
                 <DelimitedTablePreview
                   key={relativePath}
@@ -3341,6 +3344,27 @@ function FilePreviewPanelContent({
                   delimiter={tableDelimiter}
                   truncated={file.data.truncated}
                 />
+              ) : isRichMarkdown &&
+                renderMarkdown &&
+                !file.data.truncated &&
+                onCiteFile &&
+                !attachment ? (
+                <ScientSurfaceSuspense>
+                  <ScientMarkdownFileSurface
+                    key={JSON.stringify([documentSurfaceKey, file.data.revision])}
+                    environmentId={environmentId}
+                    cwd={cwd}
+                    relativePath={relativePath}
+                    threadRef={threadRef}
+                    persistence={null}
+                    readOnlyFile={file.data}
+                    onCite={onCiteFile}
+                    citationReveal={citationRevealActive ? fileCitation : undefined}
+                    citationRevealId={revealRequestId}
+                    resolvedTheme={resolvedTheme}
+                    onOpenFile={onOpenFile}
+                  />
+                </ScientSurfaceSuspense>
               ) : isMarkdownDocument && renderMarkdown ? (
                 <RenderedMarkdownSurface
                   key={relativePath}
@@ -3383,7 +3407,7 @@ function FilePreviewPanelContent({
                 />
                 // SCIENT-FORK:END
               )
-            ) : isLatexPreviewFile(relativePath) ? (
+            ) : !isHostFile && isLatexPreviewFile(relativePath) ? (
               <ScientSurfaceSuspense fallback={<LatexDocumentPreparation />}>
                 <ScientLatexSurface
                   key={`${documentSurfaceKey}:${resolvedTheme}`}
@@ -3414,7 +3438,7 @@ function FilePreviewPanelContent({
                   onLatexPresentationRequestHandled={onLatexPresentationRequestHandled}
                 />
               </ScientSurfaceSuspense>
-            ) : computeSourceLanguage !== null && !file.data.truncated ? (
+            ) : !isHostFile && computeSourceLanguage !== null && !file.data.truncated ? (
               withContentFocus(
                 <ScientSurfaceSuspense>
                   <ScientComputeFileSurface
@@ -3535,7 +3559,7 @@ function FilePreviewPanelContent({
                 onPostRender={fileLineReveal("virtualizer")}
               />
             ) : // SCIENT-FORK:END
-            isHostFile || !canWriteFiles ? (
+            (isHostFile && !externalEditor) || !canWriteFiles ? (
               <StaticTextFileSurface
                 key={previewPositionKey(environmentId, threadRef.threadId, cwd, relativePath)}
                 threadRef={threadRef}
