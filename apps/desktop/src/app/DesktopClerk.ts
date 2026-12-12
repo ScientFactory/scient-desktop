@@ -27,7 +27,7 @@ import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 // SCIENT-FORK:START clerk-sign-in-return
-import { createClerkBridgeWithSignInReturn } from "./ClerkSignInReturn.ts";
+import { clerkSignInReturnPort, createClerkBridgeWithSignInReturn } from "./ClerkSignInReturn.ts";
 // SCIENT-FORK:END clerk-sign-in-return
 // SCIENT-FORK:START — a window opened while running in the background is shown once ready.
 import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
@@ -161,7 +161,7 @@ export const make = Effect.gen(function* () {
           {
             scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
             host: ElectronProtocol.DESKTOP_HOST,
-            isDevelopment: environment.isDevelopment,
+            port: clerkSignInReturnPort(environment.isDevelopment),
           },
         ),
       // SCIENT-FORK:END clerk-sign-in-return
