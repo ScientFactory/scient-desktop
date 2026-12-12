@@ -103,6 +103,10 @@
       "types": "./src/scientGoogleSignIn.ts",
       "import": "./src/scientGoogleSignIn.ts"
     },
+    "./scientCdpRelay": {
+      "types": "./src/scientCdpRelay.ts",
+      "import": "./src/scientCdpRelay.ts"
+    },
     "./scientBrowserProfileChoice": {
       "types": "./src/scientBrowserProfileChoice.ts",
       "import": "./src/scientBrowserProfileChoice.ts"
