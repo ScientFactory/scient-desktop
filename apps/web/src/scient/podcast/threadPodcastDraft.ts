@@ -118,18 +118,31 @@ export function resetThreadPodcast(ref: ScopedThreadRef) {
 
 /**
  * Starts a new episode in the chat's podcast tab. Its content (prompt, pasted text, sources and
- * folder) starts empty apart from `start`; the person's standing choices stay: length, language,
+ * folder) starts empty. The person's standing choices stay: length, language,
  * hosts, voices, writer model and narrator.
  */
-export function startThreadPodcast(ref: ScopedThreadRef, start?: PodcastStart) {
+export async function startThreadPodcast(
+  ref: ScopedThreadRef,
+  confirmDiscard: () => Promise<boolean> | undefined,
+) {
+  const key = scopedThreadKey(ref);
+  const work = jobs.getState()[key];
+  if (
+    work?.reviewFirst &&
+    work.episode &&
+    (!(await confirmDiscard()) || jobs.getState()[key] !== work)
+  ) {
+    openThreadPodcast(ref);
+    return;
+  }
   resetThreadPodcast(ref);
-  updatePodcastDraft(scopedThreadKey(ref), {
+  updatePodcastDraft(key, {
     title: empty.title,
     text: empty.text,
     sources: empty.sources,
     folder: undefined,
   });
-  openThreadPodcast(ref, start);
+  openThreadPodcast(ref);
 }
 
 export function openThreadPodcast(ref: ScopedThreadRef, start?: PodcastStart) {

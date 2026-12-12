@@ -3,6 +3,8 @@ export interface PodcastFilePair {
   readonly stem: string;
   readonly script?: string;
   readonly audio?: string;
+  /** Another script with this exact stem already owns the prospective MP3 name. */
+  readonly extraScript?: true;
 }
 
 const episodeFile = /^(.+)\.(md|mp3)$/iu;
@@ -40,7 +42,12 @@ export function pairPodcastFiles(names: Iterable<string>): PodcastFilePair[] {
       const kind = name.toLowerCase().endsWith(".md") ? "script" : "audio";
       const pair = exact.get(stem) ?? {};
       const previous = pair[kind];
-      if (previous) pairs.push({ stem, [kind]: previous });
+      if (previous)
+        pairs.push(
+          kind === "script"
+            ? { stem, script: previous, extraScript: true }
+            : { stem, audio: previous },
+        );
       pair[kind] = name;
       exact.set(stem, pair);
     }

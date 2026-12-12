@@ -5,7 +5,7 @@ import { part, plural, useGT } from "gt-react";
 import { WorkspaceEntryChangeError } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { pairPodcastFiles } from "@t3tools/shared/podcastFiles";
+import { pairPodcastFiles, type PodcastFilePair } from "@t3tools/shared/podcastFiles";
 import { refreshProjectFiles } from "~/components/files/projectFilesQueryState";
 import { toastManager } from "~/components/ui/toast";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -32,7 +32,7 @@ export const episodeKey = (project: EnvironmentProject, path: string) =>
   JSON.stringify([JSON.stringify([project.environmentId, project.id]), path]);
 
 /** One episode's files in the Podcasts folder, named as on disk (Trash suffix included). */
-type PodcastEpisodeFiles = { stem: string; trash: string; audio?: string; script?: string };
+type PodcastEpisodeFiles = PodcastFilePair & { trash: string };
 
 /** Pairs Podcasts folder file names into episodes; trashed files pair only with their own suffix. */
 export function pairEpisodeFiles(names: Iterable<string>): PodcastEpisodeFiles[] {
@@ -45,11 +45,11 @@ export function pairEpisodeFiles(names: Iterable<string>): PodcastEpisodeFiles[]
     else groups.set(trash, [base]);
   }
   return [...groups].flatMap(([trash, bases]) =>
-    pairPodcastFiles(bases).map(({ stem, audio, script }) => ({
-      stem,
+    pairPodcastFiles(bases).map((pair) => ({
+      ...pair,
       trash,
-      ...(audio !== undefined && { audio: audio + trash }),
-      ...(script !== undefined && { script: script + trash }),
+      ...(pair.audio !== undefined && { audio: pair.audio + trash }),
+      ...(pair.script !== undefined && { script: pair.script + trash }),
     })),
   );
 }
@@ -206,7 +206,7 @@ async function movePodcastFiles({
         items: items.map((item) => ({ from: "Podcasts/" + item.from, to: "Podcasts/" + item.to })),
         moved: {
           ...episode,
-          key: episodeKey(episode.project, "Podcasts/" + (files.audio ? audio : script)),
+          key: episodeKey(episode.project, "Podcasts/" + audio),
           path: "Podcasts/" + audio,
           scriptPath: files.script && "Podcasts/" + script,
         },
@@ -242,7 +242,7 @@ async function movePodcastFiles({
                 }
                 throw error;
               }
-              onMoved(episode, moved.hasAudio === false ? moved.scriptPath! : moved.path);
+              onMoved(episode, moved.path);
               if (action.kind === "trash") trashed.push(moved);
             } catch (error) {
               fail(episode, error);

@@ -248,3 +248,19 @@ it("trashes only the selected recording if an extension-case sibling appears", a
   await expect.poll(() => fixture.moves).toHaveLength(1);
   expect(fixture.moves[0]?.map((move) => move.from)).toEqual(["Podcasts/Talk.mp3"]);
 });
+
+it("keeps a script's star when the recording arrives", async () => {
+  const talks = project("pending");
+  reset({ "/pending": ["Seed.md"] }, [talks]);
+  await using screen = await render(<PodcastsPage project={talks} />);
+  const star = screen.getByRole("button", { name: /star: Seed/i });
+  await star.click();
+  await expect.element(star).toHaveAttribute("aria-pressed", "true");
+  fixture.folders.set("/pending", ["Seed.md", "Seed.mp3"]);
+  appAtomRegistry.set(
+    fixture.events.get(talks.id) as Atom.Writable<unknown>,
+    AsyncResult.success({ event: { type: "episodes" }, sequence: 1 }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect.element(star).toHaveAttribute("aria-pressed", "true");
+});
