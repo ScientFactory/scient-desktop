@@ -66,6 +66,7 @@ import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
+import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
@@ -184,6 +185,7 @@ import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.t
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as ExpiringResetWorker from "./provider/ExpiringResetWorker.ts"; // SCIENT-FORK
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
@@ -916,6 +918,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
+  ExpiringResetWorker.layer, // SCIENT-FORK
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
@@ -1245,7 +1248,14 @@ export const layerMakeRoutes = Layer.mergeAll(
           ),
         ),
       ),
-    ).pipe(Layer.provideMerge(SpeechService.layer.pipe(Layer.provide(layerServerSettings)))),
+    ).pipe(
+      Layer.provideMerge(
+        SpeechService.layer.pipe(
+          Layer.provide(layerServerSettings),
+          Layer.provide(SpeechCleanupTagger.layer),
+        ),
+      ),
+    ),
   ),
   Layer.provide(
     Layer.merge(

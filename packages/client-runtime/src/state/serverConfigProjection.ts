@@ -27,6 +27,7 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   if (
     config.environmentThemes === undefined &&
     config.usageLimitSources === undefined &&
+    config.resetActivity === undefined && // SCIENT-FORK
     config.hostPressure === undefined
   ) {
     return config;
@@ -34,6 +35,7 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   const {
     environmentThemes: _themes,
     usageLimitSources: _sources,
+    resetActivity: _resets, // SCIENT-FORK
     hostPressure: _pressure,
     ...rest
   } = config;
@@ -279,6 +281,7 @@ export function applyServerConfigProjection(
       return Option.map(current, (projection) => ({
         config: {
           ...projection.config,
+          resetActivity: event.payload.resetActivity, // SCIENT-FORK
           usageLimitSources: event.payload.sources.length > 0 ? event.payload.sources : undefined,
         },
         latestEvent: event,

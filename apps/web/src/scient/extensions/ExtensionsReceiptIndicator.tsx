@@ -1,5 +1,6 @@
 import {
   ConnectorId,
+  type ConnectorTestResult,
   isActionableThreadMcpStatus,
   isProminentThreadMcpIssue,
   type EnvironmentId,
@@ -17,7 +18,6 @@ import { McpSignInAction } from "../../components/chat/McpSignInAction";
 import { Button, InlineButton } from "../../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../../components/ui/popover";
-import { toastManager } from "../../components/ui/toast";
 import {
   formatEnvironmentQueryError,
   useEnvironmentQuery,
@@ -26,7 +26,7 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ConnectorSignInButton, ManageConnectorsLink } from "./ConnectorRecoveryAction";
 import { extensionsDeliveryReceipt, testConnector, threadMcpStatus } from "./extensionsState";
-import { SKIP_REASON_LABELS } from "./extensionsView";
+import { SKIP_REASON_LABELS, TEST_OUTCOME_LABELS } from "./extensionsView";
 
 function statusLabel(status: ThreadMcpServerStatusKind, gt: ReturnType<typeof useGT>): string {
   switch (status) {
@@ -49,62 +49,6 @@ function statusLabel(status: ThreadMcpServerStatusKind, gt: ReturnType<typeof us
   }
 }
 
-function ManagedServerAction({
-  environmentId,
-  server,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly server: ThreadMcpServerObservation;
-}) {
-  const gt = useGT();
-  const canTest = useAtomValue(testConnector.permissionAtom(environmentId));
-  const runTest = useAtomCommand(testConnector, { reportFailure: false });
-  const [busy, setBusy] = useState(false);
-
-  if (!server.managedId) return null;
-  const connectorId = ConnectorId.make(server.managedId);
-
-  if (server.action === "sign-in") {
-    return (
-      <ConnectorSignInButton
-        environmentId={environmentId}
-        connectorId={connectorId}
-        displayName={server.displayName}
-      />
-    );
-  }
-
-  if (server.action === "retry" && canTest) {
-    return (
-      <InlineButton
-        disabled={busy}
-        onClick={() => {
-          setBusy(true);
-          void runTest({ environmentId, input: { connectorId } }).then((result) => {
-            setBusy(false);
-            if (result._tag === "Failure") {
-              toastManager.add({
-                type: "error",
-                title: gt`Check failed`,
-                description: formatEnvironmentQueryError(result.cause),
-              });
-            } else if (result.value.outcome === "ok") {
-              toastManager.add({
-                type: "success",
-                title: gt`${{ name: server.displayName }} is connected`,
-              });
-            }
-          });
-        }}
-      >
-        {busy ? <T>Checking…</T> : <T>Retry</T>}
-      </InlineButton>
-    );
-  }
-
-  return <ManageConnectorsLink environmentId={environmentId} />;
-}
-
 function LiveServerRow({
   environmentId,
   threadId,
@@ -115,7 +59,30 @@ function LiveServerRow({
   readonly server: ThreadMcpServerObservation;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const canTest = useAtomValue(testConnector.permissionAtom(environmentId));
+  const runTest = useAtomCommand(testConnector, { reportFailure: false });
+  const [check, setCheck] = useState<
+    Pick<ConnectorTestResult, "outcome" | "message"> | "checking" | null
+  >(null);
+  const result = check === "checking" ? check : (check?.outcome ?? null);
+  const detail =
+    check === null
+      ? server.detail
+      : check === "checking" || check.outcome === "ok"
+        ? undefined
+        : check.message;
+  const connectorId =
+    server.source === "managed" && server.managedId ? ConnectorId.make(server.managedId) : null;
   const actionable = isActionableThreadMcpStatus(server.status);
+  const label =
+    result === null
+      ? statusLabel(server.status, gt)
+      : result === "checking"
+        ? gt`Checking…`
+        : result === "error"
+          ? gt`Check failed`
+          : messages(TEST_OUTCOME_LABELS[result]);
   const noticeAt = Date.parse(server.observedAt) || 0;
 
   return (
@@ -127,11 +94,40 @@ function LiveServerRow({
       <div className="flex items-baseline justify-between gap-3">
         <span className="truncate font-medium text-foreground">{server.displayName}</span>
         <div className="flex shrink-0 items-center gap-2">
-          <span className={actionable ? "text-warning-foreground" : "text-muted-foreground"}>
-            {statusLabel(server.status, gt)}
+          <span
+            role="status"
+            className={
+              actionable && result === null ? "text-warning-foreground" : "text-muted-foreground"
+            }
+          >
+            {label}
           </span>
-          {server.source === "managed" && actionable ? (
-            <ManagedServerAction environmentId={environmentId} server={server} />
+          {connectorId && actionable ? (
+            result === "ok" ? null : server.action === "sign-in" || result === "needs-auth" ? (
+              <ConnectorSignInButton
+                environmentId={environmentId}
+                connectorId={connectorId}
+                displayName={server.displayName}
+                fallbackToManage
+              />
+            ) : server.action === "retry" && canTest && result !== "needs-setup" ? (
+              <InlineButton
+                disabled={result === "checking"}
+                onClick={async () => {
+                  setCheck("checking");
+                  const checked = await runTest({ environmentId, input: { connectorId } });
+                  setCheck(
+                    checked._tag === "Success"
+                      ? { outcome: checked.value.outcome, message: checked.value.message }
+                      : { outcome: "error", message: formatEnvironmentQueryError(checked.cause) },
+                  );
+                }}
+              >
+                <T>Retry</T>
+              </InlineButton>
+            ) : (
+              <ManageConnectorsLink environmentId={environmentId} connectorId={connectorId} />
+            )
           ) : server.source !== "managed" &&
             server.status === "needs-sign-in" &&
             server.sessionActive &&
@@ -146,7 +142,9 @@ function LiveServerRow({
           ) : null}
         </div>
       </div>
-      {server.detail ? <p className="text-muted-foreground break-words">{server.detail}</p> : null}
+      {detail && detail !== label ? (
+        <p className="text-muted-foreground break-words">{detail}</p>
+      ) : null}
       {server.source !== "managed" && server.status === "needs-sign-in" && !server.sessionActive ? (
         <p className="text-muted-foreground">
           <T>Send a message to wake this session, then sign in here.</T>
@@ -169,6 +167,8 @@ export function ExtensionsReceiptIndicator({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  // Keep in-flight feedback across close/reopen without mounting unopened rows.
+  const [opened, setOpened] = useState(false);
   const receipt = useEnvironmentQuery(
     extensionsDeliveryReceipt({ environmentId, input: { threadId } }),
   ).data?.receipt;
@@ -176,6 +176,18 @@ export function ExtensionsReceiptIndicator({
     threadMcpStatus({ environmentId, input: { threadId } }),
   ).data;
 
+  // Discard delayed test results when a different session or newer observation owns the row.
+  const rowKey = (server: ThreadMcpServerObservation) =>
+    JSON.stringify([
+      environmentId,
+      threadId,
+      liveSnapshot?.providerInstanceId,
+      liveSnapshot?.providerThreadId,
+      server.id,
+      server.observedAt,
+      server.status,
+      server.sessionActive,
+    ]);
   const liveServers = liveSnapshot?.servers ?? [];
   const delivered = receipt?.delivered.length ?? 0;
   const skipped = receipt?.skipped.length ?? 0;
@@ -210,7 +222,11 @@ export function ExtensionsReceiptIndicator({
         : gt`Connected services: ${{ count: liveServers.length }} active`;
 
   return (
-    <Popover>
+    <Popover
+      onOpenChange={(open) => {
+        if (open) setOpened(true);
+      }}
+    >
       <PopoverTrigger
         aria-label={ariaLabel}
         data-extensions-receipt=""
@@ -233,7 +249,7 @@ export function ExtensionsReceiptIndicator({
           </span>
         ) : null}
       </PopoverTrigger>
-      <PopoverPopup side="bottom" align="end" width="md" padding="comfortable">
+      <PopoverPopup keepMounted={opened} side="bottom" align="end" width="md" padding="comfortable">
         <div className="grid gap-3 text-xs">
           <PopoverTitle>
             <T>Connected services</T>
@@ -246,7 +262,7 @@ export function ExtensionsReceiptIndicator({
               <ul className="grid gap-2">
                 {prominentIssues.map((server) => (
                   <LiveServerRow
-                    key={server.id}
+                    key={rowKey(server)}
                     environmentId={environmentId}
                     threadId={threadId}
                     server={server}
@@ -289,7 +305,7 @@ export function ExtensionsReceiptIndicator({
               <ul className="grid gap-1.5">
                 {nativeServers.map((server) => (
                   <LiveServerRow
-                    key={server.id}
+                    key={rowKey(server)}
                     environmentId={environmentId}
                     threadId={threadId}
                     server={server}
@@ -336,7 +352,7 @@ export function ExtensionsReceiptIndicator({
                 <ul className="grid gap-1.5 pt-1.5">
                   {ambientIssues.map((server) => (
                     <LiveServerRow
-                      key={server.id}
+                      key={rowKey(server)}
                       environmentId={environmentId}
                       threadId={threadId}
                       server={server}

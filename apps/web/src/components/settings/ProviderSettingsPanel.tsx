@@ -584,6 +584,10 @@ export function EnvironmentProviderSettings({
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const settings = useEnvironmentSettings(environmentId);
+  const resetActivity = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.resetActivity,
+  ); // SCIENT-FORK
   const managedPolicy = useManagedPolicy(environmentId);
   // A policy that allows no provider leaves nothing to add.
   const canAddProvider =
@@ -1196,6 +1200,8 @@ export function EnvironmentProviderSettings({
         key={environmentId}
         environmentId={environmentId}
         environmentLabel={environmentLabel}
+        resetActivity={resetActivity} // SCIENT-FORK
+        autoUseExpiringResets={settings.autoUseExpiringResets} // SCIENT-FORK
         sources={settings.usageLimitSources}
         accountingSources={settings.usageAccountingSources}
         readOnly={readOnly}

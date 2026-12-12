@@ -6,8 +6,7 @@ A test that failed CI on content that also passed it, with no fix merged yet.
 
 A failure that exactly matches an open quarantine row does not fail the required
 `Check`. It does not remove a pull request from the merge queue, and it does not
-fail main's required check. The rule is in
-[AGENTS.md](../../AGENTS.md#git-upstream-and-delivery).
+fail main's required check.
 
 - **Exact match.** A match needs the job, the failed step, the test id and the
   failure signature. `Check` reads each failed job's log. A job passes only when
@@ -41,6 +40,43 @@ appears. The daily CI care task adds every occurrence of a row to its line below
 date, run link and running count. Rows that are near expiry or frequent go first
 for a fix.
 
+## When the queue drops a pull request
+
+After a removal for `failed_checks` on an unchanged authorized head, read its timeline
+and match every failure against the rows below.
+
+- **Re-add once.** If this is that head's first removal and every failure matches a
+  listed, unquarantined signature, re-add it right away. If it was removed before, stop
+  and tell the user.
+- **Never re-add** a typecheck, build, provenance or unknown failure. Investigate a
+  failure that matches no row, and list a newly confirmed flake with an owner before
+  trying to deliver again.
+
+Outside an admin merge, only a quarantine row waives a failure.
+
+### Admin merge
+
+Only with the owner's explicit approval for that PR's reviewed head and its accepted
+failures. One informed approval can cover both the temporary protection change and the
+merge.
+
+- **Conditions.** All checks finished; the head contains current main; every failure
+  matches an open flake signature and every other underlying check passed (a red
+  aggregate qualifies only when accepted flakes alone caused it). Never bypass unknown,
+  build/typecheck, format/lint, documentation or provenance failures. Recheck head,
+  checks and main immediately before merging; a head pin does not lock main. If the
+  conditions can't hold, return to the queue.
+- **Procedure.** Inspect the `Main merge queue` ruleset and record its pre-state, dequeue
+  the PR, temporarily add the `Repository admin` role as bypass actor, merge the pinned
+  head with a merge commit, then remove that bypass at once in `finally`, on success or
+  failure, and verify restoration. The bypass is repository-wide while present. This
+  assumes no standing bypass actors; if live controls differ, stop and report rather
+  than disabling protection or substituting another actor. Preserve unrelated fields and
+  concurrent edits; don't restore a stale full snapshot. Report unexpected state or
+  unverified restoration immediately.
+- **After.** Verify the merge is on main, tell the user that already-queued runs
+  restart, and give the main-push CI link. This is not permission to release or monitor.
+
 ## Quarantined rows
 
 None.
@@ -48,7 +84,7 @@ None.
 ## Listed, not quarantined
 
 These block. A first removal from the queue on an unchanged head may be re-added
-once, under AGENTS.md.
+once ([above](#when-the-queue-drops-a-pull-request)).
 
 | Test                                                                                                                                                        | Signature                                                                                                                | First seen                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

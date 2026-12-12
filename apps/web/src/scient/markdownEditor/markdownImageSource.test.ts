@@ -28,6 +28,18 @@ describe("Markdown image display/action identity", () => {
     });
   });
 
+  it("opens a relative image beside the external document on its own host", () => {
+    expect(
+      resolveMarkdownImageSource("../plots/plot%201.svg#fig", {
+        ...context,
+        documentPath: "/elsewhere/reports/notes.md",
+      }),
+    ).toMatchObject({
+      resource: { _tag: "media-file", threadId: "thread", path: "/elsewhere/plots/plot 1.svg" },
+      suffix: "#fig",
+    });
+  });
+
   it("resolves from a folder whose name holds a colon, such as a timestamp", () => {
     expect(
       resolveMarkdownImageSource("diagram.png", {

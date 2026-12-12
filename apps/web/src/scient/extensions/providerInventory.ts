@@ -2,6 +2,7 @@ import type { EnvironmentRpcInput } from "@t3tools/client-runtime/rpc";
 import type { ServerProvider, ServerProviderUpdatedPayload, WS_METHODS } from "@t3tools/contracts";
 
 export interface ProviderInventoryView {
+  readonly readDenied?: true;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly phase: "unknown" | "checking" | "ready" | "partial" | "error";
   readonly errors: ReadonlyArray<string>;

@@ -9,7 +9,7 @@ not an immutable final patch. Requalify changed paths against the final candidat
 ## Executed qualification
 
 Evidence files are under
-`/Users/yaacov/REPOs/ScientFactory/reviews/orchestration-v2-alignment-20261003/`.
+`ScientFactory/reviews/orchestration-v2-alignment-20261003/`.
 Counts below overlap; do not add scoped runs to the complete suite count.
 
 | Path                                                       | Executed result                              | Evidence                                                                                       |

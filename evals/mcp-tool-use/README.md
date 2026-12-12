@@ -21,6 +21,20 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 - Cost: a full run of all cases at 3 samples cost $25 on Sonnet and $45 on Opus on 2026-11-10. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex proxy charges are outside that total; only its shell simulator is priced here, about $0.60–0.70 for the device cases.
 - A rate limit or overload (429, 529 or another 5xx) is retried with backoff for up to about 4 minutes. A sample that still fails gets an `error` in `results.jsonl`, is left out of every pass rate, and is listed in the summary; the tokens it spent still count toward the cost.
 
+## Scient runtime checks
+
+`cases/scient-runtime.ndjson` covers a linked PR waiting on CI, a standalone
+release run and a one-sentence comparison. Run it alongside the watch, wake,
+child and handback cases in `pull-requests.ndjson`. The two proactive trend
+cases accept a data-bearing Vega-Lite or Plotly fence in the final reply, or
+a successful HTML preview followed by a render. Inspect the chart separately
+for accuracy and readability.
+
+Replay uses the Scient MCP name and recognizes old T3 captures. Claude and
+Codex replays expose only the tools and grants modeled by each fixture. The
+provider tests in `ScientRuntimeInstructions.scient.test.ts` also exercise the
+Scient Agent prompt builder. These tests check composition, not model behavior.
+
 ## Add a case
 
 Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts` (`McpToolUseCase`) documents every field.

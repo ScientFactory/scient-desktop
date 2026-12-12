@@ -7,7 +7,7 @@ import {
   type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import {
   ChevronDownIcon,
@@ -17,7 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { createContext, type ReactNode, useContext, useEffect } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 
 import {
   SettingsPageContainer,
@@ -39,6 +39,7 @@ import {
   EXTENSION_KINDS,
   type ExtensionKind,
 } from "./extensionsView";
+import { ExtensionVisit, useListParent } from "./extensionHistory";
 import type { ProviderInventoryView } from "./providerInventory";
 import { useProviderInventory } from "./useProviderInventory";
 
@@ -146,7 +147,9 @@ export function ExtensionsPage({
           environmentId={environmentId}
           loadProviderInventory={loadProviderInventory}
         >
-          <div className="@container/extensions grid gap-10">{children}</div>
+          <ExtensionVisit environmentId={environmentId}>
+            <div className="@container/extensions grid gap-10">{children}</div>
+          </ExtensionVisit>
         </ExtensionsEnvironmentProvider>
       )}
     </SettingsPageContainer>
@@ -362,28 +365,11 @@ export function SectionTitleChevron() {
   );
 }
 
-/**
- * The list an item's page was opened from (Discover, a category, a store,
- * Installed), with its search and filters, so the page's back link returns
- * there. Remembered for this window only.
- */
-let lastListPage: { readonly href: string; readonly label: string } | null = null;
-const ITEM_PATH_PREFIX = "/settings/extensions/item/";
-
-/** Called by every list page so the item pages opened from it can go back to it. */
-export function useRememberListPage(label: string) {
-  const href = useLocation({ select: (location) => location.href });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the list in a module store item pages read later
-  useEffect(() => {
-    // A list page still mounted while the router moves on sees the next page's address.
-    if (!href.startsWith(ITEM_PATH_PREFIX)) lastListPage = { href, label };
-  }, [href, label]);
-}
-
 /** Goes to the list an item's page was opened from, or to Installed when it was opened directly. */
 export function useBackToList(): () => void {
   const router = useRouter();
-  return () => router.history.push(lastListPage?.href ?? "/settings/extensions/installed");
+  const parent = useListParent();
+  return parent?.back ?? (() => router.history.push("/settings/extensions/installed"));
 }
 
 /**
@@ -397,17 +383,11 @@ export function BackToList({
   readonly fallback: "/settings/extensions" | "/settings/extensions/installed";
   readonly fallbackLabel: string;
 }) {
-  const router = useRouter();
-  const remembered = lastListPage;
+  const remembered = useListParent();
   if (remembered === null) return <BackLink to={fallback}>{fallbackLabel}</BackLink>;
   return (
     <div>
-      <Button
-        size="sm"
-        variant="ghost-muted"
-        className="-ms-2.5"
-        onClick={() => router.history.push(remembered.href)}
-      >
+      <Button size="sm" variant="ghost-muted" className="-ms-2.5" onClick={remembered.back}>
         <ChevronLeftIcon aria-hidden />
         {remembered.label}
       </Button>

@@ -17,7 +17,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { PiSettings } from "../settings.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { piUsageReader } from "./usage.ts";
+import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
 import {
@@ -119,7 +119,7 @@ export interface PiDriverOptions<Requirements = never, Extension extends object 
 export interface PiDriverFactory<
   Requirements = never,
   Extension extends object = {},
-> extends ProviderDriver<PiSettings, PiDriverEnv | Requirements, Path.Path> {
+> extends ProviderDriver<PiSettings, PiDriverEnv | Requirements, PiUsageReaderEnv> {
   readonly create: (
     input: ProviderDriverCreateInput<PiSettings>,
   ) => Effect.Effect<

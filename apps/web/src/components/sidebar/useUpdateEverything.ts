@@ -1,7 +1,7 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
-import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
+
 import { useLayoutEffect, useRef } from "react";
 
 import { APP_VERSION } from "~/branding";
@@ -148,13 +148,7 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
       skipped,
       // SCIENT-FORK:START — managed runtimes are part of the pass.
       providerMachines: [
-        ...providers.machines.map((machine) => ({
-          environmentId: machine.environmentId,
-          label: machine.label,
-          providers: machine.candidates.map(
-            (candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver,
-          ),
-        })),
+        ...providers.machines,
         ...managedRuntimeProviderMachines(managedRuntimes.targets),
       ],
       // SCIENT-FORK:END

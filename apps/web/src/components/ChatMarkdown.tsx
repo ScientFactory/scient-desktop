@@ -108,6 +108,7 @@ import { AccountRowLink } from "../scient/accounts/AccountRowLink";
 // SCIENT-FORK:END
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 // SCIENT-FORK:START — a sent message's document quote stays a link chip.
 import { AssistantCitationChip, isDocumentCitation } from "./chat/AssistantCitationChip";
@@ -1756,6 +1757,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
         renderContextReference({ ...contextReference, label, leading, trailing })
       ) : (
         <span>{label}</span>
+      );
+    }
+    const workflowRun = href ? parseWorkflowRunHref(href) : null;
+    if (workflowRun) {
+      return (
+        <Link
+          to="/workflows"
+          search={{ env: workflowRun.environmentId, run: workflowRun.runId }}
+          className={props.className}
+          data-markdown-image-link={!hastHasText(node) || undefined}
+        >
+          <MarkdownLinkContext value>{children}</MarkdownLinkContext>
+        </Link>
       );
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";

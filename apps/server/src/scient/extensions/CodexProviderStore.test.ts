@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as CodexClient from "effect-codex-app-server/client";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
+import type { ProviderNativeInventory } from "../../provider/ScientProviderInstanceSeams.ts";
 import { makeCodexNativeInventory } from "../../provider/CodexPluginInventory.ts";
 import {
   codexAppInstallUrl,
@@ -44,12 +45,15 @@ const plugin = (id: string, overrides: Partial<Plugin> = {}): Plugin => ({
 function clientFixture(plugins: ReadonlyArray<Plugin>) {
   const state = {
     plugins,
+    featured: ["featured", "notion"],
+    marketplace: "remote",
     account: {
       type: "chatgpt",
       email: "test@example.com",
       planType: "plus",
     } as CodexSchema.V2GetAccountResponse__Account | null,
     installed: new Set<string>(),
+    installedRemoteId: undefined as string | undefined,
     app: {
       id: "app",
       name: "Sample",
@@ -70,6 +74,7 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
     },
     remoteContents: "---\nname: search\n---\n# Remote instructions" as string | null,
     localPlugins: [] as Plugin[],
+    reportApps: true,
     skills: [{ name: "search" }] as Array<{ name: string; path?: string; description?: string }>,
     summary: undefined as Plugin | undefined,
     repeatCursor: false,
@@ -86,8 +91,8 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
             return Effect.succeed({ account: state.account, requiresOpenaiAuth: true });
           case "plugin/list":
             return Effect.succeed({
-              featuredPluginIds: ["featured", "notion"],
-              marketplaces: [{ name: "remote", plugins: state.plugins }],
+              featuredPluginIds: state.featured,
+              marketplaces: [{ name: state.marketplace, plugins: state.plugins }],
               marketplaceLoadErrors: state.incomplete
                 ? [{ marketplacePath: "/bad", message: "bad" }]
                 : [],
@@ -98,7 +103,12 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
                 {
                   name: "remote",
                   plugins: [...state.plugins, ...state.localPlugins]
-                    .filter((plugin) => state.installed.has(plugin.id))
+                    .filter(
+                      (plugin) =>
+                        state.installed.has(plugin.id) &&
+                        (!state.installedRemoteId ||
+                          state.installedRemoteId === plugin.remotePluginId),
+                    )
                     .map((plugin) => ({ ...plugin, installed: true })),
                 },
               ],
@@ -107,7 +117,9 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
             return Effect.succeed({
               plugin: {
                 summary: state.summary,
-                apps: [{ id: "app", name: "Sample", installUrl: state.app.installUrl }],
+                apps: state.reportApps
+                  ? [{ id: "app", name: "Sample", installUrl: state.app.installUrl }]
+                  : [],
                 skills: state.skills,
                 mcpServers: ["sample"],
                 hooks: [],
@@ -155,6 +167,226 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
   return { client, calls, state, notify };
 }
 describe("Codex provider store", () => {
+  it.effect("keeps first-party artwork on the exact Codex listing, even for generic names", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const remotePluginId = "Plugin_fc9843a6fb34819195d6c7802398a8a7";
+        const id = "data-analytics@openai-curated-remote";
+        const listing = (remotePluginId: string) =>
+          plugin(id, {
+            remotePluginId,
+            name: "data-analytics",
+            interface: { ...plugin(id).interface!, displayName: "Data", logoUrl: null },
+          });
+        const fixture = clientFixture([listing("other"), listing(remotePluginId)]);
+        fixture.state.marketplace = "openai-curated-remote";
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(fixture.client),
+          () => Effect.undefined,
+        );
+        const { entries } = yield* store.search({ query: "Data" });
+        expect(entries).toHaveLength(2);
+        expect(entries[0]?.iconUrl).toBeUndefined();
+        expect(entries[1]?.iconUrl).toMatch(/^data:image\/webp;base64,/);
+
+        fixture.state.marketplace = "other";
+        const other = yield* store.search({ query: "Data", refresh: true });
+        expect(other.entries).toHaveLength(2);
+        expect(other.entries[1]?.iconUrl).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect(
+    "pins exact remote picks only on Discover and keeps ambiguous features out of the lead",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const id = "granola@openai-curated-remote";
+          const remotePluginId = "plugin_asdk_app_697761cab6f48191b5ed345919a3ce8b";
+          const fixture = clientFixture([
+            plugin("featured"),
+            plugin(id, { remotePluginId: "other" }),
+            plugin("airtable@openai-curated-remote", {
+              remotePluginId: "plugin_asdk_app_693ca6ce2db08191bb52d66743c65184",
+              availability: "DISABLED_BY_ADMIN",
+            }),
+            plugin(id, { remotePluginId }),
+          ]);
+          fixture.state.marketplace = "openai-curated-remote";
+          fixture.state.featured = [
+            id,
+            "airtable@openai-curated-remote",
+            "missing",
+            "featured",
+            "featured",
+          ];
+          const store = yield* makeCodexProviderStore(
+            () => Effect.succeed(fixture.client),
+            () => Effect.undefined,
+          );
+          const picked = "codex:" + remotePluginId + ":" + id;
+          const ids = (page: { entries: readonly { id: string }[] }) =>
+            page.entries.map((x) => x.id);
+          expect(ids(yield* store.search({ preview: true }))).toEqual([picked, "featured"]);
+          const first = yield* store.search({ limit: 1 });
+          expect(ids(first)).toEqual(["featured"]);
+          expect(ids(yield* store.search({ cursor: first.nextCursor! }))).toEqual([
+            "codex:other:" + id,
+            "airtable@openai-curated-remote",
+            picked,
+          ]);
+          expect(ids(yield* store.search({ query: "granola" }))).toEqual([
+            "codex:other:" + id,
+            picked,
+          ]);
+          fixture.state.installed.add(id);
+          fixture.state.installedRemoteId = remotePluginId;
+          yield* TestClock.adjust("31 seconds");
+          expect(ids(yield* store.search({ preview: true }))).toEqual(["featured"]);
+          expect((yield* store.search({})).entries.at(-1)).toMatchObject({ id, installed: true });
+          expect(fixture.calls.some((c) => c.method === "plugin/read")).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect("uses Codex featured order before paging without changing text search", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = clientFixture([plugin("app-a"), plugin("app-b"), plugin("app-c")]);
+        fixture.state.featured = ["app-c", "app-a", "app-c"];
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(fixture.client),
+          () => Effect.undefined,
+        );
+        const first = yield* store.search({ limit: 1 });
+        expect(first.entries[0]?.id).toBe("app-c");
+        expect(
+          (yield* store.search({ cursor: first.nextCursor! })).entries.map((x) => x.id),
+        ).toEqual(["app-a", "app-b"]);
+        expect((yield* store.search({ preview: true })).entries.map((x) => x.id)).toEqual([
+          "app-c",
+          "app-a",
+        ]);
+        expect((yield* store.search({ query: "app" })).entries.map((x) => x.id)).toEqual([
+          "app-a",
+          "app-b",
+          "app-c",
+        ]);
+        fixture.state.installed.add("app-c");
+        yield* TestClock.adjust("31 seconds");
+        expect((yield* store.search({ limit: 1 })).entries[0]).toMatchObject({
+          id: "app-c",
+          installed: true,
+        });
+        expect((yield* store.search({ preview: true })).entries.map((x) => x.id)).toEqual([
+          "app-a",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("pages and searches a large store through the last featured and installed rows", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = clientFixture([
+          ...Array.from({ length: 20_000 }, (_, i) => plugin(`row-${i}`)),
+          plugin("featured"),
+          plugin("tail", { remotePluginId: "remote-tail" }),
+        ]);
+        fixture.state.installed.add("tail");
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(fixture.client),
+          () => Effect.undefined,
+        );
+        const preview = yield* store.search({ preview: true });
+        expect(preview.entries.map((entry) => entry.id)).toEqual(["featured"]);
+        expect((yield* store.search({ limit: 1 })).entries[0]?.id).toBe("featured");
+        const page = yield* store.search({ cursor: "19999", limit: 1 });
+        expect(page).toMatchObject({ total: 20_002, nextCursor: "20000" });
+        const last = yield* store.search({ cursor: page.nextCursor! });
+        expect(last.entries.map((entry) => entry.id)).toEqual(["row-19999", "tail"]);
+        expect(last.nextCursor).toBeUndefined();
+        expect((yield* store.search({ query: "tail" })).entries).toMatchObject([
+          { id: "tail", installed: true },
+        ]);
+        expect(fixture.calls.filter((c) => c.method === "plugin/list")).toHaveLength(1);
+        expect(fixture.calls.some((c) => c.method === "plugin/read")).toBe(false);
+        yield* store.entry("tail");
+        expect(fixture.calls.find((c) => c.method === "plugin/read")?.params).toEqual({
+          pluginName: "remote-tail",
+          remoteMarketplaceName: "remote",
+        });
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps distinct remote plugins with the same native id addressable after reordering",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const first = plugin("shared@remote", { name: "shared", remotePluginId: "one" });
+          const second = plugin("shared@remote", { name: "shared", remotePluginId: "two" });
+          const fixture = clientFixture([first, second]);
+          const store = yield* makeCodexProviderStore(
+            () => Effect.succeed(fixture.client),
+            () => Effect.undefined,
+          );
+          const page = yield* store.search({});
+          const [a, b] = page.entries;
+          expect(a!.id).not.toBe(b!.id);
+          fixture.state.plugins = [second];
+          yield* store.search({ refresh: true });
+          expect((yield* store.entry(b!.id)).id).toBe(second.id);
+          fixture.state.plugins = [second, first];
+          yield* store.search({ refresh: true });
+          yield* store.entry(b!.id);
+          expect(fixture.calls.find((c) => c.method === "plugin/read")?.params).toMatchObject({
+            pluginName: "two",
+          });
+          expect((yield* store.install(first.id).pipe(Effect.result))._tag).toBe("Failure");
+          yield* store.install(b!.id);
+          expect(
+            fixture.calls.filter((c) => c.method === "plugin/install").map((c) => c.params),
+          ).toEqual([{ pluginName: "two", remoteMarketplaceName: "remote" }]);
+          // The installed response reports only the selected remote plugin under its native id.
+          fixture.state.installedRemoteId = "two";
+          expect((yield* store.entry(b!.id)).installed).toBe(true);
+          fixture.state.plugins = [first, second];
+          const refreshed = yield* store.search({});
+          expect(refreshed.entries.map((e) => [e.id, e.installed])).toEqual([
+            [a!.id, false],
+            [second.id, true],
+          ]);
+        }),
+      ),
+  );
+
+  it.effect("accepts a unique installed id without a remote id and drops removed local rows", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = clientFixture([plugin("one", { remotePluginId: "remote-one" })]);
+        fixture.state.localPlugins = [plugin("local")];
+        fixture.state.installed.add("local");
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(fixture.client),
+          () => Effect.undefined,
+        );
+        expect((yield* store.search({})).total).toBe(2);
+        fixture.state.plugins = [];
+        fixture.state.localPlugins = [plugin("one")];
+        fixture.state.installed = new Set(["one"]);
+        yield* TestClock.adjust("31 seconds");
+        expect((yield* store.search({})).entries).toMatchObject([{ id: "one", installed: true }]);
+        yield* store.entry("one");
+        expect(fixture.calls.find((c) => c.method === "plugin/read")?.params).toMatchObject({
+          pluginName: "remote-one",
+        });
+      }),
+    ),
+  );
+
   it.effect("carries store categories and filters before pagination with subject overrides", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -289,6 +521,242 @@ describe("Codex provider store", () => {
         }),
       ),
   );
+  it.effect(
+    "keeps a healthy client through local errors, discards failed refreshes and retries transport failures",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = clientFixture([plugin("one")]);
+          fixture.state.installed.add("one");
+          let openings = 0;
+          let disconnected = false;
+          const store = yield* makeCodexProviderStore(
+            () =>
+              Effect.sync(() => {
+                openings++;
+                return {
+                  ...fixture.client,
+                  request: (method: string, params: unknown) =>
+                    disconnected
+                      ? Effect.fail({ message: "closed" })
+                      : fixture.client.request(method as never, params as never),
+                } as typeof fixture.client;
+              }),
+            () => Effect.undefined,
+          );
+          yield* store.search({});
+          expect((yield* store.entry("missing").pipe(Effect.result))._tag).toBe("Failure");
+          yield* store.search({});
+          expect(fixture.calls.filter((c) => c.method === "plugin/list")).toHaveLength(1);
+          fixture.state.incomplete = true;
+          expect((yield* store.search({ refresh: true }).pipe(Effect.result))._tag).toBe("Failure");
+          expect((yield* store.entry("one")).installed).toBe(true);
+          expect(openings).toBe(2); // The shared client and one dedicated refetch.
+          fixture.state.incomplete = false;
+          fixture.state.plugins = [plugin("one"), plugin("two")];
+          expect((yield* store.search({})).total).toBe(1); // Keep the last complete result.
+          expect((yield* store.search({ refresh: true })).total).toBe(2);
+          expect(openings).toBe(3);
+          disconnected = true;
+          expect((yield* store.search({}).pipe(Effect.result))._tag).toBe("Failure");
+          disconnected = false;
+          yield* store.search({});
+          expect(openings).toBe(4);
+        }),
+      ),
+  );
+
+  it.effect(
+    "keeps pending sign-in for an older installed reply but not another remote listing",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = clientFixture([plugin("sample", { remotePluginId: "one" })]);
+          fixture.state.reportApps = false;
+          const store = yield* makeCodexProviderStore(
+            () => Effect.succeed(fixture.client),
+            () => Effect.undefined,
+          );
+          yield* store.install("sample");
+          fixture.state.plugins = [plugin("sample")];
+          expect((yield* store.entry("sample")).apps).toMatchObject([
+            { name: "Sample", connected: false },
+          ]);
+          fixture.state.plugins = [plugin("sample", { remotePluginId: "two" })];
+          yield* TestClock.adjust("31 seconds");
+          expect((yield* store.entry("sample")).apps).toEqual([]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "shares a long forced download without blocking browsing or installed plugin reads",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const shared = clientFixture([plugin("old")]);
+          shared.state.installed.add("old");
+          const remote = clientFixture([plugin("new")]);
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let openings = 0;
+          let live = 0;
+          const download = {
+            ...remote.client,
+            request: (method: string, params: unknown) =>
+              Effect.gen(function* () {
+                if (method === "plugin/list") {
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(release);
+                }
+                return yield* remote.client.request(method as never, params as never);
+              }),
+          } as typeof remote.client;
+          const store = yield* makeCodexProviderStore(
+            () =>
+              Effect.acquireRelease(
+                Effect.sync(() => {
+                  live++;
+                  return ++openings === 1 ? shared.client : download;
+                }),
+                () =>
+                  Effect.sync(() => {
+                    live--;
+                  }),
+              ),
+            () => Effect.undefined,
+          );
+          yield* store.search({});
+          const first = yield* store.refreshCatalog().pipe(Effect.forkChild());
+          yield* Deferred.await(started);
+          const second = yield* store.refreshCatalog().pipe(Effect.forkChild());
+          yield* TestClock.adjust("115 seconds");
+          expect(live).toBe(2);
+          expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["old"]);
+          expect((yield* store.entry("old")).installed).toBe(true);
+          // The browsing client can announce its initial account mid-download.
+          yield* shared.notify("account/updated", {});
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(first);
+          yield* Fiber.join(second);
+          expect(live).toBe(1);
+          expect(openings).toBe(2);
+          expect(remote.calls.filter((c) => c.method === "plugin/list")).toEqual([
+            { method: "plugin/list", params: { forceRefetch: true } },
+          ]);
+          expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["new", "old"]);
+          // A different account on the next child must never replace the working directory.
+          remote.state.account = {
+            type: "chatgpt",
+            email: "different@example.com",
+            planType: "plus",
+          };
+          remote.state.plugins = [plugin("foreign")];
+          expect((yield* store.refreshCatalog().pipe(Effect.result))._tag).toBe("Failure");
+          expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["new", "old"]);
+          expect(live).toBe(1);
+        }),
+      ),
+  );
+
+  it.effect("refreshes details and skill documents even when Codex reports no version change", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = clientFixture([plugin("one", { remotePluginId: "remote-one" })]);
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(fixture.client),
+          () => Effect.undefined,
+        );
+        yield* store.skillDocument("one", "search");
+        fixture.state.remoteContents = "New instructions";
+        yield* store.search({ refresh: true });
+        expect((yield* store.skillDocument("one", "search")).instructions).toBe("New instructions");
+        expect(fixture.calls.filter((c) => c.method === "plugin/read")).toHaveLength(2);
+      }),
+    ),
+  );
+
+  it.effect.each(["plugin/install", "plugin/read"] as const)(
+    "checks the actual account when Codex announces startup during %s",
+    (methodToInterrupt) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = clientFixture([plugin("sample")]);
+          let switchAccount = false;
+          const client = {
+            ...fixture.client,
+            request: (method: string, params: unknown) =>
+              Effect.gen(function* () {
+                const response = yield* fixture.client.request(method as never, params as never);
+                if (method === methodToInterrupt) {
+                  if (switchAccount)
+                    fixture.state.account = {
+                      type: "chatgpt",
+                      email: "other@example.com",
+                      planType: "plus",
+                    };
+                  yield* fixture.notify("account/updated", {});
+                }
+                return response;
+              }),
+          } as typeof fixture.client;
+          const store = yield* makeCodexProviderStore(
+            () => Effect.succeed(client),
+            () => Effect.undefined,
+          );
+          if (methodToInterrupt === "plugin/install") {
+            fixture.state.reportApps = false;
+            yield* store.install("sample");
+            expect((yield* store.entry("sample")).apps).toHaveLength(1);
+            switchAccount = true;
+            expect((yield* store.install("sample").pipe(Effect.flip)).message).toContain(
+              "account changed",
+            );
+            expect((yield* store.entry("sample")).apps).toHaveLength(0);
+            expect(fixture.calls.filter((c) => c.method === "plugin/install")).toHaveLength(2);
+          } else {
+            fixture.state.installed.add("sample");
+            const installed = [
+              { id: "sample", name: "sample", source: "remote", enabled: true },
+            ] as const;
+            expect((yield* store.enrichInstalled(installed))[0]?.apps).toHaveLength(1);
+            switchAccount = true;
+            expect((yield* store.enrichInstalled(installed).pipe(Effect.flip)).message).toContain(
+              "account changed",
+            );
+          }
+        }),
+      ),
+  );
+
+  it.effect("drops a directory reply invalidated by an account change before it arrived", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = clientFixture([plugin("old")]);
+        let changed = false;
+        const client = {
+          ...fixture.client,
+          request: (method: string, params: unknown) =>
+            Effect.gen(function* () {
+              const response = yield* fixture.client.request(method as never, params as never);
+              if (method === "plugin/list" && !changed) {
+                changed = true;
+                fixture.state.plugins = [plugin("new")];
+                yield* fixture.notify("account/updated", {});
+              }
+              return response;
+            }),
+        } as typeof fixture.client;
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(client),
+          () => Effect.undefined,
+        );
+        expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["new"]);
+        expect(fixture.calls.filter((c) => c.method === "plugin/list")).toHaveLength(2);
+      }),
+    ),
+  );
+
   it.effect("drops account-specific caches and rejects partial stores without paging apps", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -360,6 +828,61 @@ describe("Codex provider store", () => {
     ).toEqual([undefined, undefined, undefined]);
   });
 });
+
+it.effect("publishes the machine list before bounded parallel app lookups finish", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const plugins = Array.from({ length: 9 }, (_, i) => plugin(`item-${i}`));
+      const fixture = clientFixture(plugins);
+      fixture.state.installed = new Set(plugins.map((p) => p.id));
+      fixture.state.app.isAccessible = true;
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let active = 0;
+      let peak = 0;
+      const client = {
+        ...fixture.client,
+        request: (method: string, params: unknown) =>
+          Effect.gen(function* () {
+            if (method === "plugin/read") {
+              peak = Math.max(peak, ++active);
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+              active--;
+            }
+            return yield* fixture.client.request(method as never, params as never);
+          }),
+      } as typeof fixture.client;
+      const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(client));
+      const reports: ProviderNativeInventory[] = [];
+      yield* inventory.reports.pipe(
+        Stream.runForEach((report) =>
+          Effect.sync(() => {
+            if (report.plugins) reports.push(report);
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const reading = yield* inventory.actions.refreshInventory!({ force: false }).pipe(
+        Effect.forkChild(),
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("1 second");
+      const before = reports.slice();
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(reading);
+      yield* TestClock.adjust("1 second");
+      expect(before[0]?.plugins).toHaveLength(9);
+      expect(before[0]?.plugins?.[0]?.apps).toBeUndefined();
+      expect(peak).toBe(4);
+      expect(reports.at(-1)?.sequence).toBeGreaterThan(before[0]!.sequence!);
+      expect(reports.at(-1)?.plugins?.map((p) => p.id)).toEqual(plugins.map((p) => p.id));
+      expect(reports.at(-1)?.plugins?.[0]?.apps?.[0]?.connected).toBe(true);
+      expect(fixture.calls.filter((c) => c.method === "app/installed")).toHaveLength(2);
+      expect(fixture.calls.some((c) => c.method === "plugin/list")).toBe(false);
+    }),
+  ),
+);
 
 it.effect("refreshes installed app summaries without reloading or publishing the full store", () =>
   Effect.scoped(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { buildPatchCacheKey as buildScopedPatchCacheKey } from "@t3tools/shared/diffCacheKey";
-import { buildPatchCacheKey } from "../../../apps/web/src/lib/diffRendering.ts";
+import { buildPatchCacheKey } from "./diffRendering";
 
 function patchWithContent(content: string) {
   return [

@@ -212,7 +212,10 @@ const resolvePiRuntime = Effect.fn("PiDriverComposition.resolvePiRuntime")(funct
 });
 
 /** Production Pi driver with Scient-owned runtime, model and prompt policy. */
-export const PiDriver: ScientProviderDriver<PiSettings, PiCompositionRequirements, Path.Path> =
-  makePiDriver<PiCompositionRequirements, PiCompositionExtension>({
-    resolveRuntime: resolvePiRuntime,
-  });
+export const PiDriver: ScientProviderDriver<
+  PiSettings,
+  PiCompositionRequirements,
+  Path.Path | FileSystem.FileSystem
+> = makePiDriver<PiCompositionRequirements, PiCompositionExtension>({
+  resolveRuntime: resolvePiRuntime,
+});

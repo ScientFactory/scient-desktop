@@ -37,6 +37,7 @@ import {
   officeCitationHash,
   officeCitationNavigation,
 } from "~/scient/office/officeQuote";
+import { revealThreadPopout, showThreadPopoutCitation } from "~/threadPopoutStore";
 import { useDraggableCard } from "~/scient/chat/draggableCard";
 // SCIENT-FORK:END
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -57,9 +58,10 @@ import {
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import {
-  assistantCitationNavigation,
   assistantCitationRoute,
+  openAssistantCitation,
 } from "../../lib/assistantCitationNavigation";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
@@ -120,21 +122,44 @@ function useCitationSourceLinkProps(citation: ComposerCitation) {
       event.preventDefault();
       // SCIENT-FORK:START — a file quote opens its file at the quoted lines; a PDF quote its page;
       // a Compute quote its run or cell.
-      if (isPdfCitation(citation)) {
-        void navigate(pdfCitationNavigation(citation));
-      } else if (isComputeCitation(citation)) {
-        void navigate(computeCitationNavigation(citation));
-      } else if (isOfficeCitation(citation)) {
-        void navigate(officeCitationNavigation(citation));
-      } else if (isFileCitation(citation)) {
-        void navigate(fileCitationNavigation(citation));
-      } else void navigate(assistantCitationNavigation(citation, sourceThread));
+      if (!isDocumentCitation(citation)) {
+        openAssistantCitation(navigate, citation, sourceThread);
+        return;
+      }
+      const destination = isPdfCitation(citation)
+        ? pdfCitationNavigation(citation)
+        : isComputeCitation(citation)
+          ? computeCitationNavigation(citation)
+          : isOfficeCitation(citation)
+            ? officeCitationNavigation(citation)
+            : fileCitationNavigation(citation);
+      const ref = scopeThreadRef(citation.environmentId, citation.threadId);
+      if (revealThreadPopout(ref)) {
+        showThreadPopoutCitation(ref, {
+          citation: null,
+          documentHref: "#" + destination.hash,
+          activation: destination.state.fileCitationActivation,
+        });
+        return;
+      }
+      void navigate(destination);
       // SCIENT-FORK:END
     },
   };
 }
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
+
+export const citationCardClassName =
+  "block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50";
+
+export function CitationCardTitle({ children }: { children: ReactNode }) {
+  return (
+    <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
+      {children}
+    </span>
+  );
+}
 
 /**
  * The card a response shows as inside a message. Clicking it goes to the source; a comment follows
@@ -176,13 +201,9 @@ function ResponseCard({
         data-thread-find-ignore
         aria-label={label}
         // The message's markdown styles colour and underline links; a card is neither.
-        className="block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50"
+        className={citationCardClassName}
       >
-        {title ? (
-          <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
-            {title}
-          </span>
-        ) : null}
+        {title ? <CitationCardTitle>{title}</CitationCardTitle> : null}
         <span className="line-clamp-2" dir={textDirection(citation.text)}>
           {preview}
         </span>
@@ -290,6 +311,7 @@ export function AssistantCitationChip({
   };
 }) {
   const gt = useGT();
+  const view = useOwnerWindow();
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
@@ -337,7 +359,7 @@ export function AssistantCitationChip({
         : citation;
     const anchor =
       sourceAnchor ??
-      (assistantQuote ? findAssistantCitationSourceAnchor(document, assistantQuote) : null);
+      (assistantQuote ? findAssistantCitationSourceAnchor(view.document, assistantQuote) : null);
     if (!anchor) return;
     const stopObserving = observeAssistantCitationCommentSource({
       anchor,
@@ -360,7 +382,7 @@ export function AssistantCitationChip({
       viewport.removeEventListener("scroll", checkInView, { capture: true });
       stopObserving();
     };
-  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
+  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor, view]);
   const popupAnchor = activeSourceAnchor
     ? {
         contextElement: activeSourceAnchor.source,

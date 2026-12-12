@@ -27,7 +27,7 @@ import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 // SCIENT-FORK:START clerk-sign-in-return
-import { createClerkBridgeWithSignInReturn } from "./ClerkSignInReturn.ts";
+import { clerkSignInReturnPort, createClerkBridgeWithSignInReturn } from "./ClerkSignInReturn.ts";
 // SCIENT-FORK:END clerk-sign-in-return
 // SCIENT-FORK:START — a window opened while running in the background is shown once ready.
 import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.ts";
@@ -108,6 +108,9 @@ function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean
   });
 }
 
+// Matches devSupervisedLaunchFlag in apps/desktop/scripts/dev-electron.mjs.
+const DEV_SUPERVISED_LAUNCH_FLAG = "--t3code-dev-supervised";
+
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -161,7 +164,7 @@ export const make = Effect.gen(function* () {
           {
             scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
             host: ElectronProtocol.DESKTOP_HOST,
-            isDevelopment: environment.isDevelopment,
+            port: clerkSignInReturnPort(environment.isDevelopment),
           },
         ),
       // SCIENT-FORK:END clerk-sign-in-return
@@ -269,6 +272,9 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
       });
       handleSecondInstance = (argv) => {
+        // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
+        // window still running must not pull that window forward.
+        if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
         if (
           argv?.some(
             (value) =>

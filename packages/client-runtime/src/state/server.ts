@@ -793,6 +793,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       const {
         environmentThemes: _themes,
         usageLimitSources: _sources,
+        resetActivity: _resets, // SCIENT-FORK
         lastEventLoopStall: _stall,
         hostPressure: _pressure,
         serverTime: _serverTime,
@@ -2275,7 +2276,11 @@ export function createServerEnvironmentAtoms<R, E>(
           workspaceSnapshotsOnDemand: input.workspaceSnapshotsOnDemand ?? true,
           ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
           ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
-          ...(options.omitRefreshedProviders === true ? { omitProviders: true } : {}),
+          // SCIENT-FORK:START — Extensions reads full inventories from the reply itself.
+          ...(options.omitRefreshedProviders === true && input.workspaceSnapshotsOnDemand !== false
+            ? { omitProviders: true }
+            : {}),
+          // SCIENT-FORK:END
           // The held lists are stale or missing, so the cwd snapshot brings the current ones.
           ...(provider?.catalogDigest !== undefined &&
           provider.loadedCatalogDigest !== provider.catalogDigest

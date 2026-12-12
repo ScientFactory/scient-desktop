@@ -27,6 +27,7 @@ const builtIn = (
   connectorIds: [],
 });
 
+// Pair new IDs with artwork in the web client’s extensions/builtInPluginIcons.ts.
 export const BUILT_IN_SCIENT_PLUGINS: ReadonlyArray<ScientPluginSummary> = [
   builtIn({
     pluginId: "scient.sources",

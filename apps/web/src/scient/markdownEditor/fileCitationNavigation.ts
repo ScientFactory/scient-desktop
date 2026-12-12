@@ -105,9 +105,7 @@ export function openFileCitation(
         type: "info",
         title: m(msg("Opening the original workspace file")),
         description: m(
-          msg(
-            "This conversation has moved to another workspace. The original file opens read-only; the saved quote is unchanged.",
-          ),
+          msg("This conversation has moved to another workspace. The saved quote is unchanged."),
         ),
       });
   });

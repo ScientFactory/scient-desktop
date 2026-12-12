@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 // SCIENT-FORK:START — a steer's Scient skill scope follows current settings and native skills.
+import { ProviderTurnAnalytics } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -144,6 +145,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const skillPlanner = yield* ScientSkillSessionPlanner;
     // SCIENT-FORK:START — settings and native skill inventory for a steer's skill scope.
+    const turnAnalytics = yield* ProviderTurnAnalytics;
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     // SCIENT-FORK:END
@@ -527,6 +529,9 @@ export const layer: Layer.Layer<
               return;
           }
           yield* prepared.publish;
+          // SCIENT-FORK: a declined steer can leave this credential in use by the current run.
+          if (prepared.discovery)
+            turnAnalytics.observeSkills?.(run.id, prepared.discovery, "published");
           yield* current.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -582,8 +587,15 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
-          // SCIENT-FORK: the accepted steer carried the skill list, unless it went without it.
+          // SCIENT-FORK:START — only accepted steers count toward discovery.
           if (!catalogDropped) yield* prepared.recordCatalogDelivered;
+          if (prepared.discovery)
+            turnAnalytics.observeSkills?.(
+              run.id,
+              prepared.discovery,
+              catalogDropped ? "dropped" : "delivered",
+            );
+          // SCIENT-FORK:END
         },
         (effect, input) =>
           effect.pipe(

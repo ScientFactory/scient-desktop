@@ -1945,6 +1945,8 @@ export const ServerSettings = Schema.Struct({
   offeredSourceControlProviders: Schema.Record(Schema.String, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  // SCIENT-FORK: the environment owns expiring credits, including when no client is connected.
+  autoUseExpiringResets: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // User-chosen ids preserve rows across edits; undecodable entries round-trip untouched.
   usageLimitSources: Schema.Record(UsageLimitSourceId, UsageLimitSourceConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2715,6 +2717,7 @@ export const ServerSettingsPatch = Schema.Struct({
 
   // Replace whole maps to avoid half-merged driver configs.
   providerInstances: Schema.optionalKey(Schema.Record(ProviderInstanceId, ProviderInstanceConfig)),
+  autoUseExpiringResets: Schema.optionalKey(Schema.Boolean), // SCIENT-FORK
   // Merge per source to avoid racing other edits; null removes an entry.
   usageLimitSources: Schema.optionalKey(
     Schema.Record(UsageLimitSourceId, Schema.NullOr(UsageLimitSourceConfig)),
@@ -2780,6 +2783,7 @@ export function requiredScopesForServerSettingsPatch(
     } else if (
       key === "providers" ||
       key === "providerInstances" ||
+      key === "autoUseExpiringResets" || // SCIENT-FORK
       key === "usageLimitSources" ||
       key === "textGenerators" ||
       key === "secretProviders" ||

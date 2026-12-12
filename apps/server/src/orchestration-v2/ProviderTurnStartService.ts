@@ -3540,8 +3540,15 @@ export const layer: Layer.Layer<
           // SCIENT-FORK:START — the accepted prompt carried the skill list, unless it went without
           // it; a compaction leaves no earlier list in view.
           if (compact) invalidateDeliveredSkillIndex(projection.thread.id);
-          else if (!catalogDropped && !promptless && !goalCommand)
-            yield* preparedSkills.recordCatalogDelivered;
+          else if (!promptless && !goalCommand) {
+            if (!catalogDropped) yield* preparedSkills.recordCatalogDelivered;
+            if (preparedSkills.discovery)
+              turnAnalytics.observeSkills?.(
+                run.id,
+                preparedSkills.discovery,
+                catalogDropped ? "dropped" : "delivered",
+              );
+          }
           // SCIENT-FORK:END
           // Serialize acceptance writes against dropped-terminal restoration so neither overwrites the other.
           yield* inlineDeliveryLock.withPermits(1)(
@@ -3746,7 +3753,14 @@ export const layer: Layer.Layer<
         providerThread: runningProviderThread,
         attempt: runningAttempt,
         attemptId: attempt.id,
-        baseline,
+        baseline: providerSessions.holdForTurnStart(
+          {
+            providerSessionId,
+            providerThreadId: runningProviderThread.id,
+            runOrdinal: runningRun.ordinal,
+          },
+          baseline,
+        ),
         recoverLostNativeSession,
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
         relatedThreadIds: routableSubagents.flatMap((subagent) =>

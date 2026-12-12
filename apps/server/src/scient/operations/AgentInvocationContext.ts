@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 
 export type { OperationCapability } from "@scientfactory/operations";
 
+import type { SkillDiscovery } from "../../telemetry/SkillDiscovery.ts";
 import type { ResolvedThreadWorkspaceBinding } from "../projectScope/WorkspaceBinding.ts";
 
 export interface AgentSkillDescriptor {
@@ -20,6 +21,7 @@ export interface AgentSkillDescriptor {
 export type AgentSkillCatalogStatus = "pending" | "complete" | "incomplete";
 
 export interface AgentSkillScope {
+  readonly discovery?: SkillDiscovery;
   readonly releases: ReadonlyMap<string, SkillRelease>;
   readonly skills: ReadonlyArray<AgentSkillDescriptor>;
   /** Lowercased skill names explicitly turned off for this turn's scope. */

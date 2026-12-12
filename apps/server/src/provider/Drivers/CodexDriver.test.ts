@@ -63,6 +63,21 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(
     Layer.mock(CodexInstallation.CodexInstallation)({
       managedDirectory: "unused-managed-installation",
+      state: Effect.succeed({
+        driver: CodexDriver.driverKind,
+        operationId: null,
+        phase: "idle",
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: null,
+        installedVersion: null,
+        executablePath: null,
+        source: null,
+        canRemove: false,
+        message: null,
+      }),
+      changes: Stream.empty,
+      checkForUpdate: Effect.void,
     }),
   ),
   Layer.provideMerge(Layer.mock(ServerSecretStore.ServerSecretStore)({})),
@@ -132,6 +147,69 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 it.layer(layerTest)("CodexDriver", (it) => {
+  // SCIENT-FORK:START — exercise the real app-server transport using the private driver layer.
+  it.effect(
+    "sends an exact Codex credit and stable request ID only after live account verification",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "codex-expiry-" });
+        const binaryPath = NodePath.join(home, "synthetic-codex");
+        const record = NodePath.join(home, "claim.json");
+        yield* fs.writeFileString(
+          binaryPath,
+          `#!/usr/bin/env node
+const fs = require("node:fs");
+const credit = {id:"expiring",grantedAt:0,status:"available",expiresAt:80,resetType:"codexRateLimits"};
+require("node:readline").createInterface({input:process.stdin}).on("line", line=>{
+ const {id,method,params}=JSON.parse(line);
+ if(id===undefined)return;
+ let result={};
+ if(method==="initialize")result={userAgent:"codex/1.0.0",codexHome:__dirname,platformFamily:"unix",platformOs:"linux"};
+ if(method==="account/rateLimits/read")result={accountId:"workspace",rateLimits:{},rateLimitResetCredits:{availableCount:2,credits:[{...credit,id:"later",expiresAt:80000},credit]}};
+ if(method==="account/rateLimitResetCredit/consume"){
+   fs.appendFileSync(require("node:path").join(__dirname,"claim.json"),JSON.stringify(params));
+   result={outcome:"reset"};
+ }
+ console.log(JSON.stringify({id,result}));
+});
+`,
+        );
+        yield* fs.chmod(binaryPath, 0o755);
+        // Avoid launching the independent health probe while exercising the driver directly.
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-test"),
+          enabled: false,
+          displayName: undefined,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), homePath: home, binaryPath },
+        });
+        const attempt = {
+          accountId: "workspace",
+          requestId: "stable",
+          enabled: Effect.succeed(true),
+          onDispatch: Effect.void,
+          credit: {
+            creditId: "expiring",
+            expiresAt: "1970-01-01T00:01:20.000Z",
+            remaining: 1,
+            kind: "codex" as const,
+          },
+        };
+        const redeem = instance.consumeExpiringReset!;
+        expect(yield* redeem({ ...attempt, accountId: "switched" })).toBe("noCredit");
+        expect(
+          yield* redeem({ ...attempt, credit: { ...attempt.credit, creditId: "already-gone" } }),
+        ).toBe("noCredit");
+        expect(yield* fs.exists(record)).toBe(false);
+        expect(yield* redeem(attempt)).toBe("reset");
+        expect(yield* fs.readFileString(record)).toBe(
+          yield* encodeCredentials({ creditId: "expiring", idempotencyKey: "stable" }),
+        );
+      }),
+    { skip: windowsHost },
+  );
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — managed Codex authentication is not enabled in Scient.
   it.effect.each([true, false])(
     "rejects deferred managed authentication before credentials, installation, or process access (enabled=%s)",
@@ -390,6 +468,79 @@ it.layer(layerTest)("CodexDriver", (it) => {
   it.effect.each(["unchanged", "during-probe"] as const)(
     "managed catalog keeps its account label and token together: %s",
     checkManagedAccount,
+  );
+
+  // regression: the sidebar Update button and "Check for updates" read versionAdvisory.
+  it.effect("an outdated managed Codex reports the offered release as an update", () =>
+    Effect.gen(function* () {
+      const installation = yield* CodexInstallation.CodexInstallation;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const executable = {
+        executablePath: "/managed/tools/codex/0.166.0/bin/codex",
+        managedVersionDirectory: "/managed/tools/codex/0.166.0",
+        source: "managed" as const,
+        version: "0.166.0",
+      };
+      const installState = {
+        driver: CodexDriver.driverKind,
+        operationId: null,
+        phase: "succeeded" as const,
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: "0.177.3",
+        installedVersion: "0.166.0",
+        executablePath: executable.executablePath,
+        source: "managed" as const,
+        canRemove: true,
+        message: null,
+      };
+      // SCIENT-FORK: exercise the managed provider directly, as in the catalog test above.
+      const instance = yield* makeManagedCodexProvider({
+        instanceId: ProviderInstanceId.make("outdated-managed"),
+        displayName: "Codex (managed)",
+        enabled: true,
+        environment: [],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          setupMode: "managed",
+          homePath: NodePath.join(serverConfig.stateDir, "outdated-managed-home"),
+        },
+      }).pipe(
+        Effect.provideService(
+          CodexInstallation.CodexInstallation,
+          CodexInstallation.CodexInstallation.of({
+            ...installation,
+            managedDirectory: "/managed/tools/codex",
+            resolve: () => Effect.succeed(executable),
+            acquire: () => Effect.succeed(executable),
+            state: Effect.succeed(installState),
+            changes: Stream.make(installState),
+            checkForUpdate: Effect.void,
+          }),
+        ),
+        Effect.provideService(
+          ServerSecretStore.ServerSecretStore,
+          ServerSecretStore.ServerSecretStore.of({
+            get: () => Effect.succeedNone,
+            set: () => Effect.void,
+            remove: () => Effect.void,
+            create: () => Effect.die("unused"),
+            getOrCreateRandom: () => Effect.die("unused"),
+          }),
+        ),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      );
+
+      const snapshot = yield* instance.snapshot.refresh;
+      expect(snapshot.version).toBe("0.166.0");
+      expect(snapshot.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        currentVersion: "0.166.0",
+        latestVersion: "0.177.3",
+        canUpdate: true,
+        updateCommand: null,
+      });
+    }).pipe(Effect.scoped),
   );
 
   it.effect.skipIf(windowsHost)(

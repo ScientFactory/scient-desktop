@@ -112,7 +112,8 @@ WSL support also requires passing the Linux CLI archive via `--wsl-runtime`; see
 
 Where Scient differs from the T3 text above:
 
-- **Remotes.** `origin` is `ScientFactory/scient-desktop` on GitHub; the official T3 repository is
+- **Remotes.** Clone `https://github.com/ScientFactory/scient-desktop.git`, not the T3 URL in
+  First checkout. `origin` is `ScientFactory/scient-desktop` on GitHub; the official T3 repository is
   the fetch-only `upstream` remote with push URL `DISABLED`. Do not point either at the forge
   mirror: it helps read-only upstream research but carries none of Scient's issues, reviews, CI or
   release authority ([AGENTS.md](../../AGENTS.md#git-upstream-and-delivery)).
@@ -138,6 +139,6 @@ Where Scient differs from the T3 text above:
   support lives in `*.testkit.ts` modules, outside product brand checks. Before concurrent desktop
   suites, run `pnpm --filter @t3tools/desktop exec install-electron` so workers do not race
   Electron's lazy installer.
-- **Final gate.** Scient's local verification gate is in [AGENTS.md](../../AGENTS.md#verification);
-  hosted CI lanes, shards and selectors are in [CI gates](../internals/ci.md). Release signing
+- **Checks.** What to run locally is in [AGENTS.md](../../AGENTS.md#verification); hosted CI
+  lanes, shards and selectors are in [CI gates](../internals/ci.md). Release signing
   and WSL payloads follow the [Scient release runbook](./scient-release.md).

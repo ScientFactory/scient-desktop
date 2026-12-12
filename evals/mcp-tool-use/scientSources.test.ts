@@ -38,7 +38,7 @@ type Turn = (seen: ReadonlyArray<Seen>) => ReadonlyArray<Call> | string;
 
 const tool =
   (name: string) =>
-  (input: unknown = {}): Call => [`mcp__t3-code__scient_sources_${name}`, input];
+  (input: unknown = {}): Call => [`mcp__scient__scient_sources_${name}`, input];
 const list = tool("list");
 const get = tool("get");
 const update = tool("update");

@@ -501,6 +501,10 @@ function materializeScientMuseRequests(
           RECORDED_MUSE_PULL_REQUEST_LINKING_INSTRUCTIONS,
           SCIENT_PULL_REQUEST_LINKING_INSTRUCTIONS,
         )
+        .replace(
+          "For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call unwatch_pull_request on any PR you watch. When pull_request_* tools are listed, use them, ci_logs and ci_rerun for PRs and checks, not forge CLIs, unless the user asks.",
+          "For PR waits including CI, use watch_pull_request last unless already watching. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. When monitoring ends, unwatch_pull_request. Prefer Scient PR/CI tools, others if better.",
+        )
         .replace("you are running in T3 Code through ", "you are running in Scient through ")
         .replace("open it in T3 Code's files viewer.", "open it in Scient's files viewer.")
         .replace("When the t3-code MCP server exposes ", "When the Scient MCP server exposes ")

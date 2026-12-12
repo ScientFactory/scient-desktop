@@ -32,6 +32,7 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 // SCIENT-FORK:START — saves, creates, renames and the open-file watch.
+import { workspaceEntryDisposition } from "../scient/workspace/WorkspaceEntryPolicy.ts";
 import { isInSourceFileStore } from "../scient/sources/sourceFileStore.ts";
 import {
   isNodeError,
@@ -208,19 +209,21 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
-    // SCIENT-FORK:START viewer-only reads outside the workspace.
-    /** Viewer-only reads may follow absolute paths, escaping relatives and symlinks read-only.
-     * Project processing and mutations must use contained reads. */
+    // SCIENT-FORK:START — only the authenticated file viewer can request a host edit.
     readonly viewFile: (
       input: ProjectReadFileInput,
+      hostEditing?: boolean,
     ) => Effect.Effect<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
     // SCIENT-FORK:END
-    /** Writes inside a known workspace only. */
+    /** By default writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
+      // SCIENT-FORK:START — opt in only for a Files save with host authority.
+      hostEditing?: boolean,
+      // SCIENT-FORK:END
     ) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
@@ -854,9 +857,53 @@ export const make = Effect.gen(function* () {
         ),
     );
   });
+  const protectedHostFile = (file: string) => {
+    const segments = file.split(path.sep);
+    return (
+      isNetworkPath(file) ||
+      workspaceEntryDisposition(file).mutation === "owner" ||
+      segments.some(
+        (part, index) =>
+          (part === ".scient" || part === ".scient-next") &&
+          workspaceEntryDisposition(segments.slice(index).join("/")).mutation === "owner",
+      ) ||
+      isInSourceFileStore(file)
+    );
+  };
+  // A Files save may replace one existing file. Its parent never becomes a known workspace.
+  const externalEditTarget = Effect.fn("WorkspaceFileSystem.externalEditTarget")(function* (
+    input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
+  ) {
+    const name = input.relativePath;
+    if (!path.isAbsolute(name) || isNetworkPath(name)) return null;
+    const file = path.resolve(name);
+    if (protectedHostFile(file) || (yield* isServerInternalPath(file))) return null;
+    const canonical = yield* Effect.promise(async () => {
+      try {
+        // Allow directory aliases such as macOS /tmp, but never replace a symbolic link.
+        if (!(await NodeFSP.lstat(file)).isFile()) return null;
+        const root = await realpathWithFallback(path.resolve(input.cwd));
+        const resolved = await realpathWithFallback(file);
+        if (
+          isInsideRealRoot(root, resolved) ||
+          protectedHostFile(resolved) ||
+          (await isInGitFolder(resolved)) ||
+          (resolved !== file && (await isInGitFolder(file)))
+        )
+          return null;
+        await NodeFSP.access(resolved, NodeFS.constants.R_OK | NodeFS.constants.W_OK);
+        return resolved;
+      } catch {
+        return null;
+      }
+    });
+    if (canonical === null || (canonical !== file && (yield* isServerInternalPath(canonical))))
+      return null;
+    return { cwd: path.dirname(canonical), relativePath: path.basename(canonical) };
+  });
   const viewFile: WorkspaceFileSystem["Service"]["viewFile"] = Effect.fn(
     "WorkspaceFileSystem.viewFile",
-  )(function* (input) {
+  )(function* (input, hostEditing = false) {
     yield* assertNetworkPathWithinRoot(input);
     const hostPath = yield* toHostPath(input.relativePath);
     const rootExists = yield* fileSystem.exists(input.cwd).pipe(
@@ -873,7 +920,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (!rootExists) return yield* readResolvedFile(input, "view", hostPath);
-    return yield* withSettledWorkspaceRead(
+    const result = yield* withSettledWorkspaceRead(
       { ...input, relativePath: hostPath },
       (attention, settlement) =>
         readResolvedFile(input, "view", hostPath).pipe(
@@ -885,6 +932,17 @@ export const make = Effect.gen(function* () {
           ),
         ),
     );
+    if (
+      hostEditing &&
+      result.outsideWorkspace &&
+      !result.truncated &&
+      result.revision !== PROJECT_MISSING_FILE_REVISION &&
+      (yield* knownWorkspaces.assertContains(path.resolve(input.cwd)).pipe(Effect.isSuccess)) &&
+      (yield* externalEditTarget(input))
+    ) {
+      return { ...result, readOnly: false };
+    }
+    return result;
   });
   // SCIENT-FORK:END
 
@@ -1053,8 +1111,16 @@ export const make = Effect.gen(function* () {
   const bomDecisions = new Map<string, boolean>();
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
-    const target = yield* assertWritableTarget(input);
+  )(function* (input, hostEditing = false) {
+    const external = hostEditing && path.isAbsolute(input.relativePath);
+    if (external) yield* knownWorkspaces.assertContains(path.resolve(input.cwd));
+    const target = external ? yield* externalEditTarget(input) : yield* assertWritableTarget(input);
+    if (!target || (external && (!input.expectedRevision || input.createOnly))) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
     const { realTargetPath } = yield* resolveWriteTarget(target);
     const decided = input.mutationId === undefined ? undefined : bomDecisions.get(input.mutationId);
     const replacesFile =
@@ -1071,7 +1137,8 @@ export const make = Effect.gen(function* () {
       if (bomDecisions.size > 512) bomDecisions.delete(bomDecisions.keys().next().value!);
     }
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
-    return yield* mutations.writeFile({ ...input, ...target, contents });
+    const saved = yield* mutations.writeFile({ ...input, ...target, contents });
+    return external ? { ...saved, relativePath: input.relativePath } : saved;
   });
   const createBinaryFile: WorkspaceFileSystem["Service"]["createBinaryFile"] = (input) =>
     assertWritableTarget(input).pipe(

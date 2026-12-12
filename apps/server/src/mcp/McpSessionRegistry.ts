@@ -141,6 +141,7 @@ const copySkillScope = (
 ): McpInvocationContext.McpScientSkillScope => ({
   // Values are immutable SkillRelease snapshots. Preserve their object
   // identity because verified resource bytes are bound to the exact snapshot.
+  ...(skillScope.discovery ? { discovery: skillScope.discovery } : {}),
   ...(skillScope.catalog ? { catalog: { ...skillScope.catalog } } : {}),
   ...(skillScope.disabledSkillNames
     ? { disabledSkillNames: new Set(skillScope.disabledSkillNames) }

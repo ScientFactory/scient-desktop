@@ -70,6 +70,7 @@ function uniqueBatch(
 
 /** Convert locally, then admit and commit the entire batch against the current draft. */
 export async function stageComposerAttachmentBatch(input: {
+  readonly resize?: boolean;
   readonly images: ReadonlyArray<StagedComposerImage>;
   readonly files: ReadonlyArray<ComposerFileAttachment>;
   readonly readExisting: () => ReadonlyArray<AttachmentFacts>;
@@ -109,10 +110,9 @@ export async function stageComposerAttachmentBatch(input: {
   const errors = new Map<string, string>();
   for (const { id, file } of input.images) {
     if (!input.isImageWanted(id)) continue;
-    const prepared = await prepareImageForAttachment(
-      file,
-      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-    ).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+    const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+      resize: input.resize ?? true,
+    }).catch(() => ({ ok: false, reason: "unreadable" }) as const);
     if (!input.isImageWanted(id)) continue;
     if (!prepared.ok) {
       errors.set(

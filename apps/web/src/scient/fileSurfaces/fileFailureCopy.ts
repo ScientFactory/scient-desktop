@@ -193,14 +193,8 @@ export function refreshFailureNoticeCopy(
   }
 }
 
-/**
- * The one line shown above a file that can be viewed but not edited. It names
- * the reason when the environment gave it: the file lives outside the project.
- */
-export function readOnlyNotice(outsideWorkspace: boolean, resolve: MessageResolver = m): string {
-  return outsideWorkspace
-    ? resolve(msg("This file is read-only because it is outside this project."))
-    : resolve(msg("This file is read-only in Files."));
+export function readOnlyNotice(resolve: MessageResolver = m): string {
+  return resolve(msg("This file is read-only in Files."));
 }
 
 export type MediaFailureKind = "image" | "audio" | "video" | "document";

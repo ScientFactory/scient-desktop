@@ -365,13 +365,21 @@
   },
   {
     "key": "azure",
-    "names": ["azure", "azure-cosmos-db-assistant", "azure-sql-developer"],
+    "names": ["azure-cosmos-db-assistant", "azure-sql-developer"],
     "website": "https://azure.microsoft.com",
     "source": {
-      "kind": "website",
-      "url": "https://azure.microsoft.com/favicon.ico"
-    },
-    "omitted": "Official site supplied the Microsoft corporate mark rather than an Azure-specific mark; rejected to avoid a wrong logo."
+      "kind": "gilbarbara/logos",
+      "url": "repo:scripts/brand-icon-sources/azure.svg",
+      "brandSource": "https://raw.githubusercontent.com/gilbarbara/logos/main/logos/microsoft-azure.svg",
+      "licenseNote": "gilbarbara/logos: CC0-1.0; trademarks remain with their owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "licenseUrl": "https://github.com/gilbarbara/logos/blob/main/LICENSE.txt",
+      "sourceWidth": 256,
+      "sourceHeight": 242,
+      "sourceFormat": "svg",
+      "outputBytes": 3330
+    }
   },
   {
     "key": "base44",
@@ -401,6 +409,22 @@
       "sourceHeight": 180,
       "sourceFormat": "png",
       "outputBytes": 2318
+    }
+  },
+  {
+    "key": "bigquery",
+    "names": ["google bigquery", "bigquery-data-analytics"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/bigquery.png",
+      "brandSource": "https://www.gstatic.com/cloud/images/navigation/bigquery.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 512,
+      "sourceHeight": 512,
+      "sourceFormat": "png",
+      "outputBytes": 4370
     }
   },
   {
@@ -624,22 +648,24 @@
   },
   {
     "key": "chrome-devtools",
-    "names": ["chrome devtools", "chrome-devtools-mcp", "modern-web-guidance"],
+    "names": [
+      "chrome devtools",
+      "chrome-devtools-mcp",
+      "chrome-devtools-plugin",
+      "Chrome DevTools"
+    ],
     "website": "https://developer.chrome.com",
     "source": {
-      "kind": "simple-icons",
-      "url": "https://cdn.jsdelivr.net/npm/simple-icons@16.36.0/icons/googlechrome.svg",
-      "licenseNote": "Simple Icons 16.36.0: CC0-1.0; trademarks remain with their owners.",
-      "color": "#4285F4",
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/chrome-devtools.svg",
+      "brandSource": "https://www.gstatic.com/images/branding/productlogos/chrome/v7/192px.svg",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
       "mode": "mark",
-      "background": "#ffffff",
-      "licenseUrl": "https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md",
-      "brandSource": "https://www.google.com/chrome",
       "rendering": "mark",
-      "sourceWidth": 24,
-      "sourceHeight": 24,
+      "sourceWidth": 192,
+      "sourceHeight": 192,
       "sourceFormat": "svg",
-      "outputBytes": 4536
+      "outputBytes": 4694
     }
   },
   {
@@ -878,6 +904,93 @@
     }
   },
   {
+    "key": "codex-plugin-codex-security",
+    "names": [],
+    "source": {
+      "kind": "codex-plugin",
+      "url": "repo:scripts/brand-icon-sources/codex-plugin-codex-security.png",
+      "brandSource": "OpenAI codex-security plugin Plugin_1e648473be9c8191a91ac3947151af55 assets/logo.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 360,
+      "sourceHeight": 360,
+      "sourceFormat": "png",
+      "outputBytes": 4804
+    },
+    "codexRemoteId": "Plugin_1e648473be9c8191a91ac3947151af55"
+  },
+  {
+    "key": "codex-plugin-creative-production",
+    "names": [],
+    "source": {
+      "kind": "codex-plugin",
+      "url": "repo:scripts/brand-icon-sources/codex-plugin-creative-production.png",
+      "brandSource": "OpenAI creative-production plugin Plugin_9e6ca248b5248191ac8c599038990ad9 assets/logo.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "tile",
+      "rendering": "tile",
+      "sourceWidth": 360,
+      "sourceHeight": 360,
+      "sourceFormat": "png",
+      "outputBytes": 6420,
+      "trimFrame": true
+    },
+    "codexRemoteId": "Plugin_9e6ca248b5248191ac8c599038990ad9"
+  },
+  {
+    "key": "codex-plugin-data-analytics",
+    "names": [],
+    "source": {
+      "kind": "codex-plugin",
+      "url": "repo:scripts/brand-icon-sources/codex-plugin-data-analytics.png",
+      "brandSource": "OpenAI data-analytics plugin Plugin_fc9843a6fb34819195d6c7802398a8a7 assets/datascience.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "tile",
+      "rendering": "tile",
+      "sourceWidth": 360,
+      "sourceHeight": 360,
+      "sourceFormat": "png",
+      "outputBytes": 3354,
+      "trimFrame": true
+    },
+    "codexRemoteId": "Plugin_fc9843a6fb34819195d6c7802398a8a7"
+  },
+  {
+    "key": "codex-plugin-product-design",
+    "names": [],
+    "source": {
+      "kind": "codex-plugin",
+      "url": "repo:scripts/brand-icon-sources/codex-plugin-product-design.png",
+      "brandSource": "OpenAI product-design plugin Plugin_fa77aec24fc08191bc6e57f377126d76 assets/logo.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "tile",
+      "rendering": "tile",
+      "sourceWidth": 360,
+      "sourceHeight": 360,
+      "sourceFormat": "png",
+      "outputBytes": 7046
+    },
+    "codexRemoteId": "Plugin_fa77aec24fc08191bc6e57f377126d76"
+  },
+  {
+    "key": "codex-plugin-sales",
+    "names": [],
+    "source": {
+      "kind": "codex-plugin",
+      "url": "repo:scripts/brand-icon-sources/codex-plugin-sales.png",
+      "brandSource": "OpenAI sales plugin Plugin_af5b4b796b588191b3f2c610aa093799 directory logo",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "tile",
+      "rendering": "tile",
+      "sourceWidth": 360,
+      "sourceHeight": 360,
+      "sourceFormat": "png",
+      "outputBytes": 5120
+    },
+    "codexRemoteId": "Plugin_af5b4b796b588191b3f2c610aa093799"
+  },
+  {
     "key": "codspeed",
     "names": ["codspeed"],
     "website": "https://codspeed.io",
@@ -1041,6 +1154,22 @@
     }
   },
   {
+    "key": "data-agent-kit",
+    "names": ["data-agent-kit-plugin", "Data Agent Kit"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/data-agent-kit.svg",
+      "brandSource": "https://www.gstatic.com/antigravity/plugins/dak/assets/logo.svg?v=057413350267",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 512,
+      "sourceHeight": 512,
+      "sourceFormat": "svg",
+      "outputBytes": 3350
+    }
+  },
+  {
     "key": "databricks",
     "names": ["databricks"],
     "website": "https://developers.databricks.com",
@@ -1056,6 +1185,22 @@
       "sourceHeight": 276,
       "sourceFormat": "svg",
       "outputBytes": 6986
+    }
+  },
+  {
+    "key": "datacite",
+    "names": ["datacite (community)"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/datacite.png",
+      "brandSource": "https://github.com/datacite.png?size=512 (symbol above wordmark)",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 210,
+      "sourceHeight": 158,
+      "sourceFormat": "png",
+      "outputBytes": 3072
     }
   },
   {
@@ -1276,6 +1421,23 @@
     }
   },
   {
+    "key": "earthquakes",
+    "names": ["earthquakes usgs/emsc", "earthquakes usgs/emsc (community)"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/earthquakes.svg",
+      "brandSource": "https://earthquake.usgs.gov/theme/hazdev/DrupalVisID/images/usgs.svg (wave symbol on USGS green)",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "background": "#ffffff",
+      "sourceWidth": 581,
+      "sourceHeight": 606,
+      "sourceFormat": "svg",
+      "outputBytes": 4394
+    }
+  },
+  {
     "key": "ensembl-community",
     "names": ["Ensembl", "Ensembl (community)"],
     "website": "https://www.ensembl.org",
@@ -1345,6 +1507,22 @@
       "sourceHeight": 231,
       "sourceFormat": "svg",
       "outputBytes": 2250
+    }
+  },
+  {
+    "key": "faostat",
+    "names": ["faostat (community)"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/faostat.svg",
+      "brandSource": "https://www.fao.org/faostat/en/src/images/logo/FAO-logo.svg",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 257,
+      "sourceHeight": 261,
+      "sourceFormat": "svg",
+      "outputBytes": 10094
     }
   },
   {
@@ -1452,6 +1630,39 @@
     "website": "https://fireflies.ai"
   },
   {
+    "key": "flutter",
+    "names": ["Dart and Flutter"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/flutter.svg",
+      "brandSource": "https://www.gstatic.com/images/branding/productlogos/flutter/v6/192px.svg",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 192,
+      "sourceHeight": 192,
+      "sourceFormat": "svg",
+      "outputBytes": 2552
+    }
+  },
+  {
+    "key": "fred",
+    "names": [],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/fred.svg",
+      "brandSource": "https://fred.stlouisfed.org/images/FRED_Logo_for_Waffle.svg (chart paths without the outer frame)",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "background": "#ffffff",
+      "sourceWidth": 51,
+      "sourceHeight": 51,
+      "sourceFormat": "svg",
+      "outputBytes": 4634
+    }
+  },
+  {
     "key": "fullstory",
     "names": ["fullstory"],
     "website": "https://www.fullstory.com",
@@ -1497,6 +1708,22 @@
       "sourceHeight": 180,
       "sourceFormat": "png",
       "outputBytes": 1520
+    }
+  },
+  {
+    "key": "gemini-api",
+    "names": ["Gemini API"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/gemini-api.png",
+      "brandSource": "https://www.gstatic.com/images/branding/productlogos/gemini_2026/v1/web-96dp/logo_gemini_2026_color_2x_web_96dp.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 192,
+      "sourceHeight": 192,
+      "sourceFormat": "png",
+      "outputBytes": 2604
     }
   },
   {
@@ -1594,18 +1821,16 @@
     "names": [
       "alloydb",
       "alloydb-omni",
-      "bigquery-data-analytics",
       "cloud-sql-mysql",
       "cloud-sql-postgresql",
       "cloud-sql-sqlserver",
-      "data-agent-kit",
       "dataproc",
       "firestore-native",
       "google cloud",
       "google-cloud-storage",
       "knowledge-catalog",
-      "looker",
-      "spanner"
+      "spanner",
+      "google-cloud-developer"
     ],
     "website": "https://cloud.google.com",
     "source": {
@@ -1620,6 +1845,22 @@
       "sourceHeight": 800,
       "sourceFormat": "svg",
       "outputBytes": 3262
+    }
+  },
+  {
+    "key": "google-docs",
+    "names": ["gdocs", "Google Docs"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/google-docs.svg",
+      "brandSource": "https://www.gstatic.com/images/branding/productlogos/docs_2026/v2/web/192px.svg",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 192,
+      "sourceHeight": 192,
+      "sourceFormat": "svg",
+      "outputBytes": 1958
     }
   },
   {
@@ -1641,6 +1882,54 @@
       "sourceFormat": "jpeg",
       "outputBytes": 3410,
       "glassEdge": true
+    }
+  },
+  {
+    "key": "google-maps-platform",
+    "names": ["google_maps_platform", "Google Maps Platform"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/google-maps-platform.png",
+      "brandSource": "https://www.gstatic.com/images/branding/productlogos/maps_2025/v1/web-96dp/logo_maps_2025_color_2x_web_96dp.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 192,
+      "sourceHeight": 192,
+      "sourceFormat": "png",
+      "outputBytes": 3020
+    }
+  },
+  {
+    "key": "google-sheets",
+    "names": ["gsheets", "Google Sheets"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/google-sheets.svg",
+      "brandSource": "https://www.gstatic.com/images/branding/productlogos/sheets_2026/v2/web/192px.svg",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 192,
+      "sourceHeight": 192,
+      "sourceFormat": "svg",
+      "outputBytes": 2020
+    }
+  },
+  {
+    "key": "google-slides",
+    "names": ["gslides", "Google Slides"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/google-slides.svg",
+      "brandSource": "https://www.gstatic.com/images/branding/productlogos/slides_2026/v2/web/192px.svg",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 192,
+      "sourceHeight": 192,
+      "sourceFormat": "svg",
+      "outputBytes": 2436
     }
   },
   {
@@ -1861,6 +2150,23 @@
       "sourceHeight": 180,
       "sourceFormat": "png",
       "outputBytes": 2740
+    }
+  },
+  {
+    "key": "icloud-calendar",
+    "names": [],
+    "source": {
+      "kind": "chatgpt-app",
+      "url": "repo:scripts/brand-icon-sources/icloud-calendar.png",
+      "brandSource": "OpenAI iCloud Calendar listing plugin_connector_6a99cb684648819088fe4d6a0e373614",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "tile",
+      "rendering": "tile",
+      "background": "#ffffff",
+      "sourceWidth": 512,
+      "sourceHeight": 512,
+      "sourceFormat": "png",
+      "outputBytes": 2482
     }
   },
   {
@@ -2154,6 +2460,22 @@
     }
   },
   {
+    "key": "looker",
+    "names": ["Looker"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/looker.svg",
+      "brandSource": "https://www.gstatic.com/antigravity/plugins/looker/assets/logo.svg?v=dd9ffd6d5c61",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 200,
+      "sourceHeight": 200,
+      "sourceFormat": "svg",
+      "outputBytes": 3854
+    }
+  },
+  {
     "key": "lovable",
     "names": ["lovable"],
     "website": "https://lovable.dev",
@@ -2357,6 +2679,22 @@
       "sourceHeight": 24,
       "sourceFormat": "svg",
       "outputBytes": 4282
+    }
+  },
+  {
+    "key": "modern-web-guidance",
+    "names": ["modern-web-guidance-plugin", "Modern Web Guidance"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/modern-web-guidance.svg",
+      "brandSource": "https://www.gstatic.com/antigravity/plugins/modern-web-guidance-plugin/assets/logo.svg?v=60a9c11e4177",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 256,
+      "sourceHeight": 256,
+      "sourceFormat": "svg",
+      "outputBytes": 4020
     }
   },
   {
@@ -2958,6 +3296,22 @@
     }
   },
   {
+    "key": "pubchem",
+    "names": ["pubchem (community)"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/pubchem.png",
+      "brandSource": "https://pubchem.ncbi.nlm.nih.gov/pcfe/favicon/apple-touch-icon.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 180,
+      "sourceHeight": 180,
+      "sourceFormat": "png",
+      "outputBytes": 4860
+    }
+  },
+  {
     "key": "pubmed",
     "names": ["PubMed"],
     "website": "https://pubmed.ncbi.nlm.nih.gov",
@@ -3430,9 +3784,22 @@
   },
   {
     "key": "serena",
-    "names": ["serena"],
+    "names": [],
     "website": "https://oraios.github.io/serena",
-    "omitted": "No usable vendor icon could be retrieved from the official site."
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/serena.png",
+      "brandSource": "https://raw.githubusercontent.com/oraios/serena/1d7a441269972ab66590696bb29aaa02b4066e9d/src/serena/resources/dashboard/serena-icon-1024-mac.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "tile",
+      "rendering": "tile",
+      "trimFrame": true,
+      "background": "#eca859",
+      "sourceWidth": 1024,
+      "sourceHeight": 1024,
+      "sourceFormat": "png",
+      "outputBytes": 2964
+    }
   },
   {
     "key": "servicenow",
@@ -3725,6 +4092,22 @@
       "sourceHeight": 30,
       "sourceFormat": "svg",
       "outputBytes": 3568
+    }
+  },
+  {
+    "key": "superpowers",
+    "names": [],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/superpowers.png",
+      "brandSource": "https://github.com/obra/superpowers/blob/main/assets/app-icon.png",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 2134,
+      "sourceHeight": 2134,
+      "sourceFormat": "png",
+      "outputBytes": 2400
     }
   },
   {
@@ -4228,6 +4611,22 @@
       "sourceHeight": 222,
       "sourceFormat": "svg",
       "outputBytes": 3060
+    }
+  },
+  {
+    "key": "world-bank",
+    "names": ["world bank", "world bank data360"],
+    "source": {
+      "kind": "official",
+      "url": "repo:scripts/brand-icon-sources/world-bank.png",
+      "brandSource": "https://github.com/worldbank.png?size=512",
+      "licenseNote": "Artwork identifies its service. Trademarks remain with their respective owners.",
+      "mode": "mark",
+      "rendering": "mark",
+      "sourceWidth": 460,
+      "sourceHeight": 460,
+      "sourceFormat": "png",
+      "outputBytes": 8210
     }
   },
   {

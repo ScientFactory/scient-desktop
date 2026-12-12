@@ -140,6 +140,7 @@ import {
   encodeSparseServerSettings,
   serverProviderCheckStamps,
   serverProviderDeltas,
+  type ResetActivity, // SCIENT-FORK
   type UsageLimitSourceSnapshot,
   usageLimitSourceCheckStamps,
   type FilesystemBrowseFailure,
@@ -831,6 +832,7 @@ const withConfigDeltas = (
   Stream.mapAccum(
     () => ({
       providers: sentProviders,
+      resetActivity: undefined as ResetActivity | undefined, // SCIENT-FORK
       usageLimitSources: undefined as ReadonlyArray<UsageLimitSourceSnapshot> | undefined,
     }),
     (
@@ -839,6 +841,7 @@ const withConfigDeltas = (
     ): readonly [
       {
         readonly providers: ReadonlyArray<ServerProvider>;
+        readonly resetActivity: ResetActivity | undefined; // SCIENT-FORK
         readonly usageLimitSources: ReadonlyArray<UsageLimitSourceSnapshot> | undefined;
       },
       ReadonlyArray<ServerConfigStreamEvent>,
@@ -878,9 +881,10 @@ const withConfigDeltas = (
           return [{ ...state, providers }, [event]];
         }
         case "usageLimitSourcesUpdated": {
-          const { sources } = event.payload;
+          const { sources, resetActivity } = event.payload;
           if (
             options.checkStampDeltas &&
+            sameJsonValue(state.resetActivity, resetActivity) && // SCIENT-FORK
             state.usageLimitSources !== undefined &&
             sameUsageLimitSourcesIgnoringCheckedAt(state.usageLimitSources, sources)
           ) {
@@ -898,7 +902,7 @@ const withConfigDeltas = (
                   ],
             ];
           }
-          return [{ ...state, usageLimitSources: sources }, [event]];
+          return [{ ...state, usageLimitSources: sources, resetActivity }, [event]];
         }
         default:
           return [state, [event]];
@@ -2423,6 +2427,12 @@ export const layerWsRpc = (
         currentSession.scopes.includes(AuthTerminalOperateScope)
           ? "permitted"
           : "request-not-permitted";
+      // SCIENT-FORK:START — a workspace-only write grant cannot replace arbitrary host files.
+      const hostEditing =
+        projectCommands === "permitted" &&
+        currentSession.scopes.includes(AuthFilesystemReadScope) &&
+        currentSession.scopes.includes(AuthFilesystemWriteScope);
+      // SCIENT-FORK:END
       const authorizeEffect = <A, E, R>(
         requiredScope: AuthEnvironmentScope,
         effect: Effect.Effect<A, E, R>,
@@ -4695,9 +4705,9 @@ export const layerWsRpc = (
         [WS_METHODS.projectsReadFile]: (input) =>
           observeRpcEffect(
             WS_METHODS.projectsReadFile,
-            // The viewer's read: a file is shown wherever it lives, read-only
-            // outside the project. Every other feature reads with readFile.
-            workspaceFileSystem.viewFile(input).pipe(
+            // SCIENT-FORK:START — only Files may request editing outside the project.
+            workspaceFileSystem.viewFile(input, hostEditing).pipe(
+              // SCIENT-FORK:END
               Effect.map((result) => ({
                 ...result,
                 readOnly:
@@ -4724,40 +4734,51 @@ export const layerWsRpc = (
           observeRpcEffect(
             WS_METHODS.projectsWriteFile,
             Effect.gen(function* () {
-              const target = yield* workspaceFileSystem.inspectWriteTarget(input).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProjectWriteFileError({
-                      cwd: input.cwd,
-                      relativePath: input.relativePath,
-                      ...(input.mutationId === undefined ? {} : { mutationId: input.mutationId }),
-                      ...projectFileFailureContext(cause),
-                      cause,
-                    }),
-                ),
-              );
-              const requestedDisposition = workspaceEntryDisposition(target.relativePath);
-              const canonicalDisposition = workspaceEntryDisposition(target.canonicalRelativePath);
-              if (
-                target.traversesSymlink ||
-                requestedDisposition.mutation === "owner" ||
-                canonicalDisposition.mutation === "owner"
-              ) {
-                return yield* new ProjectWriteFileError({
-                  cwd: input.cwd,
-                  relativePath: target.relativePath,
-                  ...(input.mutationId === undefined ? {} : { mutationId: input.mutationId }),
-                  failure: "read_only_in_files",
-                });
+              // SCIENT-FORK:START — external saves check the full host path in WorkspaceFileSystem.
+              const external = hostEditing && (yield* Path.Path).isAbsolute(input.relativePath);
+              if (!external) {
+                const target = yield* workspaceFileSystem.inspectWriteTarget(input).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProjectWriteFileError({
+                        cwd: input.cwd,
+                        relativePath: input.relativePath,
+                        ...(input.mutationId === undefined ? {} : { mutationId: input.mutationId }),
+                        ...projectFileFailureContext(cause),
+                        cause,
+                      }),
+                  ),
+                );
+                const requestedDisposition = workspaceEntryDisposition(target.relativePath);
+                const canonicalDisposition = workspaceEntryDisposition(
+                  target.canonicalRelativePath,
+                );
+                if (
+                  target.traversesSymlink ||
+                  requestedDisposition.mutation === "owner" ||
+                  canonicalDisposition.mutation === "owner"
+                ) {
+                  return yield* new ProjectWriteFileError({
+                    cwd: input.cwd,
+                    relativePath: target.relativePath,
+                    ...(input.mutationId === undefined ? {} : { mutationId: input.mutationId }),
+                    failure: "read_only_in_files",
+                  });
+                }
               }
-              return yield* workspaceFileSystem.writeFile(input).pipe(
+              return yield* workspaceFileSystem.writeFile(input, external).pipe(
+                // SCIENT-FORK:END
                 Effect.mapError(
                   (cause) =>
                     new ProjectWriteFileError({
                       cwd: input.cwd,
                       relativePath: input.relativePath,
                       ...(input.mutationId === undefined ? {} : { mutationId: input.mutationId }),
-                      ...projectFileFailureContext(cause),
+                      // SCIENT-FORK:START — a host save can lose admission after the file opens.
+                      ...(external && cause._tag === "WorkspacePathOutsideRootError"
+                        ? { failure: "read_only_in_files" as const }
+                        : projectFileFailureContext(cause)),
+                      // SCIENT-FORK:END
                       cause,
                     }),
                 ),
@@ -5306,12 +5327,14 @@ export const layerWsRpc = (
                   : Stream.empty;
               const usageLimitSourceUpdates =
                 input.usageLimitSources === true
-                  ? usageLimitSources.streamChanges.pipe(
-                      Stream.map((sources) => ({
+                  ? Stream.zipLatestWith(
+                      usageLimitSources.streamChanges,
+                      usageLimitSources.resetActivity,
+                      (sources, resetActivity) => ({
                         version: 1 as const,
                         type: "usageLimitSourcesUpdated" as const,
-                        payload: { sources },
-                      })),
+                        payload: { sources, ...(resetActivity.length ? { resetActivity } : {}) },
+                      }),
                     )
                   : Stream.empty;
               const hostPressureUpdates =

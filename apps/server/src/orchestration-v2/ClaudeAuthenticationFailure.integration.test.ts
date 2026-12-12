@@ -362,7 +362,10 @@ it.effect.each(
         .pipe(Stream.runCollect);
       assert.equal(
         persisted.filter(
-          (row) => row.event.type === "run.updated" && row.event.payload.status === "failed",
+          (row) =>
+            row.event.type === "run.updated" &&
+            row.event.payload.checkpointId === null &&
+            row.event.payload.status === "failed",
         ).length,
         1,
       );

@@ -123,6 +123,7 @@ export const ServerProviderModel = Schema.Struct({
   // False when the provider can run this model in sessions but not for
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),
+  supportsAudioInput: Schema.optional(Schema.Boolean),
   capabilities: Schema.NullOr(ModelCapabilities),
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;
@@ -1207,6 +1208,24 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+// SCIENT-FORK:START — the usage stream exposes no credit IDs or account identifiers.
+const ResetActivity = Schema.Array(
+  Schema.Struct({
+    provider: Schema.Literals(["Codex", "Claude"]),
+    at: Schema.Number,
+    outcome: Schema.Literals([
+      "scheduled",
+      "pending",
+      "unknown",
+      "reset",
+      "alreadyRedeemed",
+      "noCredit",
+      "nothingToReset",
+    ]),
+  }),
+);
+export type ResetActivity = typeof ResetActivity.Type;
+// SCIENT-FORK:END
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1277,6 +1296,7 @@ export const ServerConfig = Schema.Struct({
   environmentThemes: Schema.optional(Schema.Array(EnvironmentTheme)),
   /** Stream-only and opt-in; the source stream emits the current set on subscribe. */
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
+  resetActivity: Schema.optional(ResetActivity), // SCIENT-FORK
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),
 });
@@ -1466,6 +1486,7 @@ export type ServerConfigStreamEnvironmentThemesUpdatedEvent =
 
 export const ServerConfigUsageLimitSourcesUpdatedPayload = Schema.Struct({
   sources: UsageLimitSourceSnapshots,
+  resetActivity: Schema.optional(ResetActivity), // SCIENT-FORK
 });
 export type ServerConfigUsageLimitSourcesUpdatedPayload =
   typeof ServerConfigUsageLimitSourcesUpdatedPayload.Type;

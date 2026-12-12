@@ -27,10 +27,6 @@ vi.mock("./ExtensionsPage", async (importOriginal) => ({
   MutedLine: ({ children }: { readonly children: ReactNode }) => <p>{children}</p>,
   useExtensionsEnvironment: () => ({ environmentId, canWrite: true }),
 }));
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  Link: ({ children }: { readonly children?: ReactNode }) => <a>{children}</a>,
-}));
 vi.mock("../../state/environments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/environments")>()),
   useEnvironmentHttpBaseUrl: () => localTarget.httpBaseUrl,
@@ -84,7 +80,7 @@ async function setup(initial: WhatsAppLinkState = { _tag: "Unlinked" }) {
         <RegistryContext value={registry}>
           <WhatsAppDetail service={whatsapp} />
         </RegistryContext>,
-        { router: false },
+        { router: "/settings/extensions/item/account/whatsapp" },
       ),
     );
     return { screen, update, [Symbol.asyncDispose]: () => stack.disposeAsync() };

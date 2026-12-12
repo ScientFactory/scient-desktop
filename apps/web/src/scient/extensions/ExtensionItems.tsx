@@ -1,3 +1,4 @@
+import { pluginGlyph } from "./builtInPluginIcons";
 import { usePluginKeys, pluginKeyStatusLabel } from "./PluginKeys";
 import { AddConnectorDialog } from "./AddConnectorDialog";
 import type {
@@ -50,7 +51,6 @@ import {
   entryName,
   entryNeedsSetup,
   entryTagline,
-  pluginGlyph,
   MCP_SERVER_STATUS_TEXT,
   TEST_OUTCOME_LABELS,
   connectorAudience,

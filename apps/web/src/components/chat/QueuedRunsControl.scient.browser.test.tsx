@@ -49,6 +49,7 @@ function setup(projection: OrchestrationV2ThreadProjection, shell: unknown = nul
 }
 
 const props = {
+  canOperateThread: true,
   environmentId: EnvironmentId.make("environment:test"),
   threadId: base.thread.id,
   optimisticMessages: [],

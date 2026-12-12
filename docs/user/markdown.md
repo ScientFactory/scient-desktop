@@ -41,7 +41,7 @@ specific source line opens Source so the line can be revealed. There is no
 Markdown split view. Switching presentation waits for pending changes and does
 not itself edit the file.
 
-Outside-workspace files, managed read-only files, read-only connections, and
+Managed files, read-only connections and
 partial large-file previews cannot use the writable rich surface. MDX has a
 separate preview/source path and does not have the same rich-editing contract.
 See [File previews](./file-previews.md) for file opening, refresh, rename, and
@@ -114,7 +114,7 @@ Workspace links resolve relative to the document. If a file has moved, Scient
 can consult the workspace file resolver; an ambiguous result can open the file
 panel's choices. An unavailable target or missing same-document heading leaves
 the current document open with feedback. Following a link does not create a
-missing file. Links outside the workspace can open a read-only file preview.
+missing file. Links outside the workspace open in Files too.
 
 To choose a real project Markdown target, select prose and use the wiki button
 in the selection toolbar. Its picker searches filenames and paths and shows
@@ -272,17 +272,16 @@ viewing-background changes do not alter source.
 
 Select prose and choose **Ask in chat** to put a quotation in the composer.
 Use a shorter passage if a large selection cannot be quoted.
-Rendered project Markdown captures selected text and its source context; Source
+Rendered Markdown captures selected text and its source context; Source
 captures the exact selected Markdown. A visible embedded code selection can
 also be quoted. Whole non-text objects and a chart's hidden specification are
 not substitutes for selected text.
 
 In the original workspace, reopening a Source quotation returns to Source. If
 the conversation has moved to another workspace, Scient opens the original file
-read-only when available and explains the change; the saved quotation is unchanged.
-Static read-only text in Files
-also supports source quotations; rendered read-only Markdown does not offer the
-rich selection action. A quotation is stored with the message, not as a document
+when available and explains the change. The saved quotation is unchanged.
+You can quote a passage in rendered Markdown or Source even when the document
+is outside the project or read-only. A quotation is stored with the message, not as a document
 annotation. Quoting does not edit or save the file. Navigation back to an edited
 document may be unable to highlight an ambiguous or changed passage.
 

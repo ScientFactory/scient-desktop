@@ -1,3 +1,5 @@
+import { cn } from "~/lib/utils";
+import { VoiceWaveform } from "~/components/chat/VoiceInputPill";
 import { isElectron } from "~/env";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -140,4 +142,48 @@ export function SpeechTextField({
   children: (speech: TextFieldSpeech) => ReactNode;
 }) {
   return children(useTextFieldSpeech(input));
+}
+
+export function TextFieldDictationCover({
+  speech,
+  inset = "field",
+  children,
+}: {
+  speech: TextFieldSpeech | undefined;
+  /** `field` lines the bars up with a Textarea's text; `flush` with a bare, unpadded textarea. */
+  inset?: "field" | "flush";
+  children: ReactNode;
+}) {
+  const phase = speech?.state.phase;
+  const hadText = speech?.draftHadText === true;
+  const covers =
+    !hadText && (phase === "recording" || phase === "transcribing" || phase === "post-processing");
+  const levelFloats =
+    inset === "field" && hadText && (phase === "recording" || phase === "transcribing");
+  return (
+    <div
+      className={cn(
+        "relative",
+        covers &&
+          "[&_textarea]:text-transparent [&_textarea]:caret-transparent [&_textarea]:placeholder:text-transparent",
+      )}
+    >
+      {children}
+      {speech && covers ? (
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-0 flex items-center",
+            inset === "field" ? "px-3" : "px-1",
+          )}
+        >
+          <VoiceWaveform level={speech.level} />
+        </div>
+      ) : null}
+      {speech && levelFloats ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-1 flex justify-center">
+          <VoiceWaveform level={speech.level} />
+        </div>
+      ) : null}
+    </div>
+  );
 }
