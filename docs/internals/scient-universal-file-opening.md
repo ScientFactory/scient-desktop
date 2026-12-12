@@ -122,8 +122,9 @@ file by absolute path and expected revision. It requires filesystem read and
 write plus existing host command authority. The server rechecks the target
 and protects Git metadata, managed files and server state before each save.
 The canonical parent scopes the existing mutation and backup machinery for
-this save only. It never becomes a known workspace. Relative escapes, symbolic
-links, creates, renames and deletes gain no new write path. A workspace asset request for such a symlink is served as that exact target
+this save only. It never becomes a known workspace. Folder aliases resolve to
+their actual directories. Relative escapes, file symlinks, creates, renames and
+deletes gain no new write path. A workspace asset request for a symlink is served as that exact target
 alone, the same capability an absolute media path grants, with no sibling
 access.
 

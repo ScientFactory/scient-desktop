@@ -7,7 +7,7 @@ Changes save to the original file on the connected computer. Its folder stays
 outside the project. HTML links open in the integrated browser.
 
 A connection limited to project writes can only view files elsewhere. Protected
-files, indirect paths through symbolic links and files the computer won't let
+files, symbolic links to files and files the computer won't let
 you write also open read-only. You can still select text in a Markdown document
 and choose **Ask in chat**.
 

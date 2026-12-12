@@ -1935,7 +1935,7 @@ function FilePreviewPanelContent({
   const isMarkdownPreview = relativePath ? isMarkdownPreviewFile(relativePath) : false;
   const isRichMarkdown = relativePath ? isScientMarkdownDocumentPath(relativePath) : false;
   const isMarkdownDocument = isMarkdownPreview || isRichMarkdown;
-  // SCIENT-FORK:START — attachments and files outside the project keep the read-only preview.
+  // SCIENT-FORK:START — only a project notebook can use the cell editor.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
   // SCIENT-FORK:END
   const {
@@ -1972,9 +1972,11 @@ function FilePreviewPanelContent({
   const externalEditor =
     isHostFile &&
     attachment === undefined &&
-    canWriteFiles &&
-    queriedFile.authoritativeData?.outsideWorkspace === true &&
-    queriedFile.authoritativeData.readOnly === false;
+    // Keep an admitted draft and its conflict UI mounted through deletion or lost access.
+    (sourcePending ||
+      (canWriteFiles &&
+        queriedFile.authoritativeData?.outsideWorkspace === true &&
+        queriedFile.authoritativeData.readOnly === false));
   const usesDocumentSession =
     relativePath !== null &&
     ((isRichMarkdown && (!isHostFile || externalEditor)) ||
@@ -2614,9 +2616,10 @@ function FilePreviewPanelContent({
     !isFolder &&
     attachment === undefined &&
     relativePath !== null &&
-    ((queriedFile.authoritativeData !== null &&
-      !queriedFile.authoritativeData.truncated &&
-      !queriedFile.authoritativeData.readOnly) ||
+    ((isHostFile && sourcePending) ||
+      (queriedFile.authoritativeData !== null &&
+        !queriedFile.authoritativeData.truncated &&
+        !queriedFile.authoritativeData.readOnly) ||
       queriedFile.failureReason === "not_found");
   const genericSaveCoordinator = useFileSaveCoordinator({
     enabled: genericSaveEnabled,
@@ -3065,7 +3068,7 @@ function FilePreviewPanelContent({
             ? { missingFileChoices: missingFile.paths }
             : {})}
         />
-      ) : attachment === undefined && relativePath && isLatexPreviewFile(relativePath) ? null : (
+      ) : !isHostFile && relativePath && isLatexPreviewFile(relativePath) ? null : (
         <ScientFileFreshnessNotices {...freshnessNoticeProps} />
       )}
       {!markdownLease && genericSaveCoordinator.currentMissing ? (
@@ -3351,7 +3354,7 @@ function FilePreviewPanelContent({
                 !attachment ? (
                 <ScientSurfaceSuspense>
                   <ScientMarkdownFileSurface
-                    key={JSON.stringify([documentSurfaceKey, file.data.revision])}
+                    key={JSON.stringify([documentSurfaceKey, file.data.revision, resolvedTheme])}
                     environmentId={environmentId}
                     cwd={cwd}
                     relativePath={relativePath}

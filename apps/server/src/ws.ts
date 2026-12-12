@@ -4770,7 +4770,11 @@ export const layerWsRpc = (
                       cwd: input.cwd,
                       relativePath: input.relativePath,
                       ...(input.mutationId === undefined ? {} : { mutationId: input.mutationId }),
-                      ...projectFileFailureContext(cause),
+                      // SCIENT-FORK:START — a host save can lose admission after the file opens.
+                      ...(external && cause._tag === "WorkspacePathOutsideRootError"
+                        ? { failure: "read_only_in_files" as const }
+                        : projectFileFailureContext(cause)),
+                      // SCIENT-FORK:END
                       cause,
                     }),
                 ),

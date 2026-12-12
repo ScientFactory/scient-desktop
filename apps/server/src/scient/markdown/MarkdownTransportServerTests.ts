@@ -4,6 +4,7 @@ import type * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "node:crypto";
 import { assert, type Vitest } from "@effect/vitest";
 import { ScientMarkdownImageUploadResult, WS_METHODS } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Digest from "effect/crypto/Digest";
 import type * as Mac from "effect/crypto/Mac";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -126,7 +127,41 @@ export function registerMarkdownTransportTests(
             yield* fs.makeDirectory(path.dirname(managed), { recursive: true });
             yield* fs.writeFileString(managed, "# Original");
             assert.equal((yield* read({ cwd, relativePath: managed })).readOnly, true);
-            yield* write({ ...edit, relativePath: managed }).pipe(Effect.flip);
+            const denied = yield* write({ ...edit, relativePath: managed }).pipe(Effect.flip);
+            assert.equal(denied._tag, "ProjectWriteFileError");
+            if (denied._tag === "ProjectWriteFileError")
+              assert.equal(denied.failure, "read_only_in_files");
+            const git = path.join(outside, ".git", "config");
+            yield* fs.makeDirectory(path.dirname(git));
+            yield* fs.writeFileString(git, "# Original");
+            assert.equal((yield* read({ cwd, relativePath: git })).readOnly, true);
+            yield* write({ ...edit, relativePath: git }).pipe(Effect.flip);
+            if (HostProcess.Platform.defaultValue() !== "win32") {
+              const alias = path.join(outside, "alias");
+              const folder = path.join(outside, "folder");
+              yield* fs.makeDirectory(folder);
+              yield* fs.symlink(folder, alias);
+              const actual = path.join(folder, "bom.md");
+              yield* fs.writeFileString(actual, "\uFEFF# Original");
+              const throughAlias = { cwd, relativePath: path.join(alias, "bom.md") };
+              const aliased = yield* read(throughAlias);
+              assert.equal(aliased.readOnly, false);
+              yield* write({
+                ...throughAlias,
+                expectedRevision: aliased.revision,
+                contents: "# Updated",
+              });
+              assert.equal(
+                Buffer.from(yield* fs.readFile(actual)).toString("utf8"),
+                "\uFEFF# Updated",
+              );
+              const link = path.join(outside, "link.md");
+              yield* fs.symlink(relativePath, link);
+              assert.equal((yield* read({ cwd, relativePath: link })).readOnly, true);
+              yield* write({ ...edit, expectedRevision: saved.revision, relativePath: link }).pipe(
+                Effect.flip,
+              );
+            }
             assert.equal(yield* fs.readFileString(relativePath), "# Edited");
             yield* fs.remove(relativePath);
             yield* write(edit).pipe(Effect.flip);

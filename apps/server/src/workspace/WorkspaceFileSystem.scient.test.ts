@@ -372,9 +372,28 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
         }).pipe(Effect.scoped),
     );
 
-    // Viewing never depends on the project boundary: through viewFile the same
-    // outside file reads identically whichever way the path is spelled, and
-    // never editably. readFile, which everything else uses, still refuses.
+    it.effect("requires a known workspace and an absolute path to offer host editing", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const unknown = yield* fs.makeTempDirectoryScoped({ prefix: UNKNOWN_WORKSPACE_PREFIX });
+        const relativePath = path.join(yield* makeTempDir, "notes.txt");
+        yield* fs.writeFileString(relativePath, "draft");
+        const known = yield* service.viewFile({ cwd, relativePath }, true);
+        expect(known.readOnly).toBe(false);
+        expect((yield* service.viewFile({ cwd: unknown, relativePath }, true)).readOnly).toBe(true);
+        const climbing = { cwd, relativePath: path.relative(cwd, relativePath) };
+        expect((yield* service.viewFile(climbing, true)).readOnly).toBe(true);
+        yield* service
+          .writeFile({ ...climbing, contents: "changed", expectedRevision: known.revision }, true)
+          .pipe(Effect.flip);
+        expect(yield* fs.readFileString(relativePath)).toBe("draft");
+      }),
+    );
+
+    // Without host editing, every spelling of an external path is read-only.
     it.effect("reads an outside file read-only through a path that climbs out of the root", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

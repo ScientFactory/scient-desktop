@@ -2,7 +2,7 @@ import type { AssetResource, ScopedThreadRef } from "@t3tools/contracts";
 
 import { joinWorkspaceImagePath } from "~/scient/images/inlineWorkspaceImage";
 
-import { isAbsolutePath } from "@t3tools/shared/path";
+import { isHostPath } from "@t3tools/shared/path";
 import { resolveMarkdownHostLinkPath, resolveMarkdownUrlPath } from "./workspacePaths";
 
 /** One classification for display and explicit actions; authored paths never become signed URLs. */
@@ -43,13 +43,13 @@ export function resolveMarkdownImageSource(
       fileName: extension && /^[a-z0-9]+$/iu.test(extension) ? `image.${extension}` : "image",
     };
   }
-  if (isAbsolutePath(context.documentPath)) {
+  if (isHostPath(context.documentPath)) {
     const path = resolveMarkdownHostLinkPath(context.documentPath, context.cwd, source);
     if (!path) return null;
     const suffix = source.match(/[?#].*$/u)?.[0] ?? "";
     return {
       kind: "host",
-      fileName: path.split(/[\/]/u).at(-1) || "image",
+      fileName: path.split(/[\\/]/u).at(-1) || "image",
       suffix,
       resource: { _tag: "media-file", threadId: context.threadRef.threadId, path },
     };

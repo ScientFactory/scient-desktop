@@ -217,16 +217,19 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
+    // SCIENT-FORK:END
+    /** By default writes inside a known workspace only. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
+      // SCIENT-FORK:START — opt in only for a Files save with host authority.
       hostEditing?: boolean,
+      // SCIENT-FORK:END
     ) => Effect.Effect<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
-    // SCIENT-FORK:END
     // SCIENT-FORK:START — the Files panel's moves, copies, new folders and Trash.
     /**
      * A project entry as named, for changing it as a whole: inside the root
@@ -854,6 +857,19 @@ export const make = Effect.gen(function* () {
         ),
     );
   });
+  const protectedHostFile = (file: string) => {
+    const segments = file.split(path.sep);
+    return (
+      isNetworkPath(file) ||
+      workspaceEntryDisposition(file).mutation === "owner" ||
+      segments.some(
+        (part, index) =>
+          (part === ".scient" || part === ".scient-next") &&
+          workspaceEntryDisposition(segments.slice(index).join("/")).mutation === "owner",
+      ) ||
+      isInSourceFileStore(file)
+    );
+  };
   // A Files save may replace one existing file. Its parent never becomes a known workspace.
   const externalEditTarget = Effect.fn("WorkspaceFileSystem.externalEditTarget")(function* (
     input: Pick<ProjectWriteFileInput, "cwd" | "relativePath">,
@@ -861,35 +877,29 @@ export const make = Effect.gen(function* () {
     const name = input.relativePath;
     if (!path.isAbsolute(name) || isNetworkPath(name)) return null;
     const file = path.resolve(name);
-    const segments = file.split(path.sep);
-    if (
-      workspaceEntryDisposition(file).mutation === "owner" ||
-      segments.some(
-        (part, index) =>
-          (part === ".scient" || part === ".scient-next") &&
-          workspaceEntryDisposition(segments.slice(index).join("/")).mutation === "owner",
-      ) ||
-      isInSourceFileStore(file) ||
-      (yield* isServerInternalPath(file))
-    )
-      return null;
-    return yield* Effect.promise(async () => {
+    if (protectedHostFile(file) || (yield* isServerInternalPath(file))) return null;
+    const canonical = yield* Effect.promise(async () => {
       try {
+        // Allow directory aliases such as macOS /tmp, but never replace a symbolic link.
+        if (!(await NodeFSP.lstat(file)).isFile()) return null;
         const root = await realpathWithFallback(path.resolve(input.cwd));
-        const canonical = await realpathWithFallback(file);
+        const resolved = await realpathWithFallback(file);
         if (
-          canonical !== file ||
-          isInsideRealRoot(root, file) ||
-          !(await NodeFSP.lstat(file)).isFile() ||
-          (await isInGitFolder(file))
+          isInsideRealRoot(root, resolved) ||
+          protectedHostFile(resolved) ||
+          (await isInGitFolder(resolved)) ||
+          (resolved !== file && (await isInGitFolder(file)))
         )
           return null;
-        await NodeFSP.access(file, NodeFS.constants.R_OK | NodeFS.constants.W_OK);
-        return { cwd: path.dirname(file), relativePath: path.basename(file) };
+        await NodeFSP.access(resolved, NodeFS.constants.R_OK | NodeFS.constants.W_OK);
+        return resolved;
       } catch {
         return null;
       }
     });
+    if (canonical === null || (canonical !== file && (yield* isServerInternalPath(canonical))))
+      return null;
+    return { cwd: path.dirname(canonical), relativePath: path.basename(canonical) };
   });
   const viewFile: WorkspaceFileSystem["Service"]["viewFile"] = Effect.fn(
     "WorkspaceFileSystem.viewFile",
@@ -927,6 +937,7 @@ export const make = Effect.gen(function* () {
       result.outsideWorkspace &&
       !result.truncated &&
       result.revision !== PROJECT_MISSING_FILE_REVISION &&
+      (yield* knownWorkspaces.assertContains(path.resolve(input.cwd)).pipe(Effect.isSuccess)) &&
       (yield* externalEditTarget(input))
     ) {
       return { ...result, readOnly: false };
