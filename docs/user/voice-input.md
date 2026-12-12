@@ -37,6 +37,9 @@ recording in a language can take longer while macOS downloads its speech model.
 **Language** set to automatic uses your Mac's language. Silence filtering and
 filler-word removal are not available; the dictionary applies only when transcript
 cleanup is on.
+To turn off dictation on this device, open **Settings → Voice**. On web and desktop, choose **Off** under **Transcribe with**. On mobile, turn off **Enable dictation**. This removes the microphone and disables the dictation shortcut. Read aloud stays available.
+
+**Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and **Clean up transcripts**. Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
 
 For cloud dictation, choose **OpenAI** or **Grok Voice Transcribe** via the environment
 you want to use. If it needs a key, enter one and choose **Save and enable**.

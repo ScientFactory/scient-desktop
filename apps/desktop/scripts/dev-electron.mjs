@@ -167,6 +167,13 @@ let pendingConversationOpenArguments = takeConversationOpenArguments();
 let pendingColdFiles = coldFiles;
 
 let shuttingDown = false;
+// Scient already tracks both LaunchServices and direct launches. Bound retries on
+// that owned launcher only, without sweeping another app's processes.
+let quickExits = 0;
+let retryTimer;
+const quickExitWindowMs = 10_000;
+const maxQuickExits = 3;
+const quickExitBackoffMs = 1_000;
 let currentApp = null;
 const expectedExits = new WeakSet();
 const watchers = [];
@@ -399,15 +406,33 @@ async function startApp() {
       .catch(() => undefined);
   }
 
+  const startedAt = Date.now();
+  let recoveryScheduled = false;
+  function recoverLaunch() {
+    if (shuttingDown || expectedExits.has(launcher) || recoveryScheduled || currentApp) return;
+    recoveryScheduled = true;
+    if (Date.now() - startedAt >= quickExitWindowMs) quickExits = 0;
+    quickExits += 1;
+    if (quickExits >= maxQuickExits) {
+      console.error(
+        "[dev-electron] Scient (Dev) repeatedly exited during startup. Waiting for a rebuild.",
+      );
+      return;
+    }
+    retryTimer = setTimeout(
+      () => {
+        if (!shuttingDown && !currentApp) restartScheduler.request();
+      },
+      quickExitBackoffMs * 2 ** (quickExits - 1),
+    );
+  }
   launcher.once("error", () => {
     cleanupLaunchFiles(app);
     if (currentApp === app) {
       currentApp = null;
     }
 
-    if (!shuttingDown) {
-      restartScheduler.request();
-    }
+    recoverLaunch();
   });
 
   launcher.once("exit", (code, signal) => {
@@ -420,9 +445,7 @@ async function startApp() {
     }
 
     const exitedAbnormally = signal !== null || code !== 0;
-    if (!shuttingDown && !expectedExits.has(launcher) && exitedAbnormally) {
-      restartScheduler.request();
-    }
+    if (exitedAbnormally) recoverLaunch();
   });
 
   // LaunchServices returns before Electron publishes its identity. Keep the
@@ -522,6 +545,8 @@ function startWatchers() {
         if (!watchedFileStamps.changed(NodePath.join(desktopDir, directory, filename))) return;
         // SCIENT-FORK:END
 
+        quickExits = 0;
+        clearTimeout(retryTimer);
         restartScheduler.request();
       },
     );
@@ -533,6 +558,7 @@ function startWatchers() {
 async function shutdown(exitCode) {
   if (shuttingDown) return;
   shuttingDown = true;
+  clearTimeout(retryTimer);
 
   for (const watcher of watchers) {
     watcher.close();

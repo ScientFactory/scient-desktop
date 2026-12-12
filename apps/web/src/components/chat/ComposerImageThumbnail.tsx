@@ -1,5 +1,8 @@
 import { memo, useLayoutEffect, useState, type ReactNode } from "react";
 
+import { cn } from "~/lib/utils";
+
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import {
   createComposerImageThumbnail,
   isHeicImageFile,
@@ -7,7 +10,6 @@ import {
   readComposerImageThumbnail,
   type ComposerImageThumbnailMode,
 } from "../../lib/imageCompression";
-import { cn } from "../../lib/utils";
 
 export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
   file,
@@ -44,21 +46,23 @@ export const ComposerImageThumbnail = memo(function ComposerImageThumbnail({
       setPreview({ file, mode, src: localUrl });
     }
     if (cached === undefined) {
-      void createComposerImageThumbnail(file, mode).then(async (thumbnail) => {
-        if (disposed) return;
-        if (!thumbnail) {
-          if (!localUrl) setPreview({ file, mode, src: null });
-          return;
-        }
-        const image = new Image();
-        image.src = thumbnail;
-        try {
-          await image.decode();
-          if (!disposed) setPreview({ file, mode, src: thumbnail });
-        } catch {
-          // Keep the local preview if the thumbnail cannot be decoded.
-        }
-      });
+      void createComposerImageThumbnail(file, mode, { resize: readResizeImageAttachments() }).then(
+        async (thumbnail) => {
+          if (disposed) return;
+          if (!thumbnail) {
+            if (!localUrl) setPreview({ file, mode, src: null });
+            return;
+          }
+          const image = new Image();
+          image.src = thumbnail;
+          try {
+            await image.decode();
+            if (!disposed) setPreview({ file, mode, src: thumbnail });
+          } catch {
+            // Keep the local preview if the thumbnail cannot be decoded.
+          }
+        },
+      );
     }
     return () => {
       disposed = true;

@@ -35,6 +35,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   type PreviewMiniPlayerContent,
   type PreviewMiniPlayerSize,
@@ -459,6 +460,8 @@ function MiniPlayerShell({
   const [pillOpen, setPillOpen] = useState(false);
   const handleTappedRef = useRef(false);
   const handleRef = useRef<HTMLDivElement | null>(null);
+  // The player's own window: a thread pop-out is another one.
+  const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document pointerdown listener closes the open pill on an outside press
   useEffect(() => {
     if (!pillOpen) return;
@@ -466,9 +469,9 @@ function MiniPlayerShell({
       if (event.target instanceof Node && handleRef.current?.contains(event.target)) return;
       setPillOpen(false);
     };
-    document.addEventListener("pointerdown", dismiss, true);
-    return () => document.removeEventListener("pointerdown", dismiss, true);
-  }, [pillOpen]);
+    view.document.addEventListener("pointerdown", dismiss, true);
+    return () => view.document.removeEventListener("pointerdown", dismiss, true);
+  }, [pillOpen, view]);
   // Inside a chat canvas the canvas owns the lane geometry (useThreadPreviewCanvasSource),
   // so it also resolves the frame; a portaled or canvas-less player lays itself out.
   const canvasFrame =
@@ -526,10 +529,11 @@ function MiniPlayerShell({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window blur ends a gesture whose release went to another window
   useEffect(() => {
-    window.addEventListener("blur", endInterruptedGesture);
-    return () => window.removeEventListener("blur", endInterruptedGesture);
-  }, []);
-  // SCIENT-FORK:END
+    view.addEventListener("blur", endInterruptedGesture);
+    return () => {
+      view.removeEventListener("blur", endInterruptedGesture);
+    };
+  }, [view]);
 
   const beginGesture = (
     event: ReactPointerEvent<HTMLElement>,

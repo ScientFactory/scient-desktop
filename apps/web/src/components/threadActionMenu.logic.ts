@@ -143,7 +143,7 @@ export interface ThreadActionMenuState {
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
-  /** Labs pop-out windows are on and this surface can open one. */
+  /** Labs pop-out windows are on, or the thread has a window to return from. */
   readonly canPopout?: boolean;
   readonly isPoppedOut?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
@@ -296,6 +296,7 @@ export function buildGroupMenuItems(
 
 /** Thread actions whose keyboard shortcut runs the same action on the open thread. */
 export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
+  popout: "thread.popout",
   settle: "thread.settle",
   unsettle: "thread.settle",
   pin: "thread.pin",
@@ -543,7 +544,7 @@ export function buildSidebarThreadMenuItems(
     [
       ...(state.openInNewWindow ? [state.openInNewWindow] : []),
       ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
-      ...(state.canPopout
+      ...(state.canPopout && !state.isPoppedOut
         ? [
             {
               id: "popout" as const,
@@ -590,25 +591,29 @@ export function buildThreadActionMenuItems(
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   const menuItems: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
+    // The way back leads a popped-out thread's menu.
+    ...(state.canPopout && state.isPoppedOut
+      ? [
+          {
+            id: "popout" as const,
+            label: resolve(msg("Return to main window")),
+            icon: "square-arrow-down-left",
+          },
+        ]
+      : []),
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
       : []),
     // SCIENT-FORK:START
     ...(state.openInNewWindow ? [state.openInNewWindow] : []),
     // SCIENT-FORK:END
-    ...(state.canPopout
+    ...(state.canPopout && !state.isPoppedOut
       ? [
-          state.isPoppedOut
-            ? {
-                id: "popout" as const,
-                label: resolve(msg("Return to main window")),
-                icon: "square-arrow-down-left",
-              }
-            : {
-                id: "popout" as const,
-                label: resolve(msg("Pop out into window")),
-                icon: "square-arrow-out-up-right",
-              },
+          {
+            id: "popout" as const,
+            label: resolve(msg("Pop out into window")),
+            icon: "square-arrow-out-up-right",
+          },
         ]
       : []),
     ...(state.branch

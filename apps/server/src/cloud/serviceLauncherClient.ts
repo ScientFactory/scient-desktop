@@ -167,6 +167,9 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+    const realVersionsDir = yield* fs
+      .realPath(versionsDir)
+      .pipe(Effect.orElseSucceed(() => versionsDir));
     // SCIENT-FORK: Scient's runtime is an npm entry run by Scient's Node, not a native t3.exe.
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion);
     const installBinDir =
@@ -195,8 +198,17 @@ const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_win
         const contents = yield* fs.readFileString(shim).pipe(Effect.option);
         if (Option.isNone(contents)) return;
         const current = generatedWindowsShimTarget(contents.value);
-        // SCIENT-FORK:START — the shim `t3 update` writes runs the entry through Scient's Node.
-        if (current === undefined || !launcherOwnsVersionsDir(path, versionsDir, current)) return;
+        if (current === undefined) return;
+        // The installer may have reached the same T3 home through a junction.
+        if (
+          !launcherOwnsVersionsDir(path, versionsDir, current) &&
+          !launcherOwnsVersionsDir(
+            path,
+            realVersionsDir,
+            yield* fs.realPath(current).pipe(Effect.orElseSucceed(() => current)),
+          )
+        )
+          return;
         const nodePath = yield* HostProcess.ExecutablePath;
         yield* fs.writeFileString(
           shim,

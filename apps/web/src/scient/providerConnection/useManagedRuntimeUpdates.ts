@@ -226,7 +226,12 @@ export function managedRuntimeRunsOn(environmentId: EnvironmentId): ManagedRunti
 }
 
 export type ManagedRuntimeUpdateRunOutcome =
-  | { readonly status: "updated" | "interrupted" }
+  | { readonly status: "interrupted" }
+  | {
+      readonly status: "updated";
+      readonly driver: ManagedRuntimeUpdateTarget["driver"];
+      readonly message: null;
+    }
   | { readonly status: "failed"; readonly line: string };
 
 /** Summary outcomes for a pass; a runtime staged to switch when idle is neither. */
@@ -238,7 +243,7 @@ export function managedRuntimeRunOutcomes(
       case "pending":
         return [];
       case "succeeded":
-        return [{ status: "updated" }];
+        return [{ status: "updated", driver: run.target.driver, message: null }];
       case "cancelled":
         return [{ status: "interrupted" }];
       case "failed": {
@@ -257,18 +262,26 @@ export function managedRuntimeRunOutcomes(
 /** The machines and runtime names a pass would update, as the confirmation lists them. */
 export function managedRuntimeProviderMachines(
   targets: ReadonlyArray<ManagedRuntimeUpdateTarget>,
-): Array<{ environmentId: EnvironmentId; label: string; providers: string[] }> {
+): Array<{
+  environmentId: EnvironmentId;
+  label: string;
+  candidates: Array<Pick<ManagedRuntimeUpdateTarget, "driver">>;
+}> {
   const machines = new Map<
     EnvironmentId,
-    { environmentId: EnvironmentId; label: string; providers: string[] }
+    {
+      environmentId: EnvironmentId;
+      label: string;
+      candidates: Array<Pick<ManagedRuntimeUpdateTarget, "driver">>;
+    }
   >();
   for (const target of targets) {
     const machine = machines.get(target.environmentId) ?? {
       environmentId: target.environmentId,
       label: target.environmentLabel,
-      providers: [],
+      candidates: [],
     };
-    machine.providers.push(PROVIDER_DISPLAY_NAMES[target.driver] ?? target.driver);
+    machine.candidates.push({ driver: target.driver });
     machines.set(target.environmentId, machine);
   }
   return [...machines.values()];
