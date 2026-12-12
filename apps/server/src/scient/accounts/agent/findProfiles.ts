@@ -12,7 +12,11 @@ import type { AgentInvocationContext } from "../../operations/AgentInvocationCon
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { withAccountUse } from "./accountUse.ts";
 import { previewInvoker } from "./broker.ts";
-import { classifyProfilePage, type ProfileResult } from "./profileClassification.ts";
+import {
+  classifyProfilePage,
+  MAX_PROFILE_CHECKS,
+  type ProfileResult,
+} from "./profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./profileDetection.ts";
 
 const decodeProfileDetection = Schema.decodeUnknownEffect(ProfileDetection);
@@ -21,7 +25,11 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
   scope: AccountSessionScope,
   invocation: AgentInvocationContext["Service"],
   url: string,
-  options: { exclude?: BrowserProfileId; stopAtFirstOpen?: boolean } = {},
+  options: {
+    profileIds?: readonly BrowserProfileId[] | undefined;
+    exclude?: BrowserProfileId;
+    stopAtFirstOpen?: boolean;
+  } = {},
 ) {
   if (!invocation.capabilities.has("preview"))
     return yield* fail("denied", "Browser access is disabled for this session.");
@@ -49,16 +57,23 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     profileId: BrowserProfileId;
     name: string;
     email?: string;
+    desktopMissed?: boolean;
     result: typeof ProfileResult.Type;
   }> = [];
   const skipped: string[] = [];
+  let profileWarning: string | undefined;
   // The site's identities go first, oldest first; the rest keep the browser's order.
   const identities = siteIdentities(session.accounts, url).map((identity) => identity.profileId);
   const rank = (id: string) => {
     const index = identities.indexOf(id);
     return index === -1 ? identities.length : index;
   };
-  const candidates = [...(status.profiles ?? [])].sort((a, b) => rank(a.id) - rank(b.id));
+  const available = status.profiles ?? [];
+  // Never expand an explicit selection, even if all its IDs are stale or unavailable.
+  const requested = options.profileIds && [...new Set(options.profileIds)];
+  const candidates = requested
+    ? requested.flatMap((id) => available.filter((profile) => profile.id === id))
+    : [...available].sort((a, b) => rank(a.id) - rank(b.id));
   for (const profile of candidates) {
     const record = session.profiles.find((item) => item.profileId === profile.id);
     if (!record || profile.id === options.exclude) continue;
@@ -66,11 +81,13 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
       profile.incognito ||
       profile.id === INCOGNITO_BROWSER_PROFILE_ID ||
       authorizationDecision(session.agentAccess, record, scope).decision !== "allowed" ||
-      profiles.length >= 8
+      profiles.length >= MAX_PROFILE_CHECKS
     ) {
-      skipped.push(profile.name);
+      if (!requested) skipped.push(profile.name);
       continue;
     }
+    // A closed desktop can still have a working server session. Report where each check ran.
+    let desktopMissed = false;
     const result = yield* withAccountUse(
       // A grant changed to Ask during discovery must never prompt.
       { ...scope, unattended: true },
@@ -87,6 +104,10 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
           Effect.gen(function* () {
             if (!opened.tabId)
               return yield* fail("unavailable", "No browser tab is available for this profile.");
+            if (opened.profileWarning) {
+              profileWarning ??= opened.profileWarning;
+              desktopMissed = true;
+            }
             yield* invoke("accountWaitForLoad", {}, opened.tabId);
             const raw = yield* invoke<unknown>(
               "evaluate",
@@ -105,15 +126,21 @@ export const findProfiles = Effect.fn("AccountsAgent.findProfiles")(function* (
     profiles.push({
       profileId: profile.id,
       name: profile.name,
+      ...(desktopMissed ? { desktopMissed } : {}),
       ...(record.source?.email ? { email: record.source.email } : {}),
       result,
     });
     if (options.stopAtFirstOpen && result === "opens") break;
   }
   const best = profiles.find((profile) => profile.result === "opens")?.profileId;
+  const uncheckedProfileIds = requested?.filter(
+    (id) => !profiles.some((profile) => profile.profileId === id),
+  );
   return {
     profiles,
     ...(best === undefined ? {} : { best }),
+    ...(profileWarning ? { profileWarning } : {}),
     ...(skipped.length ? { skipped } : {}),
+    ...(uncheckedProfileIds?.length ? { uncheckedProfileIds } : {}),
   };
 });
