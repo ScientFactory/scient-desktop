@@ -234,7 +234,7 @@ describe("AntigravityProviderStore", () => {
     () =>
       provide(
         Effect.gen(function* () {
-          const { store } = yield* setup((fixture, { gmail }) => {
+          const { store, fixture: inventory } = yield* setup((fixture, { gmail }) => {
             const feed = officialFeed(gmail);
             fixture.routes.set(OFFICIAL.url, () =>
               Response.json({
@@ -251,11 +251,13 @@ describe("AntigravityProviderStore", () => {
           for (const preview of [true, false]) {
             const first = yield* store.search({ preview, limit: 1 });
             expect(first.entries[0]?.name).toBe("scientific-literature");
+            inventory.listOutput = "unreadable";
             expect(
               (yield* store.search({ preview, cursor: first.nextCursor! })).entries.map(
                 (x) => x.name,
               ),
             ).toEqual(["gsheets", "alpha", "canva"]);
+            inventory.listOutput = "[]";
           }
           expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual([
             "alpha",

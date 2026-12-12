@@ -94,6 +94,7 @@ describe("shared marketplace store", () => {
             });
           const store = yield* open();
           const first = yield* store.search({ limit: 2 });
+          expect(first.entries[0]?.displayName).toBe("DuckDB Skills");
           const next = yield* store.search({ cursor: first.nextCursor! });
           expect([...first.entries, ...next.entries].map((x) => x.name)).toEqual([
             "duckdb-skills",

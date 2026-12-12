@@ -117,6 +117,11 @@ const marketplaceRepo = (value: string) =>
 
 const pluginNameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 const BRANDS: Readonly<Record<string, string>> = {
+  duckdb: "DuckDB",
+  huggingface: "Hugging Face",
+  fiftyone: "FiftyOne",
+  mlflow: "MLflow",
+  bigquery: "BigQuery",
   github: "GitHub",
   gitlab: "GitLab",
   slack: "Slack",
@@ -500,7 +505,8 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
           input.preview === true,
           claudePicks,
           ({ entry, uri }) =>
-            entry.marketplace === OFFICIAL && marketplaceRepo(uri) === OFFICIAL_CLAUDE_STORE,
+            entry.marketplace === OFFICIAL &&
+            marketplaceRepo(uri).toLowerCase() === OFFICIAL_CLAUDE_STORE,
         );
       const offset = input.cursor ? Number(input.cursor) : 0;
       if (!Number.isSafeInteger(offset) || offset < 0)

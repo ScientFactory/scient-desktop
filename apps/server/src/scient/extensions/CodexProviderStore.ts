@@ -144,7 +144,7 @@ function* browsePlugins(index: Index, featured: ReadonlySet<string>, preview: bo
   const promoted = new Set<CachedPlugin>();
   for (const [name, remoteId] of codexPicks) {
     const id = name + "@openai-curated-remote";
-    const item = lookup(index, "codex:" + remoteId + ":" + id);
+    const item = lookup(index, "codex:" + encodeURIComponent(remoteId) + ":" + id);
     if (
       !item ||
       item.marketplace !== "openai-curated-remote" ||

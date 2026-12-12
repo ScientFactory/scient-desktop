@@ -1011,9 +1011,10 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   Icon downloads do not serialize plugin and skill reads.
   Local logos and skill documents stay inside the real plugin source directory
   and are capped at 256 KB. Skill reads fail visibly after 15 seconds.
-  Claude Code and Antigravity put available research and productivity picks from
+  Claude Code and Antigravity put research and productivity picks from
   their official marketplaces first, before paging. Other listings keep provider
-  order. Home shelves favor plugins the user can still add. Searches bypass
+  order. Only home shelves adjust for installed or unavailable plugins so that
+  inventory changes cannot move full directory page boundaries. Searches bypass
   curation. Uncloned shared plugins show inline declarations
   until installation makes their remaining contents available. Uninstall and
   MCP OAuth retain the existing admit/mutate/verify path.
@@ -1200,7 +1201,7 @@ contents to provider snapshots. Store and detail routes are
 Each Codex instance owns one server-side `plugin/list` cache, refreshed after
 one hour of use or on Refresh. Only filtered pages cross the client boundary.
 The home preview starts with available, uninstalled picks from the OpenAI
-directory and fills remaining places with Codex's featured listings. Picks
+directory and fills remaining places with Codex's available, uninstalled featured listings. Picks
 match both the native and remote IDs. The full store leads with those picks
 including installed ones, then keeps the rest in provider order. Text searches
 skip curation. An API

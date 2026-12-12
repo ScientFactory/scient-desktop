@@ -564,7 +564,8 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
         matching,
         input.preview === true,
         antigravityPicks,
-        ({ plugin }) => plugin.marketplace === "antigravity-plugins-official",
+        ({ plugin }) =>
+          plugin.marketplace === "antigravity-plugins-official" && plugin.archive !== undefined,
       );
     const offset = input.cursor ? Number(input.cursor) : 0;
     if (!Number.isSafeInteger(offset) || offset < 0) return yield* fail("Invalid store cursor.");

@@ -29,7 +29,7 @@ export const antigravityPicks = [
   "structural-biology",
 ];
 
-/** Only promote available listings from the intended source. Sort the filtered
+/** Only promote listings from the intended source. Sort the filtered
  * copy before paging so equal ranks keep the marketplace's order. */
 export function prioritizeStorePicks<T extends { readonly entry: ProviderStoreEntry }>(
   rows: T[],
@@ -37,10 +37,14 @@ export function prioritizeStorePicks<T extends { readonly entry: ProviderStoreEn
   picks: readonly string[],
   official: (row: T) => boolean,
 ) {
+  // A failed inventory read marks the whole store unavailable. That must not
+  // reshuffle a paged directory or hide its picks while setup is pending.
+  const hasAvailable = preview && rows.some(({ entry }) => !entry.disabledReason);
   const rank = (row: T) => {
     const { entry } = row;
-    if (preview && (entry.installed || entry.disabledReason)) return picks.length + 1;
-    const position = !entry.disabledReason && official(row) ? picks.indexOf(entry.name) : -1;
+    if ((preview && entry.installed) || (hasAvailable && entry.disabledReason))
+      return picks.length + 1;
+    const position = official(row) ? picks.indexOf(entry.name) : -1;
     return position < 0 ? picks.length : position;
   };
   rows.sort((a, b) => rank(a) - rank(b));
