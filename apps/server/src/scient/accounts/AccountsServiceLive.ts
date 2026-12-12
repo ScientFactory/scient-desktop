@@ -389,17 +389,17 @@ const escrowsUncertain = (state: AccountsState) =>
 const withCurrentRefusals = (after: AccountsState): AccountsState => {
   if (!after.keyRefusals?.length) return after;
   const tokens = new Map(after.accounts.map((row) => [row.summary.accountId, row.values.token]));
-  const invalid = new Set<AccountId>();
+  const invalidRequests = new Set<AccountId>();
   const current = after.keyRefusals.filter((entry) => {
     if (tokens.get(entry.accountId) !== entry.version || !entry.reason) return false;
-    if (
-      entry.use.kind === "request" &&
-      (entry.reason !== "invalid" || entry.use.id === entry.accountId)
-    )
-      return false;
-    if (entry.reason === "invalid") {
-      if (invalid.has(entry.accountId)) return false;
-      invalid.add(entry.accountId);
+    if (entry.use.kind === "request") {
+      if (
+        entry.reason !== "invalid" ||
+        entry.use.id === entry.accountId ||
+        invalidRequests.has(entry.accountId)
+      )
+        return false;
+      invalidRequests.add(entry.accountId);
     }
     return true;
   });
@@ -9254,8 +9254,9 @@ export const layer = Layer.effect(
             if (use.kind === "request" && outcome !== "invalid" && outcome !== "ok")
               return undefined;
             const refused = account.summary.signIn?.state === "failed";
-            // Invalidity belongs to the value, even when each request has a different path.
+            // One-off paths share a repair. Named consumers show their own refusal markers.
             if (
+              use.kind === "request" &&
               outcome === "invalid" &&
               refused &&
               state.keyRefusals?.some(

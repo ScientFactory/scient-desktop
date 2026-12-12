@@ -701,8 +701,9 @@ consumer's project. Activity names the plugin, variable and agent.
   too, though agents now list them by their controls.
 - **Refusals** (`keyRefusals`) belong to one use and one version. A request's identifier
   hashes the method, origin and path, excluding query and credentials. Only a recognized
-  invalid-key code marks the key failed. Keep one such report per key version, even when
-  many request paths fail. A success with that same value clears invalid-key
+  invalid-key code marks the key failed. One-off requests share one invalid-key report per version,
+  even when many paths fail. Named consumers retain their own markers.
+  A success with that same value clears invalid-key
   evidence across uses. Other failures stay with their use until that use works or the value
   changes. A one-off request reports a permission or configuration problem inline. Connectors
   have their own repair. Other persistent uses ask for review once per key. The optional

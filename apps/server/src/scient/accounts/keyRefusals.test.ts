@@ -170,6 +170,16 @@ it.effect("stores one invalid-key report across request paths without rewriting 
     expect(after.keyRefusals).toHaveLength(1);
     expect(after.needsYou).toEqual(before.needsYou);
     expect(operations).toHaveLength(writes);
+    const connector = { kind: "connector", id: "con_a" } as const;
+    yield* service.reportKeyUse!(id, connector, "invalid", digest);
+    const marked = yield* service.snapshot;
+    expect(marked.keyRefusals).toMatchObject([
+      { use: { kind: "request" }, reason: "invalid" },
+      { use: connector, reason: "invalid" },
+    ]);
+    const markedWrites = operations.length;
+    yield* send("/items/another");
+    expect(operations).toHaveLength(markedWrites);
     yield* replace("new-value");
     yield* send("/late");
     expect((yield* service.snapshot).keyRefusals).toEqual([]);
