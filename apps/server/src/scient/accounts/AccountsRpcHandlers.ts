@@ -194,7 +194,7 @@ export const makeAccountsRpcHandlers = ({
     readonly signInAsPerson: (
       input: AccountSignInAsPersonInput,
     ) => Effect.Effect<
-      { readonly tabId: PreviewTabId; readonly threadId: ThreadId },
+      { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
       AccountsError
     >;
     /** A code box in the person's own tab: the code handler answers it there. */

@@ -124,6 +124,7 @@ export type SignInCaller =
       readonly reason?: string;
       /** A row made just for this sign-in goes again if nothing comes of it. */
       readonly discardIfUnfinished?: boolean;
+      readonly onInteraction?: (tabId: PreviewTabId) => Effect.Effect<void>;
       /** After a sign-in that worked: papers waiting for it go on. */
       readonly afterSignIn?: Effect.Effect<void>;
     };
@@ -161,7 +162,7 @@ interface SignInRequest {
   readonly onTab?: (tabId: PreviewTabId) => Effect.Effect<void>;
   /** The tab's profile, which `find` matches in; Main otherwise. */
   readonly profileId?: string | undefined;
-  readonly signIn: AccountSummary | { readonly find: string };
+  readonly signIn: AccountSummary | { readonly find: string; readonly expected?: AccountId };
   readonly caller: SignInCaller;
   /** A code the agent read from its own mail, for the step that asks for one. */
   readonly code?: string | undefined;
@@ -551,11 +552,14 @@ const run = Effect.fn("AccountsAgent.guardedSignIn")(function* (
       caller.kind === "paper" && caller.requester.threadId !== undefined
         ? rows.filter((row) => row.controls.access !== "off")
         : rows;
-    const fitting = signInsForPage(
+    // A paper may select its university only among the normal site/profile matches.
+    const { expected } = request.signIn;
+    const matching = signInsForPage(
       usable,
       request.signIn.find,
       request.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
     );
+    const fitting = expected ? matching.filter((row) => row.accountId === expected) : matching;
     if (fitting.length === 0) return { outcome: "none" } satisfies SignInResult;
     if (fitting.length > 1) return { outcome: "choose", accounts: fitting } satisfies SignInResult;
     account = fitting[0]!;
@@ -683,6 +687,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   if (limiting && caller.kind !== "person")
     return {
       outcome: "limited",
+      accountId: account.accountId,
       message: "The site is limiting access from this network. Try again in an hour.",
       block: "limited",
     } satisfies SignInAttempt;
@@ -844,6 +849,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const attemptId = resume?.attemptId ?? NodeCrypto.randomUUID();
   const university = universityDetails(account.details);
   const manual = caller.kind === "person" && manualUniversityLogin(account);
+  let visible = caller.kind !== "person" || !caller.onInteraction;
   /** The attempt tab's profile, as the engine opened it. */
   let tabProfile: string | undefined;
   // Only for a login already pinned by the user. A changed session can never reuse this evidence.
@@ -1048,6 +1054,14 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       ? {
           person: {
             ...PERSON,
+            ...(university && caller.onInteraction
+              ? {
+                  onInteraction: (id: PreviewTabId) => {
+                    visible = true;
+                    return caller.onInteraction!(id);
+                  },
+                }
+              : {}),
             // An agent's add waits only for what is left of its call.
             ...(caller.agent
               ? { waitMs: Math.max(Math.min(PERSON.waitMs, yield* personTimeLeft), 0) }
@@ -1407,6 +1421,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     caller.kind === "person" &&
     university &&
     failure &&
+    visible &&
     said === undefined &&
     !kept &&
     finalUrl !== undefined
@@ -1426,8 +1441,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             discardUnfinished(account.accountId, caller.discardIfUnfinished),
             kept ||
             !university ||
-            (failure && said === undefined) ||
-            (result.outcome === "needs-user" && !ended && !signInReturned(finalUrl))
+            (visible && failure && said === undefined) ||
+            (visible && result.outcome === "needs-user" && !ended && !signInReturned(finalUrl))
               ? Effect.void
               : closeTab(invocation, result.tabId),
           ]).pipe(Effect.asVoid);

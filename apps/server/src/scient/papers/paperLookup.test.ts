@@ -168,9 +168,7 @@ describe("lookUpPaper", () => {
       expect(asked.map(({ url, params }) => [url, params])).toEqual([
         [`https://api.openalex.org/works/doi:${doi}`, {}],
       ]);
-      expect(paper?.openAccess).toEqual([
-        { pageUrl: `https://doi.org/${doi}`, version: "published" },
-      ]);
+      expect(paper?.openAccess).toEqual([]);
     }),
   );
 });

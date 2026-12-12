@@ -17,6 +17,9 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { AccountAgentService, layer as agentLayer } from "./AccountAgentService.ts";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -1398,6 +1401,8 @@ const universityVisit = (
     phase: startAt,
     sends: 0,
     trusted: false,
+    opened: [] as unknown[],
+    reveals: [] as string[],
     corrected: false,
     closed: [] as string[],
     saved: [] as unknown[],
@@ -1484,8 +1489,9 @@ const universityVisit = (
                   }
           ) as A;
         if (request.operation === "accountCookies") return [] as A;
-        // The hidden check opens a tab of its own.
-        if (request.operation === "open" && input.open === false) {
+        if (request.operation === "open") seen.opened.push(input.open);
+        // The hidden check follows the sign-in in its own tab.
+        if (request.operation === "open" && input.open === false && seen.opened.length > 1) {
           seen.checkedIn.push(input.profileId);
           seen.order.push("check");
           return { tabId: "tab-check", tabs: [] } as A;
@@ -1508,12 +1514,28 @@ const universityVisit = (
     signIn: rows[0]!,
     caller: {
       kind: "person",
+      onInteraction: (tabId) =>
+        Effect.sync(() => {
+          seen.reveals.push(tabId);
+        }),
       afterSignIn: Effect.sync(() => {
         continued = true;
       }),
     },
   }).pipe((effect) => withFixture(effect, service, broker));
-  return { run, seen, continued: () => continued };
+  const start = Effect.gen(function* () {
+    const agent = yield* AccountAgentService;
+    return yield* agent.signInAsPerson(
+      { accountId: rows[0]!.accountId, threadId: scope.threadId, quietUniversity: true },
+      EnvironmentId.make("env-fixture"),
+    );
+  }).pipe(
+    Effect.provide(agentLayer),
+    Effect.provideService(AccountsService, service),
+    Effect.provideService(PreviewAutomationBroker, broker),
+    Effect.provide([Path.layer, FileSystem.layerNoop({})]),
+  );
+  return { run, start, seen, continued: () => continued };
 };
 
 const connected = () => [
@@ -1531,6 +1553,21 @@ const connected = () => [
   }),
 ];
 
+it.effect("the quiet RPC completes without opening a closed tab, or hands back the live form", () =>
+  Effect.gen(function* () {
+    const returned = universityVisit(connected(), "https://www.nature.com/", "back");
+    expect(yield* returned.start).toMatchObject({ finished: true, threadId: scope.threadId });
+    expect(returned.seen.closed).toContain("tab-person");
+    const failed = universityVisit(connected(), "https://idp.example.edu/login", "back");
+    expect(yield* Effect.flip(failed.start)).toMatchObject({
+      message: "Couldn't confirm the sign-in.",
+    });
+    expect(failed.seen.closed).toContain("tab-person");
+    const form = universityVisit(connected(), "https://www.nature.com/");
+    expect(yield* form.start).toEqual({ threadId: scope.threadId, tabId: "tab-person" });
+  }),
+);
+
 it.effect("a university sign-in counts once a check reaches the journal, then tidies up", () =>
   Effect.gen(function* () {
     const rows = connected();
@@ -1542,6 +1579,8 @@ it.effect("a university sign-in counts once a check reaches the journal, then ti
       expect.objectContaining({ sites: ["example.edu", "https://idp.example.edu"] }),
     ]);
     expect(visit.seen.closed).toContain("tab-person");
+    expect(visit.seen.opened[0]).toBe(false);
+    expect(visit.seen.reveals).toEqual(["tab-person"]);
     // regression: the tab showed the publisher's page while the check ran.
     expect(visit.seen.order[0]).toBe("close:tab-person");
     expect(visit.seen.order).toContain("check");
@@ -1566,6 +1605,8 @@ it.effect(
       } as AccountSummary;
       const visit = universityVisit(rows, "https://www.nature.com/", "idp", true);
       expect((yield* visit.run).outcome).toBe("signed-in");
+      expect(visit.seen.opened[0]).toBe(false);
+      expect(visit.seen.reveals).toEqual(["tab-person"]);
       expect(visit.seen).toMatchObject({ sends: 1, corrected: true, trusted: false });
       expect(visit.continued()).toBe(true);
     }),
@@ -1621,6 +1662,7 @@ it.effect("a library link already signed in counts once a fresh check comes back
     const visit = universityVisit(rows, "https://www-nature-com.ezproxy.example.edu/", "back");
     expect((yield* visit.run).outcome).toBe("signed-in");
     expect(visit.continued()).toBe(true);
+    expect(visit.seen.reveals).toEqual([]);
     // It names no profile: the check looks where the sign-in opened, not the browser's default.
     expect(visit.seen.checkedIn).toEqual(["default"]);
   }),

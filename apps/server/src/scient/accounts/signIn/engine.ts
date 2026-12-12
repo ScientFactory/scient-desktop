@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Opaque hand-off ids use the operating system CSPRNG.
+import { universityEntry } from "../universityNames.ts";
 import {
   AccountsError,
   DEFAULT_BROWSER_PROFILE_ID,
@@ -127,6 +128,8 @@ export interface SignInOptions {
     readonly waitMs: number;
     readonly lookGapMs: number;
     readonly learnOrigins: boolean;
+    /** Keep the new tab private until the first actionable handoff. */
+    readonly onInteraction?: (tabId: PreviewTabId) => Effect.Effect<void>;
   };
   /** Continues a pending attempt in its own tab, from what it already submitted. */
   readonly resume?: {
@@ -299,7 +302,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const reuse =
     options.resume !== undefined ||
     (options.personTab === true && tabId !== undefined && onSite) ||
-    (current?.ownedByCaller === true && (sameProfile || (tabId !== undefined && onSite)));
+    (!options.person?.onInteraction &&
+      current?.ownedByCaller === true &&
+      (sameProfile || (tabId !== undefined && onSite)));
   const firstSite = details.sites[0];
   const siteUrl =
     firstSite && (firstSite.startsWith("https://") ? firstSite : `https://${firstSite}`);
@@ -309,7 +314,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     options.resume || (reuse && onSite)
       ? undefined
       : university
-        ? universitySignInLink(university)
+        ? options.person?.onInteraction
+          ? yield* universityEntry(university)
+          : universitySignInLink(university)
         : (details.loginUrl ?? (onSite ? current?.url : siteUrl));
   const otherAddresses = (university ? [] : [...new Set([details.loginUrl, siteUrl])]).filter(
     (url): url is string => url !== undefined && url !== destination,
@@ -319,7 +326,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     ...(details.profileId === undefined ? {} : { profileId: details.profileId }),
     reuseExistingTab: reuse,
     ...(reuse && current ? { tabId: current.tabId } : {}),
-    open: options.person !== undefined && options.codeOnly !== true,
+    open:
+      options.person !== undefined && !options.person.onInteraction && options.codeOnly !== true,
   };
   if (details.loginUrl && !anySiteMatches(details.sites, details.loginUrl))
     return yield* new AccountsError({
@@ -1125,6 +1133,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           });
           // The card shows this tab live in the conversation; "Open browser" reveals it elsewhere.
           yield* update();
+          if (options.person?.onInteraction) yield* options.person.onInteraction(target);
           yield* noteCodeNeeded;
           for (let poll = 0; poll < waitFor.waitMs / waitFor.lookGapMs; poll++) {
             if (yield* accounts.handoffCancelled(handoffId)) return "cancelled" as const;

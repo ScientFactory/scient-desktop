@@ -131,6 +131,7 @@ import { ProfileSwitcher } from "~/scient/accounts/ProfileSwitcher";
 // SCIENT-FORK:START — Scient Accounts: a university sign-in's publisher step is covered.
 import {
   UniversitySignInCover,
+  useUniversityCover,
   useUniversityRestart,
 } from "~/scient/accounts/UniversitySignInCover";
 // SCIENT-FORK:END
@@ -315,6 +316,10 @@ export function PreviewView({
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const navStatus = previewNavStatus(snapshot, desktopOverlay);
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
+  // SCIENT-FORK:START — Hiding the native surface keeps it from painting over the sign-in cover.
+  const universityCover = useUniversityCover(threadRef, tabId, url);
+  const showPage = visible && !universityCover;
+  // SCIENT-FORK:END
   const clientPdfUrl =
     navStatus._tag === "Success" ? previewPdfAssetUrl(url, environmentHttpBaseUrl) : null;
   const loading = desktopOverlay?.loading ?? navStatus._tag === "Loading";
@@ -1085,9 +1090,6 @@ export function PreviewView({
           onClose={closeFind}
         />
       ) : null}
-      {/* SCIENT-FORK:START — Scient Accounts: a university sign-in's publisher step is covered. */}
-      {tabId ? <UniversitySignInCover threadRef={threadRef} tabId={tabId} url={url} /> : null}
-      {/* SCIENT-FORK:END */}
       {/* SCIENT-FORK:START — Scient Browser: Google sign-in is stopped and explained. */}
       {signInBlocked &&
       runtimeTabId &&
@@ -1302,7 +1304,7 @@ export function PreviewView({
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
                 pdfUrl={clientPdfUrl}
-                visible={visible}
+                visible={showPage}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>
@@ -1319,7 +1321,7 @@ export function PreviewView({
             <BrowserSurfaceSlot
               key={runtimeTabId}
               tabId={runtimeTabId}
-              visible={visible && !isUnreachable}
+              visible={showPage && !isUnreachable}
               className="absolute inset-0 h-full w-full"
             >
               {pageOverlays}
@@ -1332,6 +1334,9 @@ export function PreviewView({
             </div>
           )
         ) : null}
+        {/* SCIENT-FORK:START — Keep the sign-in cover outside the hidden browser surface. */}
+        {universityCover ? <UniversitySignInCover name={universityCover} /> : null}
+        {/* SCIENT-FORK:END */}
         {showEmptyState ? (
           <PreviewEmptyState
             threadRef={threadRef}

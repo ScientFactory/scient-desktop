@@ -27,6 +27,7 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { signInHeld } from "@t3tools/shared/scientAccountSignIn";
 import {
@@ -627,7 +628,7 @@ const effectiveAccess = Effect.fn("AccountsAgent.effectiveAccess")(function* (
 
 /**
  * The user's own sign-in to a row, beside their conversation: it runs on after the reply, which
- * names the tab as soon as it opens, in the service's scope, so shutdown interrupts it.
+ * names the tab when it needs to be shown. Shutdown interrupts the service-scoped run.
  */
 const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
   scope: Scope.Scope,
@@ -643,7 +644,9 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
       reason: "invalid-input",
       message: "Choose a website or university to sign in to.",
     });
+  const quiet = input.quietUniversity && !input.tabId && universityDetails(account.details);
   const opened = yield* Deferred.make<PreviewTabId>();
+  const reveal = (tabId: PreviewTabId) => Deferred.succeed(opened, tabId).pipe(Effect.asVoid);
   const services = yield* Effect.context<
     AccountsService | FileSystem.FileSystem | Path.Path | PreviewAutomationBroker
   >();
@@ -652,33 +655,41 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     ...(input.tabId ? { page: { tabId: input.tabId } } : {}),
     caller: {
       kind: "person",
+      ...(quiet ? { onInteraction: reveal } : {}),
       afterSignIn: continueWaitingPapers(environmentId, account.accountId).pipe(
         Effect.provideContext(services),
       ),
       ...(input.discardIfUnfinished ? { discardIfUnfinished: true } : {}),
     },
-    onTab: (tabId) => Deferred.succeed(opened, tabId).pipe(Effect.asVoid),
+    ...(quiet ? {} : { onTab: reveal }),
   }).pipe(
     Effect.onExit((exit) => recordSignInEnd(account.accountId, exit)),
     Effect.provideService(AgentInvocationContext, userRunInvocation(input.threadId, environmentId)),
     Effect.forkIn(scope),
   );
-  const tabId = yield* Deferred.await(opened).pipe(
+  return yield* Deferred.await(opened).pipe(
+    Effect.map((tabId) => ({ tabId, threadId: input.threadId })),
     Effect.raceFirst(
       Fiber.join(signing).pipe(
         Effect.flatMap((ended) =>
-          Effect.fail(
-            new AccountsError({
-              reason: "unavailable",
-              message:
-                ("message" in ended && ended.message) || "The browser could not open the sign-in.",
-            }),
-          ),
+          quiet && ended.tabId && ended.outcome === "signed-in"
+            ? Effect.succeed({
+                tabId: ended.tabId,
+                threadId: input.threadId,
+                finished: true as const,
+              })
+            : Effect.fail(
+                new AccountsError({
+                  reason: "unavailable",
+                  message:
+                    ("message" in ended && ended.message) ||
+                    "The browser could not open the sign-in.",
+                }),
+              ),
         ),
       ),
     ),
   );
-  return { tabId, threadId: input.threadId };
 });
 
 /** The person's own sign-ins, and what they type in one Scient runs, for the server's life. */
@@ -689,7 +700,7 @@ export class AccountAgentService extends Context.Service<
       input: AccountSignInAsPersonInput,
       environmentId: EnvironmentId,
     ) => Effect.Effect<
-      { readonly tabId: PreviewTabId; readonly threadId: ThreadId },
+      { readonly tabId: PreviewTabId; readonly threadId: ThreadId; readonly finished?: true },
       AccountsError,
       PreviewAutomationBroker | FileSystem.FileSystem | Path.Path
     >;
@@ -787,7 +798,7 @@ export const layer = Layer.effect(
             ),
           ),
         );
-        // Share concurrent presses only until the private tab is registered.
+        // Share presses through the first interaction or quiet completion.
         const running = opening.get(input.accountId) ?? start;
         opening.set(input.accountId, running);
         return yield* running.pipe(Effect.provideService(AccountsService, accounts));

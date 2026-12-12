@@ -352,7 +352,12 @@ export const WsAccountsPapersListRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accoun
 const signInAsPerson = {
   payload: AccountSignInAsPersonInput,
   /** `threadId` is where the tab opened; older servers leave it out. */
-  success: Schema.Struct({ tabId: PreviewTabId, threadId: Schema.optional(ThreadId) }),
+  success: Schema.Struct({
+    tabId: PreviewTabId,
+    threadId: Schema.optional(ThreadId),
+    /** A quiet sign-in finished without a tab for the person to use. */
+    finished: Schema.optional(Schema.Literal(true)),
+  }),
   error: AccountsRpcError,
 };
 

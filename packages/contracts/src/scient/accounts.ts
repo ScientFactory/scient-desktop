@@ -1575,6 +1575,8 @@ export const AccountSignInAsPersonInput = Schema.Struct({
   threadId: ThreadId,
   /** A row made just for this sign-in goes again if it ends with nothing kept. */
   discardIfUnfinished: Schema.optional(Schema.Literal(true)),
+  /** A new university tab need only be shown when the person has a step to finish. */
+  quietUniversity: Schema.optional(Schema.Literal(true)),
   /** Sign in on this tab of the conversation, which the server runs, instead of a new one. */
   tabId: Schema.optional(PreviewTabId),
 });

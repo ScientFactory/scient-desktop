@@ -450,14 +450,14 @@ on that computer can read them.
 
 ## Papers behind a subscription
 
-On a university network, **Get PDF** and agents reach closed papers with no setup. From anywhere
-else, connect your university: choose **Connect your university** beside the Library's title. Its
-own sign-in opens beside your work, and its crest then stands in that place, showing **Sign in**
-and naming the university when its sign-in has lapsed. Search by university name or email domain.
+On campus, a journal may recognise your university network. For off-campus access, choose
+**Connect your university** beside the Library's title. Search by university name or email
+domain. Once connected, the university crest takes the place of the button. **Get PDF** and
+agents you allow can then try your university's subscriptions in the same browser profile.
 If the directory is unavailable or your university isn't listed, paste the secure link from your
 library's website and choose **Continue**. An OpenAthens link (`go.openathens.net/redirector/…`) signs in
-through OpenAthens and takes your university's name. The first article you open at a journal
-reloads once through your university. Being on campus never counts as signed in, and scripts can't
+through OpenAthens and takes your university's name. An article you open at a journal
+may reload once through your university. Being on campus never counts as signed in, and scripts can't
 take your university sign-in's session.
 
 The crest's menu lists each university once, however many ways in it has: an old library link and
@@ -469,6 +469,10 @@ university whose session has ended says **Ready** while Scient can sign you in a
 moment a paper needs it (its password is saved, **Renew sign-ins automatically** is on, nothing holds
 it and its last sign-in needed no texted code, or only a code from its saved 2FA key), with the
 session's state beside it, and **Sign in needed** only when it can't.
+
+When you connect from the Library, Scient shows **Signing in…** while it checks the session. The browser
+opens if you need to enter something or approve a step. The university may use a journal
+to start the sign-in. You don't need an account with that journal.
 
 Scient tries your saved password once. If the university asks again, the page stays open for you.
 Check your username and password there, submit the form yourself and finish any verification.

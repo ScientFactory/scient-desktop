@@ -1,4 +1,5 @@
 import {
+  AccountsError,
   AccountId,
   EnvironmentId,
   ThreadId,
@@ -46,6 +47,10 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof PaperFetch>();
   const { succeed } = await import("effect/Effect");
   const fetchFromPage: typeof actual.fetchFromPage = ({ url, profileId }) => {
+    if (url.includes("route-down") && !url.includes("openathens"))
+      return Effect.fail(
+        new AccountsError({ reason: "unavailable", message: "Page unavailable." }),
+      );
     opened.push({ url, profileId });
     onOpen.current?.(url);
     return succeed(
@@ -86,7 +91,10 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
         articleUrl: `https://${asked.doi?.replace("/", ".")}.example.org/article`,
         openAccess: [],
       }),
-    articleAddress: () => succeed(undefined),
+    articleAddress: (doi: string) =>
+      succeed(
+        doi.startsWith("10.1010/") ? "https://www.nature.com/articles/" + doi.slice(8) : undefined,
+      ),
   };
 });
 
@@ -129,6 +137,7 @@ const fetchAs = (
   later = true,
   agentAccess = true,
   needed?: PaperItem["needed"],
+  url?: string,
 ) =>
   Effect.gen(function* () {
     opened.length = 0;
@@ -136,7 +145,7 @@ const fetchAs = (
     if (later) yield* TestClock.adjust("2 hours");
     const fake = fakeAccounts({ accounts: [...accounts], agentAccess });
     const fiber = yield* fetchOnePaper(
-      { doi, ...(needed ? { needed } : {}) },
+      { doi, ...(url ? { url } : {}), ...(needed ? { needed } : {}) },
       requester,
       () => Effect.undefined,
     ).pipe(
@@ -157,7 +166,7 @@ const fetchAs = (
       Effect.forkChild,
     );
     // Publishers are paced at a reader's speed.
-    for (let turn = 0; turn < 2; turn += 1) yield* TestClock.adjust("20 seconds");
+    for (let turn = 0; turn < 4; turn += 1) yield* TestClock.adjust("20 seconds");
     return { outcome: yield* Fiber.join(fiber), opened: [...opened], checks: fake.checks };
   });
 
@@ -457,4 +466,89 @@ it.effect(
         clearHolds();
       }
     }),
+);
+
+it.effect("Library and agent DOI links reach the publisher in the university's Main profile", () =>
+  Effect.gen(function* () {
+    const unassigned = {
+      ...university,
+      details: { ...university.details, profileId: undefined },
+    } as AccountSummary;
+    for (const host of ["doi.org", "dx.doi.org"]) {
+      const doi = "10.1010/" + host;
+      const requester =
+        host === "doi.org"
+          ? { environmentId: agent(doi).environmentId, browser: true }
+          : agent(doi);
+      const result = yield* fetchAs(
+        doi,
+        () => false,
+        requester,
+        [unassigned],
+        true,
+        true,
+        undefined,
+        "https://" + host + "/" + doi,
+      );
+      expect(result.outcome).toMatchObject({ state: "saved", route: "university" });
+      expect(result.opened.every((step) => step.profileId === "default")).toBe(true);
+      expect(result.opened.some((step) => step.url.includes("www.nature.com"))).toBe(true);
+    }
+  }),
+);
+
+it.effect("reaching a working second subscription does not spend a credential retry", () =>
+  Effect.gen(function* () {
+    const other = {
+      ...university,
+      accountId: AccountId.make("acc_unavailable_first"),
+      details: {
+        kind: "website",
+        sites: ["paywalled.edu"],
+        profileId: "work",
+        institution: {
+          name: "A",
+          entityId: "https://idp.openathens.net/paywalled",
+          domain: "paywalled.edu",
+        },
+      },
+      signIn: { state: "signed-in", at: "2026-11-25T00:00:00.000Z" },
+    } as AccountSummary;
+    fallbacks.length = 0;
+    for (const i of [1, 2, 3]) {
+      const doi = "10.1/multiple" + i;
+      const result = yield* fetchAs(doi, () => false, agent(doi), [other, university]);
+      expect(result.opened.some((step) => step.url.includes("paywalled.edu"))).toBe(true);
+      expect(result.outcome).toMatchObject({ state: "saved", route: "university" });
+    }
+    expect(fallbacks).toEqual([]);
+  }),
+);
+
+it.effect(
+  "asks to sign back in instead of connecting a new university after deliberate sign-out",
+  () =>
+    Effect.gen(function* () {
+      const row = {
+        ...university,
+        signIn: {
+          state: "signed-out" as const,
+          at: "2026-11-12T00:00:00.000Z",
+          by: "action" as const,
+        },
+      };
+      const result = yield* fetchAs("10.1/explicit", () => false, undefined, [row]);
+      expect(result.opened.every((step) => !step.url.includes("openathens"))).toBe(true);
+      expect(result.outcome).toMatchObject({
+        state: "needs-you",
+        needed: { kind: "sign-in", accountId: row.accountId },
+      });
+    }),
+);
+
+it.effect("an unavailable publisher tab still allows the university route", () =>
+  Effect.gen(function* () {
+    const result = yield* fetchAs("10.1/route-down", () => false);
+    expect(result.outcome).toMatchObject({ state: "saved", route: "university" });
+  }),
 );

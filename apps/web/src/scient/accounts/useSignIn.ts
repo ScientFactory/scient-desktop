@@ -9,6 +9,8 @@ import {
 } from "@t3tools/contracts";
 
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import { universityHandoff } from "./universityView";
 import { accountsState } from "./accountsState";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 import { useScratchThread } from "./useScratchThread";
@@ -26,12 +28,25 @@ export function useSignIn(environmentId: EnvironmentId) {
   const scratchThread = useScratchThread(environmentId);
   return async (
     accountId: AccountId,
-    options: { readonly threadId?: ThreadId; readonly discardIfUnfinished?: true } = {},
+    options: {
+      readonly university?: true;
+      readonly threadId?: ThreadId;
+      readonly discardIfUnfinished?: true;
+    } = {},
   ) => {
+    const row = snapshot?.accounts.find((item) => item.accountId === accountId);
+    // A scratch conversation navigates immediately. Keep its loading browser in
+    // place, so an automatic sign-in never strands the person on an empty draft.
+    const quiet =
+      signIn === current &&
+      options.threadId !== undefined &&
+      (options.university || (row && universityDetails(row.details)));
     const active = snapshot?.attempts?.find(
       (item) => item.accountId === accountId && item.state === "person",
     );
     if (active) {
+      if (row && universityDetails(row.details) && !universityHandoff(accountId, snapshot))
+        return true;
       const owner = scopeThreadRef(environmentId, active.threadId);
       useRightPanelStore.getState().openBrowser(owner, active.tabId);
       if (options.threadId !== active.threadId)
@@ -54,6 +69,7 @@ export function useSignIn(environmentId: EnvironmentId) {
     }
     const started = await signIn({
       accountId,
+      ...(quiet ? { quietUniversity: true as const } : {}),
       threadId: thread.threadId,
       ...(options.discardIfUnfinished ? { discardIfUnfinished: true } : {}),
     });
@@ -61,6 +77,7 @@ export function useSignIn(environmentId: EnvironmentId) {
       if (!options.threadId) panels.closeSurface(thread, "browser:new");
       return false;
     }
+    if (started.value.finished) return true;
     if (started.value.threadId && started.value.threadId !== thread.threadId) {
       if (!options.threadId) panels.closeSurface(thread, "browser:new");
       await navigate({

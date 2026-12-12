@@ -2102,12 +2102,14 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
 - **University access**: a website account with `institution` (from the public directory) or
   `proxyUrl` (a library link with `{url}`) reaches a university's subscriptions; older `library`
   accounts fold into this shape when read (`foldStoredAccounts`). `accounts.universities.signIn`
-  runs the person sign-in (`guardedSignIn`) visibly beside a conversation, in the account's
-  profile. An OpenAthens university (`usesOpenAthens`: its directory entity is an OpenAthens one)
+  runs the person sign-in (`guardedSignIn`) in the account's profile. In an existing thread the web
+  client asks for `quietUniversity`. The reply names the tab at the first handoff, or carries
+  `finished` when no interaction was needed. Only a matching handoff offers Continue sign-in.
+  A redirector without a directory entry gets a two-second lookup for a unique OpenAthens
+  entity on the exact domain. This changes only the entry URL for that visit. An OpenAthens university (`usesOpenAthens`: its directory entity is an OpenAthens one)
   signs in at `my.openathens.net/auth` with the entity preselected, which goes straight to the
-  university's page and back to the person's MyAthens page; no journal is involved. Other
-  universities have no sign-in page of their own, so a publisher's institutional link asks for
-  them. Scient looks at the tab every 0.4 s and closes it once the link comes back and the check
+  university's page and back to the person's MyAthens page. On routes without a known direct
+  entry, a publisher's institutional link can start the sign-in. Scient looks at the tab every 0.4 s and closes it once the link comes back and the check
   agrees, so the publisher's page never stays. A tab still on the university's sign-in from an
   earlier try (an attempt's tab, or after a restart one in the account's profile showing a sign-in
   page at a learned address or OpenAthens' sign-in) closes when a sign-in succeeds; other pages are
@@ -2198,12 +2200,13 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   delivered at this publisher, else the most recently signed in, then at most one other; each
   group's signed-in rows first, and one address once per profile. Article browsing walks the same
   route steps among rows signed in in the tab's profile, the publisher's last working row and route
-  first; a reroute counts as access for the journal only once the rerouted tab itself comes back
-  with the article, and one that doesn't lets the next university try. Routes reaching one login page in one profile
+  first. An article returning to the same tab confirms routing. A proxy rewrite still needs
+  the proxy for later raw links. Only a download verifies access to a PDF. Routes reaching one login page in one profile
   (`routeLogin`: OpenAthens for a domain, a proxy's origin with its port and path, a sign-in
-  service) are one try; a route about to run through another, after the first, goes through
-  `takeFallback`, which spends the first route's login's one fallback (the attempt budget), inside
-  the publisher lane after the final checks. Button routes stay with their university. One route set per university: the OpenAthens redirector (which knows every journal the university subscribes to
+  service) are one try. Only a second university route that actually asks for a sign-in calls
+  `takeFallback`. Opening an article with a valid session costs no credential retries.
+  The Library and agents resolve DOI links before choosing the publisher lane. Each university
+  opens in its own profile, Main by default, as it does for sign-in. Button routes stay with their university. One route set per university: the OpenAthens redirector (which knows every journal the university subscribes to
   and resolves DOI links), the library link, then the journal platform's institutional link
   (`institutionLink`: Atypon, Shibboleth, Elsevier, Springer, IEEE and JSTOR hosts, each checked
   against OpenAthens' own routes). When the publisher's page shows an institutional sign-in button,

@@ -15,7 +15,7 @@ const university = {
 const universities = [university];
 const missed = (
   route: "publisher" | "university",
-  reason: "sign-in" | "bot-check" | "terms" | "paywall",
+  reason: "sign-in" | "bot-check" | "terms" | "paywall" | "unclear" | "preview",
 ) => ({
   route,
   ...(route === "university" ? { account: university } : {}),
@@ -111,4 +111,14 @@ it("pauses a publisher after refusals in a row, doubling up to a limit", () => {
   expect(lane.pausedUntil).toBe(30 * 60 * 1000);
   for (let time = 0; time < 8; time += 1) noteRefusal(lane, 0);
   expect(lane.pausedUntil).toBe(4 * 60 * 60 * 1000);
+});
+
+it("only a paywall or preview justifies mentioning a subscription", () => {
+  for (const reason of ["paywall", "preview", "unclear"] as const) {
+    const result = nextMove(
+      paper,
+      tried("a.org", { missed: [missed("university", reason)], universities }),
+    );
+    expect(result.message.includes("subscription")).toBe(reason !== "unclear");
+  }
 });

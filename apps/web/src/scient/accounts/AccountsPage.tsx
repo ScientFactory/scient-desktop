@@ -122,7 +122,14 @@ import {
 } from "./accountsView";
 import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
 import { groupOf, manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
-import { holdEnds, readyToSignIn, shownUniversities, signInRow } from "./universityView";
+import {
+  UNIVERSITY_STATUS_LABELS,
+  universityHandoff,
+  holdEnds,
+  readyToSignIn,
+  shownUniversities,
+  signInRow,
+} from "./universityView";
 import { useNowPast } from "./useNowPast";
 import { AccountStoreMenuItems } from "./AccountStoreMenuItems";
 import { AccountsStatusLine } from "./AccountsStatusLine";
@@ -223,19 +230,23 @@ function AccountRow({
   const site = details.kind === "website" ? details.sites[0] : undefined;
   const check = useAccountCommand(accountsState.check, environmentId);
   const snapshot = useAccounts(environmentId).data;
-  const continuing = snapshot?.attempts?.some(
+  const inProgress = snapshot?.attempts?.some(
     (item) => item.accountId === account.accountId && item.state === "person",
   );
   const interrupted = snapshot ? signInInterrupted(account, snapshot) : false;
   const university = universityDetails(details);
   const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
-  const statusLabel = accountStatusLabel(
-    account,
-    (iso) => formatRelativeTimeLabel(iso, undefined, messages),
-    messages,
-    interrupted,
-    snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
-  );
+  const continuing = university ? universityHandoff(account.accountId, snapshot) : inProgress;
+  const working = university && inProgress && !continuing;
+  const statusLabel = working
+    ? messages(UNIVERSITY_STATUS_LABELS["signing-in"])
+    : accountStatusLabel(
+        account,
+        (iso) => formatRelativeTimeLabel(iso, undefined, messages),
+        messages,
+        interrupted,
+        snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
+      );
   const lastSeen =
     university && account.signIn?.state === "signed-in"
       ? formatRelativeTimeLabel(account.signIn.at, undefined, messages)
@@ -392,7 +403,7 @@ function AccountRow({
       }
       control={
         <div className="flex items-center gap-2">
-          {(university && (continuing || !signedIntoUniversity(account))) ||
+          {(university && !working && (continuing || !signedIntoUniversity(account))) ||
           (!university &&
             (held || waiting !== undefined) &&
             signInAnyRow &&

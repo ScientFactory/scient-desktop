@@ -136,6 +136,24 @@ export const signingIn = (group: UniversityGroup, snapshot: Pick<AccountsSnapsho
       state !== "pending" && group.rows.some((row) => row.accountId === accountId),
   ) === true;
 
+/** The attempt survives the tab closing while the server verifies the session. Only an
+ * outstanding handoff on this exact tab asks the person to come back. */
+export const universityHandoff = (
+  accountId: string,
+  snapshot: Pick<AccountsSnapshot, "attempts" | "handoffs"> | null | undefined,
+) =>
+  snapshot?.attempts?.find(
+    (attempt) =>
+      attempt.accountId === accountId &&
+      attempt.state === "person" &&
+      snapshot.handoffs?.some(
+        (card) =>
+          card.accountId === accountId &&
+          card.threadId === attempt.threadId &&
+          card.tabId === attempt.tabId,
+      ),
+  );
+
 /** The university's sign-out still clearing, if any: Sign out stays on offer to finish it. */
 export const openSignOut = (
   group: UniversityGroup,

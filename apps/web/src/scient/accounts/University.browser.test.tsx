@@ -18,6 +18,7 @@ import { UniversityCrest } from "./University";
 const state = vi.hoisted(() => ({
   accounts: [] as AccountSummary[],
   attempts: [] as AccountSignInAttempt[],
+  handoffs: [] as unknown[],
   start: vi.fn(async (_id: AccountId) => true),
   calls: [] as unknown[],
   cleared: [] as string[],
@@ -38,6 +39,7 @@ vi.mock("./useAccounts", () => ({
     data: {
       accounts: state.accounts,
       attempts: state.attempts,
+      handoffs: state.handoffs,
       signInEnds: [],
       accountsProtocol: 2,
     },
@@ -204,11 +206,23 @@ it("resumes the active membership without checking or starting the other one", a
     await using _screen = await render(
       <UniversityCrest environmentId={EnvironmentId.make("synthetic")} threadId={threadId} />,
     );
+    await expect.element(page.getByRole("button", { name: "Signing in…" })).toBeVisible();
+    state.handoffs = [{ ...state.attempts[0], tabId: "obsolete" }];
+    const crest = (
+      <UniversityCrest environmentId={EnvironmentId.make("synthetic")} threadId={threadId} />
+    );
+    await _screen.rerender(crest);
+    await expect.element(page.getByRole("button", { name: "Signing in…" })).toBeVisible();
+    state.handoffs = [state.attempts[0]];
+    await _screen.rerender(
+      <UniversityCrest environmentId={EnvironmentId.make("synthetic")} threadId={threadId} />,
+    );
     await page.getByRole("button", { name: "Continue sign-in" }).click();
     await page.getByRole("menuitem", { name: "Continue sign-in" }).click();
     expect(state.start.mock.calls.map(([id]) => id)).toEqual([active.accountId]);
     expect(state.calls).toEqual([]);
   } finally {
     state.attempts = [];
+    state.handoffs = [];
   }
 });

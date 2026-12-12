@@ -2,6 +2,7 @@ import {
   DEFAULT_BROWSER_PROFILE_ID,
   AccountsError,
   type AccountId,
+  type AccountSummary,
   type AutomaticSignInBlock,
   type EnvironmentId,
   type PreviewAutomationStatus,
@@ -14,8 +15,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import type { AccountsService } from "../accounts/AccountsService.ts";
+import { isUniversityPage } from "../accounts/signInTabs.ts";
 import { guardedSignIn, type SignInCaller } from "../accounts/agent/guardedSignIn.ts";
 import { BrowserTabNotes, type BrowserBlock } from "../../telemetry/BrowserTabNotes.ts";
+import type { pdfVerdict } from "./pdfCheck.ts";
 import { isPdf } from "./paperLookup.ts";
 import { PaperPage, pageState, paperPageScript, pdfAddressFor } from "./paperPage.ts";
 
@@ -89,6 +94,8 @@ export type FetchResult =
         | "refused"
         | "paywall"
         | "institution"
+        | "preview"
+        | "unavailable"
         | "not-a-paper"
         | "timed-out"
         | "unclear";
@@ -101,6 +108,7 @@ export type FetchResult =
       readonly institutionUrl?: string;
       /** The saved sign-in that didn't sign in here, for the person to sign in to. */
       readonly signInAccountId?: AccountId;
+      readonly universityPrompt?: AccountId;
       /** The login was identified but automatic sign-in stopped before a new session check. */
       readonly signInBlock?: AutomaticSignInBlock;
     };
@@ -112,7 +120,9 @@ export interface PageRequest {
   readonly termsTabId?: PreviewTabId;
   /** Who the sign-in on a page that asks for one is for. */
   readonly caller: Extract<SignInCaller, { kind: "paper" }>;
-  readonly accept: (bytes: Uint8Array) => Effect.Effect<boolean>;
+  readonly university?: AccountSummary;
+  readonly admitSignIn?: Effect.Effect<boolean, AccountsError, AccountsService>;
+  readonly accept: (bytes: Uint8Array) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
 }
 
 /** The profile a page opens in when no university names one: the browser's default. */
@@ -211,6 +221,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       yield* Effect.sleep("2 seconds");
     }
   });
+  let preview = false;
   /** The newest download's bytes, when it is the paper. */
   const arrived = Effect.fn("Papers.fetchFromPage.arrived")(function* (waitMs: number) {
     const deadline = (yield* Clock.currentTimeMillis) + waitMs;
@@ -220,7 +231,10 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       if (fresh) {
         known.add(fresh.path);
         const bytes = yield* fs.readFile(fresh.path).pipe(Effect.orElseSucceed(() => undefined));
-        return bytes && isPdf(bytes) && (yield* accept(bytes)) ? bytes : undefined;
+        if (!bytes || !isPdf(bytes)) return undefined;
+        const verdict = yield* accept(bytes);
+        if (verdict === "preview") preview = true;
+        return verdict === "the-paper" ? bytes : undefined;
       }
       const inPage = yield* invoke<unknown>(
         "evaluate",
@@ -273,6 +287,8 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         case "pdf": {
           const bytes = yield* copyInPage(page.url).pipe(Effect.orElseSucceed(() => undefined));
           if (bytes) return { status: "saved" as const, bytes };
+          if (preview)
+            return stop("no-access", "preview", "The publisher provided only a preview.");
           return stop("no-access", "not-a-paper", "The PDF on the page wasn't this paper.");
         }
         case "pdf-link": {
@@ -306,14 +322,24 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         case "sign-in": {
           const asks = `${new URL(page.url).hostname} asks for a sign-in.`;
           if (signedIn) return stop("needs-sign-in", "sign-in", asks);
+          if (request.admitSignIn && !(yield* request.admitSignIn))
+            return stop("needs-sign-in", "sign-in", asks);
+          const details = request.university && universityDetails(request.university.details);
+          const expected =
+            details && isUniversityPage(details, page.url)
+              ? request.university?.accountId
+              : undefined;
           const result = yield* guardedSignIn({
             page: { tabId: tab, url: page.url },
             profileId,
-            signIn: { find: page.url },
+            signIn: { find: page.url, ...(expected ? { expected } : {}) },
             caller,
           });
           if (result.outcome === "none" || result.outcome === "choose")
-            return stop("needs-sign-in", "sign-in", asks);
+            return {
+              ...stop("needs-sign-in", "sign-in", asks),
+              ...(expected ? { universityPrompt: expected } : {}),
+            };
           // A sign-in waiting at a second factor keeps this tab, for the person to finish there.
           if (result.pending) kept = true;
           if (result.outcome !== "signed-in")
@@ -353,6 +379,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
           ? stop("no-access", "paywall", "The publisher offers it for sale here.")
           : stop("no-access", "unclear", "The page has no PDF.");
     }
+    if (preview) return stopped("no-access", "preview", "The publisher provided only a preview.");
     return stopped("no-access", "unclear", "The page has no PDF.");
   });
   return yield* run.pipe(

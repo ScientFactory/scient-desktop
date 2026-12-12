@@ -1,5 +1,6 @@
 import {
   AccountsError,
+  DEFAULT_BROWSER_PROFILE_ID,
   type AccountPaperForSourceInput,
   type AccountId,
   type EnvironmentId,
@@ -74,7 +75,7 @@ const agentRequester = Effect.fn("Papers.agentRequester")(function* () {
         )
       : Effect.succeed(false);
   const universities = yield* Effect.filter(universitiesOf(allowed), (account) =>
-    mayBrowse(universityDetails(account.details)?.profileId).pipe(
+    mayBrowse(universityDetails(account.details)?.profileId ?? DEFAULT_BROWSER_PROFILE_ID).pipe(
       Effect.flatMap((allowedHere) =>
         allowedHere
           ? authorize(scope, { type: "account", accountId: account.accountId }, "sign-in").pipe(
@@ -244,6 +245,12 @@ export const getPaperForSource = Effect.fn("Papers.getForSource")(function* (
   const [item] = yield* requestPapers(root, [asked], userRequester(environmentId));
   if (!item) return yield* unavailable("The paper could not be queued.");
   const done = yield* waitForPaper(root, item.itemId, ONE_PAPER_WAIT);
+  if (done?.state === "saved" && done.sourceId === undefined)
+    return {
+      status: "needs-you" as const,
+      message:
+        done.message ?? "The PDF was saved to the project. Attach it to this source from there.",
+    };
   if (done?.state === "saved")
     return {
       status: "attached" as const,

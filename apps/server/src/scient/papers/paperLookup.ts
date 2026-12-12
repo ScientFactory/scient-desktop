@@ -220,7 +220,8 @@ export const lookUpPaper = Effect.fn("Papers.lookUp")(function* (
       : ({
           doi,
           landingUrl: input.url ?? `https://doi.org/${doi}`,
-          openAccess: [{ pageUrl: input.url ?? `https://doi.org/${doi}`, version: "published" }],
+          // A resolver link alone is no evidence of an open-access copy.
+          openAccess: [],
         } satisfies Paper);
     // OpenAlex is unreachable, or knows no free copy: Unpaywall may still have one.
     const missingCopies = Option.isNone(work) || paper.openAccess.length === 0;
@@ -241,7 +242,7 @@ export const lookUpPaper = Effect.fn("Papers.lookUp")(function* (
   return input.url
     ? ({
         landingUrl: input.url,
-        openAccess: [{ pageUrl: input.url, version: "published" }],
+        openAccess: [{ pageUrl: input.url, version: "unknown" }],
       } satisfies Paper)
     : undefined;
 });

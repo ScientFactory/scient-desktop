@@ -41,6 +41,7 @@ import {
   readySession,
   recentEnd,
   signingIn,
+  universityHandoff,
   unclearedHost,
   shownUniversities,
   signInRow,
@@ -147,7 +148,7 @@ export function UniversityPicker({
     const accountId = known?.accountId ?? (saved?.ok ? saved.value.accountId : undefined);
     if (!accountId) return;
     onChosen?.();
-    await startSignIn(accountId, threadId ? { threadId } : {});
+    await startSignIn(accountId, { university: true, ...(threadId ? { threadId } : {}) });
   };
 
   const address = parseUrl(link.trim());
@@ -181,7 +182,10 @@ export function UniversityPicker({
     });
     if (!saved.ok) return;
     onChosen?.();
-    await startSignIn(saved.value.accountId, threadId ? { threadId } : {});
+    await startSignIn(saved.value.accountId, {
+      university: true,
+      ...(threadId ? { threadId } : {}),
+    });
   };
 
   return (
@@ -468,7 +472,14 @@ export function UniversityCrest({
     );
   }
   const waiting = groups.find((group) => universityWaiting(statusOf(group)));
-  const running = groups.find((group) => signingIn(group, data));
+  const activeRow = (group: UniversityGroup) =>
+    group.rows.find((row) => universityHandoff(row.accountId, data));
+  const running =
+    groups.find(activeRow) ?? groups.find((group) => statusOf(group) === "signing-in");
+  const needsInput = running && activeRow(running);
+  const progress = needsInput
+    ? gt`Continue sign-in`
+    : messages(UNIVERSITY_STATUS_LABELS["signing-in"]);
   const shown = running ?? waiting ?? groups[0]!;
   const actionLabel = (row: AccountSummary) =>
     manualUniversityLogin(row) ? gt`Sign in manually` : gt`Sign in`;
@@ -496,7 +507,7 @@ export function UniversityCrest({
               variant="ghost"
               aria-label={
                 running
-                  ? gt`Continue sign-in`
+                  ? progress
                   : waiting
                     ? gt`University: ${{ name: waiting.name }}, sign in needed`
                     : gt`University: ${{ name: shown.name }}`
@@ -504,9 +515,13 @@ export function UniversityCrest({
             />
           }
         >
-          <UniversityIcon site={shown.domain ?? ""} className="size-5" />
+          {running && !needsInput ? (
+            <Spinner size="xs" tone="muted" />
+          ) : (
+            <UniversityIcon site={shown.domain ?? ""} className="size-5" />
+          )}
           {running && canWrite ? (
-            <span role="status">{gt`Continue sign-in`}</span>
+            <span role="status">{progress}</span>
           ) : waiting && canWrite ? (
             <span className="@max-[28rem]:hidden">{actionLabel(signInRow(waiting))}</span>
           ) : null}
@@ -517,11 +532,7 @@ export function UniversityCrest({
             const status = statusOf(group);
             const ended = status === "signed-in" ? recentEnd(group, data) : undefined;
             const busy = group.rows.some((row) => glancing.has(row.accountId));
-            const active = group.rows.find((row) =>
-              data.attempts?.some(
-                (item) => item.accountId === row.accountId && item.state === "person",
-              ),
-            );
+            const active = activeRow(group);
             const preferred = active ?? signInRow(group);
             const manual = manualUniversityLogin(preferred);
             return (

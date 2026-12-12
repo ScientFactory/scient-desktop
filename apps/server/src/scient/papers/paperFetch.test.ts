@@ -71,6 +71,9 @@ const fetchWith = (
   page: Partial<PaperPage>,
   accounts: ReadonlyArray<AccountSummary> = [],
   url = "https://journal.example.org/article/1",
+  options: Partial<
+    Pick<Parameters<typeof fetchFromPage>[0], "accept" | "university" | "admitSignIn">
+  > = {},
 ) => {
   const { broker, operations } = browser({ url, ...page });
   const board = new BrowserTabNoteBoard();
@@ -80,7 +83,8 @@ const fetchWith = (
     url,
     profileId: "main",
     caller: { kind: "paper", scope, requester: {} },
-    accept: () => Effect.succeed(true),
+    accept: () => Effect.succeed("the-paper" as const),
+    ...options,
   }).pipe(
     Effect.map((result) => ({ result, operations, notes })),
     Effect.provideService(PreviewAutomationBroker, broker),
@@ -180,4 +184,51 @@ it.effect("keeps the institutional consent form without downloading or submittin
     });
     expect(operations).toEqual(["open", "accountWaitForLoad", "evaluate"]);
   }),
+);
+
+it.effect("a preview cannot be saved as a complete paper", () =>
+  Effect.gen(function* () {
+    const { result } = yield* fetchWith({ pdf: true }, [], undefined, {
+      accept: () => Effect.succeed("preview" as const),
+    });
+    expect(result).toMatchObject({ status: "no-access", reason: "preview" });
+  }),
+);
+
+it.effect(
+  "a university password prompt with no saved secret is distinct from a publisher login",
+  () =>
+    Effect.gen(function* () {
+      const university = {
+        accountId: AccountId.make("acc_without_password"),
+        details: {
+          kind: "website",
+          sites: ["example.edu"],
+          proxyUrl: "https://example.edu/login?url={url}",
+        },
+        secrets: {},
+        controls: defaultAccountControls("website"),
+        name: "Example University",
+        status: "ready",
+        createdAt: "2026-11-04T02:00:00.000Z",
+        updatedAt: "2026-11-04T02:00:00.000Z",
+      } satisfies AccountSummary;
+      let attempts = 0;
+      const options = { university, admitSignIn: Effect.sync(() => ++attempts === 1) };
+      const idp = yield* fetchWith(
+        { login: true },
+        [university],
+        "https://example.edu/login",
+        options,
+      );
+      expect(idp.result).toMatchObject({
+        reason: "sign-in",
+        universityPrompt: university.accountId,
+      });
+      const journal = yield* fetchWith({ login: true }, [university], undefined, { university });
+      expect(journal.result).not.toHaveProperty("universityPrompt");
+      const held = yield* fetchWith({ login: true }, [university], undefined, options);
+      expect(held.result).toMatchObject({ reason: "sign-in" });
+      expect(attempts).toBe(2);
+    }),
 );

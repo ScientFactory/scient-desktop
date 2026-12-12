@@ -14,7 +14,14 @@ import { Button } from "~/components/ui/button";
 import { accountsState } from "./accountsState";
 import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
 import { UniversityPicker } from "./University";
-import { shownUniversities, signInRow, speaksUniversityProtocol } from "./universityView";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import {
+  universityHandoff,
+  UNIVERSITY_STATUS_LABELS,
+  shownUniversities,
+  signInRow,
+  speaksUniversityProtocol,
+} from "./universityView";
 import { useSignIn } from "./useSignIn";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { useAccountCommand, useAccounts } from "./useAccounts";
@@ -84,14 +91,23 @@ function Requests({
     groups.length === 1 && groups[0]!.memberships.length === 1
       ? (groups[0]!.rows.find((row) => active(row.accountId)) ?? signInRow(groups[0]!))
       : undefined;
+  const requestedRow = (request: PaperRequest) =>
+    request.kind === "university"
+      ? connected
+      : request.kind === "sign-in"
+        ? snapshot?.accounts.find((item) => item.accountId === request.accountId)
+        : undefined;
+  const working = (row: ReturnType<typeof requestedRow>) =>
+    Boolean(
+      row &&
+      universityDetails(row.details) &&
+      active(row.accountId) &&
+      !universityHandoff(row.accountId, snapshot),
+    );
   const label = (request: PaperRequest) => {
-    const row =
-      request.kind === "university"
-        ? connected
-        : request.kind === "sign-in"
-          ? snapshot?.accounts.find((item) => item.accountId === request.accountId)
-          : undefined;
+    const row = requestedRow(request);
     if (!row) return messages(ACTION_LABELS[request.kind]);
+    if (working(row)) return messages(UNIVERSITY_STATUS_LABELS["signing-in"]);
     if (active(row.accountId)) return gt`Continue sign-in`;
     return manualUniversityLogin(row) ? gt`Sign in manually` : messages(ACTION_LABELS["sign-in"]);
   };
@@ -133,7 +149,12 @@ function Requests({
           <span className="min-w-0 flex-1 text-sm text-muted-foreground">
             {requestLine(request, messages)}
           </span>
-          <Button size="xs" variant="outline" disabled={!canWrite} onClick={() => act(request)}>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canWrite || working(requestedRow(request))}
+            onClick={() => act(request)}
+          >
             {label(request)}
           </Button>
         </div>

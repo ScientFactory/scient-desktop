@@ -320,3 +320,18 @@ it.effect("only the rerouted tab's own article confirms the way in, never anothe
     expect(again.navigated[0]).toContain(encodeURIComponent("https://idp.two.edu/shibboleth"));
   }),
 );
+
+it.effect(
+  "a proxied article confirms the rewrite without treating raw links as authenticated",
+  () =>
+    Effect.gen(function* () {
+      const library = university({ proxyUrl: "https://login.ezproxy.example.edu/login?url={url}" });
+      const article = "https://journal.fixture.org/article/1";
+      const proxied = "https://journal-fixture-org.ezproxy.example.edu/article/1";
+      expect(yield* open(article, [library], tab(article))).toEqual({ routed: true });
+      expect(yield* open(proxied, [library], tab(proxied))).toEqual({ routed: false });
+      yield* TestClock.adjust("3 minutes");
+      const next = article + "2";
+      expect(yield* open(next, [library], tab(next))).toEqual({ routed: true });
+    }),
+);
