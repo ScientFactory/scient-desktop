@@ -166,6 +166,7 @@ import {
   outcomeSignInState,
 } from "./AccountDecisions.ts";
 import { accountTokenRef, boundAccountId } from "./AccountBoundRef.ts";
+import { samePinnedSession } from "./agent/cookies.ts";
 import { withKeyUse } from "./keyRefusals.ts";
 import { editedDetails, profileVersion, tightensOnly } from "./agentChanges.ts";
 import { planSecretStores, type CopyDestination } from "./copyPlan.ts";
@@ -9368,9 +9369,9 @@ export const layer = Layer.effect(
         },
       ),
       matchesPinnedSession: Effect.fn("AccountsService.matchesPinnedSession")((accountId, digest) =>
-        locked(Effect.sync(() => findAccount(accountId)?.pinnedSession === digest)).pipe(
-          Effect.orElseSucceed(() => false),
-        ),
+        locked(
+          Effect.sync(() => samePinnedSession(findAccount(accountId)?.pinnedSession, digest)),
+        ).pipe(Effect.orElseSucceed(() => false)),
       ),
       recordCheck: Effect.fn("AccountsService.recordCheck")((accountId, { username, ...check }) =>
         locked(

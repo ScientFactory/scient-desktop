@@ -1716,8 +1716,10 @@ uses Google's per-address session report for Google session rows. For other rows
 pinned profile before every run (`lookBeforeRun`). If signed out, it can sign in once, then
 looks again without submitting. A signed-in page must identify the pinned user (`loginUserKey`).
 When it names nobody, a matching local digest of the profile's site cookies can establish
-continuity with a successful submission of both saved fields after pinning. This requires a
-changed jar with a Secure HttpOnly cookie. It cannot detect an account change entirely on the
+continuity with a successful submission of both saved fields after pinning. The comparison
+uses the same check URL before and after sign-in and on each run. Every Secure HttpOnly cookie
+added or changed by sign-in must still match, with at least one such cookie. A pending code
+step keeps the initial comparison in memory for the same account and password version. It cannot detect an account change entirely on the
 server with identical cookies. A mismatch or missing evidence leaves the task waiting for
 identity, which a routine renewal look cannot clear. A changed pin invalidates
 the result. The look maps to

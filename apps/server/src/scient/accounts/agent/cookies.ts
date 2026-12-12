@@ -5,26 +5,29 @@ import * as Schema from "effect/Schema";
 export const AccountCookies = Schema.Array(SessionCookie);
 
 /** Continuity after submitting the saved username and password. Empty jars prove nothing. */
-export function pinnedSessionDigest(
+export function pinnedSessionDigests(
   account: AccountSummary,
   cookies: ReadonlyArray<SessionCookie>,
 ) {
   const { details } = account;
-  if (details.kind !== "website" || !details.username) return undefined;
-  const jar = cookies.filter((cookie) => !cookie.partitionKey && cookie.value);
-  if (!jar.some((cookie) => cookie.httpOnly && cookie.secure)) return undefined;
-  return typedDigest(
-    JSON.stringify([
-      account.accountId,
-      details.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
-      details.username,
-      details.sites,
-      details.loginUrl,
-      jar
-        .map(({ domain, path, name, value }) => JSON.stringify([domain, path, name, value]))
-        .sort(),
-    ]),
-  );
+  if (details.kind !== "website" || !details.username) return [];
+  const binding = [
+    account.accountId,
+    details.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
+    details.username,
+    details.sites,
+    details.loginUrl,
+  ];
+  return cookies
+    .filter((cookie) => !cookie.partitionKey && cookie.value && cookie.secure && cookie.httpOnly)
+    .map(({ domain, path, name, value }) =>
+      typedDigest(JSON.stringify([binding, domain, path, name, value])),
+    );
+}
+
+/** A surviving ancillary cookie alone cannot vouch for a changed login. */
+export function samePinnedSession(saved: readonly string[] | undefined, seen: readonly string[]) {
+  return !!saved?.length && saved.every((value) => seen.includes(value));
 }
 
 /**

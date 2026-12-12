@@ -52,7 +52,7 @@ import {
   type AccountSessionScope,
   type AccountUseScope,
 } from "../AccountsService.ts";
-import { AccountCookies, pinnedSessionDigest } from "./cookies.ts";
+import { AccountCookies, pinnedSessionDigests } from "./cookies.ts";
 import { checkAddress, checkAccountNow } from "../checkAccounts.ts";
 import {
   MANAGED_DEVICE_MESSAGE,
@@ -833,7 +833,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   let tabProfile: string | undefined;
   // Only for a login already pinned by the user. A changed session can never reuse this evidence.
   const pinnedUrl =
-    !resume &&
+    (!resume ||
+      (resume.accountId === account.accountId &&
+        resume.sessionStart?.updatedAt === account.updatedAt)) &&
     !handOver &&
     account.details.kind === "website" &&
     account.details.username &&
@@ -850,14 +852,14 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       return undefined;
     return yield* sessionBrowser<unknown>("accountCookies", { urls: [pinnedUrl] }, tabId).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(AccountCookies)),
-      Effect.map((cookies) => ({ digest: pinnedSessionDigest(account, cookies) })),
+      Effect.map((cookies) => pinnedSessionDigests(account, cookies)),
       Effect.timeoutOption("2 seconds"),
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
   });
-  let beforeSession: { digest: string | undefined } | undefined;
-  let pinnedSession: string | undefined;
+  let beforeSession: readonly string[] | undefined;
+  let pinnedSession: readonly string[] | undefined;
   const tabProfileId = () =>
     tabProfile === undefined ? undefined : BrowserProfileId.make(tabProfile);
   const register = (tabId: PreviewTabId, state: AccountSignInAttempt["state"]) =>
@@ -1044,8 +1046,11 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       tabProfile = profileId;
       return register(tabId, caller.kind === "person" ? "person" : "typing").pipe(
         Effect.andThen(request.onTab?.(tabId) ?? Effect.void),
-        Effect.andThen(readSession(tabId)),
-        Effect.map((value) => void (beforeSession = value)),
+        Effect.andThen(
+          resume
+            ? Effect.void
+            : readSession(tabId).pipe(Effect.map((value) => void (beforeSession = value))),
+        ),
       );
     },
     onPage: (page) => {
@@ -1129,8 +1134,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       handOver || resume || !permitted || limiting || offAtStart
         ? {}
         : yield* accounts.resolveSecrets(account.accountId, ["password", "totp"]);
+    if (pinnedUrl && resume?.sessionStart?.passwordVersion === version && version !== undefined)
+      beforeSession = resume?.sessionStart?.digests;
     submitted = {
-      ...(values.password !== undefined && version !== undefined
+      ...((values.password !== undefined || (resume && beforeSession)) && version !== undefined
         ? { passwordVersion: version }
         : {}),
       totp: values.totp !== undefined,
@@ -1150,7 +1157,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       ran.savedPasswordUsed
     ) {
       const after = yield* readSession(ran.tabId);
-      if (after?.digest !== beforeSession.digest) pinnedSession = after?.digest;
+      const prior = beforeSession;
+      const changed = after?.filter((digest) => !prior.includes(digest));
+      if (changed?.length) pinnedSession = changed;
     }
     const typed = typedIn.get(attemptId);
     if (typed && ran.outcome === "signed-in") typed.signedIn = true;
@@ -1318,6 +1327,15 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       accountId: account.accountId,
       invocation,
       tabId: result.tabId,
+      ...(beforeSession && submitted.passwordVersion
+        ? {
+            sessionStart: {
+              digests: beforeSession,
+              passwordVersion: submitted.passwordVersion,
+              updatedAt: account.updatedAt,
+            },
+          }
+        : {}),
       submissions: kept.submissions,
       submittedAt: kept.submittedAt,
     };

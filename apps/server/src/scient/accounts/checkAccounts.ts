@@ -34,7 +34,7 @@ import {
   universitySignInLink,
   openAthensUniversity,
 } from "@t3tools/shared/scientPaperLinks";
-import { AccountCookies, pinnedSessionDigest } from "./agent/cookies.ts";
+import { AccountCookies, pinnedSessionDigests } from "./agent/cookies.ts";
 import { personRunSession } from "./agent/browserOperations.ts";
 import { classifyProfilePage } from "./agent/profileClassification.ts";
 import { ProfileDetection, profileDetectionScript } from "./agent/profileDetection.ts";
@@ -322,7 +322,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       page ??= yield* look;
       const cookies = yield* invoke<unknown>(
         "accountCookies",
-        { urls: [page.finalUrl] },
+        { urls: [after === "task" ? url : page.finalUrl] },
         tabId,
       ).pipe(
         Effect.flatMap(decodeCookies),
@@ -341,7 +341,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
           !page.identity &&
           new URL(url).origin ===
             (URL.canParse(page.finalUrl) ? new URL(page.finalUrl).origin : undefined)
-            ? pinnedSessionDigest(listed, cookies)
+            ? pinnedSessionDigests(listed, cookies)
             : undefined,
         // The browser's own error page: nothing reached the site, so nothing about the sign-in.
         unreachable: !/^https?:/u.test(page.finalUrl),

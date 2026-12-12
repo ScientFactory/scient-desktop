@@ -34,7 +34,9 @@ import { AccountVault } from "./AccountVault.ts";
 export const StoredAccount = Schema.Struct({
   summary: AccountSummary,
   /** Local comparison only, never part of a snapshot or a grant. */
-  pinnedSession: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+  pinnedSession: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
+  ),
   pendingCopies: Schema.optional(Schema.Record(Schema.String, Schema.Array(AccountWriteStore))),
   values: Schema.Record(
     Schema.String,

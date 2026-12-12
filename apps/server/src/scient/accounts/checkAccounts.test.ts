@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { fakeAccounts } from "./Accounts.testkit.ts";
+import { samePinnedSession } from "./agent/cookies.ts";
 import type { ProfileDetection } from "./agent/profileDetection.ts";
 import { OPEN_ATHENS_CHECK_PAGE } from "@t3tools/shared/scientPaperLinks";
 import {
@@ -180,7 +181,7 @@ const run = (
   > = checkAccounts(input, EnvironmentId.make("env-fixture")),
   /** The accounts as read the n-th time, when they change during the look. */
   readAt: (reads: number) => ReadonlyArray<AccountSummary> = () => accounts,
-  session?: { value: string; digest?: string },
+  session?: { value: string; digest?: readonly string[] },
 ) => {
   const operations: string[] = [];
   let submitted = false;
@@ -259,8 +260,8 @@ const run = (
               },
             ]),
             passwordVersion: () => Effect.succeed("test-version"),
-            matchesPinnedSession: (_id: AccountId, digest: string) =>
-              Effect.succeed(digest === session.digest),
+            matchesPinnedSession: (_id: AccountId, digest: readonly string[]) =>
+              Effect.succeed(samePinnedSession(session.digest, digest)),
             recordUse: (entry: Parameters<typeof fake.service.recordUse>[0]) =>
               Effect.sync(() => {
                 if (entry.pinnedSession) session.digest = entry.pinnedSession;
@@ -321,7 +322,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const allowed = { ...account, controls: { ...account.controls, access: "allowed" as const } };
-      const session: { value: string; digest?: string } = { value: "synthetic-cookie" };
+      const session: { value: string; digest?: readonly string[] } = { value: "synthetic-cookie" };
       const look = (submit: boolean, identity?: string) =>
         run(
           [allowed],
@@ -333,13 +334,19 @@ it.effect(
           session,
         );
       expect((yield* look(true)).checked).toMatchObject({ state: "signed-in" });
-      expect(session.digest).toMatch(/^[a-f0-9]{64}$/);
+      expect(session.digest?.[0]).toMatch(/^[a-f0-9]{64}$/);
       expect((yield* look(false)).checked).toMatchObject({ state: "signed-in" });
       expect((yield* look(false, "someone-else")).checked).toMatchObject({ unverified: true });
       session.value = "changed";
       expect((yield* look(false)).checked).toMatchObject({ unverified: true });
     }),
 );
+
+plain("a surviving secondary cookie cannot establish identity by itself", () => {
+  expect(samePinnedSession(["session", "other"], ["other", "different"])).toBe(false);
+  expect(samePinnedSession([], ["other"])).toBe(false);
+  expect(samePinnedSession(["session"], ["other", "session"])).toBe(true);
+});
 
 it.effect("a pinned look needs the intended identity even on a page with Sign out", () =>
   Effect.gen(function* () {
