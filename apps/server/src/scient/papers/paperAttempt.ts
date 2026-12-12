@@ -777,12 +777,6 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       published: before.version === "published",
       version: before.version,
     } satisfies PaperOutcome;
-  if ("unregistered" in found)
-    return {
-      state: "not-found" as const,
-      message: `DOI ${paper.doi} is not registered. Check the DOI and try again.`,
-      paper,
-    } satisfies PaperOutcome;
   const { free, otherCopies } = yield* Effect.gen(function* () {
     const published = (copies: Paper["openAccess"]) =>
       firstPdf(
@@ -806,7 +800,10 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       published: true,
       version: "published",
     } satisfies PaperOutcome;
-  const primary = requester.browser ? yield* tryRoutes(paper, requester, asked.needed) : undefined;
+  const primary =
+    requester.browser && !("unregistered" in found)
+      ? yield* tryRoutes(paper, requester, asked.needed)
+      : undefined;
   let reached = primary;
   if (primary?.tried && paper.doi && canTryRegistered(primary.tried)) {
     const pdf = yield* registeredPdf(paper.doi, paper.articleUrl ?? paper.landingUrl).pipe(
@@ -849,6 +846,12 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       route: "open-access" as const,
       published: false,
       version: other.version,
+    } satisfies PaperOutcome;
+  if ("unregistered" in found)
+    return {
+      state: "not-found" as const,
+      message: `DOI ${paper.doi} is not registered. Check the DOI and try again.`,
+      paper,
     } satisfies PaperOutcome;
   // Preserve the queue's bounded browser recovery after trying the other routes and free copies.
   if (

@@ -2214,8 +2214,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   `takeFallback`. Opening an article with a valid session costs no credential retries.
   The Library and agents resolve DOI links before choosing the publisher lane. Only a
   matching DOI Handle not-found response (HTTP 404 with code 100) ends the lookup as
-  unregistered after checking for a saved copy. A timeout or generic error still allows
-  the usual access routes. Each university
+  unregistered after checking for saved and free copies. The browser never opens
+  for an unregistered DOI. A timeout or generic error still allows the usual access routes.
+  Each university
   opens in its own profile, Main by default, as it does for sign-in. Button routes stay with their university. One route set per university: the OpenAthens redirector (which knows every journal the university subscribes to
   and resolves DOI links), the library link, then the journal platform's institutional link
   (`institutionLink`: Atypon, Shibboleth, Elsevier, Springer, IEEE and JSTOR hosts, each checked

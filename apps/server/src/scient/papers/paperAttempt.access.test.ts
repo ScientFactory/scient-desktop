@@ -158,8 +158,11 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
         doi: asked.doi,
         landingUrl: `https://doi.org/${asked.doi}`,
         articleUrl: asked.url ?? `https://${asked.doi?.replace("/", ".")}.example.org/article`,
-        openAccess: [],
+        openAccess: asked.doi?.endsWith("free-missing-handle")
+          ? [{ pdfUrl: "https://repo.example/paper.pdf", version: "accepted" }]
+          : [],
       }),
+    openAccessPdf: () => succeed(new Uint8Array([1, 2, 3])),
     registeredPdf: (doi: string) =>
       succeed(
         doi.includes("registered-check")
@@ -170,7 +173,7 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
       ),
     articleAddress: (doi: string) =>
       succeed(
-        doi.endsWith("/missing-handle")
+        doi.endsWith("missing-handle")
           ? null
           : doi.includes("registered-check")
             ? "https://check.example.org/" + doi
@@ -236,7 +239,10 @@ const fetchAs = (
     const fiber = yield* fetchOnePaper(
       { doi, ...(url ? { url } : {}), ...(needed ? { needed } : {}) },
       requester,
-      () => Effect.undefined,
+      () =>
+        doi.endsWith("/saved-missing-handle")
+          ? Effect.succeed({ path: "papers/prior.pdf", version: "published" as const })
+          : Effect.undefined,
     ).pipe(
       Effect.provideService(AccountsService, {
         ...fake.service,
@@ -553,6 +559,21 @@ it.effect(
         prompt.active = false;
         prompt.renewalOff = false;
         clearHolds();
+      }
+    }),
+);
+
+it.effect(
+  "a missing handle still allows a saved copy or a free manuscript without the browser",
+  () =>
+    Effect.gen(function* () {
+      for (const [prefix, route] of [
+        ["saved", "saved-before"],
+        ["free", "open-access"],
+      ] as const) {
+        const result = yield* fetchAs("10.1000/" + prefix + "-missing-handle", () => false);
+        expect(result.outcome).toMatchObject({ state: "saved", route });
+        expect(result.opened).toEqual([]);
       }
     }),
 );
