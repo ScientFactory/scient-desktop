@@ -33117,5 +33117,6 @@
   "d2bf9b78267c75b2": "Kann den Agenten verwenden",
   "a4d4493a55cabc22": "Abgelaufen",
   "52b719b657758475": ["Noch ", ["days"], " T."],
-  "3e1bcc9fd9c2e5e5": "Der Server konnte nicht erreicht werden. Versuche es erneut."
+  "3e1bcc9fd9c2e5e5": "Der Server konnte nicht erreicht werden. Versuche es erneut.",
+  "59dffc209364f522": "Das ungespeicherte Skript verwerfen und einen neuen Podcast starten?"
 }

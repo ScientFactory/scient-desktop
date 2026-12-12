@@ -54,6 +54,8 @@ import { toastManager } from "~/components/ui/toast";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { jobs } from "./podcastComposerJobs";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useProjects } from "~/state/entities";
@@ -92,6 +94,7 @@ import {
 } from "./PodcastEpisodeView";
 import {
   openPodcastCollection,
+  openThreadPodcast,
   startThreadPodcast,
   updatePodcastDraft,
   usePodcastCollectionEpisode,
@@ -161,11 +164,26 @@ export function PodcastsPage({
     setError("");
     try {
       const thread = await startThread(scopeProjectRef(project.environmentId, project.id));
-      if (thread) startThreadPodcast(scopeThreadRef(project.environmentId, thread.threadId));
+      if (!thread) return;
+      const ref = scopeThreadRef(project.environmentId, thread.threadId);
+      const key = scopedThreadKey(ref);
+      const work = jobs.getState()[key];
+      if (work?.reviewFirst && work.episode) {
+        const discard = await requestConfirmDialog(
+          gt`Discard the unsaved script and start a new podcast?`,
+          { variant: "destructive" },
+        );
+        if (!discard || jobs.getState()[key] !== work) {
+          openThreadPodcast(ref);
+          return;
+        }
+      }
+      startThreadPodcast(ref);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not open the podcast composer.`);
+    } finally {
+      setOpening(false);
     }
-    setOpening(false);
   };
   return (
     <main
@@ -323,7 +341,7 @@ function useProjectPodcasts(projects: readonly EnvironmentProject[], trash: bool
         const path = "Podcasts/" + (audio ?? stem + ".mp3" + suffix);
         const added = files.get(audio ?? script ?? "")?.createdAtMs ?? null;
         return {
-          key: episodeKey(project, path),
+          key: episodeKey(project, !audio && script ? "Podcasts/" + script : path),
           path,
           ...(script !== undefined && { scriptPath: "Podcasts/" + script }),
           ...(audio === undefined && { hasAudio: false as const }),

@@ -221,7 +221,9 @@ export function receivePodcastJobEvent(
 
 /** The MP3 paired with the episode's script, whose stem may differ from the MP3's in case. */
 function episodeAudio(names: readonly string[], stem: string) {
-  return pairPodcastFiles(names).find((pair) =>
-    pair.script ? pair.script.slice(0, pair.script.lastIndexOf(".")) === stem : pair.stem === stem,
-  )?.audio;
+  const pairs = pairPodcastFiles(names);
+  const script = pairs.find((pair) => pair.script?.slice(0, -3) === stem && pair.audio);
+  if (script) return script.audio;
+  const audio = pairs.filter((pair) => !pair.script && pair.stem === stem);
+  return audio.length === 1 ? audio[0]?.audio : undefined;
 }

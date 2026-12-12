@@ -32837,5 +32837,6 @@
   "d2bf9b78267c75b2": "Peut utiliser l’agent",
   "a4d4493a55cabc22": "Expiré",
   "52b719b657758475": [["days"], " j restants"],
-  "3e1bcc9fd9c2e5e5": "Impossible de joindre le serveur. Réessayez."
+  "3e1bcc9fd9c2e5e5": "Impossible de joindre le serveur. Réessayez.",
+  "59dffc209364f522": "Abandonner le script non enregistré et commencer un nouveau podcast ?"
 }

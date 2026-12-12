@@ -37063,5 +37063,6 @@
   "d2bf9b78267c75b2": "Can use agent",
   "a4d4493a55cabc22": "Expired",
   "52b719b657758475": [["days"], "d left"],
-  "3e1bcc9fd9c2e5e5": "Could not reach the server. Try again."
+  "3e1bcc9fd9c2e5e5": "Could not reach the server. Try again.",
+  "59dffc209364f522": "Discard the unsaved script and start a new podcast?"
 }

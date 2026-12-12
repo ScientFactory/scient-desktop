@@ -9,7 +9,13 @@ export {
 
 export function podcastDocumentAudioStem(path: string, document: PodcastDocument): string {
   const savedStem = /^Podcasts[\\/]([^\\/]+)\.md$/iu.exec(path)?.[1];
-  return savedStem ?? audioStem(JSON.stringify([path, document.settings, document.script]));
+  if (savedStem) return savedStem;
+  const { language, hosts: _, ...rest } = document.settings;
+  // The serialized field order is part of the original recording name.
+  const settings = document.legacyVoices
+    ? { language, ...document.legacyVoices, ...rest }
+    : document.settings;
+  return audioStem(JSON.stringify([path, settings, document.script]));
 }
 
 export function podcastDocumentSources(

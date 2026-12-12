@@ -90,6 +90,8 @@ export type PodcastDocument = {
   episodeId?: string;
   scriptVersionId?: string;
   settings: EpisodeSettings;
+  /** Older documents outside Podcasts derive the recording name from these voice IDs. */
+  legacyVoices?: { voice: string; secondVoice?: string };
   sources: readonly string[];
   library: readonly PodcastLibrarySource[];
   uploadedSources?: readonly string[];
@@ -159,6 +161,7 @@ export function readPodcastDocument(contents: string): PodcastDocument | undefin
   }
   const hosts = fields.get("hosts");
   // Before `hosts`, a two-host document named a second voice.
+  const voice = fields.get("voice");
   const secondVoice = fields.get("secondVoice");
   const phononVoice = PhononPodcastVoice.literals.find((id) => id === fields.get("phononVoice"));
   const secondPhononVoice = PhononPodcastVoice.literals.find(
@@ -196,6 +199,9 @@ export function readPodcastDocument(contents: string): PodcastDocument | undefin
   return {
     ...(isId(episodeId) ? { episodeId } : {}),
     ...(isId(scriptVersionId) ? { scriptVersionId } : {}),
+    ...(hosts === undefined && typeof voice === "string"
+      ? { legacyVoices: { voice, ...(typeof secondVoice === "string" ? { secondVoice } : {}) } }
+      : {}),
     settings: {
       language,
       hosts: hosts === 2 || (hosts === undefined && typeof secondVoice === "string") ? 2 : 1,

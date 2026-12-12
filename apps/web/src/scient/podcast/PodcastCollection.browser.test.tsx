@@ -1,4 +1,7 @@
 import "../../index.css";
+import { page } from "vite-plus/test/browser";
+import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
+import { defaultEpisode } from "./podcastVersions";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -202,4 +205,46 @@ it("starts a new podcast in a reused draft chat on a fresh composer", async () =
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
   ).toEqual(scientPodcastSurface);
+});
+
+it("keeps an edited review script when starting over is cancelled", async () => {
+  const talks = project("review");
+  reset({ "/review": [] }, [talks]);
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make("reused-draft"));
+  const key = scopedThreadKey(threadRef);
+  const episode = {
+    settings: defaultEpisode,
+    stem: "Draft",
+    script: "Edited script",
+    focus: "",
+    library: [],
+    sources: [],
+  };
+  jobs.setState({ [key]: { submitted: {} as never, reviewFirst: true, episode } });
+  await using screen = await render(
+    <>
+      <PodcastsPage project={talks} />
+      <ConfirmDialogHost />
+    </>,
+  );
+  const start = screen.getByRole("button", { name: "New podcast" });
+  await start.click();
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  expect(jobs.getState()[key]?.episode?.script).toBe("Edited script");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(jobs.getState()[key]?.episode?.script).toBe("Edited script");
+  await start.click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect.poll(() => jobs.getState()[key]).toBeUndefined();
+});
+
+it("trashes only the selected recording if an extension-case sibling appears", async () => {
+  const talks = project("case");
+  reset({ "/case": ["Talk.mp3"] }, [talks]);
+  await using screen = await render(<PodcastsPage project={talks} />);
+  await expect.element(screen.getByRole("button", { name: /^Talk/u })).toBeVisible();
+  fixture.folders.set("/case", ["Talk.mp3", "Talk.MP3"]);
+  await screen.getByRole("button", { name: "Podcast actions" }).click();
+  await expect.poll(() => fixture.moves).toHaveLength(1);
+  expect(fixture.moves[0]?.map((move) => move.from)).toEqual(["Podcasts/Talk.mp3"]);
 });

@@ -6,7 +6,12 @@ import {
   podcastDocumentSources,
   readPodcastDocument,
 } from "./podcastDocument";
-import { defaultEpisode, isTargetMinutes, podcastSectionMinutes } from "./podcastVersions";
+import {
+  audioStem,
+  defaultEpisode,
+  isTargetMinutes,
+  podcastSectionMinutes,
+} from "./podcastVersions";
 
 it("keeps the target and source report when saving a script at the narration limit", () => {
   const script = "a".repeat(MAX_PODCAST_SCRIPT_CHARACTERS);
@@ -85,4 +90,15 @@ it("opens a two-host script saved before the hosts setting as two hosts", () => 
     ].join("\n");
   expect(readPodcastDocument(older('"am_adam"'))?.settings.hosts).toBe(2);
   expect(readPodcastDocument(older("null"))?.settings.hosts).toBe(1);
+  const legacy = readPodcastDocument(older('"am_adam"'))!;
+  const settings = {
+    language: "en",
+    voice: "af_heart",
+    secondVoice: "am_adam",
+    length: "20",
+    reviewFirst: false,
+  };
+  expect(podcastDocumentAudioStem("notes.podcast.md", legacy)).toBe(
+    audioStem(JSON.stringify(["notes.podcast.md", settings, legacy.script])),
+  );
 });

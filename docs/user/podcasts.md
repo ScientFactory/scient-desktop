@@ -29,7 +29,9 @@ files Scient could not read. PDF page ranges show where text was extracted.
    On a reply formatted as a podcast prompt, **Use as podcast prompt** brings it
    back into the open setup.
 3. Choose **Write script** to read and edit the script in the side panel. It
-   stays in that session’s draft until you generate audio. In a two-speaker
+   stays in that session’s draft until you generate audio. If **New podcast**
+   asks to discard your unsaved script, choose **Cancel** to keep editing.
+   In a two-speaker
    script, keep the `Host 1:` and `Host 2:` labels at the beginning of turns,
    including when the dialogue is in another language. Choose the narrator
    and select **Generate audio** when the script is ready. The setup’s
@@ -66,7 +68,9 @@ Use **Stop** during writing or narration. Saving finishes as a single step
 in the panel. If writing stopped before the script was ready, use **Retry
 script** or return to setup. When a completed script is available, **Retry
 audio** reuses it. When narration finished but the MP3 wasn't saved, **Retry
-saving** saves that recording without narrating again. For an interrupted
+saving** saves that recording without narrating again. If the temporary MP3
+has expired, **Retry audio** generates a new recording and may incur charges
+from your selected provider. For an interrupted
 project job, reopen the saved script in the collection and follow the recovery
 message.
 

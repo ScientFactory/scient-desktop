@@ -13,3 +13,13 @@ it("keeps stems that collide by case separate, pairing each with its exact-case 
     { stem: "talk", script: "talk.md", audio: "talk.mp3" },
   ]);
 });
+
+it("preserves every file when only extension case differs", () => {
+  const names = ["Talk.mp3", "Talk.MP3", "Talk.md", "Talk.MD"];
+  const pairs = pairPodcastFiles(names);
+  expect(pairs).toContainEqual({ stem: "Talk", script: "Talk.md", audio: "Talk.mp3" });
+  expect(pairs.flatMap(({ script, audio }) => [script, audio].filter(Boolean)).sort()).toEqual(
+    names.toSorted(),
+  );
+  expect(pairPodcastFiles(names.toReversed())).toEqual(pairs);
+});

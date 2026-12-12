@@ -33,11 +33,16 @@ export function pairPodcastFiles(names: Iterable<string>): PodcastFilePair[] {
       });
       continue;
     }
+    // Prefer the canonical extension for a pair. Keep every sibling independently addressable.
     const exact = new Map<string, { script?: string; audio?: string }>();
-    for (const script of scripts) exact.set(stemOf(script), { script });
-    for (const file of audio) {
-      const stem = stemOf(file);
-      exact.set(stem, { ...exact.get(stem), audio: file });
+    for (const name of [...scripts, ...audio].sort()) {
+      const stem = stemOf(name);
+      const kind = name.toLowerCase().endsWith(".md") ? "script" : "audio";
+      const pair = exact.get(stem) ?? {};
+      const previous = pair[kind];
+      if (previous) pairs.push({ stem, [kind]: previous });
+      pair[kind] = name;
+      exact.set(stem, pair);
     }
     for (const [stem, pair] of exact) pairs.push({ stem, ...pair });
   }

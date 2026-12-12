@@ -156,7 +156,12 @@ async function movePodcastFiles({
         continue;
       }
       const { stem, trash } = episodeName(episode.path);
-      const files = listing.pairs.find((pair) => pair.stem === stem && pair.trash === trash);
+      const files = listing.pairs.find(
+        (pair) =>
+          (pair.audio && "Podcasts/" + pair.audio) ===
+            (episode.hasAudio === false ? undefined : episode.path) &&
+          (pair.script && "Podcasts/" + pair.script) === episode.scriptPath,
+      );
       if (!files) {
         fail(episode, new Error(messages.filesMissing));
         continue;
@@ -171,12 +176,12 @@ async function movePodcastFiles({
       };
       const audio = target(files.audio ?? stem + ".mp3" + trash);
       const script = target(files.script ?? stem + ".md" + trash);
-      const own = new Set([files.audio, files.script].map((name) => name?.toLowerCase()));
+      const own = new Set([files.audio, files.script]);
       // Episodes pair by exact name, but a folder can ignore letter case, so a name differing
       // only in case is taken too.
       const taken = (name: string) =>
         [...listing.names].some(
-          (entry) => !own.has(entry.toLowerCase()) && entry.toLowerCase() === name.toLowerCase(),
+          (entry) => !own.has(entry) && entry.toLowerCase() === name.toLowerCase(),
         );
       // The renamed episode would otherwise pair with another episode's file.
       if (taken(audio)) {
@@ -201,7 +206,7 @@ async function movePodcastFiles({
         items: items.map((item) => ({ from: "Podcasts/" + item.from, to: "Podcasts/" + item.to })),
         moved: {
           ...episode,
-          key: episodeKey(episode.project, "Podcasts/" + audio),
+          key: episodeKey(episode.project, "Podcasts/" + (files.audio ? audio : script)),
           path: "Podcasts/" + audio,
           scriptPath: files.script && "Podcasts/" + script,
         },
@@ -237,7 +242,7 @@ async function movePodcastFiles({
                 }
                 throw error;
               }
-              onMoved(episode, moved.path);
+              onMoved(episode, moved.hasAudio === false ? moved.scriptPath! : moved.path);
               if (action.kind === "trash") trashed.push(moved);
             } catch (error) {
               fail(episode, error);

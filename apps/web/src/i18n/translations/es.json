@@ -32633,5 +32633,6 @@
   "d2bf9b78267c75b2": "Puede usar el agente",
   "a4d4493a55cabc22": "Caducado",
   "52b719b657758475": ["Quedan ", ["days"], " d"],
-  "3e1bcc9fd9c2e5e5": "No se pudo acceder al servidor. Vuelve a intentarlo."
+  "3e1bcc9fd9c2e5e5": "No se pudo acceder al servidor. Vuelve a intentarlo.",
+  "59dffc209364f522": "¿Descartar el guion sin guardar y empezar un nuevo pódcast?"
 }
