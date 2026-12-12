@@ -79,6 +79,8 @@ const makeTestLayer = (
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
+        // Background delivery must not add a parent run during the SQL read comparison.
+        runContinuationWorker: false,
         ...(wrapProjectionStore ? { wrapProjectionStore } : {}),
       },
     ),

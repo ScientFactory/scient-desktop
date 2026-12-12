@@ -226,6 +226,8 @@ export interface ProviderReplayLayerOptions {
   >;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
+  /** Leave deliveries pending when the test drives or observes the queue itself. */
+  readonly runContinuationWorker?: boolean;
   readonly replayGate?: ProviderReplayGate;
   readonly useScenarioWorkspace?: boolean;
   readonly recoverOnStartup?: boolean;
@@ -722,7 +724,8 @@ export function layerWithRegistry<Error>(
     layerProviderSessionManagerProvided,
     layerEffectWorkerProvided,
     layerEventSinkProvided,
-    layerContinuationWorkerProvided,
+    layerContinuationRequests,
+    options.runContinuationWorker === false ? Layer.empty : layerContinuationWorkerProvided,
     layerCommandOutputHubProvided,
     ThreadCommandExecutor.layer,
   ).pipe(

@@ -461,13 +461,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
   ),
 );
 
-/**
- * The orchestration graph over the services it reads and drives but does not own: provider
- * adapters and their continuation queue, runtime policy, projections, command output, text
- * generation, and worktree restore.
- * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
- */
-export const layerCore = Layer.mergeAll(
+const layerServices = Layer.mergeAll(
   layerAttachmentReconciliationProvided,
   layerConversationForkProvided,
   layerStores,
@@ -484,9 +478,16 @@ export const layerCore = Layer.mergeAll(
   layerProviderRuntimeRecoveryProvided,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
-  layerProviderContinuationWorkerProvided,
   layerThreadTitleRegenerationProvided,
 );
+
+/**
+ * The orchestration graph over the services it reads and drives but does not own: provider
+ * adapters and their continuation queue, runtime policy, projections, command output, text
+ * generation, and worktree restore.
+ * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
+ */
+export const layerCore = Layer.merge(layerServices, layerProviderContinuationWorkerProvided);
 
 const layerLeaves = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
@@ -499,6 +500,9 @@ const layerLeaves = Layer.mergeAll(
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestore,
 );
+
+// SCIENT-FORK: recovery tests consume the continuation queue themselves to control delivery order.
+export const layerForManualContinuations = layerServices.pipe(Layer.provideMerge(layerLeaves));
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 

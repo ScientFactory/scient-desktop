@@ -260,6 +260,8 @@ describe("orchestrator MCP toolkit", () => {
         // SCIENT-FORK:START — the replay issues a real MCP credential and expects the derived child.
         replayHarness,
         {
+          // Exercise task_status acknowledgement before the worker can steer the parent.
+          runContinuationWorker: false,
           configureMcp: true,
           mcpSessionRegistryLayer: credentialRegistryLayer,
         },
