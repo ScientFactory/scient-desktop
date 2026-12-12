@@ -1719,6 +1719,7 @@ export function EditableFileEditor({
               hasOpenCommentForm || outsideChange
                 ? undefined
                 : {
+                    toolbarRef: toolbarElementRef,
                     quote: () => {
                       const range = resolveEditorSelection()?.range;
                       if (range) quoteSelectedRange(range);

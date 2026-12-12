@@ -76,7 +76,9 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
-  const toolbarRef = useRef<HTMLDivElement>(null);
+  const localToolbarRef = useRef<HTMLDivElement>(null);
+  // The editor must recognize its own toolbar before pointer-down dismisses the selection.
+  const toolbarRef = fileActions?.toolbarRef ?? localToolbarRef;
 
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
@@ -250,7 +252,15 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       unsubscribe?.();
       actionsRef.current = null;
     };
-  }, [allowPreventedSelectionStart, hiddenThread, capture, view, viewport, subscribeSelection]);
+  }, [
+    allowPreventedSelectionStart,
+    hiddenThread,
+    capture,
+    view,
+    viewport,
+    subscribeSelection,
+    toolbarRef,
+  ]);
 
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
