@@ -9367,6 +9367,11 @@ export const layer = Layer.effect(
           return (yield* readOutside(accountId, fields)).values;
         },
       ),
+      matchesPinnedSession: Effect.fn("AccountsService.matchesPinnedSession")((accountId, digest) =>
+        locked(Effect.sync(() => findAccount(accountId)?.pinnedSession === digest)).pipe(
+          Effect.orElseSucceed(() => false),
+        ),
+      ),
       recordCheck: Effect.fn("AccountsService.recordCheck")((accountId, { username, ...check }) =>
         locked(
           Effect.gen(function* () {
@@ -9406,6 +9411,7 @@ export const layer = Layer.effect(
             version,
             passwordVersion,
             passwordReturned,
+            pinnedSession,
             attempt,
             ...logged
           },
@@ -9608,8 +9614,12 @@ export const layer = Layer.effect(
                           details.sites,
                         )
                       : state.signedOut;
+                  const { pinnedSession: _previous, ...withoutSession } = account;
                   const replaced = replaceAccount({
-                    ...account,
+                    ...(entry.signInOutcome === "signed-in" ? withoutSession : account),
+                    ...(proven && pinnedSession && entry.signInOutcome === "signed-in"
+                      ? { pinnedSession }
+                      : {}),
                     summary: entry.signInOutcome
                       ? withSignIn(
                           {

@@ -247,8 +247,10 @@ export const scheduledRunGateLayer = Layer.effect(
       if (look.state === "unknown" && !look.unreachable)
         return {
           class: "not-allowed" as const,
-          unverified: true as const,
-          reason: `Couldn't verify the pinned account on ${name}. Check the active account in its browser profile or change the task's pin.`,
+          awaiting: look.unverified ? ("identity" as const) : ("check" as const),
+          reason: look.unverified
+            ? `Couldn't verify the pinned account on ${name}. Sign in with the saved login in its profile or change the pin.`
+            : `Couldn't check the sign-in on ${name}.`,
         };
       if (found === "worked") {
         const current = yield* currentVerdict;
@@ -309,16 +311,24 @@ export const scheduledRunGateLayer = Layer.effect(
     ) {
       const verdict = yield* decide(task, pin, check);
       check.found = verdict.class;
-      const waitingFor = "unverified" in verdict ? "check" : waitFor(verdict.class);
+      const waitingFor =
+        "awaiting" in verdict && verdict.awaiting !== undefined
+          ? verdict.awaiting
+          : waitFor(verdict.class);
       const at = yield* nowIso;
       let asked = false;
       let matched = false;
+      let removed = false;
       let settledNow: { readonly before: TaskPin; readonly after: TaskPin } | undefined;
       // A wait counts from the first such run and names the latest reason; any other run settles
       // it, and with it the sign-in a replay used. Only onto the pin this verdict was about: a
       // repin meanwhile keeps its own. A run that changes nothing writes nothing.
       yield* accounts.updateTaskPin(task.id, (current) => {
-        if (current === undefined || !samePin(current, pin)) return current;
+        if (current === undefined) {
+          removed = true;
+          return current;
+        }
+        if (!samePin(current, pin)) return current;
         matched = true;
         // A sign-in wait a sign-in answered, whose replay found it signed out again, is a new
         // wait: that sign-in settled its entry, so it asks anew, once. Any other wait asked already.
@@ -348,13 +358,18 @@ export const scheduledRunGateLayer = Layer.effect(
           settledNow = { before: current, after: next };
         return next;
       });
+      if (removed) {
+        check.found = "unbound";
+        return undefined;
+      }
       if (!matched) {
         check.found = "not-allowed";
         return "The pinned sign-in changed during the check. Run the task again.";
       }
       if (settledNow !== undefined) settled.set(task.id, settledNow);
       // Asked once per wait: a Dismiss holds until the task waits anew or for another reason.
-      if ("unverified" in verdict && !asked) yield* taskNeed(task, pin.accountId, verdict.reason);
+      if ("awaiting" in verdict && verdict.awaiting !== undefined && !asked && verdict.reason)
+        yield* taskNeed(task, pin.accountId, verdict.reason);
       if (waitingFor === "computer" && !asked)
         yield* taskNeed(
           task,

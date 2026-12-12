@@ -1031,6 +1031,7 @@ export interface AccountsServiceShape {
    * Keeps what Scient last saw of a sign-in, through `withSignIn` as a look, dated by the server
    * clock. `username`, from the page, names a passwordless row that had none, when signed in.
    */
+  readonly matchesPinnedSession?: (accountId: AccountId, digest: string) => Effect.Effect<boolean>;
   readonly recordCheck: (
     accountId: AccountId,
     check: Omit<AccountSignIn, "at" | "by"> & { readonly username?: string | undefined },
@@ -1059,6 +1060,7 @@ export interface AccountsServiceShape {
       readonly passwordVersion?: string;
       /** The submitted password form returned silently. Never orders password history. */
       readonly passwordReturned?: boolean;
+      readonly pinnedSession?: string;
       /** The same from the person's tab: a fill's one-time `attempt`, which counts once. */
       readonly attempt?: string;
     },

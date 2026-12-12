@@ -33,6 +33,8 @@ import { AccountVault } from "./AccountVault.ts";
 
 export const StoredAccount = Schema.Struct({
   summary: AccountSummary,
+  /** Local comparison only, never part of a snapshot or a grant. */
+  pinnedSession: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))),
   pendingCopies: Schema.optional(Schema.Record(Schema.String, Schema.Array(AccountWriteStore))),
   values: Schema.Record(
     Schema.String,
@@ -120,7 +122,7 @@ export const TaskPin = Schema.Struct({
   projectId: Schema.optional(TrimmedNonEmptyString),
   last: Schema.optional(Schema.Literals(["worked", "signed-out", "not-allowed", "unreachable"])),
   waiting: Schema.optional(IsoDateTime),
-  waitingFor: Schema.optional(Schema.Literals(["sign-in", "computer", "check"])),
+  waitingFor: Schema.optional(Schema.Literals(["sign-in", "computer", "check", "identity"])),
   replayedFor: Schema.optional(IsoDateTime),
 });
 export type TaskPin = typeof TaskPin.Type;

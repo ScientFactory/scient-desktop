@@ -52,7 +52,8 @@ import {
   type AccountSessionScope,
   type AccountUseScope,
 } from "../AccountsService.ts";
-import { checkAccountNow } from "../checkAccounts.ts";
+import { AccountCookies, pinnedSessionDigest } from "./cookies.ts";
+import { checkAddress, checkAccountNow } from "../checkAccounts.ts";
 import {
   MANAGED_DEVICE_MESSAGE,
   MANAGED_DEVICE_STEP,
@@ -830,6 +831,33 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const university = universityDetails(account.details);
   /** The attempt tab's profile, as the engine opened it. */
   let tabProfile: string | undefined;
+  // Only for a login already pinned by the user. A changed session can never reuse this evidence.
+  const pinnedUrl =
+    !resume &&
+    !handOver &&
+    account.details.kind === "website" &&
+    account.details.username &&
+    (yield* accounts.taskPins).some((pin) => pin.accountId === account.accountId)
+      ? checkAddress(account)
+      : undefined;
+  const sessionBrowser = yield* browserOf(invocation);
+  const readSession = Effect.fn("AccountsAgent.readPinnedSession")(function* (tabId: PreviewTabId) {
+    if (
+      !pinnedUrl ||
+      account.details.kind !== "website" ||
+      tabProfile !== (account.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
+    )
+      return undefined;
+    return yield* sessionBrowser<unknown>("accountCookies", { urls: [pinnedUrl] }, tabId).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(AccountCookies)),
+      Effect.map((cookies) => ({ digest: pinnedSessionDigest(account, cookies) })),
+      Effect.timeoutOption("2 seconds"),
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+  });
+  let beforeSession: { digest: string | undefined } | undefined;
+  let pinnedSession: string | undefined;
   const tabProfileId = () =>
     tabProfile === undefined ? undefined : BrowserProfileId.make(tabProfile);
   const register = (tabId: PreviewTabId, state: AccountSignInAttempt["state"]) =>
@@ -1016,6 +1044,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       tabProfile = profileId;
       return register(tabId, caller.kind === "person" ? "person" : "typing").pipe(
         Effect.andThen(request.onTab?.(tabId) ?? Effect.void),
+        Effect.andThen(readSession(tabId)),
+        Effect.map((value) => void (beforeSession = value)),
       );
     },
     onPage: (page) => {
@@ -1112,6 +1142,16 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       resume?.tabId ?? request.page?.tabId,
       options,
     );
+    if (
+      beforeSession &&
+      ran.outcome === "signed-in" &&
+      "savedUsernameUsed" in ran &&
+      ran.savedUsernameUsed &&
+      ran.savedPasswordUsed
+    ) {
+      const after = yield* readSession(ran.tabId);
+      if (after?.digest !== beforeSession.digest) pinnedSession = after?.digest;
+    }
     const typed = typedIn.get(attemptId);
     if (typed && ran.outcome === "signed-in") typed.signedIn = true;
     if (ran.outcome === "signed-in") yield* codes.codes.worked;
@@ -1187,6 +1227,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
               ...("passwordReturned" in exit.value && exit.value.passwordReturned === true
                 ? { passwordReturned: true }
                 : {}),
+              ...(pinnedSession ? { pinnedSession } : {}),
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
               ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage, username)),

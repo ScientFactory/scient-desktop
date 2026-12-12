@@ -1715,7 +1715,11 @@ It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-ou
 uses Google's per-address session report for Google session rows. For other rows it visits the
 pinned profile before every run (`lookBeforeRun`). If signed out, it can sign in once, then
 looks again without submitting. A signed-in page must identify the pinned user (`loginUserKey`).
-A missing or different identity leaves the task waiting for a check. A changed pin invalidates
+When it names nobody, a matching local digest of the profile's site cookies can establish
+continuity with a successful submission of both saved fields after pinning. This requires a
+changed jar with a Secure HttpOnly cookie. It cannot detect an account change entirely on the
+server with identical cookies. A mismatch or missing evidence leaves the task waiting for
+identity, which a routine renewal look cannot clear. A changed pin invalidates
 the result. The look maps to
 the run's class: confirmed expiry is `signed-out`; a site limiting access is `not-allowed`; a
 failed navigation (the browser's `navigation_network` failure of the open itself), an error page,

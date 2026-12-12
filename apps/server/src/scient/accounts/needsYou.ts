@@ -24,7 +24,7 @@ export function withNeedsYouSettled<
     readTaskPins(state.taskPins)
       .pins.filter((pin) => {
         const reason = waitReason(pin);
-        return reason === "computer" || reason === "check";
+        return reason === "computer" || reason === "check" || reason === "identity";
       })
       .map((pin) => taskNeedId(pin.scheduledTaskId)),
   );

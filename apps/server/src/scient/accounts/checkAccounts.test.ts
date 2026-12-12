@@ -1,5 +1,6 @@
 import {
   AccountId,
+  DEFAULT_BROWSER_PROFILE_ID,
   type AccountsError,
   EnvironmentId,
   type AccountsCheckInput,
@@ -179,6 +180,7 @@ const run = (
   > = checkAccounts(input, EnvironmentId.make("env-fixture")),
   /** The accounts as read the n-th time, when they change during the look. */
   readAt: (reads: number) => ReadonlyArray<AccountSummary> = () => accounts,
+  session?: { value: string; digest?: string },
 ) => {
   const operations: string[] = [];
   let submitted = false;
@@ -200,14 +202,32 @@ const run = (
         operations.push(request.operation);
         if (request.operation === "press" || request.operation === "click") submitted = true;
         const input = request.input as { expression?: string };
-        if (request.operation === "accountCookies") return [] as A;
+        if (request.operation === "accountCookies")
+          return (
+            session && (submitted || !signInPage)
+              ? [
+                  {
+                    domain: "example.com",
+                    name: "sid",
+                    value: session.value,
+                    path: "/",
+                    hostOnly: true,
+                    secure: true,
+                    httpOnly: true,
+                    sameSite: "lax",
+                  },
+                ]
+              : []
+          ) as A;
         if (request.operation !== "evaluate") return status as A;
         return (
           input.expression?.includes("finalUrl")
             ? {
                 ...page,
                 passwordField: signInPage && !submitted,
-                ...(submitted ? { signOutLink: true, identity: "fixture-user" } : {}),
+                ...(submitted
+                  ? { signOutLink: true, ...(session ? {} : { identity: "fixture-user" }) }
+                  : {}),
                 ...shown,
               }
             : {
@@ -227,6 +247,26 @@ const run = (
   return call.pipe(
     Effect.provideService(AccountsService, {
       ...fake.service,
+      ...(session
+        ? {
+            taskPins: Effect.succeed([
+              {
+                accountId: account.accountId,
+                username: "fixture-user",
+                profileId: DEFAULT_BROWSER_PROFILE_ID,
+                scheduledTaskId: "task:hours",
+                environmentId: "env-fixture",
+              },
+            ]),
+            passwordVersion: () => Effect.succeed("test-version"),
+            matchesPinnedSession: (_id: AccountId, digest: string) =>
+              Effect.succeed(digest === session.digest),
+            recordUse: (entry: Parameters<typeof fake.service.recordUse>[0]) =>
+              Effect.sync(() => {
+                if (entry.pinnedSession) session.digest = entry.pinnedSession;
+              }),
+          }
+        : {}),
       snapshot: Effect.sync(() => ({ accounts: readAt(reads++) }) as never),
     }),
     Effect.provideService(PreviewAutomationBroker, broker),
@@ -274,6 +314,31 @@ it.effect("only records a session that is already live", () =>
     expect(uses).toEqual([]);
     expect(checks[0]?.state).toBe("unknown");
   }),
+);
+
+it.effect(
+  "a site without a username can continue the session established with the pinned login",
+  () =>
+    Effect.gen(function* () {
+      const allowed = { ...account, controls: { ...account.controls, access: "allowed" as const } };
+      const session: { value: string; digest?: string } = { value: "synthetic-cookie" };
+      const look = (submit: boolean, identity?: string) =>
+        run(
+          [allowed],
+          submit,
+          submit ? {} : { signOutLink: true, ...(identity ? { identity } : {}) },
+          {},
+          lookBeforeRun(allowed, EnvironmentId.make("env-fixture"), "task:hours"),
+          undefined,
+          session,
+        );
+      expect((yield* look(true)).checked).toMatchObject({ state: "signed-in" });
+      expect(session.digest).toMatch(/^[a-f0-9]{64}$/);
+      expect((yield* look(false)).checked).toMatchObject({ state: "signed-in" });
+      expect((yield* look(false, "someone-else")).checked).toMatchObject({ unverified: true });
+      session.value = "changed";
+      expect((yield* look(false)).checked).toMatchObject({ unverified: true });
+    }),
 );
 
 it.effect("a pinned look needs the intended identity even on a page with Sign out", () =>

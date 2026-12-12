@@ -204,7 +204,7 @@ it.effect(
         Effect.map(Context.get(ScheduledRunGate)),
       );
       for (let i = 0; i < 2; i++) expect(yield* gate.beforeRun(hourly)).toContain("verify");
-      expect((yield* accounts.taskPins)[0]?.waitingFor).toBe("check");
+      expect((yield* accounts.taskPins)[0]?.waitingFor).toBe("identity");
       expect((yield* accounts.snapshot).needsYou).toHaveLength(1);
     }).pipe(Effect.scoped),
 );

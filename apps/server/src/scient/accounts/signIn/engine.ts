@@ -1587,7 +1587,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       ...result,
       ...(result.outcome === "signed-in" &&
       submissions.some(({ fields }) => fields.includes("password"))
-        ? { savedPasswordUsed: true as const }
+        ? {
+            savedPasswordUsed: true as const,
+            ...(submissions.some(({ fields }) => fields.includes("username"))
+              ? { savedUsernameUsed: true as const }
+              : {}),
+          }
         : {}),
       ...(options.person?.learnOrigins ? { learned: [...learned] } : {}),
     })),
