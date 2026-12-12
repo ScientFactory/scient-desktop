@@ -39,12 +39,14 @@ export function ConnectorSignInButton({
   connectorId,
   displayName,
   surface = "composer",
+  fallbackToManage = false,
   asButton = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connectorId: ConnectorId;
   readonly displayName: string;
   readonly surface?: CredentialRepairSurface;
+  readonly fallbackToManage?: boolean;
   /** Among a settings row's buttons, rather than inline in a line of text. */
   readonly asButton?: boolean;
 }) {
@@ -56,7 +58,10 @@ export function ConnectorSignInButton({
   const connector = useEnvironmentQuery(
     extensionsInventory({ environmentId, input: {} }),
   ).data?.connectors.find((item) => item.connectorId === connectorId);
-  if (!canSignIn || callbackOrigin === null) return null;
+  if (!canSignIn || callbackOrigin === null)
+    return fallbackToManage ? (
+      <ManageConnectorsLink environmentId={environmentId} connectorId={connectorId} />
+    ) : null;
 
   const signIn = async () => {
     setBusy(true);
@@ -105,16 +110,19 @@ export function ConnectorSignInButton({
   return asButton ? <Button size="xs" {...props} /> : <InlineButton {...props} />;
 }
 
-/** Opens the machine's installed connectors, where keys and availability are changed. */
+/** Keep recovery on the machine and connector that reported the issue. */
 export function ManageConnectorsLink({
   environmentId,
+  connectorId,
   asButton = false,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly connectorId: ConnectorId;
   readonly asButton?: boolean;
 }) {
   const link = {
-    to: "/settings/extensions/installed",
+    to: "/settings/extensions/item/connector/$connectorId",
+    params: { connectorId },
     search: { machine: environmentId },
   } as const;
   if (asButton)
@@ -159,7 +167,13 @@ function ConnectorRepair({
     );
   }
   if (!connector.enabled || connector.status === "needs-credential") {
-    return <ManageConnectorsLink environmentId={environmentId} asButton={asButton} />;
+    return (
+      <ManageConnectorsLink
+        environmentId={environmentId}
+        connectorId={connector.connectorId}
+        asButton={asButton}
+      />
+    );
   }
   return null;
 }

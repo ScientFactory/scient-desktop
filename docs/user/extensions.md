@@ -162,6 +162,10 @@ its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
 Accounts & secrets, with **Sign in** or **Manage**, until it works again.
 
+In a chat, choose **Retry** beside a service to see the result there.
+**Reachable** means the service answered. The current session may still need
+to restart before it can use the service. **Manage** opens that service's settings.
+
 - **Use with agents** turns the service on or off for every agent.
 - **Agents** chooses **All agents** or **Selected agents**. With selected
   agents, turn each agent on or off in the list below. An agent you add later
