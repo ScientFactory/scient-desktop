@@ -159,7 +159,7 @@ alignment changes `infra/relay`:
 
 ## Not yet on
 
-- The phone app: `SCIENT_DESKTOP_IDENTITY.mobileAppEnabled` hides phone offers, and the relay runs
-  with `APNS_ENABLED=false` and no FCM account.
+- Phone notifications: `SCIENT_DESKTOP_IDENTITY.mobileAppEnabled` hides mobile client
+  management and activity publishing. Downloads remain available. The relay runs with `APNS_ENABLED=false` and no FCM account.
 - T3 Chat links: the relay has no `T3CHAT_LINK_SECRET`, so clients hide T3 Chat plans.
 - Relay client tracing from the apps follows `outboundTelemetryEnabled`, which is off.
