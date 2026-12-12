@@ -500,6 +500,18 @@ export const makeAccountsRpcHandlers = ({
       observeEmpty(WS_METHODS.accountsUnlinkKey, accounts.setKeyLink(input)),
     [WS_METHODS.accountsSetControls]: (input) =>
       observeEmpty(WS_METHODS.accountsSetControls, accounts.setControls(input)),
+    [WS_METHODS.accountsMoveVaultToKeychain]: () =>
+      observeEmpty(
+        WS_METHODS.accountsMoveVaultToKeychain,
+        caller?.subject === "desktop-bootstrap"
+          ? accounts.moveVaultToKeychain
+          : Effect.fail(
+              new AccountsError({
+                reason: "denied",
+                message: "Open Accounts on this computer's desktop to change protection.",
+              }),
+            ),
+      ),
     [WS_METHODS.accountsSetAgentAccess]: (input) =>
       observeEmpty(WS_METHODS.accountsSetAgentAccess, accounts.setAgentAccess(input.enabled)),
     [WS_METHODS.accountsSetRenewAutomatically]: (input) =>
@@ -886,6 +898,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         ),
         setKeyLink: unavailable,
         setControls: unavailable,
+        moveVaultToKeychain: unavailable(),
         setAgentAccess: unavailable,
         setRenewAutomatically: unavailable,
         renewAutomatically: Effect.succeed(false),

@@ -5681,6 +5681,13 @@ export const layer = Layer.effect(
           }),
         ),
       ),
+      moveVaultToKeychain: locked(
+        Effect.gen(function* () {
+          yield* vault.moveToKeychain;
+          protection = yield* vault.protection;
+          yield* publish(false);
+        }),
+      ),
       setAgentAccess: Effect.fn("AccountsService.setAgentAccess")((enabled) =>
         locked(
           Effect.suspend(() =>

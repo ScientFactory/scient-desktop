@@ -512,5 +512,10 @@ you. On Windows and Linux, other programs running as you can read keychain items
 If no keychain was available when Accounts was first set up (common on Linux without GNOME Keyring
 or KWallet, over SSH or in WSL), Scient keeps the key that encrypts saved accounts in a file only you
 can read, and Accounts shows a notice saying so. Anyone who can read your user files can then
-decrypt your saved passwords. The key stays in that file even if a keychain becomes available
-later.
+decrypt your saved passwords. When a keychain becomes available, open Accounts on the desktop
+on that computer and choose **Move protection to keychain**. Scient verifies the new copy before
+removing its key file. If the notice remains, check that your keychain is unlocked and try again.
+
+If Accounts cannot open, keep the original data folder and keychain intact. Use the original
+operating system account and folder location. Unlock the keychain and reopen Scient. Restoring
+encrypted data alone cannot recover a lost key. Never paste a key or key file into chat.

@@ -550,6 +550,9 @@ The store lives in the server, on the machine where agents run.
   never silently reset. A versioned `accounts-vault` sentinel remembers the key location and
   authenticates it before any data is read; fallback keys use `accounts-master-key` through
   `ServerSecretStore`. Changing keychain availability never silently moves an established key.
+  A local desktop session with settings write permission can explicitly move it to the keychain.
+  Read back the identical key and the updated sentinel before removing the file. A surviving
+  file keeps the notice visible across restarts so the owner can retry cleanup.
 - A service-account token is a separate encrypted value blob; connection settings retain only its
   random reference. Pending approvals belong to the requesting process and are removed on
   cancellation, timeout or restart. A failed metadata write retains the old value blobs and any new

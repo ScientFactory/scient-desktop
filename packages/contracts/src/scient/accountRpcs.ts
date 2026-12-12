@@ -158,6 +158,7 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsUnlinkKey: "accounts.keys.unlink",
   accountsRestoreKeptKeys: "accounts.keys.restoreKept",
   accountsSetControls: "accounts.setControls",
+  accountsMoveVaultToKeychain: "accounts.moveVaultToKeychain",
   accountsSetAgentAccess: "accounts.setAgentAccess",
   accountsSetRenewAutomatically: "accounts.setRenewAutomatically",
   accountsProfileUpdate: "accounts.profiles.update",
@@ -441,6 +442,11 @@ export const WsAccountsSetControlsRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accou
   success: Empty,
   error: AccountsRpcError,
 });
+
+export const WsAccountsMoveVaultToKeychainRpc = Rpc.make(
+  SCIENT_ACCOUNT_WS_METHODS.accountsMoveVaultToKeychain,
+  { payload: Empty, success: Empty, error: AccountsRpcError },
+);
 
 export const WsAccountsSetAgentAccessRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsSetAgentAccess,

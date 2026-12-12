@@ -535,6 +535,7 @@ export interface AccountsServiceShape {
     version: string,
     by: AccountChangeBy,
   ) => Effect.Effect<void, AccountsError>;
+  readonly moveVaultToKeychain: Effect.Effect<void, AccountsError>;
   readonly setAgentAccess: (enabled: boolean) => Effect.Effect<void, AccountsError>;
   /** "Renew sign-ins automatically": off, renewal only looks. */
   readonly setRenewAutomatically: (enabled: boolean) => Effect.Effect<void, AccountsError>;
