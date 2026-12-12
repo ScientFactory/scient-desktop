@@ -134,6 +134,38 @@ it.effect("asks the person once to replace a refused key, until a new value repl
   }),
 );
 
+it.effect(
+  "keeps one-off denials inline and clears invalid-key evidence on another successful use",
+  () =>
+    Effect.gen(function* () {
+      const { service, operations } = yield* makeHarness();
+      const { accountId: id } = yield* service.save({
+        name: "Example",
+        details: { kind: "api-key", sites: ["example.org"], auth: { type: "bearer" } },
+        secrets: { token: { type: "scient", value: "synthetic" } },
+      });
+      const send = (
+        kind: "request" | "voice" | "text-generator",
+        outcome: "ok" | "permission" | "invalid",
+      ) =>
+        service.reportKeyUse!(id, { kind, id: kind + "-one" }, outcome, typedDigest("synthetic"));
+      yield* send("request", "permission");
+      expect((yield* service.snapshot).needsYou).toBeUndefined();
+      yield* send("request", "invalid");
+      expect((yield* service.snapshot).accounts[0]?.signIn?.state).toBe("failed");
+      yield* send("voice", "ok");
+      const recovered = yield* service.snapshot;
+      expect(recovered.accounts[0]?.signIn?.state).toBe("signed-in");
+      expect(recovered.keyRefusals).toEqual([]);
+      expect(recovered.needsYou).toBeUndefined();
+      yield* send("text-generator", "permission");
+      const before = operations.length;
+      yield* send("voice", "ok");
+      expect(operations).toHaveLength(before);
+      expect((yield* service.snapshot).needsYou).toMatchObject([{ reviewKey: true }]);
+    }),
+);
+
 it.effect("keeps one permission repair until the exact operation works", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
@@ -145,7 +177,7 @@ it.effect("keeps one permission repair until the exact operation works", () =>
     const send = (operation: string, outcome: "ok" | "permission") =>
       service.reportKeyUse!(
         id,
-        { kind: "request", id: operation },
+        { kind: "text-generator", id: operation },
         outcome,
         typedDigest("synthetic"),
       );

@@ -10,7 +10,7 @@ export interface KeyRefusal {
   readonly reason?: "invalid" | "permission" | "refused" | undefined;
 }
 
-const sameUse = (left: AccountKeyUse, right: AccountKeyUse) =>
+export const sameUse = (left: AccountKeyUse, right: AccountKeyUse) =>
   left.kind === right.kind && left.id === right.id;
 
 /** Read only closed provider codes. Free text and response bodies never enter Accounts. */
@@ -43,9 +43,16 @@ export function withKeyUse(
   const others = refusals.filter(
     (row) =>
       row.accountId !== entry.accountId ||
-      (row.version === entry.version && !sameUse(row.use, entry.use)),
+      (row.version === entry.version &&
+        !sameUse(row.use, entry.use) &&
+        !(outcome === "ok" && row.reason === "invalid")),
   );
-  const updated = outcome === "ok" ? others : [...others, { ...entry, reason: outcome }];
+  // A one-off request reports permission and configuration failures inline. Only a
+  // definitive invalid-key response needs a persistent repair for that request.
+  const updated =
+    outcome === "ok" || (entry.use.kind === "request" && outcome !== "invalid")
+      ? others
+      : [...others, { ...entry, reason: outcome }];
   const unresolved = updated.filter(
     (row) => row.accountId === entry.accountId && row.use.kind !== "connector",
   );

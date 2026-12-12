@@ -209,7 +209,10 @@ export const signInCodes = Effect.fn("AccountsAgent.signInCodes")(function* (
         const codeIssue =
           choice.offered.length > 1
             ? ("multiple" as const)
-            : !choice.offered.length && sameStep && connected.version === version
+            : !choice.automatic &&
+                !choice.offered.length &&
+                sameStep &&
+                connected.version === version
               ? connected.issue
               : undefined;
         return codeIssue ? { ...choice, codeIssue } : choice;

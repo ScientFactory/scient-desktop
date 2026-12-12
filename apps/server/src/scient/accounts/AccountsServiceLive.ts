@@ -167,7 +167,7 @@ import {
 } from "./AccountDecisions.ts";
 import { accountTokenRef, boundAccountId } from "./AccountBoundRef.ts";
 import { samePinnedSession } from "./agent/cookies.ts";
-import { withKeyUse } from "./keyRefusals.ts";
+import { sameUse, withKeyUse } from "./keyRefusals.ts";
 import { editedDetails, profileVersion, tightensOnly } from "./agentChanges.ts";
 import { planSecretStores, type CopyDestination } from "./copyPlan.ts";
 import { parsePasswordImport } from "./PasswordImport.ts";
@@ -390,7 +390,11 @@ const withCurrentRefusals = (after: AccountsState): AccountsState => {
   if (!after.keyRefusals?.length) return after;
   const tokens = new Map(after.accounts.map((row) => [row.summary.accountId, row.values.token]));
   const current = after.keyRefusals.filter(
-    (entry) => tokens.get(entry.accountId) === entry.version,
+    (entry) =>
+      tokens.get(entry.accountId) === entry.version &&
+      entry.reason !== undefined &&
+      (entry.use.kind !== "request" ||
+        (entry.reason === "invalid" && entry.use.id !== entry.accountId)),
   );
   return current.length === after.keyRefusals.length ? after : { ...after, keyRefusals: current };
 };
@@ -1401,7 +1405,7 @@ export const layer = Layer.effect(
       removed = removedParts?.removed ?? [];
       cache.clear();
       onePasswordClient = undefined;
-      state = loaded;
+      state = withNeedsYouSettled(withCurrentRefusals(loaded));
       recentActivity = log.slice(-500);
       initialized = true;
       // Values the stored records name that didn't read (a record, or part of one, dropped by
@@ -9199,6 +9203,8 @@ export const layer = Layer.effect(
             const account = findAccount(accountId);
             const version = account?.values.token;
             if (!account || !version) return undefined;
+            if (use.kind === "request" && outcome !== "invalid" && outcome !== "ok")
+              return undefined;
             const refused = account.summary.signIn?.state === "failed";
             // Never answered for this value: a new value's row has no sign-in.
             const untried = account.summary.signIn === undefined;
@@ -9208,7 +9214,11 @@ export const layer = Layer.effect(
               outcome === "ok" &&
               !untried &&
               !refused &&
-              !state.keyRefusals?.some((entry) => entry.accountId === accountId)
+              !state.keyRefusals?.some(
+                (entry) =>
+                  entry.accountId === accountId &&
+                  (entry.reason === "invalid" || sameUse(entry.use, use)),
+              )
             )
               return undefined;
             // An answer about the value it replaced says nothing about this one.
@@ -9223,7 +9233,7 @@ export const layer = Layer.effect(
               outcome,
             });
             const summary =
-              next.key === "refused" || (next.key === "works" && (refused || untried))
+              (next.key === "refused" && !refused) || (next.key === "works" && (refused || untried))
                 ? withSignIn(
                     account.summary,
                     next.key === "refused"
