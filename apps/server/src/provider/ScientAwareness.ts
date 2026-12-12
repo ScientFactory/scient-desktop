@@ -49,11 +49,12 @@ Use \`${tools.name("scient_compute_sessions")}\` to find sessions, \`${tools.nam
 /** The sign-in sentence needs the browser grant as well as Accounts. */
 const buildScientPapersAwareness = (tools: ScientToolProjection, browser: boolean): string =>
   `## Scient papers
-To fetch a paper, call \`${tools.name("scient_paper_get")}\` first with its DOI or link (for a title, find one): it uses the user's free legal copies and university access. For more than a few papers, use \`${tools.name("scient_papers_queue")}\`.${browser ? ` \`${tools.name("preview_open")}\` signs in by itself on sites with a saved sign-in; its \`accountsNote\` says what to do when it could not.` : ""}${tools.deferred ? " If deferred, load these tools through `ToolSearch` first." : ""}`;
+Fetch papers with \`${tools.name("scient_paper_get")}\` first (find DOI/link for titles). It checks free and university copies. For many use \`${tools.name("scient_papers_queue")}\`.${browser ? ` \`${tools.name("preview_open")}\` uses saved logins. Follow \`accountsNote\` on failure.` : ""}${tools.deferred ? " If deferred, load these tools through `ToolSearch` first." : ""}`;
 
 const buildScientConnectorsAwareness = (tools: ScientToolProjection): string =>
   `## Scient connectors
-When the user needs a service, find one with \`${tools.name("scient_connector_list")}\` and add it with \`${tools.name("scient_connector_add")}\`; if none fits, offer to build one. When a connector fails, offer to fix it (\`${tools.name("scient_connector_copy")}\`) or sign it in again (\`${tools.name("scient_connector_control")}\`). When an MCP server you need is not signed in, call that with \`sign-in\`: the user gets a Sign in button.`;
+Honor tool choices. First try existing access to the same account and target (CLI, tool or \`${tools.name("scient_accounts_list")}\` then \`${tools.name("scient_account_request")}\`). Check writes before retrying.
+Find via \`${tools.name("scient_connector_list")}\`, add via \`${tools.name("scient_connector_add")}\` or offer to build. Offer fixes via \`${tools.name("scient_connector_copy")}\`. For signed-out connectors or MCP servers use \`${tools.name("scient_connector_control")}\` with \`sign-in\`. Approval isn't signing in. Don't repeat pending or failed sign-ins until access changes.`;
 
 /**
  * Included with Library access, so literature work starts in the Library rather than on the web.
