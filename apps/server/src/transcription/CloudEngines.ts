@@ -422,7 +422,7 @@ export const layer = Layer.effect(
                 )
                 .pipe(Effect.exit)
             : Effect.void;
-        // A 403 can be a missing permission or model; only a 401 refuses the key.
+        // A 403 suggests a permission or model issue. Neither status alone proves an invalid key.
         let failure: "permission" | "refused" | undefined;
         return yield* Effect.tryPromise({
           try: async (signal): Promise<{ ok: true }> => {

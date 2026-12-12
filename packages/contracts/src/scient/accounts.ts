@@ -1883,7 +1883,10 @@ export const ACCOUNTS_PROTOCOL_2 = 2;
 export const ACCOUNTS_PROTOCOL_4 = 4;
 /** 5: Insert takes a code the phone read from a text (`AccountHandoffInsertCodeInput.code`). */
 export const ACCOUNTS_PROTOCOL_5 = 5;
-/** 6: a tab can report a failed sign-in without marking its password refused. */
+/**
+ * 6: a tab distinguishes an unfinished sign-in from a refusal. Supports versioned access
+ * changes, AccountSaveInput.keyRepair and desktop-only moveVaultToKeychain.
+ */
 export const ACCOUNTS_PROTOCOL_6 = 6;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
