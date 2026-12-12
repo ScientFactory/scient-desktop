@@ -213,9 +213,11 @@ computer. Before each run Scient checks the sign-in still works there, signing b
 when it can. For Google sessions it uses Google's report for that address. On other sites it
 checks which user the site shows. If the site doesn't show a username, Scient can recognize
 an unchanged session it started with the pinned username and password. Otherwise the task
-waits for you. Sign in with the saved login in that profile or change the pin. If the site
-never identifies you and changes its session often, a pinned task may need your help again. A run it can't make says why in the task: signed out, not allowed, couldn't reach the
-site, or couldn't check. A signed-out run asks you once in **Needs you** and waits. Sign in from
+waits for you. An existing pin may need a fresh sign-in with the saved login in that profile.
+If the site hides your username and changes its session on every visit, Scient may never
+be able to verify the pin. Choose a login the site can identify. A blocked task tells you
+whether you were signed out, access was denied, the site was unreachable or the account
+couldn't be verified. A signed-out run asks you once in **Needs you** and waits. Sign in from
 **Needs you**, on the computer or the phone, and the task runs at once, once for that sign-in. A run
 that couldn't reach the site or couldn't check waits too, with the task named once in **Needs you**;
 its **Sign in** tries the site from here. Scient looks at the site again, usually within about
