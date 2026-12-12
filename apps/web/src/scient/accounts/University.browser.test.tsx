@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   cleared: [] as string[],
   /** Whether the server still has this sign-out open when the client asks. */
   open: true,
+  holdCheck: false,
 }));
 vi.mock("~/state/environments", async (original) => ({
   ...(await original<typeof import("~/state/environments")>()),
@@ -47,6 +48,7 @@ vi.mock("./useAccounts", () => ({
   }),
   useAccountCommand: (command: { label: string }) => async (input: unknown) => {
     state.calls.push([command.label, input]);
+    if (state.holdCheck) return await new Promise(() => {});
     if (command.label === "accounts:universitySignOut")
       return {
         ok: true,
@@ -224,5 +226,44 @@ it("resumes the active membership without checking or starting the other one", a
   } finally {
     state.attempts = [];
     state.handoffs = [];
+  }
+});
+
+it("keeps the cached status visible during a passive check and skips deliberate sign-outs", async () => {
+  const row = university("acc_huji_directory", {
+    institution: {
+      name: "Hebrew University",
+      domain: "huji.ac.il",
+      entityId: "https://idp.example.edu/entity",
+    },
+  });
+  state.accounts = [row];
+  state.calls = [];
+  state.holdCheck = true;
+  try {
+    const crest = (env: string) => (
+      <UniversityCrest
+        key={env}
+        environmentId={EnvironmentId.make(env)}
+        threadId={ThreadId.make("synthetic-thread")}
+      />
+    );
+    await using screen = await render(crest("passive"));
+    const open = () => page.getByRole("button", { name: "University: Hebrew University" }).click();
+    await open();
+    await expect.element(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+    expect(state.calls).toContainEqual([
+      expect.anything(),
+      { accountId: row.accountId, glance: true },
+    ]);
+    await expect.element(page.getByRole("status", { name: "Loading" })).not.toBeInTheDocument();
+    state.accounts = [{ ...row, signIn: { state: "signed-out", by: "action", at: row.updatedAt } }];
+    state.calls = [];
+    await screen.rerender(crest("deliberate"));
+    await open();
+    await expect.element(page.getByText("Signed out", { exact: true })).toBeVisible();
+    expect(state.calls).toEqual([]);
+  } finally {
+    state.holdCheck = false;
   }
 });

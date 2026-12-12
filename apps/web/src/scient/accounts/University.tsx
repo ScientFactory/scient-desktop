@@ -437,7 +437,7 @@ export function UniversityCrest({
     setChecking((current) => mark(current, accountId, true));
     const result = await check({ accountId, glance: true, verifyUniversity: true });
     setChecking((current) => mark(current, accountId, false));
-    if (result.ok && !result.value.alreadyRunning)
+    if (result.ok && !result.value.alreadyRunning && result.value.checked)
       setUnclear((current) => mark(current, accountId, result.value.unclear === true));
   };
   const gt = useGT();
