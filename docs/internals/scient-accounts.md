@@ -699,10 +699,14 @@ consumer's project. Activity names the plugin, variable and agent.
   too, though agents now list them by their controls.
 - **Refusals** (`keyRefusals`) belong to one use and one version. A request's identifier
   hashes the method, origin and path, excluding query and credentials. Only a recognized
-  invalid-key code marks the key failed. Other authentication and permission failures ask
-  for review once per key. Successful uses clear only their own failure. Connector-only
-  failures use the connector's repair. Replacing the value clears the previous version's
-  failures. The optional `reviewKey` field avoids adding an action older clients cannot decode.
+  invalid-key code marks the key failed. A success with that same value clears invalid-key
+  evidence across uses. Other failures stay with their use until that use works or the value
+  changes. A one-off request reports a permission or configuration problem inline. Connectors
+  have their own repair. Other persistent uses ask for review once per key. The optional
+  `reviewKey` field avoids adding an action older clients cannot decode.
+  A phone on protocol 6 can send `keyRepair` with the row revision and request time.
+  Under the write lock the server requires the same open rejection and a Scient-only token
+  without copies. It takes the destination, controls and name from the current record.
 - **Same-value groups** (`sameKeys`): digests of sealed key values stay in the server process;
   the snapshot names only which rows hold the same key, and pickers show them as one entry
   after filtering for the use.
@@ -1111,6 +1115,10 @@ wrong code brings the box back, and a follow-up such as "Stay signed in?" or a s
 menu never reads as signed in. Past the step on a backup or key code, the found code before it
 teaches nothing. Autofill forgets a tab's sign-in form (the `sign-in` evidence) once the tab
 closes (`whenPreviewTabClosed`).
+
+A waiting sign-in reports missing, unavailable, timed-out or multiple matches using only
+the `codeIssue` category. A switch change or a new code step invalidates the previous report.
+Reader errors, message bodies and digits stay out of the diagnostic.
 
 Mailboxes and WhatsApp are connected sources, on any computer (`signIn/connectedCodeSources.ts`).
 Their owners register a `ConnectedCodeReader` with Accounts (`registerCodeReader`): the mailbox
