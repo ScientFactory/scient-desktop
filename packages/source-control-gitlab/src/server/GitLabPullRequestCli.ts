@@ -822,7 +822,7 @@ const gitLabLineRange = Effect.fn("GitLabPullRequestCli.lineRange")(function* (
     gitLabLineCounters(patch, header, comment.position),
   );
   return first.line_code === last.line_code ? {} : { line_range: { start: first, end: last } };
-}, Effect.provide(Digest.layerWebCrypto));
+});
 
 function stateParam(state: PullRequestListState): string {
   return state === "open" ? "opened" : state;
@@ -982,6 +982,9 @@ function hostSearchParams(search: string | undefined): ReadonlyArray<readonly [s
   return (search?.trim().length ?? 0) >= 3 ? searchParams(search) : [];
 }
 
+const encodeApprovalHead = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ sha: Schema.String })),
+);
 const REFERENCE_PAGE_SIZE = 20;
 
 /**
@@ -1085,6 +1088,7 @@ function actionArgs(
 /** @public */
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
+  const digest = yield* Digest.Digest;
 
   const api = (input: {
     readonly cwd: string;
@@ -3114,6 +3118,7 @@ export const make = Effect.gen(function* () {
           input.comments,
           (comment) =>
             gitLabLineRange(patch, comment).pipe(
+              Effect.provideService(Digest.Digest, digest),
               Effect.flatMap((lineRange) =>
                 api({
                   cwd: input.cwd,
@@ -3161,8 +3166,7 @@ export const make = Effect.gen(function* () {
           // GitLab answers 409 when `sha` is no longer the merge request's head.
           ...(input.expectedHeadSha === undefined
             ? {}
-            : // @effect-diagnostics-next-line globalJsonInEffect:off
-              { stdin: JSON.stringify({ sha: input.expectedHeadSha }) }),
+            : { stdin: encodeApprovalHead({ sha: input.expectedHeadSha }) }),
         });
       }
     }),

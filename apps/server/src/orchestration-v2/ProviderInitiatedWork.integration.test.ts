@@ -372,7 +372,6 @@ const withInitiatedWork = <A, E, R>(
         {
           databaseLayer: database,
           runtimePolicyLayer,
-          runContinuationWorker: true,
           configureMcp: true,
           runEffectWorker: !options.manualWorker,
         },

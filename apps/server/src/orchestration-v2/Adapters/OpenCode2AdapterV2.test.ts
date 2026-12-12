@@ -543,7 +543,8 @@ const nativeGoal = (status: "active" | "paused" | "complete") => ({
   reason: "Checked proof.txt",
 });
 
-it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
+const layerOpenCodeTest = Layer.merge(McpProviderSessions.layer, PlatformNodeCrypto.layer);
+it.layer(layerOpenCodeTest)("OpenCode2 adapter", (it) => {
   // SCIENT-FORK:START — Scient forks cut native history only at a prompt boundary it owns.
   it.effect.each(
     (
@@ -950,7 +951,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const seen = yield* Fiber.join(collected);
       assert.deepInclude(errorRows(seen)[0], {
         status: "running",
-        failure: { class: failureClass, code: error.type, message: error.message, retryable: true },
+        failure: {
+          class: failureClass,
+          code: error.type,
+          message: error.message,
+          retryable: true,
+        },
       });
       const ended = seen.find((event) => event.type === "turn.terminal");
       assert.equal(ended?.status, "failed");
@@ -1172,8 +1178,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                   }),
                 ]).flat()
               : stop === "unicode"
-                ? ["😀" + "a".repeat(65532), ...Array(3).fill("a".repeat(65536)), "aaa"]
-                    .map((output, page) => [
+                ? ["😀" + "a".repeat(65532), ...Array(3).fill("a".repeat(65536)), "aaa"].flatMap(
+                    (output, page) => [
                       out("shell.output", { cursor: String(9 + page * 65536) }),
                       reply("shell.output", {
                         location: { directory: WORK },
@@ -1184,8 +1190,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                           truncated: false,
                         },
                       }),
-                    ])
-                    .flat()
+                    ],
+                  )
                 : [
                     out("shell.output", "<any>"),
                     reply("shell.output", {
@@ -3327,7 +3333,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               content: [
                 { type: "text", text: "Reviewed" },
                 ...(toolName !== "delegate_task"
-                  ? [{ type: "file", uri: "data:image/png;base64,iVBORw0KGgo=", mime: "image/png" }]
+                  ? [
+                      {
+                        type: "file",
+                        uri: "data:image/png;base64,iVBORw0KGgo=",
+                        mime: "image/png",
+                      },
+                    ]
                   : []),
               ],
               metadata: {},
@@ -3372,7 +3384,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     "retains native image job %s after its launch returns",
     (outcome) =>
       Effect.gen(function* () {
-        const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-image" };
+        const tool = {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant",
+          id: "call-image",
+        };
         const notice = (sessionID: string) =>
           event("session.inbox.enqueued", {
             sessionID,
@@ -3400,7 +3416,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             out("session.prompt", { sessionID: SESSION, text: "<any>" }),
             promptAccepted,
             event("session.tool.input.started", { ...tool, name: "experimental_image_generate" }),
-            event("session.tool.called", { ...tool, input: { prompt: "A tree" }, executed: false }),
+            event("session.tool.called", {
+              ...tool,
+              input: { prompt: "A tree" },
+              executed: false,
+            }),
             event(
               "session.tool.success",
               {
@@ -3619,7 +3639,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       yield* Effect.forEach(pages, (page, index) =>
         mcpSessions.recordHtmlRender(threadId, page, references[index]!),
       );
-      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-execute" };
+      const tool = {
+        sessionID: SESSION,
+        assistantMessageID: "msg_assistant",
+        id: "call-execute",
+      };
       const { runtime, thread } = yield* resumed([
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
@@ -3640,7 +3664,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                   input: { html: pages[0]!.html, width: 728 },
                 },
                 { tool: `${server}.html_render`, status: "completed", input: pages[0] },
-                { tool: "t3-code-thread_other.html_render", status: "completed", input: pages[1] },
+                {
+                  tool: "t3-code-thread_other.html_render",
+                  status: "completed",
+                  input: pages[1],
+                },
                 { tool: `${server}.html_render`, status: "completed", input: pages[1] },
               ],
               truncated: false,
@@ -4635,6 +4663,104 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  const partialCatalog = {
+    location: { directory: WORK },
+    data: [{ ...modelCatalog.data[0]!, id: "other-model", modelID: "other-model" }],
+  };
+  const coldStartStepEnded = event("session.step.ended", {
+    sessionID: SESSION,
+    assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
+    finish: "stop",
+    cost: 0,
+    tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 300, write: 0 } },
+  });
+  const runColdStartTurn = (entries: ReadonlyArray<ProviderReplayEntry>) =>
+    Effect.gen(function* () {
+      const runtime = yield* openCode2ReplayRuntime(entries);
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      const turn = yield* runtime.events.pipe(
+        Stream.filter(
+          (e) => e.type === "provider_turn.updated" && e.providerTurn.completedAt !== null,
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const settled = Option.getOrUndefined(yield* Fiber.join(turn));
+      assert.equal(
+        settled?.type === "provider_turn.updated"
+          ? settled.providerTurn.tokenUsage?.maxTokens
+          : null,
+        160_000,
+      );
+      assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 160_000);
+    });
+
+  it.effect(
+    "refreshes context windows on model.updated after an unsettled cold-start catalog",
+    () => {
+      const modelUpdated = (directory: string): ProviderReplayEntry => ({
+        type: "emit_inbound",
+        frame: {
+          type: "sdk.event",
+          event: {
+            id: `evt_modelupdated_${directory.replaceAll(/[^a-z0-9]/gi, "")}`,
+            created: 1,
+            type: "model.updated",
+            location: { directory },
+            data: {},
+          },
+        },
+      });
+      return runColdStartTurn([
+        out("event.subscribe"),
+        out("model.list", "<any>"),
+        reply("model.list", partialCatalog),
+        out("session.get", { sessionID: SESSION }),
+        replyData("session.get", sessionInfo()),
+        ...noOpenRequests,
+        ...withInstructions([
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          modelUpdated(WORK),
+          out("model.list", { "location[directory]": WORK }),
+          reply("model.list", modelCatalog),
+          // Unrelated directory updates must not trigger an additional model.list call.
+          modelUpdated("/work/unrelated"),
+          coldStartStepEnded,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ]),
+      ]);
+    },
+  );
+
+  it.effect("refreshes an unknown context window before settling a turn after a cold start", () =>
+    runColdStartTurn([
+      out("event.subscribe"),
+      out("model.list", "<any>"),
+      reply("model.list", { location: { directory: WORK }, data: [] }),
+      // Empty initial snapshots do not poison readModelsOnce on resumeThread.
+      out("model.list", { "location[directory]": WORK }),
+      reply("model.list", partialCatalog),
+      out("session.get", { sessionID: SESSION }),
+      replyData("session.get", sessionInfo()),
+      ...noOpenRequests,
+      ...withInstructions([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        coldStartStepEnded,
+        out("model.list", { "location[directory]": WORK }),
+        reply("model.list", modelCatalog),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]),
+    ]),
+  );
+
   const ASSISTANT = "msg_0eb735d5b001oAFVeY5jz3WD4Z";
   const rateLimited = {
     type: "provider.rate-limit",
@@ -4872,7 +4998,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
         ...messageGet("msg_dropped"),
-        out("session.revert.stage", { sessionID: SESSION, messageID: "msg_dropped", files: false }),
+        out("session.revert.stage", {
+          sessionID: SESSION,
+          messageID: "msg_dropped",
+          files: false,
+        }),
         replyData("session.revert.stage", { messageID: "msg_dropped", files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
         reply("session.revert.commit", null),
@@ -4997,7 +5127,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         const { runtime, thread } = yield* resumed([
           ...messageGet("msg_lost", found),
           ...messageGet("msg_next"),
-          out("session.revert.stage", { sessionID: SESSION, messageID: "msg_next", files: false }),
+          out("session.revert.stage", {
+            sessionID: SESSION,
+            messageID: "msg_next",
+            files: false,
+          }),
           replyData("session.revert.stage", { messageID: "msg_next", files: [] }),
           out("session.revert.commit", { sessionID: SESSION }),
           reply("session.revert.commit", null),
@@ -5114,7 +5248,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         out("session.form.list", { sessionID: OTHER }),
         replyData("session.form.list", []),
         ...promptInto(SESSION, "msg_recorded_turn_a"),
-        out("session.instructions.entry.put", { sessionID: OTHER, key: "t3-code", value: "<any>" }),
+        out("session.instructions.entry.put", {
+          sessionID: OTHER,
+          key: "t3-code",
+          value: "<any>",
+        }),
         reply("session.instructions.entry.put", null),
         ...promptInto(OTHER, "msg_recorded_turn_b"),
         event("session.execution.succeeded", { sessionID: SESSION }),
@@ -5227,7 +5365,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         providerThreadId: thread.id,
         nodeId: NodeId.make("node:earlier"),
         runAttemptId: RunAttemptId.make("attempt:earlier"),
-        nativeTurnRef: { driver: OPENCODE_PROVIDER, nativeId: prompted, strength: "weak" as const },
+        nativeTurnRef: {
+          driver: OPENCODE_PROVIDER,
+          nativeId: prompted,
+          strength: "weak" as const,
+        },
         ordinal: 1,
         status: "completed" as const,
         startedAt: now,
@@ -5887,7 +6029,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             reply("session.command", null),
             out("session.active"),
             replyData("session.active", { [SESSION]: { type: "running" } }),
-            event("rpc.opencode.goal.changed", { sessionID: SESSION, goal: nativeGoal("active") }),
+            event("rpc.opencode.goal.changed", {
+              sessionID: SESSION,
+              goal: nativeGoal("active"),
+            }),
             event("session.execution.succeeded", { sessionID: SESSION }),
             out("rpc.call", "<any>"),
             reply("rpc.call", { output: nativeGoal(silent ? status : "active") }),
@@ -5978,7 +6123,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             ? [out("rpc.call", "<any>"), reply("rpc.call", { output: goal })]
             : [
                 out("command.list", "<any>"),
-                reply("command.list", { location: { directory: WORK }, data: [{ name: "goal" }] }),
+                reply("command.list", {
+                  location: { directory: WORK },
+                  data: [{ name: "goal" }],
+                }),
                 out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
                 reply("message.list", { data: [], cursor: {} }),
                 out("session.command", { sessionID: SESSION, name: "goal", text: control }),

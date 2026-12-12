@@ -58,7 +58,7 @@ const layerServices = Layer.mergeAll(
   LegacyV1ThreadImporter.layer.pipe(Layer.provideMerge(layerEventPersistence)),
   ProjectionReplay.layer.pipe(Layer.provide(layerEventPersistence)),
   ProjectStore.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   ThreadCommandExecutor.layer,
   Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ discard: () => Effect.void }),
   Layer.succeed(WorkspacePaths.WorkspacePaths, {

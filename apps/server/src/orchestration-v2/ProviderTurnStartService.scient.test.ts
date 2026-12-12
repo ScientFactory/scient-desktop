@@ -341,7 +341,7 @@ const makeStartFixture = Effect.fnUntraced(function* () {
               ),
             ).pipe(Effect.as([])),
         }),
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         Path.layer,
         ServerConfig.layerTest(process.cwd(), { prefix: "scient-skill-start-" }).pipe(

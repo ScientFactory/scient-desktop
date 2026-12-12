@@ -393,7 +393,15 @@ it.live.each(
             projection.providerTurns.every((turn) => turn.status === "completed"),
         );
       }).pipe(Effect.provide(runtime));
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, idAllocatorLayer))),
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+        ),
+      ),
+    ),
   ),
 );
 

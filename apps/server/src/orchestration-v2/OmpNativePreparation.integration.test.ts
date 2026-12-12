@@ -614,7 +614,7 @@ it.live(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            idAllocatorLayer,
+            idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-conjunction-" }).pipe(
               Layer.provide(NodeServices.layer),

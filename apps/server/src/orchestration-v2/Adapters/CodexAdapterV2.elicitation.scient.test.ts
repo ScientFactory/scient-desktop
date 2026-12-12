@@ -25,7 +25,7 @@ import {
 } from "./CodexAdapterV2.replay.testkit.ts";
 
 const services = Layer.mergeAll(
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   NodeServices.layer,
   NodeCrypto.layer,
@@ -368,7 +368,13 @@ describe("Codex requests that Codex ends itself", () => {
       }).pipe(Effect.provide(sessions));
     }).pipe(
       Effect.scoped,
-      Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
     ),
   );
   it.effect("cleans up a link card that Codex resolves while it is being published", () => {
@@ -461,7 +467,13 @@ describe("Codex requests that Codex ends itself", () => {
       Effect.provide(sessions),
       Effect.provideService(Scheduler.Scheduler, new StepScheduler()),
       Effect.scoped,
-      Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
     );
   });
 });

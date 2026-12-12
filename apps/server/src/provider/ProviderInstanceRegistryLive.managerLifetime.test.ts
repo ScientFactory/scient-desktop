@@ -66,7 +66,7 @@ const testLayer = Layer.mergeAll(
   storesLayer,
   sinkLayer,
   mcpLayer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ThreadCommandExecutor.layer,
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),

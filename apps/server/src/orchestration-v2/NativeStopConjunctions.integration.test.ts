@@ -70,7 +70,7 @@ const projectId = ProjectId.make("stop:project");
 const outer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
 );
 const sourceReply = "Exact unfinished source reply α.\n\n";

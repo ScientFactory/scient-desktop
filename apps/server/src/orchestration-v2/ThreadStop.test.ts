@@ -2132,30 +2132,31 @@ it.effect.each([
           });
         }),
       );
-      const layerLive = ThreadManagementService.layer.pipe(
-        Layer.provide(layerSessionsStartingFollowUpFirst),
-        Layer.provideMerge(
-          Layer.mergeAll(
-            layerDatabase,
-            ProjectionStore.layer.pipe(
-              Layer.provide(NodeCrypto.layerDigest),
-              Layer.provide(layerDatabase),
-            ),
-            EventStore.layer.pipe(Layer.provide(layerDatabase)),
-            EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
-            ProviderReplayHarness.layerWithRegistry(
-              { name: "thread-stop-force-stop-follow-up" },
-              ProviderAdapterRegistry.layerFromAdapters([
-                liveAdapter(instanceId),
-                liveAdapter(otherInstanceId),
-              ]),
-              { databaseLayer: layerDatabase, runEffectWorker: false },
+      const layerLive = // Build against the wrapped session manager even when the replay harness provides the live layer.
+        Layer.fresh(ThreadManagementService.layer).pipe(
+          Layer.provide(layerSessionsStartingFollowUpFirst),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              layerDatabase,
+              ProjectionStore.layer.pipe(
+                Layer.provide(NodeCrypto.layerDigest),
+                Layer.provide(layerDatabase),
+              ),
+              EventStore.layer.pipe(Layer.provide(layerDatabase)),
+              EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+              ProviderReplayHarness.layerWithRegistry(
+                { name: "thread-stop-force-stop-follow-up" },
+                ProviderAdapterRegistry.layerFromAdapters([
+                  liveAdapter(instanceId),
+                  liveAdapter(otherInstanceId),
+                ]),
+                { databaseLayer: layerDatabase, runEffectWorker: false },
+              ),
             ),
           ),
-        ),
-        Layer.provideMerge(ServerSettings.layerTest()),
-        Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      );
+          Layer.provideMerge(ServerSettings.layerTest()),
+          Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+        );
       const layerMcp = McpHttpServer.layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),

@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -41,7 +42,9 @@ const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
 );
 const TestLayer = Layer.mergeAll(
   ProjectionReplay.layer.pipe(Layer.provideMerge(StoreLayer)),
-  ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)),
+  ContextHandoffService.layer.pipe(
+    Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+  ),
 );
 const now = DateTime.makeUnsafe("2026-10-12T00:00:00Z");
 const threadId = ThreadId.make("bounded-source");
@@ -653,7 +656,9 @@ it.effect("validates cold legacy history on the writer of a file-backed database
     );
     const dependencies = Layer.mergeAll(
       stores,
-      ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)),
+      ContextHandoffService.layer.pipe(
+        Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+      ),
     );
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -781,7 +786,9 @@ it.effect("serves a legacy handoff summary and history after pruning deletes its
     Effect.provide(
       Layer.mergeAll(
         ProjectionMaintenance.layer.pipe(Layer.provideMerge(StoreLayer)),
-        ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)),
+        ContextHandoffService.layer.pipe(
+          Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
+        ),
       ),
     ),
   ),
