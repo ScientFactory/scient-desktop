@@ -1223,35 +1223,35 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const isolatedGitFile = (target: string) =>
-            target.includes(".scient-cleanup-") && target.endsWith(path.join("checkout", ".git"));
-          const permissionDenied = (target: string, method: string) =>
-            Effect.fail(
-              PlatformError.systemError({
-                _tag: "PermissionDenied",
-                module: "FileSystem",
-                method,
-                pathOrDescriptor: target,
-              }),
-            );
+          // T3 removes the checkout in a child process. Model an interrupted child
+          // after it unlinks a tracked file, with or without the worktree gitfile.
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
           const fixture = yield* cleanupFixture().pipe(
-            Effect.provideService(FileSystem.FileSystem, {
-              ...fs,
-              remove: (target, options) =>
-                !isolatedGitFile(target)
-                  ? fs.remove(target, options)
-                  : failure === "linked"
-                    ? permissionDenied(target, "remove")
-                    : // A file written while the checkout is deleted keeps its folder, after its
-                      // gitfile went; restoring the gitfile then fails.
-                      fs
-                        .writeFileString(path.join(path.dirname(target), "late.txt"), "late\n")
-                        .pipe(Effect.andThen(fs.remove(target, options))),
-              writeFileString: (target, value, options) =>
-                failure === "lost gitfile" && isolatedGitFile(target)
-                  ? permissionDenied(target, "writeFileString")
-                  : fs.writeFileString(target, value, options),
-            }),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                if (
+                  command._tag !== "StandardCommand" ||
+                  command.args.at(-2) !== "__remove-worktree-contents"
+                ) {
+                  return spawner.spawn(command);
+                }
+                const isolated = command.args.at(-1);
+                if (typeof isolated !== "string") return spawner.spawn(command);
+                expect(isolated).toContain(".scient-cleanup-");
+                expect(path.basename(isolated)).toBe("checkout");
+                return Effect.gen(function* () {
+                  yield* fs.remove(path.join(isolated, "tracked.txt"));
+                  if (failure === "lost gitfile") yield* fs.remove(path.join(isolated, ".git"));
+                  return yield* PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "remove",
+                    pathOrDescriptor: isolated,
+                  });
+                });
+              }),
+            ),
           );
           const adminDir = (yield* fixture.command(fixture.worktree, [
             "rev-parse",

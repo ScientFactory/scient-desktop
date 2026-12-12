@@ -1217,13 +1217,24 @@ describe("AssetAccess", () => {
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
       const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
-      yield* fileSystem.makeDirectory(directory, { recursive: true });
       const filePath = path.join(directory, "diagram.png");
-      yield* fileSystem.writeFileString(filePath, "png bytes");
+      // SCIENT-FORK:START — macOS limits filesystem paths to 1,024 bytes. Keep the full path on the wire.
+      const diskPath =
+        (yield* HostProcess.Platform) === "darwin" ? path.join(root, "diagram.png") : filePath;
+      yield* fileSystem.makeDirectory(path.dirname(diskPath), { recursive: true });
+      yield* fileSystem.writeFileString(diskPath, "png bytes");
+      expect(filePath.length).toBeGreaterThan(1_024);
       const input = yield* decodeCreateUrlInput({
         resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
       });
-      const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
+      const result = yield* issueAssetUrl({ ...input, workspaceRoot: root }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          realPath: (target) => fileSystem.realPath(target === filePath ? diskPath : target),
+        }),
+      );
+      expect(result.relativeUrl.length).toBeGreaterThan(4_096);
+      // SCIENT-FORK:END
       yield* decodeCreateUrlResult(result);
     }).pipe(Effect.provide(layerTest)),
   );

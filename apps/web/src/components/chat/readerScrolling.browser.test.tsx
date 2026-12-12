@@ -108,6 +108,8 @@ it("holds a measured viewport through repeated appended rows and completion", as
   await advanceClock(_fixture);
   const node = _fixture.listRef.current!.getScrollableNode()!;
   await scroll(() => _fixture.listRef.current!.scrollToOffset({ offset: 300, animated: false }));
+  // The virtual clock cannot flush Chromium's pending native scroll event.
+  node.dispatchEvent(new Event("scroll"));
   await advanceClock(_fixture);
   const original = node.scrollTop;
   // The reader really is away from the end, reading at 300.

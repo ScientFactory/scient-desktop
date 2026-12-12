@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import {
   MessageId,
   NodeId,
@@ -224,7 +225,10 @@ export const nativeOmpSession = Effect.fnUntraced(function* (input: {
   }).pipe(
     Effect.provideService(Scope.Scope, scope),
     Effect.provide(
-      Layer.mergeAll(IdAllocator.layer, ServerConfig.layerTest(input.root, input.root)),
+      Layer.mergeAll(
+        IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+        ServerConfig.layerTest(input.root, input.root),
+      ),
     ),
     Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
   );

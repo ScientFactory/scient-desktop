@@ -275,7 +275,13 @@ it.live.each(["single", "repeated", "publication"] as const)(
           );
         }).pipe(Effect.provide(services));
       }).pipe(
-        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, IdAllocator.layer)),
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ),
+        ),
       ),
     ),
 );

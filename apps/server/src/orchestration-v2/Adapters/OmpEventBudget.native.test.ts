@@ -579,7 +579,7 @@ describe("native OMP event ingress budgets", () => {
 const workers = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  allocatorLayer,
+  allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-budget-worker-" }).pipe(
     Layer.provide(NodeServices.layer),

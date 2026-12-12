@@ -84,7 +84,7 @@ import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 
 // Fresh per case: Effect.provide builds the layer again on every call.
 const adapterServices = Layer.mergeAll(
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   NodeServices.layer,
   NodeCrypto.layer,
   McpProviderSessions.layer,
@@ -1394,12 +1394,12 @@ describe("CodexAdapterV2 post-settle continuation (Media)", () => {
           }),
           imageStoresLayer,
           imageSinkLayer,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           layerGitVcsDriverWithoutBranches,
         ),
       ),
     ),
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
     McpProviderSessions.layer,
   ).pipe(
     Layer.provideMerge(
@@ -2169,7 +2169,7 @@ describe("CodexAdapterV2 post-settle continuation (Media)", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ThreadCommandExecutor.layer),
           ),

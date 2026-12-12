@@ -51,7 +51,7 @@ const nativeId = "00000000-0000-4000-8000-000000000001";
 const outer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
 );
 

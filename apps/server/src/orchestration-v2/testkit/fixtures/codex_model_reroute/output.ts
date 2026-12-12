@@ -15,7 +15,7 @@ export function assertCodexModelRerouteOutput(
     runStatuses: ["completed", "completed"],
   });
   const [first, second] = projectionFor(result, transcript.scenario).providerTurns;
-  // The reroute names the first turn only; without new settings the second turn's model is unknown.
+  // SCIENT-FORK: the canonical owner resumes before turn two and reports its own model.
   assert.deepEqual(first?.turnTokenUsage?.models, ["gpt-6-astra"]);
-  assert.notProperty(second?.turnTokenUsage, "models");
+  assert.deepEqual(second?.turnTokenUsage?.models, ["gpt-6-luna"]);
 }

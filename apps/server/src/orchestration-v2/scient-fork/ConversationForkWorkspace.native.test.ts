@@ -551,7 +551,10 @@ it.live(
             });
             return yield* Layer.build(makeLayer([adapter]));
           }),
-        ).pipe(Layer.provide(IdAllocator.layer), Layer.provide(NodeServices.layer));
+        ).pipe(
+          Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
+          Layer.provide(NodeServices.layer),
+        );
         const runtime = makeOrchestratorV2ReplayLayerWithRegistry(
           { name: "running-local-first-baseline", runtimePolicyOverride: { cwd: firstCwd } },
           registry,

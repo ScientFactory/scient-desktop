@@ -55,7 +55,7 @@ const testLayer = McpRegistry.layer.pipe(
       OmpExecutableGate.layer,
       ServerSettings.layerTest(),
       environment,
-      allocatorLayer,
+      allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       McpProviderSessions.layer,
       NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
       ServerConfig.layerTest(process.cwd(), { prefix: "scient-native-mcp-authority-" }).pipe(

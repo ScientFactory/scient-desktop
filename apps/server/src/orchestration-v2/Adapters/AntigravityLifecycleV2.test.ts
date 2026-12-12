@@ -41,7 +41,7 @@ import { makeAntigravityAdapterV2 } from "./AntigravityAdapterV2.ts";
 const fixtureServices = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-antigravity-native-" }).pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

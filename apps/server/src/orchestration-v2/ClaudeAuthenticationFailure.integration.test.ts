@@ -48,7 +48,7 @@ const settings = Schema.decodeSync(ClaudeSettings)({});
 const testLayer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-native-claude-auth-" }).pipe(
     Layer.provide(NodeServices.layer),

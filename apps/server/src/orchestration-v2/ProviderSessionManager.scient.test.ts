@@ -233,6 +233,7 @@ it.effect.each(
               assert.isFalse(opening.configureMcp);
               assert.isUndefined(
                 codexThreadRuntimeParams({
+                  backgroundCompaction: false,
                   threadId: null,
                   mcpSession:
                     opening.configureMcp === false

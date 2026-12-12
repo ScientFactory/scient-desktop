@@ -29,7 +29,7 @@ import { ompLiveInstance, ompQualifyBinary, ompQualifyTarget } from "./OmpLive.t
 
 const dependencies = Layer.mergeAll(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
-  allocatorLayer,
+  allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   OmpExecutableGate.layer,
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-native-usage-" }).pipe(

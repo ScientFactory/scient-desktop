@@ -248,19 +248,31 @@ describe("tab drag, right to left", () => {
   async function renderRightToLeft(
     onMoveSurfaces: NonNullable<RightPanelTabsProps["onMoveSurfaces"]>,
   ) {
+    // Keep all tabs visible. Scrolling to a tab mid-drag can slide it away before hover.
+    await using fixture = new AsyncDisposableStack();
+    const viewport = { width: innerWidth, height: innerHeight };
+    fixture.defer(() => page.viewport(viewport.width, viewport.height));
+    await page.viewport(1280, 800);
+    const direction = document.documentElement.getAttribute("dir");
+    fixture.defer(() => {
+      if (direction === null) document.documentElement.removeAttribute("dir");
+      else document.documentElement.dir = direction;
+    });
     document.documentElement.dir = "rtl";
     const files: RightPanelSurface = { id: "files", kind: "files" };
     const linkedItems: RightPanelSurface = { id: "pull-requests", kind: "pull-requests" };
-    const screen = await render(
-      <DirectionProvider direction="rtl">
-        <RightPanelTabs
-          {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
-          surfaces={[DIFF_SURFACE, files, linkedItems]}
-          onMoveSurfaces={onMoveSurfaces}
-        >
-          {null}
-        </RightPanelTabs>
-      </DirectionProvider>,
+    const screen = fixture.use(
+      await render(
+        <DirectionProvider direction="rtl">
+          <RightPanelTabs
+            {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+            surfaces={[DIFF_SURFACE, files, linkedItems]}
+            onMoveSurfaces={onMoveSurfaces}
+          >
+            {null}
+          </RightPanelTabs>
+        </DirectionProvider>,
+      ),
     );
     const tab = (name: string) => screen.getByRole("button", { name, exact: true });
     const box = (name: string) => tab(name).element().closest("[data-active-tab]")!;
@@ -270,15 +282,13 @@ describe("tab drag, right to left", () => {
       files: rect("Files"),
       linked: rect("Linked items"),
     };
+    const resources = fixture.move();
     return {
       tab,
       restingRects,
       gap: restingRects.diff.left - restingRects.files.right,
       shiftOf: (name: string) => new DOMMatrix(getComputedStyle(box(name)).transform).m41,
-      async [Symbol.asyncDispose]() {
-        await screen[Symbol.asyncDispose]();
-        document.documentElement.removeAttribute("dir");
-      },
+      [Symbol.asyncDispose]: () => resources.disposeAsync(),
     };
   }
 

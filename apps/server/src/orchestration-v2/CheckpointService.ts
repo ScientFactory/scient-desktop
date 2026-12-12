@@ -1029,7 +1029,18 @@ export const layer: Layer.Layer<
                   snapshot.cwd,
                   // SCIENT-FORK:START overleaf-checkout-barrier — putting a folder back is a bulk
                   // change too; a refusal keeps its snapshot.
-                  checkoutBarrier.bulk(snapshot.cwd, checkpointStore.restoreCheckpoint(snapshot)),
+                  checkoutBarrier.bulk(
+                    snapshot.cwd,
+                    checkpointStore
+                      .restoreCheckpoint(snapshot)
+                      .pipe(
+                        Effect.flatMap((restored) =>
+                          restored
+                            ? Effect.void
+                            : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
+                        ),
+                      ),
+                  ),
                   // SCIENT-FORK:END overleaf-checkout-barrier
                 ).pipe(
                   Effect.catchCause((cause) => {
@@ -1049,12 +1060,13 @@ export const layer: Layer.Layer<
               Effect.forEach(
                 snapshots.filter((snapshot) => !unrecovered.has(snapshot.checkpointRef)),
                 (snapshot) =>
-                  checkpointStore
-                    .deleteCheckpointRefs({
+                  withWorkspaceLock(
+                    snapshot.cwd,
+                    checkpointStore.deleteCheckpointRefs({
                       cwd: snapshot.cwd,
                       checkpointRefs: [snapshot.checkpointRef],
-                    })
-                    .pipe(Effect.ignore),
+                    }),
+                  ).pipe(Effect.ignore),
                 { discard: true },
               ),
             ),
