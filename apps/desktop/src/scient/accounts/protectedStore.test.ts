@@ -34,7 +34,7 @@ it.each([
   ({ backend, available, kept }) => {
     storage.backend = backend;
     storage.available = available;
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-protected-"));
+    using dir = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "scient-protected-"));
     const cookies = [
       {
         name: "sid",
@@ -48,9 +48,9 @@ it.each([
       },
     ];
     // Not kept, the receipt says so: the cookies count as not restorable.
-    expect(sealSignOut(dir, "op-out", cookies, undoEncryption()?.encrypt)).toEqual(
+    expect(sealSignOut(dir.path, "op-out", cookies, undoEncryption()?.encrypt)).toEqual(
       kept ? { saved: 1, notRestorable: 0 } : { saved: 0, notRestorable: 1 },
     );
-    expect(NodeFS.existsSync(NodePath.join(dir, "scient-sign-outs"))).toBe(kept);
+    expect(NodeFS.existsSync(NodePath.join(dir.path, "scient-sign-outs"))).toBe(kept);
   },
 );

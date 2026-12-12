@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   armFill,
@@ -57,6 +57,10 @@ function filledTab(at = origin, refuseWatch = false) {
     },
     { origin: at, documentId: "doc-1", password: made },
   );
+  const close = () => {
+    for (const listener of ended) listener();
+  };
+  onTestFinished(close);
   return {
     tab,
     watched,
@@ -80,19 +84,17 @@ function filledTab(at = origin, refuseWatch = false) {
       for (const listener of moved) listener(url);
     },
     shows: (next: Partial<SubmitLook>) => (page = { ...page, ...next }),
-    close: () => {
-      for (const listener of ended) listener();
-    },
+    close,
     attached: () => looking.size + moved.size + ended.size,
   };
 }
 
-afterEach(() => {
-  vi.useRealTimers();
+beforeEach(() => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
 });
 
 it("takes an ordinary single-page success from the request carrying the new password", async () => {
-  vi.useFakeTimers();
   const site = filledTab();
   // A routine background post on the same site leaves first: not the change.
   const beacon = site.request("POST", `${origin}/api/analytics`, '{"event":"view"}');
@@ -115,7 +117,6 @@ it("takes an ordinary single-page success from the request carrying the new pass
 });
 
 it("takes an ordinary full-page success from the one page its form post loaded", async () => {
-  vi.useFakeTimers();
   const site = filledTab();
   const change = site.request(
     "POST",
@@ -131,7 +132,6 @@ it("takes an ordinary full-page success from the one page its form post loaded",
 });
 
 it("never takes an unrelated same-site post for the change: no carrier, no answer", async () => {
-  vi.useFakeTimers();
   const site = filledTab();
   // The change goes out hashed; only an unrelated post is plain. The submit is seen.
   site.request("POST", `${origin}/api/password`, '{"next":"c2hhMjU2LWhhc2g="}');
@@ -143,7 +143,6 @@ it("never takes an unrelated same-site post for the change: no carrier, no answe
 });
 
 it("takes no answer when another page comes between the change's request and the read", async () => {
-  vi.useFakeTimers();
   const site = filledTab();
   const change = site.request("POST", `${origin}/api/password`, JSON.stringify({ next: made }));
   // The change failed in place; the person goes elsewhere on the site before it is read.
@@ -155,7 +154,6 @@ it("takes no answer when another page comes between the change's request and the
 });
 
 it("takes no answer when two requests carry the new password", async () => {
-  vi.useFakeTimers();
   const site = filledTab();
   const first = site.request("POST", `${origin}/api/password`, JSON.stringify({ next: made }));
   site.request("POST", `${origin}/api/password/confirm`, JSON.stringify({ next: made }));
@@ -174,7 +172,6 @@ it("lets go of a closed tab", () => {
 });
 
 it("gives a corrected resubmit its own answer", async () => {
-  vi.useFakeTimers();
   const site = filledTab();
   const body = JSON.stringify({ current: "wrong", next: made });
   // The first submit fails in place (the current password was wrong).
@@ -192,7 +189,6 @@ it("gives a corrected resubmit its own answer", async () => {
 });
 
 it("never takes another site's request, seen through the shared listener, for a carrier", async () => {
-  vi.useFakeTimers();
   const site = filledTab();
   // Another site's post carrying the same bytes (another watch's destination) is not the change.
   site.request("POST", "https://elsewhere.example.net/api", JSON.stringify({ next: made }))(200);
@@ -204,7 +200,6 @@ it("never takes another site's request, seen through the shared listener, for a 
 });
 
 it("takes no answer when a body it can't read (a file, a blob) went to the site too", async () => {
-  vi.useFakeTimers();
   const site = filledTab();
   const change = site.request("POST", `${origin}/api/password`, JSON.stringify({ next: made }));
   site.request("POST", `${origin}/api/upload`, null);
