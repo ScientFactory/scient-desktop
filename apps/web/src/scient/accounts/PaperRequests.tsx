@@ -46,8 +46,8 @@ function requestLine(request: PaperRequest, resolve: MessageResolver = m) {
         : resolve(msg("Review publisher terms"));
     case "access":
       return site
-        ? resolve(msg`This chat needs access to ${{ site }}`)
-        : resolve(msg("This chat needs browser access"));
+        ? resolve(msg`An agent needs access to ${{ site }}`)
+        : resolve(msg("An agent needs browser access"));
   }
 }
 
@@ -246,6 +246,8 @@ function UnreachedPapers({
   papers,
   canWrite,
   onDismiss,
+  reload,
+  readFailed,
 }: {
   environmentId: EnvironmentId;
   root: string;
@@ -253,6 +255,8 @@ function UnreachedPapers({
   papers: readonly PaperItem[] | undefined;
   canWrite: boolean;
   onDismiss: () => void;
+  reload: () => Promise<boolean>;
+  readFailed: boolean;
 }) {
   const resume = useAccountCommand(accountsState.continuePapers, environmentId);
   const kept = speaksUniversityProtocol(useAccounts(environmentId).data);
@@ -267,8 +271,14 @@ function UnreachedPapers({
         <span className="min-w-0 flex-1 text-sm text-muted-foreground">
           {gt`${plural({ count }, { one: part`${{ count }} paper couldn't be reached.`, other: part`${{ count }} papers couldn't be reached.` })}`}
         </span>
-        {count > 1 && items && items.length > 0 && !expanded ? (
-          <Button size="xs" variant="ghost" onClick={() => setExpanded(true)}>
+        {readFailed || (count > 1 && !expanded) ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={async () => {
+              if (items || (await reload())) setExpanded(true);
+            }}
+          >
             <T>Show</T>
           </Button>
         ) : null}
@@ -319,7 +329,7 @@ export function PaperQueueBand({
   const failed = queue && queue.failed !== dismissedFailed ? queue.failed : 0;
   const gt = useGT();
   const list = useStableCallback(useAccountCommand(accountsState.listPapers, environmentId));
-  const [details, setDetails] = useState<{ key: string; items: readonly PaperItem[] }>();
+  const [details, setDetails] = useState<{ key: string; items?: readonly PaperItem[] }>();
   // Keep titles in the open project's Activity dialog, outside the shared accounts snapshot.
   const key =
     queue && (failed || queue.requests.length)
@@ -330,7 +340,7 @@ export function PaperQueueBand({
     if (!key) return;
     let current = true;
     void list({ root }, { quiet: true }).then((result) => {
-      if (current && result.ok) setDetails({ key, items: result.value });
+      if (current) setDetails(result.ok ? { key, items: result.value } : { key });
     });
     return () => {
       current = false;
@@ -365,6 +375,13 @@ export function PaperQueueBand({
           root={root}
           count={failed}
           canWrite={canWrite}
+          readFailed={details !== undefined && details.key === key && !details.items}
+          reload={async () => {
+            if (!key) return false;
+            const result = await list({ root });
+            if (result.ok) setDetails({ key, items: result.value });
+            return result.ok;
+          }}
           onDismiss={() => setDismissedFailed(failed)}
         />
       ) : null}

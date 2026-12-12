@@ -32287,8 +32287,6 @@
   "b6e03a128d551345": "La editorial requiere verificación",
   "dcad6cede0e0fe91": ["Revisar las condiciones de ", ["site"]],
   "c6b5b60cd92dbf40": "Revisar las condiciones de la editorial",
-  "837b60ef89a7f2dc": ["Este chat necesita acceso a ", ["site"]],
-  "d7fb944c4e0cbe5a": "Este chat necesita acceso al navegador",
   "3b599db736884bc5": "Verificar",
   "f681cf5b59111b30": "Revisar condiciones",
   "d17091385064ffb1": [
@@ -32315,5 +32313,7 @@
   ],
   "9bc3b17a7995beca": ["Guardados: ", ["saved"]],
   "ff20ee2f57de4955": [["sites"], " han pedido a Scient que reduzca el ritmo"],
-  "fadae63d02b89470": "Descargas de artículos"
+  "fadae63d02b89470": "Descargas de artículos",
+  "fdeb8debb460d4f9": ["Un agente necesita acceso a ", ["site"]],
+  "f103cbde964ea11c": "Un agente necesita acceso al navegador"
 }

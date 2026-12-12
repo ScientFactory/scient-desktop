@@ -32474,8 +32474,6 @@
   "b6e03a128d551345": "Vérification requise par l’éditeur",
   "dcad6cede0e0fe91": ["Consulter les conditions de ", ["site"]],
   "c6b5b60cd92dbf40": "Consulter les conditions de l’éditeur",
-  "837b60ef89a7f2dc": ["Cette conversation doit avoir accès à ", ["site"]],
-  "d7fb944c4e0cbe5a": "Cette conversation doit avoir accès au navigateur",
   "3b599db736884bc5": "Vérifier",
   "f681cf5b59111b30": "Voir les conditions",
   "d17091385064ffb1": [
@@ -32502,5 +32500,7 @@
   ],
   "9bc3b17a7995beca": ["Enregistrés : ", ["saved"]],
   "ff20ee2f57de4955": [["sites"], " ont demandé à Scient de ralentir"],
-  "fadae63d02b89470": "Téléchargements d’articles"
+  "fadae63d02b89470": "Téléchargements d’articles",
+  "fdeb8debb460d4f9": ["Un agent a besoin d’accéder à ", ["site"]],
+  "f103cbde964ea11c": "Un agent a besoin d’accéder au navigateur"
 }

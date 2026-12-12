@@ -31668,8 +31668,6 @@
   "b6e03a128d551345": "Förlaget kräver verifiering",
   "dcad6cede0e0fe91": ["Granska villkoren för ", ["site"]],
   "c6b5b60cd92dbf40": "Granska förlagets villkor",
-  "837b60ef89a7f2dc": ["Den här chatten behöver åtkomst till ", ["site"]],
-  "d7fb944c4e0cbe5a": "Den här chatten behöver åtkomst till webbläsaren",
   "3b599db736884bc5": "Verifiera",
   "f681cf5b59111b30": "Granska villkor",
   "d17091385064ffb1": [
@@ -31688,5 +31686,7 @@
   ],
   "9bc3b17a7995beca": ["Sparade: ", ["saved"]],
   "ff20ee2f57de4955": [["sites"], " har bett Scient att sänka takten"],
-  "fadae63d02b89470": "Artikelnedladdningar"
+  "fadae63d02b89470": "Artikelnedladdningar",
+  "fdeb8debb460d4f9": ["En agent behöver åtkomst till ", ["site"]],
+  "f103cbde964ea11c": "En agent behöver åtkomst till webbläsaren"
 }

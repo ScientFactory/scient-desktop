@@ -32275,8 +32275,6 @@
   "b6e03a128d551345": "A editora exige verificação",
   "dcad6cede0e0fe91": ["Revisar os termos de ", ["site"]],
   "c6b5b60cd92dbf40": "Revisar os termos da editora",
-  "837b60ef89a7f2dc": ["Esta conversa precisa de acesso a ", ["site"]],
-  "d7fb944c4e0cbe5a": "Esta conversa precisa de acesso ao navegador",
   "3b599db736884bc5": "Verificar",
   "f681cf5b59111b30": "Revisar termos",
   "d17091385064ffb1": [
@@ -32303,5 +32301,7 @@
   ],
   "9bc3b17a7995beca": ["Salvos: ", ["saved"]],
   "ff20ee2f57de4955": [["sites"], " solicitaram que o Scient reduza o ritmo"],
-  "fadae63d02b89470": "Downloads de artigos"
+  "fadae63d02b89470": "Downloads de artigos",
+  "fdeb8debb460d4f9": ["Um agente precisa de acesso a ", ["site"]],
+  "f103cbde964ea11c": "Um agente precisa de acesso ao navegador"
 }

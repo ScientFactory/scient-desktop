@@ -35875,8 +35875,6 @@
   "b6e03a128d551345": "Wydawca wymaga weryfikacji",
   "dcad6cede0e0fe91": ["Przejrzyj warunki serwisu ", ["site"]],
   "c6b5b60cd92dbf40": "Przejrzyj warunki wydawcy",
-  "837b60ef89a7f2dc": ["Ten czat potrzebuje dostępu do serwisu ", ["site"]],
-  "d7fb944c4e0cbe5a": "Ten czat potrzebuje dostępu do przeglądarki",
   "3b599db736884bc5": "Zweryfikuj",
   "f681cf5b59111b30": "Sprawdź warunki",
   "d17091385064ffb1": [
@@ -35905,5 +35903,7 @@
   ],
   "9bc3b17a7995beca": ["Zapisano: ", ["saved"]],
   "ff20ee2f57de4955": ["Serwisy ", ["sites"], " poprosiły Scient o spowolnienie pobierania"],
-  "fadae63d02b89470": "Pobieranie artykułów"
+  "fadae63d02b89470": "Pobieranie artykułów",
+  "fdeb8debb460d4f9": ["Agent potrzebuje dostępu do serwisu ", ["site"]],
+  "f103cbde964ea11c": "Agent potrzebuje dostępu do przeglądarki"
 }
