@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
@@ -221,7 +222,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
   /** Renewal's look with nobody there: its profile and evidence, never a sign-in. */
   lookOnly = false,
   /** This visit's own reach, apart from what the row keeps: a stale university row stays signed in. */
-  visit: { unreachable: boolean; loaded?: boolean } = { unreachable: false },
+  visit: { unreachable: boolean; loaded?: boolean; renewed?: boolean } = { unreachable: false },
   /** The pinned scheduled task a `task` look is for. */
   taskId?: string,
 ) {
@@ -334,9 +335,20 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
       };
     });
     const openAthens = openAthensRow(account);
-    const { state, identity, unreachable } = openAthens
+    const {
+      state: observed,
+      identity,
+      unreachable,
+    } = openAthens
       ? { state: yield* askOpenAthens(invoke, tabId), identity: undefined, unreachable: false }
       : yield* readPage;
+    const expected = listed.details.kind === "website" ? listed.details.username : undefined;
+    const unverified =
+      observed === "signed-in" &&
+      expected !== undefined &&
+      (identity !== undefined || after === "task") &&
+      loginUserKey(identity) !== loginUserKey(expected);
+    const state = unverified ? "unknown" : observed;
     if (unreachable) visit.unreachable = true;
     if (keepsLastSeen(account, state)) return state;
     // Renewal, asked again now: off, it only looks; with nobody at a window, so does a row that
@@ -357,9 +369,11 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
           ? { unreachable: true as const, detail: "Couldn't reach the site from this computer." }
           : state === "unknown"
             ? {
-                detail: openAthens
-                  ? "OpenAthens didn't answer."
-                  : "Couldn't tell from the site's page.",
+                detail: unverified
+                  ? "Couldn't verify the signed-in account."
+                  : openAthens
+                    ? "OpenAthens didn't answer."
+                    : "Couldn't tell from the site's page.",
               }
             : {}),
         ...(state === "limited"
@@ -382,7 +396,7 @@ const lookOnce = Effect.fn("AccountsCheck.one")(function* (
         state,
         ...(result.message === undefined ? {} : { detail: result.message }),
       });
-    // Where it stands now: signed in again, else what the look found.
+    if (result.outcome === "signed-in") visit.renewed = true;
     return result.outcome === "signed-in" ? ("signed-in" as const) : state;
   }).pipe(
     Effect.ensuring(
@@ -571,8 +585,16 @@ export const lookBeforeRun = (
     });
   if (url === undefined)
     return Effect.succeed<RunLook>({ state: "unknown", unreachable: false, looked: false });
-  const visit: { unreachable: boolean; loaded?: boolean } = { unreachable: false };
+  const visit: { unreachable: boolean; loaded?: boolean; renewed?: boolean } = {
+    unreachable: false,
+  };
   return checkOne(account, url, "task", false, false, visit, taskId).pipe(
+    // The sign-in flow can land on an account chooser or a different session.
+    Effect.flatMap((state) =>
+      visit.renewed
+        ? checkOne(account, url, "task", false, true, visit, taskId)
+        : Effect.succeed(state),
+    ),
     Effect.map((state): RunLook => ({
       state,
       unreachable: visit.unreachable,

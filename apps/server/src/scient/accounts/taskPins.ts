@@ -50,9 +50,6 @@ export type PinClass = NonNullable<TaskPin["last"]>;
 const waitFor = (found: PinClass): TaskPin["waitingFor"] =>
   found === "signed-out" ? "sign-in" : found === "unreachable" ? "computer" : undefined;
 
-/** A look this recent that found the row signed in stands for the run; no extra visit. */
-const SEEN_FRESH_MS = 30 * 60 * 1000;
-
 /**
  * The pin for a row as it is now, on this computer, made from `projectId`. Undefined for a row
  * with no username yet: its identity couldn't be checked at each run.
@@ -78,7 +75,6 @@ export const pinFor = (
 
 export type PinVerdict =
   | { readonly class: Exclude<PinClass, "worked">; readonly reason: string }
-  | { readonly class: "worked" }
   | { readonly class: "look"; readonly account: AccountSummary };
 
 /** What can be told before any visit; `look` means only the site can say. */
@@ -89,7 +85,6 @@ export function pinVerdict(input: {
   readonly projectId: ProjectId;
   readonly agentAccess: boolean;
   readonly needsYou: ReadonlyArray<AccountNeedsYou>;
-  readonly now: number;
 }): PinVerdict {
   const { pin, account } = input;
   const notAllowed = (reason: string) => ({ class: "not-allowed" as const, reason });
@@ -109,17 +104,10 @@ export function pinVerdict(input: {
   if (input.needsYou.some((need) => need.needId === `sign-in:${account.accountId}`))
     return signedOut;
   if (signedOutOnPurpose(account.signIn)) return signedOut;
-  const { signIn } = account;
-  if (signIn?.state === "signed-in" && input.now - Date.parse(signIn.at) < SEEN_FRESH_MS)
-    return { class: "worked" };
   return { class: "look", account };
 }
 
-/**
- * What the look found, as the run's class: confirmed expiry, access refused (the site limiting
- * it), or nothing reached. A look that couldn't tell, or a sign-in that failed for another reason,
- * is not an expiry: the run goes ahead, or waits as unreachable.
- */
+/** A reachable page with no identity evidence cannot satisfy a named pin. */
 export const lookClass = (state: AccountSignInState, unreachable: boolean): PinClass => {
   switch (state) {
     case "signed-in":
@@ -134,7 +122,7 @@ export const lookClass = (state: AccountSignInState, unreachable: boolean): PinC
     case "failed":
       return "unreachable";
     case "unknown":
-      return unreachable ? "unreachable" : "worked";
+      return unreachable ? "unreachable" : "not-allowed";
   }
 };
 
@@ -233,18 +221,21 @@ export const scheduledRunGateLayer = Layer.effect(
       check: PinCheck,
     ) {
       const environmentId = yield* environment.getEnvironmentId;
-      const snapshot = yield* accounts.snapshot;
-      const account = snapshot.accounts.find((row) => row.accountId === pin.accountId);
-      check.account = account;
-      const verdict = pinVerdict({
-        pin,
-        account,
-        environmentId,
-        projectId: task.projectId,
-        agentAccess: snapshot.agentAccess,
-        needsYou: snapshot.needsYou ?? [],
-        now: yield* Clock.currentTimeMillis,
-      });
+      const currentVerdict = accounts.snapshot.pipe(
+        Effect.map((snapshot) => {
+          const account = snapshot.accounts.find((row) => row.accountId === pin.accountId);
+          check.account = account;
+          return pinVerdict({
+            pin,
+            account,
+            environmentId,
+            projectId: task.projectId,
+            agentAccess: snapshot.agentAccess,
+            needsYou: snapshot.needsYou ?? [],
+          });
+        }),
+      );
+      const verdict = yield* currentVerdict;
       if (verdict.class !== "look") return verdict;
       const look = yield* lookBeforeRun(verdict.account, environmentId, task.id).pipe(
         Effect.provideService(AccountsService, accounts),
@@ -253,17 +244,25 @@ export const scheduledRunGateLayer = Layer.effect(
       check.looked = look.looked;
       const found = lookClass(look.state, look.unreachable);
       const name = verdict.account.name;
-      return found === "worked"
-        ? { class: "worked" as const }
-        : {
-            class: found,
-            reason:
-              found === "unreachable"
-                ? `Scient couldn't reach ${name} from this computer, so it waits. The sign-in is not affected.`
-                : found === "not-allowed"
-                  ? `${name} is limiting access from this network.`
-                  : `${name} is signed out.`,
-          };
+      if (look.state === "unknown" && !look.unreachable)
+        return {
+          class: "not-allowed" as const,
+          unverified: true as const,
+          reason: `Couldn't verify the pinned account on ${name}. Check the active account in its browser profile or change the task's pin.`,
+        };
+      if (found === "worked") {
+        const current = yield* currentVerdict;
+        return current.class === "look" ? { class: "worked" as const } : current;
+      }
+      return {
+        class: found,
+        reason:
+          found === "unreachable"
+            ? `Scient couldn't reach ${name} from this computer, so it waits. The sign-in is not affected.`
+            : found === "not-allowed"
+              ? `${name} is limiting access from this network.`
+              : `${name} is signed out.`,
+      };
     });
     const nowIso = Clock.currentTimeMillis.pipe(
       Effect.map((ms) => DateTime.formatIso(DateTime.makeUnsafe(ms))),
@@ -310,15 +309,17 @@ export const scheduledRunGateLayer = Layer.effect(
     ) {
       const verdict = yield* decide(task, pin, check);
       check.found = verdict.class;
-      const waitingFor = waitFor(verdict.class);
+      const waitingFor = "unverified" in verdict ? "check" : waitFor(verdict.class);
       const at = yield* nowIso;
       let asked = false;
+      let matched = false;
       let settledNow: { readonly before: TaskPin; readonly after: TaskPin } | undefined;
       // A wait counts from the first such run and names the latest reason; any other run settles
       // it, and with it the sign-in a replay used. Only onto the pin this verdict was about: a
       // repin meanwhile keeps its own. A run that changes nothing writes nothing.
       yield* accounts.updateTaskPin(task.id, (current) => {
         if (current === undefined || !samePin(current, pin)) return current;
+        matched = true;
         // A sign-in wait a sign-in answered, whose replay found it signed out again, is a new
         // wait: that sign-in settled its entry, so it asks anew, once. Any other wait asked already.
         // Only the replay itself, which read the claim: another run still in its gate when the
@@ -347,8 +348,13 @@ export const scheduledRunGateLayer = Layer.effect(
           settledNow = { before: current, after: next };
         return next;
       });
+      if (!matched) {
+        check.found = "not-allowed";
+        return "The pinned sign-in changed during the check. Run the task again.";
+      }
       if (settledNow !== undefined) settled.set(task.id, settledNow);
       // Asked once per wait: a Dismiss holds until the task waits anew or for another reason.
+      if ("unverified" in verdict && !asked) yield* taskNeed(task, pin.accountId, verdict.reason);
       if (waitingFor === "computer" && !asked)
         yield* taskNeed(
           task,

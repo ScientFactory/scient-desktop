@@ -204,7 +204,12 @@ const run = (
         if (request.operation !== "evaluate") return status as A;
         return (
           input.expression?.includes("finalUrl")
-            ? { ...page, passwordField: signInPage, ...shown }
+            ? {
+                ...page,
+                passwordField: signInPage && !submitted,
+                ...(submitted ? { signOutLink: true, identity: "fixture-user" } : {}),
+                ...shown,
+              }
             : {
                 origin: url,
                 username: submitted ? null : "#user",
@@ -268,6 +273,25 @@ it.effect("only records a session that is already live", () =>
     const { uses, checks } = yield* run([account], false);
     expect(uses).toEqual([]);
     expect(checks[0]?.state).toBe("unknown");
+  }),
+);
+
+it.effect("a pinned look needs the intended identity even on a page with Sign out", () =>
+  Effect.gen(function* () {
+    for (const identity of ["another", "", "fixture-user"]) {
+      const { checked, uses } = yield* run(
+        [account],
+        false,
+        { signOutLink: true, ...(identity ? { identity } : {}) },
+        {},
+        lookBeforeRun(account, EnvironmentId.make("env-fixture"), "task:hours"),
+      );
+      expect(checked).toMatchObject({
+        state: identity === "fixture-user" ? "signed-in" : "unknown",
+        unreachable: false,
+      });
+      expect(uses).toEqual([]);
+    }
   }),
 );
 

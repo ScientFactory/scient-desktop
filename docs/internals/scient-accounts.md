@@ -1709,8 +1709,11 @@ once.
 - it is Off, or out of the task's project.
 
 It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-out on purpose. It
-trusts a signed-in look from the last 30 minutes. Otherwise it runs the renewal look in the row's
-profile (`lookBeforeRun`), which signs in once by itself when nothing stops it. The look maps to
+uses Google's per-address session report for Google session rows. For other rows it visits the
+pinned profile before every run (`lookBeforeRun`). If signed out, it can sign in once, then
+looks again without submitting. A signed-in page must identify the pinned user (`loginUserKey`).
+A missing or different identity leaves the task waiting for a check. A changed pin invalidates
+the result. The look maps to
 the run's class: confirmed expiry is `signed-out`; a site limiting access is `not-allowed`; a
 failed navigation (the browser's `navigation_network` failure of the open itself), an error page,
 a page that never loads or a sign-in that failed otherwise is `unreachable`. The class comes from

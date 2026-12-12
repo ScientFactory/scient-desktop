@@ -190,7 +190,9 @@ a password that works" or when it tries again.
 
 A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
 computer. Before each run Scient checks the sign-in still works there, signing back in by itself
-when it can. A run it can't make says why in the task: signed out, not allowed, couldn't reach the
+when it can. For Google sessions it uses Google's report for that address. On other sites it
+checks which user the site shows. If the site doesn't show the pinned username or shows someone
+else, the task waits. Check the active profile or change the task's pin. A run it can't make says why in the task: signed out, not allowed, couldn't reach the
 site, or couldn't check. A signed-out run asks you once in **Needs you** and waits. Sign in from
 **Needs you**, on the computer or the phone, and the task runs at once, once for that sign-in. A run
 that couldn't reach the site or couldn't check waits too, with the task named once in **Needs you**;
