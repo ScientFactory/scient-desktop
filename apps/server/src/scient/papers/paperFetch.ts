@@ -274,8 +274,18 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
     for (let step = 0; step < MAX_STEPS; step += 1) {
       yield* invoke("accountWaitForLoad", { settleMs: SETTLE_MS }, tab);
       const page = yield* afterBotCheck;
-      if (page === undefined) break;
+      if (page === undefined) {
+        yield* Effect.annotateCurrentSpan({ [`paper.page.${step}`]: "unreadable" });
+        break;
+      }
       const state = pageState(page);
+      yield* Effect.annotateCurrentSpan({
+        [`paper.page.${step}`]: state.state,
+        [`paper.status.${step}`]: page.status,
+        [`paper.redirected.${step}`]: page.url !== url,
+        [`paper.blank.${step}`]: page.url === "about:blank",
+        [`paper.buy.${step}`]: page.buy,
+      });
       /** A stop on this page; a check that stopped the paper is noted with the page's address. */
       const stop: typeof stopped = (outcome, reason, message) => {
         const block = STOP_BLOCKS[reason];
@@ -377,10 +387,10 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
           }
         : state.state === "paywall"
           ? stop("no-access", "paywall", "The publisher offers it for sale here.")
-          : stop("no-access", "unclear", "The page has no PDF.");
+          : stop("no-access", "unclear", "Couldn't find a PDF on this page.");
     }
     if (preview) return stopped("no-access", "preview", "The publisher provided only a preview.");
-    return stopped("no-access", "unclear", "The page has no PDF.");
+    return stopped("no-access", "unclear", "Couldn't find a PDF on this page.");
   });
   return yield* run.pipe(
     Effect.ensuring(

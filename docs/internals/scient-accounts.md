@@ -2216,7 +2216,11 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   an independently observed sign-out or a failed or unfinished attempt for the identified login.
   Reaching a page
   follows the browser profile; signing in follows the account. Publishers go one at a time with a
-  10-20 s pause, and back off only when they refuse. A paper asked for the Library is filed on its
+  10-20 s pause, and back off only when they refuse. A missing PDF never suppresses the next
+  article's direct route. An ambiguous university prompt with a signed-in session gets one
+  read-only verification before a hold. A confirmed session gets one passive retry. Crossref's
+  registered PDF for the same DOI can supply another address after article routes miss.
+  It uses the same browser permissions, pacing and PDF checks, with credential entry disabled. A paper asked for the Library is filed on its
   Sources record after it is saved (see [Scient Sources](scient-sources.md)); the queue item then
   carries its `sourceId` and the PDF's `version`.
   NEJM SAML legal-consent forms produce a `terms` request, distinct from a bot check.

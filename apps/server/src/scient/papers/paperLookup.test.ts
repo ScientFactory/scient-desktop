@@ -11,6 +11,7 @@ import {
   lookUpPaper,
   openAccessPdf,
   paperFileName,
+  registeredPdf,
 } from "./paperLookup.ts";
 import { setRegistryContactEmail } from "../sources/metadataHttp.ts";
 
@@ -69,6 +70,32 @@ describe("openAccessPdf", () => {
         return Effect.succeed(HttpClientResponse.fromWeb(request, page as never));
       }),
     );
+
+  it.effect("only opens the requested DOI's publisher PDF, including APA's own delivery host", () =>
+    Effect.gen(function* () {
+      const doi = "10.1037/example";
+      const lookup = (id: string, url: string, version = "vor") =>
+        registeredPdf(doi, "https://doi.apa.org/doi/" + doi).pipe(
+          Effect.provide(
+            serving({
+              ["https://api.crossref.org/works/" + encodeURIComponent(doi)]: Response.json({
+                message: {
+                  DOI: id,
+                  link: [{ URL: url, "content-type": "unspecified", "content-version": version }],
+                },
+              }),
+            }),
+          ),
+        );
+      const pdf = "https://psycnet.apa.org/journals/article.pdf";
+      expect(yield* lookup(doi.toUpperCase(), pdf)).toBe(pdf);
+      expect(yield* lookup("10.1037/other", pdf)).toBeUndefined();
+      expect(yield* lookup(doi, "https://another.org/file.pdf")).toBeUndefined();
+      expect(yield* lookup(doi, "https://me@psycnet.apa.org/file.pdf")).toBeUndefined();
+      expect(yield* lookup(doi, pdf, "am")).toBeUndefined();
+      expect(yield* lookup(doi, pdf + ".html")).toBeUndefined();
+    }),
+  );
 
   it.effect("finds a relative PDF address from the page a link landed on", () =>
     Effect.gen(function* () {

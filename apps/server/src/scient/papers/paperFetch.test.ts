@@ -232,3 +232,14 @@ it.effect(
       expect(attempts).toBe(2);
     }),
 );
+
+it.effect("an unclear page leaves PDF availability open", () =>
+  Effect.gen(function* () {
+    const { result } = yield* fetchWith({});
+    expect(result).toMatchObject({
+      status: "no-access",
+      reason: "unclear",
+      message: expect.stringMatching(/couldn.t find/i),
+    });
+  }),
+);

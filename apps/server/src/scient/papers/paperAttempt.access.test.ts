@@ -23,6 +23,19 @@ import type * as PaperLookup from "./paperLookup.ts";
 import type * as PaperRoutes from "./paperRoutes.ts";
 import { clearHolds, fetchOnePaper, type PaperRequester } from "./paperAttempt.ts";
 
+const session = vi.hoisted(() => ({ checks: 0, valid: false }));
+vi.mock("../accounts/checkAccounts.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../accounts/checkAccounts.ts")>();
+  return {
+    ...actual,
+    checkAccounts: ({ accountId }: { accountId: AccountId }) =>
+      Effect.sync(() => {
+        session.checks++;
+        return { checked: 1, verified: session.valid ? accountId : undefined };
+      }),
+  };
+});
+
 const opened = vi.hoisted(() => [] as Array<{ url: string; profileId: string }>);
 const prompt = vi.hoisted(() => ({ active: false, renewalOff: false }));
 /** Runs as each page opens, before it answers. */
@@ -46,13 +59,42 @@ vi.mock("./paperRoutes.ts", async (importOriginal) => {
 vi.mock("./paperFetch.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof PaperFetch>();
   const { succeed } = await import("effect/Effect");
-  const fetchFromPage: typeof actual.fetchFromPage = ({ url, profileId }) => {
+  const fetchFromPage: typeof actual.fetchFromPage = ({ url, profileId, admitSignIn }) => {
     if (url.includes("route-down") && !url.includes("openathens"))
       return Effect.fail(
         new AccountsError({ reason: "unavailable", message: "Page unavailable." }),
       );
     opened.push({ url, profileId });
     onOpen.current?.(url);
+    if (url.includes("session-confirm") && url.includes("openathens") && !session.checks)
+      return succeed({
+        status: "needs-sign-in",
+        reason: "sign-in",
+        message: "Choose login",
+        universityPrompt: university.accountId,
+        openUrl: url,
+        profileId,
+      });
+    if (
+      url.includes("registered.pdf") ||
+      (url.includes("session-confirm") && url.includes("openathens"))
+    ) {
+      return Effect.gen(function* () {
+        expect(admitSignIn).toBeDefined();
+        expect(yield* admitSignIn!).toBe(false);
+        return { status: "saved" as const, bytes: new Uint8Array([1]) };
+      });
+    }
+    if (url.includes("second-article") && !url.includes("openathens"))
+      return succeed({ status: "saved", bytes: new Uint8Array([1]) });
+    if (url.includes("article-miss") || url.includes("second-article"))
+      return succeed({
+        status: "no-access",
+        reason: "unclear",
+        message: "Missing",
+        openUrl: url,
+        profileId,
+      });
     return succeed(
       prompt.active && url.includes("openathens")
         ? {
@@ -91,9 +133,21 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
         articleUrl: `https://${asked.doi?.replace("/", ".")}.example.org/article`,
         openAccess: [],
       }),
+    registeredPdf: (doi: string) =>
+      succeed(
+        doi.endsWith("article-miss") ? "https://registered.example.org/registered.pdf" : undefined,
+      ),
     articleAddress: (doi: string) =>
       succeed(
-        doi.startsWith("10.1010/") ? "https://www.nature.com/articles/" + doi.slice(8) : undefined,
+        doi.includes("session-confirm")
+          ? "https://" + doi.slice(8) + ".example.org/" + doi
+          : doi.includes("registered-article")
+            ? "https://registered.example.org/" + doi
+            : doi.includes("-article")
+              ? "https://same.example.org/" + doi
+              : doi.startsWith("10.1010/")
+                ? "https://www.nature.com/articles/" + doi.slice(8)
+                : undefined,
       ),
   };
 });
@@ -166,7 +220,7 @@ const fetchAs = (
       Effect.forkChild,
     );
     // Publishers are paced at a reader's speed.
-    for (let turn = 0; turn < 4; turn += 1) yield* TestClock.adjust("20 seconds");
+    for (let turn = 0; turn < 8; turn += 1) yield* TestClock.adjust("20 seconds");
     return { outcome: yield* Fiber.join(fiber), opened: [...opened], checks: fake.checks };
   });
 
@@ -550,5 +604,71 @@ it.effect("an unavailable publisher tab still allows the university route", () =
   Effect.gen(function* () {
     const result = yield* fetchAs("10.1/route-down", () => false);
     expect(result.outcome).toMatchObject({ state: "saved", route: "university" });
+  }),
+);
+
+it.effect("a fresh university check releases the article without another saved login", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    session.checks = 0;
+    session.valid = true;
+    try {
+      const row = {
+        ...university,
+        signIn: { state: "signed-in" as const, at: "2026-01-01T00:00:00.000Z" },
+      };
+      const result = yield* fetchAs("10.1010/session-confirm", () => false, undefined, [row]);
+      expect(result.outcome).toMatchObject({ state: "saved", route: "university" });
+      expect(session.checks).toBe(1);
+    } finally {
+      clearHolds();
+      session.valid = false;
+      session.checks = 0;
+    }
+  }),
+);
+
+it.effect("a university prompt still waits when a fresh check cannot confirm the session", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    try {
+      const row = {
+        ...university,
+        signIn: { state: "signed-in" as const, at: "2026-01-01T00:00:00.000Z" },
+      };
+      const result = yield* fetchAs("10.1010/session-confirm-expired", () => false, undefined, [
+        row,
+      ]);
+      expect(result.outcome).toMatchObject({
+        state: "needs-you",
+        needed: { kind: "sign-in", accountId: row.accountId },
+      });
+      expect(session.checks).toBe(1);
+    } finally {
+      clearHolds();
+      session.checks = 0;
+    }
+  }),
+);
+
+it.effect("a missing link leaves the next article on the same publisher reachable", () =>
+  Effect.gen(function* () {
+    yield* fetchAs("10.1010/first-article-miss-x", () => false);
+    const next = yield* fetchAs(
+      "10.1010/second-article",
+      () => false,
+      undefined,
+      [university],
+      false,
+    );
+    expect(next.outcome).toMatchObject({ state: "saved", route: "publisher" });
+  }),
+);
+
+it.effect("a registered PDF is tried through the browser after article routes miss", () =>
+  Effect.gen(function* () {
+    const got = yield* fetchAs("10.1010/registered-article-miss", () => false);
+    expect(got.outcome).toMatchObject({ state: "saved" });
+    expect(got.opened.at(-1)?.url).toContain("registered.pdf");
   }),
 );

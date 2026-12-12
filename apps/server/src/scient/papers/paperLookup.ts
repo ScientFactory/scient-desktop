@@ -1,3 +1,5 @@
+import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+import { publisherOf } from "@t3tools/shared/scientPaperLinks";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -190,6 +192,64 @@ export const articleAddress = Effect.fn("Papers.articleAddress")(function* (doi:
   if (typeof url !== "string" || !URL.canParse(url)) return undefined;
   const pii = url.match(/^https?:\/\/linkinghub\.elsevier\.com\/retrieve\/pii\/([^/?#]+)/u)?.[1];
   return pii ? `https://www.sciencedirect.com/science/article/pii/${pii}` : url;
+});
+
+const decodeLinks = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      message: Schema.Struct({
+        DOI: Schema.String,
+        link: Schema.Array(
+          Schema.Struct({
+            URL: Schema.String,
+            "content-type": Schema.optional(Schema.String),
+            "content-version": Schema.optional(Schema.String),
+          }),
+        ),
+      }),
+    }),
+  ),
+);
+
+/** A publisher-deposited version of record is a browser destination, never evidence of open access. */
+export const registeredPdf = Effect.fn("Papers.registeredPdf")(function* (
+  doi: string,
+  article: string,
+) {
+  const http = yield* HttpClient.HttpClient;
+  const text = yield* getText(http, `https://api.crossref.org/works/${encodeURIComponent(doi)}`);
+  const record = text && decodeLinks(text);
+  if (
+    !record ||
+    Option.isNone(record) ||
+    record.value.message.DOI.toLowerCase() !== doi.toLowerCase()
+  )
+    return undefined;
+  const publisher = publisherOf(article);
+  for (const link of record.value.message.link) {
+    if (link["content-version"] !== "vor" || !URL.canParse(link.URL)) continue;
+    const url = new URL(link.URL);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      isPrivateNetworkHost(url.hostname)
+    )
+      continue;
+    const host = publisherOf(url.href);
+    if (host !== publisher && !(publisher === "doi.apa.org" && host === "psycnet.apa.org"))
+      continue;
+    const type = link["content-type"];
+    if (
+      type !== "application/pdf" &&
+      !((!type || type === "unspecified") && /\.pdf$/iu.test(url.pathname))
+    )
+      continue;
+    url.hash = "";
+    if (url.href !== article) return url.href;
+  }
+  return undefined;
 });
 
 /** What OpenAlex knows about the paper a DOI or link names. */
