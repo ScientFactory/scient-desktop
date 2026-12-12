@@ -804,9 +804,14 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
     check: (input: AccountsCheckInput) =>
       run((environmentId) =>
         checkAccounts(input, environmentId).pipe(
-          Effect.tap(({ checked }) =>
-            checked > 0 && !input.glance ? continueWaitingPapers(environmentId) : Effect.void,
+          Effect.tap(({ checked, verified }) =>
+            verified
+              ? continueWaitingPapers(environmentId, verified)
+              : checked > 0 && !input.glance && !input.verifyUniversity
+                ? continueWaitingPapers(environmentId)
+                : Effect.void,
           ),
+          Effect.map(({ verified: _, ...result }) => result),
         ),
       ),
     paperForSource: (input: AccountPaperForSourceInput) =>

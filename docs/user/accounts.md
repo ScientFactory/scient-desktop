@@ -453,8 +453,9 @@ on that computer can read them.
 On a university network, **Get PDF** and agents reach closed papers with no setup. From anywhere
 else, connect your university: choose **Connect your university** beside the Library's title. Its
 own sign-in opens beside your work, and its crest then stands in that place, showing **Sign in**
-and naming the university when its sign-in has lapsed. If your university isn't listed, paste a
-link from your library's website; an OpenAthens link (`go.openathens.net/redirector/…`) signs in
+and naming the university when its sign-in has lapsed. Search by university name or email domain.
+If the directory is unavailable or your university isn't listed, paste the secure link from your
+library's website and choose **Continue**. An OpenAthens link (`go.openathens.net/redirector/…`) signs in
 through OpenAthens and takes your university's name. The first article you open at a journal
 reloads once through your university. Being on campus never counts as signed in, and scripts can't
 take your university sign-in's session.
@@ -467,15 +468,20 @@ cancelled, failed or timed out), and **Couldn't check** when a quick look couldn
 university whose session has ended says **Ready** while Scient can sign you in again by itself the
 moment a paper needs it (its password is saved, **Renew sign-ins automatically** is on, nothing holds
 it and its last sign-in needed no texted code, or only a code from its saved 2FA key), with the
-session's state beside it, and **Sign in needed** only when it can't. A failed sign-in shows as
-failed until its wait is over; then the university says **Ready** again, with the failure beside it. Its row in Settings says the same. A small
-spinner shows while that look runs. **Sign in** goes through the way in that can sign you in (the
-one with a saved password, else the one signed in last), and each other way in has its own Sign in
-below it. The tab Scient opens for the sign-in closes when it ends, unless the university's own
-page still waits for you, and the side panel goes back to the Library, or whichever tab you pressed
-Sign in from. A failed sign-in says under the university what its page said, or, when the page said
-nothing Scient could read, leaves the tab open so you can see it. When Google closes the connection during the
-sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
+session's state beside it, and **Sign in needed** only when it can't.
+
+Scient tries your saved password once. If the university asks again, the page stays open for you.
+Check your username and password there, submit the form yourself and finish any verification.
+**Continue sign-in** brings you back to the same tab. If you cancelled, choose **Sign in manually**
+or **Edit saved login**. When Scient can tell which password worked, choose **Update saved login** or
+**Just this time**. If you tried several passwords or switched sign-in pages, use **Edit saved
+login** to update it yourself. A password linked to an external store stays there.
+
+If the connection is unclear, **Check again** checks library access without submitting a password.
+A confirmed sign-in lets waiting papers continue. Your university may provide access to only some
+articles. Check the result beside **Get PDF** to see whether the PDF was saved.
+
+When Google closes the connection during sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 
 **Sign out** in the menu, or on the university's row in **Settings → Accounts & secrets**, signs
 you out of the university's own sites in each browser profile it lives in, and out of OpenAthens

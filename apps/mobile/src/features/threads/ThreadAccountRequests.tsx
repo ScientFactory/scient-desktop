@@ -66,6 +66,8 @@ export function ThreadAccountRequests(props: {
   const signIn = (data?.accountsProtocol ?? 0) >= 1 ? signInNow : signInBefore;
   const setControls = useAtomCommand(accountsEnvironment.setControls, "Turn on for agents");
   const resume = useAtomCommand(accountsEnvironment.continuePapers, "Continue papers");
+  const currentHandoff = (id: string) =>
+    data?.handoffs?.find((item) => item.accountId === id && item.tabId);
   const { approvals, handoffs, needs, papers, speaks2 } = accountRequestsIn(data, scope);
   const threadId = "threadId" in scope ? scope.threadId : undefined;
   if (approvals.length === 0 && handoffs.length === 0 && needs.length === 0 && papers.length === 0)
@@ -212,6 +214,7 @@ export function ThreadAccountRequests(props: {
       {/* A sign-in here, on the computer or from Accounts clears it everywhere. */}
       {needs.map((need) => {
         const signInHere = needSignIn(need, scope);
+        const current = signInHere && currentHandoff(signInHere.accountId);
         const key = canSave ? repairableKey(need, data) : undefined;
         return (
           <View
@@ -230,9 +233,13 @@ export function ThreadAccountRequests(props: {
             ) : null}
             {signInHere ? (
               <Button
-                label={gt`Sign in`}
+                label={current ? gt`Continue sign-in` : gt`Sign in`}
                 tone="primary"
-                onPress={() => void signIn({ environmentId, input: signInHere })}
+                onPress={() =>
+                  current
+                    ? void show({ environmentId, input: { handoffId: current.handoffId } })
+                    : void signIn({ environmentId, input: signInHere })
+                }
               />
             ) : null}
             <Button
@@ -254,11 +261,22 @@ export function ThreadAccountRequests(props: {
               : gt`${plural({ count: request.count }, { one: part`${{ count: request.count }} paper waits`, other: part`${{ count: request.count }} papers wait` })}: this conversation may not use ${{ site: request.site ?? "" }}.`}
           </Text>
           <Button
-            label={request.kind === "sign-in" ? gt`Sign in` : gt`Turn on for agents`}
+            label={
+              request.kind === "sign-in"
+                ? currentHandoff(accountId)
+                  ? gt`Continue sign-in`
+                  : gt`Sign in`
+                : gt`Turn on for agents`
+            }
             tone="primary"
             onPress={() =>
               void (request.kind === "sign-in"
-                ? threadId && signIn({ environmentId, input: { accountId, threadId } })
+                ? currentHandoff(accountId)
+                  ? show({
+                      environmentId,
+                      input: { handoffId: currentHandoff(accountId)!.handoffId },
+                    })
+                  : threadId && signIn({ environmentId, input: { accountId, threadId } })
                 : setControls({
                     environmentId,
                     input: { target: { type: "account", accountId }, access: "allowed" },

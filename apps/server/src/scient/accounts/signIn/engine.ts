@@ -173,8 +173,11 @@ export interface SignInOptions {
    * "Use saved" in this hand-off: an agent's add while "Renew sign-ins automatically" is off.
    */
   readonly handsOff?: boolean;
+  readonly onPasswordReturn?: (refused: boolean) => Effect.Effect<void, AccountsError>;
   /** Whether the site refused the password the person last submitted in the tab. */
   readonly personRefused?: () => boolean;
+  /** The person may have corrected the form before the next look. */
+  readonly personSubmitted?: () => boolean;
   /**
    * Only the code step of a sign-in the person makes in their own tab: anything else ends the run
    * where the tab is, never navigating or typing elsewhere. `codeTaken` when a code Scient typed
@@ -368,6 +371,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   });
   /** The person pressed "Use saved" in this sign-in: what they chose may go in. */
   let savedByPerson = false;
+  let correcting = false;
   /**
    * The code box on screen when they pressed it, if any: the saved key may go there, and only
    * there. A choice made at the password never lets the key into a later code box.
@@ -458,7 +462,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       passwordSent: submissions.some(({ fields }) => fields.includes("password")),
     });
     // Hands off: nothing goes in or out, the username included, until the person acts here.
-    if (options.handsOff === true && !savedByPerson && decision.type === "fill")
+    if (
+      decision.type === "fill" &&
+      ((options.handsOff === true && !savedByPerson) || (correcting && !asksOnlyCode(decision)))
+    )
       return {
         type: "needs-user" as const,
         kind: "other" as const,
@@ -538,6 +545,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   ) {
     const field = kind === "password" ? "password" : "otp";
     if (!submissions.some(({ fields }) => fields.includes(field))) return true;
+    if (university && kind === "password") return false;
     if (kind === "code" && submissions.some(({ unanswered }) => unanswered)) return false;
     if (fallbackSpent) return false;
     if (options.fallback && !(yield* options.fallback(kind))) return false;
@@ -573,6 +581,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       : {};
   // Cleared unless the sign-in succeeded or the user takes over, including on interruption.
   let clearFilled = true;
+  let filledPassword: Typed | undefined;
   let cleanupFailed = false;
   let codeHeld = false;
   /** Empties each field that still holds what Scient typed; returns those it couldn't. */
@@ -706,6 +715,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         !page.limited;
         wait++
       ) {
+        if (university && options.person && continuation.type === "password-rejected") break;
         yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
         ({ page, timestamp, otpPeriod, continuation } = yield* inspect(step));
       }
@@ -721,7 +731,35 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       // A limit is decided first: a form still showing after a 429 says nothing about the password.
       if (page.limited && !page.signedIn && !options.person)
         return { outcome: "limited" as const, message: SITE_LIMITED, tabId: target };
-      if (continuation.type !== "continue" && !page.signedIn && !page.limited)
+      // A federated login can return the same form on a different host.
+      if (
+        university &&
+        options.person &&
+        passwordSent() &&
+        page.password &&
+        !page.signedIn &&
+        !page.limited &&
+        !page.challenge
+      ) {
+        if (!correcting) {
+          correcting = true;
+          password = undefined;
+          clearFilled = false;
+          if (
+            filledPassword &&
+            filledPassword.origin === page.origin &&
+            filledPassword.selector === page.password
+          )
+            yield* clearTyped([filledPassword]);
+          filledPassword = undefined;
+          // Another host can return the form silently. Hold the submitted value
+          // even then, without calling it a rejection.
+          if (options.onPasswordReturn)
+            yield* options.onPasswordReturn(
+              page.refused === true || continuation.type === "password-rejected",
+            );
+        }
+      } else if (continuation.type !== "continue" && !page.signedIn && !page.limited)
         return {
           outcome:
             continuation.type === "password-returned" ||
@@ -1039,7 +1077,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               options.personRefused?.() === true;
             const notLoaded = "notLoaded" in action && action.notLoaded;
             // A new box on screen is a new card revision: a click on the old one counts for nothing.
-            const offering = offersSaved && password === undefined;
+            const offering = !correcting && offersSaved && password === undefined;
             if (offering && savedRevision?.box !== shownBox(page))
               savedRevision = { id: `r${++revisions}`, box: shownBox(page) };
             const via =
@@ -1093,7 +1131,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             // Only while the card offers it, read once, and only for the card revision on screen
             // whose box is still the one shown: a click on a replaced card or box counts for nothing.
             const pressed =
-              offersSaved && password === undefined && options.saved
+              !correcting && offersSaved && password === undefined && options.saved
                 ? yield* accounts.savedRequested(handoffId)
                 : undefined;
             const bound =
@@ -1350,6 +1388,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           expected: text,
           ...(field.field === "otp" ? identity(page) : {}),
         });
+        if (field.field === "password") filledPassword = filled.at(-1);
         const typing = invoke(
           "accountType",
           {
@@ -1501,6 +1540,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           early.value.document === undefined || early.value.document !== submittedDocument;
         if (
           early.value.signedIn ||
+          (university && options.person && early.value.refused && early.value.password) ||
           (fresh && (early.value.password !== null || early.value.username !== null))
         )
           break;
@@ -1590,6 +1630,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     Effect.map((result) => ({
       ...result,
       ...(result.outcome === "signed-in" &&
+      !correcting &&
+      !options.personSubmitted?.() &&
       submissions.some(({ fields }) => fields.includes("password"))
         ? {
             savedPasswordUsed: true as const,

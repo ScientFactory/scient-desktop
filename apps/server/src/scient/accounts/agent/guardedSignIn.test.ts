@@ -1392,9 +1392,13 @@ const universityVisit = (
   rows: Array<AccountSummary>,
   checkSees: string,
   startAt: "idp" | "back" = "idp",
+  correct = false,
 ) => {
   const seen = {
     phase: startAt,
+    sends: 0,
+    trusted: false,
+    corrected: false,
     closed: [] as string[],
     saved: [] as unknown[],
     /** Whether the person tab's attempt was still registered when the tab closed. */
@@ -1404,7 +1408,10 @@ const universityVisit = (
     /** The person's tab closing and the hidden check opening, in order. */
     order: [] as string[],
   };
-  const fake = fakeAccounts({ accounts: rows });
+  const fake = fakeAccounts({
+    accounts: rows,
+    ...(correct ? { values: { password: "synthetic" } } : {}),
+  });
   const write = (accountId: string, state: "signed-in" | "signed-out" | "needs-you") => {
     const index = rows.findIndex((account) => account.accountId === accountId);
     if (index !== -1) rows[index] = { ...rows[index]!, signIn: { state, at: iso(2_000) } };
@@ -1423,6 +1430,7 @@ const universityVisit = (
       Effect.sync(() => write(accountId, check.state as "signed-in" | "signed-out")),
     recordUse: (entry) =>
       Effect.sync(() => {
+        if (entry.savedPasswordUsed) seen.trusted = true;
         if (entry.target.type === "account" && entry.signInOutcome)
           write(
             entry.target.accountId,
@@ -1450,14 +1458,20 @@ const universityVisit = (
             );
         }
         // The person signs in between two looks.
-        if (request.operation === "accountWaitForLoad" && input.settleMs === 400)
+        if (request.operation === "click") seen.sends++;
+        if (request.operation === "accountWaitForLoad" && input.settleMs === 400) {
+          seen.corrected = [...fake.handoffs.values()].some((card) => card.refused === "password");
           seen.phase = "back";
+        }
         if (request.operation === "evaluate")
           return (
             String(input.expression).includes("finalUrl")
               ? { finalUrl: checkSees, title: "", passwordField: false, deniedText: false }
               : seen.phase === "idp"
-                ? signInPage("https://idp.example.edu")
+                ? {
+                    ...signInPage("https://idp.example.edu"),
+                    ...(seen.sends ? { refused: true } : {}),
+                  }
                 : {
                     origin: "https://www.nature.com",
                     url: "https://www.nature.com/",
@@ -1533,6 +1547,28 @@ it.effect("a university sign-in counts once a check reaches the journal, then ti
     expect(visit.seen.order).toContain("check");
     expect(visit.continued()).toBe(true);
   }),
+);
+
+it.effect(
+  "the person can finish in the original tab after rejection without proving the rejected value",
+  () =>
+    Effect.gen(function* () {
+      const rows = connected();
+      const base = rows[0]!;
+      rows[0] = {
+        ...base,
+        details: {
+          ...base.details,
+          sites: ["example.edu", "https://idp.example.edu"],
+          username: "reader",
+        },
+        secrets: { password: { source: { type: "scient" } } },
+      } as AccountSummary;
+      const visit = universityVisit(rows, "https://www.nature.com/", "idp", true);
+      expect((yield* visit.run).outcome).toBe("signed-in");
+      expect(visit.seen).toMatchObject({ sends: 1, corrected: true, trusted: false });
+      expect(visit.continued()).toBe(true);
+    }),
 );
 
 it.effect("a link back that the check can't confirm is no sign-in", () =>
@@ -2009,7 +2045,7 @@ it.effect("a failed sign-in keeps the page it ended on and what it said", () =>
   }),
 );
 
-it.effect("the person's failed university sign-in shows what the site said, or keeps its tab", () =>
+it.effect("a returned university form stays private and editable until the person cancels", () =>
   Effect.gen(function* () {
     const huji = () => {
       const base = university("said", "https://idp.cc.huji.ac.il/entity");
@@ -2018,22 +2054,54 @@ it.effect("the person's failed university sign-in shows what the site said, or k
       ];
     };
     const idp = signInPage("https://idp.cc.huji.ac.il");
-    // The site said why: its words go with the failure, and the tab closes. The person's
-    // username, email addresses and long numbers are blanked out first.
-    const explained = huji();
-    const told = world(explained, undefined, new Set(), undefined, "default", () => ({
-      ...idp,
-      refused: true,
-      notice: "No account FIXTURE-USER (fixture.user@mail.example.edu), case 20261208, code 123.",
-    }));
-    expect(yield* told.run(explained[0]!, { kind: "person" })).toMatchObject({
-      outcome: "password-rejected",
-      siteSaid: { host: "idp.cc.huji.ac.il", text: "No account … (…), case ••••, code 123." },
-    });
-    expect(told.operations).toContain("close");
-    // The form came back saying nothing: the tab stays for the person to read.
+    for (const variant of ["refused", "elsewhere", "silent", "silent-elsewhere", "held"]) {
+      const rows = huji();
+      const held = variant === "held";
+      const quietReturn = variant.startsWith("silent");
+      if (held)
+        rows[0] = {
+          ...rows[0]!,
+          secrets: { password: { source: { type: "scient" }, refusedAt: iso(0) } },
+        };
+      const attempt = world(rows, undefined, new Set(), undefined, "default", () => {
+        const returned = attempt.operations.includes("click");
+        return {
+          ...idp,
+          ...(returned && variant.endsWith("elsewhere") ? { origin: "https://huji.ac.il" } : {}),
+          ...(returned && !quietReturn
+            ? { refused: true, notice: "Incorrect username or password." }
+            : {}),
+        };
+      });
+      const cards: unknown[] = [];
+      let returns = 0;
+      const service = AccountsService.of({
+        ...attempt.service,
+        recordUse: (entry, message, wait) => {
+          if (entry.passwordReturned) returns++;
+          return attempt.service.recordUse(entry, message, wait);
+        },
+        setHandoff: (card) =>
+          Effect.gen(function* () {
+            cards.push(card);
+            expect(attempt.operations).not.toContain("close");
+            expect((yield* attempt.service.attempts)[0]?.state).toBe("person");
+            yield* attempt.service.cancelHandoff(card.handoffId);
+          }),
+      });
+      const result = yield* attempt.run(rows[0]!, { kind: "person" }, service);
+      expect(result, variant).toMatchObject({ ended: "cancelled" });
+      expect(cards).toHaveLength(1);
+      expect(cards[0]).not.toHaveProperty("useSaved");
+      expect(returns, variant).toBe(quietReturn ? 1 : 0);
+      if (!held && !quietReturn) expect(cards[0]).toMatchObject({ refused: "password" });
+      expect(attempt.operations.filter((op) => op === "click")).toHaveLength(held ? 0 : 1);
+      if (held) expect(attempt.operations).not.toContain("accountType");
+      expect(yield* attempt.service.attempts).toEqual([]);
+    }
+    // A browser error before a submission leaves the page available for inspection.
     const silent = huji();
-    const quiet = world(silent, undefined, new Set(), undefined, "default", () => idp);
+    const quiet = world(silent, undefined, new Set(["click"]), undefined, "default", () => idp);
     const ended = yield* quiet.run(silent[0]!, { kind: "person" });
     expect(ended.outcome).toBe("failed");
     expect(ended).not.toHaveProperty("siteSaid");
@@ -2069,7 +2137,7 @@ it.effect("a sign-in page's words keep no number, email or username, in any scri
     const said = (notice: string, username = "Fixture-User") => {
       const base = university("said", "https://idp.cc.huji.ac.il/entity");
       const rows = [{ ...base, details: { ...base.details, username } } as AccountSummary];
-      const { run } = world(rows, undefined, new Set(), undefined, "default", () => ({
+      const { run } = world(rows, undefined, new Set(["click"]), undefined, "default", () => ({
         ...signInPage("https://idp.cc.huji.ac.il"),
         notice,
       }));

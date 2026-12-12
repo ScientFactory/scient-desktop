@@ -11178,7 +11178,6 @@
   "18d0859c32816438": "Rozwiąż weryfikację.",
   "2e9782e6a67d7ee3": "Użyj klucza dostępu",
   "b2b8cd3225369224": "Dokończ logowanie.",
-  "47dd587fb31ff30b": "Hasło odrzucone. Wpisz je ponownie.",
   "abbd1e34082a34ea": "Strona się nie wczytała.",
   "98822117e639193a": "Wybierz konto.",
   "a1902d60ac686a98": ["Zatwierdź na telefonie · ", ["number"]],
@@ -15055,5 +15054,7 @@
   "a8edc9a3b31cf829": "Usuń z kolejki?",
   "41c31c6ea26aba37": "Organizuj",
   "cdba86ce40c29852": "Przekaż",
-  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu."
+  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
+  "21bb599b96f3ddf9": "Sprawdź nazwę użytkownika i hasło na stronie logowania.",
+  "7fa0f347d930bcc0": "Kontynuuj logowanie"
 }

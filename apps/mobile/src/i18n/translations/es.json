@@ -9972,7 +9972,6 @@
   "18d0859c32816438": "Resuelve la verificación.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Contraseña rechazada. Vuelve a escribirla.",
   "abbd1e34082a34ea": "La página no se cargó.",
   "98822117e639193a": "Elige una cuenta.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13467,5 +13466,7 @@
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
   "41c31c6ea26aba37": "Organizar",
   "cdba86ce40c29852": "Transferir",
-  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono."
+  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
+  "21bb599b96f3ddf9": "Comprueba tu usuario y contraseña en la página de inicio de sesión.",
+  "7fa0f347d930bcc0": "Continuar el inicio de sesión"
 }

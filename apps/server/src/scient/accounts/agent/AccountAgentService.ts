@@ -716,6 +716,7 @@ export const layer = Layer.effect(
       );
     /** The person's tabs whose code step is being answered, by thread and tab. */
     const watching = new Set<string>();
+    const opening = new Map<AccountId, ReturnType<typeof signInAsPerson>>();
     return AccountAgentService.of({
       watchTabCode: Effect.fn("AccountAgentService.watchTabCode")(function* (
         input: AccountTabCodeInput,
@@ -764,9 +765,32 @@ export const layer = Layer.effect(
         input: AccountSignInAsPersonInput,
         environmentId: EnvironmentId,
       ) {
-        return yield* signInAsPerson(scope, input, environmentId).pipe(
-          Effect.provideService(AccountsService, accounts),
+        const start = yield* Effect.cached(
+          Effect.gen(function* () {
+            const current = (yield* accounts.attempts).find(
+              (item) => item.state !== "pending" && item.accountId === input.accountId,
+            );
+            if (current?.state === "person")
+              return { threadId: current.threadId, tabId: current.tabId };
+            if (current)
+              return yield* new AccountsError({
+                reason: "conflict",
+                message:
+                  "Sign-in is already in progress. Finish it in the open tab or try again when it ends.",
+              });
+            return yield* signInAsPerson(scope, input, environmentId);
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                opening.delete(input.accountId);
+              }),
+            ),
+          ),
         );
+        // Share concurrent presses only until the private tab is registered.
+        const running = opening.get(input.accountId) ?? start;
+        opening.set(input.accountId, running);
+        return yield* running.pipe(Effect.provideService(AccountsService, accounts));
       }),
       keepTyped: Effect.fn("AccountAgentService.keepTyped")(function* (
         input: AccountKeepTypedInput,

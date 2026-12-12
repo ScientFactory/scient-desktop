@@ -5802,7 +5802,6 @@
   "18d0859c32816438": "Resolva a verificação.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Senha recusada. Digite-a novamente.",
   "abbd1e34082a34ea": "A página não carregou.",
   "98822117e639193a": "Escolha uma conta.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -32331,5 +32330,17 @@
         "other": [["shown"], " threads com pull request"]
       }
     ]
-  ]
+  ],
+  "21bb599b96f3ddf9": "Confira seu usuário e senha na página de login.",
+  "22942b9942375098": "Continuar o login",
+  "6efd88fcda64d74e": "Entrar manualmente",
+  "bf3ba0170d614675": "Atualizar o login salvo da universidade?",
+  "611043191e32a517": "Atualizar login salvo",
+  "a8660d5b23ef2297": "Só desta vez",
+  "7fa0f347d930bcc0": "Continuar o login",
+  "079efdd248f0181e": "Entrar manualmente",
+  "39dc524cf670e680": "Nenhum resultado. Tente o domínio do seu e-mail ou cole um link da biblioteca.",
+  "0ea0ef2e09b7a0df": "Busca de universidades indisponível. Tente novamente ou cole um link da biblioteca.",
+  "67800116bf24f279": "Insira um link da biblioteca que comece com https://.",
+  "57f3452056f36e23": "Editar login salvo"
 }

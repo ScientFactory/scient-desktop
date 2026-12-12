@@ -1632,6 +1632,7 @@ export type AccountPageKeepResult = typeof AccountPageKeepResult.Type;
  * site's answer (`unclear` once that answer didn't come). It is on no login until then.
  */
 export const AccountPendingSecret = Schema.Struct({
+  universityCorrection: Schema.optional(Schema.Literal(true)),
   pendingId: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   kind: Schema.Literals(["totp", "recovery", "password"]),
   /** The page's origin. */
@@ -2651,6 +2652,8 @@ export const AccountsCheckInput = Schema.Struct({
    * one looked at in the last two minutes. An older server ignores it and runs a full check.
    */
   glance: Schema.optional(Schema.Boolean),
+  /** Explicit fresh glance, continuing this login's waiting papers only on confirmation. */
+  verifyUniversity: Schema.optional(Schema.Literal(true)),
 });
 export type AccountsCheckInput = typeof AccountsCheckInput.Type;
 

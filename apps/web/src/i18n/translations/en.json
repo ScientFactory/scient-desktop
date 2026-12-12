@@ -5932,7 +5932,6 @@
   "18d0859c32816438": "Solve the check.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Password refused. Type it again.",
   "abbd1e34082a34ea": "Page didn't load.",
   "98822117e639193a": "Choose an account.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -36782,5 +36781,17 @@
         "other": [["shown"], " threads with a pull request"]
       }
     ]
-  ]
+  ],
+  "21bb599b96f3ddf9": "Check your username and password on the sign-in page.",
+  "22942b9942375098": "Continue sign-in",
+  "6efd88fcda64d74e": "Sign in manually",
+  "bf3ba0170d614675": "Update your saved university login?",
+  "611043191e32a517": "Update saved login",
+  "a8660d5b23ef2297": "Just this time",
+  "7fa0f347d930bcc0": "Continue sign-in",
+  "079efdd248f0181e": "Sign in manually",
+  "39dc524cf670e680": "No matches. Try your email domain or paste a library link.",
+  "0ea0ef2e09b7a0df": "University search is unavailable. Try again or paste a library link.",
+  "67800116bf24f279": "Enter an https:// library link.",
+  "57f3452056f36e23": "Edit saved login"
 }

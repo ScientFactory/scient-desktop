@@ -9,7 +9,11 @@ import {
   type UniversitySignOutTarget,
 } from "@t3tools/contracts";
 import { libraryLink, universitiesOf } from "@t3tools/shared/scientPaperLinks";
-import { glanceKey, type UniversityGroup } from "@t3tools/shared/scientUniversityGroups";
+import {
+  manualUniversityLogin,
+  glanceKey,
+  type UniversityGroup,
+} from "@t3tools/shared/scientUniversityGroups";
 import { siteMatchesUrl, siteOf } from "@t3tools/shared/scientSiteMatch";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, GraduationCapIcon } from "lucide-react";
@@ -93,6 +97,8 @@ export function UniversityPicker({
   const profileId = DEFAULT_BROWSER_PROFILE_ID;
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<ReadonlyArray<Institution>>([]);
+  const [lookup, setLookup] = useState<"idle" | "searching" | "empty" | "unavailable">("idle");
+  const [adding, setAdding] = useState(false);
   const [showLink, setShowLink] = useState(false);
   const [link, setLink] = useState("");
   const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -103,14 +109,24 @@ export function UniversityPicker({
     setQuery(text);
     clearTimeout(searchTimer.current);
     const asked = (searchId.current += 1);
-    if (text.trim().length < 2) return setFound([]);
+    setFound([]);
+    if (text.trim().length < 2) return setLookup("idle");
+    setLookup("searching");
     searchTimer.current = setTimeout(() => {
       void search({ query: text.trim() }).then((result) => {
-        if (result.ok && asked === searchId.current) setFound(result.value);
+        if (asked !== searchId.current) return;
+        if (!result.ok) return setLookup("unavailable");
+        setFound(result.value);
+        setLookup(result.value.length ? "idle" : "empty");
       });
     }, SEARCH_DELAY_MS);
   };
 
+  const connect = async (start: () => Promise<void>) => {
+    if (adding) return;
+    setAdding(true);
+    await start().finally(() => setAdding(false));
+  };
   const choose = async (university: Institution) => {
     const known = universitiesOf(data?.accounts ?? []).find(
       ({ details }) =>
@@ -134,7 +150,10 @@ export function UniversityPicker({
     await startSignIn(accountId, threadId ? { threadId } : {});
   };
 
+  const address = parseUrl(link.trim());
+  const valid = address?.protocol === "https:" && !address.username && !address.password;
   const addLink = async () => {
+    if (!valid) return;
     const pasted = libraryLinkTemplate(link);
     const proxyUrl = pasted.includes("{url}")
       ? pasted
@@ -172,7 +191,7 @@ export function UniversityPicker({
         type="search"
         aria-label={gt`Find your university`}
         placeholder={gt`University name or email domain`}
-        disabled={!canWrite}
+        disabled={!canWrite || adding}
         value={query}
         onChange={(event) => find(event.target.value)}
         onFocus={() => {
@@ -180,12 +199,22 @@ export function UniversityPicker({
           if (!query && guess) find(guess);
         }}
       />
+      {lookup !== "idle" ? (
+        <div role="status" className="px-1 text-xs text-muted-foreground">
+          {lookup === "searching"
+            ? gt`Searching…`
+            : lookup === "empty"
+              ? gt`No matches. Try your email domain or paste a library link.`
+              : gt`University search is unavailable. Try again or paste a library link.`}
+        </div>
+      ) : null}
       {found.map((university) => (
         <button
           key={university.entityId}
           type="button"
           className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-          onClick={() => void choose(university)}
+          disabled={adding || !canWrite}
+          onClick={() => void connect(() => choose(university))}
         >
           <UniversityIcon site={university.domain} />
           <span className="min-w-0">
@@ -196,11 +225,11 @@ export function UniversityPicker({
           </span>
         </button>
       ))}
-      {showLink ? (
+      {showLink || lookup === "empty" || lookup === "unavailable" ? (
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void addLink();
+            void connect(addLink);
           }}
         >
           <Input
@@ -208,9 +237,23 @@ export function UniversityPicker({
             type="url"
             aria-label={gt`Your library's link`}
             placeholder={gt`Paste a link from your library's website`}
+            disabled={adding || !canWrite}
             value={link}
             onChange={(event) => setLink(event.target.value)}
           />
+          <div className="mt-1.5 flex items-center justify-end gap-2">
+            {link.trim() && !valid ? (
+              <span
+                role="status"
+                className="text-xs text-muted-foreground"
+              >{gt`Enter an https:// library link.`}</span>
+            ) : null}
+            <Button
+              type="submit"
+              size="xs"
+              disabled={!canWrite || !valid || adding}
+            >{gt`Continue`}</Button>
+          </div>
         </form>
       ) : (
         <Button
@@ -369,7 +412,9 @@ export function UniversityCrest({
   const askAgain = useStableCallback((open: boolean) => {
     if (!open || !canWrite) return;
     const now = Date.now();
-    for (const row of groups.flatMap(({ rows }) => rows)) {
+    for (const row of groups
+      .filter((group) => !data || !signingIn(group, data))
+      .flatMap(({ rows }) => rows)) {
       const key = glanceKey(row);
       if (now - (glancedAt.get(key) ?? 0) < GLANCE_AGAIN_MS) continue;
       glancedAt.set(key, now);
@@ -423,7 +468,10 @@ export function UniversityCrest({
     );
   }
   const waiting = groups.find((group) => universityWaiting(statusOf(group)));
-  const shown = waiting ?? groups[0]!;
+  const running = groups.find((group) => signingIn(group, data));
+  const shown = running ?? waiting ?? groups[0]!;
+  const actionLabel = (row: AccountSummary) =>
+    manualUniversityLogin(row) ? gt`Sign in manually` : gt`Sign in`;
   const signIn = (group: UniversityGroup, row = signInRow(group)) => {
     const lastEnd = lastEndOf(group, data);
     setPressed((current) => new Map(current).set(group.key, { lastEnd }));
@@ -447,18 +495,20 @@ export function UniversityCrest({
               size="xs"
               variant="ghost"
               aria-label={
-                waiting
-                  ? gt`University: ${{ name: waiting.name }}, sign in needed`
-                  : gt`University: ${{ name: shown.name }}`
+                running
+                  ? gt`Continue sign-in`
+                  : waiting
+                    ? gt`University: ${{ name: waiting.name }}, sign in needed`
+                    : gt`University: ${{ name: shown.name }}`
               }
             />
           }
         >
           <UniversityIcon site={shown.domain ?? ""} className="size-5" />
-          {waiting && canWrite ? (
-            <span className="@max-[28rem]:hidden">
-              <T>Sign in</T>
-            </span>
+          {running && canWrite ? (
+            <span role="status">{gt`Continue sign-in`}</span>
+          ) : waiting && canWrite ? (
+            <span className="@max-[28rem]:hidden">{actionLabel(signInRow(waiting))}</span>
           ) : null}
           <ChevronDownIcon className="size-3 text-muted-foreground" />
         </MenuTrigger>
@@ -467,7 +517,13 @@ export function UniversityCrest({
             const status = statusOf(group);
             const ended = status === "signed-in" ? recentEnd(group, data) : undefined;
             const busy = group.rows.some((row) => glancing.has(row.accountId));
-            const preferred = signInRow(group);
+            const active = group.rows.find((row) =>
+              data.attempts?.some(
+                (item) => item.accountId === row.accountId && item.state === "person",
+              ),
+            );
+            const preferred = active ?? signInRow(group);
+            const manual = manualUniversityLogin(preferred);
             return (
               <div key={group.key}>
                 <div className="px-2 py-1.5">
@@ -484,7 +540,9 @@ export function UniversityCrest({
                       : null}
                     {busy ? <Spinner size="xs" tone="muted" /> : null}
                   </div>
-                  {failedSaying(group, data) ? (
+                  {manual && status !== "signed-in" ? (
+                    <div className="text-xs text-muted-foreground">{gt`Check your username and password on the sign-in page.`}</div>
+                  ) : failedSaying(group, data) ? (
                     <div className="line-clamp-3 text-xs text-muted-foreground">
                       {failedSaying(group, data)}
                     </div>
@@ -495,13 +553,45 @@ export function UniversityCrest({
                     <T>Sign out</T>
                   </MenuItem>
                 ) : null}
-                {status === "signing-in" ? null : (
+                {status === "signing-in" ? (
+                  active ? (
+                    <MenuItem
+                      disabled={!canWrite}
+                      onClick={() => void startSignIn(active.accountId, { threadId })}
+                    >{gt`Continue sign-in`}</MenuItem>
+                  ) : null
+                ) : (
                   <>
                     {status === "signed-in" ? null : (
                       <MenuItem disabled={!canWrite} onClick={() => signIn(group, preferred)}>
-                        <T>Sign in</T>
+                        {actionLabel(preferred)}
                       </MenuItem>
                     )}
+                    {(status === "unclear" || status === "needs-you") &&
+                    newServer &&
+                    canWrite &&
+                    !manual ? (
+                      <MenuItem
+                        disabled={busy}
+                        onClick={() =>
+                          void check({
+                            accountId: preferred.accountId,
+                            glance: true,
+                            verifyUniversity: true,
+                          })
+                        }
+                      >{gt`Check again`}</MenuItem>
+                    ) : null}
+                    {manual && canWrite ? (
+                      <MenuItem
+                        onClick={() =>
+                          void navigate({
+                            to: "/settings/accounts",
+                            search: { machine: environmentId, account: preferred.accountId },
+                          })
+                        }
+                      >{gt`Edit saved login`}</MenuItem>
+                    ) : null}
                     {group.rows
                       .filter((row) =>
                         status === "signed-in"

@@ -742,8 +742,14 @@ export interface AccountsServiceShape {
    */
   readonly keepTyped: (
     accountId: AccountId,
-    typed: { readonly username: string; readonly password: Redacted.Redacted<string> },
-  ) => Effect.Effect<"kept" | "linked" | "dropped", AccountsError>;
+    typed: {
+      readonly username: string;
+      readonly password: Redacted.Redacted<string>;
+      readonly origin?: string;
+      readonly learnedSites?: readonly string[];
+      readonly version?: string;
+    },
+  ) => Effect.Effect<"kept" | "linked" | "dropped" | "offered", AccountsError>;
   /**
    * Keeps values Scient found itself (a 2FA key from a setup page or an authenticator's export) on
    * their logins, or on a new login where none is named, with one Undo for all of them. Returns

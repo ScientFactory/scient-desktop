@@ -25,6 +25,7 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
+import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
 import { attemptKeys, signInHeld } from "@t3tools/shared/scientAccountSignIn";
 import {
   makeHarness,
@@ -5273,6 +5274,98 @@ describe("AccountsService and Main", () => {
       });
       expect(home.created).toHaveLength(1);
       expect(yield* sessions).toHaveLength(3);
+    }),
+  );
+
+  it.effect("offers a confirmed university correction without displacing a newer login", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const input = website();
+      const { accountId } = yield* service.save({
+        ...input,
+        details: {
+          ...input.details,
+          institution: {
+            name: "Example",
+            domain: "example.com",
+            entityId: "https://idp.example.com/entity",
+          },
+        },
+      });
+      const row = (yield* service.snapshot).accounts.find((item) => item.accountId === accountId)!;
+      const learnedSites = [...input.details.sites, "https://idp.example.com"];
+      const candidate = {
+        learnedSites,
+        username: input.details.username,
+        version: row.updatedAt,
+        origin: "https://idp.example.com",
+        password: Redacted.make("correction"),
+      };
+      const passwordVersion = yield* service.passwordVersion(accountId);
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          outcome: "error",
+          signInOutcome: "failed",
+          passwordReturned: true,
+          byPerson: true,
+          version: row.updatedAt,
+          ...(passwordVersion ? { passwordVersion } : {}),
+        },
+        undefined,
+        true,
+      );
+      const latest = Effect.map(service.snapshot, ({ accounts }) =>
+        accounts.find((item) => item.accountId === accountId)!,
+      );
+      expect(signInHeld(yield* latest, Number.MAX_SAFE_INTEGER, true)).toBe(true);
+      expect(yield* service.keepTyped(accountId, { ...candidate, username: "someone-else" })).toBe(
+        "dropped",
+      );
+      expect(yield* service.keepTyped(accountId, candidate)).toBe("offered");
+      const offered = (yield* service.snapshot).pendingSecrets![0]!;
+      expect(offered).toMatchObject({ accountId, universityCorrection: true });
+      const password = service.resolveSecrets(accountId, ["password"]);
+      expect(secretEquals((yield* password).password, input.secrets.password.value)).toBe(true);
+      yield* service.pending({ type: "discard", pendingId: offered.pendingId });
+      expect(secretEquals((yield* password).password, input.secrets.password.value)).toBe(true);
+      yield* service.keepTyped(accountId, candidate);
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          outcome: "ok",
+          signInOutcome: "signed-in",
+          version: row.updatedAt,
+        },
+        undefined,
+        true,
+      );
+      expect(
+        (yield* service.snapshot).accounts.find((item) => item.accountId === accountId)?.signIn
+          ?.state,
+      ).toBe("signed-in");
+      const pendingId = (yield* service.snapshot).pendingSecrets![0]!.pendingId;
+      if (row.details.kind !== "website") throw new Error("expected a website");
+      yield* service.save({
+        accountId,
+        name: row.name,
+        details: { ...row.details, sites: learnedSites },
+        secrets: {},
+      });
+      expect(signInHeld(yield* latest, Number.MAX_SAFE_INTEGER, true)).toBe(true);
+      expect(manualUniversityLogin(yield* latest)).toBe(true);
+      yield* service.pending({ type: "save", pendingId });
+      expect(signInHeld(yield* latest, Number.MAX_SAFE_INTEGER, true)).toBe(false);
+      expect(manualUniversityLogin(yield* latest)).toBe(false);
+      expect(secretEquals((yield* password).password, "correction")).toBe(true);
+      expect(
+        (yield* service.snapshot).accounts.find((item) => item.accountId === accountId)?.signIn
+          ?.state,
+      ).toBe("signed-in");
+      expect((yield* service.snapshot).pendingSecrets ?? []).toHaveLength(0);
+      expect(yield* service.keepTyped(accountId, candidate)).toBe("dropped");
     }),
   );
 

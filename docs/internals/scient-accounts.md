@@ -830,7 +830,8 @@ look-alike page never receives the password. It types with `clear`, submits, wai
 navigation, and repeats for multi-step SSO up to ten steps. A password field returning on
 the same origin after password submission stops further submission. An explicit refusal gives
 `password-rejected`. A silent return gives `failed` after settling, including on the person's
-own tab from Accounts protocol 6. Two silent returns for the same saved password across copies
+own tab from Accounts protocol 6. A person's university sign-in holds the saved value after
+the first silent return, even when the user finishes with a different password. Otherwise two silent returns for the same saved password across copies
 hold automatic submission until the password works or changes. Neither reorders its history.
 Older servers receive no verdict for a silent return from a current tab. Older tabs can report
 a silent return as a rejection without explicit evidence, subject to the 30-day rule. A
@@ -1231,8 +1232,8 @@ being recorded. A limit is decided before any refusal. A 429 (to the page or its
 sign-in even with its form showing, and right before every submit the engine looks once more
 (`signInStopScript`) and stops at a limit or CAPTCHA; during a limit the person's own Sign in opens
 the page with nothing typed and no code going in by itself. Only a refused saved 2FA code becomes
-`code-rejected`; a refused typed or found code is an ordinary failure. A hand-off says Password
-refused (`refused`) when the form says so, when Scient's submission was refused, or when the
+`code-rejected`; a refused typed or found code is an ordinary failure. A hand-off asks the person to check their credentials
+(`refused`) when the form says so, when Scient's submission was refused, or when the
 person's submitted password is answered by a new page load (`performance.timeOrigin`) showing the
 form again with no CAPTCHA (`notePage`): the same page may still be waiting, and a CAPTCHA holds
 the form whatever the password. Callers with nobody to answer (unattended, page, paper, connector, renewal)
@@ -2125,15 +2126,17 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   is OpenAthens (`openAthensUniversity`), checked on OpenAthens' own page and signed in through the
   redirector even when the row also has a directory entry; anything else is a rewriting proxy.
   Every university sign-in counts only once a fresh `checkAccountNow` of that route and profile
-  agrees; a library link's typing on the way also counts. A person's university attempt that
-  doesn't sign in closes its tab unless it waits on the university's own page, or it failed and
-  its last page said nothing the detector read (`SignInDetection.notice`, read only from alert and
-  error boxes in the sign-in form's container, so a page-wide banner alone says nothing): then the
-  tab stays for the person to read, until their next press on that row closes it while it still
-  shows the origin the failure ended on (`SignInAttempts.keptFailures`). A failure whose page said something closes it and carries the
-  words, redacted, to the person's own press only (`SignInAttempt.siteSaid` →
-  `AccountSignInEnd.siteSaid`, host and 200 characters), never to an agent's result; a press an
-  agent asked for keeps its tab and shows no words. A tab the web client opened for a press
+  agrees; a library link's typing on the way also counts.
+  A university attempt submits the saved password once across all origins. A returned password
+  form in an interactive attempt enters the existing private handoff. Explicit rejection and
+  silent return are recorded separately against the submitted version. Neither another press
+  nor the handoff may refill the rejected value. A corrected sign-in can prove a session without
+  proving the saved password. A confirmed correction to a locally saved login uses a pending
+  password bound to that login and revision until the person chooses whether to update it.
+  An explicit verification skips the two-minute glance cache. Only a confirmed result continues
+  that login's waiting papers. Opening the menu only looks.
+  Other failures may carry a redacted form notice to the person's press only. A failed page
+  left open for inspection closes on the next press only while still on the original host. A tab the web client opened for a press
   remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes
   while shown, by the server or the person, the panel shows that tab again. A tab the server closed
   before the press's answer arrived is shown until the next tab list, which then returns there.

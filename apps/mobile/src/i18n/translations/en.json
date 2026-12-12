@@ -10469,7 +10469,6 @@
   "18d0859c32816438": "Solve the check.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Password refused. Type it again.",
   "abbd1e34082a34ea": "Page didn't load.",
   "98822117e639193a": "Choose an account.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -14453,5 +14452,7 @@
   "a8edc9a3b31cf829": "Remove from queue?",
   "41c31c6ea26aba37": "Organize",
   "cdba86ce40c29852": "Hand off",
-  "a5f87c8cf33a6fcb": "No microphone found."
+  "a5f87c8cf33a6fcb": "No microphone found.",
+  "21bb599b96f3ddf9": "Check your username and password on the sign-in page.",
+  "7fa0f347d930bcc0": "Continue sign-in"
 }

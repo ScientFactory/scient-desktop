@@ -9,12 +9,16 @@ import {
   ThreadId,
   defaultAccountControls,
   type AccountSummary,
+  type AccountSignInAttempt,
+  PreviewTabId,
 } from "@t3tools/contracts";
 import { render } from "../../../test/render";
 import { UniversityCrest } from "./University";
 
 const state = vi.hoisted(() => ({
   accounts: [] as AccountSummary[],
+  attempts: [] as AccountSignInAttempt[],
+  start: vi.fn(async (_id: AccountId) => true),
   calls: [] as unknown[],
   cleared: [] as string[],
   /** Whether the server still has this sign-out open when the client asks. */
@@ -28,10 +32,15 @@ vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   useNavigate: () => () => undefined,
 }));
-vi.mock("./useSignIn", () => ({ useSignIn: () => async () => true }));
+vi.mock("./useSignIn", () => ({ useSignIn: () => state.start }));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
-    data: { accounts: state.accounts, attempts: [], signInEnds: [], accountsProtocol: 2 },
+    data: {
+      accounts: state.accounts,
+      attempts: state.attempts,
+      signInEnds: [],
+      accountsProtocol: 2,
+    },
     canWrite: true,
   }),
   useAccountCommand: (command: { label: string }) => async (input: unknown) => {
@@ -164,5 +173,42 @@ it("stops clearing once a newer sign-in ended the sign-out, so that session stay
     state.open = true;
     if (bridge) Object.defineProperty(window, "desktopBridge", bridge);
     else Reflect.deleteProperty(window, "desktopBridge");
+  }
+});
+
+it("resumes the active membership without checking or starting the other one", async () => {
+  const member = (id: string, username: string) =>
+    university(id, {
+      username,
+      institution: {
+        name: "HUJI",
+        domain: "huji.ac.il",
+        entityId: "https://idp.example.edu/entity",
+      },
+    });
+  const active = member("acc_staff_login", "staff");
+  state.accounts = [member("acc_student_login", "student"), active];
+  const threadId = ThreadId.make("synthetic-thread");
+  state.attempts = [
+    {
+      accountId: active.accountId,
+      state: "person",
+      threadId,
+      tabId: PreviewTabId.make("active"),
+      attemptId: "fixture",
+    },
+  ];
+  state.start.mockClear();
+  state.calls = [];
+  try {
+    await using _screen = await render(
+      <UniversityCrest environmentId={EnvironmentId.make("synthetic")} threadId={threadId} />,
+    );
+    await page.getByRole("button", { name: "Continue sign-in" }).click();
+    await page.getByRole("menuitem", { name: "Continue sign-in" }).click();
+    expect(state.start.mock.calls.map(([id]) => id)).toEqual([active.accountId]);
+    expect(state.calls).toEqual([]);
+  } finally {
+    state.attempts = [];
   }
 });

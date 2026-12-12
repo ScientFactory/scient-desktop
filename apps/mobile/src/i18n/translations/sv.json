@@ -9866,7 +9866,6 @@
   "18d0859c32816438": "Lös kontrollen.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Lösenordet nekades. Skriv det igen.",
   "abbd1e34082a34ea": "Sidan laddades inte.",
   "98822117e639193a": "Välj ett konto.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13206,5 +13205,7 @@
   "a8edc9a3b31cf829": "Ta bort från kön?",
   "41c31c6ea26aba37": "Organisera",
   "cdba86ce40c29852": "Lämna över",
-  "a5f87c8cf33a6fcb": "Ingen mikrofon hittades."
+  "a5f87c8cf33a6fcb": "Ingen mikrofon hittades.",
+  "21bb599b96f3ddf9": "Kontrollera användarnamn och lösenord på inloggningssidan.",
+  "7fa0f347d930bcc0": "Fortsätt inloggningen"
 }

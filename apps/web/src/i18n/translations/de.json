@@ -5840,7 +5840,6 @@
   "18d0859c32816438": "Löse die Prüfung.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Passwort abgelehnt. Gib es erneut ein.",
   "abbd1e34082a34ea": "Seite nicht geladen.",
   "98822117e639193a": "Wähle ein Konto.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -32829,5 +32828,17 @@
         "other": [["shown"], " Threads mit Pull Request"]
       }
     ]
-  ]
+  ],
+  "21bb599b96f3ddf9": "Prüfe deinen Benutzernamen und dein Passwort auf der Anmeldeseite.",
+  "22942b9942375098": "Anmeldung fortsetzen",
+  "6efd88fcda64d74e": "Manuell anmelden",
+  "bf3ba0170d614675": "Gespeicherte Anmeldedaten für die Hochschule aktualisieren?",
+  "611043191e32a517": "Anmeldedaten aktualisieren",
+  "a8660d5b23ef2297": "Nur dieses Mal",
+  "7fa0f347d930bcc0": "Anmeldung fortsetzen",
+  "079efdd248f0181e": "Manuell anmelden",
+  "39dc524cf670e680": "Keine Treffer. Versuche es mit deiner E-Mail-Domain oder füge einen Bibliothekslink ein.",
+  "0ea0ef2e09b7a0df": "Hochschulsuche nicht verfügbar. Versuche es erneut oder füge einen Bibliothekslink ein.",
+  "67800116bf24f279": "Gib einen Bibliothekslink mit https:// ein.",
+  "57f3452056f36e23": "Gespeicherte Anmeldedaten bearbeiten"
 }

@@ -46,7 +46,7 @@ export const accountHandoffInstruction = (
   resolve: M = mFallback,
 ) =>
   handoff.refused === "password"
-    ? resolve(msg("Password refused. Type it again."))
+    ? resolve(msg("Check your username and password on the sign-in page."))
     : handoff.notLoaded
       ? resolve(msg("Page didn't load."))
       : handoff.choose === "account"

@@ -121,8 +121,8 @@ import {
   signedIntoUniversity,
 } from "./accountsView";
 import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
-import { groupOf } from "@t3tools/shared/scientUniversityGroups";
-import { holdEnds, readyToSignIn, shownUniversities } from "./universityView";
+import { groupOf, manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
+import { holdEnds, readyToSignIn, shownUniversities, signInRow } from "./universityView";
 import { useNowPast } from "./useNowPast";
 import { AccountStoreMenuItems } from "./AccountStoreMenuItems";
 import { AccountsStatusLine } from "./AccountsStatusLine";
@@ -223,6 +223,9 @@ function AccountRow({
   const site = details.kind === "website" ? details.sites[0] : undefined;
   const check = useAccountCommand(accountsState.check, environmentId);
   const snapshot = useAccounts(environmentId).data;
+  const continuing = snapshot?.attempts?.some(
+    (item) => item.accountId === account.accountId && item.state === "person",
+  );
   const interrupted = snapshot ? signInInterrupted(account, snapshot) : false;
   const university = universityDetails(details);
   const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
@@ -385,7 +388,7 @@ function AccountRow({
       }
       control={
         <div className="flex items-center gap-2">
-          {(university && !signedIntoUniversity(account)) ||
+          {(university && (continuing || !signedIntoUniversity(account))) ||
           (!university &&
             (held || waiting !== undefined) &&
             signInAnyRow &&
@@ -399,7 +402,13 @@ function AccountRow({
                 void signIn(account.accountId);
               }}
             >
-              <T>Sign in</T>
+              {continuing ? (
+                <T>Continue sign-in</T>
+              ) : manualUniversityLogin(account) ? (
+                <T>Sign in manually</T>
+              ) : (
+                <T>Sign in</T>
+              )}
             </Button>
           ) : null}
           {finding && site && canFix ? (
@@ -1938,13 +1947,22 @@ function AccountsContent({
           )
           .map((account) => {
             const university = groupOf(universities, account.accountId);
+            const selected = university
+              ? (university.rows.find((row) =>
+                  snapshot.attempts?.some(
+                    (item) => item.accountId === row.accountId && item.state === "person",
+                  ),
+                ) ??
+                university.rows.find((row) => signedIntoUniversity(row)) ??
+                signInRow(university))
+              : account;
             return (
               <AccountRow
                 key={account.accountId}
-                account={university ? { ...account, name: university.name } : account}
+                account={university ? { ...selected, name: university.name } : account}
                 environmentId={environmentId}
                 canWrite={canWrite}
-                onEdit={() => setEditing(account)}
+                onEdit={() => setEditing(selected)}
                 onActivity={setActivity}
                 {...(university
                   ? {

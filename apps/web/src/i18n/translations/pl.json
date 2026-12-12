@@ -6735,7 +6735,6 @@
   "18d0859c32816438": "Rozwiąż weryfikację.",
   "2e9782e6a67d7ee3": "Użyj klucza dostępu",
   "b2b8cd3225369224": "Dokończ logowanie.",
-  "47dd587fb31ff30b": "Hasło odrzucone. Wpisz je ponownie.",
   "abbd1e34082a34ea": "Strona się nie wczytała.",
   "98822117e639193a": "Wybierz konto.",
   "a1902d60ac686a98": ["Zatwierdź na telefonie · ", ["number"]],
@@ -35982,5 +35981,17 @@
         "other": [["shown"], " wątku z pull requestem"]
       }
     ]
-  ]
+  ],
+  "21bb599b96f3ddf9": "Sprawdź nazwę użytkownika i hasło na stronie logowania.",
+  "22942b9942375098": "Kontynuuj logowanie",
+  "6efd88fcda64d74e": "Zaloguj się ręcznie",
+  "bf3ba0170d614675": "Zaktualizować zapisane dane logowania na uczelnię?",
+  "611043191e32a517": "Zaktualizuj dane logowania",
+  "a8660d5b23ef2297": "Tylko tym razem",
+  "7fa0f347d930bcc0": "Kontynuuj logowanie",
+  "079efdd248f0181e": "Zaloguj się ręcznie",
+  "39dc524cf670e680": "Brak wyników. Wypróbuj domenę adresu e-mail lub wklej link z biblioteki.",
+  "0ea0ef2e09b7a0df": "Wyszukiwanie uczelni jest niedostępne. Spróbuj ponownie lub wklej link z biblioteki.",
+  "67800116bf24f279": "Podaj link biblioteki zaczynający się od https://.",
+  "57f3452056f36e23": "Edytuj zapisane dane logowania"
 }

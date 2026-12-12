@@ -615,7 +615,7 @@ export const nextMove = (
     state: "no-access" as const,
     paper,
     message: reached?.account
-      ? `${reached.account.name} doesn't seem to subscribe to this journal.`
+      ? `${reached.account.name} could not provide this PDF. Journal access varies by article and subscription.`
       : (missed[0]?.result.message ?? `${site} gave no PDF for this paper.`),
   };
 };

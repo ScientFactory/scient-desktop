@@ -12,9 +12,9 @@ import { LoaderCircleIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { accountsState } from "./accountsState";
-import { universitiesOf } from "@t3tools/shared/scientPaperLinks";
+import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
 import { UniversityPicker } from "./University";
-import { speaksUniversityProtocol } from "./universityView";
+import { shownUniversities, signInRow, speaksUniversityProtocol } from "./universityView";
 import { useSignIn } from "./useSignIn";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { useAccountCommand, useAccounts } from "./useAccounts";
@@ -75,8 +75,26 @@ function Requests({
   const navigate = useNavigate();
   const messages = useMessages();
   const [connecting, setConnecting] = useState(false);
-  // A connected university only needs signing in; one for this conversation to use is elsewhere.
-  const connected = universitiesOf(useAccounts(environmentId).data?.accounts ?? [])[0];
+  const snapshot = useAccounts(environmentId).data;
+  const groups = shownUniversities(snapshot);
+  const gt = useGT();
+  const active = (id: string) =>
+    snapshot?.attempts?.some((item) => item.accountId === id && item.state === "person");
+  const connected =
+    groups.length === 1 && groups[0]!.memberships.length === 1
+      ? (groups[0]!.rows.find((row) => active(row.accountId)) ?? signInRow(groups[0]!))
+      : undefined;
+  const label = (request: PaperRequest) => {
+    const row =
+      request.kind === "university"
+        ? connected
+        : request.kind === "sign-in"
+          ? snapshot?.accounts.find((item) => item.accountId === request.accountId)
+          : undefined;
+    if (!row) return messages(ACTION_LABELS[request.kind]);
+    if (active(row.accountId)) return gt`Continue sign-in`;
+    return manualUniversityLogin(row) ? gt`Sign in manually` : messages(ACTION_LABELS["sign-in"]);
+  };
   const act = (request: PaperRequest) => {
     if (request.kind === "university" && connected)
       return void signIn(connected.accountId, threadId ? { threadId } : {});
@@ -116,12 +134,28 @@ function Requests({
             {requestLine(request, messages)}
           </span>
           <Button size="xs" variant="outline" disabled={!canWrite} onClick={() => act(request)}>
-            {request.kind === "university" && connected
-              ? messages(ACTION_LABELS["sign-in"])
-              : messages(ACTION_LABELS[request.kind])}
+            {label(request)}
           </Button>
         </div>
       ))}
+      {connecting && !connected
+        ? groups.flatMap((group) =>
+            group.rows.map((row) => (
+              <Button
+                key={row.accountId}
+                variant="outline"
+                size="xs"
+                disabled={!canWrite}
+                onClick={() => void signIn(row.accountId, threadId ? { threadId } : {})}
+              >
+                {group.name}
+                {row.details.kind === "website" && row.details.username
+                  ? " · " + row.details.username
+                  : ""}
+              </Button>
+            )),
+          )
+        : null}
       {connecting ? (
         <UniversityPicker
           environmentId={environmentId}

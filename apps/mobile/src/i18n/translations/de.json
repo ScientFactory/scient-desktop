@@ -10124,7 +10124,6 @@
   "18d0859c32816438": "Löse die Prüfung.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Passwort abgelehnt. Gib es erneut ein.",
   "abbd1e34082a34ea": "Seite nicht geladen.",
   "98822117e639193a": "Wähle ein Konto.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13647,5 +13646,7 @@
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
   "41c31c6ea26aba37": "Organisieren",
   "cdba86ce40c29852": "Übergeben",
-  "a5f87c8cf33a6fcb": "Kein Mikrofon gefunden."
+  "a5f87c8cf33a6fcb": "Kein Mikrofon gefunden.",
+  "21bb599b96f3ddf9": "Prüfe deinen Benutzernamen und dein Passwort auf der Anmeldeseite.",
+  "7fa0f347d930bcc0": "Anmeldung fortsetzen"
 }

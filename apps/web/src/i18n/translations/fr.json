@@ -5727,7 +5727,6 @@
   "18d0859c32816438": "Résolvez la vérification.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Mot de passe refusé. Saisissez-le à nouveau.",
   "abbd1e34082a34ea": "La page ne s’est pas chargée.",
   "98822117e639193a": "Choisissez un compte.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -32547,5 +32546,17 @@
         "other": [["shown"], " fils avec une pull request"]
       }
     ]
-  ]
+  ],
+  "21bb599b96f3ddf9": "Vérifiez votre nom d’utilisateur et votre mot de passe sur la page de connexion.",
+  "22942b9942375098": "Poursuivre la connexion",
+  "6efd88fcda64d74e": "Se connecter manuellement",
+  "bf3ba0170d614675": "Mettre à jour vos identifiants universitaires enregistrés ?",
+  "611043191e32a517": "Mettre à jour les identifiants",
+  "a8660d5b23ef2297": "Cette fois seulement",
+  "7fa0f347d930bcc0": "Poursuivre la connexion",
+  "079efdd248f0181e": "Se connecter manuellement",
+  "39dc524cf670e680": "Aucun résultat. Essayez le domaine de votre adresse e-mail ou collez un lien de la bibliothèque.",
+  "0ea0ef2e09b7a0df": "Recherche d’universités indisponible. Réessayez ou collez un lien de la bibliothèque.",
+  "67800116bf24f279": "Saisissez un lien de la bibliothèque commençant par https://.",
+  "57f3452056f36e23": "Modifier les identifiants enregistrés"
 }

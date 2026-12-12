@@ -13,7 +13,11 @@ import {
 } from "@t3tools/shared/scientAccountSignIn";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { universitiesOf } from "@t3tools/shared/scientPaperLinks";
-import { universityGroups, type UniversityGroup } from "@t3tools/shared/scientUniversityGroups";
+import {
+  manualUniversityLogin,
+  universityGroups,
+  type UniversityGroup,
+} from "@t3tools/shared/scientUniversityGroups";
 import { msg, type Msg } from "gt-react";
 
 export type UniversityStatus =
@@ -183,6 +187,7 @@ export function signInRow(group: UniversityGroup) {
     row.signIn?.state === "signed-in" ? row.signIn.at : "";
   return group.rows.toSorted(
     (a, b) =>
+      Number(manualUniversityLogin(a)) - Number(manualUniversityLogin(b)) ||
       Number(b.secrets.password !== undefined) - Number(a.secrets.password !== undefined) ||
       lastSignedIn(b).localeCompare(lastSignedIn(a)),
   )[0]!;

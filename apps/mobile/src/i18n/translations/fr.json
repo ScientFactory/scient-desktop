@@ -9962,7 +9962,6 @@
   "18d0859c32816438": "Résolvez la vérification.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Mot de passe refusé. Saisissez-le à nouveau.",
   "abbd1e34082a34ea": "La page ne s’est pas chargée.",
   "98822117e639193a": "Choisissez un compte.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13446,5 +13445,7 @@
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
   "41c31c6ea26aba37": "Organiser",
   "cdba86ce40c29852": "Transférer",
-  "a5f87c8cf33a6fcb": "Aucun microphone trouvé."
+  "a5f87c8cf33a6fcb": "Aucun microphone trouvé.",
+  "21bb599b96f3ddf9": "Vérifiez votre nom d’utilisateur et votre mot de passe sur la page de connexion.",
+  "7fa0f347d930bcc0": "Poursuivre la connexion"
 }

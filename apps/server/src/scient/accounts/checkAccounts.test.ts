@@ -534,6 +534,15 @@ it.effect("looks at a university before a paper goes through it, unless OpenAthe
       lookBeforeFetch(fresh, environmentId),
     );
     expect(looked.checks).toEqual([{ accountId: fresh.accountId, state: "signed-out" }]);
+    const confirmed = yield* run(
+      [fresh],
+      false,
+      { finalUrl: "https://www.nature.com/" },
+      { accountId: fresh.accountId, glance: true, verifyUniversity: true },
+    );
+    expect(confirmed.checks).toEqual([{ accountId: fresh.accountId, state: "signed-in" }]);
+    expect(confirmed.operations).not.toContain("accountType");
+    expect(confirmed.checked).toMatchObject({ verified: fresh.accountId });
     // OpenAthens says on its keep-alive visit whether the person is signed in.
     const answered = yield* run(
       [university],
@@ -554,6 +563,14 @@ it.effect("never looks at a university the person signed out of: the look could 
       details: { ...shibboleth.details, username: "left@huji.ac.il" },
       signIn: { state: "signed-out", at: "2026-11-26T00:00:00.000Z", by: "action" },
     } as AccountSummary;
+    const verify = yield* run(
+      [out],
+      false,
+      {},
+      { accountId: out.accountId, glance: true, verifyUniversity: true },
+    );
+    expect(verify.checked).toEqual({ checked: 0 });
+    expect(verify.operations).toEqual([]);
     const glanced = yield* run([out], true, {}, { accountId: out.accountId, glance: true });
     expect(glanced.operations).toEqual([]);
     const checked = yield* run([out], true, {}, { accountId: out.accountId });

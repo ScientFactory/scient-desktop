@@ -160,6 +160,9 @@ const CopyRefs = Schema.Array(
 export const PendingRecord = Schema.Struct({
   pendingId: TrimmedNonEmptyString,
   kind: Schema.Literals(["totp", "recovery", "password"]),
+  universityCorrection: Schema.optional(Schema.Literal(true)),
+  /** The same login with exactly the hosts this successful sign-in learned. */
+  learnedIdentity: Schema.optional(Schema.String),
   valueRef: ValueRef,
   /** The value's SHA-256, so the same value held again is the same record. */
   digest: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),

@@ -1194,6 +1194,7 @@ export const layer = Layer.effect(
             pendingId: held.pendingId,
             kind: held.kind,
             site: held.origin,
+            ...(held.universityCorrection ? { universityCorrection: true as const } : {}),
             ...(held.profileId === undefined ? {} : { profileId: held.profileId }),
             ...(held.label ? { label: held.label } : {}),
             ...(accountId === undefined ? {} : { accountId }),
@@ -4304,6 +4305,18 @@ export const layer = Layer.effect(
     type PendingRecord = NonNullable<AccountsState["pending"]>[number];
     const pendingOf = (pendingId: string) =>
       (state.pending ?? []).find((entry) => entry.pendingId === pendingId);
+    // A correction may be accepted either side of saving the hosts just visited.
+    // Bind both versions to the same university, profile, user and starting address.
+    const correctionIdentity = (details: Extract<AccountSummary["details"], { kind: "website" }>) =>
+      JSON.stringify([
+        details.profileId,
+        details.username,
+        details.loginUrl,
+        details.proxyUrl,
+        details.institution,
+        [...details.sites].sort(),
+      ]);
+
     /**
      * Holds a value privately, on no login: the same kind, place and value held again is the same
      * record. A new password records its login's password as it is now, and is marked as being
@@ -4312,6 +4325,8 @@ export const layer = Layer.effect(
      */
     const holdPendingNow = Effect.fn("AccountsService.holdPendingNow")(function* (input: {
       readonly kind: PendingRecord["kind"];
+      readonly universityCorrection?: true;
+      readonly learnedIdentity?: string;
       readonly value: Redacted.Redacted<string>;
       readonly origin: string;
       readonly profileId?: BrowserProfileId | undefined;
@@ -4328,6 +4343,7 @@ export const layer = Layer.effect(
       const same = (state.pending ?? []).find(
         (entry) =>
           entry.kind === input.kind &&
+          entry.universityCorrection === input.universityCorrection &&
           entry.origin === input.origin &&
           entry.profileId === input.profileId &&
           entry.accountId === input.accountId &&
@@ -4382,6 +4398,7 @@ export const layer = Layer.effect(
             kind: input.kind,
             valueRef,
             digest,
+            ...(input.universityCorrection ? { universityCorrection: true as const } : {}),
             origin: input.origin,
             ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
             ...(input.label ? { label: input.label.slice(0, 200) } : {}),
@@ -4391,7 +4408,11 @@ export const layer = Layer.effect(
             ...(row ? { baseRevision } : {}),
             ...(row && input.kind === "password"
               ? {
-                  pinnedIdentity: identityOf(row.summary),
+                  pinnedIdentity:
+                    input.universityCorrection && row.summary.details.kind === "website"
+                      ? correctionIdentity(row.summary.details)
+                      : identityOf(row.summary),
+                  ...(input.learnedIdentity ? { learnedIdentity: input.learnedIdentity } : {}),
                   copyRefs: copyRefsOf(row.summary.accountId),
                 }
               : {}),
@@ -4425,7 +4446,7 @@ export const layer = Layer.effect(
     ) {
       const held = pendingOf(pendingId);
       const digest = NodeCrypto.createHash("sha256").update(sent.password).digest("hex");
-      if (!held || held.kind !== "password" || held.digest !== digest)
+      if (!held || held.universityCorrection || held.kind !== "password" || held.digest !== digest)
         return yield* fail("not-found", "That new password isn't held.");
       // The login the form named, as it was at the fill: the reserved one, or one of the site's
       // logins then. One the fill didn't know isn't pinned to how it is now: the reservation's
@@ -4604,7 +4625,14 @@ export const layer = Layer.effect(
                 ...rest,
                 summary: {
                   ...row.summary,
-                  secrets: { ...row.summary.secrets, password: unverified },
+                  // Learning a university host must not let the same password retry.
+                  secrets: {
+                    ...row.summary.secrets,
+                    password:
+                      _returns && universityDetails(row.summary.details)
+                        ? { ...unverified, silentReturns: _returns }
+                        : unverified,
+                  },
                 },
               };
             }
@@ -4927,15 +4955,23 @@ export const layer = Layer.effect(
             const sameLogin =
               row !== undefined &&
               details?.kind === "website" &&
-              factorLogins(held.origin, held.profileId).some(
-                (login) => login.accountId === row.summary.accountId,
-              ) &&
+              (held.universityCorrection
+                ? choice.person &&
+                  universityDetails(details) !== undefined &&
+                  row.summary.controls.access !== "off" &&
+                  row.summary.secrets.password?.source.type === "scient"
+                : factorLogins(held.origin, held.profileId).some(
+                    (login) => login.accountId === row.summary.accountId,
+                  )) &&
               (!held.label ||
                 !details.username ||
                 loginUserKey(details.username) === loginUserKey(held.label)) &&
               // Still the login it was at the fill: sites, tenant, owner and profile.
-              (held.pinnedIdentity === undefined ||
-                identityOf(row.summary) === held.pinnedIdentity);
+              (held.universityCorrection
+                ? held.pinnedIdentity === correctionIdentity(details) ||
+                  held.learnedIdentity === correctionIdentity(details)
+                : held.pinnedIdentity === undefined ||
+                  identityOf(row.summary) === held.pinnedIdentity);
             // Over the same write of its password as at the fill, not just the same value; one
             // pinned by an older build (no revision) is the person's to confirm.
             const samePassword =
@@ -4944,6 +4980,11 @@ export const layer = Layer.effect(
               (held.baseRevision === undefined
                 ? choice.person === true
                 : ownCount(row.revisions, "password") === held.baseRevision);
+            if (held.universityCorrection && !samePassword)
+              return yield* fail(
+                "conflict",
+                "This university login changed. Discard the update and sign in again.",
+              );
             // "Use this one" puts it only on the same login, as the person saw it then.
             if (
               choice.replace &&
@@ -7267,6 +7308,37 @@ export const layer = Layer.effect(
               });
               return "linked" as const;
             }
+            if (universityDetails(summary.details)) {
+              if (
+                typed.version !== summary.updatedAt ||
+                summary.details.kind !== "website" ||
+                (typed.username &&
+                  summary.details.username &&
+                  loginUserKey(summary.details.username) !== loginUserKey(typed.username))
+              )
+                return "dropped" as const;
+              if (linked === "scient") {
+                if (!typed.origin?.startsWith("https://")) return "dropped" as const;
+                yield* holdPendingNow({
+                  kind: "password",
+                  universityCorrection: true,
+                  ...(typed.learnedSites
+                    ? {
+                        learnedIdentity: correctionIdentity({
+                          ...summary.details,
+                          sites: typed.learnedSites,
+                        }),
+                      }
+                    : {}),
+                  accountId,
+                  origin: typed.origin,
+                  profileId: summary.details.profileId,
+                  value: typed.password,
+                  label: typed.username,
+                });
+                return "offered" as const;
+              }
+            }
             const filled = namedAs(row, typed.username).summary.details;
             const before = loginPasswords(accountId, typed.username);
             yield* save(
@@ -9567,7 +9639,8 @@ export const layer = Layer.effect(
                     ? yield* samePasswordRows(accountId, (used ?? held)!)
                     : [];
                 const silentReturns = returned
-                  ? twins.some((row) => row.summary.secrets.password?.silentReturns) ||
+                  ? (byPerson && before && universityDetails(before.summary.details)) ||
+                    twins.some((row) => row.summary.secrets.password?.silentReturns) ||
                     before?.summary.secrets.password?.silentReturns
                     ? 2
                     : 1

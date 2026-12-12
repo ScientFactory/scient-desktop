@@ -95,7 +95,12 @@ const tabBroker = (page: Page, cdp: CDPSession) => {
         return accountHistory(page, cdp, input);
       case "click":
       case "press":
-        return accountsWorldDispatch(page, cdp, input) ?? null;
+        return (
+          accountsWorldDispatch(page, cdp, input) ??
+          (operation === "click"
+            ? page.locator((input as { selector: string }).selector).click()
+            : page.keyboard.press((input as { key: string }).key))
+        );
       default:
         throw new Error(`No ${operation} here.`);
     }
@@ -265,6 +270,84 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       agentMayRead,
     };
   });
+
+it.live(
+  "university correction clears only Scient's unchanged password and keeps the same form editable",
+  () =>
+    Effect.gen(function* () {
+      const page = yield* Effect.promise(() => browser.newPage());
+      const cdp = yield* Effect.promise(() => page.context().newCDPSession(page));
+      yield* Effect.promise(async () => {
+        await page.route("**/*", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: `
+        <main><form><input id="name" autocomplete="username"><input id="pw" type="password">
+        <button>Sign in</button><p role="alert"></p></form></main>
+        <script>let presses=0;
+        document.querySelector("form").onsubmit = event => {
+          event.preventDefault();
+          document.querySelector("p").textContent = ++presses === 1 ? "Incorrect username or password." : "Repeated";
+        };</script>`,
+          }),
+        );
+        await page.goto("https://example.com/login");
+      });
+      const { broker } = tabBroker(page, cdp);
+      const fake = fakeAccounts({ profiles: [defaultBrowserProfileRecord(profileId)] });
+      const service = AccountsService.of({
+        ...fake.service,
+        setHandoff: (card) =>
+          Effect.gen(function* () {
+            expect(card.refused).toBe("password");
+            yield* Effect.promise(async () => {
+              expect(await page.locator("#pw").inputValue()).toBe("");
+              expect(await page.locator("#name").inputValue()).toBe("fixture-user");
+              await page.locator("#pw").fill("local-edit");
+              expect(await page.locator("p").textContent()).toBe("Incorrect username or password.");
+            });
+            yield* fake.service.cancelHandoff(card.handoffId);
+          }),
+      });
+      const result = yield* signIn(
+        scope,
+        {
+          ...account,
+          details: {
+            kind: "website",
+            sites: ["example.com", "https://example.com"],
+            username: "fixture-user",
+            institution: {
+              name: "Example",
+              domain: "example.com",
+              entityId: "https://example.com/idp",
+            },
+          },
+        },
+        { password: Redacted.make("synthetic-password") },
+        "tab-fixture",
+        {
+          userRun: true,
+          personTab: true,
+          person: { waitMs: 8_000, lookGapMs: 200, learnOrigins: true },
+        },
+      ).pipe(
+        Effect.provideService(AccountsService, service),
+        Effect.provideService(PreviewAutomationBroker, broker),
+        Effect.provideService(AgentInvocationContext, {
+          ...scope,
+          environmentId: EnvironmentId.make("env-fixture"),
+          providerSessionId: "session-fixture",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          capabilities: new Set(["preview", "accounts"] as const),
+          issuedAt: 0,
+        }),
+      );
+      expect(result).toMatchObject({ ended: "cancelled" });
+      expect(yield* Effect.promise(() => page.locator("#pw").inputValue())).toBe("local-edit");
+      yield* Effect.promise(() => page.close());
+    }),
+);
 
 it.live(
   "the authenticator code tapped into the person's tab is cleared, the tab private until it is",

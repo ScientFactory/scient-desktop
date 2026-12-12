@@ -458,17 +458,38 @@ const checkOne = (
  * Opening a university's menu: reads its page and never signs in. A university this server looked
  * at in the last two minutes is skipped, whichever window asked; a failed look earns no skip.
  */
-const runGlance = Effect.fn("AccountsCheck.glance")(function* (accountId: AccountId) {
+const runGlance = Effect.fn("AccountsCheck.glance")(function* (
+  accountId: AccountId,
+  verify = false,
+) {
   const accounts = yield* AccountsService;
-  const account = (yield* accounts.snapshot).accounts.find((item) => item.accountId === accountId);
+  const snapshot = yield* accounts.snapshot;
+  if (snapshot.attempts?.some((item) => item.accountId === accountId))
+    return { checked: 0, alreadyRunning: true };
+  const account = snapshot.accounts.find((item) => item.accountId === accountId);
   const url = account && universityDetails(account.details) ? checkAddress(account) : undefined;
-  if (!account || url === undefined) return { checked: 0 };
+  if (!account || url === undefined || (verify && signedOutOnPurpose(account.signIn)))
+    return { checked: 0 };
   yield* nameAfterInstitution(account);
   const now = yield* Clock.currentTimeMillis;
   const last = lookedAt.get(glanceKey(account));
-  if (last !== undefined && now - last < GLANCE_FRESH_MS) return { checked: 0 };
+  if (!verify && last !== undefined && now - last < GLANCE_FRESH_MS) return { checked: 0 };
   return yield* checkOne(account, url, "look").pipe(
-    Effect.map((state) => ({ checked: 1, ...(state === "unknown" ? { unclear: true } : {}) })),
+    Effect.flatMap((state) =>
+      Effect.gen(function* () {
+        if (verify && state === "signed-in") {
+          const latest = yield* accounts.snapshot;
+          const current = latest.accounts.find((row) => row.accountId === accountId);
+          if (
+            current &&
+            !signedOutOnPurpose(current.signIn) &&
+            !latest.attempts?.some((item) => item.accountId === accountId)
+          )
+            return { checked: 1, verified: accountId };
+        }
+        return { checked: 1, ...(state === "unknown" ? { unclear: true } : {}) };
+      }),
+    ),
     Effect.orElseSucceed(() => ({ checked: 0, unclear: true })),
   );
 });
@@ -638,6 +659,7 @@ export const lookAtAccount = (account: AccountSummary) => {
 };
 
 type CheckResult = {
+  readonly verified?: AccountId;
   readonly checked: number;
   readonly skipped?: number;
   readonly alreadyRunning?: boolean;
@@ -652,10 +674,10 @@ type CheckResult = {
 export const checkAccounts = (input: AccountsCheckInput, environmentId: EnvironmentId) => {
   const invocation = userRunInvocation(CHECK_THREAD, environmentId);
   // A glance waits its turn, so every university gets one; its freshness is read once it runs.
-  if (input.glance)
+  if (input.glance || input.verifyUniversity)
     return input.accountId === undefined
       ? Effect.succeed<CheckResult>({ checked: 0 })
-      : runGlance(input.accountId).pipe(
+      : runGlance(input.accountId, input.verifyUniversity).pipe(
           Effect.provideService(AgentInvocationContext, invocation),
           run.withPermits(1),
           Effect.map((glanced): CheckResult => glanced),
