@@ -372,6 +372,13 @@ export const AccountDetails = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("cli-login"),
     tool: CliLoginTool,
+    /** Descriptive fields only. The value stays in the existing encrypted field store. */
+    simpleSecret: Schema.optional(
+      Schema.Struct({
+        identifier: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+        note: Schema.optional(Schema.String.check(Schema.isMaxLength(1000))),
+      }),
+    ),
     variables: Schema.Array(CliLoginVariable).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
   }),
 ]);
@@ -1862,7 +1869,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 6;
+export const ACCOUNTS_PROTOCOL = 7;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1888,6 +1895,8 @@ export const ACCOUNTS_PROTOCOL_5 = 5;
  * changes, AccountSaveInput.keyRepair and desktop-only moveVaultToKeychain.
  */
 export const ACCOUNTS_PROTOCOL_6 = 6;
+/** 7 adds the simple secret editor. Earlier clients see a single command-line variable. */
+export const ACCOUNTS_PROTOCOL_7 = 7;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,

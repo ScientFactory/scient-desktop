@@ -98,6 +98,54 @@ const earlierPasswords = (service: Service, accountId: AccountId) =>
   });
 
 describe("AccountsService persistence", () => {
+  it.effect(
+    "stores a simple secret privately and preserves its access and metadata on restart",
+    () =>
+      Effect.gen(function* () {
+        const storage = memoryStore();
+        const { service } = yield* makeHarness({ storage });
+        const details = {
+          kind: "cli-login",
+          tool: "other",
+          variables: [{ name: "SCIENT_SECRET", secret: true }],
+          simpleSecret: { identifier: "Lab", note: "Rotates monthly" },
+        } as const;
+        const input = {
+          name: "Research",
+          details,
+          secrets: { SCIENT_SECRET: { type: "scient", value: "synthetic-only-value" } },
+        } as const;
+        expect((yield* service.save({ ...input, secrets: {} }).pipe(Effect.flip)).reason).toBe(
+          "invalid-input",
+        );
+        expect(
+          (yield* service
+            .save({
+              ...input,
+              details: {
+                ...details,
+                variables: [{ name: "SCIENT_SECRET", secret: false, value: "plain" }],
+              },
+            })
+            .pipe(Effect.flip)).reason,
+        ).toBe("invalid-input");
+        const { accountId } = yield* service.save(input);
+        yield* service.setControls({ target: { type: "account", accountId }, access: "off" });
+        const restarted = yield* makeHarness({ storage });
+        const snapshot = yield* restarted.service.snapshot;
+        expect(snapshot.accounts[0]).toMatchObject({ details, controls: { access: "off" } });
+        expect(JSON.stringify(snapshot)).not.toContain("synthetic-only-value");
+        expect(
+          (yield* restarted.service
+            .save({
+              ...input,
+              accountId,
+              details: { kind: "cli-login", tool: "other", variables: details.variables },
+            })
+            .pipe(Effect.flip)).reason,
+        ).toBe("conflict");
+      }),
+  );
   it.effect("keeps one row per Google address in a profile, following what Google reports", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness({ storage: memoryStore() });

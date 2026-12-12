@@ -2542,6 +2542,26 @@ export const layer = Layer.effect(
     ) {
       const existing = input.accountId ? findAccount(input.accountId) : undefined;
       if (input.accountId && !existing) return yield* missing();
+      const oldDetails = existing?.summary.details;
+      const wasSimple = oldDetails?.kind === "cli-login" && !!oldDetails.simpleSecret;
+      const simple = input.details.kind === "cli-login" && input.details.simpleSecret;
+      if (existing && wasSimple !== !!simple)
+        return yield* fail("conflict", "Use an up-to-date Accounts editor to change this secret.");
+      if (input.details.kind === "cli-login" && simple) {
+        const [variable] = input.details.variables;
+        const change = input.secrets.SCIENT_SECRET;
+        if (
+          input.details.tool !== "other" ||
+          input.details.variables.length !== 1 ||
+          variable?.name !== "SCIENT_SECRET" ||
+          !variable.secret ||
+          variable.value !== undefined ||
+          change?.type === "clear" ||
+          change?.type === "custom-model" ||
+          (!change && !existing?.summary.secrets.SCIENT_SECRET)
+        )
+          return yield* fail("invalid-input", "Choose a source or enter a secret value.");
+      }
       const isSpeech = speechOnly(input);
       const tokenInput = input.secrets.token;
       if (

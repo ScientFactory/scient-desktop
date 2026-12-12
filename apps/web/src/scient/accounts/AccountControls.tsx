@@ -22,7 +22,7 @@ import { accountsState } from "./accountsState";
 import { toggleScope } from "./accountsView";
 import { useAccountCommand } from "./useAccounts";
 
-const ACCESS_LABELS = {
+export const ACCESS_LABELS = {
   allowed: msg({ context: "whether agents may use this account or profile" })`Allowed`,
   ask: msg({ context: "agents ask before using this account or profile" })`Ask me`,
   off: msg({ context: "agents may not use this account or profile" })`Off`,

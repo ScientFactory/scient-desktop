@@ -340,12 +340,16 @@ function AccountRow({
                     : [
                         keptFor
                           ? gt`Only for ${{ use: keptFor.name }}`
-                          : messages(KIND_LABELS[details.kind]),
+                          : details.kind === "cli-login" && details.simpleSecret
+                            ? gt`Secret`
+                            : messages(KIND_LABELS[details.kind]),
                         "sites" in details
                           ? details.sites.join(", ")
                           : details.kind === "database"
                             ? details.host
-                            : details.tool,
+                            : details.simpleSecret
+                              ? details.simpleSecret.identifier
+                              : details.tool,
                       ]
                         .filter(Boolean)
                         .join(" · "))}

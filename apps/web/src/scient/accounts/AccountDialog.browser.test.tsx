@@ -8,6 +8,7 @@ import { AccountDialog } from "./AccountDialog";
 
 it("opens the add-account picker outside the Extensions page", async () => {
   const snapshot: AccountsSnapshot = {
+    accountsProtocol: 7,
     agentAccess: true,
     accounts: [],
     profiles: [],
@@ -32,6 +33,18 @@ it("opens the add-account picker outside the Extensions page", async () => {
   // regression: extension icons once required the Extensions page and crashed this dialog.
   await expect.element(page.getByText("Any website")).toBeVisible();
   const search = page.getByRole("searchbox", { name: "Find an account" });
+  await page.getByText("Secret", { exact: true }).click();
+  const secret = page.getByLabelText("Secret value", { exact: true });
+  await expect.element(secret).toHaveAttribute("type", "password");
+  await secret.fill("synthetic-only");
+  const access = page.getByRole("combobox", { name: "Agent access" });
+  await expect.element(access).toHaveValue("allowed");
+  await access.selectOptions("off");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByText("Secret", { exact: true }).click();
+  await expect.element(secret).toHaveValue("");
+  await expect.element(access).toHaveValue("allowed");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await search.fill("aistudio.google.com");
   await expect.element(page.getByText("Google Gemini", { exact: true })).toBeVisible();
   await expect.element(page.getByText("Research", { exact: true })).not.toBeInTheDocument();
