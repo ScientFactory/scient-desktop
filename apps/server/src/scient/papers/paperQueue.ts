@@ -275,23 +275,42 @@ const livePublisherTab = (need: Need, environmentId: EnvironmentId) =>
     ? need.tabId
     : undefined;
 
-const summary = (queue: Queue, now: number): PaperQueueSummary => {
+/** Group expired checks under a live check for that publisher and profile. Keep stored
+ * routes and requesters intact. Terms and separate live tabs have their own decisions. */
+const activityItems = (queue: Queue): PaperItem[] => {
   const items = [...queue.items.values()];
+  const checks = new Map<string, Need>();
+  const gate = (need: Need) => JSON.stringify([need.site, need.profileId]);
+  const live = (need: Need) => livePublisherTab(need, queue.requester.environmentId);
+  for (const { state, needed } of items) {
+    if (state === "needs-you" && needed?.kind === "check" && live(needed))
+      checks.set(gate(needed), needed);
+  }
+  return items.map((item) => {
+    const need = item.needed;
+    if (item.state !== "needs-you" || !need || live(need)) return item;
+    const replacement = need.kind === "check" && checks.get(gate(need));
+    if (replacement) return { ...item, needed: replacement };
+    if (!need.tabId) return item;
+    const { tabId: _expired, ...needed } = need;
+    return { ...item, needed };
+  });
+};
+
+const summary = (queue: Queue, now: number): PaperQueueSummary => {
+  const items = activityItems(queue);
   const requests = new Map<string, PaperRequest>();
   for (const { needed, state } of items) {
     if (state !== "needs-you" || !needed) continue;
-    const { tabId, ...request } = needed;
-    const live = livePublisherTab(needed, queue.requester.environmentId);
     const key = JSON.stringify([
       needed.kind,
       needed.accountId,
       needed.site,
       needed.profileId,
-      live,
+      needed.tabId,
     ]);
     requests.set(key, {
-      ...request,
-      ...(live ? { tabId } : {}),
+      ...needed,
       count: (requests.get(key)?.count ?? 0) + 1,
     });
   }
@@ -805,7 +824,7 @@ const watchPublisher = Effect.fn("Papers.queue.watchPublisher")(function* (
   }
   const tabId = need.tabId;
   if (!tabId) return;
-  const keys = new Set([needKey(need)]);
+  const completed = needKey(need);
   if (legacyTerms) {
     const broker = yield* PreviewAutomationBroker;
     yield* broker
@@ -838,7 +857,21 @@ const watchPublisher = Effect.fn("Papers.queue.watchPublisher")(function* (
           .invoke({ scope, tabId, operation: "close", input: {}, updateCurrentTab: false })
           .pipe(Effect.ignore);
         for (const other of queues.values()) {
-          if (other.requester.environmentId === environmentId) yield* release(other, keys);
+          if (other.requester.environmentId !== environmentId) continue;
+          const keys = new Set([completed]);
+          if (target.kind === "check") {
+            for (const { state, needed } of other.items.values()) {
+              if (
+                state === "needs-you" &&
+                needed?.kind === "check" &&
+                needed.site === target.site &&
+                needed.profileId === target.profileId &&
+                !owned(needed)
+              )
+                keys.add(needKey(needed));
+            }
+          }
+          yield* release(other, keys);
         }
         return;
       }
@@ -946,10 +979,17 @@ export const resumePapers = Effect.fn("Papers.queue.resume")(function* (
   root: string,
   requester: PaperRequester,
 ) {
+  const known = queues.get(root);
+  // Opening Activity on an active or settled list is a read. A restart still restores the queue.
+  if (
+    known &&
+    (known.running || ![...known.items.values()].some((item) => item.state === "waiting"))
+  )
+    return activityItems(known);
   const queue = yield* load(root, requester);
   yield* announce(queue);
   yield* ensureRunning(queue);
-  return [...queue.items.values()];
+  return activityItems(queue);
 });
 
 /** The paper's state once it stops waiting, or undefined if it's still waiting by the deadline. */

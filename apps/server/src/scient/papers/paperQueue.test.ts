@@ -379,7 +379,8 @@ it.effect.each(["institution", "PDF"])("resumes only the matching check after %s
             itemId: "also",
             doi: "10.1/also",
             state: "needs-you",
-            needed: { ...publisher, openUrl },
+            // The earlier challenge was lost on restart. One live check serves both papers.
+            needed: { ...publisher, openUrl, tabId: end === "PDF" ? "expired" : tabId },
           },
           {
             itemId: "two",
@@ -395,6 +396,9 @@ it.effect.each(["institution", "PDF"])("resumes only the matching check after %s
         Effect.provideService(PreviewAutomationBroker, broker),
       );
       yield* open;
+      const activity = yield* resumePapers(root, user);
+      expect(activity.find((row) => row.itemId === "also")?.needed?.tabId).toBe(tabId);
+      expect(activity.find((row) => row.itemId === "two")?.needed?.tabId).toBeUndefined();
       const [duplicate] = yield* requestPapers(root, [{ doi: "10.1/one", library: true }], agent);
       expect(duplicate).toMatchObject({ state: "needs-you", library: true, needed: { tabId } });
       yield* open;

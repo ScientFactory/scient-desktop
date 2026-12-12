@@ -352,7 +352,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       return chosen;
     }
     let chosen: string | undefined;
-    // Direct publisher sessions belong to a profile even when no university route was needed.
+    // Prefer the last successful university profile if it is still eligible for this request.
     const last =
       lane.worked?.session?.environmentId === requester.environmentId
         ? lane.worked.session.profileId

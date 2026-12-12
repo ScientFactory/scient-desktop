@@ -283,7 +283,7 @@ export const getPaperForSource = Effect.fn("Papers.getForSource")(function* (
     const messages = {
       check: `Verify on ${site} in Library Activity to resume the download.`,
       terms: `Review the terms from ${site} in Library Activity.`,
-      "sign-in": `Sign in to ${site} to resume the download.`,
+      "sign-in": `Sign in to ${need.site ?? "your university"} to resume the download.`,
       university: "Connect your university to check for access.",
       access: "Review account access in Library Activity.",
     };
