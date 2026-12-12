@@ -501,6 +501,10 @@ function materializeScientMuseRequests(
           RECORDED_MUSE_PULL_REQUEST_LINKING_INSTRUCTIONS,
           SCIENT_PULL_REQUEST_LINKING_INSTRUCTIONS,
         )
+        .replace(
+          "When pull_request_* tools are listed, use them, ci_logs and ci_rerun for PRs and checks, not forge CLIs, unless the user asks.",
+          "Prefer Scient's PR and CI tools. Use other tools, including gh, when they better suit the task.",
+        )
         .replace("you are running in T3 Code through ", "you are running in Scient through ")
         .replace("open it in T3 Code's files viewer.", "open it in Scient's files viewer.")
         .replace("When the t3-code MCP server exposes ", "When the Scient MCP server exposes ")
