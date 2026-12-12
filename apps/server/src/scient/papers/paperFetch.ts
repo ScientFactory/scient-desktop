@@ -2,6 +2,7 @@ import {
   DEFAULT_BROWSER_PROFILE_ID,
   AccountsError,
   type AccountId,
+  type AutomaticSignInBlock,
   type EnvironmentId,
   type PreviewAutomationStatus,
   type PreviewTabId,
@@ -100,6 +101,8 @@ export type FetchResult =
       readonly institutionUrl?: string;
       /** The saved sign-in that didn't sign in here, for the person to sign in to. */
       readonly signInAccountId?: AccountId;
+      /** The login was identified but automatic sign-in stopped before a new session check. */
+      readonly signInBlock?: AutomaticSignInBlock;
     };
 
 export interface PageRequest {
@@ -317,6 +320,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
             return {
               ...stop("needs-sign-in", "sign-in", result.message ?? "The sign-in did not finish."),
               ...(result.accountId ? { signInAccountId: result.accountId } : {}),
+              ...(result.block ? { signInBlock: result.block } : {}),
             };
           signedIn = true;
           continue;

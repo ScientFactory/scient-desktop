@@ -5042,7 +5042,9 @@ export const layer = Layer.effect(
               },
               {},
               later,
-              (copy) => copies.some((pinned) => pinned.accountId === copy.summary.accountId),
+              (copy) =>
+                !held.universityCorrection &&
+                copies.some((pinned) => pinned.accountId === copy.summary.accountId),
               true,
             );
             // On the site's word, Scient may submit it by itself until a site refuses it.
@@ -7375,7 +7377,7 @@ export const layer = Layer.effect(
               true,
             );
             // A university correction belongs to this membership alone.
-            if (!university)
+            if (!university || linked === undefined)
               yield* updateCopies(accountId, {
                 password: { type: "scient", value: Redacted.value(typed.password) },
               });

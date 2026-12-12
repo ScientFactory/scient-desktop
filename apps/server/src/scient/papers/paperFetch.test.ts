@@ -159,6 +159,7 @@ it.effect("names a held saved sign-in, so the paper waits for the person to sign
       status: "needs-sign-in",
       reason: "sign-in",
       signInAccountId: held.accountId,
+      signInBlock: "failed",
     });
   }),
 );

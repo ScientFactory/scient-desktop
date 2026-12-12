@@ -236,6 +236,10 @@ function AccountRow({
     interrupted,
     snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
   );
+  const lastSeen =
+    university && account.signIn?.state === "signed-in"
+      ? formatRelativeTimeLabel(account.signIn.at, undefined, messages)
+      : undefined;
   const signInAsPerson = useSignIn(environmentId);
   const signIn = (accountId: AccountId) => {
     const prompt = accountRepairPrompt(account, "accounts");
@@ -321,7 +325,7 @@ function AccountRow({
                 (details.kind === "website" && (university || !account.secrets.password)
                   ? [
                       university
-                        ? (details.username ?? university.institution?.domain ?? details.sites[0])
+                        ? details.username || university.institution?.domain || details.sites[0]
                         : (details.username ?? gt`Browser sign-in`),
                       profiles.find(
                         (profile) =>
@@ -358,9 +362,9 @@ function AccountRow({
               <TooltipTrigger render={<span className="shrink-0 text-xs text-muted-foreground" />}>
                 {statusLabel}
               </TooltipTrigger>
-              {waiting || account.signIn?.detail ? (
+              {waiting || account.signIn?.detail || lastSeen ? (
                 <TooltipPopup>
-                  {[waiting, account.signIn?.detail].filter(Boolean).join(". ")}
+                  {[waiting, account.signIn?.detail, lastSeen].filter(Boolean).join(". ")}
                 </TooltipPopup>
               ) : null}
             </Tooltip>

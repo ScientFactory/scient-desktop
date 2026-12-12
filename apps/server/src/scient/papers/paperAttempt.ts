@@ -271,15 +271,16 @@ const profileOf = (account: AccountSummary | undefined) =>
   account && universityDetails(account.details)?.profileId;
 
 /** A publisher form alone says nothing about the university session. */
-const signInTarget = (account: AccountSummary | undefined, identified: boolean) => {
-  if (!account || signedOutOnPurpose(account.signIn)) return undefined;
-  if (!universityDetails(account.details)) return identified ? account : undefined;
-  const state = account.signIn?.state;
-  if (state === "signed-out") return account;
-  return identified &&
-    (state === "needs-you" || state === "failed" || state === "password-rejected")
-    ? account
-    : undefined;
+const signInTarget = (account: AccountSummary | undefined, result: Reached["result"]) => {
+  if (!account || signedOutOnPurpose(account.signIn) || result.signInBlock === "signed-out")
+    return undefined;
+  // An identified login may have stopped before updating its last known state.
+  if (result.signInAccountId) {
+    if (result.signInBlock || !universityDetails(account.details)) return account;
+    const state = account.signIn?.state;
+    return state && state !== "unknown" && state !== "signed-in" ? account : undefined;
+  }
+  return account.signIn?.state === "signed-out" ? account : undefined;
 };
 
 /** Every route this request may use now, in the order most likely to work. */
@@ -424,7 +425,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
           if (met.reason === "sign-in" && id)
             signInTo = signInTarget(
               (yield* accounts.snapshot).accounts.find((row) => row.accountId === id),
-              met.signInAccountId !== undefined,
+              met,
             );
           if (signInTo)
             signInHolds.set(signInTo.accountId, {
@@ -608,7 +609,7 @@ export const nextMove = (
     return {
       state: "no-access",
       paper,
-      message: "The publisher asked for a sign-in. Couldn't verify access to this article.",
+      message: "A sign-in page appeared. Couldn't verify access to this article.",
     };
   const reached = missed.find(({ account, result }) => account && result.reason !== "timed-out");
   return {

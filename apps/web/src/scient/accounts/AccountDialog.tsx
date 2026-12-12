@@ -59,6 +59,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readLocalApi } from "~/localApi";
 import { ExtensionIcon } from "../extensions/ExtensionRow";
+import { passwordFindingLabel } from "@t3tools/shared/scientSignInPage";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { AccountLogo } from "./AccountLogo";
 import { UniversityPicker } from "./University";
@@ -691,6 +692,10 @@ export function AccountDialog({
   const messages = useMessages();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const inventory = useEnvironmentQuery(extensionsInventory({ environmentId, input: {} }));
+  const universityFinding =
+    account && universityDetails(account.details)
+      ? snapshot.passwordHealth?.find((entry) => entry.accountId === account.accountId)?.finding
+      : undefined;
   const usedBy = account
     ? (referencedKeyUses(
         {
@@ -1145,6 +1150,12 @@ export function AccountDialog({
                         })
                       }
                     />
+                    {field === "password" && universityFinding ? (
+                      <p className="text-xs text-muted-foreground">
+                        {messages(FIELD_LABELS.password!)} ·{" "}
+                        {passwordFindingLabel(universityFinding, messages)}
+                      </p>
+                    ) : null}
                     {field === "password" &&
                     account &&
                     (account.secrets.password?.history ||

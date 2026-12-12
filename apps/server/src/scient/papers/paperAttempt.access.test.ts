@@ -23,7 +23,7 @@ import type * as PaperRoutes from "./paperRoutes.ts";
 import { clearHolds, fetchOnePaper, type PaperRequester } from "./paperAttempt.ts";
 
 const opened = vi.hoisted(() => [] as Array<{ url: string; profileId: string }>);
-const prompt = vi.hoisted(() => ({ active: false }));
+const prompt = vi.hoisted(() => ({ active: false, renewalOff: false }));
 /** Runs as each page opens, before it answers. */
 const onOpen = vi.hoisted(() => ({ current: undefined as ((url: string) => void) | undefined }));
 /** Each fallback the attempt budget is asked for: the route that would give it up. */
@@ -54,6 +54,9 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
             status: "needs-sign-in" as const,
             reason: "sign-in" as const,
             message: "Sign in",
+            ...(prompt.renewalOff
+              ? { signInAccountId: university.accountId, signInBlock: "renewal-off" as const }
+              : {}),
             openUrl: url,
             profileId,
           }
@@ -386,7 +389,7 @@ it.effect("keeps a publisher sign-in local to one paper and tries the next publi
       expect(first.checks).toEqual([]);
       expect(first.outcome).toMatchObject({
         state: "no-access",
-        message: expect.stringContaining("publisher"),
+        message: expect.stringContaining("verify access"),
       });
       prompt.active = false;
       const next = yield* fetchAs("10.1/other-journal", () => false, undefined, connected);
@@ -431,4 +434,27 @@ it.effect("one confirmed expired university session holds subsequent papers unti
       clearHolds();
     }
   }),
+);
+
+it.effect(
+  "waits for an identified university when renewal is off despite an old signed-in state",
+  () =>
+    Effect.gen(function* () {
+      clearHolds();
+      prompt.active = true;
+      prompt.renewalOff = true;
+      try {
+        const { outcome } = yield* fetchAs("10.1/renewal-off", () => false, undefined, [
+          { ...university, signIn: { state: "signed-in", at: "2026-12-01T00:00:00.000Z" } },
+        ]);
+        expect(outcome).toMatchObject({
+          state: "needs-you",
+          needed: { kind: "sign-in", accountId: university.accountId },
+        });
+      } finally {
+        prompt.active = false;
+        prompt.renewalOff = false;
+        clearHolds();
+      }
+    }),
 );

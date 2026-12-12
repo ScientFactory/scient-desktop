@@ -477,7 +477,8 @@ or **Edit saved login**. When the university confirms the sign-in for the same u
 known sign-in page, Scient updates its saved password. Choose **Undo** to restore the previous one.
 If the sign-in page is new or the username is missing, Scient may ask whether to update the login.
 If you tried several passwords, use **Edit saved login** to update it yourself. A password linked
-to an external store stays there.
+to an external store stays there. Open the saved login to review password health. Hover over
+**Signed in** in Accounts to see how recently Scient confirmed the session.
 
 If the connection is unclear, **Check again** checks library access without submitting a password.
 A confirmed sign-in lets waiting papers continue. Your university may provide access to only some
