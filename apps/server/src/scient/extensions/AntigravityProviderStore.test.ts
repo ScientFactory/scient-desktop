@@ -230,7 +230,7 @@ const provide = <A, E>(
 
 describe("AntigravityProviderStore", () => {
   it.effect(
-    "brings official research plugins to the front before paging and keeps search order",
+    "promotes Discover picks only on the shelf and pages both feeds in provider order",
     () =>
       provide(
         Effect.gen(function* () {
@@ -250,13 +250,13 @@ describe("AntigravityProviderStore", () => {
           });
           for (const preview of [true, false]) {
             const first = yield* store.search({ preview, limit: 1 });
-            expect(first.entries[0]?.name).toBe("scientific-literature");
+            expect(first.entries[0]?.name).toBe(preview ? "scientific-literature" : "alpha");
             inventory.listOutput = "unreadable";
             expect(
               (yield* store.search({ preview, cursor: first.nextCursor! })).entries.map(
                 (x) => x.name,
               ),
-            ).toEqual(["gsheets", "alpha", "canva"]);
+            ).toEqual(["gsheets", preview ? "alpha" : "scientific-literature", "canva"]);
             inventory.listOutput = "[]";
           }
           expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual([

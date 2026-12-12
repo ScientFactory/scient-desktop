@@ -140,9 +140,9 @@ function lookup(index: Index, id: string) {
 
 // Resolve the short list through the existing index. No second full catalog or
 // whole-directory sort on each keystroke. Picks and the remainder share a cursor.
-function* browsePlugins(index: Index, featured: ReadonlySet<string>, preview: boolean) {
+function* browsePlugins(index: Index, featured: readonly Summary[], preview: boolean) {
   const promoted = new Set<CachedPlugin>();
-  for (const [name, remoteId] of codexPicks) {
+  for (const [name, remoteId] of preview ? codexPicks : []) {
     const id = name + "@openai-curated-remote";
     const item = lookup(index, "codex:" + encodeURIComponent(remoteId) + ":" + id);
     if (
@@ -150,17 +150,19 @@ function* browsePlugins(index: Index, featured: ReadonlySet<string>, preview: bo
       item.marketplace !== "openai-curated-remote" ||
       item.plugin.remotePluginId !== remoteId ||
       item.disabledReason ||
-      (preview && item.installed)
+      item.installed
     )
       continue;
     promoted.add(item);
   }
+  for (const listing of featured) {
+    const item = lookup(index, remoteKey(listing));
+    // The installed copy may have claimed the native ID since the directory read.
+    if (item?.plugin === listing.plugin && !item.disabledReason) promoted.add(item);
+  }
   yield* promoted;
-  for (const item of index.values()) {
-    if (promoted.has(item)) continue;
-    if (preview && (item.installed || item.disabledReason || !featured.has(item.plugin.id)))
-      continue;
-    yield item;
+  if (!preview) {
+    for (const item of index.values()) if (!promoted.has(item)) yield item;
   }
 }
 
@@ -256,7 +258,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         readonly at: number;
         readonly catalog: readonly Summary[];
         readonly index: Index;
-        readonly featured: ReadonlySet<string>;
+        readonly featured: readonly Summary[];
         readonly installedAt: number;
         readonly complete: boolean;
       }
@@ -493,9 +495,17 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           if (response?.marketplaceLoadErrors?.length)
             return yield* fail("Codex could not read all its marketplaces.");
           const catalog: Summary[] = [];
+          // Preserve Codex's order. A native ID shared by several publishers
+          // does not say which listing Codex featured.
+          const highlights = new Map<string, Summary | null | undefined>();
+          for (const id of response?.featuredPluginIds ?? []) highlights.set(id, undefined);
           for (const market of response?.marketplaces ?? []) {
-            for (const plugin of market.plugins)
-              catalog.push(compactPlugin(plugin, market.name, market.path, account.planType));
+            for (const plugin of market.plugins) {
+              const listing = compactPlugin(plugin, market.name, market.path, account.planType);
+              catalog.push(listing);
+              if (highlights.has(plugin.id))
+                highlights.set(plugin.id, highlights.get(plugin.id) === undefined ? listing : null);
+            }
           }
           store = {
             key,
@@ -504,7 +514,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             at: now,
             catalog,
             index: new Map(),
-            featured: new Set(response?.featuredPluginIds ?? []),
+            featured: [...highlights.values()].filter((listing) => listing != null),
             installedAt: -Infinity,
             complete: !localOnly,
           };

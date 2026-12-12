@@ -45,6 +45,7 @@ const plugin = (id: string, overrides: Partial<Plugin> = {}): Plugin => ({
 function clientFixture(plugins: ReadonlyArray<Plugin>) {
   const state = {
     plugins,
+    featured: ["featured", "notion"],
     marketplace: "remote",
     account: {
       type: "chatgpt",
@@ -90,7 +91,7 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
             return Effect.succeed({ account: state.account, requiresOpenaiAuth: true });
           case "plugin/list":
             return Effect.succeed({
-              featuredPluginIds: ["featured", "notion"],
+              featuredPluginIds: state.featured,
               marketplaces: [{ name: state.marketplace, plugins: state.plugins }],
               marketplaceLoadErrors: state.incomplete
                 ? [{ marketplacePath: "/bad", message: "bad" }]
@@ -167,7 +168,7 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
 }
 describe("Codex provider store", () => {
   it.effect(
-    "pins exact remote picks ahead of featured rows and pages the complete directory once",
+    "pins exact remote picks only on Discover and keeps ambiguous features out of the lead",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -183,6 +184,7 @@ describe("Codex provider store", () => {
             plugin(id, { remotePluginId }),
           ]);
           fixture.state.marketplace = "openai-curated-remote";
+          fixture.state.featured = [id, "missing", "featured", "featured"];
           const store = yield* makeCodexProviderStore(
             () => Effect.succeed(fixture.client),
             () => Effect.undefined,
@@ -192,11 +194,11 @@ describe("Codex provider store", () => {
             page.entries.map((x) => x.id);
           expect(ids(yield* store.search({ preview: true }))).toEqual([picked, "featured"]);
           const first = yield* store.search({ limit: 1 });
-          expect(ids(first)).toEqual([picked]);
+          expect(ids(first)).toEqual(["featured"]);
           expect(ids(yield* store.search({ cursor: first.nextCursor! }))).toEqual([
-            "featured",
             "codex:other:" + id,
             "scite@openai-curated-remote",
+            picked,
           ]);
           expect(ids(yield* store.search({ query: "zotero" }))).toEqual([
             "codex:other:" + id,
@@ -206,10 +208,37 @@ describe("Codex provider store", () => {
           fixture.state.installedRemoteId = remotePluginId;
           yield* TestClock.adjust("31 seconds");
           expect(ids(yield* store.search({ preview: true }))).toEqual(["featured"]);
-          expect((yield* store.search({})).entries[0]).toMatchObject({ id, installed: true });
+          expect((yield* store.search({})).entries.at(-1)).toMatchObject({ id, installed: true });
           expect(fixture.calls.some((c) => c.method === "plugin/read")).toBe(false);
         }),
       ),
+  );
+
+  it.effect("uses Codex featured order before paging without changing text search", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = clientFixture([plugin("app-a"), plugin("app-b"), plugin("app-c")]);
+        fixture.state.featured = ["app-c", "app-a", "app-c"];
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(fixture.client),
+          () => Effect.undefined,
+        );
+        const first = yield* store.search({ limit: 1 });
+        expect(first.entries[0]?.id).toBe("app-c");
+        expect(
+          (yield* store.search({ cursor: first.nextCursor! })).entries.map((x) => x.id),
+        ).toEqual(["app-a", "app-b"]);
+        expect((yield* store.search({ preview: true })).entries.map((x) => x.id)).toEqual([
+          "app-c",
+          "app-a",
+        ]);
+        expect((yield* store.search({ query: "app" })).entries.map((x) => x.id)).toEqual([
+          "app-a",
+          "app-b",
+          "app-c",
+        ]);
+      }),
+    ),
   );
 
   it.effect("pages and searches a large store through the last featured and installed rows", () =>
@@ -227,10 +256,11 @@ describe("Codex provider store", () => {
         );
         const preview = yield* store.search({ preview: true });
         expect(preview.entries.map((entry) => entry.id)).toEqual(["featured"]);
+        expect((yield* store.search({ limit: 1 })).entries[0]?.id).toBe("featured");
         const page = yield* store.search({ cursor: "19999", limit: 1 });
         expect(page).toMatchObject({ total: 20_002, nextCursor: "20000" });
         const last = yield* store.search({ cursor: page.nextCursor! });
-        expect(last.entries.map((entry) => entry.id)).toEqual(["featured", "tail"]);
+        expect(last.entries.map((entry) => entry.id)).toEqual(["row-19999", "tail"]);
         expect(last.nextCursor).toBeUndefined();
         expect((yield* store.search({ query: "tail" })).entries).toMatchObject([
           { id: "tail", installed: true },

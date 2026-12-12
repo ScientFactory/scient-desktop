@@ -559,10 +559,10 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
             .includes(term),
         ),
     );
-    if (!terms.length)
+    if (input.preview && !terms.length)
       prioritizeStorePicks(
         matching,
-        input.preview === true,
+        true,
         antigravityPicks,
         ({ plugin }) =>
           plugin.marketplace === "antigravity-plugins-official" && plugin.archive !== undefined,
