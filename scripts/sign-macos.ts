@@ -206,6 +206,16 @@ export default async function sign(options: SignOptions): Promise<void> {
   const priorIgnore = configured.ignore;
   await signApplication({
     ...configured,
+    optionsForFile: (file, context) =>
+      file.includes(".credentials.xpc/") || file.endsWith(".credentials.xpc")
+        ? {
+            hardenedRuntime: true,
+            entitlements: NodePath.resolve(
+              import.meta.dirname,
+              "../native/credentials/entitlements.plist",
+            ),
+          }
+        : (configured.optionsForFile?.(file, context) ?? {}),
     // Seal the final receipt without signing the helper a second time.
     ...(NodeFS.existsSync(helper)
       ? {
@@ -220,6 +230,16 @@ export default async function sign(options: SignOptions): Promise<void> {
       : {}),
     batchCodesignCalls: true,
   });
+  const identifier = bundleIdentifier(options.app) + ".credentials";
+  const service = NodePath.join(options.app, "Contents/XPCServices", identifier + ".xpc");
+  const bridge = NodePath.join(options.app, "Contents/Frameworks/ScientCredentials.dylib");
+  if (bundleIdentifier(service) !== identifier)
+    throw new Error("Unexpected Scient Credentials identity.");
+  for (const file of [service, bridge]) {
+    NodeChildProcess.execFileSync("codesign", ["--verify", "--strict", file]);
+    if (signingTeam(file) !== signingTeam(options.app))
+      throw new Error("Scient Credentials signature does not match the app.");
+  }
   verifySignedConversationPreview(options.app);
   verifySignedFilePublication(options.app);
 }

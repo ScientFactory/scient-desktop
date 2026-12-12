@@ -1,0 +1,60 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { assert, it } from "vite-plus/test";
+
+// Interop proof uses ephemeral test data. No macOS account, signed installation
+// or interactive Keychain authorization is necessary.
+it.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "opens a Node vault record in Swift, seals it for Node and rejects a renamed record",
+  () => {
+    const root = NodeURL.fileURLToPath(new URL("../native/credentials/", import.meta.url));
+    const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-native-"));
+    try {
+      const source = NodePath.join(scratch, "main.swift");
+      const run = NodePath.join(scratch, "test-vault");
+      NodeFS.writeFileSync(
+        source,
+        `
+import Foundation
+import CryptoKit
+let input = FileHandle.standardInput.readDataToEndOfFile()
+let key = SymmetricKey(data: input.prefix(32))
+let blob = Data(input.dropFirst(32))
+guard (try? Vault.transform(blob, named:"wrong", with:key, encrypt:false)) == nil else {exit(1)}
+let plain = try Vault.transform(blob, named:"test", with:key, encrypt:false)
+let result = try Vault.transform(plain, named:"test", with:key, encrypt:true)
+FileHandle.standardOutput.write(result)
+`,
+      );
+      NodeChildProcess.execFileSync("/usr/bin/xcrun", [
+        "swiftc",
+        NodePath.join(root, "Vault.swift"),
+        source,
+        "-o",
+        run,
+      ]);
+      const key = NodeCrypto.randomBytes(32);
+      for (const input of [Buffer.alloc(0), NodeCrypto.randomBytes(65536)]) {
+        const nonce = NodeCrypto.randomBytes(12);
+        const cipher = NodeCrypto.createCipheriv("aes-256-gcm", key, nonce);
+        cipher.setAAD(Buffer.from("test"));
+        const data = Buffer.concat([cipher.update(input), cipher.final()]);
+        const output = NodeChildProcess.execFileSync(run, [], {
+          input: Buffer.concat([key, Buffer.from([1]), nonce, cipher.getAuthTag(), data]),
+        });
+        assert.equal(output[0], 1);
+        const open = NodeCrypto.createDecipheriv("aes-256-gcm", key, output.subarray(1, 13));
+        open.setAAD(Buffer.from("test"));
+        open.setAuthTag(output.subarray(13, 29));
+        assert.ok(Buffer.concat([open.update(output.subarray(29)), open.final()]).equals(input));
+      }
+    } finally {
+      NodeFS.rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);

@@ -535,10 +535,27 @@ needed, but ordinary 1Password edits can take up to five minutes to appear.
 
 The store lives in the server, on the machine where agents run.
 
-- A 32-byte master key sits in that machine's keychain via `@napi-rs/keyring` (service
+- A 32-byte master key sits in that machine's keychain (service
   `Scient Accounts`, account derived from the server state directory, so development and installed
   profiles never share an item). A host with no usable keychain (headless Linux, WSL) keeps the key
   in an owner-only file in the secrets directory and reports `protection: "file"`.
+- On macOS 13 or newer a team-signed desktop opens its Keychain vault through
+  **Scient Credentials**, an embedded XPC service. Both peers require the expected
+  signing team and identifier. The service checks the user and parent app before
+  accepting requests. The service keeps the key in memory for that connection.
+  The server still handles decrypted records and enforces account permissions.
+  A transport loss permits one silent reopen after authenticating the existing
+  sentinel. A denied or damaged record never falls back to another store.
+- macOS may ask once when the helper first opens an older item. **Allow** approves
+  this read. **Always Allow** trusts this helper for the item until revoked in
+  Keychain Access. Quit Scient to end the in-memory session. To stop agent use
+  immediately, change access in Accounts & secrets, where you can also review
+  activity. Project and conversation approvals are independent of Keychain access.
+  Scient never asks agents to type or save the Mac login password.
+- The CLI (including `scient restore-model-keys`), older systems and ad hoc builds
+  keep the existing keyring adapter. The on-disk format is unchanged. The
+  [dev identity guide](../operations/local-dev-app.md#one-identity-for-every-dev-app)
+  covers the separate, owner-confirmed import and the limits of file-backed copies.
 - Every stored blob is AES-256-GCM with a fresh 12-byte nonce, and its record name is bound as
   additional authenticated data, so a blob cannot be swapped into another record. One master key
   with per-blob nonces is enough for this threat model; there is no key-per-record wrapping.

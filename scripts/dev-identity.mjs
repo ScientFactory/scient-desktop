@@ -830,6 +830,8 @@ const EMPTY_ACCOUNTS = {
 export function keepLocalAccounts(next, local, copied) {
   if (local === null || typeof local !== "object") return next;
   const merged = { ...next };
+  // An import must never turn agent access back on in a disabled destination.
+  if (local.agentAccess === false) merged.agentAccess = false;
   for (const key of LOCAL_ACCOUNTS_KEYS) {
     if (Object.hasOwn(local, key)) merged[key] = local[key];
   }
@@ -978,7 +980,7 @@ function readTargetVault(stateDir, { replaced = () => false } = {}) {
  */
 export function captureIdentity(
   stateDir,
-  { vaultKey, attempts = CAPTURE_ATTEMPTS, afterRead = () => {} } = {},
+  { vaultKey, transfer, attempts = CAPTURE_ATTEMPTS, afterRead = () => {} } = {},
 ) {
   const secretsDir = NodePath.join(stateDir, "secrets");
   const anchors = () =>
@@ -1008,6 +1010,29 @@ export function captureIdentity(
     }
     afterRead(attempt);
     if (before.join() !== anchors().join()) continue;
+    if (transfer) {
+      // Rewrap an immutable snapshot before the usual reference checks. No
+      // automatic second prompt if this snapshot turns out to be incomplete.
+      if (attempts !== 1) throw new Error("A native transfer must be single use.");
+      const records = Object.create(null);
+      const prefixes = new Map();
+      for (const [file, bytes] of secrets) {
+        const name = file.replace(/\.bin$/u, "");
+        const sentinel = name === VAULT_SENTINEL;
+        // identitySecretNames already excludes conversation-only secret requests.
+        // Keep the native transfer allowlist just as narrow if new sealed families appear.
+        const sealed = bytes[0] === SEALED && name.startsWith("custom-model-");
+        if (!sentinel && !sealed && !(VAULT_RECORD.test(name) && bytes[0] === 1)) continue;
+        const prefix = sentinel || sealed ? 1 : 0;
+        records[name] = bytes.subarray(prefix).toString("base64");
+        prefixes.set(name, bytes.subarray(0, prefix));
+      }
+      const moved = transfer(records, vaultKey);
+      for (const [name, prefix] of prefixes) {
+        if (typeof moved[name] !== "string") throw new Error("Incomplete Accounts transfer.");
+        secrets.set(name + ".bin", Buffer.concat([prefix, Buffer.from(moved[name], "base64")]));
+      }
+    }
     const key = vaultKey ?? secrets.get(`${VAULT_KEY_FILE}.bin`);
     const sentinel = secrets.get(`${VAULT_SENTINEL}.bin`);
     let accounts;
@@ -1117,17 +1142,51 @@ function stageSecrets({
   return written;
 }
 
-function stageSettings({ changes, capture, targetStateDir, sourceDirs, targetDir, fullProfile }) {
+// A locally edited or deleted preference stays local. Record the last source
+// fingerprint, never the value. An older copy without a baseline keeps its edits.
+function preferenceMerge(previous, replace) {
+  const baseline = Object.create(null);
+  const digest = (value) =>
+    NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const merge = (prefix, source, target, skip = new Set()) => {
+    const result = { ...target };
+    for (const [key, value] of Object.entries(source)) {
+      if (skip.has(key) || key === "__proto__") continue;
+      const name = prefix + key;
+      baseline[name] = digest(value);
+      const unchanged = Object.hasOwn(target, key)
+        ? previous?.[name] === digest(target[key])
+        : previous?.[name] === undefined;
+      if (replace || unchanged) result[key] = value;
+    }
+    return result;
+  };
+  return { baseline, merge };
+}
+
+function stageSettings({
+  changes,
+  capture,
+  targetStateDir,
+  sourceDirs,
+  targetDir,
+  fullProfile,
+  preferences,
+}) {
   if (capture.settings === undefined) return;
   const source = rebasePaths(capture.settings, sourceDirs, targetDir);
   const targetPath = NodePath.join(targetStateDir, "settings.json");
-  const next = { ...readJsonObject(targetPath) };
+  const local = readJsonObject(targetPath) ?? {};
+  const next = preferences.merge("server:", source, local, LOCAL_SETTINGS_KEYS);
   const keys = fullProfile
     ? Object.keys(source).filter((key) => !LOCAL_SETTINGS_KEYS.has(key))
     : IDENTITY_SETTINGS_KEYS;
   for (const key of keys) {
     if (Object.hasOwn(source, key)) next[key] = source[key];
     else delete next[key];
+  }
+  for (const key of ["enableAgentBrowserAccess", "enableAgentDeviceAccess"]) {
+    if (local[key] === false) next[key] = false;
   }
   changes.write(targetPath, jsonBytes(next));
 }
@@ -1176,28 +1235,30 @@ function stageConnectors({
 }
 
 /** Profiles the target lacks are added by id; its default stays unless it has none that resolves. */
-function stageClientSettings({ changes, sourceStateDir, targetStateDir, firstStart }) {
+function stageClientSettings({ changes, sourceStateDir, targetStateDir, preferences }) {
   const source = readJsonObject(NodePath.join(sourceStateDir, "client-settings.json"));
   if (source === undefined) return undefined;
   const targetPath = NodePath.join(targetStateDir, "client-settings.json");
-  if (firstStart) {
-    changes.write(targetPath, jsonBytes(source), 0o644);
-    return source;
-  }
   const target = readJsonObject(targetPath) ?? {};
-  const profiles = Array.isArray(target.browserProfiles) ? [...target.browserProfiles] : [];
-  const known = new Set(profiles.map((profile) => profile?.id));
-  for (const profile of Array.isArray(source.browserProfiles) ? source.browserProfiles : []) {
-    if (typeof profile?.id === "string" && !known.has(profile.id)) profiles.push(profile);
+  const index = (values) =>
+    Object.fromEntries(
+      (Array.isArray(values) ? values : [])
+        .filter((p) => typeof p?.id === "string")
+        .map((p) => [p.id, p]),
+    );
+  const merged = preferences.merge("client:", source, target, new Set(["browserProfiles"]));
+  if (Array.isArray(source.browserProfiles) || Array.isArray(target.browserProfiles)) {
+    merged.browserProfiles = Object.values(
+      preferences.merge("profile:", index(source.browserProfiles), index(target.browserProfiles)),
+    );
   }
-  const next = { ...target, browserProfiles: profiles };
   const resolves = (id) =>
-    id === DEFAULT_BROWSER_PROFILE_ID || profiles.some((profile) => profile?.id === id);
-  if (!resolves(target.browserDefaultProfileId) && resolves(source.browserDefaultProfileId)) {
-    next.browserDefaultProfileId = source.browserDefaultProfileId;
-  }
-  changes.write(targetPath, jsonBytes(next), 0o644);
-  return next;
+    id === DEFAULT_BROWSER_PROFILE_ID ||
+    merged.browserProfiles?.some((profile) => profile?.id === id);
+  if (!resolves(merged.browserDefaultProfileId) && resolves(source.browserDefaultProfileId))
+    merged.browserDefaultProfileId = source.browserDefaultProfileId;
+  changes.write(targetPath, jsonBytes(merged), 0o644);
+  return merged;
 }
 
 /** Same bytes BrowserSession hashes: a backslash is escaped, and so is a lone UTF-16 surrogate. */
@@ -1312,7 +1373,7 @@ async function snapshotCookieDatabase(sourcePath, stagingRoot) {
  * Stages website sign-ins for profiles that have no cookie jar yet in the target. A profile the
  * target already signed into keeps its own. Returns the profiles staged and those skipped.
  */
-async function stageWebsiteSignIns({ changes, source, target, profileIds, decrypt }) {
+async function stageWebsiteSignIns({ changes, source, target, profileIds, getDecrypter }) {
   const targetStateDir = NodePath.dirname(target.userData);
   const sourcePartitions = NodePath.join(source.userData, "Partitions");
   let entries;
@@ -1349,7 +1410,25 @@ async function stageWebsiteSignIns({ changes, source, target, profileIds, decryp
       continue;
     }
     try {
-      if (decrypt) decryptCookieDatabase(snapshot.staged, decrypt);
+      if (getDecrypter) {
+        const db = new NodeSqlite.DatabaseSync(snapshot.staged, { readOnly: true });
+        let encrypted;
+        try {
+          encrypted = db
+            .prepare("SELECT 1 FROM cookies WHERE length(encrypted_value) > 0 LIMIT 1")
+            .get();
+        } finally {
+          db.close();
+        }
+        if (encrypted) {
+          const decrypt = await getDecrypter();
+          if (!decrypt) {
+            skipped.push(targetName);
+            continue;
+          }
+          decryptCookieDatabase(snapshot.staged, decrypt);
+        }
+      }
       changes.write(to, NodeFS.readFileSync(snapshot.staged));
     } finally {
       NodeFS.rmSync(snapshot.stagingDir, { recursive: true, force: true });
@@ -1741,6 +1820,12 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
   NodeFS.mkdirSync(targetStateDir, { recursive: true, mode: 0o700 });
   const paths = { sourceDirs: homeStateDirs(home), targetDir: targetStateDir };
 
+  const seededAt = readJsonObject(NodePath.join(home.stateDir, DEV_IDENTITY_MARKER))?.seededAt;
+  const previous = readJsonObject(NodePath.join(targetStateDir, DEV_IDENTITY_MARKER));
+  const preferences = preferenceMerge(
+    previous?.preferences,
+    firstStart || environment[DEV_IDENTITY_ENV] === "replace-preferences",
+  );
   const changes = new StagedChanges(targetStateDir);
   let secrets = [];
   let websites = { copied: [], skipped: [] };
@@ -1753,7 +1838,14 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
     if (protection === "file") {
       secrets = stageSecrets({ changes, capture, sourceKey, targetStateDir, target, ownGrants });
     }
-    stageSettings({ changes, capture, targetStateDir, ...paths, fullProfile: firstStart });
+    stageSettings({
+      changes,
+      capture,
+      targetStateDir,
+      ...paths,
+      fullProfile: firstStart,
+      preferences,
+    });
     stageConnectors({
       changes,
       capture,
@@ -1771,7 +1863,7 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
       changes,
       sourceStateDir: home.stateDir,
       targetStateDir,
-      firstStart,
+      preferences,
     });
     if (firstStart) {
       for (const path of PROFILE_PATHS) {
@@ -1812,6 +1904,9 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
     return { status: "home-busy" };
   }
   const summary = {
+    ...(typeof seededAt === "string" && now().getTime() - Date.parse(seededAt) >= 7 * 86400000
+      ? { lastSeed: seededAt }
+      : {}),
     status: "imported",
     importedAt: now().toISOString(),
     home: home.root,
@@ -1826,8 +1921,8 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
     : [];
   changes.write(
     NodePath.join(targetStateDir, DEV_IDENTITY_MARKER),
-    jsonBytes({ ...summary, importedAccounts }),
-    0o644,
+    jsonBytes({ ...summary, importedAccounts, preferences: preferences.baseline }),
+    0o600,
   );
   changes.commit();
   return summary;
@@ -1844,7 +1939,7 @@ export function describeImport(result) {
         result.websiteProfilesSkipped > 0
           ? ` (${String(result.websiteProfilesSkipped)} busy profile${result.websiteProfilesSkipped === 1 ? "" : "s"} left for next start)`
           : ""
-      }.`;
+      }.${result.lastSeed ? " Last installed import " + result.lastSeed + ". Run pnpm dev:identity refresh to review updates." : ""}`;
     case "no-home":
       return "No dev identity home yet (pnpm dev:identity setup); this dev app starts with its own accounts.";
     case "home-vault-not-portable":
@@ -1997,7 +2092,10 @@ export async function seedDevIdentityHome({
   home = resolveDevIdentityHome(),
   installed = resolveInstalledApp(),
   readKeychain,
+  transfer,
   force = false,
+  refresh = false,
+  replacePreferences = false,
   isRunning = homeAppIsRunning,
 } = {}) {
   const release = acquireHomeLock(home);
@@ -2013,7 +2111,12 @@ export async function seedDevIdentityHome({
     recoverInterruptedCopy(home.stateDir);
     clearStaging(home.stateDir);
     const marker = readJsonObject(NodePath.join(home.stateDir, DEV_IDENTITY_MARKER));
-    if (marker?.seededFrom !== undefined && !force) {
+    if (refresh && marker?.seededFrom !== installed.stateDir) {
+      throw new Error(
+        "Refresh requires an identity seeded from this installation. Use pnpm dev:identity seed for the first import.",
+      );
+    }
+    if (marker?.seededFrom !== undefined && !force && !refresh) {
       throw new Error(
         `The dev identity home was already seeded on ${String(marker.seededAt)}. Pass --force to replace its accounts with the installed app's again.`,
       );
@@ -2021,9 +2124,14 @@ export async function seedDevIdentityHome({
     NodeFS.mkdirSync(home.stateDir, { recursive: true, mode: 0o700 });
 
     const protection = vaultProtection(installed.stateDir);
+    if (refresh && (protection === "none" || protection === "unreadable")) {
+      throw new Error("The installed vault is unavailable. The identity home was left unchanged.");
+    }
     let sourceKey;
     if (protection === "file") {
       sourceKey = readBytes(NodePath.join(installed.stateDir, "secrets", `${VAULT_KEY_FILE}.bin`));
+    } else if (protection === "keychain" && transfer) {
+      sourceKey = NodeCrypto.randomBytes(32);
     } else if (protection === "keychain") {
       const encoded = await readKeychain("Scient Accounts", installed.vaultKeychainAccount);
       if (encoded) sourceKey = Buffer.from(encoded, "base64");
@@ -2033,17 +2141,28 @@ export async function seedDevIdentityHome({
         "The Keychain did not give the installed app's accounts key, so nothing was copied. Run the seed again and click Allow.",
       );
     }
-    const capture = captureIdentity(installed.stateDir, { vaultKey: sourceKey });
+    const capture = captureIdentity(installed.stateDir, {
+      vaultKey: sourceKey,
+      ...(protection === "keychain" && transfer ? { transfer, attempts: 1 } : {}),
+    });
     if (capture === undefined) {
       throw new Error(
         "The installed app kept changing its accounts while they were read; try again.",
       );
     }
-    let cookieSecret = null;
-    for (const item of installed.cookieKeychains) {
-      cookieSecret = await readKeychain(item.service, item.account);
-      if (cookieSecret) break;
-    }
+    let cookieDecrypter;
+    const getDecrypter = async () => {
+      if (cookieDecrypter !== undefined) return cookieDecrypter;
+      for (const item of installed.cookieKeychains) {
+        const secret = await readKeychain(item.service, item.account);
+        if (secret) {
+          cookieDecrypter = makeChromiumCookieDecrypter(secret);
+          return cookieDecrypter;
+        }
+      }
+      cookieDecrypter = null;
+      return null;
+    };
 
     const report = { secrets: 0, websiteProfiles: 0, skipped: [] };
     const paths = { sourceDirs: [installed.stateDir], targetDir: homeServerStateDir(home) };
@@ -2054,6 +2173,12 @@ export async function seedDevIdentityHome({
       if (!(error instanceof TargetVaultError)) throw error;
       throw new Error(`The identity home was left as it was: ${error.message}.`, { cause: error });
     }
+    if (refresh && target.accounts && !capture.accounts)
+      throw new Error("The installed Accounts snapshot is missing. Nothing was replaced.");
+    if (refresh && Array.isArray(marker.importedAccounts)) {
+      target.copied = { ids: new Set(marker.importedAccounts) };
+    }
+    const preferences = preferenceMerge(marker?.preferences, !refresh || replacePreferences);
     const ownGrants = ownOAuthGrants({
       targetStateDir: home.stateDir,
       targetKey: target.key,
@@ -2075,7 +2200,8 @@ export async function seedDevIdentityHome({
         capture,
         targetStateDir: home.stateDir,
         ...paths,
-        fullProfile: true,
+        fullProfile: !refresh,
+        preferences,
       });
       stageConnectors({
         changes,
@@ -2089,14 +2215,15 @@ export async function seedDevIdentityHome({
         changes,
         sourceStateDir: installed.stateDir,
         targetStateDir: home.stateDir,
-        firstStart: true,
+        preferences,
       });
-      for (const path of PROFILE_PATHS) {
-        const from = NodePath.join(installed.stateDir, path);
-        if (exists(from)) changes.copyTree(from, NodePath.join(home.stateDir, path));
-      }
+      if (!refresh)
+        for (const path of PROFILE_PATHS) {
+          const from = NodePath.join(installed.stateDir, path);
+          if (exists(from)) changes.copyTree(from, NodePath.join(home.stateDir, path));
+        }
       const installedEnvironmentId = readEnvironmentId(installed.stateDir);
-      if (installedEnvironmentId !== undefined && cookieSecret) {
+      if (installedEnvironmentId !== undefined) {
         const websites = await stageWebsiteSignIns({
           changes,
           source: { userData: installed.userData, environmentId: installedEnvironmentId },
@@ -2105,27 +2232,31 @@ export async function seedDevIdentityHome({
             environmentId: ensureEnvironmentId(home.stateDir),
           },
           profileIds: browserProfileIds(clientSettings),
-          decrypt: makeChromiumCookieDecrypter(cookieSecret),
+          getDecrypter,
         });
         report.websiteProfiles = websites.copied.length;
         if (websites.skipped.length > 0) {
           report.skipped.push(
-            `website sign-ins for ${String(websites.skipped.length)} profiles the installed app kept writing to`,
+            `website sign-ins for ${String(websites.skipped.length)} profiles that were busy or needed Keychain access`,
           );
         }
       } else {
-        report.skipped.push("website sign-ins (the Keychain did not give the installed app's key)");
+        report.skipped.push("website sign-ins (no installed environment)");
       }
       changes.write(
         NodePath.join(home.stateDir, DEV_IDENTITY_MARKER),
         jsonBytes({
           seededFrom: installed.stateDir,
+          importedAccounts: Array.isArray(capture.accounts?.accounts)
+            ? capture.accounts.accounts.map(accountIdOf).filter((id) => typeof id === "string")
+            : [],
+          preferences: preferences.baseline,
           seededAt: new Date().toISOString(),
           secrets: report.secrets,
           websiteProfiles: report.websiteProfiles,
           skipped: report.skipped,
         }),
-        0o644,
+        0o600,
       );
     } catch (error) {
       changes.abort();
@@ -2237,10 +2368,43 @@ if (isMain) {
   const [command, ...flags] = process.argv.slice(2);
   const repoRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
   const run = async () => {
-    if (command === "seed") {
+    if (
+      command === "refresh" &&
+      flags.some((flag) => !["--apply", "--replace-preferences"].includes(flag))
+    ) {
+      throw new Error("Usage: pnpm dev:identity refresh [--apply] [--replace-preferences]");
+    }
+    if (command === "refresh" && !flags.includes("--apply")) {
+      const home = resolveDevIdentityHome();
+      const installed = resolveInstalledApp();
+      const marker = readJsonObject(NodePath.join(home.stateDir, DEV_IDENTITY_MARKER));
+      const settings = readJsonObject(NodePath.join(installed.stateDir, "settings.json"));
+      const client = readJsonObject(NodePath.join(installed.stateDir, "client-settings.json"));
+      console.log("Last import:", marker?.seededAt ?? "never");
+      if (!marker?.preferences)
+        console.log(
+          "No preference history. Existing settings stay local unless you add --replace-preferences.",
+        );
+      if (flags.includes("--replace-preferences"))
+        console.log("Matching preferences and profile details will be overwritten.");
+      const providers = Object.keys(settings?.providerInstances ?? {}).length;
+      const profiles = browserProfileIds(client).length;
+      console.log(
+        `Installed Scient has ${providers} configured provider${providers === 1 ? "" : "s"} and ${profiles} named browser profile${profiles === 1 ? "" : "s"}.`,
+      );
+      console.log(
+        "Refresh replaces shared providers, models, connectors and matching saved credentials. Existing web sessions stay. Stop the identity app and run pnpm dev:identity refresh --apply to import.",
+      );
+      return;
+    }
+    if (command === "seed" || command === "refresh") {
+      const { transferInstalledRecords } = await import("./dev-identity-transfer.mjs");
       const report = await seedDevIdentityHome({
+        transfer: transferInstalledRecords,
         readKeychain: (service, account) => readKeychainWithKeyring(service, account, repoRoot),
         force: flags.includes("--force"),
+        refresh: command === "refresh",
+        replacePreferences: flags.includes("--replace-preferences"),
       });
       console.log(
         `Seeded the dev identity home from the installed app: ${String(report.secrets)} saved secrets, settings, connectors and website sign-ins for ${String(report.websiteProfiles)} browser profiles.`,
@@ -2271,7 +2435,7 @@ if (isMain) {
       return;
     }
     throw new Error(
-      "Usage: pnpm dev:identity setup [--checkout <path>] [--ref <commit>] | seed [--force] | status",
+      "Usage: pnpm dev:identity setup [--checkout <path>] [--ref <commit>] | seed [--force] | refresh [--apply] [--replace-preferences] | status",
     );
   };
   run().catch((error) => {

@@ -6,6 +6,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { Context, Duration, Effect, Layer, Option, Queue, Redacted, Semaphore } from "effect";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../../config.ts";
+import { bundledMacVault, sessionLost, type OpenMacVault, type VaultCipher } from "./MacVault.ts";
 import { ACCOUNTS_AWAIT_PERSON } from "./awaitPerson.ts";
 import { ClientActivityLeases, leasesLayer, someoneAtWindow } from "./clientLeases.ts";
 
@@ -18,6 +19,7 @@ const KEY_FILE = "accounts-master-key";
 const PERSON_LOOK_GAP = Duration.seconds(1);
 
 export interface AccountKeychain {
+  readonly openNative?: OpenMacVault;
   readonly read: (
     account: string,
   ) => Effect.Effect<Redacted.Redacted<string> | null, AccountsError>;
@@ -43,6 +45,7 @@ export const makeAccountKeychain = Effect.fn("AccountKeychain.make")(function* (
   const backgroundRunning = (yield* ServerConfig).desktopBackgroundRunning === true;
   return {
     ...keychain,
+
     unattendedWaitsForPerson: backgroundRunning && (yield* HostProcess.Platform) !== "win32",
   } satisfies AccountKeychain;
 });
@@ -145,7 +148,16 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
 ) {
   const account = NodeCrypto.createHash("sha256").update(stateDirectory).digest("hex");
   const lock = yield* Semaphore.make(1);
-  let loaded: { key: Redacted.Redacted<Uint8Array>; protection: "keychain" | "file" } | undefined;
+  type Opened = VaultCipher & { protection: "keychain" | "file" };
+  let loaded: Opened | undefined;
+  const localCipher = (
+    key: Redacted.Redacted<Uint8Array>,
+    protection: Opened["protection"],
+  ): Opened => ({
+    protection,
+    encrypt: (name, value) => encryptBlob(key, name, value),
+    decrypt: (name, value) => decryptBlob(key, name, value),
+  });
   // The clients' leases and the host's lock state as they are when the keychain would be read:
   // shared with the background policy, which is built after this vault.
   const leases = yield* Effect.serviceOption(ClientActivityLeases);
@@ -196,6 +208,25 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
             message: ACCOUNTS_AWAIT_PERSON,
           });
         }
+        if (keychain.openNative) {
+          if (!existing) {
+            for (const name of ["accounts-state", "accounts-activity"]) {
+              if (Option.isSome(yield* store.get(name).pipe(Effect.mapError(unavailable))))
+                return yield* unavailable();
+            }
+          }
+          const cipher = yield* keychain.openNative(account, !existing);
+          if (existing) {
+            yield* cipher.decrypt(SENTINEL, sentinel.value.subarray(1));
+          } else {
+            const check = yield* cipher.encrypt(SENTINEL, Redacted.make(new Uint8Array()));
+            yield* store
+              .create(SENTINEL, Uint8Array.from([1, ...check]))
+              .pipe(Effect.mapError(unavailable));
+          }
+          loaded = { ...cipher, protection: "keychain" };
+          return loaded;
+        }
         const read = yield* keychain.read(account).pipe(Effect.result);
         if (protection === "keychain") {
           if (read._tag === "Failure" || read.success === null) return yield* unavailable();
@@ -234,10 +265,20 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
           .create(SENTINEL, Uint8Array.from([selected === "file" ? 0 : 1, ...check]))
           .pipe(Effect.mapError(unavailable));
       }
-      loaded = { key: hidden, protection: selected };
+      loaded = localCipher(hidden, selected);
       return loaded;
     }),
   );
+  // This can reopen only an existing store, without UI. Always authenticate
+  // its sentinel before using the key, including after launchd retires XPC.
+  const resumeNative = Effect.fn("AccountVault.resumeNative")(function* (sentinel: Uint8Array) {
+    if (!keychain.openNative || sentinel[0] !== 1) return false;
+    const resumed = yield* keychain.openNative(account, false, true).pipe(Effect.option);
+    if (Option.isNone(resumed)) return false;
+    yield* resumed.value.decrypt(SENTINEL, sentinel.subarray(1));
+    loaded = { ...resumed.value, protection: "keychain" };
+    return true;
+  });
   // Unattended work opens only a vault set up before; a keychain-protected one only when the
   // keychain allows unattended reads, else nothing is read or written and the next foreground use
   // opens it. It never waits behind another open either.
@@ -259,6 +300,7 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
                 protection = "file";
               } else if (sentinel.value[0] === 1) {
                 if (keychain.unattendedWaitsForPerson) return false;
+                if (keychain.openNative) return yield* resumeNative(sentinel.value);
                 const read = yield* keychain.read(account);
                 if (read === null) return yield* unavailable();
                 key = Buffer.from(Redacted.value(read), "base64");
@@ -269,22 +311,50 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
               if (key.length !== 32) return yield* unavailable();
               const hidden = Redacted.make(key);
               yield* decryptBlob(hidden, SENTINEL, sentinel.value.subarray(1));
-              loaded = { key: hidden, protection };
+              loaded = localCipher(hidden, protection);
               return true;
             }),
           )
           .pipe(Effect.map(Option.getOrElse(() => false))),
   );
+  // A corrupt record is not a disconnect. Retry only a lost transport,
+  // once, under an authenticated session, without opening a dialog.
+  const useSession = Effect.fn("AccountVault.useSession")(function* <A>(
+    operation: (session: Opened) => Effect.Effect<A, AccountsError>,
+  ) {
+    const session = yield* load;
+    const result = yield* operation(session).pipe(Effect.result);
+    if (result._tag === "Success") return result.success;
+    if (result.failure !== sessionLost || !keychain.openNative || session.protection !== "keychain")
+      return yield* result.failure;
+    const next = yield* lock.withPermits(1)(
+      Effect.gen(function* () {
+        if (loaded !== session) return loaded;
+        loaded = undefined;
+        const sentinel = yield* store.get(SENTINEL).pipe(Effect.mapError(unavailable));
+        if (Option.isSome(sentinel)) yield* resumeNative(sentinel.value);
+        return loaded;
+      }),
+    );
+    if (!next) return yield* sessionLost;
+    return yield* operation(next).pipe(
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          if (error === sessionLost && loaded === next) loaded = undefined;
+        }),
+      ),
+    );
+  });
   return AccountVault.of({
     protection: load.pipe(Effect.map((value) => value.protection)),
     openWithoutPrompt,
     unattendedWaitsForPerson: keychain.unattendedWaitsForPerson,
     personArrived,
     encrypt: Effect.fn("AccountVault.encrypt")(function* (name, value) {
-      return yield* encryptBlob((yield* load).key, name, value);
+      return yield* useSession((session) => session.encrypt(name, value));
     }),
     decrypt: Effect.fn("AccountVault.decrypt")(function* (name, blob) {
-      return yield* decryptBlob((yield* load).key, name, blob);
+      return yield* useSession((session) => session.decrypt(name, blob));
     }),
   });
 });
@@ -302,4 +372,16 @@ export const layerWith = (keychain: Effect.Effect<AccountKeychain, never, Server
     }),
   ).pipe(Layer.provide(leasesLayer));
 
-export const layer = layerWith(makeAccountKeychain(nativeKeychain));
+export const layer = layerWith(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig;
+    // The CLI shim runs the same Electron binary without a parent app.
+    const openNative =
+      config.mode === "desktop" && config.desktopBackgroundRunning !== undefined
+        ? yield* bundledMacVault
+        : undefined;
+    return yield* makeAccountKeychain(
+      openNative ? { ...nativeKeychain, openNative } : nativeKeychain,
+    );
+  }),
+);

@@ -1,3 +1,4 @@
+import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -16,6 +17,7 @@ import {
   captureIdentity,
   DEV_IDENTITY_ENV,
   homeIsLocked,
+  keepLocalAccounts,
   DEV_IDENTITY_MARKER,
   describeImport,
   ensurePortableVault,
@@ -627,6 +629,210 @@ describe("seedDevIdentityHome", () => {
     const target = NodePath.join(root, "candidate", "scient-next-dev");
     assert.equal((await importDevIdentity({ targetStateDir: target, home })).status, "imported");
     assert.equal(vaultProtection(target), "file");
+  });
+
+  it("keeps agent access disabled even when replacing other preferences", async () => {
+    assert.equal(
+      keepLocalAccounts({ agentAccess: true }, { agentAccess: false }).agentAccess,
+      false,
+    );
+    const root = scratch();
+    const { home } = makeFileVaultHome(NodePath.join(root, "home"));
+    const targetStateDir = NodePath.join(root, "candidate", "scient-next-dev");
+    const local = NodePath.join(targetStateDir, "settings.json");
+    write(
+      local,
+      JSON.stringify({ enableAgentBrowserAccess: false, enableAgentDeviceAccess: false }),
+    );
+    write(
+      NodePath.join(home.stateDir, "settings.json"),
+      JSON.stringify({ enableAgentBrowserAccess: true, enableAgentDeviceAccess: true }),
+    );
+    await importDevIdentity({
+      targetStateDir,
+      home,
+      environment: { [DEV_IDENTITY_ENV]: "replace-preferences" },
+    });
+    assert.equal(readJson(local).enableAgentBrowserAccess, false);
+    assert.equal(readJson(local).enableAgentDeviceAccess, false);
+  });
+
+  it("rewraps one captured snapshot and leaves a seeded home intact on cancelled refresh", async () => {
+    const root = scratch();
+    const { installed, key } = makeInstalledApp(NodePath.join(root, "installed"));
+    const home = homeAt(NodePath.join(root, "home"));
+    NodeFS.rmSync(NodePath.join(installed.stateDir, "environment-id"));
+    const pending = "secret-request-1234567890abcdef1234567890abcdef";
+    write(
+      NodePath.join(installed.stateDir, "secrets", pending + ".bin"),
+      Buffer.concat([
+        Buffer.from([0xff]),
+        encrypt(key, pending, Buffer.from("only this conversation")),
+      ]),
+    );
+    let calls = 0;
+    const options = {
+      home,
+      installed,
+      isRunning: () => false,
+      readKeychain: () => assert.fail("No Node Keychain request"),
+      transfer: (records, destination) => {
+        calls++;
+        assert.notDeepEqual(destination, key);
+        assert.equal(Object.hasOwn(records, pending), false);
+        assert.equal(Object.keys(records).length, 4);
+        assert.ok(records["accounts-vault"]);
+        return Object.fromEntries(
+          Object.entries(records).map(([name, bytes]) => [
+            name,
+            encrypt(destination, name, decrypt(key, name, Buffer.from(bytes, "base64"))).toString(
+              "base64",
+            ),
+          ]),
+        );
+      },
+    };
+    await seedDevIdentityHome(options);
+    assert.equal(calls, 1);
+    await seedDevIdentityHome({ ...options, refresh: true });
+    assert.equal(calls, 2);
+    assert.equal(
+      NodeFS.existsSync(NodePath.join(home.stateDir, "secrets", pending + ".bin")),
+      false,
+    );
+    assert.equal(vaultProtection(home.stateDir), "file");
+    const before = fingerprint(home.stateDir);
+    await NodeAssert.rejects(
+      seedDevIdentityHome({
+        ...options,
+        refresh: true,
+        transfer: () => {
+          calls++;
+          throw new Error("cancelled");
+        },
+      }),
+      /cancelled/,
+    );
+    assert.equal(calls, 3);
+    assert.equal(fingerprint(home.stateDir), before);
+  });
+
+  it("upgrades a legacy home only on explicit preference replacement and reports stale imports", async () => {
+    const root = scratch();
+    const { installed, readKeychain } = makeInstalledApp(NodePath.join(root, "installed"));
+    const home = homeAt(NodePath.join(root, "home"));
+    const options = { home, installed, readKeychain, isRunning: () => false };
+    await NodeAssert.rejects(seedDevIdentityHome({ ...options, refresh: true }), /seeded/);
+    await seedDevIdentityHome(options);
+    const marker = NodePath.join(home.stateDir, DEV_IDENTITY_MARKER);
+    write(
+      marker,
+      JSON.stringify({ seededFrom: installed.stateDir, seededAt: "2020-01-01T00:00:00Z" }),
+    );
+    const targetStateDir = NodePath.join(root, "old", "scient-next-dev");
+    assert.match(
+      describeImport(await importDevIdentity({ targetStateDir, home })),
+      /dev:identity refresh/,
+    );
+    const client = NodePath.join(home.stateDir, "client-settings.json");
+    write(
+      NodePath.join(installed.stateDir, "client-settings.json"),
+      JSON.stringify({ language: "fr" }),
+    );
+    await seedDevIdentityHome({ ...options, refresh: true });
+    assert.equal(readJson(client).language, "en");
+    await seedDevIdentityHome({ ...options, refresh: true, replacePreferences: true });
+    assert.equal(readJson(client).language, "fr");
+    const candidateMarker = NodePath.join(targetStateDir, DEV_IDENTITY_MARKER);
+    write(candidateMarker, JSON.stringify({ status: "imported" }));
+    const candidate = NodePath.join(targetStateDir, "client-settings.json");
+    await importDevIdentity({ targetStateDir, home });
+    assert.equal(readJson(candidate).language, "en");
+    await importDevIdentity({
+      targetStateDir,
+      home,
+      environment: { [DEV_IDENTITY_ENV]: "replace-preferences" },
+    });
+    assert.equal(readJson(candidate).language, "fr");
+  });
+
+  it("only asks for Safe Storage for missing jars with encrypted cookies", async () => {
+    const root = scratch();
+    const { installed, readKeychain } = makeInstalledApp(NodePath.join(root, "installed"));
+    const home = homeAt(NodePath.join(root, "home"));
+    const calls = [];
+    const options = {
+      home,
+      installed,
+      isRunning: () => false,
+      readKeychain: async (service, account) => {
+        calls.push(service);
+        return readKeychain(service, account);
+      },
+    };
+    await seedDevIdentityHome(options);
+    assert.ok(calls.includes("scient-next Safe Storage"));
+    calls.length = 0;
+    await seedDevIdentityHome({ ...options, force: true });
+    assert.deepEqual(calls, ["Scient Accounts"]);
+    NodeFS.rmSync(NodePath.join(installed.stateDir, "environment-id"));
+    calls.length = 0;
+    await seedDevIdentityHome({ ...options, force: true });
+    assert.deepEqual(calls, ["Scient Accounts"]);
+  });
+
+  it("refreshes providers, saved passwords and unchanged preferences, keeping candidate edits", async () => {
+    const root = scratch();
+    const { installed, readKeychain, key } = makeInstalledApp(NodePath.join(root, "installed"));
+    const home = homeAt(NodePath.join(root, "home"));
+    const options = { home, installed, readKeychain, isRunning: () => false };
+    const target = NodePath.join(root, "candidate", "scient-next-dev");
+    const server = NodePath.join(installed.stateDir, "settings.json");
+    const client = NodePath.join(installed.stateDir, "client-settings.json");
+    write(
+      server,
+      JSON.stringify({ defaultTheme: "light", providerInstances: { p: { enabled: true } } }),
+    );
+    write(
+      client,
+      JSON.stringify({ language: "en", zoom: 1, browserProfiles: [{ id: "p", name: "Old" }] }),
+    );
+    await seedDevIdentityHome(options);
+    await importDevIdentity({ targetStateDir: target, home });
+    const local = NodePath.join(target, "client-settings.json");
+    write(local, JSON.stringify({ ...readJson(local), zoom: 2 }));
+    write(
+      client,
+      JSON.stringify({ language: "fr", zoom: 3, browserProfiles: [{ id: "p", name: "New" }] }),
+    );
+    write(
+      server,
+      JSON.stringify({ defaultTheme: "dark", providerInstances: { q: { enabled: true } } }),
+    );
+    const name = "accounts-value-33333333-3333-4333-8333-333333333333";
+    write(
+      NodePath.join(installed.stateDir, "secrets", name + ".bin"),
+      encrypt(key, name, Buffer.from("rotated")),
+    );
+    const before = fingerprint(installed.stateDir);
+    await seedDevIdentityHome({ ...options, refresh: true });
+    await importDevIdentity({ targetStateDir: target, home });
+    assert.deepEqual(readJson(local), {
+      language: "fr",
+      zoom: 2,
+      browserProfiles: [{ id: "p", name: "New" }],
+    });
+    assert.deepEqual(readJson(NodePath.join(target, "settings.json")), readJson(server));
+    const folder = NodePath.join(target, "secrets");
+    assert.equal(
+      decrypt(
+        NodeFS.readFileSync(NodePath.join(folder, "accounts-master-key.bin")),
+        name,
+        NodeFS.readFileSync(NodePath.join(folder, name + ".bin")),
+      ).toString(),
+      "rotated",
+    );
+    assert.equal(fingerprint(installed.stateDir), before);
   });
 
   it("refuses while the home app runs, and a second seed without --force", async () => {

@@ -1,0 +1,94 @@
+import { describe, expect, it } from "@effect/vitest";
+import { AccountsError } from "@t3tools/contracts";
+import { Effect, Redacted } from "effect";
+import { decryptBlob, encryptBlob, makeAccountVault } from "./AccountVault.ts";
+import { memoryStore, noKeychain, syntheticValue } from "./Accounts.testkit.ts";
+import { sessionLost, type OpenMacVault } from "./MacVault.ts";
+
+describe("desktop credential service", () => {
+  const denied = () => Effect.fail(new AccountsError({ reason: "unavailable", message: "Denied" }));
+  const material = () => Redacted.make(new TextEncoder().encode(syntheticValue()));
+  const cipher = (key: Redacted.Redacted<Uint8Array>) => ({
+    encrypt: (name: string, value: Redacted.Redacted<Uint8Array>) => encryptBlob(key, name, value),
+    decrypt: (name: string, value: Uint8Array) => decryptBlob(key, name, value),
+  });
+
+  it.effect(
+    "opens the original Keychain sentinel without exporting a key and recovers after disconnect",
+    () =>
+      Effect.gen(function* () {
+        const { store, blobs } = memoryStore();
+        const key = Redacted.make(new Uint8Array(32).fill(37));
+        const check = yield* encryptBlob(key, "accounts-vault", Redacted.make(new Uint8Array()));
+        blobs.set("accounts-vault", Uint8Array.from([1, ...check]));
+        let opens = 0;
+        let connected = true;
+        let silentOpens = 0;
+        let approved = false;
+        const openNative: OpenMacVault = (account, create, silent) => {
+          expect(account).toMatch(/^[0-9a-f]{64}$/u);
+          expect(create).toBe(false);
+          if (silent) {
+            silentOpens++;
+            if (!approved) return denied();
+            connected = true;
+          } else opens++;
+          const implementation = cipher(key);
+          return Effect.succeed({
+            ...implementation,
+            encrypt: (name, value) =>
+              connected ? implementation.encrypt(name, value) : Effect.fail(sessionLost),
+          });
+        };
+        const vault = yield* makeAccountVault(store, "/synthetic", { ...noKeychain, openNative });
+        expect(yield* vault.openWithoutPrompt).toBe(false);
+        expect(opens).toBe(0);
+        expect(silentOpens).toBe(1);
+        const value = material();
+        const blob = yield* vault.encrypt("record", value);
+        expect(yield* vault.openWithoutPrompt).toBe(true);
+        expect(Redacted.value(yield* vault.decrypt("record", blob))).toEqual(Redacted.value(value));
+        yield* vault.decrypt("wrong-name", blob).pipe(Effect.flip);
+        expect(yield* vault.openWithoutPrompt).toBe(true);
+        expect(silentOpens).toBe(1);
+        connected = false;
+        approved = true;
+        const after = yield* vault.encrypt("record", value);
+        expect(Redacted.value(yield* vault.decrypt("record", after))).toEqual(
+          Redacted.value(value),
+        );
+        expect(silentOpens).toBe(2);
+        expect(opens).toBe(1);
+        connected = false;
+        approved = false;
+        yield* vault.encrypt("record", value).pipe(Effect.flip);
+        expect(yield* vault.openWithoutPrompt).toBe(false);
+        expect(opens).toBe(1);
+        connected = true;
+        expect(yield* vault.protection).toBe("keychain");
+        expect(opens).toBe(2);
+        expect(blobs.has("accounts-master-key")).toBe(false);
+      }),
+  );
+
+  it.effect("never downgrades a refused creation or replaces an orphaned vault", () =>
+    Effect.gen(function* () {
+      const { store, blobs } = memoryStore();
+      let calls = 0;
+      const vault = yield* makeAccountVault(store, "/synthetic", {
+        ...noKeychain,
+        openNative: (_, create) => {
+          expect(create).toBe(true);
+          calls++;
+          return denied();
+        },
+      });
+      yield* vault.protection.pipe(Effect.flip);
+      expect(blobs.size).toBe(0);
+      blobs.set("accounts-state", new Uint8Array([1]));
+      yield* vault.protection.pipe(Effect.flip);
+      expect(calls).toBe(1);
+      expect([...blobs.keys()]).toEqual(["accounts-state"]);
+    }),
+  );
+});

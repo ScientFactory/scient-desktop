@@ -13,6 +13,7 @@ import {
   SCIENT_DEV_APP_ENV_FILE_ENV,
   SCIENT_DEV_APP_PID_FILE_ENV,
 } from "./dev-app-process.mjs";
+import { buildCredentials, credentialsRevision } from "./build-credentials.mjs";
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 import {
   macConversationDocumentTypes,
@@ -668,6 +669,7 @@ function buildMacLauncher(electronBinaryPath) {
 
   const expectedMetadata = {
     launcherVersion: LAUNCHER_VERSION,
+    credentials: isDevelopment && signingIdentity !== "-" ? credentialsRevision() : undefined,
     sourceAppBundlePath,
     sourceAppMtimeMs: NodeFS.statSync(sourceAppBundlePath).mtimeMs,
     iconMtimeMs: NodeFS.statSync(iconPath).mtimeMs,
@@ -713,6 +715,14 @@ function buildMacLauncher(electronBinaryPath) {
     if (isDevelopment) {
       writeDevelopmentBootstrapEnvironment();
       writeDevelopmentBootstrap(stagedAppBundlePath);
+      if (signingIdentity && signingIdentity !== "-") {
+        buildCredentials(
+          NodePath.join(stagedAppBundlePath, "Contents"),
+          // oxlint-disable-next-line t3code/no-global-process-runtime -- Match the local development Electron build.
+          NodeOS.arch(),
+          APP_BUNDLE_ID,
+        );
+      }
       signDevelopmentAppBundle(stagedAppBundlePath, signingIdentity ?? "-");
     }
     if (!isDevelopment) signMacLauncherBundle(stagedAppBundlePath);
