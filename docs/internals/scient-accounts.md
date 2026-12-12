@@ -2230,9 +2230,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   It uses the same browser permissions, pacing and PDF checks, with credential entry disabled.
   Terms and human checks still pause that publisher in the affected profile. If the university
   picker itself returns after verification, its papers wait for the person once.
-  A paper asked for the Library is filed on its
-  Sources record after it is saved (see [Scient Sources](scient-sources.md)); the queue item then
-  carries its `sourceId` and the PDF's `version`.
+  Agent downloads go to `papers/` and, with write access, to the [Library](scient-sources.md)
+  by default. Set `addToLibrary: false` per paper to save only the file. After filing,
+  the queue item carries the record's `sourceId` and the PDF's `version`.
   JAMA's `/crawlprevention/governor` is a human check even when the server returns HTTP 200.
   A linked AsPredicted preregistration does not supply the article PDF.
   NEJM SAML legal-consent forms produce a `terms` request, distinct from a bot check.

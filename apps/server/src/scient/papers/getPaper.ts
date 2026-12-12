@@ -110,7 +110,7 @@ interface AgentPaperAsked {
 }
 
 const NO_LIBRARY_ACCESS =
-  "This conversation may not change the Library, so the PDF was only saved.";
+  "This conversation may save PDFs in papers/ but cannot change the Library.";
 
 /** An agent's paper as the queue takes it: Library work needs the Sources write grant. */
 export const askedForLibrary = Effect.fn("Papers.askedForLibrary")(function* (
@@ -118,9 +118,8 @@ export const askedForLibrary = Effect.fn("Papers.askedForLibrary")(function* (
   input: AgentPaperAsked,
 ) {
   const { addToLibrary, sourceId, ...paper } = input;
-  const wanted = addToLibrary === true || sourceId !== undefined;
+  if (addToLibrary === false) return { asked: paper };
   const invocation = yield* AgentInvocationContext;
-  if (!wanted) return { asked: paper };
   if (!invocation.capabilities.has("sources:write"))
     return { asked: paper, note: NO_LIBRARY_ACCESS };
   if (sourceId === undefined) return { asked: { ...paper, library: true } };

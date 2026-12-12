@@ -521,8 +521,9 @@ agent asked. What an agent's papers may use is decided each time one is tried, f
 conversation's access in **Settings → Accounts & secrets**: a university it may not use is
 skipped, and its papers say "this conversation may not use …" until you allow it there. Many university licences forbid systematic
 downloading, so how many papers you fetch is your call. Scient saves only a PDF that is the paper,
-in the project's `papers` folder, and never fetches one twice. Papers an agent gets for your
-library also go on their source in the [Library](sources.md), which is added when missing.
+in the project's `papers` folder. By default, agents with permission to change your
+[Library](sources.md) also attach the PDF to its source, adding the source if needed.
+Ask for files only to skip the Library.
 
 A paper tries the university that last delivered from that publisher, else the one you signed in to
 most recently, and at most one other. **Get PDF** says at the button how it went: attached (naming

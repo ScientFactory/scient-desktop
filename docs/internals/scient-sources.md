@@ -2393,9 +2393,11 @@ Sources MCP toolkit:
   `scient_sources_get` returns the kept revisions with who saved each and which
   fields changed.
 
-Paper downloads reach the store through `paperIntake.ts`. A `scient_paper_get`
-or `scient_papers_queue` request with `addToLibrary` (or `sourceId`) needs the
-`sources:write` grant; without it the PDF is only saved and the result says so.
+Paper downloads reach the store through `paperIntake.ts`. By default, `scient_paper_get`
+and each item in `scient_papers_queue` save the PDF in `papers/` and file it in the
+Library. A `sourceId` targets an existing record. Set `addToLibrary: false` for a file
+only, even with a `sourceId`. Without `sources:write`, Scient saves only the file
+and tells the agent when it could not file a requested paper.
 From a client connection, `accounts.papers.getForSource` and an
 `accounts.papers.request` with any `source` or `library` paper need
 `orchestration:operate` on top of `settings:write`, the same grant as the other
