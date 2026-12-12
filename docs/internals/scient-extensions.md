@@ -21,6 +21,13 @@ matching name or website). The store shelves and category store lists hide those
 entries. Google's account apps remain in the account layer; Scient does not add
 Google's official MCP servers.
 
+Store headings name the marketplace. The labels beside them identify available
+agents. Shelves and categories check the visible entries after filtering.
+Scient Agent needs a compatible build and matching plugin home to share
+installed plugins. The Codex Store says “some plugins” because bundled plugins
+require Codex and remote listings need remote plugin support. Antigravity
+plugins run in Antigravity.
+
 A service several agents' stores list (Stripe in Claude's, Codex's and
 Antigravity's) is one row on a category page, in the first store's section
 (`areStoreTwins`: the same name once case and punctuation go, and the same site

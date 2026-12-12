@@ -16763,7 +16763,16 @@
   "4b4f2abe09e6fc61": "Decrease Git fetch interval",
   "77b6d6c4da179db9": "Git fetch interval in seconds",
   "5211c9a084b5167e": "Increase Git fetch interval",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ff4ad0fdb7121f7d": "Decrease provider health interval",
   "87d58280a7c49e0e": "Provider health interval in seconds",
   "7c02954ce7ad1812": "Increase provider health interval",
@@ -26920,7 +26929,6 @@
   "0d57177cac990174": "No tools reported.",
   "c8721d008e2342a3": "Makes changes",
   "85308c9317c0d751": "No description provided.",
-  "a58bb693b1c4a283": ["From ", ["name"], "’s store"],
   "aac00ffe2a70d162": "More categories",
   "d9bf051ddbc96212": "Built into Scient",
   "189f0ba3e3edc4ca": "Search results",
@@ -26932,7 +26940,6 @@
   "0063b71079751d2d": ["Checking ", ["name"], "’s store…"],
   "d264bd24c7446152": ["Could not read ", ["name"], "’s store."],
   "e16a5cb36cc01372": "Some plugin stores could not be read.",
-  "44da14d5d5b11053": "Codex, and Scient Agent through ChatGPT apps",
   "5ba54ed271c6aa64": "Scient’s picks",
   "ee146aace44e5da8": "From your agents’ stores",
   "67a49122dfff3f0e": "Search this category",
@@ -27297,10 +27304,6 @@
   "c18827d184b19ca5": "Add key",
   "0b7491cd089b45b5": "Adding store…",
   "3e1125e0e66db057": "Add Claude Code's store",
-  "60b330d6c0b5f65c": "Plugins",
-  "ff07d2278dfd209b": "Plugins for Claude and Scient Agent",
-  "4ac080d4d65e6ed3": "From the Codex store",
-  "b07d43804b0f899e": "From the Antigravity Marketplace",
   "0eaff39ddd09585f": "Loading plugin…",
   "3b4d3bb6d9aed14d": "Publisher",
   "088f1b1f217a6636": "Catalog",
@@ -27359,6 +27362,10 @@
     },
     "."
   ],
+  "fde44dfe718cc151": "Claude Code Marketplace",
+  "704df48467c4cecf": "Codex Store",
+  "b24b727600d9f37f": "Antigravity Marketplace",
+  "55a6d946045c68e7": "Scient Agent (some plugins)",
   "290bb66b2857c952": [
     ["developer"],
     " makes this plugin, not Google. It can run its own code and connect to ",
@@ -27642,6 +27649,7 @@
   "286a9debadaa786d": "Uses Claude Code's plugin format",
   "00c14545d6897c76": "Open in ChatGPT",
   "4a571fe31c6fdc14": "Manage on claude.ai",
+  "60b330d6c0b5f65c": "Plugins",
   "843484a3e741cc61": "Access",
   "3c491c7066b26089": "Hosting",
   "f1e1dc74eb233c16": "Plan",

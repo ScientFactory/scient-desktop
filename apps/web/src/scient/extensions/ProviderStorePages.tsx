@@ -6,7 +6,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
@@ -34,6 +34,7 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
+import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { storeMatches } from "./extensionsView";
 import { isAccountServiceStoreEntry, storeEntryAudience } from "./accountServices";
 import { StoreEntryAgents } from "./ServiceAgents";
@@ -72,15 +73,15 @@ function StoreList({
   providers,
   query,
   preview,
-  title,
+  kind,
 }: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly query: string;
   readonly preview: boolean;
-  /** A preview shelf's heading, linking to the full store. */
-  readonly title?: string;
+  readonly kind: ProviderStoreEntry["kind"];
 }) {
   const gt = useGT();
+  const title = storeTitle(kind, useMessages());
   const { environmentId, providers: allProviders, catalog } = useExtensionsEnvironment();
   const connectors = catalog?.sections.flatMap((section) => section.entries) ?? [];
   const registry = useContext(RegistryContext);
@@ -157,6 +158,7 @@ function StoreList({
   const loading = pages.some(({ result }) => AsyncResult.isInitial(result));
   const empty = !loading && rows.length === 0 && messages.length === 0;
   if (preview && empty && addStoreTo === undefined) return null;
+  const visible = preview ? rows.slice(0, 6) : rows;
   const contents = (
     <>
       {loading && rows.length === 0 ? (
@@ -190,8 +192,8 @@ function StoreList({
         </Button>
       ) : null}
       <ActionFeedback feedback={lock.feedback} />
-      <ExtensionGrid label={title ?? gt`Plugins`}>
-        {(preview ? rows.slice(0, 6) : rows).map(({ provider, entry }) => (
+      <ExtensionGrid label={title}>
+        {visible.map(({ provider, entry }) => (
           <ExtensionRow
             key={`${entry.kind}:${entry.id}`}
             target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
@@ -226,9 +228,10 @@ function StoreList({
       ) : null}
     </>
   );
-  if (title === undefined) return contents;
+  if (!preview) return contents;
   return (
     <ExtensionsSection
+      action={<StoreCompatibility kind={kind} sources={providers} rows={visible} />}
       title={
         <Link
           to="/settings/extensions/store/$instanceId"
@@ -246,42 +249,13 @@ function StoreList({
 }
 
 export function ProviderStoreShelves({ query = "" }: { readonly query?: string }) {
-  const gt = useGT();
   const { providers } = useExtensionsEnvironment();
-  const shared = storeProviders(providers, "shared");
-  const codex = storeProviders(providers, "codex");
-  const antigravity = storeProviders(providers, "antigravity");
-  return (
-    <>
-      {shared.length ? (
-        <StoreList
-          key={`shared:${query}`}
-          title={gt`Plugins for Claude and Scient Agent`}
-          providers={shared}
-          query={query}
-          preview
-        />
-      ) : null}
-      {codex.length ? (
-        <StoreList
-          key={`codex:${query}`}
-          title={gt`From the Codex store`}
-          providers={codex}
-          query={query}
-          preview
-        />
-      ) : null}
-      {antigravity.length ? (
-        <StoreList
-          key={`antigravity:${query}`}
-          title={gt`From the Antigravity Marketplace`}
-          providers={antigravity}
-          query={query}
-          preview
-        />
-      ) : null}
-    </>
-  );
+  return (["shared", "codex", "antigravity"] as const).map((kind) => {
+    const targets = storeProviders(providers, kind);
+    return targets.length ? (
+      <StoreList key={kind + ":" + query} kind={kind} providers={targets} query={query} preview />
+    ) : null;
+  });
 }
 
 function Store({ instanceId }: { readonly instanceId: string }) {
@@ -301,17 +275,21 @@ function Store({ instanceId }: { readonly instanceId: string }) {
       : provider.driver === "codex" || provider.driver === "antigravity"
         ? [provider]
         : storeProviders(providers, "shared");
-  const title =
+  const kind =
     provider?.driver === "codex"
-      ? gt`From the Codex store`
+      ? "codex"
       : provider?.driver === "antigravity"
-        ? gt`From the Antigravity Marketplace`
-        : gt`Plugins for Claude and Scient Agent`;
+        ? "antigravity"
+        : "shared";
+  const title = storeTitle(kind, useMessages());
   useRememberListPage(title);
   return (
     <>
       <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
-      <ExtensionsSection title={title}>
+      <ExtensionsSection
+        title={title}
+        action={<StoreCompatibility kind={kind} sources={targets} />}
+      >
         <Input
           aria-label={gt`Search plugins`}
           placeholder={gt`Search plugins`}
@@ -345,7 +323,7 @@ function Store({ instanceId }: { readonly instanceId: string }) {
         ) : null}
         <ActionFeedback feedback={lock.feedback} />
         {provider ? (
-          <StoreList key={query} providers={targets} query={query} preview={false} />
+          <StoreList key={query} kind={kind} providers={targets} query={query} preview={false} />
         ) : (
           <MutedLine>
             <T>This agent is no longer available.</T>
