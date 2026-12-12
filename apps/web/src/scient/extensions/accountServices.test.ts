@@ -5,8 +5,10 @@ import {
   ACCOUNT_SERVICES,
   accountServiceAudience,
   accountServiceForApp,
+  accountServicePlugin,
   installedAccountServices,
   accountServiceRoutes,
+  serviceInventoryRead,
   isAccountRoute,
   isAccountServiceStoreEntry,
   nextAccountServiceStep,
@@ -441,4 +443,68 @@ describe("account services", () => {
       isAccountServiceStoreEntry(entry("figma@antigravity-plugins-partners", "figma", "Figma")),
     ).toBe(false);
   });
+});
+
+it("requires evidence from the relevant field before offering setup", () => {
+  const missing = { ...codex, mcpServers: [] };
+  const store = service("imessage");
+  const routes = accountServiceRoutes(
+    store,
+    [missing, { ...claude(false), plugins: [] }],
+    serviceInventoryRead("partial"),
+  );
+  expect(routes.map((route) => route.state)).toEqual(["unavailable", "add"]);
+  expect(nextAccountServiceStep(routes)?.family).toBe("claude-store");
+  expect(accountServiceRoutes(store, [missing], serviceInventoryRead("checking"))[0]?.state).toBe(
+    "checking",
+  );
+  const gmailRoutes = accountServiceRoutes(
+    gmail,
+    [{ ...codex, plugins: [] }, claude(true)],
+    serviceInventoryRead("partial"),
+  );
+  expect(gmailRoutes.map((route) => route.state)).toEqual(["unavailable", "connected"]);
+  expect(nextAccountServiceStep(gmailRoutes)).toBeUndefined();
+  expect(
+    accountServiceRoutes(
+      gmail,
+      [{ ...codex, mcpServers: [], plugins: [] }],
+      serviceInventoryRead("error"),
+    )[0]?.state,
+  ).toBe("unavailable");
+  expect(
+    accountServiceRoutes(
+      gmail,
+      [{ ...codex, mcpServers: [], plugins: [] }],
+      serviceInventoryRead("partial"),
+    )[0]?.state,
+  ).toBe("connect");
+});
+
+it("folds only an unambiguous account wrapper whose exact plugin is reachable", () => {
+  const app = { id: gmail.chatgptAppId!, name: "Gmail", connected: true, enabled: true };
+  const plugin = {
+    name: "gmail",
+    id: "gmail@store",
+    source: "remote" as const,
+    enabled: true,
+    apps: [app],
+  };
+  const locate = (...plugins: NonNullable<ServerProvider["plugins"]>) =>
+    accountServicePlugin({ ...codex, plugins }, gmail);
+  expect(locate(plugin)?.id).toBe(plugin.id);
+  expect(locate({ ...plugin, displayName: "Mail tools" })).toBeUndefined();
+  expect(locate({ ...plugin, apps: [app, { ...app, id: "another" }] })).toBeUndefined();
+  expect(locate({ ...plugin, apps: [{ ...app, id: "unrelated" }] })).toBeUndefined();
+  expect(locate(plugin, { ...plugin, id: "gmail@other" })).toBeUndefined();
+  expect(locate()).toBeUndefined();
+  expect(
+    isAccountServiceStoreEntry({
+      ...plugin,
+      kind: "codex",
+      displayName: "Mail tools",
+      name: "tools",
+      apps: [app, { ...app, id: "another" }],
+    }),
+  ).toBe(false);
 });

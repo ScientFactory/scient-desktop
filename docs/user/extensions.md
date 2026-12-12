@@ -26,8 +26,9 @@ extensions.
 - **Installed** lists what this environment already has, grouped by who manages
   it.
 
-Select a service, plugin or app to open its page. Its back link returns to the list you opened it
-from.
+Select a service, plugin or app to open its page. Use the back link to return to
+the same place in the list, with your search, filters and expanded results intact.
+In **Installed**, choose **Show all** to see more than the first 24 items in **Yours**.
 
 To give your agents access to your messages, see [Link WhatsApp as a device](./whatsapp.md).
 
@@ -162,6 +163,10 @@ its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
 Accounts & secrets, with **Sign in** or **Manage**, until it works again.
 
+In a chat, choose **Retry** beside a service to see the result there.
+**Reachable** means the service answered. The current session may still need
+to restart before it can use the service. **Manage** opens that service's settings.
+
 - **Use with agents** turns the service on or off for every agent.
 - **Agents** chooses **All agents** or **Selected agents**. With selected
   agents, turn each agent on or off in the list below. An agent you add later
@@ -252,10 +257,15 @@ servers that each agent manages in its own configuration. Scient lists them so
 you can see everything in one place, but the agent remains in charge. Project-scoped
 items include all known projects in the selected environment, even projects you have
 not opened recently. The list reports when inventory is still being checked or could
-not be fully read.
+not be fully read. If an agent shows **Unavailable** on a service page, choose
+**Check again** to refresh its status.
 **Uninstall** and **Sign in** appear only where that agent allows Scient to do
-them. A section shows six items at first; use **Show all** in its header to see
-the rest.
+them. When a plugin needs you to sign in, look for **Sign in** beside its server
+on the plugin page or in **Installed**.
+If the agent leaves out which plugin owns a server, use the server row in **Installed**.
+
+If a service and its Codex plugin share a row, open the service and choose
+**Manage plugin** under Codex to see its skills and settings.
 
 ## Plugins for Claude and Scient Agent
 
@@ -291,8 +301,8 @@ disabled-source settings still apply.
 ## Codex apps and Claude connectors
 
 **From the Codex store** needs a Codex instance signed in with ChatGPT.
-Discover shows featured and installed apps; search finds others, and the
-heading opens the full searchable store. Apps that duplicate Scient's curated
+Discover highlights apps you can add. Search also finds installed Codex plugins
+and marks them **Added**. Select the store heading to browse the full store. Apps that duplicate Scient's curated
 services appear through the wider Scient version in Discover.
 
 On an app's page, choose **Install in Codex**, then **Connect <app>** when

@@ -22990,7 +22990,6 @@
   "ecc76bbd8a7fa124": "Upptäck",
   "c136813370b18a00": "Bläddra bland alla MCP-servrar",
   "11d1bcee559817f3": "Kontrollen misslyckades",
-  "547bc46f82a2583e": [["name"], " är ansluten"],
   "58b763f7ada673d0": [
     "Anslutna tjänster: ",
     ["connected"],
@@ -31767,5 +31766,6 @@
   "d2bf9b78267c75b2": "Kan använda agenten",
   "a4d4493a55cabc22": "Utgången",
   "52b719b657758475": [["days"], " d kvar"],
-  "3e1bcc9fd9c2e5e5": "Kunde inte nå servern. Försök igen."
+  "3e1bcc9fd9c2e5e5": "Kunde inte nå servern. Försök igen.",
+  "88eaa4025361c250": "Hantera insticksprogram"
 }

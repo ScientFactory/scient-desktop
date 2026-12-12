@@ -23909,7 +23909,6 @@
   "ecc76bbd8a7fa124": "Entdecken",
   "c136813370b18a00": "Alle MCP-Server durchsuchen",
   "11d1bcee559817f3": "Prüfung fehlgeschlagen",
-  "547bc46f82a2583e": [["name"], " ist verbunden"],
   "58b763f7ada673d0": [
     "Verbundene Dienste: ",
     ["connected"],
@@ -32872,5 +32871,6 @@
   "d2bf9b78267c75b2": "Kann den Agenten verwenden",
   "a4d4493a55cabc22": "Abgelaufen",
   "52b719b657758475": ["Noch ", ["days"], " T."],
-  "3e1bcc9fd9c2e5e5": "Der Server konnte nicht erreicht werden. Versuche es erneut."
+  "3e1bcc9fd9c2e5e5": "Der Server konnte nicht erreicht werden. Versuche es erneut.",
+  "88eaa4025361c250": "Plugin verwalten"
 }

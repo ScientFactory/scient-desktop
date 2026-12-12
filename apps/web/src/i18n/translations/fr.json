@@ -23562,7 +23562,6 @@
   "ecc76bbd8a7fa124": "Découvrir",
   "c136813370b18a00": "Parcourir tous les serveurs MCP",
   "11d1bcee559817f3": "Échec de la vérification",
-  "547bc46f82a2583e": [["name"], " est connecté"],
   "58b763f7ada673d0": [
     "Services connectés : ",
     ["connected"],
@@ -32590,5 +32589,6 @@
   "d2bf9b78267c75b2": "Peut utiliser l’agent",
   "a4d4493a55cabc22": "Expiré",
   "52b719b657758475": [["days"], " j restants"],
-  "3e1bcc9fd9c2e5e5": "Impossible de joindre le serveur. Réessayez."
+  "3e1bcc9fd9c2e5e5": "Impossible de joindre le serveur. Réessayez.",
+  "88eaa4025361c250": "Gérer le plugin"
 }

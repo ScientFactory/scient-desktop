@@ -1,8 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useLocation } from "@tanstack/react-router";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { ExtensionVisit } from "./extensionHistory";
 import { CategoryPage, DiscoverPage } from "./DiscoverPages";
 import { ProviderStorePage, ProviderStoreShelves } from "./ProviderStorePages";
 
@@ -313,4 +315,34 @@ it("shows marketplace suggestions if the home catalog fails", async () => {
   );
   expect(screen.container.textContent).toContain("Catalog unavailable");
   expect(screen.container.querySelectorAll('a[href*="/item/store/"]')).toHaveLength(4);
+});
+
+function StoreVisit() {
+  const item = useLocation({ select: (location) => location.pathname.includes("/item/") });
+  return (
+    <ExtensionVisit environmentId="local">
+      {item ? <div>Plugin detail</div> : <ProviderStorePage instanceId="claudeAgent" />}
+    </ExtensionVisit>
+  );
+}
+
+it("restores expanded store results using the current ranking after Back", async () => {
+  using fixture = storeFixture();
+  state.paging = true;
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <StoreVisit />
+    </RegistryContext>,
+    { router: "/settings/extensions/store/claudeAgent" },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  await userEvent.click(screen.getByRole("link", { name: "old", exact: true }));
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("Plugin detail"));
+  await act(() => fixture.registry.set(ranking, "new"));
+  screen.router!.history.back();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector('[data-extension-row="first"]')).toBeTruthy(),
+  );
+  expect(screen.container.querySelector('[data-extension-row="new"]')).toBeTruthy();
+  expect(screen.container.querySelector('[data-extension-row="old"]')).toBeNull();
 });
