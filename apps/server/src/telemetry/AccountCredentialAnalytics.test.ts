@@ -1,9 +1,4 @@
-import type {
-  AccountNeedsYou,
-  AccountSignIn,
-  AccountsSnapshot,
-  AccountSummary,
-} from "@t3tools/contracts";
+import type { AccountNeedsYou, AccountSignIn, AccountsSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -13,17 +8,35 @@ import {
   renewalTwoFactor,
 } from "./AccountCredentialAnalytics.ts";
 
-const row = (signIn: AccountSignIn | undefined) =>
+type Needs = ReadonlyArray<Pick<AccountNeedsYou, "needId" | "since"> & Record<string, string>>;
+
+const snapshot = (signIn: AccountSignIn, needsYou?: Needs) =>
   ({
-    accountId: "acct-1",
-    name: "Jane's library login",
-    details: { kind: "website", sites: ["https://login.example.org/sso"], username: "jane" },
-    ...(signIn === undefined ? {} : { signIn }),
-  }) as unknown as AccountSummary;
+    accounts: [
+      {
+        accountId: "acct-1",
+        name: "Jane's library login",
+        details: { kind: "website", sites: ["https://login.example.org/sso"], username: "jane" },
+        signIn,
+      },
+    ],
+    ...(needsYou === undefined ? {} : { needsYou }),
+  }) as unknown as AccountsSnapshot;
 
-const snapshot = (signIn: AccountSignIn | undefined) =>
-  ({ accounts: [row(signIn)] }) as unknown as AccountsSnapshot;
+const keys = (signIn?: AccountSignIn, needsYou?: Needs) =>
+  ({
+    accounts: [
+      {
+        accountId: "key-1",
+        name: "Lab OpenAI key",
+        details: { kind: "api-key", sites: ["https://api.example.org"], auth: { type: "bearer" } },
+        ...(signIn === undefined ? {} : { signIn }),
+      },
+    ],
+    ...(needsYou === undefined ? {} : { needsYou }),
+  }) as unknown as AccountsSnapshot;
 
+const keyCredential = { kind: "api_key", id: "key-1", site: "https://api.example.org" };
 const at = (minute: number) => `2026-12-08T10:${String(minute).padStart(2, "0")}:00.000Z`;
 const credential = { kind: "website", id: "acct-1", site: "https://login.example.org/sso" };
 
@@ -58,16 +71,6 @@ describe("account credential observer", () => {
   });
 
   it("counts a key once a use worked, and breaks it as rejected when uses refuse it", () => {
-    const key = {
-      accountId: "key-1",
-      name: "Lab OpenAI key",
-      details: { kind: "api-key", sites: ["https://api.example.org"], auth: { type: "bearer" } },
-    };
-    const keys = (signIn?: AccountSignIn) =>
-      ({
-        accounts: [{ ...key, ...(signIn === undefined ? {} : { signIn }) }],
-      }) as unknown as AccountsSnapshot;
-    const keyCredential = { kind: "api_key", id: "key-1", site: "https://api.example.org" };
     const refused = { state: "failed", at: at(1), by: "look" } as const;
 
     // Saved but never used: not counted, and a refusal breaks nothing that was seen working.
@@ -95,11 +98,6 @@ describe("account credential observer", () => {
 
 describe("Needs you entries", () => {
   const signedIn = { state: "signed-in", at: at(0), by: "look" } as const;
-  const listing = (
-    signIn: AccountSignIn,
-    needsYou: ReadonlyArray<Pick<AccountNeedsYou, "needId" | "since"> & Record<string, string>>,
-    accounts = [row(signIn)],
-  ) => ({ accounts, needsYou }) as unknown as AccountsSnapshot;
   const signInNeed = { needId: "sign-in:acct-1", accountId: "acct-1", since: at(1) };
   const allowNeed = { needId: "allow:acct-1", accountId: "acct-1", action: "allow", since: at(1) };
   const none = () => undefined;
@@ -111,10 +109,10 @@ describe("Needs you entries", () => {
   it("reports a raise with who raised it, and an answered sign-in with its wait", () => {
     const observer = createAccountCredentialObserver();
     const signedOut = { state: "signed-out", at: at(1), by: "look" } as const;
-    observer.observe(listing(signedIn, []), 0, none);
+    observer.observe(snapshot(signedIn, []), 0, none);
     expect(
       observer.observe(
-        listing(signedOut, [signInNeed]),
+        snapshot(signedOut, [signInNeed]),
         60_000,
         signals({ "account:acct-1": { raisedBy: "scheduled_task" } }),
       ),
@@ -126,7 +124,7 @@ describe("Needs you entries", () => {
     expect(
       observer
         .observe(
-          listing({ state: "signed-in", at: at(5), by: "action" }, []),
+          snapshot({ state: "signed-in", at: at(5), by: "action" }, []),
           Date.parse(at(5)),
           none,
         )
@@ -147,29 +145,29 @@ describe("Needs you entries", () => {
 
   it("takes the clearing code's word, and calls an unexplained end abandoned", () => {
     const observer = createAccountCredentialObserver();
-    observer.observe(listing(signedIn, []), 0, none);
-    observer.observe(listing(signedIn, [allowNeed]), 1, none);
+    observer.observe(snapshot(signedIn, []), 0, none);
+    observer.observe(snapshot(signedIn, [allowNeed]), 1, none);
     const ended = (needEnd?: "dismissed" | "expired") =>
       observer
         .observe(
-          listing(signedIn, []),
+          snapshot(signedIn, []),
           2,
           signals(needEnd === undefined ? {} : { "need:allow:acct-1": { needEnd } }),
         )
         .map((action) => (action.type === "needsYou" ? action.fields.outcome : action.type));
     expect(ended("dismissed")).toEqual(["dismissed"]);
-    observer.observe(listing(signedIn, [allowNeed]), 3, none);
+    observer.observe(snapshot(signedIn, [allowNeed]), 3, none);
     expect(ended("expired")).toEqual(["expired"]);
-    observer.observe(listing(signedIn, [allowNeed]), 4, none);
+    observer.observe(snapshot(signedIn, [allowNeed]), 4, none);
     expect(ended()).toEqual(["abandoned"]);
   });
 
   it("sends no end for an entry the first snapshot already held", () => {
     const observer = createAccountCredentialObserver();
-    expect(observer.observe(listing(signedIn, [allowNeed]), 0, none)).toEqual([]);
+    expect(observer.observe(snapshot(signedIn, [allowNeed]), 0, none)).toEqual([]);
     expect(
       observer.observe(
-        listing(signedIn, []),
+        snapshot(signedIn, []),
         1,
         signals({ "need:allow:acct-1": { needEnd: "answered" } }),
       ),
@@ -177,22 +175,14 @@ describe("Needs you entries", () => {
   });
 
   it("reports a refused key's entry as a secret, answered once the key is no longer refused", () => {
-    const key = (signIn?: AccountSignIn) =>
-      ({
-        accountId: "key-1",
-        name: "Lab OpenAI key",
-        details: { kind: "api-key", sites: ["https://api.example.org"], auth: { type: "bearer" } },
-        ...(signIn === undefined ? {} : { signIn }),
-      }) as unknown as AccountSummary;
     const refused = { state: "failed", at: at(1), by: "look" } as const;
     const keyNeed = { needId: "key:key-1", accountId: "key-1", since: at(1) };
-    const keyCredential = { kind: "api_key", id: "key-1", site: "https://api.example.org" };
     const outcomes = (after: AccountSignIn | undefined) => {
       const observer = createAccountCredentialObserver();
-      observer.observe(listing(signedIn, [], [key(signedIn)]), 0, none);
+      observer.observe(keys(signedIn, []), 0, none);
       expect(
         observer
-          .observe(listing(refused, [keyNeed], [key(refused)]), 1, none)
+          .observe(keys(refused, [keyNeed]), 1, none)
           .filter((action) => action.type === "needsYou"),
       ).toEqual([
         {
@@ -202,7 +192,7 @@ describe("Needs you entries", () => {
         },
       ]);
       return observer
-        .observe(listing(signedIn, [], [key(after)]), 2, none)
+        .observe(keys(after, []), 2, none)
         .flatMap((action) => (action.type === "needsYou" ? [action.fields.outcome] : []));
     };
     // A use worked, or a new value replaced it.

@@ -24,16 +24,38 @@ import {
   withConfigReads,
 } from "./CodexAdapterV2.replay.testkit.ts";
 
-const services = Layer.mergeAll(
-  IdAllocator.layer,
-  McpProviderSessions.layer,
-  NodeServices.layer,
-  NodeCrypto.layer,
-);
+const baseServices = Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer);
+const services = Layer.merge(baseServices, McpProviderSessions.layer);
 
 const nativeThreadId = "url-elicitation-thread";
 const nativeTurnId = "url-elicitation-turn";
 const prompt = "Sign in to CRM.";
+
+const startReplay = Effect.fn("CodexElicitation.startReplay")(function* (
+  transcript: CodexReplay.CodexAppServerReplayTranscript,
+  onEvent: Parameters<typeof makeCodexReplayHarness>[1],
+  driver?: CodexReplay.CodexAppServerReplayDriver,
+) {
+  const harness = yield* makeCodexReplayHarness(
+    transcript,
+    onEvent,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    driver ? { replayDriver: driver } : {},
+  );
+  yield* harness.runtime.startTurn(
+    makeCodexTestTurnInput({
+      threadId: harness.threadId,
+      providerThread: harness.providerThread,
+      now: yield* DateTime.now,
+      attemptId: RunAttemptId.make(`${transcript.scenario}-attempt`),
+      text: prompt,
+    }),
+  );
+  return harness;
+});
 
 const elicitUrl = (id: number, url: string, serverName = "crm") =>
   ({
@@ -69,7 +91,7 @@ describe("Codex URL-mode MCP elicitations", () => {
     Effect.gen(function* () {
       const url = "https://auth.example.com/authorize?state=1";
       const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
-      const harness = yield* makeCodexReplayHarness(
+      const harness = yield* startReplay(
         makeCodexReplayTranscript({
           scenario: "codex-url-elicitation",
           entries: [
@@ -85,16 +107,6 @@ describe("Codex URL-mode MCP elicitations", () => {
           event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
             ? Queue.offer(pending, event.runtimeRequest)
             : Effect.void,
-      );
-      // The test runtime policy is Full access.
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("codex-url-elicitation-attempt"),
-          text: prompt,
-        }),
       );
       const request = yield* Effect.raceFirst(
         Queue.take(pending),
@@ -163,7 +175,7 @@ const replayHoldingUntilCardsOpen = (
       beforeEmitInbound: (entry) => (entry.label === gated ? Deferred.await(open) : Effect.void),
     });
     const pending: Array<OrchestrationV2RuntimeRequest> = [];
-    const harness = yield* makeCodexReplayHarness(
+    const harness = yield* startReplay(
       transcript,
       (event) =>
         event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
@@ -173,20 +185,7 @@ const replayHoldingUntilCardsOpen = (
                 : Effect.void,
             )
           : Effect.void,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { replayDriver: driver },
-    );
-    yield* harness.runtime.startTurn(
-      makeCodexTestTurnInput({
-        threadId: harness.threadId,
-        providerThread: harness.providerThread,
-        now: yield* DateTime.now,
-        attemptId: RunAttemptId.make(`${scenario}-attempt`),
-        text: prompt,
-      }),
+      driver,
     );
     yield* harness.firstTerminal;
     // Each answer Codex did not expect would be an unexpected outbound frame.
@@ -280,8 +279,9 @@ describe("Codex requests that Codex ends itself", () => {
           event.turnItem.status === "completed",
       );
       assert.equal(pending.length, 1);
-      assert.isAbove(cancelledAt(pending[0]!), -1);
-      assert.isBelow(cancelledAt(pending[0]!), callCompletedAt);
+      const cancellation = cancelledAt(pending[0]!);
+      assert.isAbove(cancellation, -1);
+      assert.isBelow(cancellation, callCompletedAt);
     }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
@@ -330,7 +330,7 @@ describe("Codex requests that Codex ends itself", () => {
       });
       const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
       yield* Effect.gen(function* () {
-        const harness = yield* makeCodexReplayHarness(
+        const harness = yield* startReplay(
           transcript,
           (event) =>
             event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
@@ -341,20 +341,7 @@ describe("Codex requests that Codex ends itself", () => {
                     undefined,
                   )
                 : Effect.void,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          { replayDriver: driver },
-        );
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("codex-elicitation-call-ends-first-attempt"),
-            text: prompt,
-          }),
+          driver,
         );
         const handler = yield* Deferred.await(preparing);
         const outcome = yield* Effect.raceFirst(
@@ -366,10 +353,7 @@ describe("Codex requests that Codex ends itself", () => {
         yield* harness.firstTerminal;
         assert.isNull((yield* Ref.get(driver.state)).failure);
       }).pipe(Effect.provide(sessions));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(baseServices)),
   );
   it.effect("cleans up a link card that Codex resolves while it is being published", () => {
     let handler: Fiber.Fiber<unknown, unknown> | undefined;
@@ -419,7 +403,7 @@ describe("Codex requests that Codex ends itself", () => {
               ? Effect.asVoid(Fiber.await(handler!))
               : Effect.void,
       });
-      const harness = yield* makeCodexReplayHarness(
+      const harness = yield* startReplay(
         transcript,
         (event) =>
           event.type === "node.updated" &&
@@ -427,20 +411,7 @@ describe("Codex requests that Codex ends itself", () => {
           event.node.status === "waiting"
             ? Deferred.succeed(publishing, undefined)
             : Effect.void,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { replayDriver: driver },
-      );
-      yield* harness.runtime.startTurn(
-        makeCodexTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("codex-elicitation-resolved-while-published-attempt"),
-          text: prompt,
-        }),
+        driver,
       );
       yield* harness.firstTerminal;
       const requests = harness.events.flatMap((event) =>
@@ -461,7 +432,7 @@ describe("Codex requests that Codex ends itself", () => {
       Effect.provide(sessions),
       Effect.provideService(Scheduler.Scheduler, new StepScheduler()),
       Effect.scoped,
-      Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
+      Effect.provide(baseServices),
     );
   });
 });

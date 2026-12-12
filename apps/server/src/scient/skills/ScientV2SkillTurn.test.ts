@@ -416,10 +416,11 @@ const priorScope = prepareScientSkillTurn(
   new Map([[skillReleaseKey(release), release]]),
 ).skillScope;
 
-it.effect.each([{ driver: "codex" }] as const)(
-  "prepares both structural suffixes inertly and publishes the same selected scope once for $driver",
-  ({ driver }) =>
+it.effect(
+  "prepares both structural suffixes inertly and publishes the same selected scope once for codex",
+  () =>
     Effect.gen(function* () {
+      const driver = "codex";
       const registry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       const threadId = ThreadId.make(`structural-skill-suffix-${driver}`);
@@ -498,6 +499,35 @@ const automaticSkill = (name: string, description: string, digestHex: string) =>
   };
 };
 
+const plannerFor = (skills: ReadonlyArray<ReturnType<typeof automaticSkill>>) => ({
+  resolve: () =>
+    Effect.succeed({
+      delivery: "mcp" as const,
+      catalogStatus: "complete" as const,
+      skills: skills.map((skill) => skill.descriptor),
+      releases: new Map(
+        skills.map((skill) => [skill.descriptor.releaseKey, skill.release] as const),
+      ),
+      diagnostics: [],
+    }),
+});
+
+const prepareCatalog =
+  (threadId: ThreadId) =>
+  (text: string, skills: ReadonlyArray<ReturnType<typeof automaticSkill>>, messageId?: string) =>
+    prepareScientV2SkillScope({
+      threadId,
+      driver: ProviderDriverKind.make("codex"),
+      mcpSessionInjection: true,
+      projectRoot: undefined,
+      text,
+      selectedScientSkillNames: [],
+      disabledSkills: [],
+      ...(messageId === undefined ? {} : { messageId }),
+    }).pipe(
+      Effect.provideService(ScientSkillSession.ScientSkillSessionPlanner, plannerFor(skills)),
+    );
+
 it.effect("lists automatic skills once per provider session and catalog, then points back", () =>
   Effect.gen(function* () {
     const registry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -509,18 +539,6 @@ it.effect("lists automatic skills once per provider session and catalog, then po
       "Recompute reported numbers from outputs.",
       "b",
     );
-    const plannerFor = (skills: ReadonlyArray<ReturnType<typeof automaticSkill>>) => ({
-      resolve: () =>
-        Effect.succeed({
-          delivery: "mcp" as const,
-          catalogStatus: "complete" as const,
-          skills: skills.map((skill) => skill.descriptor),
-          releases: new Map(
-            skills.map((skill) => [skill.descriptor.releaseKey, skill.release] as const),
-          ),
-          diagnostics: [],
-        }),
-    });
     const issue = Effect.fnUntraced(function* () {
       const issued = yield* registry.issue({
         threadId,
@@ -529,23 +547,7 @@ it.effect("lists automatic skills once per provider session and catalog, then po
       });
       yield* mcpSessions.set(issued.config);
     });
-    const prepare = (
-      text: string,
-      skills: ReadonlyArray<ReturnType<typeof automaticSkill>>,
-      messageId?: string,
-    ) =>
-      prepareScientV2SkillScope({
-        threadId,
-        driver: ProviderDriverKind.make("codex"),
-        mcpSessionInjection: true,
-        projectRoot: undefined,
-        text,
-        selectedScientSkillNames: [],
-        disabledSkills: [],
-        ...(messageId === undefined ? {} : { messageId }),
-      }).pipe(
-        Effect.provideService(ScientSkillSession.ScientSkillSessionPlanner, plannerFor(skills)),
-      );
+    const prepare = prepareCatalog(threadId);
 
     yield* issue();
     const first = yield* prepare("Check my results.", [stats]);
@@ -847,39 +849,20 @@ it.effect("sends the full skill list again after the model may have lost it", ()
       capabilities: new Set(["skills:read"]),
     });
     yield* mcpSessions.set(issued.config);
-    const prepare = (text: string) =>
-      prepareScientV2SkillScope({
-        threadId,
-        driver: ProviderDriverKind.make("codex"),
-        mcpSessionInjection: true,
-        projectRoot: undefined,
-        text,
-        selectedScientSkillNames: [],
-        disabledSkills: [],
-      }).pipe(
-        Effect.provideService(ScientSkillSession.ScientSkillSessionPlanner, {
-          resolve: () =>
-            Effect.succeed({
-              delivery: "mcp" as const,
-              catalogStatus: "complete" as const,
-              skills: [stats.descriptor],
-              releases: new Map([[stats.descriptor.releaseKey, stats.release] as const]),
-              diagnostics: [],
-            }),
-        }),
-      );
+    const prepare = prepareCatalog(threadId);
 
     // A compaction lands while the turn that carried the list is still being accepted.
-    const raced = yield* prepare("Check my results.");
+    const raced = yield* prepare("Check my results.", [stats]);
+    assert.include(raced.text, "- stats-check:");
     invalidateDeliveredSkillIndex(threadId);
     yield* raced.recordCatalogDelivered;
-    const afterRace = yield* prepare("And the discussion?");
+    const afterRace = yield* prepare("And the discussion?", [stats]);
     assert.include(afterRace.text, "- stats-check:");
     yield* afterRace.recordCatalogDelivered;
-    assert.include((yield* prepare("And the abstract?")).text, "unchanged since the list");
+    assert.include((yield* prepare("And the abstract?", [stats])).text, "unchanged since the list");
 
     invalidateDeliveredSkillIndex(threadId);
-    assert.include((yield* prepare("And the methods?")).text, "- stats-check:");
+    assert.include((yield* prepare("And the methods?", [stats])).text, "- stats-check:");
     yield* mcpSessions.clear(threadId);
   }).pipe(Effect.provide(registryLayer)),
 );

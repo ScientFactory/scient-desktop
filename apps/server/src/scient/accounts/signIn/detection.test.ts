@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
-import { chromium } from "playwright-core";
-import { expect, it } from "vite-plus/test";
+import { chromium, type Browser } from "playwright-core";
+import { beforeAll, expect, it } from "vite-plus/test";
 import { SignInDetection, signInDetectionScript, signInStopScript } from "./detection.ts";
 import { decideSignIn } from "./decision.ts";
 import {
@@ -13,10 +13,16 @@ import {
 
 const decodeDetection = Schema.decodeUnknownSync(SignInDetection);
 
+let standardBrowser: Browser;
+beforeAll(async () => {
+  standardBrowser = await chromium.launch({ headless: true });
+  return () => standardBrowser.close();
+});
+
 it("calls a failed page broken, but not a sign-in form that answers with an error status", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await (await browser.newContext()).newPage();
+    const page = await context.newPage();
     const answer = { status: 400, body: "<h1>Bad request</h1>" };
     await page.route("https://**/*", (route) =>
       route.fulfill({ contentType: "text/html", ...answer }),
@@ -41,14 +47,14 @@ it("calls a failed page broken, but not a sign-in form that answers with an erro
     await page.goto("https://login.example.com/form");
     expect(decodeDetection(await page.evaluate(signInDetectionScript)).limited).toBe(true);
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("reads what a sign-in form says on screen, and nothing from a page without a form", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await (await browser.newContext()).newPage();
+    const page = await context.newPage();
     const answer = { body: "" };
     await page.route("https://**/*", (route) =>
       route.fulfill({ contentType: "text/html", status: 200, body: answer.body }),
@@ -91,14 +97,14 @@ it("reads what a sign-in form says on screen, and nothing from a page without a 
     );
     expect(long.notice).toHaveLength(400);
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("says a page that never painted didn't load, even with an empty CAPTCHA box on it", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await (await browser.newContext()).newPage();
+    const page = await context.newPage();
     const answer = {
       body: '<div id="captcha" style="width:300px;height:80px"></div><script>/* never ran */</script>',
     };
@@ -144,14 +150,14 @@ it("says a page that never painted didn't load, even with an empty CAPTCHA box o
     const logo = decodeDetection(await page.evaluate(signInDetectionScript));
     expect(logo.challenge).toBeNull();
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await (await browser.newContext()).newPage();
+    const page = await context.newPage();
     const answer = { body: "" };
     await page.route("https://**/*", (route) =>
       route.fulfill({
@@ -266,14 +272,13 @@ it("asks no one to solve an invisible reCAPTCHA, only one the page shows", async
     // Without an invisible anchor for its key, the sitekey submit is no longer excused.
     await checked("", form);
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("detects static login steps, refuses look-alike fills, and reads only the requested site's HttpOnly cookies over CDP", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const context = await browser.newContext();
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     await page.route("https://**/*", (route) =>
@@ -388,14 +393,14 @@ it("detects static login steps, refuses look-alike fills, and reads only the req
     expect(cookies).toMatchObject([{ name: "session", httpOnly: true }]);
     expect(cookies).toHaveLength(1);
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("extracts only an unambiguous, visible local push match number", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await browser.newPage();
+    const page = await context.newPage();
     for (const [html, expected] of [
       ["<div>Enter the number shown to sign in <strong>42</strong></div>", "42"],
       ["<section>Verify with number: tap the number <span>7</span></section>", "7"],
@@ -422,14 +427,14 @@ it("extracts only an unambiguous, visible local push match number", async () => 
     );
     expect(decodeDetection(await page.evaluate(signInDetectionScript)).via).toBe("text");
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("tells a code box the site texted or mailed from one an authenticator app answers", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await (await browser.newContext()).newPage();
+    const page = await context.newPage();
     let detected: SignInDetection | undefined;
     let body = "";
     await page.route("https://**/*", (route) =>
@@ -458,14 +463,14 @@ it("tells a code box the site texted or mailed from one an authenticator app ans
     expect(await sent("Nous avons envoyé un code à votre téléphone.")).toBe("text");
     expect(await sent("We texted you a code. Or use your authenticator app.")).toBe("text");
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("finds authenticator wording only in the code box's own visible section", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await (await browser.newContext()).newPage();
+    const page = await context.newPage();
     let body = "";
     await page.route("https://**/*", (route) =>
       route.fulfill({ contentType: "text/html; charset=utf-8", body }),
@@ -503,14 +508,14 @@ it("finds authenticator wording only in the code box's own visible section", asy
       (await read(`<form><p>Enter the code for your phone.</p>${box}</form>`)).otpDelivery,
     ).toBe(true);
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("vetoes the key on a phone, a text or a mail in the field, its challenge or just above it", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await (await browser.newContext()).newPage();
+    const page = await context.newPage();
     let body = "";
     await page.route("https://**/*", (route) =>
       route.fulfill({ contentType: "text/html; charset=utf-8", body }),
@@ -597,14 +602,14 @@ it("vetoes the key on a phone, a text or a mail in the field, its challenge or j
       ).otpDelivery,
     ).toBe(true);
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("presses only a code form's own enabled native submitter, and none in a form with two", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const page = await (await browser.newContext()).newPage();
+    const page = await context.newPage();
     let body = "";
     await page.route("https://**/*", (route) =>
       route.fulfill({ contentType: "text/html; charset=utf-8", body }),
@@ -634,14 +639,13 @@ it("presses only a code form's own enabled native submitter, and none in a form 
     );
     expect(two.otpOnly).toBeUndefined();
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("tells a code box by its element in Scient's isolated world, and fills only that element", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const context = await browser.newContext();
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     await page.route("https://**/*", (route) =>
@@ -686,14 +690,13 @@ it("tells a code box by its element in Scient's isolated world, and fills only t
     // The replacement is a new box.
     expect((await read()).otpBox).not.toBe(first.otpBox);
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("types the key only if the field, its container and what it asks for still hold after focus", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const context = await browser.newContext();
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     let body = "";
@@ -784,14 +787,13 @@ it("types the key only if the field, its container and what it asks for still ho
     ).toMatch(/changed after Scient read it/);
     expect(await page.locator("#code").inputValue()).toBe("");
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
 it("clears a typed code by its field's identity, moved or not, gone past the step, and fails when it can't", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const context = await browser.newContext();
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     await page.route("https://**/*", (route) =>
@@ -858,7 +860,7 @@ it("clears a typed code by its field's identity, moved or not, gone past the ste
     await expect(clear()).rejects.toThrow();
     await expect(clear(true)).resolves.toEqual({});
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
@@ -1100,9 +1102,8 @@ it("clears a code in the person's tab only once nothing in any frame shows its d
 });
 
 it("checks again at the setter what focus can change: read-only, unmasked, a value not Scient's", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const context = await browser.newContext();
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     let body = "";
@@ -1143,7 +1144,7 @@ it("checks again at the setter what focus can change: read-only, unmasked, a val
     expect(await write("", { expected: "482913" })).toBe("written");
     expect(await page.locator("#f").inputValue()).toBe("the person's own");
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
 
@@ -1410,9 +1411,8 @@ it("sends a key from the accounts world only for the very field, button and chal
 });
 
 it("tells a code box the person started from one only Scient or the page wrote in", async () => {
-  const browser = await chromium.launch({ headless: true });
+  const context = await standardBrowser.newContext();
   try {
-    const context = await browser.newContext();
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     await page.route("https://**/*", (route) =>
@@ -1436,6 +1436,6 @@ it("tells a code box the person started from one only Scient or the page wrote i
     await page.locator("#code").fill("");
     expect(await touched()).toBe(true);
   } finally {
-    await browser.close();
+    await context.close();
   }
 });
