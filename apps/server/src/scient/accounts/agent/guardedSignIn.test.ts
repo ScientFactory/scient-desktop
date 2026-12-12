@@ -24,6 +24,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
+import { signInStopScript } from "../signIn/detection.ts";
 import { CredentialAnalytics } from "../../../telemetry/CredentialAnalytics.ts";
 import { BackgroundPolicy } from "../../../background/BackgroundPolicy.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
@@ -1395,7 +1396,7 @@ const universityVisit = (
   rows: Array<AccountSummary>,
   checkSees: string,
   startAt: "idp" | "back" = "idp",
-  correct = false,
+  scenario?: "correct" | "challenge" | "unanswered",
 ) => {
   const seen = {
     phase: startAt,
@@ -1415,7 +1416,11 @@ const universityVisit = (
   };
   const fake = fakeAccounts({
     accounts: rows,
-    ...(correct ? { values: { password: "synthetic" } } : {}),
+    ...(scenario === "unanswered"
+      ? { values: { totp: "JBSWY3DPEHPK3PXP" } }
+      : scenario
+        ? { values: { password: "synthetic" } }
+        : {}),
   });
   const write = (accountId: string, state: "signed-in" | "signed-out" | "needs-you") => {
     const index = rows.findIndex((account) => account.accountId === accountId);
@@ -1468,6 +1473,22 @@ const universityVisit = (
           seen.corrected = [...fake.handoffs.values()].some((card) => card.refused === "password");
           seen.phase = "back";
         }
+        if (scenario === "unanswered" && request.operation === "click")
+          return { unanswered: "in flight" } as A;
+        if (scenario === "unanswered" && request.operation === "evaluate")
+          return {
+            ...signInPage("https://idp.example.edu"),
+            username: null,
+            password: null,
+            otp: "#otp",
+            otpBox: "5:1",
+            otpField: "5",
+            otpContainer: "1",
+            document: 2,
+            otpApp: true,
+          } as A;
+        if (scenario === "challenge" && input.expression === signInStopScript)
+          return { captcha: true } as A;
         if (request.operation === "evaluate")
           return (
             String(input.expression).includes("finalUrl")
@@ -1538,12 +1559,13 @@ const universityVisit = (
   return { run, start, seen, continued: () => continued };
 };
 
-const connected = () => [
+const connected = (saved?: "password" | "totp") => [
   row("university", {
-    secrets: {},
+    secrets: saved ? { [saved]: { source: { type: "scient" } } } : {},
     details: {
       kind: "website",
-      sites: ["example.edu"],
+      sites: saved ? ["example.edu", "https://idp.example.edu"] : ["example.edu"],
+      ...(saved ? { username: "reader" } : {}),
       institution: {
         name: "Example University",
         entityId: "https://idp.example.edu/shibboleth",
@@ -1565,6 +1587,27 @@ it.effect("the quiet RPC completes without opening a closed tab, or hands back t
     expect(failed.seen.closed).toContain("tab-person");
     const form = universityVisit(connected(), "https://www.nature.com/");
     expect(yield* form.start).toEqual({ threadId: scope.threadId, tabId: "tab-person" });
+  }),
+);
+
+it.effect("a check appearing at submit reveals the quiet tab even without a handoff card", () =>
+  Effect.gen(function* () {
+    const rows = connected("password");
+    const visit = universityVisit(rows, "https://www.nature.com/", "idp", "challenge");
+    expect(yield* visit.start).toEqual({ threadId: scope.threadId, tabId: "tab-person" });
+    expect(visit.seen.sends).toBe(0);
+    expect(visit.seen.closed).toEqual([]);
+  }),
+);
+
+it.effect("a university that has yet to answer a code keeps the same tab visible", () =>
+  Effect.gen(function* () {
+    const rows = connected("totp");
+    const visit = universityVisit(rows, "https://www.nature.com/", "idp", "unanswered");
+    expect(yield* visit.run).toMatchObject({ outcome: "needs-user", pending: true });
+    expect(visit.seen.sends).toBe(1);
+    expect(visit.seen.reveals).toEqual(["tab-person"]);
+    expect(visit.seen.closed).toEqual([]);
   }),
 );
 
@@ -1592,18 +1635,8 @@ it.effect(
   "the person can finish in the original tab after rejection without proving the rejected value",
   () =>
     Effect.gen(function* () {
-      const rows = connected();
-      const base = rows[0]!;
-      rows[0] = {
-        ...base,
-        details: {
-          ...base.details,
-          sites: ["example.edu", "https://idp.example.edu"],
-          username: "reader",
-        },
-        secrets: { password: { source: { type: "scient" } } },
-      } as AccountSummary;
-      const visit = universityVisit(rows, "https://www.nature.com/", "idp", true);
+      const rows = connected("password");
+      const visit = universityVisit(rows, "https://www.nature.com/", "idp", "correct");
       expect((yield* visit.run).outcome).toBe("signed-in");
       expect(visit.seen.opened[0]).toBe(false);
       expect(visit.seen.reveals).toEqual(["tab-person"]);

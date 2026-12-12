@@ -1408,6 +1408,20 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const ended = "ended" in result ? result.ended : undefined;
   const finalUrl = yield* tabUrl(invocation, result.tabId);
   const finalHost = returnedTo ?? finalUrl;
+  // A check at submit or an unanswered code can stop before the first handoff.
+  // Give the person the original live form, never the closed verification tab.
+  const finishInTab = result.outcome === "needs-user" && !ended && !signInReturned(finalHost);
+  if (
+    finishInTab &&
+    university &&
+    !visible &&
+    caller.kind === "person" &&
+    caller.onInteraction &&
+    (kept || finalUrl !== undefined)
+  ) {
+    visible = true;
+    yield* caller.onInteraction(result.tabId);
+  }
   yield* Effect.annotateCurrentSpan({
     "signIn.outcome": ended ?? result.outcome,
     "signIn.route": routeKind(account),
@@ -1440,9 +1454,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         : Effect.all([
             discardUnfinished(account.accountId, caller.discardIfUnfinished),
             kept ||
+            (returnedTo !== undefined && finalUrl === undefined) ||
             !university ||
             (visible && failure && said === undefined) ||
-            (visible && result.outcome === "needs-user" && !ended && !signInReturned(finalUrl))
+            (visible && finishInTab)
               ? Effect.void
               : closeTab(invocation, result.tabId),
           ]).pipe(Effect.asVoid);
