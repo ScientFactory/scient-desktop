@@ -158,6 +158,7 @@ Add internal testers there; external testers need beta review.
 testers in Play Console, then promote a release to closed, open or production testing
 there.
 
-**Store release.** Submit for review in App Store Connect and Play Console. Then
-replace the "not released" note at the top of this page with version-qualified install
-instructions, checked on the published iOS and Android apps.
+**Store release.** Submit for review in App Store Connect and Play Console.
+Verify each listing and the installation steps on a device before changing its
+public download link. Keep the Android link on Scient's mobile page until the
+Google Play listing is available and checked.
