@@ -184,9 +184,9 @@ test can appear new; rerun its file before attributing it to the candidate.
 
 ## Alignment gates and receipt facts
 
-`pnpm alignment:gates` runs the final local gate list from the
-[alignment protocol](./upstream-alignment-protocol.md#5-validate-progressively) serially in
-the same environment, each gate with its own temporary Scient/T3 state root. It continues past failures,
+For [upstream merges](./upstream-alignment-protocol.md#5-validate-progressively),
+`pnpm alignment:gates` runs the full set of local checks in sequence.
+Each gate gets its own temporary Scient/T3 state root. It continues past failures,
 writes `results.json` and a log per gate to a new temporary directory after every gate,
 and prints a Markdown table with the candidate commit, tree, platform and tool versions.
 The knip gate runs `knip:check`, the unused files, dependencies and exports check that hosted
