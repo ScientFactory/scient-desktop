@@ -1,3 +1,4 @@
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeEvents from "node:events";
 import * as Effect from "effect/Effect";
@@ -118,10 +119,15 @@ describe("pasteAsText", () => {
         assert.equal(paste.mock.calls.length, 1);
       }).pipe(
         Effect.provide(
-          Layer.mock(ElectronWindow.ElectronWindow)({
-            main: Effect.succeedSome(window),
-            appWindows: Effect.succeed([window]),
-          }),
+          Layer.merge(
+            Layer.mock(DesktopWindow.DesktopWindow)({
+              threadPopout: () => Effect.die("unexpected popout"),
+            }),
+            Layer.mock(ElectronWindow.ElectronWindow)({
+              main: Effect.succeedSome(window),
+              appWindows: Effect.succeed([window]),
+            }),
+          ),
         ),
       );
     },

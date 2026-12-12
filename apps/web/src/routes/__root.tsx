@@ -266,6 +266,7 @@ function RootRouteBranch() {
       <ScientAnswerBadgeCoordinator />
       <ComputeQuitGuardReport />
       <ReopenClosedViewShortcut />
+      {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
@@ -307,8 +308,9 @@ function RootRouteBranch() {
       <AppSidebarLayout showSidebar={!isWelcome && !hostedLandingActive}>
         {/* SCIENT-FORK:END hosted-landing */}
         <Outlet />
-        <ThreadPopoutHost />
       </AppSidebarLayout>
+      {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
+      <ThreadPopoutHost />
     </CommandPalette>
   );
 

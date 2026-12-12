@@ -6,6 +6,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 
@@ -253,6 +254,11 @@ describe("source citation actions", () => {
       await userEvent.click(textbox);
       const nativeEditor = textbox.element();
       await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+      await expect
+        .element(page.getByRole("button", { name: "Comment", exact: true }))
+        .toBeVisible();
+      await expect.element(page.getByRole("button", { name: "Quote", exact: true })).toBeVisible();
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
       await userEvent.click(page.getByRole("button", { name: "Ask in chat", exact: true }));
       expect(onCite).toHaveBeenCalledOnce();
       expect(onCite.mock.calls[0]![0]).toMatchObject({
@@ -291,7 +297,33 @@ describe("source citation actions", () => {
         sourceSelection: true,
         origin: "saved",
       });
+
+      // Pointer-down on the shared toolbar must preserve Pierre's selection until click.
+      const selectAll = async () => {
+        await userEvent.click(textbox);
+        await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+      };
+      await selectAll();
+      await userEvent.click(page.getByRole("button", { name: "Quote", exact: true }));
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
+      expect(document.querySelector("[data-assistant-cite-action]")).toBeNull();
+      const comments = useComposerDraftStore.getState().getComposerDraft(threadRef)?.reviewComments;
+      expect(comments).toHaveLength(1);
+      expect(comments?.[0]).toMatchObject({
+        filePath: target.relativePath,
+        rangeLabel: "L1 to L3",
+      });
+      await selectAll();
+      await userEvent.click(page.getByRole("button", { name: "Comment", exact: true }));
+      await vi.waitFor(() =>
+        expect(host.querySelector("[data-diff-comment-annotation]")).not.toBeNull(),
+      );
+      expect(onCite).toHaveBeenCalledTimes(2);
     } finally {
+      const store = useComposerDraftStore.getState();
+      for (const comment of store.getComposerDraft(threadRef)?.reviewComments ?? []) {
+        store.removeReviewComment(threadRef, comment.id);
+      }
       acknowledgeWrite({ revision: "saved" });
       await pendingSave;
       await root.unmount();

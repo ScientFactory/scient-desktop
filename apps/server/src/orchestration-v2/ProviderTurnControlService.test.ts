@@ -227,6 +227,7 @@ function layerSessions(
   return Layer.succeed(
     ProviderSessionManager.ProviderSessionManagerV2,
     ProviderSessionManager.ProviderSessionManagerV2.of({
+      holdForTurnStart: (_input, effect) => effect,
       withProviderWorkAdmission: () => Effect.die("Unused native generation admission"),
       shutdown: Effect.void,
       checkCompatible: () => Effect.void,

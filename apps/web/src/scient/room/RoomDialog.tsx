@@ -16,7 +16,7 @@ import { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
-import { guestShareDialogThreadAtom } from "~/components/chat/guestShareDialogState";
+import { guestShareDialog } from "~/components/chat/guestShareDialogState";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -88,15 +88,16 @@ function useRoomPresence(threadRef: ScopedThreadRef): ReadonlySet<string> {
 
 /** Renders the Share and People dialogs for the thread they were opened for. */
 export function RoomDialogHost() {
-  const shareRef = useAtomValue(guestShareDialogThreadAtom);
+  const request = useAtomValue(guestShareDialog.atom);
+  const shareRef = request?.threadRef ?? null;
   const peopleRef = useAtomValue(roomPeopleThreadAtom);
   return (
     <>
       {shareRef === null ? null : (
         <ShareDialog
-          key={`${shareRef.environmentId}:${shareRef.threadId}`}
+          key={request?.id}
           threadRef={shareRef}
-          onClose={() => appAtomRegistry.set(guestShareDialogThreadAtom, null)}
+          onClose={() => request && guestShareDialog.close(request)}
         />
       )}
       {peopleRef === null ? null : (

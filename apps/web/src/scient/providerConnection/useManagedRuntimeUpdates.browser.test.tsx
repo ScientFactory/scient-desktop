@@ -408,14 +408,14 @@ describe("managed runtime pass helpers", () => {
         run({ status: "pending" }),
         run({ status: "succeeded", version: "1" }),
       ]),
-    ).toEqual([{ status: "updated" }]);
+    ).toEqual([{ status: "updated", driver: "codex", message: null }]);
     expect(
       managedRuntimeProviderMachines([
         target,
         { ...target, driver: ProviderDriverKind.make("omp") },
       ]),
     ).toMatchObject([
-      { environmentId: lab, label: "lab", providers: ["Codex", expect.any(String)] },
+      { environmentId: lab, label: "lab", candidates: [{ driver: "codex" }, { driver: "omp" }] },
     ]);
   });
 });

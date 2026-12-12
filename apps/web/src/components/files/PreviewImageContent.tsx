@@ -6,6 +6,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { mediaFailureCopy } from "~/scient/fileSurfaces/fileFailureCopy";
+import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
 // SCIENT-FORK:START — TIFF planes and value range
 import { TiffPreviewSummary } from "~/scient/fileSurfaces/tiffPreview/TiffPreviewSummary";
@@ -31,7 +32,7 @@ export default function PreviewImageContent(props: {
   const allowLargeFile = props.isLocalFile === true || loadAnyway || props.src.startsWith("blob:");
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0, src: props.src });
-  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   // SCIENT-FORK:START — a load failure renews the URL upstream; a format failure says why here.
@@ -62,13 +63,14 @@ export default function PreviewImageContent(props: {
     update();
     return observeResize(node, update);
   }, [error]);
-  const fit = natural.width
-    ? Math.min(
-        1,
-        Math.max(1, viewport.width - 32) / natural.width,
-        Math.max(1, viewport.height - 32) / natural.height,
-      )
-    : 1;
+  const fit =
+    natural.width && viewport
+      ? Math.min(
+          1,
+          Math.max(1, viewport.width - 32) / natural.width,
+          Math.max(1, viewport.height - 32) / natural.height,
+        )
+      : 1;
   const scale = zoom ?? fit;
   const changeZoom = (factor: number) => setZoom(Math.max(0.05, Math.min(8, scale * factor)));
   // SCIENT-FORK:START
@@ -180,9 +182,10 @@ export default function PreviewImageContent(props: {
             ) : (
               /* SCIENT-FORK:END */
               <AttachmentImage
+                ref={cancelDetachedImage}
                 name={props.name}
                 mimeType={props.mimeType}
-                src={props.src}
+                src={viewport ? props.src : undefined}
                 allowLargeFile={allowLargeFile}
                 alt={props.name}
                 className="block max-w-none"
