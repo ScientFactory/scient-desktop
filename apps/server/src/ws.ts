@@ -140,6 +140,7 @@ import {
   encodeSparseServerSettings,
   serverProviderCheckStamps,
   serverProviderDeltas,
+  type ResetActivity, // SCIENT-FORK
   type UsageLimitSourceSnapshot,
   usageLimitSourceCheckStamps,
   type FilesystemBrowseFailure,
@@ -834,6 +835,7 @@ const withConfigDeltas = (
   Stream.mapAccum(
     () => ({
       providers: sentProviders,
+      resetActivity: undefined as ResetActivity | undefined, // SCIENT-FORK
       usageLimitSources: undefined as ReadonlyArray<UsageLimitSourceSnapshot> | undefined,
     }),
     (
@@ -842,6 +844,7 @@ const withConfigDeltas = (
     ): readonly [
       {
         readonly providers: ReadonlyArray<ServerProvider>;
+        readonly resetActivity: ResetActivity | undefined; // SCIENT-FORK
         readonly usageLimitSources: ReadonlyArray<UsageLimitSourceSnapshot> | undefined;
       },
       ReadonlyArray<ServerConfigStreamEvent>,
@@ -881,9 +884,10 @@ const withConfigDeltas = (
           return [{ ...state, providers }, [event]];
         }
         case "usageLimitSourcesUpdated": {
-          const { sources } = event.payload;
+          const { sources, resetActivity } = event.payload;
           if (
             options.checkStampDeltas &&
+            sameJsonValue(state.resetActivity, resetActivity) && // SCIENT-FORK
             state.usageLimitSources !== undefined &&
             sameUsageLimitSourcesIgnoringCheckedAt(state.usageLimitSources, sources)
           ) {
@@ -901,7 +905,7 @@ const withConfigDeltas = (
                   ],
             ];
           }
-          return [{ ...state, usageLimitSources: sources }, [event]];
+          return [{ ...state, usageLimitSources: sources, resetActivity }, [event]];
         }
         default:
           return [state, [event]];
@@ -5344,12 +5348,14 @@ export const layerWsRpc = (
                   : Stream.empty;
               const usageLimitSourceUpdates =
                 input.usageLimitSources === true
-                  ? usageLimitSources.streamChanges.pipe(
-                      Stream.map((sources) => ({
+                  ? Stream.zipLatestWith(
+                      usageLimitSources.streamChanges,
+                      usageLimitSources.resetActivity,
+                      (sources, resetActivity) => ({
                         version: 1 as const,
                         type: "usageLimitSourcesUpdated" as const,
-                        payload: { sources },
-                      })),
+                        payload: { sources, ...(resetActivity.length ? { resetActivity } : {}) },
+                      }),
                     )
                   : Stream.empty;
               const hostPressureUpdates =

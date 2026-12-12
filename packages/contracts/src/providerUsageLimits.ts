@@ -53,6 +53,18 @@ export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOp
 export const ServerProviderResetCredits = Schema.Struct({
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
+  // SCIENT-FORK:START — grouped totals cannot identify which expiring credit to spend.
+  expiring: Schema.optional(
+    ForwardCompatibleArray(
+      Schema.Struct({
+        creditId: TrimmedNonEmptyString,
+        expiresAt: IsoDateTime,
+        remaining: NonNegativeInt,
+        kind: Schema.Literals(["codex", "weekly", "session", "full", "fable"]),
+      }),
+    ),
+  ),
+  // SCIENT-FORK:END
   /** Pins hub redemption to the displayed credit, including retries from another client. */
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */

@@ -3086,6 +3086,7 @@ it.effect(
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
           current: Effect.succeed([initialSource]),
+          resetActivity: Stream.make([{ provider: "Codex", at: 123, outcome: "reset" }] as const),
           get streamChanges() {
             return Stream.unwrap(
               Effect.map(PubSub.subscribe(sourceChanges), (subscription) =>
@@ -3178,6 +3179,11 @@ it.effect(
       yield* ack;
       const initialSourcesEvent = yield* Queue.take(responses);
       assert.equal(initialSourcesEvent.type, "usageLimitSourcesUpdated");
+      assert.deepEqual(
+        initialSourcesEvent.type === "usageLimitSourcesUpdated" &&
+          initialSourcesEvent.payload.resetActivity,
+        [{ provider: "Codex", at: 123, outcome: "reset" }],
+      );
       const fullSourceEventBytes = JSON.stringify(initialSourcesEvent).length;
       yield* ack;
 

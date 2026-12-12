@@ -222,6 +222,15 @@ describe("custom model settings", () => {
   });
 });
 
+it("defaults expiring resets on, preserves opt-out on reload and requires provider management", () => {
+  expect(decodeServerSettings({}).autoUseExpiringResets).toBe(true);
+  const patch = decodeServerSettingsPatch({ autoUseExpiringResets: false });
+  expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthProvidersManageScope]);
+  expect(
+    decodeServerSettings(encodeServerSettings(decodeServerSettings(patch))).autoUseExpiringResets,
+  ).toBe(false);
+});
+
 describe("ClientSettings podcast narration", () => {
   it("reads development profiles that chose a removed narrator option", () => {
     const settings = decodeClientSettings({

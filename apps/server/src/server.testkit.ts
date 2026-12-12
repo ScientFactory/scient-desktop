@@ -835,6 +835,7 @@ export const buildAppUnderTest = (options?: {
             }),
             Layer.mock(UsageLimitSources.UsageLimitSources)({
               current: Effect.succeed([]),
+              resetActivity: Stream.make([]), // SCIENT-FORK
               streamChanges: Stream.make([]),
               refresh: Effect.void,
               ...options?.layers?.usageLimitSources,

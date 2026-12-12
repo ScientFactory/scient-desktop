@@ -29,6 +29,13 @@ import type {
 import type { openCodexAppServerConnection } from "./CodexProvider.ts";
 
 export interface ScientProviderInstance extends ProviderInstance {
+  /** Automatic requests always address one expiring credit and share its retry key. */
+  readonly consumeExpiringReset?: (
+    attempt: import("./expiringReset.ts").ResetAttempt,
+  ) => Effect.Effect<
+    import("@t3tools/contracts").ProviderConsumeResetCreditOutcome,
+    ProviderDriverError
+  >;
   readonly connectionActions?: ProviderConnectionActions | undefined;
   readonly managedRuntimeActions?: ProviderManagedRuntimeActions | undefined;
   readonly skillActions?: ProviderSkillActions | undefined;

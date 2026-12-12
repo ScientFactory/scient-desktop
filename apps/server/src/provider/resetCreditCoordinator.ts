@@ -22,6 +22,7 @@ export class ResetCreditCoordinator extends Context.Service<
       accountKey: string,
       consume: (idempotencyKey: string) => Effect.Effect<ProviderConsumeResetCreditOutcome, E, R>,
       isSettled?: (error: E) => boolean,
+      pinnedKey?: string, // SCIENT-FORK
     ) => Effect.Effect<ProviderConsumeResetCreditOutcome, E | PlatformError.PlatformError, R>;
   }
 >()("t3/provider/resetCreditCoordinator") {}
@@ -50,10 +51,13 @@ export const make = Effect.gen(function* () {
 
   const redeem: ResetCreditCoordinator["Service"]["redeem"] = Effect.fn(
     "resetCreditCoordinator.redeem",
-  )(function* (accountKey, consume, isSettled) {
+  )(function* (accountKey, consume, isSettled, pinnedKey) {
     const state = yield* stateFor(accountKey);
     return yield* state.lock.withPermits(1)(
       Effect.gen(function* () {
+        // SCIENT-FORK: pinned attempts are stable across machines and must never
+        // inherit or clear an unanswered manual request for a different grant.
+        if (pinnedKey) return yield* consume(pinnedKey);
         const existing = yield* Ref.get(state.pendingKey);
         const idempotencyKey = existing ?? (yield* random.uuidV4());
         yield* Ref.set(state.pendingKey, idempotencyKey);

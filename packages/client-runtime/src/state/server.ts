@@ -793,6 +793,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       const {
         environmentThemes: _themes,
         usageLimitSources: _sources,
+        resetActivity: _resets, // SCIENT-FORK
         lastEventLoopStall: _stall,
         hostPressure: _pressure,
         serverTime: _serverTime,
