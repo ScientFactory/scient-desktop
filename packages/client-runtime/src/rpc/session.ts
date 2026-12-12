@@ -717,7 +717,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     ? {
                         version: 1 as const,
                         type: "usageLimitSourcesUpdated" as const,
-                        payload: { sources: projection.value.config.usageLimitSources ?? [] },
+                        payload: {
+                          sources: projection.value.config.usageLimitSources ?? [],
+                          resetActivity: projection.value.config.resetActivity,
+                        },
                       }
                     : previous?.sourcesEvent,
               pressureEvent: event.type === "hostPressureUpdated" ? event : previous?.pressureEvent,

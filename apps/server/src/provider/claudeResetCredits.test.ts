@@ -121,6 +121,65 @@ const consume = (client: HttpClient.HttpClient, ids = { grantId: "grant_a", requ
   });
 
 effectIt.layer(NodeServices.layer)("consumeClaudeResetCredit", (it) => {
+  // SCIENT-FORK:START — use the private login and grant fixtures above.
+  it.effect(
+    "rechecks multi-use grants with the same login and stops when another client has used one",
+    () =>
+      Effect.gen(function* () {
+        const login = yield* writeLogin;
+        const expiresAt = "1970-01-01T00:01:00.000Z";
+        const posts: string[] = [];
+        let left = 2;
+        const client = HttpClient.make((req) =>
+          Effect.sync(() => {
+            if (req.method === "POST") {
+              posts.push(
+                req.body._tag === "Uint8Array" ? new TextDecoder().decode(req.body.body) : "",
+              );
+              return HttpClientResponse.fromWeb(req, Response.json({ result: "reset" }));
+            }
+            return HttpClientResponse.fromWeb(
+              req,
+              Response.json({
+                cedar_ember: {
+                  eligible: true,
+                  next_grant_id: "grant_a",
+                  grants: [grant({ resets_left: left, ends_at: expiresAt, type: "weekly" })],
+                },
+              }),
+            );
+          }),
+        );
+        const attempt = {
+          accountId: "org-1",
+          requestId: "frozen",
+          enabled: Effect.succeed(true),
+          onDispatch: Effect.void,
+          credit: { creditId: "grant_a", kind: "weekly" as const, expiresAt, remaining: 2 },
+        };
+        const run = ClaudeResetCredits.consumeClaudeResetCredit({
+          ...login,
+          version: "2.1.0",
+          grantId: "grant_a",
+          requestId: "frozen",
+          attempt,
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HttpClient.HttpClient, client),
+        );
+        expect(yield* run).toBe("reset");
+        left = 1;
+        expect(yield* run).toBe("noCredit");
+        expect(posts).toHaveLength(1);
+        expect(yield* decodeClaimBody(posts[0]!)).toEqual({
+          program: "cedar_ember",
+          grant_id: "grant_a",
+          request_id: "frozen",
+        });
+      }),
+  );
+  // SCIENT-FORK:END
+
   it.effect("claims the grant for the organization", () =>
     Effect.gen(function* () {
       const client = HttpClient.make((request) =>

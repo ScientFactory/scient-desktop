@@ -211,7 +211,11 @@ export function resetCreditChoices(
         ),
       ),
       availableCount: count,
-      input,
+      // SCIENT-FORK: keep a manual confirmation tied to the credit the user saw.
+      input:
+        "instanceId" in input && credits.nextCreditId
+          ? { ...input, creditId: credits.nextCreditId }
+          : input,
     },
   ];
 }

@@ -11,6 +11,9 @@ import {
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import type { ResetActivity } from "@t3tools/contracts";
+import type { ResetAttempt } from "../provider/expiringReset.ts"; // SCIENT-FORK
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { antigravityWindowLimitsModel, hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
@@ -67,8 +70,12 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    readonly resetActivity: Stream.Stream<ResetActivity>;
+    readonly publishResetActivity: (activity: ResetActivity) => Effect.Effect<void>; // SCIENT-FORK
+    readonly refreshHub: (id: UsageLimitSourceId) => Effect.Effect<void>; // SCIENT-FORK
     readonly consumeResetCredit: (
       input: UsageLimitSourceConsumeResetCreditInput,
+      attempt?: ResetAttempt, // SCIENT-FORK
     ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
   }
 >()("t3/usage/UsageLimitSources") {}
@@ -180,6 +187,7 @@ export const make = Effect.gen(function* () {
     const resolved = yield* resolveSettingsSecrets(secrets, UsageLimitSourceConfig, config);
     return settingsSecretLiteral(resolved.managementKey);
   });
+  const activity = yield* SubscriptionRef.make<ResetActivity>([]); // SCIENT-FORK
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
@@ -285,9 +293,30 @@ export const make = Effect.gen(function* () {
     yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
   }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
 
+  // SCIENT-FORK:START — expiry checks must not trigger unrelated HTTP usage sources.
+  const refreshHub = Effect.fn("UsageLimitSources.refreshHub")(
+    function* (id: UsageLimitSourceId) {
+      const settings = yield* settingsService.getSettings;
+      const config = settings.usageLimitSources[id];
+      if (!settings.autoUseExpiringResets || !config?.enabled || config.kind !== "cliproxy") return;
+      const snapshot = yield* readSource(id, config);
+      const previous = yield* Ref.get(stateRef);
+      yield* publish(
+        keepLastGoodReadings(
+          previous,
+          previous.map((s) => (s.id === id ? snapshot : s)),
+        ),
+      );
+    },
+    refreshLock.withPermits(1),
+    Effect.ignore({ log: true }),
+  );
+  // SCIENT-FORK:END
+
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
     input: UsageLimitSourceConsumeResetCreditInput,
+    attempt?: ResetAttempt, // SCIENT-FORK
   ) {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.mapError(() => new UsageLimitSourceError({ detail: "Could not read hub settings." })),
@@ -306,6 +335,7 @@ export const make = Effect.gen(function* () {
       { url: config.url, managementKey },
       input.accountId,
       input.creditId,
+      attempt, // SCIENT-FORK
     );
     // A redemption changes the reading, so a refused re-read must not bring back the one before it.
     const snapshot = yield* readSource(input.sourceId, config);
@@ -358,6 +388,9 @@ export const make = Effect.gen(function* () {
   return {
     current: Ref.get(stateRef),
     consumeResetCredit,
+    resetActivity: SubscriptionRef.changes(activity),
+    publishResetActivity: (value) => SubscriptionRef.set(activity, value), // SCIENT-FORK
+    refreshHub, // SCIENT-FORK
     refresh,
     get streamChanges() {
       return Stream.unwrap(
