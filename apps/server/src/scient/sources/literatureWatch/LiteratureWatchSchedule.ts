@@ -4,6 +4,7 @@ import {
   literatureWatchScheduledTaskId,
 } from "@scientfactory/scient-sources";
 import {
+  clampManagedRuntimeMode,
   ModelSelection,
   ProjectId,
   ProviderInteractionMode,
@@ -11,6 +12,7 @@ import {
   type ScheduledTask,
   ScheduledTaskId,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   type ScientLibraryLocation,
   scientLibraryLocation,
@@ -34,6 +36,7 @@ import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts"
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
 import { ScheduledTaskService } from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../../../serverActivation.ts";
+import { ServerSettingsService } from "../../../serverSettings.ts";
 import { ScientSourcesBackend } from "../SourcesBackend.ts";
 
 /** The thread settings a watch's scheduled runs use. */
@@ -99,10 +102,21 @@ export const resolveDefaultWatchRunner = Effect.fn("LiteratureWatch.resolveDefau
       }
     }
     if (!selection) return null;
+    const settings = yield* Effect.serviceOption(ServerSettingsService);
+    if (Option.isNone(settings)) return null;
+    const current = yield* settings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (!current) return null;
+    const { defaultRuntimeMode } = resolveProjectSettings(
+      current,
+      project.projectId,
+      project,
+    ).settings;
+    const runtimeMode = clampManagedRuntimeMode(settings.value.managedPolicy, defaultRuntimeMode);
+    if (!runtimeMode) return null;
     return {
       projectId: project.projectId,
       modelSelection: selection,
-      runtimeMode: "approval-required" as const,
+      runtimeMode,
       interactionMode: "default" as const,
     } satisfies LiteratureWatchRunner;
   },

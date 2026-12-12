@@ -31,6 +31,7 @@ import { vi } from "vite-plus/test";
 
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { ScheduledTaskService } from "../../../scheduledTasks/ScheduledTaskService.ts";
+import { ServerSettingsService } from "../../../serverSettings.ts";
 import type { ResolveSourceIdentifierBatch } from "../SourceIdentifierAdd.ts";
 import {
   literatureWatchAbstracts,
@@ -212,10 +213,10 @@ describe("LiteratureWatchRoutes", () => {
             watchId,
             { action: "resume" },
             async () => [],
-          ).pipe(Effect.provide(projects));
+          ).pipe(Effect.provide(Layer.merge(projects, ServerSettingsService.layerTest())));
           expect(
             (yield* Effect.promise(() => readLiteratureWatchHeader(library, watchId))).runner,
-          ).toEqual(runner);
+          ).toEqual({ ...runner, runtimeMode: "full-access" });
           yield* changeLibraryLiteratureWatch(
             library,
             watchId,
@@ -224,6 +225,38 @@ describe("LiteratureWatchRoutes", () => {
           );
           expect(tasks.size).toBe(1);
           expect(runNowIds).toEqual([...tasks.keys()]);
+          expect(tasks.get(runNowIds[0]!)?.runtimeMode).toBe("full-access");
+
+          for (const [settings, expected] of [
+            [
+              ServerSettingsService.layerTest({
+                projectSettingsOverrides: {
+                  [runner.projectId]: { defaultRuntimeMode: "approval-required" },
+                },
+              }),
+              "approval-required",
+            ],
+            [
+              ServerSettingsService.layerTest(
+                {},
+                {
+                  organization: "Test",
+                  lockedSettings: [],
+                  limits: { maxRuntimeMode: "auto-accept-edits" },
+                },
+              ),
+              "auto-accept-edits",
+            ],
+          ] as const) {
+            const created = yield* createLibraryLiteratureWatch({
+              library,
+              root: library.root,
+              definition,
+              actor: "user",
+              runNow: false,
+            }).pipe(Effect.provide(Layer.merge(projects, settings)));
+            expect(tasks.get(`scheduled-task:${created.watchId}`)?.runtimeMode).toBe(expected);
+          }
         }),
       ).pipe(Effect.provide(layer));
     },

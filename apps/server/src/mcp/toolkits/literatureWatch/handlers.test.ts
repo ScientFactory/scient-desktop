@@ -332,6 +332,7 @@ describe("ScientLiteratureWatchToolkit handlers", () => {
         expect(tasks.get(taskId)).toMatchObject({
           projectId,
           enabled: true,
+          runtimeMode: "approval-required",
           modelSelection: { instanceId: providerInstanceId },
         });
       }).pipe(
