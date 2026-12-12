@@ -4,12 +4,17 @@ import {
 } from "@t3tools/shared/scientSignInPage";
 import {
   BACKUP_CODE_ID,
+  AuthSettingsWriteScope,
+  type AccountSummary,
   SAVED_KEY_CODE_ID,
   type AccountApproval,
   type AccountHandoffInsertCodeInput,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { useGT, useMessages, plural, part } from "gt-react-native";
+import { useRef, useState } from "react";
+import { useEnvironmentScope } from "../../state/session";
+import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { Alert, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -23,6 +28,7 @@ import {
   accountRequestsIn,
   accountsErrorMessage,
   needSignIn,
+  repairableKey,
 } from "./accountRequests";
 
 /**
@@ -36,6 +42,7 @@ export function ThreadAccountRequests(props: {
   const { environmentId, scope } = props;
   const gt = useGT();
   const m = useMessages();
+  const canSave = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const { data } = useEnvironmentQuery(accountsEnvironment.snapshot({ environmentId, input: {} }));
   const respond = useAtomCommand(accountsEnvironment.respondApproval, "Answer account request");
   const cancel = useAtomCommand(accountsEnvironment.cancelHandoff, "Cancel sign-in");
@@ -59,6 +66,8 @@ export function ThreadAccountRequests(props: {
   const signIn = (data?.accountsProtocol ?? 0) >= 1 ? signInNow : signInBefore;
   const setControls = useAtomCommand(accountsEnvironment.setControls, "Turn on for agents");
   const resume = useAtomCommand(accountsEnvironment.continuePapers, "Continue papers");
+  const currentHandoff = (id: string) =>
+    data?.handoffs?.find((item) => item.accountId === id && item.tabId);
   const { approvals, handoffs, needs, papers, speaks2 } = accountRequestsIn(data, scope);
   const threadId = "threadId" in scope ? scope.threadId : undefined;
   if (approvals.length === 0 && handoffs.length === 0 && needs.length === 0 && papers.length === 0)
@@ -205,6 +214,8 @@ export function ThreadAccountRequests(props: {
       {/* A sign-in here, on the computer or from Accounts clears it everywhere. */}
       {needs.map((need) => {
         const signInHere = needSignIn(need, scope);
+        const current = signInHere && currentHandoff(signInHere.accountId);
+        const key = canSave ? repairableKey(need, data) : undefined;
         return (
           <View
             key={need.needId}
@@ -212,11 +223,23 @@ export function ThreadAccountRequests(props: {
           >
             <Text className="font-t3-bold text-base text-foreground">{need.name}</Text>
             <Text className="font-sans text-sm leading-5 text-foreground-muted">{need.detail}</Text>
+            {key ? (
+              <ReplaceKey
+                key={JSON.stringify([environmentId, key.accountId, key.updatedAt, need.since])}
+                environmentId={environmentId}
+                row={key}
+                since={need.since}
+              />
+            ) : null}
             {signInHere ? (
               <Button
-                label={gt`Sign in`}
+                label={current ? gt`Continue sign-in` : gt`Sign in`}
                 tone="primary"
-                onPress={() => void signIn({ environmentId, input: signInHere })}
+                onPress={() =>
+                  current
+                    ? void show({ environmentId, input: { handoffId: current.handoffId } })
+                    : void signIn({ environmentId, input: signInHere })
+                }
               />
             ) : null}
             <Button
@@ -229,7 +252,14 @@ export function ThreadAccountRequests(props: {
       })}
       {papers.map(({ root, request, accountId }) => (
         <View
-          key={`${root}:${request.kind}:${accountId}`}
+          key={JSON.stringify([
+            root,
+            request.kind,
+            accountId,
+            request.site,
+            request.profileId,
+            request.tabId,
+          ])}
           className="gap-3 rounded-[20px] border border-border bg-card-alt p-4"
         >
           <Text className="font-sans text-sm leading-5 text-foreground-muted">
@@ -238,19 +268,96 @@ export function ThreadAccountRequests(props: {
               : gt`${plural({ count: request.count }, { one: part`${{ count: request.count }} paper waits`, other: part`${{ count: request.count }} papers wait` })}: this conversation may not use ${{ site: request.site ?? "" }}.`}
           </Text>
           <Button
-            label={request.kind === "sign-in" ? gt`Sign in` : gt`Turn on for agents`}
+            label={
+              request.kind === "sign-in"
+                ? currentHandoff(accountId)
+                  ? gt`Continue sign-in`
+                  : gt`Sign in`
+                : gt`Turn on for agents`
+            }
             tone="primary"
             onPress={() =>
               void (request.kind === "sign-in"
-                ? threadId && signIn({ environmentId, input: { accountId, threadId } })
+                ? currentHandoff(accountId)
+                  ? show({
+                      environmentId,
+                      input: { handoffId: currentHandoff(accountId)!.handoffId },
+                    })
+                  : threadId && signIn({ environmentId, input: { accountId, threadId } })
                 : setControls({
                     environmentId,
                     input: { target: { type: "account", accountId }, access: "allowed" },
-                  }).then(() => resume({ environmentId, input: { root } })))
+                  }).then((result) =>
+                    result._tag === "Success"
+                      ? resume({ environmentId, input: { root, allowedAccount: accountId } })
+                      : undefined,
+                  ))
             }
           />
         </View>
       ))}
+    </View>
+  );
+}
+
+/** Remounted for every version, so a draft never follows a changed key or another computer. */
+function ReplaceKey({
+  environmentId,
+  row,
+  since,
+}: {
+  environmentId: EnvironmentId;
+  row: AccountSummary;
+  since: string;
+}) {
+  const gt = useGT();
+  const save = useAtomCommand(accountsEnvironment.save, {
+    label: "Replace key",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [value, setValue] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const submit = async (text: string) => {
+    if (sending.current || !text.trim()) return;
+    sending.current = true;
+    setBusy(true);
+    const result = await save({
+      environmentId,
+      input: {
+        accountId: row.accountId,
+        name: row.name,
+        details: row.details,
+        keyRepair: { updatedAt: row.updatedAt, since },
+        secrets: { token: { type: "scient", value: text.trim() } },
+      },
+    });
+    setValue(null);
+    setBusy(false);
+    sending.current = false;
+    if (result._tag === "Failure")
+      Alert.alert(gt`Could not replace key`, accountsErrorMessage(result.cause));
+  };
+  if (value === null)
+    return <Button label={gt`Replace key`} tone="primary" onPress={() => setValue("")} />;
+  return (
+    <View className="gap-2">
+      <SecretTextInput
+        accessibilityLabel={gt`API key`}
+        placeholder={gt`API key`}
+        value={value}
+        editable={!busy}
+        onChangeText={setValue}
+        onSubmitEditing={(text) => void submit(text)}
+      />
+      <Button
+        label={gt`Save`}
+        tone="primary"
+        disabled={busy || !value.trim()}
+        onPress={() => void submit(value)}
+      />
+      <Button label={gt`Cancel`} tone="text" disabled={busy} onPress={() => setValue(null)} />
     </View>
   );
 }

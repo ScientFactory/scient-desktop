@@ -566,7 +566,7 @@ const ScientSourceRevertTool = Tool.make("scient_sources_revert", {
 
 const ScientSourceCheckTool = Tool.make("scient_sources_check", {
   description:
-    "Recheck DOI or PMID at its registry, e.g. before citing. Saves changed checks as you. registry gives found, not-found, mismatch (other title), unavailable (keeps prior result) or none. editorialStatus flags retractions, withdrawals, concerns and corrections. Only refresh replaces metadata (registry or PDF without DOI/PMID), can overwrite edits and lists changedFields.",
+    "Check a saved identifier at its registry before citing. Saves changed checks as you. registry gives found, not-found, mismatch (other title), unavailable (keeps prior result) or none. editorialStatus flags retractions, withdrawals, concerns and corrections. Refresh updates unedited fields from the saved identifier or, without one, the PDF. It lists changedFields.",
   parameters: Schema.Struct({
     sourceId: NonEmptyString,
     refresh: Schema.optionalKey(Schema.Boolean),

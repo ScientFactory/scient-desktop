@@ -5876,7 +5876,6 @@
   "18d0859c32816438": "Resolva a verificação.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Senha recusada. Digite-a novamente.",
   "abbd1e34082a34ea": "A página não carregou.",
   "98822117e639193a": "Escolha uma conta.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -21541,57 +21540,7 @@
   "8da2cb2319c96a81": "Descartar",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    " sua universidade."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    " você entrar em ",
-    ["site"],
-    "."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    " você passar pela verificação de ",
-    ["site"],
-    "."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    " você revisar e aceitar os termos de ",
-    ["site"],
-    "."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artigo aguarda"], "other": [["count"], " artigos aguardam"] }
-    ],
-    ": esta conversa não pode usar ",
-    ["site"],
-    "."
-  ],
   "32ddc4259729c0cf": "Conectar sua universidade",
-  "0ed17cf7067faef0": "Abrir",
-  "41f5894e95e9b9c7": "Abrir",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -21601,30 +21550,6 @@
         "other": ["Não foi possível acessar ", ["count"], " artigos."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    "Obtendo ",
-    ["count", "plural", { "one": [["count"], " artigo"], "other": [["count"], " artigos"] }],
-    ", ",
-    ["saved"],
-    " salvos. ",
-    ["sites"],
-    " pediu que o Scient fosse mais devagar"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    ["count", "plural", { "one": [["count"], " paper"], "other": [["count"], " papers"] }],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    "Obtendo ",
-    ["count", "plural", { "one": [["count"], " artigo"], "other": [["count"], " artigos"] }],
-    ", ",
-    ["saved"],
-    " salvos"
   ],
   "85dce58cc95211df": "Mostrar",
   "d95c0ec500affcbd": "Ocultar",
@@ -21730,8 +21655,6 @@
   "e55915482ad0987f": "Preenchido com",
   "18f3fe6c41a000db": "Preencher",
   "1bb08f4b5facc40b": "Editar em Contas",
-  "12e4fc1447270f1e": "As senhas salvas estão protegidas apenas por um arquivo",
-  "6c09e33483ec8e12": "Nenhum chaveiro estava disponível quando as Contas foram configuradas, então a chave que criptografa as senhas salvas fica em um arquivo comum. Qualquer pessoa que consiga ler seus arquivos de usuário pode descriptografá-las.",
   "4afc427dca93868c": "Removed key",
   "1b7fe9c03d5ec322": "Key in Accounts",
   "7c3567bda4816537": "Type a key",
@@ -29135,7 +29058,6 @@
   "149ba1ed9afbb5e1": "A linha não foi dispensada",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "Não foi possível mover a fonte para a Lixeira",
-  "38220835c392a579": "Obter artigos precisa de você",
   "3f52041cca3206f7": [
     [
       "count",
@@ -29256,7 +29178,6 @@
   "8d89a04a87152709": "Vincular",
   "942af9fbf02b9322": "Abrir o link da fonte",
   "e15cfdf6b8cc744b": "Atualizar os metadados?",
-  "9a2916a41ccdd94f": "Edited fields may be replaced.",
   "a07b8038da6f3980": "Biblioteca",
   "41010d18285b3f82": "Editar",
   "7fb4e1ebad3a4252": "Obter PDF",
@@ -32376,5 +32297,70 @@
   "a4d4493a55cabc22": "Expirado",
   "52b719b657758475": [["days"], " d restantes"],
   "3e1bcc9fd9c2e5e5": "Não foi possível alcançar o servidor. Tente novamente.",
-  "88eaa4025361c250": "Gerenciar plugin"
+  "88eaa4025361c250": "Gerenciar plugin",
+  "07666d7c51844529": "Principal",
+  "079efdd248f0181e": "Entrar manualmente",
+  "0ea0ef2e09b7a0df": "Busca de universidades indisponível. Tente novamente ou cole um link da biblioteca.",
+  "1cd9a485faf62471": "Isso desativa o acesso dos agentes ao login salvo e a todos os sites desses perfis. Programas em execução podem manter os valores já lidos.",
+  "1e290d6c1e07b0dd": ["Acesso alterado para ", ["count"], " de ", ["total"], " itens"],
+  "210ca40fc7def7e4": "Desativar acesso",
+  "21bb599b96f3ddf9": "Confira seu usuário e senha na página de login.",
+  "2284e7f509776880": "Os agentes podem usar sessões existentes em perfis permitidos mesmo com a senha desativada.",
+  "22942b9942375098": "Continuar o login",
+  "397dd94c9734eccc": [["site"], " exige verificação"],
+  "39dc524cf670e680": "Nenhum resultado. Tente o domínio do seu e-mail ou cole um link da biblioteca.",
+  "3b599db736884bc5": "Verificar",
+  "57f3452056f36e23": "Editar login salvo",
+  "611043191e32a517": "Atualizar login salvo",
+  "6335d67159203505": "Vários códigos chegaram. Escolha o deste login.",
+  "67800116bf24f279": "Insira um link da biblioteca que comece com https://.",
+  "6efd88fcda64d74e": "Entrar manualmente",
+  "71fed2617b6c7667": "Uma fonte de códigos está indisponível. Digite o código ou confira os códigos de login em Contas.",
+  "746e8fc1f664deb8": "Uma fonte de códigos não respondeu a tempo. Você pode digitar o código aqui.",
+  "7533df99c3eacae3": [["count"], " de ", ["total"], " cópias restauradas"],
+  "7fa0f347d930bcc0": "Continuar o login",
+  "86457a2812589dfb": "É necessário acesso pela universidade",
+  "8c8d898d18157a59": "Permitir que agentes cliquem em caixas de verificação",
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["waiting"], " artigo em andamento"],
+        "many": [["waiting"], " artigos em andamento"],
+        "other": [["waiting"], " artigos em andamento"]
+      }
+    ]
+  ],
+  "9bc3b17a7995beca": ["Salvos: ", ["saved"]],
+  "9e9a3d1fcc87fe34": "Chave de criptografia nas Chaves do sistema",
+  "a4ee7789df60b26d": "Suas alterações serão mantidas.",
+  "a8660d5b23ef2297": "Só desta vez",
+  "b2566be09db9c85a": "Mover proteção para as Chaves",
+  "b6e03a128d551345": "A editora exige verificação",
+  "ba7e3d5bd20b0e03": "Revisar chave",
+  "bf3ba0170d614675": "Atualizar o login salvo da universidade?",
+  "c2c2024df9833aa0": "Ainda não há um código correspondente. Você pode digitá-lo aqui.",
+  "c6b5b60cd92dbf40": "Revisar os termos da editora",
+  "cd3361cdece794c5": ["Entrar em ", ["site"]],
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " artigo aguardando"],
+        "many": [["count"], " artigos aguardando"],
+        "other": [["count"], " artigos aguardando"]
+      }
+    ]
+  ],
+  "db0c77917ab29132": "Chave de criptografia em arquivo local",
+  "dcad6cede0e0fe91": ["Revisar os termos de ", ["site"]],
+  "e3cba2baaf71a8c7": "Desativar acesso ao login e aos perfis",
+  "f103cbde964ea11c": "Um agente precisa de acesso ao navegador",
+  "f681cf5b59111b30": "Revisar termos",
+  "fadae63d02b89470": "Downloads de artigos",
+  "fdeb8debb460d4f9": ["Um agente precisa de acesso a ", ["site"]],
+  "fee8544263caa20a": [["count"], " de ", ["total"], " cópias de ", ["name"], " removidas"],
+  "ff20ee2f57de4955": [["sites"], " solicitaram que o Scient reduza o ritmo"]
 }

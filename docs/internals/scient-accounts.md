@@ -446,6 +446,13 @@ and clears current-page metadata when the current tab is denied.
 `scient_preview_list` omits the same tabs, by the same rule.
 `scient_preview_close` refuses a tab in a profile the session may not see.
 
+Local profiles default to allowing simple verification checkboxes. An explicit `false` persists
+across reloads. The menu, profile merges and agent guidance use the same default. On a visible
+HTTPS tab owned by an interactive agent with Allowed access, `filterPreviewProfiles` includes
+the enabled profile setting in `accountsNote`. It grants no browser access and runs no clicks.
+Private sign-in tabs, unattended sessions and shared-in profiles are excluded. Agents cannot
+change this setting.
+
 The server cannot enumerate profiles kept in a client's settings. `forSession(scope, profileIds)`
 accepts the preview inventory's ids so profiles without records receive the same defaults; its
 one-argument form includes built-in profiles and stored records.
@@ -550,6 +557,11 @@ The store lives in the server, on the machine where agents run.
   never silently reset. A versioned `accounts-vault` sentinel remembers the key location and
   authenticates it before any data is read; fallback keys use `accounts-master-key` through
   `ServerSecretStore`. Changing keychain availability never silently moves an established key.
+  A local desktop session with settings write permission can explicitly move it to the keychain.
+  The vault serializes moves without holding the Accounts write lock. Reads and saves keep
+  using the open key while the system waits for the owner.
+  Read back the identical key and the updated sentinel before removing the file. A surviving
+  file keeps the notice visible across restarts so the owner can retry cleanup.
 - A service-account token is a separate encrypted value blob; connection settings retain only its
   random reference. Pending approvals belong to the requesting process and are removed on
   cancellation, timeout or restart. A failed metadata write retains the old value blobs and any new
@@ -694,14 +706,18 @@ consumer's project. Activity names the plugin, variable and agent.
   never keeps it again, and a generator's typed value is cleared on each start until that lands.
   `isSharedKey` is the one test for keys other uses may bind; legacy `speechOnly` rows fail it
   too, though agents now list them by their controls.
-- **Refusals** (`keyRefusals`, per use and per stored value): a provider's 401 marks the use; the
-  key's own Key refused needs two uses refusing the same value; a success clears it; a new value
-  starts clean. Connectors, Voice's test, text generators and agents' brokered
-  requests report through `reportKeyUse`. The write that marks the key refused also raises one
-  Needs you (`key:<accountId>`, no thread, as for connectors), whose **Replace key** opens the
-  key's editor; `withNeedsYouSettled` drops it once the row's sign-in is no longer `failed` (a use
-  worked, or a new value cleared it). Both entries leave `action` unset: a new literal there would
-  fail the whole snapshot's decoding on older desktops and phones.
+- **Refusals** (`keyRefusals`) belong to one use and one version. A request's identifier
+  hashes the method, origin and path, excluding query and credentials. Only a recognized
+  invalid-key code marks the key failed. One-off requests share one invalid-key report per version,
+  even when many paths fail. Named consumers retain their own markers.
+  A success with that same value clears invalid-key
+  evidence across uses. Other failures stay with their use until that use works or the value
+  changes. A one-off request reports a permission or configuration problem inline. Connectors
+  have their own repair. Other persistent uses ask for review once per key. The optional
+  `reviewKey` field avoids adding an action older clients cannot decode.
+  A phone on protocol 6 can send `keyRepair` with the row revision and request time.
+  Under the write lock the server requires the same open rejection and a Scient-only token
+  without copies. It takes the destination, controls and name from the current record.
 - **Same-value groups** (`sameKeys`): digests of sealed key values stay in the server process;
   the snapshot names only which rows hold the same key, and pickers show them as one entry
   after filtering for the use.
@@ -819,7 +835,13 @@ Open in browser) until the page paints. Scient fills only when the
 page's origin matches one of the account's sites (a bare domain matches its subdomains), so a
 look-alike page never receives the password. It types with `clear`, submits, waits for the
 navigation, and repeats for multi-step SSO up to ten steps. A password field returning on
-the same origin after password submission returns `password-rejected` without resubmitting; a
+the same origin after password submission stops further submission. An explicit refusal gives
+`password-rejected`. A silent return gives `failed` after settling, including on the person's
+own tab from Accounts protocol 6. A person's university sign-in holds the saved value after
+the first silent return, even when the user finishes with a different password. Otherwise two silent returns for the same saved password across copies
+hold automatic submission until the password works or changes. Neither reorders its history.
+Older servers receive no verdict for a silent return from a current tab. Older tabs can report
+a silent return as a rejection without explicit evidence, subject to the 30-day rule. A
 CAPTCHA, passkey or push prompt is a hand-off, not a rejection. A returning code field returns
 `code-rejected`; generated TOTP may retry once only after a new period starts. Static codes never
 retry. Rejected, failed and interrupted sign-ins clear the fields of the last submission, using
@@ -1106,6 +1128,10 @@ menu never reads as signed in. Past the step on a backup or key code, the found 
 teaches nothing. Autofill forgets a tab's sign-in form (the `sign-in` evidence) once the tab
 closes (`whenPreviewTabClosed`).
 
+A waiting sign-in reports missing, unavailable, timed-out or multiple matches using only
+the `codeIssue` category. A switch change or a new code step invalidates the previous report.
+Reader errors, message bodies and digits stay out of the diagnostic.
+
 Mailboxes and WhatsApp are connected sources, on any computer (`signIn/connectedCodeSources.ts`).
 Their owners register a `ConnectedCodeReader` with Accounts (`registerCodeReader`): the mailbox
 reader from the Extensions layers (`mailboxCodeSource.ts`), WhatsApp's from the Accounts layers
@@ -1213,8 +1239,8 @@ being recorded. A limit is decided before any refusal. A 429 (to the page or its
 sign-in even with its form showing, and right before every submit the engine looks once more
 (`signInStopScript`) and stops at a limit or CAPTCHA; during a limit the person's own Sign in opens
 the page with nothing typed and no code going in by itself. Only a refused saved 2FA code becomes
-`code-rejected`; a refused typed or found code is an ordinary failure. A hand-off says Password
-refused (`refused`) when the form says so, when Scient's submission was refused, or when the
+`code-rejected`; a refused typed or found code is an ordinary failure. A hand-off asks the person to check their credentials
+(`refused`) when the form says so, when Scient's submission was refused, or when the
 person's submitted password is answered by a new page load (`performance.timeOrigin`) showing the
 form again with no CAPTCHA (`notePage`): the same page may still be waiting, and a CAPTCHA holds
 the form whatever the password. Callers with nobody to answer (unattended, page, paper, connector, renewal)
@@ -1661,7 +1687,7 @@ engine read (`SignInOptions.onPage`), and `lastPage` the detector's verdict (`re
 it refused the password) and the page's own words (`said`, from `SignInDetection.notice`: its alert
 and error boxes, else the line that says it refused; the detector reads up to 400 characters, and
 the words are cut to 200 after redaction). A password form back
-with no such words is the engine's reading alone. The words stay in Accounts and its clients:
+without a refusal says nothing about the saved password. The words stay in Accounts and its clients:
 `scient_account_manage activity` gives agents the closed outcome (`signInOutcome`) and `detail`,
 never `lastPage`.
 
@@ -1707,8 +1733,17 @@ once.
 - it is Off, or out of the task's project.
 
 It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-out on purpose. It
-trusts a signed-in look from the last 30 minutes. Otherwise it runs the renewal look in the row's
-profile (`lookBeforeRun`), which signs in once by itself when nothing stops it. The look maps to
+uses Google's per-address session report for Google session rows. For other rows it visits the
+pinned profile before every run (`lookBeforeRun`). If signed out, it can sign in once, then
+looks again without submitting. A signed-in page must identify the pinned user (`loginUserKey`).
+When it names nobody, a matching local digest of the profile's site cookies can establish
+continuity with a successful submission of both saved fields after pinning. The comparison
+uses the same check URL before and after sign-in and on each run. Every Secure HttpOnly cookie
+added or changed by sign-in must still match, with at least one such cookie. A pending code
+step keeps the initial comparison in memory for the same account and password version. It cannot detect an account change entirely on the
+server with identical cookies. A mismatch or missing evidence leaves the task waiting for
+identity, which a routine renewal look cannot clear. A changed pin invalidates
+the result. The look maps to
 the run's class: confirmed expiry is `signed-out`; a site limiting access is `not-allowed`; a
 failed navigation (the browser's `navigation_network` failure of the open itself), an error page,
 a page that never loads or a sign-in that failed otherwise is `unreachable`. The class comes from
@@ -2074,12 +2109,14 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
 - **University access**: a website account with `institution` (from the public directory) or
   `proxyUrl` (a library link with `{url}`) reaches a university's subscriptions; older `library`
   accounts fold into this shape when read (`foldStoredAccounts`). `accounts.universities.signIn`
-  runs the person sign-in (`guardedSignIn`) visibly beside a conversation, in the account's
-  profile. An OpenAthens university (`usesOpenAthens`: its directory entity is an OpenAthens one)
+  runs the person sign-in (`guardedSignIn`) in the account's profile. In an existing thread the web
+  client asks for `quietUniversity`. The reply names the tab at the first handoff, or carries
+  `finished` when no interaction was needed. Only a matching handoff offers Continue sign-in.
+  A redirector without a directory entry gets a two-second lookup for a unique OpenAthens
+  entity on the exact domain. This changes only the entry URL for that visit. An OpenAthens university (`usesOpenAthens`: its directory entity is an OpenAthens one)
   signs in at `my.openathens.net/auth` with the entity preselected, which goes straight to the
-  university's page and back to the person's MyAthens page; no journal is involved. Other
-  universities have no sign-in page of their own, so a publisher's institutional link asks for
-  them. Scient looks at the tab every 0.4 s and closes it once the link comes back and the check
+  university's page and back to the person's MyAthens page. On routes without a known direct
+  entry, a publisher's institutional link can start the sign-in. Scient looks at the tab every 0.4 s and closes it once the link comes back and the check
   agrees, so the publisher's page never stays. A tab still on the university's sign-in from an
   earlier try (an attempt's tab, or after a restart one in the account's profile showing a sign-in
   page at a learned address or OpenAthens' sign-in) closes when a sign-in succeeds; other pages are
@@ -2098,15 +2135,19 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   is OpenAthens (`openAthensUniversity`), checked on OpenAthens' own page and signed in through the
   redirector even when the row also has a directory entry; anything else is a rewriting proxy.
   Every university sign-in counts only once a fresh `checkAccountNow` of that route and profile
-  agrees; a library link's typing on the way also counts. A person's university attempt that
-  doesn't sign in closes its tab unless it waits on the university's own page, or it failed and
-  its last page said nothing the detector read (`SignInDetection.notice`, read only from alert and
-  error boxes in the sign-in form's container, so a page-wide banner alone says nothing): then the
-  tab stays for the person to read, until their next press on that row closes it while it still
-  shows the origin the failure ended on (`SignInAttempts.keptFailures`). A failure whose page said something closes it and carries the
-  words, redacted, to the person's own press only (`SignInAttempt.siteSaid` →
-  `AccountSignInEnd.siteSaid`, host and 200 characters), never to an agent's result; a press an
-  agent asked for keeps its tab and shows no words. A tab the web client opened for a press
+  agrees; a library link's typing on the way also counts.
+  A university attempt submits the saved password once across all origins. A returned password
+  form in an interactive attempt enters the existing private handoff. Explicit rejection and
+  silent return are recorded separately against the submitted version. Neither another press
+  nor the handoff may refill the rejected value. A corrected sign-in can prove a session without
+  proving the saved password. A confirmed directory sign-in with one correction, the same
+  username and an already known sign-in origin updates the local membership with Undo.
+  An unchanged value does nothing. An uncertain match, a new origin or a secondary store
+  keeps the choice bound to the login and revision. A different username never replaces it.
+  An explicit verification skips the two-minute glance cache. Only a confirmed result continues
+  that login's waiting papers. Opening the menu only looks.
+  Other failures may carry a redacted form notice to the person's press only. A failed page
+  left open for inspection closes on the next press only while still on the original host. A tab the web client opened for a press
   remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes
   while shown, by the server or the person, the panel shows that tab again. A tab the server closed
   before the press's answer arrived is shown until the next tab list, which then returns there.
@@ -2166,26 +2207,47 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   delivered at this publisher, else the most recently signed in, then at most one other; each
   group's signed-in rows first, and one address once per profile. Article browsing walks the same
   route steps among rows signed in in the tab's profile, the publisher's last working row and route
-  first; a reroute counts as access for the journal only once the rerouted tab itself comes back
-  with the article, and one that doesn't lets the next university try. Routes reaching one login page in one profile
+  first. An article returning to the same tab confirms routing. A proxy rewrite still needs
+  the proxy for later raw links. Only a download verifies access to a PDF. Routes reaching one login page in one profile
   (`routeLogin`: OpenAthens for a domain, a proxy's origin with its port and path, a sign-in
-  service) are one try; a route about to run through another, after the first, goes through
-  `takeFallback`, which spends the first route's login's one fallback (the attempt budget), inside
-  the publisher lane after the final checks. Button routes stay with their university. One route set per university: the OpenAthens redirector (which knows every journal the university subscribes to
+  service) are one try. Only a second university route that actually asks for a sign-in calls
+  `takeFallback`. Opening an article with a valid session costs no credential retries.
+  The Library and agents resolve DOI links before choosing the publisher lane. Only a
+  matching DOI Handle not-found response (HTTP 404 with code 100) ends the lookup as
+  unregistered after checking for saved and free copies. The browser never opens
+  for an unregistered DOI. A timeout or generic error still allows the usual access routes.
+  Each university
+  opens in its own profile, Main by default, as it does for sign-in. Button routes stay with their university. One route set per university: the OpenAthens redirector (which knows every journal the university subscribes to
   and resolves DOI links), the library link, then the journal platform's institutional link
   (`institutionLink`: Atypon, Shibboleth, Elsevier, Springer, IEEE and JSTOR hosts, each checked
   against OpenAthens' own routes). When the publisher's page shows an institutional sign-in button,
   `institutionLinkFromButton` builds the university's link from it (Atypon `ssostart`, a
-  Shibboleth SP's `Login`, or a discovery service's `return` with `entityID`) as a further route. The route that worked last at a publisher is kept in memory by the paper service, not
-  on the account, and a paper's result refreshes the university's last seen state. Reaching a page
+  Shibboleth SP's `Login`, or a discovery service's `return` with `entityID`) as a further route. The paper service remembers the last successful route per publisher in memory.
+  A PDF or publisher sign-in page leaves university session status alone. A shared wait needs
+  an independently observed sign-out or a failed or unfinished attempt for the identified login.
+  Reaching a page
   follows the browser profile; signing in follows the account. Publishers go one at a time with a
-  10-20 s pause, and back off only when they refuse. A paper asked for the Library is filed on its
-  Sources record after it is saved (see [Scient Sources](scient-sources.md)); the queue item then
-  carries its `sourceId` and the PDF's `version`.
+  10-20 s pause, and back off only when they refuse. A missing PDF never suppresses the next
+  article's direct route. A university picker with an active or unknown session gets one
+  read-only verification before a hold. A confirmed session gets one passive retry. Crossref's
+  registered PDF for the same DOI can supply another address after article routes miss.
+  It uses the same browser permissions, pacing and PDF checks, with credential entry disabled.
+  Terms and human checks still pause that publisher in the affected profile. If the university
+  picker itself returns after verification, its papers wait for the person once.
+  Agent downloads go to `papers/` and, with write access, to the [Library](scient-sources.md)
+  by default. Set `addToLibrary: false` per paper to save only the file. After filing,
+  the queue item carries the record's `sourceId` and the PDF's `version`.
+  JAMA's `/crawlprevention/governor` is a human check even when the server returns HTTP 200.
+  A linked AsPredicted preregistration does not supply the article PDF.
   NEJM SAML legal-consent forms produce a `terms` request, distinct from a bot check.
-  Its live tab stays open because `authenticateSharedSP` can require a POST; the explicit
-  user Open action reveals that tab, never submits consent, and starts bounded retries in
-  the same profile. New attempts still reauthorize access and fetch the article separately.
+  Both checks and consent keep the original publisher tab for up to 30 minutes.
+  Verify and Review terms show that tab. Only the person can complete the check or accept terms.
+  While the person works, the browser worker is free. A read-only check looks for
+  the article, a PDF link or a paywall before resuming the matching requests. Each
+  attempt checks access again and retrieves the paper separately.
+  A verified login wakes papers waiting on that account. A person can finish a
+  pending login from another conversation in the original tab after Scient checks
+  the account, profile and sign-out state. Agents still need the original conversation.
 - Browser-sign-in rows name the profile agents use; the usual Signed out / Sign in again applies.
 - **API keys**: Get a key opens the service's key page in the default browser. A pasted key with a
   known prefix picks its catalogue entry and goes straight into the key input, never into search

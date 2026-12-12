@@ -83,7 +83,6 @@ import "./accounts.css";
 import { NeedsYouBand } from "./NeedsYouBand";
 import { RemovedBand } from "./RemovedBand";
 import { ProfileChangesBand } from "./ProfileChangesBand";
-import { StoreKeyFileNotice } from "./StoreKeyFileNotice";
 import { activityConversation } from "./activityConversation";
 import { ApiKeyAccountPicker, keyOptions } from "./ApiKeyAccountPicker";
 import { variableKeyFits } from "./VariableAccountKey";
@@ -122,8 +121,15 @@ import {
   signedIntoUniversity,
 } from "./accountsView";
 import { UniversityIcon, UniversityRowMenu, useRemoveUniversity } from "./University";
-import { groupOf } from "@t3tools/shared/scientUniversityGroups";
-import { holdEnds, readyToSignIn, shownUniversities } from "./universityView";
+import { groupOf, manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
+import {
+  UNIVERSITY_STATUS_LABELS,
+  universityHandoff,
+  holdEnds,
+  readyToSignIn,
+  shownUniversities,
+  signInRow,
+} from "./universityView";
 import { useNowPast } from "./useNowPast";
 import { AccountStoreMenuItems } from "./AccountStoreMenuItems";
 import { AccountsStatusLine } from "./AccountsStatusLine";
@@ -224,16 +230,27 @@ function AccountRow({
   const site = details.kind === "website" ? details.sites[0] : undefined;
   const check = useAccountCommand(accountsState.check, environmentId);
   const snapshot = useAccounts(environmentId).data;
+  const inProgress = snapshot?.attempts?.some(
+    (item) => item.accountId === account.accountId && item.state === "person",
+  );
   const interrupted = snapshot ? signInInterrupted(account, snapshot) : false;
   const university = universityDetails(details);
   const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
-  const statusLabel = accountStatusLabel(
-    account,
-    (iso) => formatRelativeTimeLabel(iso, undefined, messages),
-    messages,
-    interrupted,
-    snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
-  );
+  const continuing = university ? universityHandoff(account.accountId, snapshot) : inProgress;
+  const working = university && inProgress && !continuing;
+  const statusLabel = working
+    ? messages(UNIVERSITY_STATUS_LABELS["signing-in"])
+    : accountStatusLabel(
+        account,
+        (iso) => formatRelativeTimeLabel(iso, undefined, messages),
+        messages,
+        interrupted,
+        snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
+      );
+  const lastSeen =
+    university && account.signIn?.state === "signed-in"
+      ? formatRelativeTimeLabel(account.signIn.at, undefined, messages)
+      : undefined;
   const signInAsPerson = useSignIn(environmentId);
   const signIn = (accountId: AccountId) => {
     const prompt = accountRepairPrompt(account, "accounts");
@@ -264,9 +281,9 @@ function AccountRow({
     if (!site) return;
     await openBrowser(site, details.kind === "website" ? details.profileId : undefined);
   };
-  const finding = snapshot?.passwordHealth?.find(
-    (entry) => entry.accountId === account.accountId,
-  )?.finding;
+  const finding = university
+    ? undefined
+    : snapshot?.passwordHealth?.find((entry) => entry.accountId === account.accountId)?.finding;
   // Fix fills the change page itself, which needs this desktop's own browser tabs, and a server
   // that holds the new password from before its fill (`reserve`).
   const canFix =
@@ -319,7 +336,7 @@ function AccountRow({
                 (details.kind === "website" && (university || !account.secrets.password)
                   ? [
                       university
-                        ? (university.institution?.domain ?? details.username ?? details.sites[0])
+                        ? details.username || university.institution?.domain || details.sites[0]
                         : (details.username ?? gt`Browser sign-in`),
                       profiles.find(
                         (profile) =>
@@ -356,9 +373,9 @@ function AccountRow({
               <TooltipTrigger render={<span className="shrink-0 text-xs text-muted-foreground" />}>
                 {statusLabel}
               </TooltipTrigger>
-              {waiting || account.signIn?.detail ? (
+              {waiting || account.signIn?.detail || lastSeen ? (
                 <TooltipPopup>
-                  {[waiting, account.signIn?.detail].filter(Boolean).join(". ")}
+                  {[waiting, account.signIn?.detail, lastSeen].filter(Boolean).join(". ")}
                 </TooltipPopup>
               ) : null}
             </Tooltip>
@@ -386,7 +403,7 @@ function AccountRow({
       }
       control={
         <div className="flex items-center gap-2">
-          {(university && !signedIntoUniversity(account)) ||
+          {(university && !working && (continuing || !signedIntoUniversity(account))) ||
           (!university &&
             (held || waiting !== undefined) &&
             signInAnyRow &&
@@ -400,7 +417,13 @@ function AccountRow({
                 void signIn(account.accountId);
               }}
             >
-              <T>Sign in</T>
+              {continuing ? (
+                <T>Continue sign-in</T>
+              ) : manualUniversityLogin(account) ? (
+                <T>Sign in manually</T>
+              ) : (
+                <T>Sign in</T>
+              )}
             </Button>
           ) : null}
           {finding && site && canFix ? (
@@ -426,7 +449,12 @@ function AccountRow({
               {...(login
                 ? {
                     copies: login.copies.map(
-                      (copy) => ({ type: "account", accountId: copy.accountId }) as const,
+                      (copy) =>
+                        ({
+                          type: "account",
+                          accountId: copy.accountId,
+                          updatedAt: copy.updatedAt,
+                        }) as const,
                     ),
                   }
                 : {})}
@@ -1822,7 +1850,6 @@ function AccountsContent({
       />
       <RemovedBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <ProfileChangesBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
-      <StoreKeyFileNotice protection={snapshot.stores.scient.protection} />
       <SettingsSection
         id="accounts-list"
         title={gt`Accounts`}
@@ -1935,13 +1962,22 @@ function AccountsContent({
           )
           .map((account) => {
             const university = groupOf(universities, account.accountId);
+            const selected = university
+              ? (university.rows.find((row) =>
+                  snapshot.attempts?.some(
+                    (item) => item.accountId === row.accountId && item.state === "person",
+                  ),
+                ) ??
+                university.rows.find((row) => signedIntoUniversity(row)) ??
+                signInRow(university))
+              : account;
             return (
               <AccountRow
                 key={account.accountId}
-                account={university ? { ...account, name: university.name } : account}
+                account={university ? { ...selected, name: university.name } : account}
                 environmentId={environmentId}
                 canWrite={canWrite}
-                onEdit={() => setEditing(account)}
+                onEdit={() => setEditing(selected)}
                 onActivity={setActivity}
                 {...(university
                   ? {

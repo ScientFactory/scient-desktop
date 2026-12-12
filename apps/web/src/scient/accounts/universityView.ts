@@ -13,7 +13,11 @@ import {
 } from "@t3tools/shared/scientAccountSignIn";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { universitiesOf } from "@t3tools/shared/scientPaperLinks";
-import { universityGroups, type UniversityGroup } from "@t3tools/shared/scientUniversityGroups";
+import {
+  manualUniversityLogin,
+  universityGroups,
+  type UniversityGroup,
+} from "@t3tools/shared/scientUniversityGroups";
 import { msg, type Msg } from "gt-react";
 
 export type UniversityStatus =
@@ -132,6 +136,24 @@ export const signingIn = (group: UniversityGroup, snapshot: Pick<AccountsSnapsho
       state !== "pending" && group.rows.some((row) => row.accountId === accountId),
   ) === true;
 
+/** The attempt survives the tab closing while the server verifies the session. Only an
+ * outstanding handoff on this exact tab asks the person to come back. */
+export const universityHandoff = (
+  accountId: string,
+  snapshot: Pick<AccountsSnapshot, "attempts" | "handoffs"> | null | undefined,
+) =>
+  snapshot?.attempts?.find(
+    (attempt) =>
+      attempt.accountId === accountId &&
+      attempt.state === "person" &&
+      snapshot.handoffs?.some(
+        (card) =>
+          card.accountId === accountId &&
+          card.threadId === attempt.threadId &&
+          card.tabId === attempt.tabId,
+      ),
+  );
+
 /** The university's sign-out still clearing, if any: Sign out stays on offer to finish it. */
 export const openSignOut = (
   group: UniversityGroup,
@@ -183,6 +205,7 @@ export function signInRow(group: UniversityGroup) {
     row.signIn?.state === "signed-in" ? row.signIn.at : "";
   return group.rows.toSorted(
     (a, b) =>
+      Number(manualUniversityLogin(a)) - Number(manualUniversityLogin(b)) ||
       Number(b.secrets.password !== undefined) - Number(a.secrets.password !== undefined) ||
       lastSignedIn(b).localeCompare(lastSignedIn(a)),
   )[0]!;

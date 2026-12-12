@@ -6006,7 +6006,6 @@
   "18d0859c32816438": "Solve the check.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Password refused. Type it again.",
   "abbd1e34082a34ea": "Page didn't load.",
   "98822117e639193a": "Choose an account.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -24745,72 +24744,7 @@
   "8da2cb2319c96a81": "Discard",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paper waits"],
-        "other": [["count"], " papers wait"]
-      }
-    ],
-    " for your university."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paper waits"],
-        "other": [["count"], " papers wait"]
-      }
-    ],
-    " for you to sign in to ",
-    ["site"],
-    "."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paper waits"],
-        "other": [["count"], " papers wait"]
-      }
-    ],
-    " for you to pass ",
-    ["site"],
-    "'s check."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paper waits"],
-        "other": [["count"], " papers wait"]
-      }
-    ],
-    " for you to review and accept ",
-    ["site"],
-    "'s terms."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paper waits"],
-        "other": [["count"], " papers wait"]
-      }
-    ],
-    ": this conversation may not use ",
-    ["site"],
-    "."
-  ],
   "32ddc4259729c0cf": "Connect your university",
-  "0ed17cf7067faef0": "Open",
-  "41f5894e95e9b9c7": "Open",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -24820,51 +24754,6 @@
         "other": [["count"], " papers couldn't be reached."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    "Getting ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paper"],
-        "other": [["count"], " papers"]
-      }
-    ],
-    ", ",
-    ["saved"],
-    " saved. ",
-    ["sites"],
-    " asked Scient to slow down"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paper"],
-        "other": [["count"], " papers"]
-      }
-    ],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    "Getting ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paper"],
-        "other": [["count"], " papers"]
-      }
-    ],
-    ", ",
-    ["saved"],
-    " saved"
   ],
   "85dce58cc95211df": "Show",
   "d95c0ec500affcbd": "Hide",
@@ -24978,8 +24867,6 @@
   "e55915482ad0987f": "Filled with",
   "18f3fe6c41a000db": "Fill",
   "1bb08f4b5facc40b": "Edit in Accounts",
-  "12e4fc1447270f1e": "Saved passwords are protected only by a file",
-  "6c09e33483ec8e12": "No keychain was available when Accounts was set up, so the key that encrypts saved passwords is kept in a plain file. Anyone who can read your user files can decrypt them.",
   "4afc427dca93868c": "Removed key",
   "1b7fe9c03d5ec322": "Key in Accounts",
   "7c3567bda4816537": "Type a key",
@@ -33324,7 +33211,6 @@
   "149ba1ed9afbb5e1": "The line was not dismissed",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "Source could not be moved to Trash",
-  "38220835c392a579": "Getting papers needs you",
   "3f52041cca3206f7": [
     [
       "count",
@@ -33451,7 +33337,6 @@
   "8d89a04a87152709": "Link",
   "942af9fbf02b9322": "Open source link",
   "e15cfdf6b8cc744b": "Refresh metadata?",
-  "9a2916a41ccdd94f": "Edited fields may be replaced.",
   "a07b8038da6f3980": "Library",
   "41010d18285b3f82": "Edit",
   "7fb4e1ebad3a4252": "Get PDF",
@@ -36836,5 +36721,62 @@
   "a4d4493a55cabc22": "Expired",
   "52b719b657758475": [["days"], "d left"],
   "3e1bcc9fd9c2e5e5": "Could not reach the server. Try again.",
-  "88eaa4025361c250": "Manage plugin"
+  "88eaa4025361c250": "Manage plugin",
+  "07666d7c51844529": "Main",
+  "079efdd248f0181e": "Sign in manually",
+  "0ea0ef2e09b7a0df": "University search is unavailable. Try again or paste a library link.",
+  "1cd9a485faf62471": "This turns off agent access to the saved login and every site in these profiles. Running programs may keep values they already read.",
+  "1e290d6c1e07b0dd": ["Changed access for ", ["count"], " of ", ["total"], " items"],
+  "210ca40fc7def7e4": "Turn off access",
+  "21bb599b96f3ddf9": "Check your username and password on the sign-in page.",
+  "2284e7f509776880": "Agents can use existing sessions in allowed profiles even when the password is off.",
+  "22942b9942375098": "Continue sign-in",
+  "397dd94c9734eccc": [["site"], " requires verification"],
+  "39dc524cf670e680": "No matches. Try your email domain or paste a library link.",
+  "3b599db736884bc5": "Verify",
+  "57f3452056f36e23": "Edit saved login",
+  "611043191e32a517": "Update saved login",
+  "6335d67159203505": "Several codes arrived. Choose the one for this sign-in.",
+  "67800116bf24f279": "Enter an https:// library link.",
+  "6efd88fcda64d74e": "Sign in manually",
+  "71fed2617b6c7667": "A code source is unavailable. Enter the code or check Sign-in codes in Accounts.",
+  "746e8fc1f664deb8": "A code source timed out. You can enter the code here.",
+  "7533df99c3eacae3": ["Restored ", ["count"], " of ", ["total"], " copies"],
+  "7fa0f347d930bcc0": "Continue sign-in",
+  "86457a2812589dfb": "University access needed",
+  "8c8d898d18157a59": "Let agents click verification checkboxes",
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      { "one": [["waiting"], " paper in progress"], "other": [["waiting"], " papers in progress"] }
+    ]
+  ],
+  "9bc3b17a7995beca": [["saved"], " saved"],
+  "9e9a3d1fcc87fe34": "Encryption key in the system keychain",
+  "a4ee7789df60b26d": "Your edits will be kept.",
+  "a8660d5b23ef2297": "Just this time",
+  "b2566be09db9c85a": "Move protection to keychain",
+  "b6e03a128d551345": "Publisher verification needed",
+  "ba7e3d5bd20b0e03": "Review key",
+  "bf3ba0170d614675": "Update your saved university login?",
+  "c2c2024df9833aa0": "No matching code yet. You can enter it here.",
+  "c6b5b60cd92dbf40": "Review publisher terms",
+  "cd3361cdece794c5": ["Sign in to ", ["site"]],
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " paper waiting"], "other": [["count"], " papers waiting"] }
+    ]
+  ],
+  "db0c77917ab29132": "Encryption key in a local file",
+  "dcad6cede0e0fe91": ["Review terms from ", ["site"]],
+  "e3cba2baaf71a8c7": "Turn off login and profile access",
+  "f103cbde964ea11c": "An agent needs browser access",
+  "f681cf5b59111b30": "Review terms",
+  "fadae63d02b89470": "Paper downloads",
+  "fdeb8debb460d4f9": ["An agent needs access to ", ["site"]],
+  "fee8544263caa20a": ["Removed ", ["count"], " of ", ["total"], " copies of ", ["name"]],
+  "ff20ee2f57de4955": [["sites"], " asked Scient to slow down"]
 }

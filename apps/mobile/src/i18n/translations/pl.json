@@ -11382,7 +11382,6 @@
   "18d0859c32816438": "Rozwiąż weryfikację.",
   "2e9782e6a67d7ee3": "Użyj klucza dostępu",
   "b2b8cd3225369224": "Dokończ logowanie.",
-  "47dd587fb31ff30b": "Hasło odrzucone. Wpisz je ponownie.",
   "abbd1e34082a34ea": "Strona się nie wczytała.",
   "98822117e639193a": "Wybierz konto.",
   "a1902d60ac686a98": ["Zatwierdź na telefonie · ", ["number"]],
@@ -15059,5 +15058,13 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "21bb599b96f3ddf9": "Sprawdź nazwę użytkownika i hasło na stronie logowania.",
+  "6335d67159203505": "Nadeszło kilka kodów. Wybierz kod do tego logowania.",
+  "71fed2617b6c7667": "Źródło kodów jest niedostępne. Wpisz kod lub sprawdź kody logowania w sekcji Konta.",
+  "746e8fc1f664deb8": "Upłynął czas oczekiwania na źródło kodów. Możesz wpisać kod tutaj.",
+  "7fa0f347d930bcc0": "Kontynuuj logowanie",
+  "aeb26bf6fcbadb8b": "Zastąp klucz",
+  "c2c2024df9833aa0": "Brak pasującego kodu. Możesz go wpisać tutaj.",
+  "e0d262ca956be956": "Nie udało się zastąpić klucza"
 }

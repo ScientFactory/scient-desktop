@@ -5,9 +5,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { initializeScientProject } from "@scientfactory/project-init";
-import type { ScientSourceCandidate } from "@scientfactory/scient-sources";
+import {
+  editableMetadataFromRecord,
+  type ScientSourceCandidate,
+} from "@scientfactory/scient-sources";
 import {
   importScientSource,
+  updateScientSourceMetadata,
   listScientSourceRecords,
   readScientSourceStagedMaterial,
   stagedScientSourcePdfAbsolutePath,
@@ -228,7 +232,7 @@ describe("ScientSourcesCoordinator", () => {
     ).resolves.toMatchObject({ sourceKey: uploaded.item.candidate.sourceKey });
   });
 
-  it("destructively refreshes only evidence-backed, non-empty metadata in one revision", async () => {
+  it("refreshes only evidence-backed, non-empty metadata in one revision", async () => {
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-source-refresh-"));
     fixtures.push(root);
     await initializeScientProject({ root });
@@ -299,6 +303,99 @@ describe("ScientSourcesCoordinator", () => {
       abstract: "Keep this abstract.",
       note: "Keep this note.",
     });
+  });
+
+  it("refreshes untouched fields while preserving edits and deliberate removals", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-refresh-edits-"));
+    fixtures.push(root);
+    await initializeScientProject({ root });
+    const { record: initial } = await importScientSource({
+      root,
+      operationId: NodeCrypto.randomUUID(),
+      candidate: { ...candidate, abstract: "Remove this text" },
+    });
+    if (!initial) throw new Error("Missing record");
+    const { record } = await updateScientSourceMetadata({
+      root,
+      sourceId: initial.sourceId,
+      expectedRevision: initial.revision,
+      metadata: {
+        ...editableMetadataFromRecord(initial),
+        title: "Corrected title",
+        issuedYear: 2001,
+        issuedRaw: "2001",
+        abstract: null,
+      },
+    });
+    const result = await applyRefreshedSourceMetadata({
+      root,
+      record,
+      candidate: {
+        ...candidate,
+        issuedRaw: "2002",
+        issuedYear: 2002,
+        abstract: "Removed text",
+        volume: "12",
+        fieldProvenance: ["title", "issuedRaw", "issuedYear", "abstract", "volume"].map(
+          (field) => ({ field, origin: "doi", sourceField: field }),
+        ),
+      },
+    });
+    expect(result.changedFields).toEqual(["volume"]);
+    expect(result.record).toMatchObject({
+      title: "Corrected title",
+      issuedYear: 2001,
+      issuedRaw: "2001",
+      abstract: null,
+      volume: "12",
+    });
+    expect(result.record.fieldProvenance).toEqual(
+      expect.arrayContaining([...record.fieldProvenance]),
+    );
+  });
+
+  it("can correct initial agent guesses and add registry identifiers even after a note", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-refresh-input-"));
+    fixtures.push(root);
+    await initializeScientProject({ root });
+    const doi = { scheme: "doi", value: "10.1000/abc" };
+    const { record } = await importScientSource({
+      root,
+      operationId: NodeCrypto.randomUUID(),
+      candidate: {
+        ...candidate,
+        issuedYear: 1990,
+        issuedRaw: "1990",
+        identifiers: [doi],
+        fieldProvenance: ["issuedYear", "issuedRaw", "identifiers", "identifiers.0"].map(
+          (field) => ({ field, origin: "agent", sourceField: null }),
+        ),
+      },
+    });
+    if (!record) throw new Error("Missing record");
+    const noted = await updateSourceNote({
+      root,
+      sourceId: record.sourceId,
+      expectedRevision: record.revision,
+      note: "Keep this note.",
+    });
+    const identifiers = [doi, { scheme: "pmid", value: "12345678" }];
+    const result = await applyRefreshedSourceMetadata({
+      root,
+      record: noted.record,
+      candidate: {
+        ...candidate,
+        issuedYear: 2020,
+        issuedRaw: "2020",
+        identifiers,
+        fieldProvenance: ["issuedYear", "issuedRaw", "identifiers"].map((field) => ({
+          field,
+          origin: "doi",
+          sourceField: field,
+        })),
+      },
+    });
+    expect(result.record).toMatchObject({ issuedYear: 2020, issuedRaw: "2020", identifiers });
   });
 
   it("does not apply a filled refresh field that has no provenance", async () => {

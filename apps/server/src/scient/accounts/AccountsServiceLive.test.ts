@@ -25,10 +25,12 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
-import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
+import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
+import { attemptKeys, signInHeld } from "@t3tools/shared/scientAccountSignIn";
 import {
   makeHarness,
   memoryStore,
+  recordingKeychain,
   secretEquals,
   snapshotWhen,
   syntheticValue,
@@ -243,6 +245,53 @@ describe("AccountsService persistence", () => {
         ).toBe("not-found");
       }),
   );
+  it.effect("serves reads and encrypted saves while the keychain move waits for a person", () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const first = yield* makeHarness({ storage });
+      expect((yield* first.service.snapshot).stores.scient.protection).toBe("file");
+      const { keychain } = yield* recordingKeychain({ desktopBackgroundRunning: false });
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const { service } = yield* makeHarness({
+        storage,
+        keychain: {
+          ...keychain,
+          write: (account, value) =>
+            Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.andThen(keychain.write(account, value)),
+            ),
+        },
+      });
+      const moving = yield* service.moveVaultToKeychain.pipe(Effect.forkChild);
+      yield* Deferred.await(asked);
+      const password = syntheticValue();
+      const saving = yield* service
+        .save(website(password))
+        .pipe(Effect.andThen(service.snapshot), Effect.forkChild);
+      const observed = yield* Fiber.join(saving).pipe(
+        Effect.timeoutOption("1 second"),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      const during = yield* Fiber.join(observed).pipe(
+        Effect.ensuring(Deferred.succeed(answer, undefined)),
+      );
+      yield* Fiber.join(moving);
+      expect(Option.getOrThrow(during).stores.scient.protection).toBe("file");
+      expect((yield* service.snapshot).stores.scient.protection).toBe("keychain");
+      const restarted = yield* makeHarness({ storage, keychain });
+      const id = (yield* restarted.service.snapshot).accounts[0]!.accountId;
+      expect(
+        secretEquals(
+          (yield* restarted.service.resolveSecrets(id, ["password"])).password,
+          password,
+        ),
+      ).toBe(true);
+    }),
+  );
+
   it.effect("reports a store key kept in a plain file, and not one kept in a keychain", () =>
     Effect.gen(function* () {
       const fallback = yield* makeHarness();
@@ -4709,6 +4758,80 @@ describe("AccountsService profiles and evidence", () => {
     }),
   );
 
+  it.effect(
+    "holds the same password across copies after two silent returns until proven or replaced",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const value = syntheticValue();
+        const details = (profileId: string) => ({
+          kind: "website" as const,
+          sites: ["example.com"],
+          username: "ada@lab.org",
+          profileId,
+        });
+        const save = (profileId: string, password: string, accountId?: AccountId) =>
+          service.save({
+            ...(accountId ? { accountId } : {}),
+            name: profileId,
+            details: details(profileId),
+            secrets: { password: { type: "scient", value: password } },
+          });
+        const a = (yield* save("profile-a", value)).accountId;
+        const b = (yield* save("profile-b", value)).accountId;
+        const use = (accountId: AccountId, signInOutcome: "signed-in" | "failed") =>
+          Effect.flatMap(service.passwordVersion(accountId), (passwordVersion) =>
+            service.recordUse(
+              {
+                target: { type: "account", accountId },
+                action: "sign-in",
+                outcome: signInOutcome === "signed-in" ? "ok" : "error",
+                signInOutcome,
+                ...(passwordVersion ? { passwordVersion } : {}),
+                ...(signInOutcome === "signed-in" ? { savedPasswordUsed: true } : {}),
+                passwordReturned: signInOutcome === "failed",
+              },
+              undefined,
+              true,
+            ),
+          );
+        const row = (accountId: AccountId) =>
+          Effect.map(service.snapshot, ({ accounts }) =>
+            accounts.find((entry) => entry.accountId === accountId)!,
+          );
+        yield* use(a, "failed");
+        expect(signInHeld(yield* row(a), Number.MAX_SAFE_INTEGER)).toBe(false);
+        yield* use(b, "failed");
+        for (const id of [a, b]) {
+          const copy = yield* row(id);
+          expect(copy.secrets.password?.refusedAt).toBeUndefined();
+          expect(signInHeld(copy, Number.MAX_SAFE_INTEGER, true)).toBe(true);
+        }
+        yield* use(a, "signed-in");
+        expect(signInHeld(yield* row(b), Number.MAX_SAFE_INTEGER)).toBe(false);
+        yield* use(a, "failed");
+        yield* use(a, "failed");
+        yield* save("profile-a", syntheticValue(), a);
+        expect(signInHeld(yield* row(a), Number.MAX_SAFE_INTEGER)).toBe(false);
+      }),
+  );
+
+  it.effect("refuses a grouped access change to a copy edited in the meantime", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { accountId } = yield* service.save(website());
+      const before = (yield* service.snapshot).accounts[0]!;
+      const target = { type: "account" as const, accountId };
+      yield* service.setControls({ target, access: "off", updatedAt: before.updatedAt });
+      expect(
+        yield* service
+          .setControls({ target, access: "allowed", updatedAt: before.updatedAt })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "conflict" });
+      expect((yield* service.snapshot).accounts[0]?.controls.access).toBe("off");
+    }),
+  );
+
   it.effect("doubts one refusal across a login's copies, and counts the next on any of them", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
@@ -5151,6 +5274,171 @@ describe("AccountsService and Main", () => {
       });
       expect(home.created).toHaveLength(1);
       expect(yield* sessions).toHaveLength(3);
+    }),
+  );
+
+  it.effect(
+    "updates a confirmed university password once with Undo, only for the known login",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const input = website();
+        const origin = "https://idp.example.com";
+        const sites = [...input.details.sites, origin];
+        const { accountId } = yield* service.save({
+          ...input,
+          details: {
+            ...input.details,
+            sites,
+            institution: {
+              name: "Example",
+              domain: "example.com",
+              entityId: origin + "/entity",
+            },
+          },
+        });
+        const latest = Effect.map(service.snapshot, ({ accounts }) =>
+          accounts.find((item) => item.accountId === accountId)!,
+        );
+        const version = (yield* latest).updatedAt;
+        yield* service.recordUse(
+          {
+            target: { type: "account", accountId },
+            action: "sign-in",
+            outcome: "ok",
+            signInOutcome: "signed-in",
+            byPerson: true,
+            version,
+          },
+          undefined,
+          true,
+        );
+        const candidate = {
+          origin,
+          learnedSites: sites,
+          version,
+          username: input.details.username,
+          password: Redacted.make("correction"),
+        };
+        expect(
+          yield* service.keepTyped(accountId, {
+            ...candidate,
+            password: Redacted.make(input.secrets.password.value),
+          }),
+        ).toBe("dropped");
+        expect((yield* service.snapshot).passwordUpdates).toBeUndefined();
+        expect((yield* service.snapshot).pendingSecrets ?? []).toHaveLength(0);
+        expect(yield* service.keepTyped(accountId, { ...candidate, username: "another" })).toBe(
+          "dropped",
+        );
+        expect(
+          yield* service.keepTyped(accountId, { ...candidate, origin: "https://new.example.com" }),
+        ).toBe("offered");
+        expect((yield* service.snapshot).pendingSecrets).toHaveLength(1);
+        expect(yield* service.keepTyped(accountId, candidate)).toBe("kept");
+        const password = service.resolveSecrets(accountId, ["password"]);
+        expect(secretEquals((yield* password).password, "correction")).toBe(true);
+        expect((yield* latest).signIn?.state).toBe("signed-in");
+        const snapshot = yield* service.snapshot;
+        expect(snapshot.pendingSecrets ?? []).toHaveLength(0);
+        expect(snapshot.passwordUpdates).toHaveLength(1);
+        expect(yield* service.undoPasswordUpdate(snapshot.passwordUpdates![0]!.undoId)).toEqual({
+          restored: 1,
+          changed: 0,
+        });
+        expect(secretEquals((yield* password).password, input.secrets.password.value)).toBe(true);
+      }),
+  );
+
+  it.effect("offers a confirmed university correction without displacing a newer login", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const input = website();
+      const { accountId } = yield* service.save({
+        ...input,
+        details: {
+          ...input.details,
+          institution: {
+            name: "Example",
+            domain: "example.com",
+            entityId: "https://idp.example.com/entity",
+          },
+        },
+      });
+      const row = (yield* service.snapshot).accounts.find((item) => item.accountId === accountId)!;
+      const learnedSites = [...input.details.sites, "https://idp.example.com"];
+      const candidate = {
+        learnedSites,
+        username: input.details.username,
+        version: row.updatedAt,
+        origin: "https://idp.example.com",
+        password: Redacted.make("correction"),
+      };
+      const passwordVersion = yield* service.passwordVersion(accountId);
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          outcome: "error",
+          signInOutcome: "failed",
+          passwordReturned: true,
+          byPerson: true,
+          version: row.updatedAt,
+          ...(passwordVersion ? { passwordVersion } : {}),
+        },
+        undefined,
+        true,
+      );
+      const latest = Effect.map(service.snapshot, ({ accounts }) =>
+        accounts.find((item) => item.accountId === accountId)!,
+      );
+      expect(signInHeld(yield* latest, Number.MAX_SAFE_INTEGER, true)).toBe(true);
+      expect(yield* service.keepTyped(accountId, { ...candidate, username: "someone-else" })).toBe(
+        "dropped",
+      );
+      expect(yield* service.keepTyped(accountId, candidate)).toBe("offered");
+      const offered = (yield* service.snapshot).pendingSecrets![0]!;
+      expect(offered).toMatchObject({ accountId, universityCorrection: true });
+      const password = service.resolveSecrets(accountId, ["password"]);
+      expect(secretEquals((yield* password).password, input.secrets.password.value)).toBe(true);
+      yield* service.pending({ type: "discard", pendingId: offered.pendingId });
+      expect(secretEquals((yield* password).password, input.secrets.password.value)).toBe(true);
+      yield* service.keepTyped(accountId, candidate);
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          outcome: "ok",
+          signInOutcome: "signed-in",
+          version: row.updatedAt,
+        },
+        undefined,
+        true,
+      );
+      expect(
+        (yield* service.snapshot).accounts.find((item) => item.accountId === accountId)?.signIn
+          ?.state,
+      ).toBe("signed-in");
+      const pendingId = (yield* service.snapshot).pendingSecrets![0]!.pendingId;
+      if (row.details.kind !== "website") throw new Error("expected a website");
+      yield* service.save({
+        accountId,
+        name: row.name,
+        details: { ...row.details, sites: learnedSites },
+        secrets: {},
+      });
+      expect(signInHeld(yield* latest, Number.MAX_SAFE_INTEGER, true)).toBe(true);
+      expect(manualUniversityLogin(yield* latest)).toBe(true);
+      yield* service.pending({ type: "save", pendingId });
+      expect(signInHeld(yield* latest, Number.MAX_SAFE_INTEGER, true)).toBe(false);
+      expect(manualUniversityLogin(yield* latest)).toBe(false);
+      expect(secretEquals((yield* password).password, "correction")).toBe(true);
+      expect(
+        (yield* service.snapshot).accounts.find((item) => item.accountId === accountId)?.signIn
+          ?.state,
+      ).toBe("signed-in");
+      expect((yield* service.snapshot).pendingSecrets ?? []).toHaveLength(0);
+      expect(yield* service.keepTyped(accountId, candidate)).toBe("dropped");
     }),
   );
 

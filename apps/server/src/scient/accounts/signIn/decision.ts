@@ -151,12 +151,18 @@ export function decideSignInContinuation(
   // A challenge is the user's to finish; it says nothing about the password.
   if (page.challenge) return { type: "continue" } as const;
   const sameOrigin = submissions.filter((entry) => entry.origin === page.origin);
-  if (page.password && sameOrigin.some((entry) => entry.fields.includes("password")))
+  if (page.password && sameOrigin.some((entry) => entry.fields.includes("password"))) {
+    if (!page.refused)
+      return {
+        type: "password-returned",
+        message: "Sign-in didn't finish. The site returned to the password form.",
+      } as const;
     return {
       type: "password-rejected",
       message:
         "The site did not accept the saved password. Ask the user to check it in Settings → Accounts & secrets.",
     } as const;
+  }
   // Going round in circles looks like an attack to a site, and has got a browser restricted.
   if (page.username && sameOrigin.filter((entry) => entry.fields.includes("username")).length >= 2)
     return { type: "failed", message: SIGN_IN_LOOPED } as const;

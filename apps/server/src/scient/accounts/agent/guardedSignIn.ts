@@ -25,7 +25,11 @@ import {
 } from "@t3tools/shared/scientAccountSignIn";
 import { loginCopies } from "@t3tools/shared/scientLoginIdentity";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
-import { signOutHosts, universityMembership } from "@t3tools/shared/scientUniversityGroups";
+import {
+  manualUniversityLogin,
+  signOutHosts,
+  universityMembership,
+} from "@t3tools/shared/scientUniversityGroups";
 import {
   openAthensUniversity,
   signInReturn,
@@ -52,7 +56,8 @@ import {
   type AccountSessionScope,
   type AccountUseScope,
 } from "../AccountsService.ts";
-import { checkAccountNow } from "../checkAccounts.ts";
+import { AccountCookies, pinnedSessionDigests } from "./cookies.ts";
+import { checkAddress, checkAccountNow } from "../checkAccounts.ts";
 import {
   MANAGED_DEVICE_MESSAGE,
   MANAGED_DEVICE_STEP,
@@ -119,6 +124,8 @@ export type SignInCaller =
       readonly reason?: string;
       /** A row made just for this sign-in goes again if nothing comes of it. */
       readonly discardIfUnfinished?: boolean;
+      readonly onInteraction?: (tabId: PreviewTabId) => Effect.Effect<void>;
+      readonly onResume?: (owner: Invocation["threadId"]) => void;
       /** After a sign-in that worked: papers waiting for it go on. */
       readonly afterSignIn?: Effect.Effect<void>;
     };
@@ -156,7 +163,7 @@ interface SignInRequest {
   readonly onTab?: (tabId: PreviewTabId) => Effect.Effect<void>;
   /** The tab's profile, which `find` matches in; Main otherwise. */
   readonly profileId?: string | undefined;
-  readonly signIn: AccountSummary | { readonly find: string };
+  readonly signIn: AccountSummary | { readonly find: string; readonly expected?: AccountId };
   readonly caller: SignInCaller;
   /** A code the agent read from its own mail, for the step that asks for one. */
   readonly code?: string | undefined;
@@ -305,11 +312,21 @@ export const keepTyped = Effect.fn("AccountsAgent.keepTyped")(function* (
 });
 
 /** After a sign-in that worked, the password it followed, if any, is kept; the rest is dropped. */
-const keepCandidate = Effect.fn("AccountsAgent.keepCandidate")(function* (attemptId: string) {
+const keepCandidate = Effect.fn("AccountsAgent.keepCandidate")(function* (
+  attemptId: string,
+  version: string,
+  learnedSites?: readonly string[],
+) {
   const typed = (yield* (yield* AccountsService).signInAttempts).typed.get(attemptId);
   const candidate = typed && typedCandidate(typed);
   if (!typed || !candidate) return;
-  yield* (yield* AccountsService).keepTyped(typed.accountId, candidate).pipe(Effect.ignore);
+  yield* (yield* AccountsService)
+    .keepTyped(typed.accountId, {
+      ...candidate,
+      version,
+      ...(learnedSites ? { learnedSites } : {}),
+    })
+    .pipe(Effect.ignore);
 });
 
 const browserOf = Effect.fn("AccountsAgent.browserOf")(function* (invocation: Invocation) {
@@ -396,20 +413,39 @@ const resumable = Effect.fn("AccountsAgent.resumable")(function* (
   caller: SignInCaller,
   invocation: Invocation,
   code: string | undefined,
+  account: AccountSummary,
 ) {
   const kept = (yield* (yield* AccountsService).signInAttempts).pending.get(key);
   // An unattended agent resumes only to give the code it read; nobody else could answer.
   const mayResume =
     caller.kind === "person" ||
     (caller.kind === "agent" && (!caller.scope.unattended || code !== undefined));
-  if (!kept || !mayResume || kept.invocation.threadId !== invocation.threadId) return undefined;
+  if (!kept || !mayResume || kept.invocation.environmentId !== invocation.environmentId)
+    return undefined;
+  const acrossThreads = kept.invocation.threadId !== invocation.threadId;
+  const personalResume = caller.kind === "person" && !caller.agent && !caller.discardIfUnfinished;
+  if (
+    (acrossThreads || personalResume) &&
+    (!personalResume ||
+      kept.accountId !== account.accountId ||
+      signedOutOnPurpose(account.signIn) ||
+      kept.version !== account.updatedAt ||
+      account.details.kind !== "website")
+  )
+    return undefined;
   // Never anyone's but the person's: a resume ends the attempt, and its tab's cover, as it fails.
   if (withSite(kept) && caller.kind !== "person") return undefined;
   const invoke = yield* browserOf(kept.invocation);
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, kept.tabId).pipe(
     Effect.option,
   );
-  if (!Option.getOrUndefined(status)?.tabs?.some((tab) => tab.tabId === kept.tabId))
+  const live = Option.getOrUndefined(status)?.tabs?.find((tab) => tab.tabId === kept.tabId);
+  if (!live) return undefined;
+  if (
+    personalResume &&
+    account.details.kind === "website" &&
+    live.profileId !== (account.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
+  )
     return undefined;
   // Back at the password form, the site started over: for a press that is a fresh attempt.
   const page = yield* invoke<unknown>(
@@ -536,11 +572,14 @@ const run = Effect.fn("AccountsAgent.guardedSignIn")(function* (
       caller.kind === "paper" && caller.requester.threadId !== undefined
         ? rows.filter((row) => row.controls.access !== "off")
         : rows;
-    const fitting = signInsForPage(
+    // A paper may select its university only among the normal site/profile matches.
+    const { expected } = request.signIn;
+    const matching = signInsForPage(
       usable,
       request.signIn.find,
       request.profileId ?? DEFAULT_BROWSER_PROFILE_ID,
     );
+    const fitting = expected ? matching.filter((row) => row.accountId === expected) : matching;
     if (fitting.length === 0) return { outcome: "none" } satisfies SignInResult;
     if (fitting.length > 1) return { outcome: "choose", accounts: fitting } satisfies SignInResult;
     account = fitting[0]!;
@@ -641,7 +680,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
 ): Effect.fn.Return<SignInAttempt, AccountsError, Needs> {
   const { caller } = request;
   const accounts = yield* AccountsService;
-  const invocation = yield* AgentInvocationContext;
+  const origin = yield* AgentInvocationContext;
   const { typed: typedIn, pending: pendingAttempts, keptFailures } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
   const account = rows.find((row) => row.accountId === accountId);
@@ -668,6 +707,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   if (limiting && caller.kind !== "person")
     return {
       outcome: "limited",
+      accountId: account.accountId,
       message: "The site is limiting access from this network. Try again in an hour.",
       block: "limited",
     } satisfies SignInAttempt;
@@ -682,7 +722,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: `${account.name} signed in moments ago, so something keeps ending it. Scient won't repeat it by itself.`,
     } satisfies SignInAttempt;
-  const waiting = yield* resumable(key, caller, invocation, request.code);
+  const waiting = yield* resumable(key, caller, origin, request.code, account);
   // The person's press on a tab they chose stays on that tab, not one an earlier attempt kept.
   const resume =
     caller.kind === "person" &&
@@ -691,6 +731,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     waiting.tabId !== request.page.tabId
       ? undefined
       : waiting;
+  const invocation = resume && caller.kind === "person" ? resume.invocation : origin;
+  if (resume && caller.kind === "person") caller.onResume?.(invocation.threadId);
   const attended = caller.kind === "agent" && !caller.scope.unattended;
   // "Renew sign-ins automatically" off: only the person's own action signs in. A scheduled task's
   // run, renewal or a connector waits for them in Needs you; an agent's add still opens for the
@@ -828,8 +870,39 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         };
   const attemptId = resume?.attemptId ?? NodeCrypto.randomUUID();
   const university = universityDetails(account.details);
+  const manual = caller.kind === "person" && manualUniversityLogin(account);
+  let visible = caller.kind !== "person" || !caller.onInteraction;
   /** The attempt tab's profile, as the engine opened it. */
   let tabProfile: string | undefined;
+  // Only for a login already pinned by the user. A changed session can never reuse this evidence.
+  const pinnedUrl =
+    (!resume ||
+      (resume.accountId === account.accountId &&
+        resume.sessionStart?.updatedAt === account.updatedAt)) &&
+    !handOver &&
+    account.details.kind === "website" &&
+    account.details.username &&
+    (yield* accounts.taskPins).some((pin) => pin.accountId === account.accountId)
+      ? checkAddress(account)
+      : undefined;
+  const sessionBrowser = yield* browserOf(invocation);
+  const readSession = Effect.fn("AccountsAgent.readPinnedSession")(function* (tabId: PreviewTabId) {
+    if (
+      !pinnedUrl ||
+      account.details.kind !== "website" ||
+      tabProfile !== (account.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
+    )
+      return undefined;
+    return yield* sessionBrowser<unknown>("accountCookies", { urls: [pinnedUrl] }, tabId).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(AccountCookies)),
+      Effect.map((cookies) => pinnedSessionDigests(account, cookies)),
+      Effect.timeoutOption("2 seconds"),
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+  });
+  let beforeSession: readonly string[] | undefined;
+  let pinnedSession: readonly string[] | undefined;
   const tabProfileId = () =>
     tabProfile === undefined ? undefined : BrowserProfileId.make(tabProfile);
   const register = (tabId: PreviewTabId, state: AccountSignInAttempt["state"]) =>
@@ -992,7 +1065,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     ...(caller.kind === "agent" ? { handoffMs: yield* personTimeLeft } : {}),
     // Use saved is the person's own press: it types the saved password whatever agents may do,
     // though never while the site limits sign-ins.
-    ...(limiting
+    ...(limiting || manual
       ? {}
       : {
           saved: accounts
@@ -1003,6 +1076,14 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       ? {
           person: {
             ...PERSON,
+            ...(university && caller.onInteraction
+              ? {
+                  onInteraction: (id: PreviewTabId) => {
+                    visible = true;
+                    return caller.onInteraction!(id);
+                  },
+                }
+              : {}),
             // An agent's add waits only for what is left of its call.
             ...(caller.agent
               ? { waitMs: Math.max(Math.min(PERSON.waitMs, yield* personTimeLeft), 0) }
@@ -1016,6 +1097,11 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       tabProfile = profileId;
       return register(tabId, caller.kind === "person" ? "person" : "typing").pipe(
         Effect.andThen(request.onTab?.(tabId) ?? Effect.void),
+        Effect.andThen(
+          resume
+            ? Effect.void
+            : readSession(tabId).pipe(Effect.map((value) => void (beforeSession = value))),
+        ),
       );
     },
     onPage: (page) => {
@@ -1056,7 +1142,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       sawCodeBox = true;
       boxes.note(box, by);
     },
-    ...(offAtStart && caller.kind === "person" ? { handsOff: true } : {}),
+    ...((offAtStart && caller.kind === "person") || manual ? { handsOff: true } : {}),
     onCodeStep: Effect.fn("AccountsAgent.onCodeStep")(function* (kind: "sent" | "ambiguous") {
       codeStepAt ??= yield* Clock.currentTimeMillis;
       if (kind === "sent") metCode = true;
@@ -1067,6 +1153,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       return yield* tellPhone(scientsCode(account.name));
     }),
     personRefused: () => typedIn.get(attemptId)?.refusedBack === true,
+    personSubmitted: () => (typedIn.get(attemptId)?.submitted ?? 0) > 0,
   };
   const target = { type: "account", accountId: account.accountId } as const;
   const where = {
@@ -1096,22 +1183,49 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   const result = yield* Effect.gen(function* () {
     const version = yield* accounts.passwordVersion(account.accountId);
     const values =
-      handOver || resume || !permitted || limiting || offAtStart
+      manual || handOver || resume || !permitted || limiting || offAtStart
         ? {}
         : yield* accounts.resolveSecrets(account.accountId, ["password", "totp"]);
+    if (pinnedUrl && resume?.sessionStart?.passwordVersion === version && version !== undefined)
+      beforeSession = resume?.sessionStart?.digests;
     submitted = {
-      ...(values.password !== undefined && version !== undefined
+      ...((values.password !== undefined || (resume && beforeSession)) && version !== undefined
         ? { passwordVersion: version }
         : {}),
       totp: values.totp !== undefined,
     };
-    const ran = yield* signIn(
-      session,
-      account,
-      values,
-      resume?.tabId ?? request.page?.tabId,
-      options,
-    );
+    const ran = yield* signIn(session, account, values, resume?.tabId ?? request.page?.tabId, {
+      ...options,
+      onPasswordReturn: (refused) =>
+        accounts.recordUse(
+          {
+            target,
+            action: "sign-in",
+            ...where,
+            outcome: "error",
+            byPerson: true,
+            signInOutcome: refused ? "password-rejected" : "failed",
+            ...(!refused ? { passwordReturned: true } : {}),
+            ...endedOn(lastPage, username),
+            version: account.updatedAt,
+            ...(submitted.passwordVersion ? { passwordVersion: submitted.passwordVersion } : {}),
+          },
+          undefined,
+          true,
+        ),
+    }).pipe(Effect.provideService(AgentInvocationContext, invocation));
+    if (
+      beforeSession &&
+      ran.outcome === "signed-in" &&
+      "savedUsernameUsed" in ran &&
+      ran.savedUsernameUsed &&
+      ran.savedPasswordUsed
+    ) {
+      const after = yield* readSession(ran.tabId);
+      const prior = beforeSession;
+      const changed = after?.filter((digest) => !prior.includes(digest));
+      if (changed?.length) pinnedSession = changed;
+    }
     const typed = typedIn.get(attemptId);
     if (typed && ran.outcome === "signed-in") typed.signedIn = true;
     if (ran.outcome === "signed-in") yield* codes.codes.worked;
@@ -1184,6 +1298,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
                 ? {}
                 : { signInOutcome: exit.value.outcome }),
               outcome: exit.value.outcome === "signed-in" ? "ok" : "error",
+              ...("passwordReturned" in exit.value && exit.value.passwordReturned === true
+                ? { passwordReturned: true }
+                : {}),
+              ...(pinnedSession ? { pinnedSession } : {}),
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
               ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage, username)),
@@ -1253,7 +1371,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   });
   if (!("tabId" in result)) return result;
   const other =
-    !fallback && result.outcome === "password-rejected" && permitted && !handOver && !resume
+    !(university && caller.kind === "person") &&
+    !fallback &&
+    result.outcome === "password-rejected" &&
+    permitted &&
+    !handOver &&
+    !resume
       ? yield* otherPassword(account, rows, caller, agentAccess)
       : undefined;
   if (other && (yield* accounts.takeFallback(key))) {
@@ -1272,8 +1395,18 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     const entry = {
       attemptId,
       accountId: account.accountId,
+      version: account.updatedAt,
       invocation,
       tabId: result.tabId,
+      ...(beforeSession && submitted.passwordVersion
+        ? {
+            sessionStart: {
+              digests: beforeSession,
+              passwordVersion: submitted.passwordVersion,
+              updatedAt: account.updatedAt,
+            },
+          }
+        : {}),
       submissions: kept.submissions,
       submittedAt: kept.submittedAt,
     };
@@ -1288,11 +1421,30 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   } else {
     if (pendingAttempts.get(key)?.attemptId === attemptId) pendingAttempts.delete(key);
     // Evidence first, then recorded, then kept: only a sign-in that worked keeps what was typed.
-    if (result.outcome === "signed-in") yield* keepCandidate(attemptId);
+    if (result.outcome === "signed-in")
+      yield* keepCandidate(
+        attemptId,
+        account.updatedAt,
+        university ? withSignInService(university.sites, new Set(result.learned)) : undefined,
+      );
   }
   const ended = "ended" in result ? result.ended : undefined;
   const finalUrl = yield* tabUrl(invocation, result.tabId);
   const finalHost = returnedTo ?? finalUrl;
+  // A check at submit or an unanswered code can stop before the first handoff.
+  // Give the person the original live form, never the closed verification tab.
+  const finishInTab = result.outcome === "needs-user" && !ended && !signInReturned(finalHost);
+  if (
+    finishInTab &&
+    university &&
+    !visible &&
+    caller.kind === "person" &&
+    caller.onInteraction &&
+    (kept || finalUrl !== undefined)
+  ) {
+    visible = true;
+    yield* caller.onInteraction(result.tabId);
+  }
   yield* Effect.annotateCurrentSpan({
     "signIn.outcome": ended ?? result.outcome,
     "signIn.route": routeKind(account),
@@ -1306,6 +1458,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     caller.kind === "person" &&
     university &&
     failure &&
+    visible &&
     said === undefined &&
     !kept &&
     finalUrl !== undefined
@@ -1324,9 +1477,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         : Effect.all([
             discardUnfinished(account.accountId, caller.discardIfUnfinished),
             kept ||
+            (returnedTo !== undefined && finalUrl === undefined) ||
             !university ||
-            (failure && said === undefined) ||
-            (result.outcome === "needs-user" && !ended && !signInReturned(finalUrl))
+            (visible && failure && said === undefined) ||
+            (visible && finishInTab)
               ? Effect.void
               : closeTab(invocation, result.tabId),
           ]).pipe(Effect.asVoid);

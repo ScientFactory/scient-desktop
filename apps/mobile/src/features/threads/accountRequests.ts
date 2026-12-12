@@ -1,5 +1,6 @@
 import {
   ACCOUNTS_PROTOCOL_2,
+  ACCOUNTS_PROTOCOL_6,
   AccountsError,
   type AccountNeedsYou,
   type AccountsSnapshot,
@@ -40,6 +41,24 @@ export function accountRequestsIn(
       ),
   };
 }
+
+/** Only a rejected, locally held key can be replaced here. Linked stores need their editor. */
+export const repairableKey = (need: AccountNeedsYou, data: AccountsSnapshot | undefined | null) => {
+  if (
+    !data ||
+    (data.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_6 ||
+    need.reviewKey ||
+    !need.accountId ||
+    need.needId !== `key:${need.accountId}`
+  )
+    return undefined;
+  const row = data.accounts.find((item) => item.accountId === need.accountId);
+  return row?.details.kind === "api-key" &&
+    row.secrets.token?.source.type === "scient" &&
+    !row.secrets.token.copies?.length
+    ? row
+    : undefined;
+};
 
 /** Where a sign-in started from the phone opens when its entry came from no chat. */
 const PHONE_SIGN_IN_THREAD = ThreadId.make("scient-accounts-phone");

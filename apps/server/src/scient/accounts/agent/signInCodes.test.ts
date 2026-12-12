@@ -175,6 +175,30 @@ const connectedCodes = Effect.fn("connectedCodes")(function* (
 });
 
 describe("sign-in codes from a connected mailbox", () => {
+  it.effect.each(["empty", "timeout", "unavailable"] as const)(
+    "reports %s without revealing any message or changing the choice",
+    (issue) =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        yield* service.registerCodeReader({
+          sources: bothReady,
+          read: () =>
+            issue === "timeout" ? Effect.never : Effect.succeed(issue === "empty" ? [] : undefined),
+        });
+        yield* service.setCodeSources({ messages: true, mailboxes: ["mailbox:con_outlook"] });
+        const { codes } = yield* signInCodes(scope, account, "https://example.com|me").pipe(
+          Effect.provideService(AccountsService, service),
+        );
+        const look = codes.look({ since: 1000, requestedAt: 2000 });
+        yield* look;
+        yield* TestClock.adjust("5 seconds");
+        yield* codes.settled;
+        expect(yield* look).toEqual({ automatic: undefined, offered: [], codeIssue: issue });
+        yield* service.setCodeSources({ messages: true, mailboxes: [] });
+        expect(yield* look).toEqual({ automatic: undefined, offered: [] });
+        yield* codes.release;
+      }),
+  );
   it.effect("stops reading a mailbox the moment it is turned off, mid-wait", () =>
     Effect.gen(function* () {
       const reads: Array<string> = [];
@@ -283,7 +307,7 @@ describe("sign-in codes from a connected mailbox", () => {
       const second = codes.look({ since: 60_000, requestedAt: 60_000 });
       expect(yield* second).toEqual({ automatic: undefined, offered: [] });
       yield* codes.settled;
-      expect(yield* second).toEqual({ automatic: undefined, offered: [] });
+      expect(yield* second).toEqual({ automatic: undefined, offered: [], codeIssue: "empty" });
       yield* codes.release;
     }),
   );
@@ -304,7 +328,11 @@ describe("sign-in codes from a connected mailbox", () => {
       const second = codes.look({ since: 60_000, requestedAt: 60_000 });
       expect(yield* second).toEqual({ automatic: undefined, offered: [] });
       yield* codes.settled;
-      expect(yield* second).toEqual({ automatic: undefined, offered: [] });
+      expect(yield* second).toEqual({
+        automatic: undefined,
+        offered: [],
+        codeIssue: "unavailable",
+      });
       yield* codes.release;
     }),
   );

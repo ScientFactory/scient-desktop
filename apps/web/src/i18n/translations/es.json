@@ -5858,7 +5858,6 @@
   "18d0859c32816438": "Resuelve la verificación.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Contraseña rechazada. Vuelve a escribirla.",
   "abbd1e34082a34ea": "La página no se cargó.",
   "98822117e639193a": "Elige una cuenta.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -21506,57 +21505,7 @@
   "8da2cb2319c96a81": "Descartar",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artículo espera"], "other": [["count"], " artículos esperan"] }
-    ],
-    " a tu universidad."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artículo espera"], "other": [["count"], " artículos esperan"] }
-    ],
-    " a que inicies sesión en ",
-    ["site"],
-    "."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artículo espera"], "other": [["count"], " artículos esperan"] }
-    ],
-    " a que superes la comprobación de ",
-    ["site"],
-    "."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artículo espera"], "other": [["count"], " artículos esperan"] }
-    ],
-    " a que revises y aceptes las condiciones de ",
-    ["site"],
-    "."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " artículo espera"], "other": [["count"], " artículos esperan"] }
-    ],
-    ": esta conversación no puede usar ",
-    ["site"],
-    "."
-  ],
   "32ddc4259729c0cf": "Conecta tu universidad",
-  "0ed17cf7067faef0": "Abrir",
-  "41f5894e95e9b9c7": "Abrir",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -21566,30 +21515,6 @@
         "other": ["No se pudo acceder a ", ["count"], " artículos."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    "Obteniendo ",
-    ["count", "plural", { "one": [["count"], " artículo"], "other": [["count"], " artículos"] }],
-    ", ",
-    ["saved"],
-    " guardados. ",
-    ["sites"],
-    " pidieron a Scient que fuera más despacio"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    ["count", "plural", { "one": [["count"], " paper"], "other": [["count"], " papers"] }],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    "Obteniendo ",
-    ["count", "plural", { "one": [["count"], " artículo"], "other": [["count"], " artículos"] }],
-    ", ",
-    ["saved"],
-    " guardados"
   ],
   "85dce58cc95211df": "Mostrar",
   "d95c0ec500affcbd": "Ocultar",
@@ -21695,8 +21620,6 @@
   "e55915482ad0987f": "Rellenado con",
   "18f3fe6c41a000db": "Rellenar",
   "1bb08f4b5facc40b": "Editar en Cuentas",
-  "12e4fc1447270f1e": "Las contraseñas guardadas solo están protegidas por un archivo",
-  "6c09e33483ec8e12": "No había ningún llavero disponible al configurar Cuentas, así que la clave que cifra las contraseñas guardadas se guarda en un archivo sin protección. Cualquiera que pueda leer tus archivos de usuario puede descifrarlas.",
   "4afc427dca93868c": "Removed key",
   "1b7fe9c03d5ec322": "Key in Accounts",
   "7c3567bda4816537": "Type a key",
@@ -29105,7 +29028,6 @@
   "149ba1ed9afbb5e1": "No se descartó la línea",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "No se pudo mover la fuente a la papelera",
-  "38220835c392a579": "Obtener artículos requiere tu intervención",
   "3f52041cca3206f7": [
     [
       "count",
@@ -29229,7 +29151,6 @@
   "8d89a04a87152709": "Vincular",
   "942af9fbf02b9322": "Abrir el enlace de la fuente",
   "e15cfdf6b8cc744b": "¿Actualizar los metadatos?",
-  "9a2916a41ccdd94f": "Edited fields may be replaced.",
   "a07b8038da6f3980": "Biblioteca",
   "41010d18285b3f82": "Editar",
   "7fb4e1ebad3a4252": "Obtener PDF",
@@ -32388,5 +32309,70 @@
   "a4d4493a55cabc22": "Caducado",
   "52b719b657758475": ["Quedan ", ["days"], " d"],
   "3e1bcc9fd9c2e5e5": "No se pudo acceder al servidor. Vuelve a intentarlo.",
-  "88eaa4025361c250": "Gestionar complemento"
+  "88eaa4025361c250": "Gestionar complemento",
+  "07666d7c51844529": "Principal",
+  "079efdd248f0181e": "Iniciar sesión manualmente",
+  "0ea0ef2e09b7a0df": "La búsqueda de universidades no está disponible. Vuelve a intentarlo o pega un enlace de la biblioteca.",
+  "1cd9a485faf62471": "Esto desactiva el acceso de los agentes al inicio de sesión guardado y a todos los sitios de estos perfiles. Los programas en ejecución pueden conservar los valores que ya leyeron.",
+  "1e290d6c1e07b0dd": ["Se cambió el acceso de ", ["count"], " de ", ["total"], " elementos"],
+  "210ca40fc7def7e4": "Desactivar acceso",
+  "21bb599b96f3ddf9": "Comprueba tu usuario y contraseña en la página de inicio de sesión.",
+  "2284e7f509776880": "Los agentes pueden usar sesiones existentes en perfiles permitidos aunque desactives la contraseña.",
+  "22942b9942375098": "Continuar el inicio de sesión",
+  "397dd94c9734eccc": [["site"], " requiere verificación"],
+  "39dc524cf670e680": "Sin resultados. Prueba el dominio de tu correo o pega un enlace de la biblioteca.",
+  "3b599db736884bc5": "Verificar",
+  "57f3452056f36e23": "Editar los datos guardados",
+  "611043191e32a517": "Actualizar datos de acceso",
+  "6335d67159203505": "Llegaron varios códigos. Elige el de este inicio de sesión.",
+  "67800116bf24f279": "Introduce un enlace de la biblioteca que empiece por https://.",
+  "6efd88fcda64d74e": "Iniciar sesión manualmente",
+  "71fed2617b6c7667": "Una fuente de códigos no está disponible. Introduce el código o revisa los códigos de inicio de sesión en Cuentas.",
+  "746e8fc1f664deb8": "Se agotó el tiempo de espera de una fuente de códigos. Puedes introducir el código aquí.",
+  "7533df99c3eacae3": ["Se restauraron ", ["count"], " de ", ["total"], " copias"],
+  "7fa0f347d930bcc0": "Continuar el inicio de sesión",
+  "86457a2812589dfb": "Se necesita acceso universitario",
+  "8c8d898d18157a59": "Permitir que los agentes marquen casillas de verificación",
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["waiting"], " artículo en curso"],
+        "many": [["waiting"], " artículos en curso"],
+        "other": [["waiting"], " artículos en curso"]
+      }
+    ]
+  ],
+  "9bc3b17a7995beca": ["Guardados: ", ["saved"]],
+  "9e9a3d1fcc87fe34": "Clave de cifrado en el llavero del sistema",
+  "a4ee7789df60b26d": "Se conservarán tus cambios.",
+  "a8660d5b23ef2297": "Solo esta vez",
+  "b2566be09db9c85a": "Mover la protección al llavero",
+  "b6e03a128d551345": "La editorial requiere verificación",
+  "ba7e3d5bd20b0e03": "Revisar clave",
+  "bf3ba0170d614675": "¿Actualizar tus datos de acceso a la universidad?",
+  "c2c2024df9833aa0": "Aún no hay un código válido. Puedes introducirlo aquí.",
+  "c6b5b60cd92dbf40": "Revisar las condiciones de la editorial",
+  "cd3361cdece794c5": ["Iniciar sesión en ", ["site"]],
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " artículo en espera"],
+        "many": [["count"], " artículos en espera"],
+        "other": [["count"], " artículos en espera"]
+      }
+    ]
+  ],
+  "db0c77917ab29132": "Clave de cifrado en un archivo local",
+  "dcad6cede0e0fe91": ["Revisar las condiciones de ", ["site"]],
+  "e3cba2baaf71a8c7": "Desactivar acceso al inicio de sesión y los perfiles",
+  "f103cbde964ea11c": "Un agente necesita acceso al navegador",
+  "f681cf5b59111b30": "Revisar condiciones",
+  "fadae63d02b89470": "Descargas de artículos",
+  "fdeb8debb460d4f9": ["Un agente necesita acceso a ", ["site"]],
+  "fee8544263caa20a": ["Se eliminaron ", ["count"], " de ", ["total"], " copias de ", ["name"]],
+  "ff20ee2f57de4955": [["sites"], " han pedido a Scient que reduzca el ritmo"]
 }

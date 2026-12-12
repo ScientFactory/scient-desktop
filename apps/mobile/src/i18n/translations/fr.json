@@ -10150,7 +10150,6 @@
   "18d0859c32816438": "Résolvez la vérification.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Mot de passe refusé. Saisissez-le à nouveau.",
   "abbd1e34082a34ea": "La page ne s’est pas chargée.",
   "98822117e639193a": "Choisissez un compte.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13441,5 +13440,13 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "21bb599b96f3ddf9": "Vérifiez votre nom d’utilisateur et votre mot de passe sur la page de connexion.",
+  "6335d67159203505": "Plusieurs codes reçus. Choisissez celui de cette connexion.",
+  "71fed2617b6c7667": "Une source de codes est indisponible. Saisissez le code ou vérifiez les codes de connexion dans Comptes.",
+  "746e8fc1f664deb8": "Une source de codes n’a pas répondu à temps. Vous pouvez saisir le code ici.",
+  "7fa0f347d930bcc0": "Poursuivre la connexion",
+  "aeb26bf6fcbadb8b": "Remplacer la clé",
+  "c2c2024df9833aa0": "Aucun code correspondant pour le moment. Vous pouvez le saisir ici.",
+  "e0d262ca956be956": "Impossible de remplacer la clé"
 }

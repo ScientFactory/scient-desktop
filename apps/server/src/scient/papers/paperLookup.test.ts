@@ -5,17 +5,23 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as Redacted from "effect/Redacted";
 import {
+  articleAddress,
+  additionalCopies,
   citationPdfUrl,
   doiIn,
   isPdf,
   lookUpPaper,
   openAccessPdf,
   paperFileName,
+  registeredPdf,
 } from "./paperLookup.ts";
 import { setRegistryContactEmail } from "../sources/metadataHttp.ts";
 
 describe("paper lookup", () => {
   it("finds a DOI in links and citations, without trailing punctuation", () => {
+    expect(doiIn("https://example.org/?doi=10.1000%2Fpaper&ref=x")).toBe("10.1000/paper");
+    expect(doiIn("(doi:10.1000/paper(1)).")).toBe("10.1000/paper(1)");
+    expect(doiIn("https://doi.org/10.1000/paper(1)?ref=x#abstract")).toBe("10.1000/paper(1)");
     expect(doiIn("https://doi.org/10.1038/s41586-020-2649-2")).toBe("10.1038/s41586-020-2649-2");
     expect(doiIn("Nature 585 (2020), doi:10.1038/S41586-020-2649-2.")).toBe(
       "10.1038/s41586-020-2649-2",
@@ -69,6 +75,53 @@ describe("openAccessPdf", () => {
         return Effect.succeed(HttpClientResponse.fromWeb(request, page as never));
       }),
     );
+
+  it.effect("distinguishes a missing DOI from an ambiguous resolver failure", () =>
+    Effect.gen(function* () {
+      const doi = "10.1016/s0140-6736(24)00539-9";
+      const query = (response: Response) =>
+        articleAddress(doi).pipe(
+          Effect.provide(
+            serving({
+              ["https://doi.org/api/handles/" + doi + "?type=URL"]: response,
+            }),
+          ),
+        );
+      const missing = { responseCode: 100, handle: doi.toUpperCase() };
+      expect(yield* query(Response.json(missing, { status: 404 }))).toBeNull();
+      expect(
+        yield* query(Response.json({ ...missing, handle: "10.1000/other" }, { status: 404 })),
+      ).toBeUndefined();
+      expect(yield* query(Response.json(missing, { status: 503 }))).toBeUndefined();
+      expect(yield* query(new Response("not found", { status: 404 }))).toBeUndefined();
+    }),
+  );
+
+  it.effect("only opens the requested DOI's publisher PDF, including APA's own delivery host", () =>
+    Effect.gen(function* () {
+      const doi = "10.1037/example";
+      const lookup = (id: string, url: string, version = "vor") =>
+        registeredPdf(doi, "https://doi.apa.org/doi/" + doi).pipe(
+          Effect.provide(
+            serving({
+              ["https://api.crossref.org/works/" + encodeURIComponent(doi)]: Response.json({
+                message: {
+                  DOI: id,
+                  link: [{ URL: url, "content-type": "unspecified", "content-version": version }],
+                },
+              }),
+            }),
+          ),
+        );
+      const pdf = "https://psycnet.apa.org/journals/article.pdf";
+      expect(yield* lookup(doi.toUpperCase(), pdf)).toBe(pdf);
+      expect(yield* lookup("10.1037/other", pdf)).toBeUndefined();
+      expect(yield* lookup(doi, "https://another.org/file.pdf")).toBeUndefined();
+      expect(yield* lookup(doi, "https://me@psycnet.apa.org/file.pdf")).toBeUndefined();
+      expect(yield* lookup(doi, pdf, "am")).toBeUndefined();
+      expect(yield* lookup(doi, pdf + ".html")).toBeUndefined();
+    }),
+  );
 
   it.effect("finds a relative PDF address from the page a link landed on", () =>
     Effect.gen(function* () {
@@ -125,13 +178,32 @@ describe("lookUpPaper", () => {
     return { asked, layer };
   };
 
+  it.effect(
+    "uses print pages only for the requested DOI and ignores a different catalogue work",
+    () =>
+      Effect.gen(function* () {
+        for (const id of [doi, "10.1000/other"]) {
+          const { layer } = registries(
+            new Response(
+              JSON.stringify({ ...work, doi: id, biblio: { first_page: "20", last_page: "29" } }),
+            ),
+          );
+          const paper = yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+          expect(paper?.doi).toBe(doi);
+          expect(paper?.pageRange).toBe(id === doi ? "20-29" : undefined);
+        }
+      }),
+  );
+
   it.effect("sends the user's OpenAlex key and asks Unpaywall only for a free copy it lacks", () =>
     Effect.gen(function* () {
       const { asked, layer } = registries(new Response(JSON.stringify(work)));
-      const paper = yield* lookUpPaper(
-        { doi },
-        { openAlex: Redacted.make("oa-key"), unpaywallEmail: Redacted.make("me@example.org") },
-      ).pipe(Effect.provide(layer));
+      const keys = {
+        openAlex: Redacted.make("oa-key"),
+        unpaywallEmail: Redacted.make("me@example.org"),
+      };
+      const paper = yield* lookUpPaper({ doi }, keys).pipe(Effect.provide(layer));
+      const copies = yield* additionalCopies(paper!, keys).pipe(Effect.provide(layer));
       expect(asked[0]).toEqual({
         url: `https://api.openalex.org/works/doi:${doi}`,
         params: { api_key: "redacted:oa-key" },
@@ -140,7 +212,7 @@ describe("lookUpPaper", () => {
         url: `https://api.unpaywall.org/v2/${doi}`,
         params: { email: "redacted:me@example.org" },
       });
-      expect(paper?.openAccess).toEqual([
+      expect(copies).toEqual([
         { pageUrl: "https://journal.example/x", version: "published" },
         { pdfUrl: "https://repo.example/accepted.pdf", version: "accepted" },
       ]);
@@ -153,7 +225,8 @@ describe("lookUpPaper", () => {
       Effect.gen(function* () {
         setRegistryContactEmail("lab@example.org");
         const { asked, layer } = registries(new Response(null, { status: 503 }));
-        yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+        const paper = yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+        yield* additionalCopies(paper!, {}).pipe(Effect.provide(layer));
         expect(asked.map(({ params }) => params)).toEqual([
           { mailto: "redacted:lab@example.org" },
           { email: "redacted:lab@example.org" },
@@ -161,16 +234,41 @@ describe("lookUpPaper", () => {
       }).pipe(Effect.ensuring(Effect.sync(() => setRegistryContactEmail(null)))),
   );
 
+  it.effect("keeps a second repository when the journal link already failed", () =>
+    Effect.gen(function* () {
+      const { layer } = registries(
+        new Response(
+          JSON.stringify({
+            ...work,
+            locations: [
+              {
+                is_oa: true,
+                landing_page_url: "https://journal.example/x",
+                version: "publishedVersion",
+              },
+            ],
+          }),
+        ),
+      );
+      const paper = yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+      const copies = yield* additionalCopies(paper!, {
+        unpaywallEmail: Redacted.make("me@example.org"),
+      }).pipe(Effect.provide(layer));
+      expect(copies).toEqual([
+        { pdfUrl: "https://repo.example/accepted.pdf", version: "accepted" },
+      ]);
+    }),
+  );
+
   it.effect("asks no one else without an Unpaywall email", () =>
     Effect.gen(function* () {
       const { asked, layer } = registries(new Response(null, { status: 503 }));
       const paper = yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+      expect(yield* additionalCopies(paper!, {}).pipe(Effect.provide(layer))).toEqual([]);
       expect(asked.map(({ url, params }) => [url, params])).toEqual([
         [`https://api.openalex.org/works/doi:${doi}`, {}],
       ]);
-      expect(paper?.openAccess).toEqual([
-        { pageUrl: `https://doi.org/${doi}`, version: "published" },
-      ]);
+      expect(paper?.openAccess).toEqual([]);
     }),
   );
 });

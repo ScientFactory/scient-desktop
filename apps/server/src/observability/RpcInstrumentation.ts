@@ -455,6 +455,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsUnlinkKey]: "accounts",
   [WS_METHODS.accountsRestoreKeptKeys]: "accounts",
   [WS_METHODS.accountsSetControls]: "accounts",
+  [WS_METHODS.accountsMoveVaultToKeychain]: "accounts",
   [WS_METHODS.accountsSetAgentAccess]: "accounts",
   [WS_METHODS.accountsSetRenewAutomatically]: "accounts",
   [WS_METHODS.accountsProfileUpdate]: "accounts",

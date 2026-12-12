@@ -134,10 +134,29 @@ it.effect("a run its pinned sign-in blocks sends nothing and keeps the task's sc
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-const realGate = (
-  accounts: AccountsService["Service"],
-  broker = {} as PreviewAutomationBroker["Service"],
-) =>
+const signedInBroker = (identity = "synthetic-user") =>
+  PreviewAutomationBroker.of({
+    connect: () => Effect.succeed(Stream.empty),
+    focusHost: () => Effect.void,
+    respond: () => Effect.void,
+    invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+      Effect.succeed(
+        (request.operation === "evaluate"
+          ? {
+              finalUrl: "https://example.com",
+              title: "",
+              passwordField: false,
+              deniedText: false,
+              signOutLink: true,
+              identity,
+            }
+          : request.operation === "accountCookies"
+            ? []
+            : { tabId: "tab-fixture", tabs: [] }) as A,
+      ),
+  });
+
+const realGate = (accounts: AccountsService["Service"], broker = signedInBroker()) =>
   scheduledRunGateLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -168,6 +187,30 @@ const savedPin = (
       return accountId;
     }),
   );
+
+it.effect(
+  "a switched profile cannot run a task pinned to the previous login, even after a fresh look",
+  () =>
+    Effect.gen(function* () {
+      const { service: accounts } = yield* makeHarness();
+      const { accountId } = yield* accounts.save(website());
+      yield* accounts.recordCheck(accountId, { state: "signed-in" });
+      yield* accounts.updateTaskPin(hourly.id, () => ({
+        scheduledTaskId: hourly.id,
+        accountId,
+        profileId: BrowserProfileId.make("default"),
+        environmentId: "env-here",
+        username: "synthetic-user",
+        projectId,
+      }));
+      const gate = yield* Layer.build(realGate(accounts, signedInBroker("someone-else"))).pipe(
+        Effect.map(Context.get(ScheduledRunGate)),
+      );
+      for (let i = 0; i < 2; i++) expect(yield* gate.beforeRun(hourly)).toContain("verify");
+      expect((yield* accounts.taskPins)[0]?.waitingFor).toBe("identity");
+      expect((yield* accounts.snapshot).needsYou).toHaveLength(1);
+    }).pipe(Effect.scoped),
+);
 
 it.effect("a run that goes through settles the wait an earlier signed-out run left", () =>
   Effect.gen(function* () {
@@ -303,6 +346,21 @@ const awayBroker = PreviewAutomationBroker.of({
     ),
 });
 
+const returningBrowser = () => {
+  let available = false;
+  const home = signedInBroker();
+  return {
+    broker: PreviewAutomationBroker.of({
+      ...awayBroker,
+      invoke: <A>(request: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0]) =>
+        available ? home.invoke<A>(request) : awayBroker.invoke<A>(request),
+    }),
+    reconnect: () => {
+      available = true;
+    },
+  };
+};
+
 it.effect("a run away from its site waits, then runs once when this computer reaches it", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
@@ -311,7 +369,7 @@ it.effect("a run away from its site waits, then runs once when this computer rea
     yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
     yield* real.recordCheck(accountId, { state: "signed-in" });
     yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
-    // Seen an hour ago, so the run looks first.
+    const browser = returningBrowser();
     yield* TestClock.adjust("1 hour");
     const sent = yield* Ref.make(0);
     const ran = yield* Queue.unbounded<void>();
@@ -335,7 +393,7 @@ it.effect("a run away from its site waits, then runs once when this computer rea
       yield* service.runNow({ id: hourly.id });
       expect((yield* real.snapshot).needsYou).toEqual([expect.objectContaining(taskNeed)]);
       yield* Layer.build(taskResumeLayer);
-      // The computer is back: a look reaches the site, signed in.
+      browser.reconnect();
       yield* TestClock.adjust("1 minute");
       yield* real.recordCheck(accountId, { state: "signed-in" });
       yield* Queue.offer(changed, yield* real.snapshot);
@@ -349,7 +407,9 @@ it.effect("a run away from its site waits, then runs once when this computer rea
       expect((yield* real.snapshot).needsYou ?? []).toEqual([]);
     }).pipe(
       Effect.provideService(AccountsService, accounts),
-      Effect.provide(scheduler(realGate(accounts, awayBroker), sent, Queue.offer(ran, undefined))),
+      Effect.provide(
+        scheduler(realGate(accounts, browser.broker), sent, Queue.offer(ran, undefined)),
+      ),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
 );
@@ -681,7 +741,7 @@ it.effect.each(["listed", "in its gate"] as const)(
       yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
       yield* real.recordCheck(accountId, { state: "signed-in" });
       yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
-      // Seen an hour ago, so the run looks first, and the computer is away.
+      const browser = returningBrowser();
       yield* TestClock.adjust("1 hour");
       const waiting = { waiting: "2026-11-01T08:00:00.000Z", waitingFor: "computer" };
       /** The person's Pause, made once where this case puts it. */
@@ -729,7 +789,7 @@ it.effect.each(["listed", "in its gate"] as const)(
         );
         // The resume's first pass, on the scheduler's list, finds nothing to replay.
         yield* Queue.take(passes);
-        // A look reaches the site signed in; the person pauses the task as its replay starts.
+        browser.reconnect();
         yield* TestClock.adjust("1 minute");
         yield* real.recordCheck(accountId, { state: "signed-in" });
         pause = service
@@ -761,7 +821,7 @@ it.effect.each(["listed", "in its gate"] as const)(
       }).pipe(
         Effect.provideService(AccountsService, accounts),
         Effect.provide(
-          scheduler(realGate(accounts, awayBroker), sent, Queue.offer(delivered, undefined)),
+          scheduler(realGate(accounts, browser.broker), sent, Queue.offer(delivered, undefined)),
         ),
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
@@ -1263,7 +1323,9 @@ it.effect("a verdict reached on one pin is never written onto the pin that repla
     const gate = yield* Layer.build(realGate(accounts)).pipe(
       Effect.map((context) => Context.get(context, ScheduledRunGate)),
     );
-    yield* gate.beforeRun({ id: hourly.id, projectId, threadId: null, title: hourly.title });
+    expect(
+      yield* gate.beforeRun({ id: hourly.id, projectId, threadId: null, title: hourly.title }),
+    ).toContain("changed during");
     // regression: the replacement took the old pin's "not allowed" as its own last run.
     const [pin] = yield* real.taskPins;
     expect(pin).toMatchObject({ environmentId: "env-here" });

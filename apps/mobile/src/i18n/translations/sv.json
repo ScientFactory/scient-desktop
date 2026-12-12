@@ -10044,7 +10044,6 @@
   "18d0859c32816438": "Lös kontrollen.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Lösenordet nekades. Skriv det igen.",
   "abbd1e34082a34ea": "Sidan laddades inte.",
   "98822117e639193a": "Välj ett konto.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13206,5 +13205,13 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "21bb599b96f3ddf9": "Kontrollera användarnamn och lösenord på inloggningssidan.",
+  "6335d67159203505": "Flera koder har kommit. Välj koden för den här inloggningen.",
+  "71fed2617b6c7667": "En kodkälla är inte tillgänglig. Ange koden eller kontrollera inloggningskoderna under Konton.",
+  "746e8fc1f664deb8": "En kodkälla svarade inte i tid. Du kan ange koden här.",
+  "7fa0f347d930bcc0": "Fortsätt inloggningen",
+  "aeb26bf6fcbadb8b": "Ersätt nyckel",
+  "c2c2024df9833aa0": "Ingen matchande kod än. Du kan ange den här.",
+  "e0d262ca956be956": "Det gick inte att ersätta nyckeln"
 }

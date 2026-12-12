@@ -10172,7 +10172,6 @@
   "18d0859c32816438": "Resuelve la verificación.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Contraseña rechazada. Vuelve a escribirla.",
   "abbd1e34082a34ea": "La página no se cargó.",
   "98822117e639193a": "Elige una cuenta.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13462,5 +13461,13 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "21bb599b96f3ddf9": "Comprueba tu usuario y contraseña en la página de inicio de sesión.",
+  "6335d67159203505": "Llegaron varios códigos. Elige el de este inicio de sesión.",
+  "71fed2617b6c7667": "Una fuente de códigos no está disponible. Introduce el código o revisa los códigos de inicio de sesión en Cuentas.",
+  "746e8fc1f664deb8": "Se agotó el tiempo de espera de una fuente de códigos. Puedes introducir el código aquí.",
+  "7fa0f347d930bcc0": "Continuar el inicio de sesión",
+  "aeb26bf6fcbadb8b": "Reemplazar clave",
+  "c2c2024df9833aa0": "Aún no hay un código válido. Puedes introducirlo aquí.",
+  "e0d262ca956be956": "No se pudo reemplazar la clave"
 }

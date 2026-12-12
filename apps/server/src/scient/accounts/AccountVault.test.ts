@@ -75,6 +75,39 @@ describe("AccountVault", () => {
       );
     }),
   );
+  it.effect(
+    "moves protection only after reading the same key back, then reopens existing records",
+    () =>
+      Effect.gen(function* () {
+        const { store, blobs, failRemovalOf } = memoryStore();
+        const path = "/synthetic/vault-upgrade";
+        const first = yield* makeAccountVault(store, path, noKeychain);
+        const original = material();
+        const encrypted = yield* first.encrypt("record", original);
+        const { keychain } = yield* recordingKeychain({ desktopBackgroundRunning: false });
+        const silent = yield* makeAccountVault(store, path, {
+          ...keychain,
+          write: () => Effect.void,
+        });
+        yield* silent.moveToKeychain.pipe(Effect.flip);
+        expect(blobs.has("accounts-master-key")).toBe(true);
+        failRemovalOf("accounts-master-key");
+        const interrupted = yield* makeAccountVault(store, path, keychain);
+        yield* interrupted.moveToKeychain.pipe(Effect.flip);
+        expect(blobs.has("accounts-master-key")).toBe(true);
+        failRemovalOf(undefined);
+        const upgrade = yield* makeAccountVault(store, path, keychain);
+        expect(yield* upgrade.protection).toBe("file");
+        yield* upgrade.moveToKeychain;
+        expect(yield* upgrade.protection).toBe("keychain");
+        expect(blobs.has("accounts-master-key")).toBe(false);
+        const next = yield* makeAccountVault(store, path, keychain);
+        expect(Redacted.value(yield* next.decrypt("record", encrypted))).toEqual(
+          Redacted.value(original),
+        );
+        yield* next.moveToKeychain;
+      }),
+  );
   it.effect("retains file fallback across restart and never resets a missing key", () =>
     Effect.gen(function* () {
       const { store, blobs } = memoryStore();

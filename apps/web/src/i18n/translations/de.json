@@ -5914,7 +5914,6 @@
   "18d0859c32816438": "Löse die Prüfung.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Passwort abgelehnt. Gib es erneut ein.",
   "abbd1e34082a34ea": "Seite nicht geladen.",
   "98822117e639193a": "Wähle ein Konto.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -21892,57 +21891,7 @@
   "8da2cb2319c96a81": "Verwerfen",
   "6df030df225b5a28": "Keep the saved one",
   "34859ca9bed228a4": "It didn't",
-  "c1073652c1655a6e": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    " auf deine Universität."
-  ],
-  "6819b645bbc3956f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    " darauf, dass du dich bei ",
-    ["site"],
-    " anmeldest."
-  ],
-  "f047461e22cd9974": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    " darauf, dass du die Prüfung von ",
-    ["site"],
-    " bestehst."
-  ],
-  "2d16a06559516217": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    " darauf, dass du die Bedingungen von ",
-    ["site"],
-    " prüfst und akzeptierst."
-  ],
-  "8df85299219e008f": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " Paper wartet"], "other": [["count"], " Paper warten"] }
-    ],
-    ": Diese Unterhaltung darf ",
-    ["site"],
-    " nicht verwenden."
-  ],
   "32ddc4259729c0cf": "Universität verbinden",
-  "0ed17cf7067faef0": "Öffnen",
-  "41f5894e95e9b9c7": "Öffnen",
   "a8ac74e0ca9ff63d": [
     [
       "count",
@@ -21952,42 +21901,6 @@
         "other": [["count"], " Paper konnten nicht erreicht werden."]
       }
     ]
-  ],
-  "be7f858a61de87bd": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Paper wird abgerufen"],
-        "other": [["count"], " Paper werden abgerufen"]
-      }
-    ],
-    ", ",
-    ["saved"],
-    " gespeichert. ",
-    ["sites"],
-    " hat Scient gebeten, langsamer zu werden"
-  ],
-  "d4fde70e2348bb99": [
-    "Getting ",
-    ["count", "plural", { "one": [["count"], " paper"], "other": [["count"], " papers"] }],
-    ", ",
-    ["saved"],
-    " saved through ",
-    ["university"]
-  ],
-  "2ca6f1c47e8855b3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Paper wird abgerufen"],
-        "other": [["count"], " Paper werden abgerufen"]
-      }
-    ],
-    ", ",
-    ["saved"],
-    " gespeichert"
   ],
   "85dce58cc95211df": "Anzeigen",
   "d95c0ec500affcbd": "Ausblenden",
@@ -22093,8 +22006,6 @@
   "e55915482ad0987f": "Ausgefüllt mit",
   "18f3fe6c41a000db": "Ausfüllen",
   "1bb08f4b5facc40b": "In Konten bearbeiten",
-  "12e4fc1447270f1e": "Gespeicherte Passwörter sind nur durch eine Datei geschützt",
-  "6c09e33483ec8e12": "Beim Einrichten der Konten war kein Schlüsselbund verfügbar, daher liegt der Schlüssel, der gespeicherte Passwörter verschlüsselt, in einer einfachen Datei. Wer deine Benutzerdateien lesen kann, kann sie entschlüsseln.",
   "4afc427dca93868c": "Removed key",
   "1b7fe9c03d5ec322": "Key in Accounts",
   "7c3567bda4816537": "Type a key",
@@ -29535,7 +29446,6 @@
   "149ba1ed9afbb5e1": "Die Zeile wurde nicht geschlossen",
   "5cb292beb1ec8c97": "This source changed after you opened it. Review the latest version, then try again.",
   "c3ec93af7a11ea11": "Die Quelle konnte nicht in den Papierkorb verschoben werden",
-  "38220835c392a579": "Das Abrufen von Papern braucht dich",
   "3f52041cca3206f7": [
     [
       "count",
@@ -29665,7 +29575,6 @@
   "8d89a04a87152709": "Verknüpfen",
   "942af9fbf02b9322": "Quelllink öffnen",
   "e15cfdf6b8cc744b": "Metadaten aktualisieren?",
-  "9a2916a41ccdd94f": "Edited fields may be replaced.",
   "a07b8038da6f3980": "Bibliothek",
   "41010d18285b3f82": "Bearbeiten",
   "7fb4e1ebad3a4252": "PDF abrufen",
@@ -32874,5 +32783,65 @@
   "a4d4493a55cabc22": "Abgelaufen",
   "52b719b657758475": ["Noch ", ["days"], " T."],
   "3e1bcc9fd9c2e5e5": "Der Server konnte nicht erreicht werden. Versuche es erneut.",
-  "88eaa4025361c250": "Plugin verwalten"
+  "88eaa4025361c250": "Plugin verwalten",
+  "07666d7c51844529": "Hauptprofil",
+  "079efdd248f0181e": "Manuell anmelden",
+  "0ea0ef2e09b7a0df": "Hochschulsuche nicht verfügbar. Versuche es erneut oder füge einen Bibliothekslink ein.",
+  "1cd9a485faf62471": "Damit verlieren Agenten den Zugriff auf die gespeicherte Anmeldung und alle Websites in diesen Profilen. Laufende Programme können bereits gelesene Werte behalten.",
+  "1e290d6c1e07b0dd": ["Zugriff für ", ["count"], " von ", ["total"], " Einträgen geändert"],
+  "210ca40fc7def7e4": "Zugriff deaktivieren",
+  "21bb599b96f3ddf9": "Prüfe deinen Benutzernamen und dein Passwort auf der Anmeldeseite.",
+  "2284e7f509776880": "Agenten können bestehende Sitzungen in erlaubten Profilen auch bei deaktiviertem Passwort verwenden.",
+  "22942b9942375098": "Anmeldung fortsetzen",
+  "397dd94c9734eccc": [["site"], " erfordert eine Bestätigung"],
+  "39dc524cf670e680": "Keine Treffer. Versuche es mit deiner E-Mail-Domain oder füge einen Bibliothekslink ein.",
+  "3b599db736884bc5": "Bestätigen",
+  "57f3452056f36e23": "Gespeicherte Anmeldedaten bearbeiten",
+  "611043191e32a517": "Anmeldedaten aktualisieren",
+  "6335d67159203505": "Mehrere Codes erhalten. Wähle den für diese Anmeldung aus.",
+  "67800116bf24f279": "Gib einen Bibliothekslink mit https:// ein.",
+  "6efd88fcda64d74e": "Manuell anmelden",
+  "71fed2617b6c7667": "Eine Codequelle ist nicht verfügbar. Gib den Code ein oder prüfe die Anmeldecodes unter Konten.",
+  "746e8fc1f664deb8": "Eine Codequelle hat zu lange gebraucht. Du kannst den Code hier eingeben.",
+  "7533df99c3eacae3": [["count"], " von ", ["total"], " Kopien wiederhergestellt"],
+  "7fa0f347d930bcc0": "Anmeldung fortsetzen",
+  "86457a2812589dfb": "Hochschulzugang erforderlich",
+  "8c8d898d18157a59": "Agenten dürfen Verifizierungskästchen anklicken",
+  "8e2ca0f67da67da0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["waiting"], " Artikel in Bearbeitung"],
+        "other": [["waiting"], " Artikel in Bearbeitung"]
+      }
+    ]
+  ],
+  "9bc3b17a7995beca": [["saved"], " gespeichert"],
+  "9e9a3d1fcc87fe34": "Schlüssel im Systemschlüsselbund",
+  "a4ee7789df60b26d": "Deine Änderungen bleiben erhalten.",
+  "a8660d5b23ef2297": "Nur dieses Mal",
+  "b2566be09db9c85a": "Schutz auf Schlüsselbund umstellen",
+  "b6e03a128d551345": "Bestätigung beim Verlag erforderlich",
+  "ba7e3d5bd20b0e03": "Schlüssel überprüfen",
+  "bf3ba0170d614675": "Gespeicherte Anmeldedaten für die Hochschule aktualisieren?",
+  "c2c2024df9833aa0": "Noch kein passender Code. Du kannst ihn hier eingeben.",
+  "c6b5b60cd92dbf40": "Bedingungen des Verlags prüfen",
+  "cd3361cdece794c5": ["Bei ", ["site"], " anmelden"],
+  "d17091385064ffb1": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " Artikel wartet"], "other": [["count"], " Artikel warten"] }
+    ]
+  ],
+  "db0c77917ab29132": "Schlüssel in lokaler Datei",
+  "dcad6cede0e0fe91": ["Bedingungen von ", ["site"], " prüfen"],
+  "e3cba2baaf71a8c7": "Zugriff auf Anmeldung und Profile deaktivieren",
+  "f103cbde964ea11c": "Ein Agent benötigt Browserzugriff",
+  "f681cf5b59111b30": "Bedingungen prüfen",
+  "fadae63d02b89470": "Artikel-Downloads",
+  "fdeb8debb460d4f9": ["Ein Agent benötigt Zugriff auf ", ["site"]],
+  "fee8544263caa20a": [["count"], " von ", ["total"], " Kopien von ", ["name"], " entfernt"],
+  "ff20ee2f57de4955": [["sites"], " haben Scient gebeten, langsamer abzurufen"]
 }

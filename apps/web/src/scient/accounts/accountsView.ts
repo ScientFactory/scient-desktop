@@ -1198,6 +1198,7 @@ export function accountStatusLabel(
   }
   switch (signIn.state) {
     case "signed-in": {
+      if (university) return resolve(msg("Signed in"));
       const who = account.details?.kind === "website" ? account.details.username : undefined;
       const time = relativeTime(signIn.at);
       return who

@@ -10251,7 +10251,6 @@
   "18d0859c32816438": "Resolva a verificação.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Senha recusada. Digite-a novamente.",
   "abbd1e34082a34ea": "A página não carregou.",
   "98822117e639193a": "Escolha uma conta.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13530,5 +13529,13 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "21bb599b96f3ddf9": "Confira seu usuário e senha na página de login.",
+  "6335d67159203505": "Vários códigos chegaram. Escolha o deste login.",
+  "71fed2617b6c7667": "Uma fonte de códigos está indisponível. Digite o código ou confira os códigos de login em Contas.",
+  "746e8fc1f664deb8": "Uma fonte de códigos não respondeu a tempo. Você pode digitar o código aqui.",
+  "7fa0f347d930bcc0": "Continuar o login",
+  "aeb26bf6fcbadb8b": "Substituir chave",
+  "c2c2024df9833aa0": "Ainda não há um código correspondente. Você pode digitá-lo aqui.",
+  "e0d262ca956be956": "Não foi possível substituir a chave"
 }

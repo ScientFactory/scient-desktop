@@ -86,12 +86,19 @@ vi.mock("~/state/use-atom-command", () => ({
 }));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
-    data: { accountsProtocol: state.protocol },
+    data: { accountsProtocol: state.protocol, accounts: [], profiles: [], agentAccess: true },
     canWrite: true,
     refresh: state.refresh,
   }),
   useAccountCommand: (command: { label: string }) => async (input: unknown) => {
     state.calls.push(["record", input]);
+    if (
+      input &&
+      typeof input === "object" &&
+      "accountId" in input &&
+      input.accountId === "acc_partial02"
+    )
+      return { ok: false };
     return { ok: true, value: state.results[command.label] ?? {} };
   },
   usePasswordStorePermission: () => true,
@@ -136,6 +143,40 @@ const account: AccountSummary = {
   createdAt: "2026-10-26T00:00:00.000Z",
   updatedAt: "2026-10-26T00:00:00.000Z",
 };
+
+it.each([true, false])(
+  "shows the effective Main checkbox preference (%s) and saves its inverse",
+  async (enabled) => {
+    state.settings = { browserProfiles: [] };
+    state.calls = [];
+    const snapshot = {
+      profiles: enabled
+        ? []
+        : [{ ...defaultBrowserProfileRecord("default"), verificationCheckbox: false }],
+      accounts: [],
+      supportsVerificationCheckbox: true,
+    } as unknown as AccountsSnapshot;
+    await using _screen = await render(
+      <BrowserProfiles
+        environmentId={EnvironmentId.make("synthetic")}
+        snapshot={snapshot}
+        canWrite
+        onImport={() => undefined}
+        renderSignIn={() => null}
+      />,
+    );
+    await page.getByRole("button", { name: "Account menu" }).first().click();
+    const control = page.getByRole("menuitemcheckbox", {
+      name: "Let agents click verification checkboxes",
+    });
+    await expect.element(control).toHaveAttribute("aria-checked", String(enabled));
+    await control.click();
+    expect(state.calls).toContainEqual([
+      "record",
+      { target: { type: "profile", profileId: "default" }, verificationCheckbox: !enabled },
+    ]);
+  },
+);
 
 it("lists Main beside imported profiles, each showing where it came from", async () => {
   state.settings = {
@@ -624,6 +665,75 @@ const savedLogin = (accountId: string, username: string, extra: Partial<AccountS
     signIn: undefined,
     ...extra,
   }) as AccountSummary;
+
+it("reports partial removal, retries the failed copy and undoes only the removed copy", async () => {
+  using _fixture = fixture();
+  state.protocol = 6;
+  state.calls = [];
+  state.toast.mockClear();
+  state.results["accounts:remove"] = { removalId: "receipt" };
+  const rows = ["acc_partial01", "acc_partial02"].map((id, i) =>
+    savedLogin(id, "ada@example.org", {
+      name: "example.org",
+      details: {
+        kind: "website",
+        sites: ["example.org"],
+        username: "ada@example.org",
+        profileId: i ? "work" : "default",
+      },
+    }),
+  );
+  await using _screen = await render(
+    <SavedPasswordsDialog
+      accounts={rows}
+      environmentId={EnvironmentId.make("synthetic")}
+      canWrite
+      agentAccess
+      grouped
+      onEdit={() => undefined}
+      onActivity={() => undefined}
+      onClose={() => undefined}
+    />,
+  );
+  await page.getByRole("button", { name: "Details for example.org" }).click();
+  await page.getByRole("button", { name: "Turn off login and profile access" }).click();
+  expect(state.calls).toEqual([]);
+  await page.getByRole("button", { name: "Turn off access", exact: true }).click();
+  await vi.waitFor(() => expect(state.calls).toHaveLength(4));
+  expect(state.calls).toContainEqual([
+    "record",
+    { target: { type: "profile", profileId: "work" }, access: "off" },
+  ]);
+  expect(state.calls).toContainEqual([
+    "record",
+    {
+      target: { type: "account", accountId: rows[0]!.accountId },
+      updatedAt: rows[0]!.updatedAt,
+      access: "off",
+    },
+  ]);
+  state.calls = [];
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(state.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: "Removed 1 of 2 copies of ada@example.org" }),
+    ),
+  );
+  const toast = state.toast.mock.calls.at(-1)![0];
+  expect(state.calls).toHaveLength(2);
+  state.calls = [];
+  toast.data.additionalActions[0].props.onClick();
+  expect(state.calls).toEqual([
+    [
+      "record",
+      expect.objectContaining({ accountId: "acc_partial02", updatedAt: rows[1]!.updatedAt }),
+    ],
+  ]);
+  state.calls = [];
+  await toast.actionProps.onClick();
+  expect(state.calls).toEqual([["record", { accountId: "acc_partial01", removalId: "receipt" }]]);
+  delete state.results["accounts:remove"];
+});
 
 it("opens a saved login in place with its password, status, Edit and Remove", async () => {
   using _fixture = fixture();

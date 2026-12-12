@@ -10650,7 +10650,6 @@
   "18d0859c32816438": "Solve the check.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Password refused. Type it again.",
   "abbd1e34082a34ea": "Page didn't load.",
   "98822117e639193a": "Choose an account.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -14399,5 +14398,13 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "21bb599b96f3ddf9": "Check your username and password on the sign-in page.",
+  "6335d67159203505": "Several codes arrived. Choose the one for this sign-in.",
+  "71fed2617b6c7667": "A code source is unavailable. Enter the code or check Sign-in codes in Accounts.",
+  "746e8fc1f664deb8": "A code source timed out. You can enter the code here.",
+  "7fa0f347d930bcc0": "Continue sign-in",
+  "aeb26bf6fcbadb8b": "Replace key",
+  "c2c2024df9833aa0": "No matching code yet. You can enter it here.",
+  "e0d262ca956be956": "Could not replace key"
 }

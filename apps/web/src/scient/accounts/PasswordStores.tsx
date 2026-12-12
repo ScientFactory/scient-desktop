@@ -1,7 +1,9 @@
 import { msg, T, useGT } from "gt-react";
 import { CliPasswordStoreRow } from "./CliPasswordStores";
 import { type RefObject, useState } from "react";
-import type { AccountsSnapshot, EnvironmentId } from "@t3tools/contracts";
+import { ACCOUNTS_PROTOCOL_6, type AccountsSnapshot, type EnvironmentId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { NativeSelect } from "~/components/ui/select";
@@ -101,6 +103,50 @@ export function OnePasswordDialog({
   );
 }
 
+function ScientPasswordStore({
+  environmentId,
+  snapshot,
+  canWrite,
+}: {
+  environmentId: EnvironmentId;
+  snapshot: AccountsSnapshot;
+  canWrite: boolean;
+}) {
+  const gt = useGT();
+  const local =
+    useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId) && !!window.desktopBridge;
+  const move = useAccountCommand(accountsState.moveVaultToKeychain, environmentId);
+  const [busy, setBusy] = useState(false);
+  const file = snapshot.stores.scient.protection === "file";
+  return (
+    <SettingsRow
+      title={
+        <StoreTitle
+          name="Scient"
+          status={
+            file ? gt`Encryption key in a local file` : gt`Encryption key in the system keychain`
+          }
+        />
+      }
+      control={
+        file && canWrite && local && (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_6 ? (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await move({}).finally(() => setBusy(false));
+            }}
+          >
+            <T>Move protection to keychain</T>
+          </Button>
+        ) : null
+      }
+    />
+  );
+}
+
 export function PasswordStores({
   environmentId,
   snapshot,
@@ -119,6 +165,7 @@ export function PasswordStores({
   const gt = useGT();
   return (
     <SettingsSection title={gt`Password stores`} id="accounts-password-stores">
+      <ScientPasswordStore environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <SettingsRow
         title={
           <StoreTitle

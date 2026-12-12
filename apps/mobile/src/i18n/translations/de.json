@@ -10315,7 +10315,6 @@
   "18d0859c32816438": "Löse die Prüfung.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Passwort abgelehnt. Gib es erneut ein.",
   "abbd1e34082a34ea": "Seite nicht geladen.",
   "98822117e639193a": "Wähle ein Konto.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13645,5 +13644,13 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "21bb599b96f3ddf9": "Prüfe deinen Benutzernamen und dein Passwort auf der Anmeldeseite.",
+  "6335d67159203505": "Mehrere Codes erhalten. Wähle den für diese Anmeldung aus.",
+  "71fed2617b6c7667": "Eine Codequelle ist nicht verfügbar. Gib den Code ein oder prüfe die Anmeldecodes unter Konten.",
+  "746e8fc1f664deb8": "Eine Codequelle hat zu lange gebraucht. Du kannst den Code hier eingeben.",
+  "7fa0f347d930bcc0": "Anmeldung fortsetzen",
+  "aeb26bf6fcbadb8b": "Schlüssel ersetzen",
+  "c2c2024df9833aa0": "Noch kein passender Code. Du kannst ihn hier eingeben.",
+  "e0d262ca956be956": "Schlüssel konnte nicht ersetzt werden"
 }
