@@ -67,6 +67,7 @@ import {
   conversationImportRecordCount,
   joinValidatedConversationImport,
   conversationImportDestination,
+  importerError,
   sameConversationImportDestination,
   type AbandonedConversationImportAttempt,
   type ConversationImportAttemptBinding,
@@ -89,7 +90,7 @@ const UPLOAD_BASE_DURATION_MS = 10 * 60_000;
 const UPLOAD_MIN_BYTES_PER_SECOND = 256 * 1024;
 
 /** The longest a receive of `sizeBytes` may take, however steadily bytes arrive. */
-export function conversationImportUploadDeadlineMs(sizeBytes: number): number {
+function conversationImportUploadDeadlineMs(sizeBytes: number): number {
   return UPLOAD_BASE_DURATION_MS + Math.ceil(sizeBytes / UPLOAD_MIN_BYTES_PER_SECOND) * 1_000;
 }
 
@@ -245,9 +246,6 @@ export class ConversationImportStaging extends Context.Service<
   }
 >()("t3/scient/conversationImport/ConversationImportStaging") {}
 
-const importerError = (reason: ConversationImporterError["reason"], detail: string) =>
-  new ConversationImporterError({ reason, detail });
-
 /** A lookup found no live import; a retained completion may still answer it. */
 const isGoneError = (
   error: ConversationImportStagingServiceError,
@@ -325,14 +323,16 @@ const makeEffect = Effect.fn("ConversationImportStaging.make")(function* (
   const completionPath = (importId: ConversationImportId) =>
     NodePath.join(completionsRoot, `${importId}.json`);
 
+  /** Removes a directory; false, with a warning, when it cannot be removed yet. */
   const removeDirectory = (directory: string) =>
-    fileSystem
-      .remove(directory, { recursive: true, force: true })
-      .pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not remove a conversation import staging area.", { cause }),
-        ),
-      );
+    fileSystem.remove(directory, { recursive: true, force: true }).pipe(
+      Effect.as(true),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not remove a conversation import staging area.", {
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    );
 
   /**
    * Removes an area and then forgets it. An area that cannot be removed yet
@@ -343,16 +343,7 @@ const makeEffect = Effect.fn("ConversationImportStaging.make")(function* (
     record: ImportRecord,
   ) {
     record.phase = { _tag: "removing" };
-    const removed = yield* fileSystem
-      .remove(record.directory, { recursive: true, force: true })
-      .pipe(
-        Effect.as(true),
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not remove a conversation import staging area.", {
-            cause,
-          }).pipe(Effect.as(false)),
-        ),
-      );
+    const removed = yield* removeDirectory(record.directory);
     yield* locked(
       Effect.sync(() => {
         if (removed) records.delete(record.importId);

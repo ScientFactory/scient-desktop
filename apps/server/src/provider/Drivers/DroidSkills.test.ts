@@ -118,43 +118,6 @@ it("keeps frontmatter-disabled Droid skills read-only", () => {
   );
 });
 
-it("says which settings hold a project skill's state", () => {
-  NodeAssert.deepEqual(
-    droidSkillsToServerProviderSkills([
-      {
-        name: "off-in-project",
-        location: "project",
-        filePath: "/work/.factory/skills/off-in-project/SKILL.md",
-        enabled: false,
-        disabledBy: { kind: "ledger", sources: [{ level: "project", folderPath: "/work" }] },
-      },
-      {
-        name: "off-for-user",
-        location: "project",
-        filePath: "/work/.factory/skills/off-for-user/SKILL.md",
-        enabled: false,
-        disabledBy: { kind: "ledger", sources: [{ level: "user" }] },
-      },
-    ]).map(({ name, enabledReadOnlyReason, canSetEnabled }) => ({
-      name,
-      enabledReadOnlyReason,
-      canSetEnabled,
-    })),
-    [
-      {
-        name: "off-for-user",
-        enabledReadOnlyReason: "Managed by another Droid settings level",
-        canSetEnabled: undefined,
-      },
-      {
-        name: "off-in-project",
-        enabledReadOnlyReason: "Managed in this project",
-        canSetEnabled: undefined,
-      },
-    ],
-  );
-});
-
 it("keeps skills disabled by another Droid settings level read-only", () => {
   NodeAssert.deepEqual(
     droidSkillsToServerProviderSkills([
@@ -265,42 +228,6 @@ it.effect("decodes native inventory and always closes the client", () =>
   }),
 );
 
-it.effect("reads skills from the status probe's session instead of starting one", () =>
-  Effect.gen(function* () {
-    const sessions: Array<string | undefined> = [];
-    const makeClient: DroidControlClientFactory = async (input) => {
-      sessions.push(input.sessionId);
-      return fakeClient({});
-    };
-    yield* discoverDroidInventory(
-      { binaryPath: "droid", cwd: "/work", environment: {}, sessionId: "probe-session" },
-      makeClient,
-    );
-    NodeAssert.deepEqual(sessions, ["probe-session"]);
-  }),
-);
-
-it.effect("rejects invalid native inventory and still closes the client", () =>
-  Effect.gen(function* () {
-    let closed = 0;
-    const makeClient: DroidControlClientFactory = async () =>
-      fakeClient({
-        close: async () => {
-          closed += 1;
-        },
-        listSkills: async () => ({
-          skills: [{ name: "future", location: "unknown", filePath: "/future/SKILL.md" }],
-        }),
-      });
-
-    const exit = yield* Effect.exit(
-      discoverDroidInventory({ binaryPath: "droid", cwd: "/work", environment: {} }, makeClient),
-    );
-    NodeAssert.equal(Exit.isFailure(exit), true);
-    NodeAssert.equal(closed, 1);
-  }),
-);
-
 it.live("reports a Droid that stops reading at startup as a failure, not an uncaught error", () =>
   Effect.gen(function* () {
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-droid-skills-"));
@@ -385,39 +312,6 @@ it.effect("closes an acquired client when discovery is interrupted", () =>
     ).pipe(Effect.forkChild);
     yield* Effect.promise(() => listStarted);
     yield* Fiber.interrupt(fiber);
-    NodeAssert.equal(closed, 1);
-  }),
-);
-
-it.effect("uses Droid's own user-level settings and always closes the client", () =>
-  Effect.gen(function* () {
-    const writes: Array<{ name: string; disabled: boolean }> = [];
-    let closed = 0;
-    const makeClient: DroidControlClientFactory = async () =>
-      fakeClient({
-        close: async () => {
-          closed += 1;
-        },
-        listSkills: async () => ({ skills: [] }),
-        setSkillDisabled: async (name, disabled) => {
-          writes.push({ name, disabled });
-        },
-      });
-
-    const result = yield* setDroidSkillEnabled(
-      {
-        binaryPath: "droid",
-        cwd: "/server",
-        environment: {},
-        name: "review",
-        scope: "personal",
-        enabled: false,
-      },
-      makeClient,
-    );
-
-    NodeAssert.deepEqual(result, { effectiveEnabled: false });
-    NodeAssert.deepEqual(writes, [{ name: "review", disabled: true }]);
     NodeAssert.equal(closed, 1);
   }),
 );

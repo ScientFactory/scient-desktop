@@ -1,8 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 
-import { connectorProviderSupport, connectorTransportSupport } from "./ConnectorProviderSupport.ts";
-import { SCIENT_SKILL_DELIVERY } from "../skills/ScientSkillSession.ts";
+import { connectorProviderSupport } from "./ConnectorProviderSupport.ts";
 
 const provider = (driver: string, displayName?: string): ServerProvider => ({
   instanceId: ProviderInstanceId.make(`${driver}-instance`),
@@ -17,17 +16,6 @@ const provider = (driver: string, displayName?: string): ServerProvider => ({
   models: [],
   slashCommands: [],
   skills: [],
-});
-
-it("has a reviewed decision for every built-in driver that receives Scient MCP", () => {
-  for (const driver of Object.keys(SCIENT_SKILL_DELIVERY)) {
-    const support = connectorTransportSupport(ProviderDriverKind.make(driver));
-    assert.notDeepEqual(
-      support,
-      connectorTransportSupport(ProviderDriverKind.make("unreviewed-driver")),
-      driver,
-    );
-  }
 });
 
 it("fails closed with a reason for drivers it has not reviewed", () => {

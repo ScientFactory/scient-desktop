@@ -4,14 +4,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyGitStatusStreamEvent,
-  buildTemporaryWorktreeBranchName,
-  flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isBareGitConfig,
   isTemporaryWorktreeBranch,
   normalizeGitRemoteUrl,
   parseGitRemoteRepository,
   parseOriginUrlFromGitConfig,
+  refSearchMatches,
   resolveAutoFeatureBranchName,
   sanitizeFeatureBranchName,
   WORKTREE_BRANCH_PREFIX,
@@ -177,6 +176,14 @@ describe("parseOriginUrlFromGitConfig", () => {
   );
 });
 
+describe("refSearchMatches", () => {
+  it("matches composed and decomposed accents and keeps literal matches", () => {
+    expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
+    expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
+    expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
+  });
+});
+
 describe("isTemporaryWorktreeBranch", () => {
   it("matches generated temporary worktree refs", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef`)).toBe(true);
@@ -184,19 +191,6 @@ describe("isTemporaryWorktreeBranch", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/DEADBEEF`)).toBe(true);
   });
 
-  // SCIENT-FORK:START
-  it("creates new temporary refs under the Scient namespace", () => {
-    expect(WORKTREE_BRANCH_PREFIX).toBe("scient");
-    expect(buildTemporaryWorktreeBranchName(() => "deadbeef")).toBe("scient/deadbeef");
-  });
-  it("matches temporary refs created under the earlier t3 prefix", () => {
-    expect(isTemporaryWorktreeBranch("t3/deadbeef")).toBe(true);
-    expect(isTemporaryWorktreeBranch("t3-deadbeef")).toBe(true);
-    expect(isTemporaryWorktreeBranch("t3/deadbeef-extra")).toBe(false);
-    expect(isTemporaryWorktreeBranch("t3/feature/demo")).toBe(false);
-    expect(flattenTemporaryWorktreeBranchName("t3/deadbeef")).toBe("scient-deadbeef");
-  });
-  // SCIENT-FORK:END
   it("rejects non-temporary refName names", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/feature/demo`)).toBe(false);
     expect(isTemporaryWorktreeBranch("main")).toBe(false);
@@ -207,9 +201,6 @@ describe("isTemporaryWorktreeBranch", () => {
 describe("applyGitStatusStreamEvent", () => {
   it("preserves local-only fields when applying a remote update", () => {
     const current: VcsStatusResult = {
-      // SCIENT-FORK:START
-      gitAvailability: "missing",
-      // SCIENT-FORK:END
       isRepo: true,
       sourceControlProvider: {
         kind: SourceControlProviderKind.make("github"),

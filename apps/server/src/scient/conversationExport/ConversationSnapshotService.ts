@@ -1,4 +1,3 @@
-import * as Hex from "effect/encoding/Hex";
 /**
  * Read full detail and projection/event sequences in one SQL transaction so the snapshot represents
  * one event-log point. Release it before inspecting attachments/rendering; client timeline state is
@@ -16,12 +15,10 @@ import {
 import {
   SnapshotRangeError,
   buildConversationSnapshot,
-  canonicalSnapshotContent,
   selectConversationContent,
   selectedConversationAttachments,
 } from "@scientfactory/conversation";
 import * as Context from "effect/Context";
-import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,6 +38,7 @@ import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import { LegacyV1ThreadImporter } from "../../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Option from "effect/Option";
 import { conversationSnapshotProjection } from "./conversationSnapshotProjection.ts";
+import { conversationContentDigest } from "../conversationImport/ConversationImporter.ts";
 import { turnItemMetadataSql } from "../../orchestration-v2/scient-fork/ContextHistorySql.ts";
 
 const isSnapshotRangeError = Schema.is(SnapshotRangeError);
@@ -100,7 +98,6 @@ const make = Effect.gen(function* () {
   const importer = yield* LegacyV1ThreadImporter;
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
-  const digests = yield* Digest.Digest;
   const captureLock = yield* Semaphore.make(1);
 
   const locate = (attachment: ChatAttachment): string | null =>
@@ -252,12 +249,9 @@ const make = Effect.gen(function* () {
         }),
       catch: rangeError,
     });
-    const digest = yield* digests.digest(
-      Digest.sha256,
-      new TextEncoder().encode(canonicalSnapshotContent(snapshotContent)),
-    );
+    // Hashed as it is written, so the snapshot is never copied into one string.
     return {
-      snapshot: { ...snapshotContent, contentDigest: `sha256:${Hex.encode(digest)}` },
+      snapshot: { ...snapshotContent, contentDigest: conversationContentDigest(snapshotContent) },
       attachmentFiles,
     };
   }, captureLock.withPermits(1));

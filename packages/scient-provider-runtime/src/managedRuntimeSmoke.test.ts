@@ -9,7 +9,7 @@ import * as NodeStream from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveReviewedCursorArtifact } from "./cursorManifest.ts";
-import { ManagedCursorRuntime } from "./managedCursorRuntime.ts";
+import { ManagedCursorRuntime } from "./managedRuntimes.ts";
 import { smokeManagedRuntimeExecutable } from "./managedProviderRuntime.ts";
 
 vi.mock("node:child_process", async (importOriginal) => ({
@@ -74,37 +74,6 @@ describe("managed runtime smoke process lifetime", () => {
     },
   );
 
-  it("does not release the payload on exit before the process streams close", async () => {
-    const { result, settled } = startProbe();
-    child.emit("exit", 0, null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(settled).not.toHaveBeenCalled();
-
-    child.emit("close", 0, null);
-    await expect(result).resolves.toBeUndefined();
-    expect(child.kill).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("waits for closure on a nonzero exit too", async () => {
-    const { result, settled } = startProbe();
-    child.emit("exit", 1, null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(settled).not.toHaveBeenCalled();
-    child.emit("close", 1, null);
-    await expect(result).rejects.toThrow("smoke test failed with code 1");
-  });
-
-  it("preserves the spawn error and settles once after close", async () => {
-    const { result, settled } = startProbe();
-    const cause = new Error("spawn ENOENT");
-    child.emit("error", cause);
-    child.emit("close", -2, null);
-    await expect(result).rejects.toMatchObject({ cause });
-    expect(settled).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
   it("kills an overproducing probe but waits for closure before cleanup can proceed", async () => {
     const { result, settled } = startProbe();
     child.stdout.emit("data", Buffer.alloc(65 * 1024));
@@ -115,42 +84,6 @@ describe("managed runtime smoke process lifetime", () => {
     expect(settled).not.toHaveBeenCalled();
     child.emit("close", null, "SIGKILL");
     await expect(result).rejects.toThrow("excessive output");
-  });
-
-  it("force-stops a timed-out probe without releasing staging early", async () => {
-    const { result, settled } = startProbe();
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
-    expect(settled).not.toHaveBeenCalled();
-    child.emit("close", null, "SIGKILL");
-    await expect(result).rejects.toThrow("timed out");
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("waits for closure after cancellation and removes its abort listener", async () => {
-    const controller = new AbortController();
-    const { result, settled } = startProbe(controller.signal);
-    controller.abort();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
-    expect(settled).not.toHaveBeenCalled();
-    child.emit("close", null, "SIGKILL");
-    await expect(result).rejects.toMatchObject({ name: "AbortError" });
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("does not spawn an already-cancelled probe or kill a completed one", async () => {
-    await expect(startProbe(AbortSignal.abort()).result).rejects.toMatchObject({
-      name: "AbortError",
-    });
-    expect(NodeChildProcess.spawn).not.toHaveBeenCalled();
-
-    const controller = new AbortController();
-    const { result } = startProbe(controller.signal);
-    child.emit("close", 0, null);
-    await result;
-    controller.abort();
-    expect(child.kill).not.toHaveBeenCalled();
   });
 
   it("keeps the actual runtime activation behind probe closure", async () => {

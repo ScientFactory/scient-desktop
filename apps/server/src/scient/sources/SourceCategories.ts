@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import { XMLParser } from "fast-xml-parser";
 
 import { ARXIV_IDS_PER_REQUEST, lookupArxivIds } from "./ArxivIdentifierLookup.ts";
+import { makeCoalescingPass } from "./keyedLanes.ts";
 import { METADATA_USER_AGENT, requestMetadata, type MetadataRequest } from "./metadataHttp.ts";
 import { createSerialRequestLane, runWithNcbiRequestLimit } from "./NcbiRequestLane.ts";
 import { gatedRequest, type RequestPace, type ResearchKeys } from "./SourceIdentifierResolver.ts";
@@ -505,8 +506,7 @@ export async function forgetSourceCategories(
   await writeScientSourceCategories(root, { [sourceId]: null });
 }
 
-const passes = new Map<string, Promise<void>>();
-const passRequested = new Set<string>();
+const categorizationPass = makeCoalescingPass();
 let lookupsEnabled = false;
 let readKeys = (): Promise<ResearchKeys> => Promise.resolve({});
 
@@ -525,19 +525,8 @@ export function scheduleSourceCategorization(
   options: SourceCategoryOptions = {},
 ): Promise<void> {
   if (!lookupsEnabled) return Promise.resolve();
-  const key = scientSourceStoreKey(root);
-  const running = passes.get(key);
-  if (running) {
-    passRequested.add(key);
-    return running;
-  }
-  const pass = (async () => {
-    do {
-      passRequested.delete(key);
-      const keys = options.keys ?? (await readKeys().catch((): ResearchKeys => ({})));
-      await categorizeSources(root, { ...options, keys }).catch(() => undefined);
-    } while (passRequested.has(key));
-  })().finally(() => passes.delete(key));
-  passes.set(key, pass);
-  return pass;
+  return categorizationPass(scientSourceStoreKey(root), async () => {
+    const keys = options.keys ?? (await readKeys().catch((): ResearchKeys => ({})));
+    await categorizeSources(root, { ...options, keys }).catch(() => undefined);
+  });
 }

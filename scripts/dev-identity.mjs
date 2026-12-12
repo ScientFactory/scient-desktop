@@ -1589,6 +1589,8 @@ const processesUsingState = (stateDir) => {
   if (dirs.length === 0) return [];
   const result = NodeChildProcess.spawnSync("lsof", ["-t", ...dirs.flatMap((dir) => ["+d", dir])], {
     encoding: "utf8",
+    // lsof answers in seconds; a stuck one fails below instead of hanging the app's start.
+    timeout: 120_000,
   });
   // lsof exits 1 when nothing is open; anything else without output means it could not look.
   if (result.error || (result.status !== 0 && result.status !== 1)) {

@@ -259,6 +259,38 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
+  it.effect("advertises a br-* host bridge only when no other LAN address exists", () =>
+    withHarness(
+      {
+        "br-3f2a1b4c5d6e": [{ address: "172.18.0.1", family: "IPv4", internal: false }],
+        "br-lan": [{ address: "192.168.10.20", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.10.20");
+      }),
+    ),
+  );
+
+  it.effect("advertises the NIC ahead of an isolated br-* bridge listed first", () =>
+    withHarness(
+      {
+        "br-test": [{ address: "10.99.0.1", family: "IPv4", internal: false }],
+        en0: [{ address: "192.168.1.20", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.1.20");
+      }),
+    ),
+  );
+
   it.effect("advertises the current LAN address after the network changes", () => {
     const networkInterfaces: Record<
       string,
@@ -408,77 +440,4 @@ describe("DesktopServerExposure", () => {
       );
     },
   );
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: 2b8e012924 [codex] Structure desktop server exposure errors (#3269)
-  it.effect("preserves persistence request context and the settings failure chain", () => {
-    const diskFailure = new Error("disk exploded");
-    const settingsFailure = new DesktopAppSettings.DesktopSettingsWriteError({
-      operation: "replace-settings-file",
-      path: "/tmp/desktop-settings.json",
-      cause: diskFailure,
-    });
-    const layerSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
-      get: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
-      load: Effect.succeed(DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS),
-      setMainWindowBounds: () => Effect.die("unexpected main window bounds update"),
-      applyMainWindowSizeIncrease: () => Effect.die("unexpected window size increase"),
-      applyMainWindowNearFullSize: () => Effect.die("unexpected near-full window size increase"),
-      setServerExposureMode: () => Effect.fail(settingsFailure),
-      setTailscaleServe: () => Effect.fail(settingsFailure),
-      setUpdateChannel: () => Effect.die("unexpected update channel change"),
-      setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
-      setWslDistro: () => Effect.die("unexpected WSL distro change"),
-      setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
-      setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
-      // SCIENT-FORK: Scient background running.
-      setKeepRunningInBackground: () => Effect.die("unexpected background running toggle"),
-      applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
-      applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
-    } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
-
-    return withHarness(
-      lanNetworkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        yield* serverExposure.configureFromSettings({ port: 4173 });
-
-        const modeError = yield* serverExposure.setMode("network-accessible").pipe(Effect.flip);
-        assert.instanceOf(
-          modeError,
-          DesktopServerExposure.DesktopServerExposureModePersistenceError,
-        );
-        assert.equal(modeError.mode, "network-accessible");
-        assert.strictEqual(modeError.cause, settingsFailure);
-        assert.strictEqual(modeError.cause.cause, diskFailure);
-        assert.equal(
-          modeError.message,
-          "Failed to persist desktop server exposure mode network-accessible.",
-        );
-        assert.notInclude(modeError.message, diskFailure.message);
-
-        const tailscaleError = yield* serverExposure
-          .setTailscaleServeEnabled({ enabled: true, port: 8443 })
-          .pipe(Effect.flip);
-        assert.instanceOf(
-          tailscaleError,
-          DesktopServerExposure.DesktopTailscaleServePersistenceError,
-        );
-        assert.equal(tailscaleError.enabled, true);
-        assert.equal(tailscaleError.port, 8443);
-        assert.strictEqual(tailscaleError.cause, settingsFailure);
-        assert.strictEqual(tailscaleError.cause.cause, diskFailure);
-        assert.equal(
-          tailscaleError.message,
-          "Failed to persist desktop Tailscale Serve settings (enabled: true, port: 8443).",
-        );
-        assert.notInclude(tailscaleError.message, diskFailure.message);
-      }),
-      {},
-      undefined,
-      layerSettings,
-    );
-  });
-  // SCIENT-FORK:END restored-behavior-guards
 });

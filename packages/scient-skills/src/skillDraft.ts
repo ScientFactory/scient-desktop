@@ -1,9 +1,6 @@
 import { Document, parseDocument } from "yaml";
 
-import { parseSkillDocument } from "./skillDocument.ts";
-
-const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u;
-const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+import { FRONTMATTER_PATTERN, parseSkillDocument, SKILL_NAME_PATTERN } from "./skillDocument.ts";
 
 /** A skill name made from any text: lowercase words joined by hyphens, at most 64 characters. */
 export function skillNameFrom(text: string): string | undefined {

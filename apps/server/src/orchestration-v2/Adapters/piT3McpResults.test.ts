@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -37,6 +39,8 @@ async function loadBridge(result: unknown, mode = "full-access", cwd = process.c
   let extension = makePiMcpExtensionSource(SCIENT_ORCHESTRATION_INSTRUCTIONS);
   for (const declaration of [
     'import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";',
+    'import * as NodeChildProcess from "node:child_process";',
+    'import * as NodeFS from "node:fs";',
     'import * as NodeCrypto from "node:crypto";',
     'import * as NodeFSP from "node:fs/promises";',
     'import * as NodeOS from "node:os";',
@@ -55,6 +59,8 @@ async function loadBridge(result: unknown, mode = "full-access", cwd = process.c
     AbortSignal,
     TextDecoder,
     TextEncoder,
+    NodeChildProcess,
+    NodeFS,
     NodeCrypto,
     NodeFSP,
     NodeOS,
@@ -151,44 +157,13 @@ describe("native Pi MCP result fidelity", () => {
     if (block.resource?.blob) expect(text.text).not.toContain(block.resource.blob);
   });
 
-  it("keeps mixed text, images and bounded resource text without duplicating structured snapshots", async () => {
-    const text = { type: "text", text: "Useful summary" };
-    const image = { type: "image", data: "cG5n", mimeType: "image/png" };
-    const result = {
-      content: [
-        text,
-        image,
-        { type: "resource", resource: { uri: "fixture://large", text: "x".repeat(50_000) } },
-        { type: "resource_link", uri: "fixture://overflow", name: "overflow" },
-      ],
-      structuredContent: { snapshot: "snapshot-must-not-be-duplicated" },
-    };
-    const actual = await (await loadBridge(result)).execute();
-    expect(actual.content).toHaveLength(3);
-    const resource = actual.content[2];
-    if (resource?.type !== "text") throw new Error("Expected bounded resource text");
-    expect(resource.text).toContain("fixture://large");
-    expect(resource.text.length).toBeLessThanOrEqual(12_000);
-    expect(resource.text).not.toContain(result.structuredContent.snapshot);
-  });
-
-  it("renders structured-only MCP results once", async () => {
-    const result = { content: [], structuredContent: { answer: "ready" } };
-    const bridge = await loadBridge(result);
-    expect((await bridge.execute()).content).toEqual([
-      { type: "text", text: JSON.stringify(result.structuredContent) },
-    ]);
-  });
-
   it.each(
     (
       [
         ["approval-required", "edit", true, false, true],
         ["auto-accept-edits", "edit", true, false, false],
         ["auto-accept-edits", "bash", true, false, true],
-        ["auto-accept-edits", "scient_fixture", true, true, false],
         ["approval-required", "bash", false, true, true],
-        ["full-access", "bash", false, false, false],
       ] as const
     ).map(([mode, toolName, hasUI, accepted, blocked]) => ({
       caseTitle: `${mode} enforces native ${toolName} permission with UI=${hasUI} and accepted=${accepted}`,

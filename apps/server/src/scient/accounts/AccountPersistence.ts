@@ -108,7 +108,8 @@ const SignOutSave = Schema.Struct({
 /**
  * A scheduled task that runs only as one sign-in, in its profile, on this computer, kept until an
  * explicit unpin. `projectId`: the project that pinned it, whose tasks alone it binds. `waiting`:
- * when its last run found the sign-in signed out; it runs once more on a newer sign-in.
+ * when a run first waited; it runs once more on a newer sign-in. `waitingFor`: why (absent: a
+ * sign-in). `replayedFor`: the sign-in (its `at`) a replay of this wait used, never used twice.
  */
 export const TaskPin = Schema.Struct({
   scheduledTaskId: TrimmedNonEmptyString,
@@ -119,6 +120,8 @@ export const TaskPin = Schema.Struct({
   projectId: Schema.optional(TrimmedNonEmptyString),
   last: Schema.optional(Schema.Literals(["worked", "signed-out", "not-allowed", "unreachable"])),
   waiting: Schema.optional(IsoDateTime),
+  waitingFor: Schema.optional(Schema.Literals(["sign-in", "computer", "check"])),
+  replayedFor: Schema.optional(IsoDateTime),
 });
 export type TaskPin = typeof TaskPin.Type;
 
@@ -279,7 +282,19 @@ const AutoSubmit = Schema.Struct({
   accountId: AccountId,
   outcome: Schema.optional(Schema.Literals(["signed-in", "failed"])),
 });
-const SignInFailure = Schema.Struct({ site: Schema.String, at: IsoDateTime });
+const SignInFailure = Schema.Struct({
+  site: Schema.String,
+  at: IsoDateTime,
+  /**
+   * The row and login it was (`attemptKeys`, as keyed then) and what the site said; absent from
+   * older entries.
+   */
+  accountId: Schema.optional(AccountId),
+  key: Schema.optional(Schema.String),
+  outcome: Schema.optional(
+    Schema.Literals(["password-rejected", "code-rejected", "limited", "failed"]),
+  ),
+});
 /** Round 6's one kept password per login (its last proven), moved into its history on load. */
 const Unconfirmed = Schema.Struct({
   accountId: AccountId,
@@ -333,6 +348,16 @@ export const AccountsState = Schema.Struct({
    */
   signInFactors: Schema.optional(
     Schema.Record(Schema.String, Schema.Literals(["none", "totp", "code"])),
+  ),
+  /**
+   * By registrable site: senders whose sign-in code the site accepted and when it last did,
+   * newest last, so a code from them can go in by itself after a restart too.
+   */
+  codeSenderUses: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Array(Schema.Struct({ sender: Schema.String, usedAt: Schema.Number })),
+    ),
   ),
   keyLinks: Schema.optional(Schema.Array(AccountKeyLink)),
   removedLogins: Schema.optional(Schema.Array(RemovedLogin)),

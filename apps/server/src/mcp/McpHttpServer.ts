@@ -33,6 +33,7 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   DeviceToolError,
+  managedCapabilityDenial,
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
@@ -433,15 +434,6 @@ const withLinkLabel = (
     : { ...invocation, client: { ...invocation.client, label } };
 };
 
-// The Linked environments beta is off here: links wait until it is on again.
-const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
-  {
-    error: "linked_environments_off",
-    message: "Linked environments is off on this machine. Turn it on in its Settings → Labs.",
-  },
-  { status: 403, headers: { "cache-control": "no-store" } },
-);
-
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
@@ -450,16 +442,22 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+  const linksDisabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
+  // A managed policy turns links off here: they wait until it no longer does.
+  const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
+    { error: "linked_environments_off", message: linksDisabled },
+    { status: 403, headers: { "cache-control": "no-store" } },
+  );
   const settingsFlags = serverSettings.getSettings.pipe(
     Effect.map((settings) => ({
-      linkedEnvironments: settings.linkedEnvironmentsEnabled,
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
+      threadGroups: settings.threadGroupsEnabled,
     })),
     Effect.orElseSucceed(() => ({
-      linkedEnvironments: false,
       agentFeedback: "off" as const,
       workflows: false,
+      threadGroups: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -538,8 +536,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
-    if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
+    const { agentFeedback, workflows, threadGroups } = yield* settingsFlags;
+    if (limited.client?.linked === true && linksDisabled !== undefined) {
+      return linkedEnvironmentsOff;
+    }
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
@@ -555,9 +555,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
-      linkedEnvironments,
+      linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
       workflows,
+      threadGroups,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1960,7 +1961,7 @@ const ScientSystematicReviewsToolkitRegistrationLive = Layer.unwrap(
 );
 
 // SCIENT-FORK:START — PDF annotation agent tools.
-export const ScientAnnotationsToolkitRegistrationLive = registerScientToolkit(
+const ScientAnnotationsToolkitRegistrationLive = registerScientToolkit(
   ScientAnnotationsToolkit,
 ).pipe(Layer.provide(ScientAnnotationsToolkitHandlersLive), Layer.provide(ScientAnnotationsLive));
 // SCIENT-FORK:END
@@ -2135,7 +2136,7 @@ const worktreeTools = [
 const deviceTools = Object.values(DeviceToolkit.tools);
 // Every issue tool route checks the `issues` grant, and none forwards to a linked environment.
 const issueTools = Object.values(IssuesToolkit.tools);
-// Every WhatsApp tool checks the `whatsapp` grant, and none forwards to a linked environment.
+// Every WhatsApp tool checks the `whatsapp` grant here, also when forwarded to a linked environment.
 const whatsappTools = Object.values(WhatsAppToolkit.tools);
 const toolCallProxy = Tool.make(McpToolExposure.TOOL_CALL, {
   description: "Invoke a Scient MCP tool by exact name. Use tool_search to find its schema.",
@@ -2202,18 +2203,13 @@ export const layerInProcessMcpServer = McpServer.middleware<{
   { global: true },
 ).pipe(Layer.provideMerge(McpServer.McpServer.layer));
 
-// SCIENT-FORK:START — Scient's server name and request-scoped tool discovery.
-/** One line clients show for this server: Codex as its namespace, Scient Agent as its catalog row. */
-const SCIENT_MCP_INSTRUCTIONS =
-  "Scient workspace tools: papers and sources, Compute, notebooks, documents and PDF builds, Overleaf, browser preview, devices, WhatsApp, skills, connectors, accounts, projects, threads and delegation.";
-
+// SCIENT-FORK:START — Scient's server name, request-scoped tool discovery and per-session greeting.
 export const makeLayerMcpTransport =
   (toolList: ReturnType<typeof makeScientToolListLayer>) =>
   <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
     McpServer.layerHttp({
       name: "Scient",
       version: packageJson.version,
-      instructions: SCIENT_MCP_INSTRUCTIONS,
       path: MCP_HTTP_PATH,
       protocols: mcpProtocols,
       allowSessionTermination: true,

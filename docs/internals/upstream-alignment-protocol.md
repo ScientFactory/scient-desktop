@@ -235,6 +235,10 @@ Every alignment explicitly reviews:
 - provider inventory, model selection, agent awareness, system-installed and Scient-managed runtime
   paths, assisted sign-in/install/repair/update/remove/sign-out capabilities, and passive-probe safety;
 - browser/preview authorization, file and attachment schemas, asset access, and old-client replay;
+- MCP tool facts: a new or changed MCP tool declares its effect, approval and loading in
+  `apps/server/src/mcp/ScientToolFacts.ts`. Regenerate the reviewed
+  `apps/server/src/mcp/scientToolFacts.snapshot.json` with
+  `vp test run apps/server/src/mcp/ScientToolFacts.test.ts -u` and review each changed entry;
 - agent limits (principle 9): compare Scient's access checks, tool grants, approval prompts and agent
   instructions with T3's, including any the range loosens. Check Scient-only tools the range touches
   for limits people don't have. List each stricter limit in the receipt, with the owner's decision.

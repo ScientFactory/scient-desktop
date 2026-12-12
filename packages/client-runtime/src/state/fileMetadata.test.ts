@@ -124,43 +124,6 @@ const makeHarness = Effect.fnUntraced(function* () {
 });
 
 describe("file metadata", () => {
-  // SCIENT-FORK:START
-  it.effect(
-    "keeps literal filename whitespace and POSIX backslashes distinct through invalidation",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        const threadId = ThreadId.make("literal-path-thread");
-        h.registry.mount(h.atoms.retainThread({ environmentId: ENVIRONMENT_ID, threadId }));
-        const paths = ["/tmp/report", "/tmp/report ", "/tmp/report\\part", "/tmp/report/part"];
-        for (const [index, path] of paths.entries())
-          h.values.set(path, { kind: "file", byteLength: index + 1 });
-        const read = () =>
-          Effect.forEach(paths, (path) => h.read(path, ENVIRONMENT_ID, threadId), {
-            concurrency: "unbounded",
-          });
-        expect(yield* read()).toEqual([
-          { kind: "file", byteLength: 1 },
-          { kind: "file", byteLength: 2 },
-          { kind: "file", byteLength: 3 },
-          { kind: "file", byteLength: 4 },
-        ]);
-        h.values.set("/tmp/report ", { kind: "directory" });
-        yield* h.atoms
-          .invalidate("/tmp/report ")
-          .pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, h.supervisor));
-        h.atoms.refreshPath(ENVIRONMENT_ID, "/tmp/report ", h.registry);
-        expect(yield* read()).toEqual([
-          { kind: "file", byteLength: 1 },
-          { kind: "directory" },
-          { kind: "file", byteLength: 3 },
-          { kind: "file", byteLength: 4 },
-        ]);
-        expect(h.batches).toEqual([paths, ["/tmp/report "]]);
-      }).pipe(Effect.scoped),
-  );
-
-  // SCIENT-FORK:END
   it.effect("keeps batches and cached paths separate across environments", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();

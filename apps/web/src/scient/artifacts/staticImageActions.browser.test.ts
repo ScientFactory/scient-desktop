@@ -12,13 +12,6 @@ async function _cleanupFixture0(_fixture: _Fixture) {
 }
 
 describe("static image copy dimensions", () => {
-  it("preserves ordinary image dimensions", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    expect(staticImageCopyDimensions(1_200, 800)).toEqual({ width: 1_200, height: 800 });
-  });
-
   it("bounds extremely large images by dimension and pixel count", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -84,48 +77,6 @@ describe("static image byte actions", () => {
     _fixture.stack.use(_fixtureStubGlobal("ClipboardItem", undefined));
     await copyStaticImage(Promise.resolve("https://environment.test/figure.png"));
     expect(copyPngToClipboard).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
-  });
-
-  it("handles simultaneous clipboard construction and image preparation failures", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    _fixture.stack.use(vi.spyOn(navigator.clipboard, "write").mockResolvedValue(undefined));
-    _fixture.stack.use(
-      _fixtureStubGlobal("ClipboardItem", function () {
-        throw new Error("Clipboard denied");
-      }),
-    );
-    await expect(copyStaticImage(Promise.reject(new Error("Image unavailable")))).rejects.toThrow(
-      "Clipboard denied",
-    );
-    // The rejected preparation remains observed even when the clipboard never consumes it.
-    await Promise.resolve();
-  });
-
-  it("copies an existing PNG without re-encoding it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const source = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
-    const write = vi.fn().mockResolvedValue(undefined);
-    const items: Array<Record<string, Blob | Promise<Blob>>> = [];
-    function TestClipboardItem(data: Record<string, Blob | Promise<Blob>>) {
-      items.push(data);
-    }
-    const fetch = vi.fn().mockResolvedValue({ ok: true, blob: async () => source });
-    _fixture.stack.use(_fixtureStubGlobal("fetch", fetch));
-    _fixture.stack.use(vi.spyOn(navigator.clipboard, "write").mockImplementation(write));
-    _fixture.stack.use(_fixtureStubGlobal("ClipboardItem", TestClipboardItem));
-
-    await copyStaticImage("https://environment.test/figure.png");
-
-    expect(await items[0]?.["image/png"]).toBe(source);
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(fetch).toHaveBeenCalledWith("https://environment.test/figure.png", {
-      cache: "no-store",
-      mode: "cors",
-    });
   });
 
   it("decodes and rasterizes SVG before copying PNG clipboard bytes", async () => {

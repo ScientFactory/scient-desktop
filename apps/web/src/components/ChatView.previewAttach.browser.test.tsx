@@ -96,6 +96,7 @@ vi.mock(import("~/previewStateStore"), async (original) => {
       },
       sessions: {
         "tab-1": {
+          // SCIENT-FORK: Scient also reads this while no thread is open.
           threadId: ref?.threadId,
           tabId: "tab-1",
           runtime: "desktop",

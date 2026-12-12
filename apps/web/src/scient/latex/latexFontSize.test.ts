@@ -41,7 +41,7 @@ describe("numeric font size in LaTeX", () => {
       [" after.", undefined],
     ]);
     const unchanged = applyLatexVisualDocumentChange(source, projection, projection.content, {});
-    expect(unchanged === null || unchanged.source === source).toBe(true);
+    expect(unchanged?.source).toBe(source);
   });
 });
 
@@ -84,22 +84,6 @@ describe("named fonts in LaTeX", () => {
     );
     // Calibri has no pdfLaTeX package font: the text is written without a group.
     expect(latexFontGroupSource(mark("pdftex", "Calibri"), "word")).toBe("word");
-  });
-
-  it("round-trips a font group inside a paragraph", () => {
-    const source = document(`Before {${pdftex} serif} after.`);
-    const projection = projectLatexVisualDocument(source);
-    const texts = projection.content.content![0]!.content!.map((node) => [
-      node.text,
-      node.marks?.[0]?.attrs?.family,
-    ]);
-    expect(texts).toEqual([
-      ["Before ", undefined],
-      ["serif", "Times New Roman"],
-      [" after.", undefined],
-    ]);
-    const unchanged = applyLatexVisualDocumentChange(source, projection, projection.content, {});
-    expect(unchanged === null || unchanged.source === source).toBe(true);
   });
 });
 
@@ -177,12 +161,8 @@ describe("fix-cm for exact sizes", () => {
       "\\usepackage{lmodern}\n\\begin{document}",
     );
     const second = projectLatexVisualDocument(withPackage);
-    const again = applyLatexVisualDocumentChange(
-      withPackage,
-      second,
-      { ...sized, content: sized.content },
-      {},
-    );
+    const again = applyLatexVisualDocumentChange(withPackage, second, sized, {});
+    expect(again?.source).toContain("{\\fontsize{13}{15.6}\\selectfont Plain text.}");
     expect(again?.source).not.toContain("fix-cm");
   });
 });

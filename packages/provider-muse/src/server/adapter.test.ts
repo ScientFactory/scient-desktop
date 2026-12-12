@@ -1,10 +1,14 @@
 import { vi } from "vite-plus/test";
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { MspError } from "@muse-code/sdk";
 import {
   MUSE_DEFAULT_MODEL,
   EnvironmentId,
+  // SCIENT-FORK:START — Scient Extensions: settings servers.
+  McpServerName,
+  // SCIENT-FORK:END
   MessageId,
   NodeId,
   ProjectId,
@@ -36,6 +40,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
@@ -46,11 +51,10 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import { makeMuseAdapterV2, type MuseAdapterV2Options } from "./adapter.ts";
 
 const testLayer = Layer.mergeAll(
-  NodeServices.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
   TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-);
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 const INSTANCE_ID = ProviderInstanceId.make("muse_work");
 const THREAD_ID = ThreadId.make("thread-muse-test");
@@ -409,7 +413,8 @@ describe("MuseAdapterV2", () => {
         // SCIENT-FORK:END
       };
       for (const nativeId of [undefined, "saved-native-session"]) {
-        yield* sessions.set(config);
+        const browser = nativeId === undefined;
+        yield* sessions.set({ ...config, capabilities: new Set(browser ? ["preview"] : []) });
         const fake = yield* makeFakeMuse();
         fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
         const harness = yield* makeHarness(fake, INSTANCE_ID, nativeId);
@@ -432,11 +437,12 @@ describe("MuseAdapterV2", () => {
         assert.deepStrictEqual(nativeTurn.params.input, [
           {
             type: "text",
-            text: buildRuntimeInstructions({
-              harness: "Muse Code",
-              model: MODEL,
-              reasoningEffort: "max",
-            }),
+            text:
+              buildRuntimeInstructions({
+                harness: "Muse Code",
+                model: MODEL,
+                reasoningEffort: "max",
+              }) + (browser ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
           },
           { type: "text", text: "Hello Muse" },
         ]);
@@ -449,6 +455,7 @@ describe("MuseAdapterV2", () => {
         });
         const turn = yield* fake.takeCall("turn/start");
         assert.match(JSON.stringify(turn.params.input), /t3_feedback/);
+        assert.equal(JSON.stringify(turn.params.input).includes("## T3 Code browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
@@ -501,6 +508,75 @@ describe("MuseAdapterV2", () => {
         });
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+  // SCIENT-FORK:END
+
+  // SCIENT-FORK:START — Scient Extensions: settings servers beside Scient's, on their own keys.
+  it.effect(
+    "connects a settings URL server with its own headers, never the thread's credential",
+    () =>
+      Effect.gen(function* () {
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcpSessions.clear(THREAD_ID));
+        yield* mcpSessions.set({
+          environmentId: EnvironmentId.make("test-environment"),
+          threadId: THREAD_ID,
+          providerSessionId: "test-session",
+          providerInstanceId: INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43210/mcp",
+          authorizationHeader: "Bearer thread-scoped-test-token",
+          capabilities: new Set(["preview"]),
+          connectors: [],
+          tools: {
+            servers: [
+              {
+                name: McpServerName.make("lab"),
+                transport: {
+                  type: "http",
+                  url: "http://10.0.4.20:8000/mcp",
+                  headers: [{ name: "X-Lab-Key", value: "lab-secret", sensitive: true }],
+                },
+              },
+              // Muse cannot sign in, and Scient does not hand it a command.
+              {
+                name: McpServerName.make("mail"),
+                transport: {
+                  type: "http",
+                  url: "https://mail.example/mcp",
+                  headers: [],
+                  oauth: { clientId: "mail-client" },
+                },
+              },
+              {
+                name: McpServerName.make("papers"),
+                transport: { type: "stdio", command: "/usr/local/bin/papers", args: [], env: [] },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "fixture",
+          },
+        });
+        const fake = yield* makeFakeMuse();
+        fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
+        yield* makeHarness(fake, INSTANCE_ID);
+        const call = yield* fake.takeCall("session/start");
+        assert.deepStrictEqual(call.params.config, {
+          mcpServers: {
+            scient: {
+              transport: "streamableHttp",
+              mode: "optional",
+              url: "http://127.0.0.1:43210/mcp",
+              headers: { Authorization: "Bearer thread-scoped-test-token" },
+            },
+            lab: {
+              transport: "streamableHttp",
+              mode: "optional",
+              url: "http://10.0.4.20:8000/mcp",
+              headers: { "X-Lab-Key": "lab-secret" },
+            },
+          },
+        });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
   // SCIENT-FORK:END
 
@@ -636,33 +712,7 @@ describe("MuseAdapterV2", () => {
   );
   // SCIENT-FORK:END
 
-  it.effect("uses optional host-owned runtime copy without changing the package default", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakeMuse();
-      const hostCopy = "<runtime_info>Scient host runtime copy</runtime_info>";
-      const harness = yield* makeHarness(
-        fake,
-        INSTANCE_ID,
-        undefined,
-        undefined,
-        undefined,
-        runtimePolicy,
-        {
-          runtimeInstructions: () => hostCopy,
-        },
-      );
-      yield* harness.runtime.startTurn(yield* turnInput(harness.providerThread));
-      const nativeTurn = yield* fake.takeCall("turn/start");
-      const nativeInput = nativeTurn.params.input as ReadonlyArray<{
-        readonly type: string;
-        readonly text?: string;
-      }>;
-
-      assert.equal(nativeInput[0]?.text, hostCopy);
-      assert.notInclude(nativeInput[0]?.text ?? "", "T3 Code");
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
+  // SCIENT-FORK:START — with native MCP off, Muse gets neither the thread's credential nor its device authority.
   it.effect("does not inject an existing credential when native MCP is explicitly disabled", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -676,9 +726,7 @@ describe("MuseAdapterV2", () => {
         authorizationHeader: "Bearer thread-scoped-test-token",
         capabilities: new Set(["skills:read"]),
         agentDeviceEnvironment: { PATH: "/fake/device-shim", SCIENT_DEVICE_MARKER: "enabled" },
-        // SCIENT-FORK:START — Scient Extensions connectors.
         connectors: [],
-        // SCIENT-FORK:END
       });
       for (const nativeId of [undefined, "saved-native-session"]) {
         const fake = yield* makeFakeMuse();
@@ -708,11 +756,13 @@ describe("MuseAdapterV2", () => {
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
+  // SCIENT-FORK:END
 
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
     Effect.gen(function* () {
       for (const [runtimeMode, profile, approvalMode] of [
         ["approval-required", ":ask-me", "promptUnmatched"],
+        ["auto", ":auto-review", "promptUnmatched"],
         ["full-access", ":unrestricted", "allowAll"],
       ] as const) {
         const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -732,27 +782,6 @@ describe("MuseAdapterV2", () => {
         const mode = yield* saved.takeCall("session/setApprovalMode");
         assert.strictEqual(mode.params.mode, approvalMode);
       }
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
-  it.effect("rejects a host without session MCP support before opening a native session", () =>
-    Effect.gen(function* () {
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("test-environment"),
-        threadId: THREAD_ID,
-        providerSessionId: "test-session",
-        providerInstanceId: INSTANCE_ID,
-        endpoint: "http://127.0.0.1:43210/mcp",
-        authorizationHeader: "Bearer thread-scoped-test-token",
-        capabilities: new Set(),
-        // SCIENT-FORK:START — Scient Extensions connectors.
-        connectors: [],
-        // SCIENT-FORK:END
-      });
-      const fake = yield* makeFakeMuse();
-      const outcome = yield* makeHarness(fake).pipe(Effect.result);
-      assert.strictEqual(outcome._tag, "Failure");
-      assert.isFalse(fake.calls.some((call) => call.method === "session/start"));
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   BrowserProfileId,
   type BrowserProfile,
@@ -15,6 +14,7 @@ import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 import { accountsSnapshot } from "./openProfile";
 
 export type BrowserProfileMenuId =
@@ -26,7 +26,7 @@ export type BrowserProfileMenuId =
  * "Browser profile" for a conversation: the project's (or the new-tab default) first, then each
  * profile; the conversation's own choice is checked, else the first.
  */
-export function browserProfileMenu(input: {
+function browserProfileMenu(input: {
   readonly profiles: ReadonlyArray<Pick<BrowserProfile, "id" | "name">>;
   readonly defaultProfileId: string;
   readonly projectProfileId: string | undefined;
@@ -82,14 +82,11 @@ export async function handleBrowserProfileMenuAction(action: string, threadRef: 
   const chosen = action.startsWith("browser-profile:set:")
     ? BrowserProfileId.make(action.slice("browser-profile:set:".length))
     : null;
-  const result = await runAtomCommand(
+  const result = await runQuietly(
     appAtomRegistry,
     accountsState.chooseProfile,
-    {
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, profileId: chosen },
-    },
-    { reportFailure: false },
+    threadRef.environmentId,
+    { threadId: threadRef.threadId, profileId: chosen },
   );
   if (result._tag !== "Success")
     toastManager.add({ type: "error", title: m(msg("Could not change the browser profile")) });

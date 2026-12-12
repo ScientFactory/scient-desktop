@@ -35,9 +35,9 @@ import { makeNativeSessionShutdown } from "../NativeSessionShutdown.ts";
 import {
   buildInitialDroidProviderSnapshot,
   checkDroidProviderStatusWithCapabilities,
-  enrichDroidSnapshot,
   probeDroidCliVersion,
 } from "../DroidProvider.ts";
+import { enrichSnapshotWithVersionAdvisory } from "../scientVersionAdvisory.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
@@ -386,7 +386,7 @@ export const DroidDriver: ScientProviderDriver<DroidSettings, DroidDriverEnv> = 
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
           Effect.flatMap((maintenanceCapabilities) =>
-            enrichDroidSnapshot({
+            enrichSnapshotWithVersionAdvisory("Droid", {
               snapshot: currentSnapshot,
               maintenanceCapabilities,
               enableProviderUpdateChecks: settings.enableProviderUpdateChecks,

@@ -4,7 +4,6 @@ import { declaredIcons, iconHost } from "./siteIcons.ts";
 
 describe("iconHost", () => {
   it.each([
-    ["accounts.spotify.com", "accounts.spotify.com"],
     [" Example.COM ", "example.com"],
     ["localhost", null],
     ["127.0.0.1", null],

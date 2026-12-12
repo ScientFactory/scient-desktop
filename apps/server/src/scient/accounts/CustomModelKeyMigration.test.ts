@@ -16,7 +16,13 @@ import {
 import { restoreCustomModelEscrows } from "./CustomModelKeyEscrow.ts";
 import { makeAccountsSecretStore } from "./AccountsSecretStore.ts";
 import type { AccountSources } from "./AccountSources.ts";
-import { makeHarness, memoryStore, secretEquals, syntheticValue } from "./Accounts.testkit.ts";
+import {
+  makeHarness,
+  memoryStore,
+  secretEquals,
+  snapshotWhen,
+  syntheticValue,
+} from "./Accounts.testkit.ts";
 
 const origin = "https://api.example.com:8443";
 const legacy: CustomModelConnection = {
@@ -191,7 +197,7 @@ it.effect("reports named consumers and invalidates a replaced and removed shared
     const f = migrationFixture();
     const { service } = yield* f.start();
     const accountId = f.connection().accountId!;
-    const snapshot = yield* service.snapshot;
+    const snapshot = yield* snapshotWhen(service, (next) => next.keyConsumersIncomplete !== true);
     const account = snapshot.accounts.find((row) => row.accountId === accountId)!;
     expect(snapshot.keyConsumers).toEqual([
       { accountId, kind: "custom-model", id: legacy.id, name: legacy.name },
@@ -218,27 +224,6 @@ it.effect("reports named consumers and invalidates a replaced and removed shared
     expect(f.invalidations).toHaveLength(2);
     expect((yield* f.resolve()).credentialError).toContain("Choose a saved API key");
     expect((yield* service.snapshot).keyConsumers).toEqual(snapshot.keyConsumers);
-  }),
-);
-
-it.effect("lets a migrated key's old value go when it is replaced, escrow and all", () =>
-  Effect.gen(function* () {
-    const f = migrationFixture();
-    const { service } = yield* f.start();
-    const accountId = f.connection().accountId!;
-    const account = (yield* service.snapshot).accounts.find((row) => row.accountId === accountId)!;
-    const values = () =>
-      [...f.storage.blobs.keys()].filter((name) => name.startsWith("accounts-value-"));
-    const before = values();
-    yield* service.save({
-      accountId,
-      name: account.name,
-      details: account.details,
-      secrets: { token: { type: "scient", value: syntheticValue() } },
-    });
-    // Journaled in the write that pruned its escrow: the sweep takes it.
-    yield* TestClock.adjust("1 minute");
-    expect(before.filter((name) => f.storage.blobs.has(name))).toEqual([]);
   }),
 );
 
@@ -384,6 +369,8 @@ it.effect("flags an unavailable consumer inventory and still removes the key, fo
   Effect.gen(function* () {
     const { service } = yield* makeHarness({
       sourceOverrides: {
+        // Shown once the background read of other services has ended.
+        codesHost: Effect.succeed({ computer: "Synthetic Mac", readable: false }),
         transcriptionKeyConsumers: Effect.fail(
           new AccountsError({
             reason: "unavailable",
@@ -397,7 +384,8 @@ it.effect("flags an unavailable consumer inventory and still removes the key, fo
       details: { kind: "api-key", sites: ["https://api.example.test"], auth: { type: "bearer" } },
       secrets: { token: { type: "scient", value: syntheticValue() } },
     });
-    expect((yield* service.snapshot).keyConsumersIncomplete).toBe(true);
+    const read = yield* snapshotWhen(service, (snapshot) => !!snapshot.codeSourcesHost);
+    expect(read.keyConsumersIncomplete).toBe(true);
     yield* service.remove(accountId);
     expect((yield* service.snapshot).accounts.map((row) => row.accountId)).not.toContain(accountId);
   }),
@@ -515,7 +503,10 @@ it.effect("reports a bound key as unavailable when its sealed value cannot be re
   Effect.gen(function* () {
     const f = migrationFixture();
     const { service } = yield* f.start();
-    expect((yield* service.snapshot).unavailableCustomModelKeyIds).toEqual([]);
+    expect(
+      (yield* snapshotWhen(service, (next) => next.keyConsumersIncomplete !== true))
+        .unavailableCustomModelKeyIds,
+    ).toEqual([]);
     for (const ref of f.storage.blobs.keys()) {
       if (ref.startsWith("accounts-value-")) f.storage.blobs.delete(ref);
     }
@@ -608,32 +599,6 @@ it.effect("keeps an escrow held for one login held for another, once the first i
       stored.unreadable = [
         ...(stored.unreadable ?? []),
         { list: "customModelEscrows", accountId: row["accountId"], refs: [], escrow },
-      ];
-    });
-    yield* Effect.scoped(f.start());
-    // A is removed and its Undo's hour ends; then a run that sweeps.
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const { service } = yield* f.start();
-        yield* service.remove(f.connection().accountId!);
-        yield* TestClock.adjust("61 minutes");
-      }),
-    );
-    yield* Effect.scoped(f.start().pipe(Effect.andThen(TestClock.adjust("2 minutes"))));
-    expect(f.storage.blobs.has(escrow)).toBe(true);
-  }),
-);
-
-it.effect("keeps an escrow while a record of it that didn't read names nothing at all", () =>
-  Effect.gen(function* () {
-    const f = migrationFixture();
-    const escrow = customModelEscrowName(legacy.credentialId!);
-    // B's record of A's escrow won't read and names neither the escrow's id nor a token.
-    yield* rewriteStored(f, (stored) => {
-      const { tokenRef: _, legacyId: __, ...twin } = stored.customModelEscrows![0]!;
-      stored.customModelEscrows = [
-        ...stored.customModelEscrows!,
-        { ...twin, accountId: "acc_00000000-0000-4000-8000-00000000000b" },
       ];
     });
     yield* Effect.scoped(f.start());

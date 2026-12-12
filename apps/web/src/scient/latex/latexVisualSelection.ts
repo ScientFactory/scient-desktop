@@ -7,9 +7,9 @@ import {
 } from "./latexVisualDocument";
 import { readLatexSelection } from "./latexSelectionSession";
 import type { MathfieldElement } from "mathlive";
-import { mathSelectionPoint, mathSelectionAtOffset } from "./mathLiveSelection";
+import { mathSelectionPoint } from "./mathLiveSelection";
 import { mathRowSourceRange } from "./latexMathNumbering";
-import { latexVisualObjectSourceRange } from "./latexVisualObjectSourceRange";
+import { latexVisualObjectSourceRange, mathCellPath } from "./latexVisualObjectSourceRange";
 import { latexMathSourceRange } from "./latexMathSourceRange";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
@@ -152,20 +152,17 @@ export function captureLatexVisualSelection(
               Math.min(node.content.size, to - position - 1),
             )
           : null;
+    // The source a nested node at `at` owns inside this block.
+    const ownedRange = (at: number, size: number) =>
+      at === position
+        ? block
+        : latexVisualNodeSourceRange(block, at - position, at - position + size, projection.setup!);
     if (target?.closest("textarea,input,[data-table-cell]") && projection.setup) {
       view.state.doc.descendants((candidate, at) => {
         if (at < position || at >= end) return false;
         const dom = view.nodeDOM(at);
         if (!(dom instanceof Element) || !dom.contains(target)) return;
-        const owned =
-          at === position
-            ? block
-            : latexVisualNodeSourceRange(
-                block,
-                at - position,
-                at - position + candidate.nodeSize,
-                projection.setup!,
-              );
+        const owned = ownedRange(at, candidate.nodeSize);
         if (!owned) return;
         const raw = source.slice(owned.from, owned.to);
         // Source-owned node views preserve raw TeX; reject stale field ownership.
@@ -211,28 +208,10 @@ export function captureLatexVisualSelection(
           !view.nodeDOM(at)?.contains(math)
         )
           return;
-        const owned =
-          at === position
-            ? block
-            : latexVisualNodeSourceRange(
-                block,
-                at - position,
-                at - position + candidate.nodeSize,
-                projection.setup!,
-              );
+        const owned = ownedRange(at, candidate.nodeSize);
         if (!owned) return;
         const mathContent = reading?.element === math ? reading.snapshot.content : null;
-        const path = (
-          mathContent?.selected
-            ? mathSelectionAtOffset(math, mathContent.to).path
-            : mathSelectionPoint(math, point.left, point.top).path
-        ).map((cell) => ({
-          environment: cell.array.environmentName ?? "",
-          row: cell.row,
-          rows: cell.array.rowCount ?? 0,
-          column: cell.column,
-          columns: cell.array.colCount ?? 0,
-        }));
+        const path = mathCellPath(math, mathContent, point);
         const selected = reading?.element === math ? (reading.snapshot.content?.text ?? "") : "";
         const range = latexMathSourceRange(source.slice(owned.from, owned.to), path, selected);
         if (range) precise = { from: owned.from + range.from, to: owned.from + range.to };

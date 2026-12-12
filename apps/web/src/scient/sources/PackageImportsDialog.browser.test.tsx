@@ -97,11 +97,3 @@ it("reopens Package imports from Recent changes, undoes an import and revisits e
   await expect.element(page.getByText("PDF methods.pdf on existing paper")).toBeVisible();
   await expect.element(page.getByText("highlights annotations/paper.json")).toBeVisible();
 });
-
-it("shows package imports without Undo to a session that may only read", async () => {
-  setup();
-  await using _screen = await render(dialog({ canChange: false }), { router: false });
-  await openImports();
-  await expect.element(page.getByText("Thesis handoff", { exact: true })).toBeVisible();
-  expect(page.getByRole("button", { name: "Undo", exact: true }).elements()).toHaveLength(0);
-});

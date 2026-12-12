@@ -32,7 +32,7 @@ export const isScientAssetResource = (resource: AssetResource): resource is Scie
   resource._tag === "compute-output" ||
   resource._tag === "generated-document";
 
-const issueScientAssetUrlEffect = Effect.fn("ScientAssetUrls.issueScientAssetUrl")(function* (
+export const issueScientAssetUrl = Effect.fn("ScientAssetUrls.issueScientAssetUrl")(function* (
   input: { readonly resource: ScientAssetResource },
   {
     analysis,
@@ -106,21 +106,3 @@ const issueScientAssetUrlEffect = Effect.fn("ScientAssetUrls.issueScientAssetUrl
     generatedDocumentExpiresAtEpochMs: retained.expiresAtEpochMs,
   });
 });
-
-export const issueScientAssetUrl = (
-  input: { readonly resource: ScientAssetResource },
-  {
-    analysis,
-    compute,
-    generatedDocuments,
-  }: {
-    readonly analysis: AnalysisService.AnalysisService["Service"];
-    readonly compute: ComputeSessionService.ComputeSessionService["Service"];
-    readonly generatedDocuments: GeneratedDocumentStore.GeneratedDocumentStore["Service"];
-  },
-) =>
-  issueScientAssetUrlEffect(input, {
-    analysis,
-    compute,
-    generatedDocuments,
-  });

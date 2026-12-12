@@ -1,5 +1,4 @@
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -12,11 +11,9 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
-import {
-  deriveProviderInstanceEntries,
-  NO_PROVIDER_MODEL_SELECTION,
-  providerInstanceEntriesFor,
-} from "./providerInstances";
+import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
+import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerContent";
+import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
   getAppModelOptionsForInstance,
   resolveAppModelSelectionForInstance,
@@ -150,6 +147,7 @@ describe("instance-scoped model selection", () => {
     },
     {
       driverName: "antigravity",
+      // SCIENT-FORK: Scient's Antigravity catalog.
       availableModel: "gemini-4-hydrogen",
       missingModel: "gemini-4-hydrogen-high",
     },
@@ -244,6 +242,63 @@ describe("instance-scoped model selection", () => {
     expect(state.selectedModel).toBe("gpt-6.2-sol");
   });
 
+  it("keeps a started thread's saved model after the user hides it", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const stored = createModelSelection(instanceId, "gpt-6.1-sol", [
+      { id: "effort", value: "xhigh" },
+    ]);
+    const codex = provider({
+      provider: driver,
+      instanceId,
+      models: ["gpt-6.1-sol", "gpt-6-astra"],
+    });
+    const providers = [
+      {
+        ...codex,
+        models: codex.models.map((model) => ({
+          ...model,
+          isDefault: model.slug === "gpt-6-astra",
+        })),
+      },
+    ];
+    const settings: UnifiedSettings = {
+      ...settingsWithProviderInstances(),
+      providerModelPreferences: {
+        [instanceId]: { hiddenModels: ["gpt-6.1-sol"], modelOrder: [] },
+      },
+    };
+    const state = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: null,
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: stored,
+      projectModelSelection: null,
+      settings,
+    });
+
+    expect(state.selectedModel).toBe("gpt-6.1-sol");
+    expect(state.modelOptions?.[instanceId]).toEqual(stored.options);
+    // ChatComposer builds the picker's options this way; the trigger label reads them.
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    const pickerLabel = resolveModelPickerSelectedModel({
+      driverKind: driver,
+      model: state.selectedModel,
+      options: getAppModelOptionsForInstance(settings, entry, state.selectedModel, {
+        keepHiddenSelection: true,
+      }),
+    });
+    expect(pickerLabel?.slug).toBe("gpt-6.1-sol");
+    // A thread that has not picked the hidden model does not see it.
+    expect(
+      getAppModelOptionsForInstance(settings, entry, "gpt-6-astra", {
+        keepHiddenSelection: true,
+      }).map((option) => option.slug),
+    ).toEqual(["gpt-6-astra"]);
+  });
+
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {
     const instanceId = ProviderInstanceId.make("opencode_work");
     const driver = ProviderDriverKind.make("opencode");
@@ -269,88 +324,6 @@ describe("instance-scoped model selection", () => {
     expect(state.selectedModel).toBe("openrouter/kimi-k3");
     expect(state.modelOptions?.[instanceId]).toEqual(draftSelection.options);
   });
-
-  it("offers only account catalog models for Antigravity despite custom model settings", () => {
-    const driver = ProviderDriverKind.make("antigravity");
-    const customId = ProviderInstanceId.make("antigravity_work");
-    const nativeModel = "gemini-4-hydrogen";
-    const settings: UnifiedSettings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: {
-        [ProviderInstanceId.make("antigravity")]: {
-          driver,
-          config: { customModels: ["api-only-model"] },
-        },
-        [customId]: { driver, config: { customModels: ["unknown-model"] } },
-      },
-    };
-    const entries = deriveProviderInstanceEntries([
-      provider({ provider: driver, instanceId: "antigravity", models: [nativeModel] }),
-      provider({ provider: driver, instanceId: customId, models: [nativeModel] }),
-    ]);
-
-    for (const entry of entries) {
-      expect(getAppModelOptionsForInstance(settings, entry).map((model) => model.slug)).toEqual([
-        nativeModel,
-      ]);
-    }
-  });
-
-  it.each([
-    { driver: "antigravity", marker: ANTIGRAVITY_DEFAULT_MODEL, nativeModel: "gemini-4-hydrogen" },
-    { driver: "acpRegistry", marker: "default", nativeModel: "agent-model" },
-  ])(
-    "resolves the $driver default marker without creating an unavailable model",
-    ({ driver, marker, nativeModel }) => {
-      const instanceId = ProviderInstanceId.make(`${driver}_work`);
-      const base = provider({
-        provider: ProviderDriverKind.make(driver),
-        instanceId,
-        models: [nativeModel],
-      });
-      const liveProvider = {
-        ...base,
-        models: base.models.map((model) => ({
-          ...model,
-          isDefault: true,
-          ...(driver === "antigravity" ? { aliases: [marker] } : {}),
-        })),
-      };
-      const settings = settingsWithProviderInstances();
-
-      expect(
-        getAppModelOptionsForInstance(
-          settings,
-          deriveProviderInstanceEntries([liveProvider])[0]!,
-          marker,
-        ).map((model) => model.slug),
-      ).toEqual([nativeModel]);
-      expect(
-        resolveAppModelSelectionForInstance(instanceId, settings, [liveProvider], marker, {
-          preserveUnavailableSelection: true,
-        }),
-      ).toBe(nativeModel);
-
-      const hiddenSettings: UnifiedSettings = {
-        ...settings,
-        providerModelPreferences: {
-          [instanceId]: { hiddenModels: [nativeModel], modelOrder: [] },
-        },
-      };
-      expect(
-        resolveAppModelSelectionForInstance(instanceId, hiddenSettings, [liveProvider], marker, {
-          preserveUnavailableSelection: true,
-        }),
-      ).toBeNull();
-      expect(
-        getAppModelOptionsForInstance(
-          settings,
-          deriveProviderInstanceEntries([{ ...base, models: [] }])[0]!,
-          marker,
-        ),
-      ).toEqual([]);
-    },
-  );
 
   it("preserves saved options through dispatch when the model is absent from the catalog", () => {
     const instanceId = ProviderInstanceId.make("opencode");

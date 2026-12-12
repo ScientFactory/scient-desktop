@@ -25,7 +25,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 const checkpointLayer = CheckpointService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      IdAllocator.layer,
+      IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       Layer.mock(CheckpointStore.CheckpointStore)({
         isGitRepository: () =>
           Effect.die("A corrupt workspace binding must fail before Git access"),
@@ -37,9 +37,9 @@ const checkpointLayer = CheckpointService.layer.pipe(
   Layer.provideMerge(NodeCrypto.layer),
 );
 
-it.live.each(["sql", "replay"] as const)(
-  "rejects corrupt new workspace roots while preserving mutable historical and standalone scopes (%s)",
-  (storage) =>
+it.live(
+  "rejects corrupt new workspace roots while preserving mutable historical and standalone scopes",
+  () =>
     Effect.gen(function* () {
       const checkpoints = yield* CheckpointService.CheckpointServiceV2;
       const ids = yield* IdAllocator.IdAllocatorV2;
@@ -189,10 +189,8 @@ it.live.each(["sql", "replay"] as const)(
       Effect.provide(
         Layer.mergeAll(
           checkpointLayer,
-          IdAllocator.layer,
-          storage === "sql"
-            ? ProjectionStore.layer.pipe(Layer.provide(SqlitePersistenceMemory))
-            : ProjectionStore.layer.pipe(Layer.provide(SqlitePersistenceMemory)),
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ProjectionStore.layer.pipe(Layer.provide(SqlitePersistenceMemory)),
         ),
       ),
     ),

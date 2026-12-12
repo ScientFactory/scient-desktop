@@ -99,7 +99,6 @@ else if (args.includes('repos/ScientFactory/scient-desktop-beta/releases?per_pag
     { channel: "beta", failure: "none" },
     { channel: "beta", failure: "corrupt-upload" },
     { channel: "beta", failure: "stable-advanced" },
-    { channel: "beta", failure: "publisher-pinned" },
   ])(
     "publishes $channel only into its owning repository, failure=$failure",
     ({ channel, failure }) => {

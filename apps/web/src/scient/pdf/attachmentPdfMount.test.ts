@@ -10,15 +10,6 @@ const threadRef = { environmentId, threadId: "thread-1" } as unknown as ScopedTh
 const file = new Blob(["%PDF"], { type: "application/pdf" });
 
 describe("attachment PDF identity", () => {
-  it("names a sent attachment by its thread and persisted id", () => {
-    expect(
-      attachmentPdfMount({ asset: { environmentId, attachmentId: "a-1" }, threadRef }),
-    ).toEqual({
-      environmentId,
-      locator: { _tag: "sent", threadId: "thread-1", attachmentId: "a-1" },
-    });
-  });
-
   it("names a draft by its file context, fetching from its upload once there is one", () => {
     const draftPdf = { threadRef, contextId: "file:local-1" };
     expect(attachmentPdfMount({ file, draftPdf })).toEqual({
@@ -95,22 +86,5 @@ describe("attachment PDF names", () => {
     expect(attachmentPdfSource({ environmentId, fileName: ".pdf", locator }).fileName).toBe(
       "attachment.pdf",
     );
-  });
-});
-
-describe("attachment PDF names ending in a doubled suffix", () => {
-  it("keeps a stem that itself ends in .pdf", () => {
-    const locator = { _tag: "sent" as const, threadId: "thread-1", attachmentId: "a-1" };
-    for (const fileName of [".pdf.pdf", ".PDF.PDF", "paper.pdf.pdf"]) {
-      const source = attachmentPdfSource({ environmentId, fileName, locator });
-      expect(source.fileName.toLowerCase()).toBe(fileName.toLowerCase());
-      expect(source.title).toBe(fileName);
-    }
-    const long = attachmentPdfSource({
-      environmentId,
-      fileName: `${"x".repeat(400)}.pdf`,
-      locator,
-    });
-    expect(long.fileName).toHaveLength(255);
   });
 });

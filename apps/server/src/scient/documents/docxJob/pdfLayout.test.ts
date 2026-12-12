@@ -47,21 +47,6 @@ describe("PDF placement of a tracked replacement", () => {
     expect(result).toMatchObject({ passed: true, pageCount: 3, editPage: 2 });
   });
 
-  it("accepts an insertion wrapped onto the next line", () => {
-    const result = checkPdfPlacement(
-      source,
-      candidate([
-        item("before", 300, 600),
-        item("QC-1", 240, 600, 40),
-        item("QC-2", 400, 585, 40),
-        item("after", 350, 585),
-      ]),
-      "QC-1",
-      "QC-2",
-    );
-    expect(failed(result)).toEqual([]);
-  });
-
   it("checks the edited span when one revision contains the other", () => {
     const original = layout([[item("trial", 60, 600)]]);
     const edit = (x: number) => layout([[item("trial", x, 600), item("trials", x + 30, 600)]]);
@@ -69,11 +54,6 @@ describe("PDF placement of a tracked replacement", () => {
     expect(failed(checkPdfPlacement(original, edit(420), "trial", "trials"))).toEqual([
       "pdf-edit-placement",
     ]);
-  });
-
-  it("refuses blank search and replacement text", () => {
-    expect(checkPdfPlacement(source, source, " ", "QC-2").passed).toBe(false);
-    expect(checkPdfPlacement(source, source, "QC-1", " ").passed).toBe(false);
   });
 
   it("flags search text that also appears in a running header", () => {

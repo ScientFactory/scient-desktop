@@ -14,8 +14,6 @@ import { createMemoryStorage } from "~/lib/storage";
 import {
   environmentPdfSource,
   pdfSourceAssetResource,
-  usePdfSourceState,
-  webPdfSourceResolver,
   workspacePdfRelativePath,
   workspacePdfSource,
   workspacePdfSourceForPreview,
@@ -23,10 +21,6 @@ import {
 import { createPdfReaderSessionStore, pdfReaderSessionDocumentKey } from "./pdfReaderSessionStore";
 
 describe("PDF source resolution", () => {
-  it("exposes the web resolver through the neutral host capability", () => {
-    expect(webPdfSourceResolver.useResolve).toBe(usePdfSourceState);
-  });
-
   it("authorizes a workspace PDF from its root while retaining a legacy fallback", () => {
     const source = workspacePdfSource({
       environmentId: EnvironmentId.make("environment-1"),
@@ -44,20 +38,6 @@ describe("PDF source resolution", () => {
       relativePath: "reports/paper.pdf",
       threadId: "thread-1",
       path: "/workspace/reports/paper.pdf",
-    });
-  });
-
-  it("does not require a thread compatibility locator", () => {
-    const source = workspacePdfSource({
-      environmentId: EnvironmentId.make("environment-1"),
-      fileName: "paper.pdf",
-      workspaceRoot: "/workspace",
-      relativePath: "reports/paper.pdf",
-    });
-    expect(pdfSourceAssetResource(source)).toEqual({
-      _tag: "workspace-file",
-      cwd: "/workspace",
-      relativePath: "reports/paper.pdf",
     });
   });
 
@@ -167,18 +147,6 @@ describe("PDF source resolution", () => {
         absolutePath: "/workspace/figure.png",
         environmentId: EnvironmentId.make("environment-1"),
         relativePath: "figure.png",
-        threadId: ThreadId.make("thread-1"),
-        workspaceRoot: "/workspace",
-      }),
-    ).toBeNull();
-  });
-
-  it("does not construct a PDF source for an empty preview", () => {
-    expect(
-      workspacePdfSourceForPreview({
-        absolutePath: null,
-        environmentId: EnvironmentId.make("environment-1"),
-        relativePath: null,
         threadId: ThreadId.make("thread-1"),
         workspaceRoot: "/workspace",
       }),

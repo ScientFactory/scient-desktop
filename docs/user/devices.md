@@ -90,8 +90,10 @@ If the thread has several devices open, choose one in the viewer. Closing the
 viewer stops streaming and leaves the device available to the agent. Device
 activity also appears in the thread timeline.
 
-Agents drive the device through the `agent-device` command line. Scient
-installs and starts it only after **Agents can use devices** is on. iOS
+Agents drive the device through the `agent-device` command line. Once the
+device hub is on, agents can use devices too: **Agents can use devices** is on
+by default, and switching the hub off and on again leaves it as you set it. Scient
+installs and starts the command line only while both are on. iOS
 taps build a small test runner on first use, which takes a couple of minutes
 once per server. Restart an existing agent session after granting access so it
 receives the device CLI environment.
@@ -158,8 +160,8 @@ requester, and allows one at a time unless the gateway's
 `lease.maxPerRequester` is raised to the host's **Devices at once**. The token
 leases devices and reaches only its own leases, but commands on a leased device
 run on its worker, so treat it like shell access to your workers. Scient sends it
-with every request, so use an HTTPS gateway URL, or plain HTTP only over an
-encrypted network such as Tailscale. The gateway
+with every request, so use an HTTPS gateway URL, such as one from Tailscale Serve.
+Agent commands refuse plain HTTP to another machine. The gateway
 and workers need Simlock 0.9.0 or later with `capabilities.stream.enabled` and `capabilities.input.enabled`
 for the live screen and for input.
 

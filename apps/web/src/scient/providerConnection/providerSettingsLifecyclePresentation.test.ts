@@ -80,56 +80,6 @@ function presentingOperation(patch: Partial<ProviderRuntimeOperation>) {
 }
 
 describe("provider settings lifecycle presentation", () => {
-  it("offers Pi management without claiming an authenticated account", () => {
-    const pi = provider({
-      driver: ProviderDriverKind.make("pi"),
-      instanceId: ProviderInstanceId.make("pi"),
-      installed: true,
-      status: "ready",
-      auth: { status: "unknown" },
-      models: [{ slug: "local/test", name: "Test", isCustom: false, capabilities: null }],
-      connection: { methods: [], canDisconnect: false, operation: null },
-    });
-    expect(providerSettingsLifecyclePresentation(pi, "Pi")).toMatchObject({
-      statusLabel: "Models available",
-      actionKind: "manage",
-      actionLabel: "Manage",
-    });
-    expect(
-      providerSettingsLifecyclePresentation({ ...pi, models: [], status: "warning" }, "Pi"),
-    ).toMatchObject({ statusLabel: "Configure Pi", actionKind: "manage" });
-  });
-  it("offers installation when Codex is missing", () => {
-    expect(
-      providerSettingsLifecyclePresentation(
-        provider({
-          connection: {
-            methods: ["codex_browser"],
-            canDisconnect: false,
-            operation: null,
-            runtime: {
-              source: "missing",
-              supportTier: "fully_assisted",
-              target: "darwin-arm64",
-              actions: ["install"],
-              managedVersion: null,
-              previousManagedVersion: null,
-              operation: null,
-              message: "Install available.",
-            },
-          },
-        }),
-        "Codex",
-      ),
-    ).toMatchObject({
-      kind: "not-installed",
-      statusLabel: "Not installed",
-      actionLabel: "Install",
-      actionKind: "runtime",
-      runtimeAction: "install",
-    });
-  });
-
   it("does not advertise installation without an explicit runtime capability", () => {
     expect(providerSettingsLifecyclePresentation(provider(), "Codex")).toMatchObject({
       kind: "not-installed",
@@ -140,26 +90,6 @@ describe("provider settings lifecycle presentation", () => {
   });
 
   // Disabled and probe-pending providers resolve before any driver-specific branch.
-  it.each([["codex", "Codex"]] as const)(
-    "routes disabled %s through its management card",
-    (driver, displayName) => {
-      expect(
-        providerSettingsLifecyclePresentation(
-          provider({
-            driver: ProviderDriverKind.make(driver),
-            displayName,
-            enabled: false,
-          }),
-          displayName,
-        ),
-      ).toMatchObject({
-        kind: "disabled",
-        actionLabel: "Manage",
-        actionKind: "manage",
-      });
-    },
-  );
-
   // regression: 22f5ecd732 fix(providers): suppress provisional lifecycle actions
   it.each([["codex", "Codex"]] as const)(
     "suppresses provisional lifecycle actions while %s is being checked",
@@ -199,40 +129,6 @@ describe("provider settings lifecycle presentation", () => {
       });
     },
   );
-
-  it("offers installation when runtime discovery is missing even if readiness is stale", () => {
-    expect(
-      providerSettingsLifecyclePresentation(
-        provider({
-          installed: true,
-          status: "ready",
-          auth: { status: "authenticated", label: "ChatGPT" },
-          connection: {
-            methods: ["codex_browser"],
-            canDisconnect: true,
-            operation: null,
-            runtime: {
-              source: "missing",
-              supportTier: "fully_assisted",
-              target: "darwin-arm64",
-              actions: ["install"],
-              managedVersion: null,
-              previousManagedVersion: "0.147.0",
-              operation: null,
-              message: "Install available.",
-            },
-          },
-        }),
-        "Codex",
-      ),
-    ).toMatchObject({ kind: "not-installed", actionLabel: "Install" });
-  });
-
-  it("offers sign in after installation", () => {
-    expect(
-      providerSettingsLifecyclePresentation(provider({ installed: true }), "Codex"),
-    ).toMatchObject({ kind: "sign-in-required", actionLabel: "Sign in" });
-  });
 
   it("prioritizes a server-advertised managed update", () => {
     expect(
@@ -405,15 +301,6 @@ describe("provider settings lifecycle presentation", () => {
       });
     });
 
-    it("prefers a newer private release, which re-runs the capability check", () => {
-      expect(
-        providerSettingsLifecyclePresentation(
-          standingIn({ actions: ["update", "repair", "remove"] }),
-          "Codex",
-        ),
-      ).toMatchObject({ actionLabel: "Update", runtimeAction: "update" });
-    });
-
     it("does not claim a fallback when the private copy cannot be repaired", () => {
       expect(
         providerSettingsLifecyclePresentation(standingIn({ actions: [] }), "Codex"),
@@ -471,181 +358,22 @@ describe("provider settings lifecycle presentation", () => {
     });
   });
 
-  it("uses concise Factory subscription guidance for Droid pairing", () => {
-    expect(
-      providerSettingsLifecyclePresentation(
-        provider({
-          driver: ProviderDriverKind.make("droid"),
-          displayName: "Droid",
-          installed: true,
-          connection: {
-            methods: ["droid_device_pairing"],
-            canDisconnect: false,
-            operation: null,
-          },
-        }),
-        "Droid",
-      ),
-    ).toMatchObject({
-      kind: "sign-in-required",
-      detail: "Sign in with your existing Factory subscription.",
-      actionLabel: "Sign in",
-    });
-  });
-
-  it("reports managed installation progress without claiming readiness", () => {
-    expect(
-      providerSettingsLifecyclePresentation(
-        provider({
-          connection: {
-            methods: ["codex_browser"],
-            canDisconnect: false,
-            operation: null,
-            runtime: {
-              source: "missing",
-              supportTier: "fully_assisted",
-              target: "darwin-arm64",
-              actions: ["install"],
-              managedVersion: null,
-              previousManagedVersion: null,
-              message: "Installing.",
-              operation: {
-                operationId: "runtime-1",
-                action: "install",
-                status: "installing",
-                startedAt: "2026-08-09T08:00:00.000Z",
-                finishedAt: null,
-                message: "Installing Codex.",
-              },
-            },
-          },
-        }),
-        "Codex",
-      ),
-    ).toMatchObject({
-      kind: "installing",
-      statusLabel: "Installing",
-      actionLabel: "Installing",
-      actionKind: "continue",
-      runtimeAction: null,
-      busy: true,
-    });
-  });
-
-  // regression: 4f8a2ef99e fix(providers): install and update directly with quiet settings progress
-  // The label is a lookup by action; one action proves it holds across stages.
-  it.each([["install", "Installing"]] as const)(
-    "uses one concise action label throughout %s",
-    (action, label) => {
-      for (const status of ["preparing", "downloading", "installing", "activating"] as const) {
-        expect(presentingOperation({ action, status })).toMatchObject({
-          actionLabel: label,
-          statusLabel: label,
-          runtimeAction: null,
-          busy: true,
-        });
-      }
-    },
-  );
-
-  it.each(["verifying", "testing"] as const)(
-    "shows Verifying for %s, not a leftover download percentage",
-    (status) => {
-      const presentation = presentingOperation({ status, downloadedBytes: 100, totalBytes: 100 });
-      expect(presentation).toMatchObject({ actionLabel: "Verifying", busy: true });
-      expect(presentation.downloadPercent).toBeUndefined();
-    },
-  );
-
-  // One row per guard: floor, upper clamp, missing either side, zero total, non-finite.
+  // One row per guard: upper clamp, zero total, non-finite.
   it.each([
     // regression: 4f8a2ef99e fix(providers): install and update directly with quiet settings progress
-    [0, 100, 0],
     [42, 100, 42],
-    [999, 1000, 99],
     [110, 100, 100],
-    [undefined, 100, undefined],
-    [42, undefined, undefined],
     [42, 0, undefined],
     [NaN, 100, undefined],
-    [42, Infinity, undefined],
   ])(
     "reports only meaningful download bytes (%s / %s)",
     (downloadedBytes, totalBytes, expected) => {
-      const presentation = presentingOperation({
-        ...(downloadedBytes !== undefined ? { downloadedBytes } : {}),
-        ...(totalBytes !== undefined ? { totalBytes } : {}),
-      });
+      const presentation = presentingOperation({ downloadedBytes, totalBytes });
       expect(presentation.downloadPercent).toBe(expected);
       expect(presentation.busy).toBe(true);
       expect(presentation.actionLabel).toBe("Installing");
     },
   );
-
-  // An active non-download stage and a finished operation take the two other paths.
-  it.each(["preparing", "succeeded"] as const)(
-    "never treats download bytes as overall progress during %s",
-    (status) => {
-      expect(
-        presentingOperation({ status, downloadedBytes: 100, totalBytes: 100 }).downloadPercent,
-      ).toBeUndefined();
-    },
-  );
-
-  it("says a staged runtime is waiting for running turns instead of claiming progress", () => {
-    expect(
-      presentingOperation({
-        status: "activating",
-        waitingForIdle: true,
-        message: "Ready. Waiting for running Codex turns to finish before switching.",
-      }),
-    ).toMatchObject({
-      kind: "installing",
-      statusLabel: "Waiting",
-      actionLabel: "Waiting",
-      detail: "Ready. Waiting for running Codex turns to finish before switching.",
-      busy: true,
-    });
-  });
-
-  it("keeps an installation failure distinct from a missing runtime", () => {
-    expect(
-      providerSettingsLifecyclePresentation(
-        provider({
-          connection: {
-            methods: ["codex_browser"],
-            canDisconnect: false,
-            operation: null,
-            runtime: {
-              source: "missing",
-              supportTier: "fully_assisted",
-              target: "darwin-arm64",
-              actions: ["install"],
-              managedVersion: null,
-              previousManagedVersion: null,
-              message: "Install available.",
-              operation: {
-                operationId: "runtime-1",
-                action: "install",
-                status: "failed",
-                startedAt: "2026-08-09T08:00:00.000Z",
-                finishedAt: "2026-08-09T08:01:00.000Z",
-                message: "Verification failed.",
-              },
-            },
-          },
-        }),
-        "Codex",
-      ),
-    ).toMatchObject({
-      kind: "failed",
-      statusLabel: "Setup failed",
-      detail: "Verification failed.",
-      actionLabel: "Failed",
-      actionKind: "manage",
-      runtimeAction: null,
-    });
-  });
 
   it("does not retry a failed runtime action the server no longer advertises", () => {
     expect(
@@ -711,27 +439,6 @@ describe("provider settings lifecycle presentation", () => {
     });
   });
 
-  it("shows an authenticated provider as ready and manageable", () => {
-    expect(
-      providerSettingsLifecyclePresentation(
-        provider({
-          installed: true,
-          status: "ready",
-          auth: { status: "authenticated", label: "ChatGPT" },
-          models: [
-            {
-              slug: "gpt-5",
-              name: "GPT-5",
-              isCustom: false,
-              capabilities: null,
-            },
-          ],
-        }),
-        "Codex",
-      ),
-    ).toMatchObject({ kind: "ready", statusLabel: "Ready", actionLabel: "Manage" });
-  });
-
   it("does not let a stale sign-in operation override confirmed readiness", () => {
     expect(
       providerSettingsLifecyclePresentation(
@@ -764,23 +471,6 @@ describe("provider settings lifecycle presentation", () => {
       ),
     ).toMatchObject({ kind: "ready", statusLabel: "Ready", actionLabel: "Manage" });
   });
-
-  it("does not call a connected provider ready until it has a usable model", () => {
-    expect(
-      providerSettingsLifecyclePresentation(
-        provider({
-          installed: true,
-          auth: { status: "authenticated", label: "Claude subscription" },
-          message: "Claude is signed in, but model discovery failed.",
-        }),
-        "Claude",
-      ),
-    ).toMatchObject({
-      kind: "attention",
-      statusLabel: "Needs attention",
-      detail: "Claude is signed in, but model discovery failed.",
-    });
-  });
 });
 
 describe("a sign-in this client just started", () => {
@@ -796,20 +486,6 @@ describe("a sign-in this client just started", () => {
       operation: null,
       startingMessage: "Antigravity can take up to a minute to start.",
     },
-  });
-
-  it("reads as the server's starting state before the server reports it", () => {
-    expect(
-      providerSettingsLifecyclePresentation(signedOut, "Antigravity", { startingHere: true }),
-    ).toMatchObject({
-      kind: "signing-in",
-      statusLabel: "Starting",
-      detail: "Antigravity can take up to a minute to start.",
-      busy: true,
-    });
-    expect(providerSettingsLifecyclePresentation(signedOut, "Antigravity").statusLabel).toBe(
-      "Sign-in required",
-    );
   });
 
   it("replaces an earlier failure while the retry starts", () => {

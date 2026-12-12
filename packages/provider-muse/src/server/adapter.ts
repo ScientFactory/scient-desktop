@@ -29,6 +29,9 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+// SCIENT-FORK:START — Scient Extensions: settings servers.
+import { extensionSettingsServers } from "@t3tools/shared/settingsServerDelivery";
+// SCIENT-FORK:END
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -49,6 +52,7 @@ import {
   // SCIENT-FORK:END
 } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
   MuseApproval,
@@ -372,6 +376,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let nativeSessionId: string | undefined;
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasT3Mcp = false;
+      let hasBrowserTools = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       // SCIENT-FORK:START — host awareness rides the first turn and again only when it changes.
@@ -1844,6 +1849,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         const stopScope =
           scopeUnit === undefined ? Effect.void : yield* Effect.cached(agentScope.stop(scopeUnit));
         yield* Scope.addFinalizer(scope, stopScope);
+        const runSync = Effect.runSyncWith(yield* Effect.context<never>());
         const processExited = yield* Deferred.make<ProcessExit>();
         // Observe raw exit before acquisition: inherited stdout can also block startup cleanup.
         yield* Deferred.await(processExited).pipe(Effect.andThen(stopScope), Effect.forkIn(scope));
@@ -1858,6 +1864,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
               },
+              ...(scopeUnit === undefined
+                ? {}
+                : { onProcessSpawn: (pid) => runSync(agentScope.hold(scopeUnit, pid)) }),
             },
             options.createHost,
           ).pipe(
@@ -2017,6 +2026,27 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                     ]),
                   ),
                   // SCIENT-FORK:END
+                  // SCIENT-FORK:START — Scient Extensions: settings servers Muse reaches itself, each
+                  // with its own headers and never the thread's credential.
+                  ...Object.fromEntries(
+                    extensionSettingsServers("muse", mcpSession.tools?.servers ?? []).flatMap(
+                      (server) =>
+                        server.type === "http"
+                          ? [
+                              [
+                                server.serverName,
+                                {
+                                  transport: "streamableHttp",
+                                  mode: "optional",
+                                  url: server.url,
+                                  headers: server.headers,
+                                },
+                              ],
+                            ]
+                          : [],
+                    ),
+                  ),
+                  // SCIENT-FORK:END
                 },
               }
             : undefined;
@@ -2087,6 +2117,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 updatedAt: createdAt,
               };
           hasT3Mcp = mcpSession !== undefined;
+          hasBrowserTools = mcpSession?.capabilities?.has("preview") === true;
           session = {
             ...session,
             model: result.session.modelId ?? args.modelSelection.model,
@@ -2288,14 +2319,19 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                   // SCIENT-FORK:END
                   {
                     type: "text",
-                    // SCIENT-FORK:START — provider fields use the shared host-selectable formatter.
-                    text: (options.runtimeInstructions ?? buildRuntimeInstructions)({
-                      agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-                      harness: "Muse Code",
-                      model: session.model ?? undefined,
-                      reasoningEffort: effort,
-                      runtimePolicy: turnInput.runtimePolicy,
-                    }),
+                    // SCIENT-FORK:START — provider fields use the shared host-selectable formatter;
+                    // host awareness carries the browser text.
+                    text:
+                      (options.runtimeInstructions ?? buildRuntimeInstructions)({
+                        agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+                        harness: "Muse Code",
+                        model: session.model ?? undefined,
+                        reasoningEffort: effort,
+                        runtimePolicy: turnInput.runtimePolicy,
+                      }) +
+                      (hasBrowserTools && options.scientAwareness === undefined
+                        ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n`
+                        : ""),
                     // SCIENT-FORK:END
                   },
                   ...parts,

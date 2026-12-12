@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AccountsError,
   BrowserProfileId,
@@ -23,6 +22,7 @@ import { m } from "~/i18n/messages";
 import { readThreadPreviewState } from "~/previewStateStore";
 import { runtimeTab, stillShows } from "./accountAutofill";
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 
 export interface HeldPassword {
   readonly origin: string;
@@ -194,19 +194,11 @@ export async function fillStrongPassword(
   if (password === undefined) return false;
   const username = account?.details.kind === "website" ? account.details.username : undefined;
   const current = account
-    ? await runAtomCommand(
-        registry,
-        accountsState.fillValues,
-        {
-          environmentId,
-          input: {
-            accountId: account.accountId,
-            origin: form.url,
-            tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
-          },
-        },
-        { reportFailure: false },
-      )
+    ? await runQuietly(registry, accountsState.fillValues, environmentId, {
+        accountId: account.accountId,
+        origin: form.url,
+        tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
+      })
     : undefined;
   if (!(await stillShows(form.tabId, form.documentId, form.url))) return false;
   // The last check before typing: an agent that took the tab meanwhile gets nothing.
@@ -216,14 +208,7 @@ export async function fillStrongPassword(
   // Accounts holds it before it is typed: against the login's password as it is now, and with
   // room for it (when too many wait, nothing is filled, and the person is told).
   const pending = (input: AccountPendingInput) =>
-    runAtomCommand(
-      registry,
-      accountsState.pending,
-      { environmentId, input },
-      {
-        reportFailure: false,
-      },
-    );
+    runQuietly(registry, accountsState.pending, environmentId, input);
   const reserved = await pending({
     type: "reserve",
     origin: form.url,

@@ -8,6 +8,7 @@ import { pluginKeyHasSecretArgs, pluginKeyStdioServer } from "./PluginKeyStdioSe
 import { pluginKeyHttpServer } from "./PluginKeyHttpServers.ts";
 import { declaredPluginKeys, requiredServerKeys } from "./PluginRequiredKeys.ts";
 import { extensionIconData } from "./ExtensionIconData.ts";
+import { readOpenFileBounded } from "./LocalPluginFiles.ts";
 import type { ExtensionPluginContents } from "@t3tools/contracts";
 
 const MAX_BYTES = 256 * 1024;
@@ -40,20 +41,14 @@ async function readContainedPluginBytes(root: string, file: string): Promise<Buf
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > MAX_BYTES)
       throw new Error("The skill is not a file or exceeds 256 KB.");
-    const bytes = Buffer.alloc(MAX_BYTES + 1);
-    let total = 0;
-    while (total < bytes.length) {
-      const read = await handle.read(bytes, total, bytes.length - total, total);
-      if (!read.bytesRead) break;
-      total += read.bytesRead;
-    }
-    if (total > MAX_BYTES) throw new Error("The skill exceeds 256 KB.");
+    const bytes = await readOpenFileBounded(handle, stat.size, MAX_BYTES);
+    if (bytes.length > MAX_BYTES) throw new Error("The skill exceeds 256 KB.");
     if (
       (await NodeFSP.realpath(realFile)) !== realFile ||
       (await NodeFSP.realpath(root)) !== realRoot
     )
       throw new Error("The plugin changed while reading it.");
-    return bytes.subarray(0, total);
+    return bytes;
   } finally {
     await handle.close();
   }
@@ -117,9 +112,12 @@ async function readLocalPluginMcpContents(root: string) {
     "mcp_config.json",
   ]) {
     const text = await readContainedPluginText(root, file).catch((error: unknown) => {
-      if (
-        !(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
-      )
+      if (!(
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ))
         keysKnown = false;
       return undefined;
     });
@@ -165,6 +163,13 @@ async function readLocalPluginMcpContents(root: string) {
 }
 
 export async function readLocalPluginContents(root: string): Promise<ExtensionPluginContents> {
+  return contentsWith(root, await readLocalPluginMcpContents(root));
+}
+
+async function contentsWith(
+  root: string,
+  mcp: Awaited<ReturnType<typeof readLocalPluginMcpContents>>,
+): Promise<ExtensionPluginContents> {
   const skills: ExtensionPluginContents["skills"][number][] = [];
   for (const name of await entries(root, "skills")) {
     const id = NodePath.posix.join("skills", name, "SKILL.md");
@@ -182,7 +187,6 @@ export async function readLocalPluginContents(root: string): Promise<ExtensionPl
       /* Invalid metadata is not a skill. */
     }
   }
-  const mcp = await readLocalPluginMcpContents(root);
   return {
     apps: [],
     ...(mcp.requiredKeys === undefined ? {} : { requiredKeys: mcp.requiredKeys }),
@@ -224,22 +228,37 @@ export async function codexSkillRoot(
   return stat.isFile() && stat.size <= MAX_BYTES ? realRoot : undefined;
 }
 
+async function readInstalledPluginMcpContents(root: string) {
+  if (!NodePath.isAbsolute(root)) throw new Error("The plugin root must be absolute.");
+  if (!(await NodeFSP.stat(root)).isDirectory()) throw new Error("The plugin root is unavailable.");
+  return readLocalPluginMcpContents(root);
+}
+
 export async function readLocalPluginRequiredKeys(
   root: string,
 ): Promise<ReadonlyArray<string> | undefined> {
-  if (!NodePath.isAbsolute(root)) throw new Error("The plugin root must be absolute.");
-  if (!(await NodeFSP.stat(root)).isDirectory()) throw new Error("The plugin root is unavailable.");
-  return (await readLocalPluginMcpContents(root)).requiredKeys;
+  return (await readInstalledPluginMcpContents(root)).requiredKeys;
 }
+
+/** A plugin's contents when it declares keys, else undefined; one pass over its manifests. */
+export async function readLocalPluginKeyedContents(
+  root: string,
+): Promise<ExtensionPluginContents | undefined> {
+  const mcp = await readInstalledPluginMcpContents(root);
+  return mcp.requiredKeys?.length ? contentsWith(root, mcp) : undefined;
+}
+
+const keyHttpServers = (contents: Awaited<ReturnType<typeof readLocalPluginMcpContents>>) =>
+  contents.requiredKeys === undefined
+    ? []
+    : contents.definitions.flatMap(([name, definition]) => {
+        const server = pluginKeyHttpServer(name, definition);
+        return server ? [server] : [];
+      });
 
 export async function readLocalPluginKeyHttpServers(root: string) {
   if (!NodePath.isAbsolute(root)) throw new Error("The plugin root must be absolute.");
-  const contents = await readLocalPluginMcpContents(root);
-  if (contents.requiredKeys === undefined) return [];
-  return contents.definitions.flatMap(([name, definition]) => {
-    const server = pluginKeyHttpServer(name, definition);
-    return server ? [server] : [];
-  });
+  return keyHttpServers(await readLocalPluginMcpContents(root));
 }
 
 /** Private transport settings never enter plugin contents RPC responses. */
@@ -253,8 +272,14 @@ export async function readLocalPluginKeyStdioServers(root: string) {
   });
 }
 
-export async function readLocalPluginKeyCommandLineBlocked(root: string) {
+/** HTTP key servers, and whether a server passes a key on its command line, in one pass. */
+export async function readLocalPluginKeyTransport(root: string) {
   if (!NodePath.isAbsolute(root)) throw new Error("The plugin root must be absolute.");
   const contents = await readLocalPluginMcpContents(root);
-  return contents.definitions.some(([, definition]) => pluginKeyHasSecretArgs(definition));
+  return {
+    httpServers: keyHttpServers(contents),
+    commandLineBlocked: contents.definitions.some(([, definition]) =>
+      pluginKeyHasSecretArgs(definition),
+    ),
+  };
 }

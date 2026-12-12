@@ -123,6 +123,7 @@ export function useCloseComputeOwnedSurfaces(input: {
     for (const contextId of contextIds) {
       const result = await closeComputeContext({
         contextId,
+        resolve: m,
         stopSession: stopComputeSession,
         getSession: getComputeSession,
         cancelBatchRun: cancelComputeBatchRun,

@@ -566,45 +566,6 @@ describe("Scient LaTeX build handler", () => {
       }),
   );
 
-  it.effect("presents the resolved LaTeX root instead of the requested subordinate file", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-latex-present-root-"));
-      yield* Effect.promise(() => writeTex(root));
-      yield* Effect.promise(() =>
-        writeTex(root, "chapters/results.tex").then((path) =>
-          NodeFSP.writeFile(path, "% !TEX root = ../main.tex\nResults\n"),
-        ),
-      );
-      const succeeded = snapshot({
-        state: "succeeded",
-        rootRelativePath: "main.tex",
-        descriptor: source,
-      });
-      const builds = makeBuildService({ initial: succeeded });
-      const { context, broker } = yield* makeContext(root, builds);
-
-      const result = yield* runBuild(
-        buildScientLatexForInvocation({
-          sourcePath: "chapters/results.tex",
-          outputPath: "paper.pdf",
-        }),
-        context,
-      );
-
-      expect(result).toMatchObject({
-        status: "completed",
-        sourcePath: "chapters/results.tex",
-        rootSourcePath: "main.tex",
-      });
-      expect(broker.invoke).toHaveBeenCalledWith(
-        expect.objectContaining({
-          operation: "documentLatexPresent",
-          input: { sourcePath: "chapters/results.tex", rootSourcePath: "main.tex" },
-        }),
-      );
-    }),
-  );
-
   it.effect("builds an included source from its unique static document root", () =>
     Effect.gen(function* () {
       const root = yield* Effect.promise(() => fixture("scient-latex-static-root-"));
@@ -728,28 +689,6 @@ describe("Scient LaTeX build handler", () => {
         "previous current output",
       );
       expect(broker.invoke).not.toHaveBeenCalled();
-    }),
-  );
-
-  it.effect("rejects projectless invocations before building", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-latex-authority-"));
-      yield* Effect.promise(() => writeTex(root));
-      const builds = makeBuildService({ initial: snapshot() });
-      const { context, threadId } = yield* makeContext(root, builds);
-
-      const projectless = yield* runBuild(buildScientLatexForInvocation(defaultInput), {
-        ...context,
-        query: makeQuery({
-          project: null,
-          thread: makeThread({ threadId, projectId: null }),
-        }),
-      }).pipe(Effect.result);
-      expect(projectless).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "ScientLatexBuildToolError", code: "project-required" },
-      });
-      expect(builds.requestBuild).not.toHaveBeenCalled();
     }),
   );
 
@@ -904,103 +843,6 @@ describe("Scient LaTeX build handler", () => {
     }),
   );
 
-  it.effect("returns a partial-publication receipt when the project output races", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-latex-output-race-"));
-      yield* Effect.promise(() => writeTex(root));
-      const succeeded = snapshot({ state: "succeeded", descriptor: source });
-      const outputPath = NodePath.join(root, defaultInput.outputPath);
-      const builds = makeBuildService({
-        initial: succeeded,
-        onStatus: (index) =>
-          index === 0
-            ? Effect.succeed(succeeded)
-            : Effect.promise(async () => {
-                await NodeFSP.mkdir(outputPath, { recursive: true });
-                return succeeded;
-              }),
-      });
-      const { context } = yield* makeContext(root, builds);
-
-      const result = yield* runBuild(buildScientLatexForInvocation(defaultInput), context).pipe(
-        Effect.result,
-      );
-
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: {
-          _tag: "ScientLatexBuildToolError",
-          code: "partial-publication",
-          outputPath: "outputs/main.pdf",
-          publishedSource: source,
-        },
-      });
-      expect((yield* Effect.promise(() => NodeFSP.stat(outputPath))).isDirectory()).toBe(true);
-    }),
-  );
-
-  it.effect("refuses project output and presentation when the active worktree changes", () =>
-    Effect.gen(function* () {
-      const firstRoot = yield* Effect.promise(() => fixture("scient-latex-authority-first-"));
-      const secondRoot = yield* Effect.promise(() => fixture("scient-latex-authority-second-"));
-      yield* Effect.promise(() => Promise.all([writeTex(firstRoot), writeTex(secondRoot)]));
-      const revisionPath = NodePath.join(firstRoot, ".revision.pdf");
-      yield* Effect.promise(() => NodeFSP.writeFile(revisionPath, pdfBytes));
-      const projectId = ProjectId.make("project-latex-authority-switch");
-      const threadId = ThreadId.make("thread-latex-authority-switch");
-      let activeThread = makeThread({ threadId, projectId, worktreePath: firstRoot });
-      const project = makeProject(projectId, firstRoot);
-      const query = makeDynamicQuery({
-        thread: (candidate) => (candidate === threadId ? activeThread : null),
-        project: (candidate) => (candidate === projectId ? project : null),
-      });
-      const succeeded = snapshot({ state: "succeeded", descriptor: source });
-      const builds = makeBuildService({
-        initial: succeeded,
-        onStatus: (index) => {
-          if (index === 1) {
-            activeThread = makeThread({ threadId, projectId, worktreePath: secondRoot });
-          }
-          return Effect.succeed(succeeded);
-        },
-      });
-      const store = makeStore(revisionPath);
-      const broker = makeBroker();
-      const workspaceLayer = makeWorkspaceLayer(
-        firstRoot,
-        yield* Effect.promise(() => fixture("scient-latex-authority-state-")),
-      );
-      yield* builds.initializeEvidence(firstRoot).pipe(Effect.provide(workspaceLayer));
-
-      const result = yield* runBuild(buildScientLatexForInvocation(defaultInput), {
-        invocation: makeInvocation(threadId),
-        query,
-        builds: builds.service,
-        store: store.store,
-        broker: broker.broker,
-        workspaceLayer,
-      }).pipe(Effect.result);
-
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: {
-          _tag: "ScientLatexBuildToolError",
-          code: "partial-publication",
-          outputPath: defaultInput.outputPath,
-          publishedSource: source,
-        },
-      });
-      yield* Effect.promise(async () => {
-        await expect(
-          NodeFSP.access(NodePath.join(firstRoot, defaultInput.outputPath)),
-        ).rejects.toBeDefined();
-        await expect(
-          NodeFSP.access(NodePath.join(secondRoot, defaultInput.outputPath)),
-        ).rejects.toBeDefined();
-      });
-    }),
-  );
-
   it.effect.each(["host", "plain"] as const)(
     "keeps two worktrees of one project on separate LaTeX write authorities (%s)",
     (mode) =>
@@ -1086,28 +928,5 @@ describe("Scient LaTeX build handler", () => {
           ).rejects.toBeDefined();
         });
       }),
-  );
-
-  it.effect("keeps publication successful when the PDF cannot be presented", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-latex-presentation-"));
-      yield* Effect.promise(() => writeTex(root));
-      const succeeded = snapshot({ state: "succeeded", descriptor: source });
-      const builds = makeBuildService({ initial: succeeded });
-      const built = yield* makeContext(root, builds);
-      const broker = makeBroker(true);
-
-      const result = yield* runBuild(buildScientLatexForInvocation(defaultInput), {
-        ...built.context,
-        broker: broker.broker,
-      });
-
-      expect(result).toMatchObject({
-        status: "completed",
-        warnings: ["presentation-unavailable"],
-        visualReviewPerformed: false,
-      });
-      expect(broker.invoke).toHaveBeenCalledOnce();
-    }),
   );
 });

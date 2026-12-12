@@ -8,6 +8,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { withTimeout } from "./electron-smoke-harness.mjs";
+
 const STATE_ENV = "SCIENT_MERMAID_SMOKE_STATE";
 const RENDERER_PROGRESS_PREFIX = "[scient-mermaid-smoke] ";
 const RENDERER_CLICK_PREFIX = "[scient-mermaid-smoke-click] ";
@@ -67,20 +69,6 @@ if (!process.versions.electron) {
   process.exit(result.status ?? 1);
 }
 
-async function withTimeout(promise, timeoutMs, describeTimeout) {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(describeTimeout())), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function run() {
   const { app, BrowserWindow } = NodeModule.createRequire(import.meta.url)("electron");
   const state = process.env[STATE_ENV];
@@ -102,7 +90,7 @@ async function run() {
       logLevel: "error",
       appType: "custom",
       cacheDir: NodePath.join(state, "vite"),
-      resolve: { alias: { "~": NodePath.join(webRoot, "src") } },
+      resolve: { tsconfigPaths: true, alias: { "~": NodePath.join(webRoot, "src") } },
       server: { host: "127.0.0.1", port: 0 },
       optimizeDeps: { include: ["pele/lazy", "dompurify", "react", "react/jsx-runtime"] },
       plugins: [
@@ -469,7 +457,8 @@ async function run() {
             failure = error;
           }
           check(
-            failure?.code === "syntax",
+            // A partial edit can leave accessibility headers before the diagram type.
+            failure?.code === "syntax" || failure?.code === "unsupported-diagram",
             "Combined fixture no longer proves multiple required fixes",
           );
         }

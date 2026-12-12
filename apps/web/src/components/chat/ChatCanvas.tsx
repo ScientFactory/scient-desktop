@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
 import { useStore } from "zustand";
+// SCIENT-FORK:START
+import { useDirection } from "@base-ui/react/direction-provider";
+// SCIENT-FORK:END
 import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
 import {
@@ -126,7 +129,8 @@ export function ChatCanvas({
           width,
           narrowestWidth: transitionWidths?.narrowestWidth ?? width,
           height: element.clientHeight,
-          padding: Number.parseFloat(styles.paddingLeft),
+          // SCIENT-FORK: the probe's padding is logical (`ps-*`), so it is read at the start edge.
+          padding: Number.parseFloat(styles.paddingInlineStart),
           maxChatWidth: Number.parseFloat(styles.width),
           maxHtmlPreviewWidth: Number.parseFloat(getComputedStyle(htmlPreviewProbe).width),
           minChatWidth: Number.parseFloat(styles.minWidth),
@@ -155,12 +159,15 @@ export function ChatCanvas({
       ? false
       : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
+  // SCIENT-FORK: read here so a language switch recomputes the layout.
+  const direction = useDirection();
   const model = resolveChatCanvasModel({
     measurements,
     detailsCardMeasurement,
     threadRef,
     preview,
     detailsCardInlineOpen,
+    direction,
   });
   const context = {
     container: model.container,

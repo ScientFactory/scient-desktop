@@ -1,6 +1,6 @@
 import { EnvironmentId, type ComputeResultLastAttempt } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { computeEnvironment } from "~/state/compute";
@@ -66,27 +66,6 @@ const placedResults = {
     ],
   },
 };
-
-it("keeps Undo update reachable from the LaTeX status after closing its popover", async () => {
-  commands.placements.mockResolvedValue(placedResults);
-  await using _screen = await render(
-    <LatexResultsStatus
-      environmentId={EnvironmentId.make("fixture")}
-      cwd="/project"
-      rootPath="paper.tex"
-      build={null}
-    />,
-    { router: false },
-  );
-  const trigger = page.getByRole("button", { name: "Undo available" });
-  const undo = page.getByRole("button", { name: "Undo update" });
-  await trigger.click();
-  await expect.element(undo).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
-  await trigger.click();
-  await expect.element(undo).toBeVisible();
-});
 
 it("replaces the transient notebook rerun notice when the journaled attempt arrives", async () => {
   const script = placedResults.value.scripts[0]!;

@@ -2,6 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { readScientProjectIdentity } from "@scientfactory/project-init";
+
 import { isScientLibraryLocation, type ScientSourceStoreLocation } from "./libraryRoot.ts";
 import { isNodeError } from "./storeFiles.ts";
 
@@ -116,6 +118,15 @@ export async function resolveScientProjectFile(
     relativePath: NodePath.relative(canonicalRoot, absolutePath).split(NodePath.sep).join("/"),
     fileName: NodePath.basename(absolutePath),
   };
+}
+
+/** The project folder's real path and project ID; throws when it is not an initialized project. */
+export async function scientProjectRootFor(
+  projectRoot: string,
+): Promise<{ readonly root: string; readonly projectId: string }> {
+  const root = await NodeFSP.realpath(projectRoot);
+  const { projectId } = await readScientProjectIdentity(root);
+  return { root, projectId };
 }
 
 /**

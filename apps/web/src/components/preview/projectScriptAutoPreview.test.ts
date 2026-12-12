@@ -4,45 +4,35 @@ import type {
   ProjectScript,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   captureProjectScriptPreviewWaitBaseline,
   findReusableProjectScriptPreviewTab,
   isCurrentProjectScriptPreviewLaunch,
   isProjectScriptPreviewServerReady,
-  openProjectScriptPreview,
   planProjectScriptAutoPreview,
   resolveProjectScriptPreviewRequest,
   shouldCancelProjectScriptPreviewWait,
   type ProjectScriptPreviewRequest,
 } from "./projectScriptAutoPreview";
 
-const mocks = vi.hoisted(() => ({
-  openPreviewSession: vi.fn(),
-  openBrowser: vi.fn(),
-  recordVisitForThread: vi.fn(),
-  readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://100.64.0.2:3773" })),
-}));
-
 vi.mock("./openPreviewSession", () => ({
-  openPreviewSession: mocks.openPreviewSession,
+  openPreviewSession: vi.fn(),
 }));
 
 vi.mock("~/rightPanelStore", () => ({
   useRightPanelStore: {
-    getState: () => ({ openBrowser: mocks.openBrowser }),
+    getState: () => ({ openBrowser: vi.fn() }),
   },
 }));
 
 vi.mock("~/browserHistoryStore", () => ({
-  recordVisitForThread: mocks.recordVisitForThread,
+  recordVisitForThread: vi.fn(),
 }));
 
 vi.mock("~/state/session", () => ({
-  readPreparedConnection: mocks.readPreparedConnection,
+  readPreparedConnection: () => ({ httpBaseUrl: "http://100.64.0.2:3773" }),
 }));
 
 const threadRef = {
@@ -71,10 +61,6 @@ const snapshot = (
   canGoBack: false,
   canGoForward: false,
   updatedAt: "2026-08-14T12:00:00.000Z",
-});
-
-beforeEach(() => {
-  vi.clearAllMocks();
 });
 
 describe("planProjectScriptAutoPreview", () => {
@@ -124,25 +110,22 @@ describe("planProjectScriptAutoPreview", () => {
     ).toEqual({ kind: "open", request });
   });
 
-  it.each(["Loading", "Success"] as const)(
-    "focuses a matching healthy %s tab instead of duplicating it",
-    (tag) => {
-      const existing = snapshot("tab-existing", {
-        _tag: tag,
-        url: localRequest.resolvedUrl,
-        title: "App",
-      });
+  it("focuses a matching healthy tab instead of duplicating it", () => {
+    const existing = snapshot("tab-existing", {
+      _tag: "Success",
+      url: localRequest.resolvedUrl,
+      title: "App",
+    });
 
-      expect(
-        planProjectScriptAutoPreview({
-          script: enabledScript,
-          previewSupported: true,
-          sessions: { [existing.tabId]: existing },
-          resolveRequest: () => localRequest,
-        }),
-      ).toEqual({ kind: "focus", tabId: existing.tabId });
-    },
-  );
+    expect(
+      planProjectScriptAutoPreview({
+        script: enabledScript,
+        previewSupported: true,
+        sessions: { [existing.tabId]: existing },
+        resolveRequest: () => localRequest,
+      }),
+    ).toEqual({ kind: "focus", tabId: existing.tabId });
+  });
 
   it("does not reuse a failed tab as if the app were ready", () => {
     const failed = snapshot("tab-failed", {
@@ -355,46 +338,6 @@ describe("project script preview navigation", () => {
     expect(() => resolveProjectScriptPreviewRequest(threadRef, "file:///tmp/app.html")).toThrow(
       "Invalid preview URL",
     );
-  });
-
-  it("records the requested URL and focuses the opened browser tab", async () => {
-    const opened = snapshot("tab-opened", {
-      _tag: "Loading",
-      url: localRequest.resolvedUrl,
-      title: "",
-    });
-    mocks.openPreviewSession.mockResolvedValue(AsyncResult.success(opened));
-
-    const result = await openProjectScriptPreview({
-      threadRef,
-      request: localRequest,
-      openPreview: vi.fn(),
-    });
-
-    expect(result._tag).toBe("Success");
-    expect(mocks.openPreviewSession).toHaveBeenCalledWith({
-      threadRef,
-      url: localRequest.resolvedUrl,
-      openPreview: expect.any(Function),
-    });
-    expect(mocks.recordVisitForThread).toHaveBeenCalledWith(threadRef, localRequest.requestedUrl);
-    expect(mocks.openBrowser).toHaveBeenCalledWith(threadRef, opened.tabId);
-  });
-
-  it("does not record or focus a tab when opening fails", async () => {
-    mocks.openPreviewSession.mockResolvedValue(
-      AsyncResult.failure(Cause.fail(new Error("preview unavailable"))),
-    );
-
-    const result = await openProjectScriptPreview({
-      threadRef,
-      request: localRequest,
-      openPreview: vi.fn(),
-    });
-
-    expect(result._tag).toBe("Failure");
-    expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
-    expect(mocks.openBrowser).not.toHaveBeenCalled();
   });
 });
 

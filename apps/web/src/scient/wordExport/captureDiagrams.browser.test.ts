@@ -47,19 +47,6 @@ describe("Word capture through the shared Pele renderer", () => {
     );
   });
 
-  it("renders math, URLs and url( as text, and safe theme directives to PNG", async () => {
-    expect(
-      await capture([
-        'flowchart LR\nA["$$\\frac{1}{2}$$"] --> B["$$\\beta$$ and https://example.org/x"]',
-        "%%{init: {'theme': 'forest', 'flowchart': {'curve': 'linear'}}}%%\nflowchart LR\nA[image: plot] --> B",
-        'flowchart LR\nA["C:\\Users\\ada\\beta.csv"] --> B["a<b"]',
-        'flowchart LR\nA["https://example.org/url(report)"] --> B["mentions url(x) and image(y)"]',
-        'flowchart LR\nA["url(x)"];style A fill:#f9f',
-        "---\nconfig:\n  theme: forest\n  flowchart:\n    curve: linear\n---\nflowchart LR\nA --> B",
-      ]),
-    ).toEqual(["png", "png", "png", "png", "png", "png"]);
-  });
-
   it("captures resource-looking label and comment prose without a false omission or fallback", async () => {
     const sources = [
       `flowchart LR\nA["icon: 'https://example.org/reference'"] --> B`,

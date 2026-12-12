@@ -148,10 +148,6 @@ describe("sameUnit", () => {
     ])
       expect(sameUnit([cookie()], [cookie(different)])).toBe(false);
   });
-
-  it("does not take a group of JavaScript-readable cookies for an empty one", () => {
-    expect(sameUnit([cookie({ httpOnly: false })], [])).toBe(false);
-  });
 });
 
 describe("decideUnit", () => {

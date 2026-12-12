@@ -145,7 +145,7 @@ const withService = <A, E>(
       }),
       ManagedPolicy.layerTest(),
       Layer.mock(ConnectReachability.ConnectReachability)({
-        latest: Effect.succeedNone,
+        latest: () => Effect.succeedNone,
       }),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({
         issueConnectCredential: (input) =>
@@ -158,19 +158,17 @@ const withService = <A, E>(
       Layer.mock(HttpServer.HttpServer)({
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
-      ServerConfig.layerTest("/", { prefix: "t3-cloud-preferences-test-" }).pipe(
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      ),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          options.onHttpRequest
-            ? Effect.succeed(
-                HttpClientResponse.fromWeb(request, options.onHttpRequest(request.url, stored)),
-              )
-            : Effect.die("unused"),
-        ),
-      ),
+      Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
+      options.onHttpRequest
+        ? Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, options.onHttpRequest!(request.url, stored)),
+              ),
+            ),
+          )
+        : FetchHttpClient.layer,
       NodeServices.layer,
       NodePlatformCrypto.layer,
     );
@@ -200,7 +198,6 @@ const withService = <A, E>(
         ),
       ),
       Effect.provideService(FetchHttpClient.Fetch, fetch),
-      Effect.scoped,
     );
   });
 

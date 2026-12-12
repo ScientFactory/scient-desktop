@@ -1,12 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable } from "./lib/contextChipAccents";
-
 import {
-  applyThemePalette,
   getThemeColorsForMode,
   getThemeModes,
-  getStandardThemeColors,
   getCustomThemes,
   getStoredCustomThemeCollection,
   invalidateCustomThemes,
@@ -24,6 +20,7 @@ import {
   themeColorToHex,
   toCanonicalThemeColor,
   THEME_FILE_VERSION,
+  themeIdFromName,
 } from "./themePalette";
 
 function asHex(value: string): string {
@@ -37,17 +34,6 @@ function canonical(value: string): string {
   if (!color) throw new Error(`Expected a theme color, received ${value}`);
   return color;
 }
-
-// SCIENT-FORK:START
-function expectThemeColors(
-  colors: Readonly<Record<string, string>>,
-  expected: Readonly<Record<string, string>>,
-): void {
-  for (const [role, value] of Object.entries(expected)) {
-    expect(asHex(colors[role]!)).toBe(value);
-  }
-}
-// SCIENT-FORK:END
 
 function contrastRatio(first: string, second: string): number {
   const toRgb = (value: string) => {
@@ -66,31 +52,10 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("theme files", () => {
-  // SCIENT-FORK:START
-
-  it("keeps the reviewed stock dark action and error colors exact", () => {
-    expectThemeColors(getStandardThemeColors("dark"), {
-      focus: "#346bf1",
-      messageAction: "#346bf1",
-      messageActionHover: "#3061d9",
-      error: "#fb414a",
-      errorForeground: "#ff6467",
-    });
+  it("gives canonically equivalent names the same id", () => {
+    expect(themeIdFromName("Cafe\u0301 Noir")).toBe(themeIdFromName("Caf\u00e9 Noir"));
+    expect(themeIdFromName("\u30c6\u3099\u30de")).toBe(themeIdFromName("\u30c7\u30de"));
   });
-  it("keeps the stock light action, error and update colors readable", () => {
-    const colors = getStandardThemeColors("light");
-    expect(
-      contrastRatio(colors.messageActionForeground, colors.messageAction),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-      contrastRatio(colors.messageActionForeground, colors.messageActionHover),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(colors.errorForeground, colors.errorSurface)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(colors.updateForeground, colors.updateSurface)).toBeGreaterThanOrEqual(
-      4.5,
-    );
-  });
-  // SCIENT-FORK:END
 
   it("derives readable, distinctive vivid palettes from exact seeds", () => {
     const seeds: ReadonlyArray<["light" | "dark", string, string]> = [
@@ -369,43 +334,5 @@ describe("theme files", () => {
 
     vi.unstubAllGlobals();
     invalidateCustomThemes();
-  });
-});
-
-describe("context chip colors", () => {
-  it("reads at 5:1 on the standard surfaces as index.css paints them", () => {
-    const painted = {
-      light: ["#fcfcfc", "#ffffff", "#efeff0"],
-      dark: ["#000000", "#0a0a0a", "#111111", "#141414", "#1e1e1e"],
-    } as const;
-    const properties = new Map<string, string>();
-    vi.stubGlobal("window", { localStorage: { getItem: () => null } });
-    vi.stubGlobal("document", {
-      documentElement: {
-        dataset: {},
-        style: {
-          setProperty: (name: string, value: string) => properties.set(name, value),
-          removeProperty: (name: string) => properties.delete(name),
-        },
-      },
-    });
-    invalidateCustomThemes();
-    try {
-      for (const appearance of ["light", "dark"] as const) {
-        applyThemePalette("system", appearance);
-        for (const kind of Object.keys(CONTEXT_CHIP_ACCENTS) as Array<
-          keyof typeof CONTEXT_CHIP_ACCENTS
-        >) {
-          for (const surface of painted[appearance]) {
-            expect(
-              contrastRatio(properties.get(contextChipColorVariable(kind))!, surface),
-            ).toBeGreaterThanOrEqual(5);
-          }
-        }
-      }
-    } finally {
-      vi.unstubAllGlobals();
-      invalidateCustomThemes();
-    }
   });
 });

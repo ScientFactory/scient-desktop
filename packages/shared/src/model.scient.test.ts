@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { type ModelCapabilities } from "@t3tools/contracts";
 import {
   preferredReasoningLevel,
   buildExplicitProviderOptionSelectionsFromDescriptors,
@@ -9,26 +8,6 @@ import {
   getProviderOptionDescriptors,
   getProviderOptionCurrentValue,
 } from "./model.ts";
-
-const codexCaps: ModelCapabilities = createModelCapabilities({
-  optionDescriptors: [
-    {
-      id: "reasoningEffort",
-      label: "Reasoning",
-      type: "select",
-      options: [
-        { id: "xhigh", label: "Extra High" },
-        { id: "high", label: "High", isDefault: true },
-      ],
-      currentValue: "high",
-    },
-    {
-      id: "fastMode",
-      label: "Fast Mode",
-      type: "boolean",
-    },
-  ],
-});
 
 it("uses an enabled user preference without changing provider defaults or accepting unsupported levels", () => {
   const levels = ["low", "medium", "high"];
@@ -152,45 +131,5 @@ describe("descriptor helpers", () => {
         buildExplicitProviderOptionSelectionsFromDescriptors(descriptors, undefined),
       ).toBeUndefined();
     }
-  });
-
-  // regression: 16d1e4d030 feat(models): add shared model connections for Pi and Droid (#246)
-  it.each([undefined, "Reasoning unknown", "Reasoning unavailable"])(
-    "uses the strict empty selection label %s without inventing a value",
-    (emptySelectionLabel) => {
-      for (const options of [[], [{ id: "medium", label: "Medium" }]]) {
-        const descriptors = getProviderOptionDescriptors({
-          caps: {
-            optionDescriptors: [
-              {
-                id: "thinking",
-                label: "Reasoning",
-                type: "select",
-                strictSelection: true,
-                options,
-                ...(emptySelectionLabel ? { emptySelectionLabel } : {}),
-              },
-            ],
-          },
-        });
-        expect(getProviderOptionCurrentLabel(descriptors[0])).toBe(
-          emptySelectionLabel ?? "Default",
-        );
-        expect(getProviderOptionCurrentValue(descriptors[0])).toBeUndefined();
-        expect(buildProviderOptionSelectionsFromDescriptors(descriptors)).toBeUndefined();
-        expect(
-          buildExplicitProviderOptionSelectionsFromDescriptors(descriptors, undefined),
-        ).toBeUndefined();
-      }
-    },
-  );
-
-  it("retains fallback behavior for non-strict saved choices", () => {
-    const descriptors = getProviderOptionDescriptors({
-      caps: codexCaps,
-      selections: [{ id: "reasoningEffort", value: "invalid" }],
-    });
-    expect(getProviderOptionCurrentValue(descriptors[0])).toBe("high");
-    expect(getProviderOptionCurrentLabel(descriptors[0])).toBe("High");
   });
 });

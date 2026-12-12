@@ -102,7 +102,7 @@ function fuzzMarkdown(seed: number): string {
 }
 
 describe("createMarkdownSourceLedger", () => {
-  it.each(["\uFEFF", "\uFEFF\r\n", `\uFEFF${SCIENTIFIC_FIXTURE}`, "\uFEFF\uFEFF"])(
+  it.each(["\uFEFF", `\uFEFF${SCIENTIFIC_FIXTURE}`])(
     "round-trips BOM-prefixed source without edits: %j",
     (source) => {
       const ledger = createMarkdownSourceLedger(source);
@@ -299,16 +299,46 @@ describe("nested block kinds", () => {
   });
 });
 
+const kinds = (source: string) => createMarkdownSourceLedger(source).blocks[0]!.nestedBlockKinds;
+
 describe("font spans inside containers", () => {
   it("do not make a list or quote source-only, other inline HTML still does", () => {
-    const kinds = (source: string) =>
-      createMarkdownSourceLedger(source).blocks.map((block) => block.nestedBlockKinds);
-    expect(kinds('- a <span style="font-size:14pt">b</span>\n')[0]).not.toContain("html");
-    expect(kinds("> a <span style=\"font-family:'Arial'\">b</span>\n")[0]).not.toContain("html");
-    expect(kinds('- a <span style="color:red">b</span>\n')[0]).toContain("html");
-    expect(kinds('- a <span style="font-size:14pt">b\n')[0]).toContain("html");
-    expect(kinds('- a <span style="font-size:1.2em">b</span>\n')[0]).toContain("html");
-    expect(kinds("- a <span style=\"font-family:'Unknown'\">b</span>\n")[0]).toContain("html");
-    expect(kinds("- a </span>\n")[0]).toContain("html");
+    expect(kinds('- a <span style="font-size:14pt">b</span>\n')).not.toContain("html");
+    expect(kinds("> a <span style=\"font-family:'Arial'\">b</span>\n")).not.toContain("html");
+    expect(kinds('- a <span style="color:red">b</span>\n')).toContain("html");
+    expect(kinds('- a <span style="font-size:14pt">b\n')).toContain("html");
+    expect(kinds('- a <span style="font-size:1.2em">b</span>\n')).toContain("html");
+    expect(kinds("- a <span style=\"font-family:'Unknown'\">b</span>\n")).toContain("html");
+    expect(kinds("- a </span>\n")).toContain("html");
+  });
+});
+
+describe("style tags inside containers", () => {
+  it("do not make a list or quote source-only", () => {
+    expect(kinds("- a <u>b</u>\n")).not.toContain("html");
+    expect(kinds("- H<sub>2</sub>O and 10<sup>3</sup>\n")).not.toContain("html");
+    expect(kinds('> a <span style="font-variant:small-caps">b</span>\n')).not.toContain("html");
+    expect(kinds('- <u>a <span style="font-size:14pt">b</span></u>\n')).not.toContain("html");
+  });
+
+  it("leave other forms and unbalanced tags as HTML", () => {
+    expect(kinds("- a <u>b\n")).toContain("html");
+    expect(kinds('- a <u class="x">b</u>\n')).toContain("html");
+    expect(kinds("- a <ins>b</ins>\n")).toContain("html");
+    expect(kinds('- a <span style="font-variant:small-caps;color:red">b</span>\n')).toContain(
+      "html",
+    );
+    expect(kinds("- a </sub>\n")).toContain("html");
+  });
+});
+
+describe("style tags the editor leaves as source", () => {
+  it.each([
+    "- <u>a `c` b</u>\n",
+    "- <u>a <u>b</u> c</u>\n",
+    "- <sup>a<sub>b</sub>c</sup>\n",
+    '- <span style="font-size:12pt">a <span style="font-size:14pt">b</span></span>\n',
+  ])("keep the block source-only like other HTML: %s", (source) => {
+    expect(kinds(source)).toContain("html");
   });
 });

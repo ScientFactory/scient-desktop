@@ -26,6 +26,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -44,7 +45,6 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { sourcePlanFingerprint } from "./SourcePlan.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -71,7 +71,7 @@ const makeTestLayer = (
 ) =>
   Layer.mergeAll(
     layerDatabase,
-    ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "control-reads" },
@@ -79,6 +79,8 @@ const makeTestLayer = (
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
+        // Background delivery must not add a parent run during the SQL read comparison.
+        runContinuationWorker: false,
         ...(wrapProjectionStore ? { wrapProjectionStore } : {}),
       },
     ),
@@ -250,7 +252,10 @@ it.effect.each(
     Effect.provide(
       Layer.mergeAll(
         layerDatabase,
-        ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
         EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
         ProviderReplayHarness.layerWithRegistry(
           // SCIENT-FORK: Scient plans a different canonical workspace as a session restart, so
@@ -565,78 +570,6 @@ it.effect("marks a never-visited thread's first completion unread", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("persists rollback success once and fences superseded or late terminal receipts", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const threadId = ThreadId.make("thread:rollback-receipt");
-    const requestId = CommandId.make("rollback:accepted");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create-rollback-receipt"),
-      threadId,
-      projectId: ProjectId.make("project:rollback-receipt"),
-      title: "Authored title",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* projections.apply({
-      id: EventId.make("accepted-rollback-receipt"),
-      type: "thread.metadata-updated",
-      threadId,
-      occurredAt: yield* DateTime.now,
-      payload: {
-        ...(yield* projections.getThread(threadId)),
-        rollbackRequestId: requestId,
-        rollbackFailure: null,
-        rollbackCompletedRequestId: null,
-      },
-    });
-    const complete = {
-      type: "checkpoint.rollback.complete" as const,
-      commandId: CommandId.make("complete-rollback-receipt"),
-      threadId,
-      requestId,
-    };
-    yield* orchestrator.dispatch(complete);
-    yield* orchestrator.dispatch(complete);
-    assert.equal((yield* projections.getThread(threadId)).rollbackCompletedRequestId, requestId);
-    yield* orchestrator.dispatch({
-      type: "checkpoint.rollback.fail",
-      commandId: CommandId.make("late-rollback-failure"),
-      threadId,
-      requestId,
-      message: "Late failure cannot undo a success receipt",
-    });
-    assert.isNull((yield* projections.getThread(threadId)).rollbackFailure);
-    const next = CommandId.make("rollback:newer");
-    yield* projections.apply({
-      id: EventId.make("newer-rollback-receipt"),
-      type: "thread.metadata-updated",
-      threadId,
-      occurredAt: yield* DateTime.now,
-      payload: {
-        ...(yield* projections.getThread(threadId)),
-        rollbackRequestId: next,
-        rollbackCompletedRequestId: null,
-      },
-    });
-    yield* orchestrator.dispatch({
-      ...complete,
-      commandId: CommandId.make("superseded-rollback-success"),
-    });
-    const current = yield* projections.getThread(threadId);
-    assert.equal(current.rollbackRequestId, next);
-    assert.isNull(current.rollbackCompletedRequestId);
-    assert.equal(current.title, "Authored title");
-  }).pipe(Effect.provide(layerTest)),
-);
-
 const completeAndSnoozeThread = Effect.fn("test.completeAndSnoozeThread")(function* (
   name: string,
   snoozeMinutes: number,
@@ -871,7 +804,13 @@ it.effect(
             updatedAt: now,
             type: "user_input_request",
             requestId,
-            questions: [],
+            // "invalid" keeps the value checks below from failing on the key instead.
+            questions: ["text", "list", "codex", "invalid"].map((id) => ({
+              id,
+              header: id,
+              question: id,
+              options: [],
+            })),
           },
         });
         const answers = { text: "Blue", list: ["Red"], codex: { answers: ["Green"] } };
@@ -1053,73 +992,7 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("keeps the store's read failure as the cause when a command projection fails", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sql = yield* SqlClient.SqlClient;
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const unreadableQueue = ThreadId.make("thread:control-unreadable-queue");
-    const unreadableMessage = ThreadId.make("thread:control-unreadable-message");
-    const unreadableRequest = ThreadId.make("thread:control-unreadable-request");
-    for (const threadId of [unreadableQueue, unreadableMessage, unreadableRequest]) {
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make(`create:${threadId}`),
-        threadId,
-        projectId: ProjectId.make("project:control-unreadable"),
-        title: "Unreadable",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-    }
-    yield* sql`INSERT INTO orchestration_v2_projection_runs
-      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-      VALUES ('unreadable-run', ${unreadableQueue}, 1, 'codex', 'queued', ${now}, '{}')`;
-    yield* sql`INSERT INTO orchestration_v2_projection_messages
-      (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('obsolete-user', ${unreadableMessage}, NULL, NULL, 'user', 0, ${now}, ${now}, '{"obsolete":true}')`;
-    yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
-      (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-      VALUES ('request:unreadable', ${unreadableRequest}, 'node:unreadable', 'user-input', 'pending', ${now}, '{}')`;
-    for (const command of [
-      {
-        // SCIENT-FORK: Scient's queue.resume reads no messages; promoting a queued message does.
-        type: "queued-message.promote-to-steer",
-        commandId: CommandId.make("promote-unreadable"),
-        threadId: unreadableMessage,
-        queuedRunId: RunId.make("run:unreadable"),
-        targetRunId: RunId.make("run:unreadable-target"),
-      },
-      {
-        type: "queue.resume",
-        commandId: CommandId.make("resume-unreadable"),
-        threadId: unreadableQueue,
-      },
-      {
-        type: "thread.user-input.dismiss",
-        commandId: CommandId.make("dismiss-unreadable"),
-        threadId: unreadableRequest,
-        requestId: RuntimeRequestId.make("request:unreadable"),
-      },
-    ] as const) {
-      const failure = yield* orchestrator.dispatch(command).pipe(Effect.flip);
-      assert.instanceOf(failure, Orchestrator.OrchestratorProjectionError);
-      assert.instanceOf(failure.cause, ProjectionStore.ProjectionStoreReadError);
-    }
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect.each(
-  (["defer_start", "start_immediately"] as const).map((dispatchMode) => ({
-    caseTitle: `admits ${dispatchMode} with exact proposed-plan fingerprint but no eager consumption`,
-    dispatchMode,
-  })),
-)("$caseTitle", ({ dispatchMode }) =>
+it.effect("implements a proposed plan that the command projection leaves out", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1164,20 +1037,13 @@ it.effect.each(
       text: "Implement the plan.",
       attachments: [],
       sourcePlanRef: { threadId, planId },
-      dispatchMode: { type: dispatchMode },
+      dispatchMode: { type: "defer_start" },
       createdBy: "user",
       creationSource: "web",
     });
 
-    const plan = yield* projections.getPlan(threadId, planId);
-    assert.ok(plan?.kind === "proposed_plan");
-    assert.equal(plan.status, "active");
-    assert.equal(plan.consumedBy, undefined);
-    const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1);
-    assert.ok(run);
-    assert.deepEqual(run.sourcePlanRef, { threadId, planId });
-    assert.equal(run.sourcePlanFingerprint, sourcePlanFingerprint(plan));
-    assert.equal(run.status, dispatchMode === "defer_start" ? "preparing" : "starting");
+    // SCIENT-FORK: Scient admits the message without consuming the proposed plan.
+    assert.equal((yield* projections.getPlan(threadId, planId))?.status, "active");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -3006,4 +2872,354 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+it.effect("refuses a live question answer keyed by an unknown question id", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:unknown-answer-key");
+    const sessionId = ProviderSessionId.make("session:unknown-answer-key");
+    const requestId = RuntimeRequestId.make("request:unknown-answer-key");
+    const nodeId = NodeId.make("node:unknown-answer-key");
+    const questionId = "To test the fix live, I need to restart Helium. Should I restart Helium?";
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-unknown-answer-key"),
+      threadId,
+      projectId: ProjectId.make("project:unknown-answer-key"),
+      title: "Unknown answer key",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("unknown-answer-key:session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("unknown-answer-key:request"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "live", providerSessionId: sessionId },
+        createdAt: now,
+        resolvedAt: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("unknown-answer-key:node"),
+      type: "node.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: nodeId,
+        threadId,
+        runId: null,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "user_input_request",
+        status: "waiting",
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: requestId,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("unknown-answer-key:item"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:unknown-answer-key"),
+        threadId,
+        runId: null,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "waiting",
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        type: "user_input_request",
+        requestId,
+        questions: [
+          {
+            id: questionId,
+            header: "Helium",
+            question: questionId,
+            options: [
+              { label: "Continue", description: "Continue" },
+              { label: "Stop", description: "Stop" },
+            ],
+            multiSelect: false,
+          },
+        ],
+      },
+    });
+    const commandId = CommandId.make("respond-unknown-answer-key");
+    const result = yield* orchestrator
+      .dispatch({
+        type: "runtime-request.respond",
+        commandId,
+        threadId,
+        requestId,
+        answers: { [`"${questionId}"`]: "Continue" },
+      })
+      .pipe(Effect.result);
+    assert.isTrue(Result.isFailure(result));
+    assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "pending");
+    assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps a live question's answer after the provider reports it resolved", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:live-answer-kept");
+    const sessionId = ProviderSessionId.make("session:live-answer-kept");
+    const requestId = RuntimeRequestId.make("request:live-answer-kept");
+    const nodeId = NodeId.make("node:live-answer-kept");
+    const itemId = TurnItemId.make("item:live-answer-kept");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-live-answer-kept"),
+      threadId,
+      projectId: ProjectId.make("project:live-answer-kept"),
+      title: "Live answer kept",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("live-answer-kept:session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const pendingRequest = {
+      id: requestId,
+      nodeId,
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "user_input" as const,
+      status: "pending" as const,
+      responseCapability: { type: "live" as const, providerSessionId: sessionId },
+      createdAt: now,
+      resolvedAt: null,
+    };
+    const pendingItem = {
+      id: itemId,
+      threadId,
+      runId: null,
+      nodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "waiting" as const,
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "user_input_request" as const,
+      requestId,
+      questions: [
+        {
+          id: "colour",
+          header: "Colour",
+          question: "Which colour should the button be?",
+          options: [
+            { label: "Red", description: "Red" },
+            { label: "Green", description: "Green" },
+          ],
+          multiSelect: false,
+        },
+      ],
+    };
+    yield* projections.apply({
+      id: EventId.make("live-answer-kept:request"),
+      type: "runtime-request.updated",
+      threadId,
+      occurredAt: now,
+      payload: pendingRequest,
+    });
+    yield* projections.apply({
+      id: EventId.make("live-answer-kept:node"),
+      type: "node.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: nodeId,
+        threadId,
+        runId: null,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "user_input_request",
+        status: "waiting",
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: requestId,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("live-answer-kept:item"),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: pendingItem,
+    });
+    const answers = { colour: "Green" };
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("respond-live-answer-kept"),
+      threadId,
+      requestId,
+      answers,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    // A live adapter (Pi) reports the resolution from its own copy of the request and item.
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("live-answer-kept:provider-request-resolved"),
+          type: "runtime-request.updated",
+          threadId,
+          nodeId,
+          occurredAt: now,
+          payload: { ...pendingRequest, status: "resolved", resolvedAt: now },
+        },
+        {
+          id: EventId.make("live-answer-kept:provider-item-completed"),
+          type: "turn-item.updated",
+          threadId,
+          nodeId,
+          occurredAt: now,
+          payload: { ...pendingItem, status: "completed", completedAt: now, updatedAt: now },
+        },
+      ],
+    });
+
+    assert.deepEqual((yield* projections.getRuntimeRequest(threadId, requestId))?.answers, answers);
+    const projection = yield* projections.getThreadProjection(threadId);
+    const reply = projection.messages.find((message) => message.role === "user");
+    assert.equal(reply?.text, "Which colour should the button be?\nGreen");
+    assert.equal(reply?.createdBy, "user");
+    assert.equal(reply?.creationSource, "web");
+    assert.isTrue(
+      projection.turnItems.some(
+        (candidate) =>
+          candidate.type === "user_message" &&
+          candidate.messageId === reply?.id &&
+          candidate.createdBy === "user",
+      ),
+    );
+    const item = projection.turnItems.find((candidate) => candidate.id === itemId);
+    assert.equal(item?.type, "user_input_request");
+    if (item?.type === "user_input_request") {
+      assert.deepEqual(item.questionAnswer?.answers, answers);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("deletes a thread without reading its finished runs' history", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:delete-long-history");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-delete-long-history"),
+      threadId,
+      projectId: ProjectId.make("project:delete-long-history"),
+      title: "Long history",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // Rows of a long-finished run; reading them fails, so a bounded delete never does.
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+      (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+        provider_thread_id, status, payload_json)
+      VALUES ('obsolete-attempt', ${threadId}, 'old-run', 1, 'old-node', 'codex',
+        'old-provider-thread', 'completed', '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_nodes
+      (node_id, thread_id, run_id, root_node_id, kind, status, payload_json)
+      VALUES ('obsolete-tool-call', ${threadId}, 'old-run', 'old-node', 'tool_call', 'completed',
+        '{"obsolete":true}')`;
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("delete-long-history"),
+      threadId,
+    });
+    assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+  }).pipe(Effect.provide(layerTest)),
 );

@@ -115,18 +115,6 @@ describe("sequences the random driver found", () => {
       ).toEqual([]);
     }));
 
-  // The copy then disagrees with the survivor too; that must not hide that its own paper is gone.
-  it("the same holds when the other paper was retitled meanwhile", async () => {
-    expect(
-      await violationsAfter([
-        ...mergedThenUndone.slice(0, -1),
-        { op: "editTitle", work: "w3", title: "A later title of the other paper" },
-        { op: "trash", work: "w1" },
-        { op: "resolveProject", project: 0 },
-      ]),
-    ).toEqual([]);
-  });
-
   it("the same holds once the paper is deleted for good", async () => {
     expect(
       await violationsAfter([

@@ -1,5 +1,5 @@
 /** A request names at most this many sources; a longer list makes a table no one can check. */
-export const COMPARE_SOURCES_LIMIT = 12;
+const COMPARE_SOURCES_LIMIT = 12;
 
 const LEAD = "Compare these sources from my Library with the compare-sources skill:";
 const QUESTION = "Question: ";

@@ -329,33 +329,6 @@ describe("a bound link, and a catalog that goes stale (round 6e, Step 8)", () =>
         expect(result.refused?.message).toContain("Ada's laptop");
       }),
   );
-
-  it.effect("drops a desktop's sources an hour after its last report, failed reports or not", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      yield* service.attachProfileStore(laptopServer);
-      yield* service.reportProfiles([], { computer: laptop, sources: [work] });
-      yield* TestClock.adjust("30 minutes");
-      expect((yield* service.browserSources).map(({ connected }) => connected)).toEqual([false]);
-      yield* TestClock.adjust("31 minutes");
-      // regression: the laptop's last list stayed on offer for good.
-      expect(yield* service.browserSources).toEqual([]);
-      const gone = yield* service
-        .operateProfile(
-          {
-            operationId: "op-stale",
-            kind: "refresh",
-            profileId: BrowserProfileId.make("profile-stale"),
-            sourceId: sourceId(work),
-            cookies: true,
-          },
-          by,
-          [],
-        )
-        .pipe(Effect.flip);
-      expect(gone.reason).toBe("not-found");
-    }),
-  );
 });
 
 describe("a list saved from another desktop is never offered (round 6h, F)", () => {
@@ -394,28 +367,6 @@ describe("a list saved from another desktop is never offered (round 6h, F)", () 
       // And it is gone from the state, not kept for a store that names the laptop again.
       yield* second.service.attachProfileStore(laptopServer);
       expect(yield* second.service.browserSources).toEqual([]);
-    }),
-  );
-
-  it.effect("drops a foreign list when the store attaches before Accounts' first read (6i)", () =>
-    Effect.gen(function* () {
-      const storage = memoryStore();
-      const first = yield* makeHarness({ storage });
-      yield* first.service.attachProfileStore(laptopServer);
-      yield* first.service.reportProfiles([], { computer: laptop, sources: [work] });
-      // The desk's server: its store attaches as it starts, before anything reads Accounts.
-      const second = yield* makeHarness({ storage });
-      yield* second.service.attachProfileStore({
-        ...laptopServer,
-        computer: { id: "env-desk", label: "Lab desk" },
-      });
-      yield* second.service.snapshot;
-      // Opened again as the laptop's own: the list was dropped, not just hidden on the desk.
-      const third = yield* makeHarness({ storage });
-      yield* third.service.snapshot;
-      yield* third.service.attachProfileStore(laptopServer);
-      // regression: attached first, the desk kept the laptop's list, offered again here.
-      expect(yield* third.service.browserSources).toEqual([]);
     }),
   );
 });

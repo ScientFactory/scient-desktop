@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import {
   ComputeEnvironmentFingerprint,
   ComputeLanguageId,
-  ComputeRuntimeError,
+  type ComputeRuntimeError,
   ComputeRuntimeProfile,
   type ComputeRuntimePackage,
   type ComputeRuntimeInstallation,
@@ -15,6 +15,7 @@ import {
   ComputeRuntimeSource,
   ComputeRuntimeVerification,
   ComputeTransportKind,
+  computeRuntimeError,
   type ComputeDiscoveryRequest,
   type ComputeLanguageAdapter,
   type ComputeLaunchPlan,
@@ -418,14 +419,6 @@ function keepsUnusableProfile(candidate: DiscoveredRuntime): boolean {
   );
 }
 
-function runtimeError(
-  operation: ComputeRuntimeError["operation"],
-  message: string,
-  cause?: unknown,
-): ComputeRuntimeError {
-  return new ComputeRuntimeError({ operation, message, ...(cause === undefined ? {} : { cause }) });
-}
-
 /**
  * Keep probing as the single injected process boundary so adapter policy can be verified without
  * launching Python.
@@ -475,7 +468,11 @@ export function makePythonRuntimeAdapter(
           Effect.try({
             try: () => parseProbeOutput(stdout),
             catch: (cause) =>
-              runtimeError("verify", `Probe output from ${executable} was malformed.`, cause),
+              computeRuntimeError(
+                "verify",
+                `Probe output from ${executable} was malformed.`,
+                cause,
+              ),
           }),
         ),
       ),
@@ -649,7 +646,7 @@ export function makePythonRuntimeAdapter(
         );
       const parsed = yield* Effect.result(
         readProbe(launchRequest.profile.executable).pipe(
-          Effect.mapError((cause) => runtimeError("verify", cause.message, cause)),
+          Effect.mapError((cause) => computeRuntimeError("verify", cause.message, cause)),
         ),
       );
       if (parsed._tag === "Failure") {
@@ -683,7 +680,7 @@ export function makePythonRuntimeAdapter(
   const launchPlan = (request: Parameters<ComputeLanguageAdapter["prepareLaunch"]>[0]) =>
     Effect.try({
       try: () => buildLaunchPlan(request, bridgePath),
-      catch: (cause) => runtimeError("prepare", "The launch request was not usable.", cause),
+      catch: (cause) => computeRuntimeError("prepare", "The launch request was not usable.", cause),
     });
 
   const prepareLaunch: ComputeLanguageAdapter["prepareLaunch"] = Effect.fn(
@@ -693,7 +690,7 @@ export function makePythonRuntimeAdapter(
     if (host === undefined) return yield* launchPlan(request);
     const { executable } = request.profile;
     const probe = yield* readProbe(executable).pipe(
-      Effect.mapError((cause) => runtimeError("prepare", cause.message, cause)),
+      Effect.mapError((cause) => computeRuntimeError("prepare", cause.message, cause)),
     );
     const libraries =
       host.libraries === undefined
@@ -739,7 +736,7 @@ export function makePythonRuntimeAdapter(
     "PythonRuntimeAdapter.fingerprintEnvironment",
   )(function* (profile) {
     const probe = yield* readProbe(profile.executable).pipe(
-      Effect.mapError((cause) => runtimeError("fingerprint", cause.message, cause)),
+      Effect.mapError((cause) => computeRuntimeError("fingerprint", cause.message, cause)),
     );
     return computeFingerprint(profile, probe);
   });

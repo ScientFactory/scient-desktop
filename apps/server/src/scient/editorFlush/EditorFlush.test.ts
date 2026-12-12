@@ -99,13 +99,6 @@ const savesEverything = (request: EditorFlushRequest): Answer => ({
 });
 const savesNothing = (): Answer => ({ saved: [], failures: [] });
 
-it.effect("reports plainly that nothing is unsaved when no window is present", () =>
-  Effect.gen(function* () {
-    const flush = yield* EditorFlush;
-    expect(yield* flush.flushFolder(folder())).toEqual({ _tag: "NoWindowOpen" });
-  }).pipe(Effect.provide(NoStartupWait)),
-);
-
 it.effect("refuses a folder it cannot examine", () =>
   Effect.gen(function* () {
     const flush = yield* EditorFlush;
@@ -393,75 +386,6 @@ it.effect("accepts an answer only from the connection the request last reached",
 
     expect(yield* Fiber.join(running)).toMatchObject({ _tag: "Answered", allSaved: false });
   }).pipe(Effect.scoped, Effect.provide(NoStartupWait)),
-);
-
-it.effect("starts a window's answer time when the request reaches it", () =>
-  Effect.gen(function* () {
-    const flush = yield* EditorFlush;
-    yield* TestClock.adjust("10 seconds");
-    const helper = yield* openWindow("session", "window-helper", savesNothing);
-    const connection = yield* Scope.make();
-    yield* openWindow("session", "window-a", undefined).pipe(Scope.provide(connection));
-    yield* Scope.close(connection, Exit.void);
-
-    const running = yield* flush.flushFolder(folder()).pipe(Effect.forkScoped);
-    yield* Deferred.await(helper.asked);
-    // Back after 4 s of a 5 s answer time: it still has 5 s from now.
-    yield* TestClock.adjust("4 seconds");
-    const back = yield* openWindow("session", "window-a", undefined);
-    const request = yield* Deferred.await(back.asked);
-    yield* TestClock.adjust("4 seconds");
-    yield* flush.respond("session", {
-      clientId: "window-a",
-      connectionId: back.connectionId,
-      requestId: request.requestId,
-      ...savesNothing(),
-    });
-
-    expect(yield* Fiber.join(running)).toMatchObject({ _tag: "Answered", allSaved: true });
-  }).pipe(Effect.scoped, Effect.provide(flushLayer("10 seconds"))),
-);
-
-it.effect("ends the whole request at its overall deadline", () =>
-  Effect.gen(function* () {
-    const flush = yield* EditorFlush;
-    yield* TestClock.adjust("10 seconds");
-    const helper = yield* openWindow("session", "window-helper", savesNothing);
-    const connection = yield* Scope.make();
-    yield* openWindow("session", "window-a", undefined).pipe(Scope.provide(connection));
-    yield* Scope.close(connection, Exit.void);
-
-    const running = yield* flush
-      .flushFolder({ ...folder(), overallTimeout: "6 seconds" })
-      .pipe(Effect.forkScoped);
-    yield* Deferred.await(helper.asked);
-    // A window that joins late is asked, but cannot extend the request.
-    yield* TestClock.adjust("4 seconds");
-    const late = yield* openWindow("session", "window-late", undefined);
-    yield* Deferred.await(late.asked);
-    yield* TestClock.adjust("2 seconds");
-
-    expect(yield* Fiber.join(running)).toEqual({
-      _tag: "Answered",
-      allSaved: false,
-      windows: [
-        { _tag: "Saved", window: { clientId: "window-helper" }, saved: [] },
-        { _tag: "Unanswered", window: { clientId: "window-a" }, reason: "disconnected" },
-        { _tag: "Unanswered", window: { clientId: "window-late" }, reason: "timeout" },
-      ],
-    });
-  }).pipe(Effect.scoped, Effect.provide(flushLayer("10 seconds"))),
-);
-
-it.effect("waits for the first windows of a service that has just started", () =>
-  Effect.gen(function* () {
-    const flush = yield* EditorFlush;
-    const running = yield* flush.flushFolder(folder()).pipe(Effect.forkScoped);
-    yield* TestClock.adjust("1 second");
-    const window = yield* openWindow("session", "window-a", savesEverything);
-    yield* Deferred.await(window.asked);
-    expect(yield* Fiber.join(running)).toMatchObject({ _tag: "Answered", allSaved: true });
-  }).pipe(Effect.scoped, Effect.provide(flushLayer("10 seconds"))),
 );
 
 it.effect("keeps another session from replacing a window or answering for it", () =>

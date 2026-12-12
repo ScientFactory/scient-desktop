@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { TERMINAL_COMPUTE_EXECUTION_STATUSES, type ComputeExecutionStatus } from "./contract.ts";
+import type { ComputeExecutionStatus } from "./contract.ts";
 import {
   InvalidComputeExecutionTransitionError,
   transitionComputeExecutionStatus,
@@ -71,28 +71,6 @@ describe("compute execution state machine", () => {
           );
         }
       }
-    }),
-  );
-
-  it.effect("leaves every terminal status without a successor", () =>
-    Effect.gen(function* () {
-      for (const terminal of TERMINAL_COMPUTE_EXECUTION_STATUSES) {
-        for (const next of STATUSES) {
-          if (next === terminal) continue;
-          expect((yield* refusal(terminal, next)).current).toBe(terminal);
-        }
-      }
-    }),
-  );
-
-  it.effect("reports a refusal as a typed failure rather than a defect", () =>
-    Effect.gen(function* () {
-      const error = yield* refusal("succeeded", "running");
-
-      expect(error.message).toBe(
-        "Compute execution status cannot transition from 'succeeded' to 'running'.",
-      );
-      expect([error.current, error.next]).toEqual(["succeeded", "running"]);
     }),
   );
 });

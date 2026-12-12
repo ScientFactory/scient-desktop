@@ -1,7 +1,9 @@
 // SCIENT-FORK:START — zero-dependency, fail-closed lockfile and root-manifest impact helpers.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
+const require = NodeModule.createRequire(import.meta.url);
 const MAX_GIT_BLOB_BYTES = 64 * 1024 * 1024;
 const COMMIT_SHA = /^[a-f0-9]{40,64}$/;
 
@@ -536,5 +538,32 @@ export function rootPackageJsonAffects({
     if (baseScripts[name] !== headScripts[name] && matchesWithLifecycle(name)) return true;
   }
   return false;
+}
+
+/**
+ * Whether the `pnpm-lock.yaml` diff between `context.base` and `context.head` can affect the
+ * workspace closure of `rootNames` (`context.packages`, else the checked-out workspace). Missing
+ * revisions or an unknown root count as affected.
+ */
+export function lockfileAffectsClosure(context, rootNames) {
+  if (!context?.base || !context?.head) return true;
+  // Loaded on use: ci-changes.cjs itself requires this module.
+  const packages = context.packages ?? require("./ci-changes.cjs").readWorkspace();
+  const targetImporters = workspaceClosureDirs(rootNames, packages);
+  if (!targetImporters) return true;
+  const baseContent = readGitBlob(context.base, "pnpm-lock.yaml", context.cwd);
+  const headContent = readGitBlob(context.head, "pnpm-lock.yaml", context.cwd);
+  return lockfileAffectsImporters({ baseContent, headContent, targetImporters });
+}
+
+/**
+ * Whether the root `package.json` diff between `context.base` and `context.head` affects
+ * `relevantScripts` (see `rootPackageJsonAffects`). Missing revisions count as affected.
+ */
+export function rootPackageAffectsScripts(context, relevantScripts) {
+  if (!context?.base || !context?.head) return true;
+  const baseContent = readGitBlob(context.base, "package.json", context.cwd);
+  const headContent = readGitBlob(context.head, "package.json", context.cwd);
+  return rootPackageJsonAffects({ baseContent, headContent, relevantScripts });
 }
 // SCIENT-FORK:END

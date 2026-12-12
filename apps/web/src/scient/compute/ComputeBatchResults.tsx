@@ -6,7 +6,9 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AnalysisRunId, AnalysisSourceRevision, ThreadId } from "@t3tools/contracts";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { formatTimestamp } from "~/timestampFormat";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
 import { cn, randomUUID } from "~/lib/utils";
 import type {
@@ -43,7 +45,8 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import { analysisEnvironment } from "~/state/analysis";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -87,13 +90,6 @@ export interface ComputeBatchSource {
 
 function resultValue<A, E>(result: AsyncResult.AsyncResult<A, E>): A | null {
   return Option.getOrNull(AsyncResult.value(result));
-}
-
-function failureMessage(result: {
-  readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
-}): string {
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : m(msg("The analysis operation failed."));
 }
 
 function formatBytes(bytes: number): string {
@@ -198,6 +194,8 @@ export function RunOutputView(props: {
     if (path === relativePath) props.onRevealCode?.();
     useRightPanelStore.getState().openFile(props.threadRef, path, line);
   };
+  const openLocation = (path: string, line: number | null) =>
+    useRightPanelStore.getState().openFile(props.threadRef, path, line ?? undefined);
   const output = (
     <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">
       {segments.length > 0
@@ -280,15 +278,7 @@ export function RunOutputView(props: {
                     <button
                       type="button"
                       className="mt-1 font-mono text-muted-foreground underline-offset-2 hover:underline"
-                      onClick={() =>
-                        useRightPanelStore
-                          .getState()
-                          .openFile(
-                            props.threadRef,
-                            diagnostic.relativePath!,
-                            diagnostic.line ?? undefined,
-                          )
-                      }
+                      onClick={() => openLocation(diagnostic.relativePath!, diagnostic.line)}
                     >
                       {diagnostic.relativePath}
                       {diagnostic.line ? `:${diagnostic.line}` : ""}
@@ -310,15 +300,7 @@ export function RunOutputView(props: {
                                 <button
                                   type="button"
                                   className="max-w-full truncate font-mono text-[11px] text-muted-foreground underline-offset-2 hover:underline"
-                                  onClick={() =>
-                                    useRightPanelStore
-                                      .getState()
-                                      .openFile(
-                                        props.threadRef,
-                                        frame.relativePath!,
-                                        frame.line ?? undefined,
-                                      )
-                                  }
+                                  onClick={() => openLocation(frame.relativePath!, frame.line)}
                                 >
                                   {frame.functionName ? `${frame.functionName} · ` : ""}
                                   {frame.relativePath}
@@ -360,15 +342,7 @@ export function RunOutputView(props: {
                                     key={frameKey}
                                     type="button"
                                     className="block max-w-full truncate font-mono underline-offset-2 hover:underline"
-                                    onClick={() =>
-                                      useRightPanelStore
-                                        .getState()
-                                        .openFile(
-                                          props.threadRef,
-                                          frame.relativePath!,
-                                          frame.line ?? undefined,
-                                        )
-                                    }
+                                    onClick={() => openLocation(frame.relativePath!, frame.line)}
                                   >
                                     {frame.functionName ? `${frame.functionName} · ` : ""}
                                     {frame.relativePath}
@@ -539,7 +513,7 @@ export function useComputeBatchRun(
   const eventResult = useAtomValue(eventsAtom);
   const refreshRuntime = useAtomRefresh(runtimeAtom);
   const startRun = useAtomCommand(analysisEnvironment.startRun, { reportFailure: false });
-  const cancelById = useCancelComputeBatchRun();
+  const cancelById = useCancelComputeBatchRun(m);
   const restoredRun = useEnvironmentQuery(
     options.runId
       ? analysisEnvironment.run({
@@ -786,8 +760,14 @@ function reportFailure(
   title: string,
   result: { readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"] },
 ) {
+  const error = squashAtomCommandFailure(result);
   toastManager.add(
-    stackedThreadToast({ type: "error", title, description: failureMessage(result) }),
+    stackedThreadToast({
+      type: "error",
+      title,
+      description:
+        error instanceof Error ? error.message : m(msg("The analysis operation failed.")),
+    }),
   );
 }
 
@@ -860,6 +840,9 @@ export function ComputeBatchResults({
   const selectedRun =
     (targetRunId === null ? runs[0] : runs.find((run) => run.receipt.runId === targetRunId)) ??
     null;
+  const selectedRunTime = selectedRun
+    ? formatTimestamp(selectedRun.receipt.startedAt, timestampFormat)
+    : null;
   const awaitingOwnedRun =
     model.runId !== null && !runs.some((run) => run.receipt.runId === model.runId);
   const selectedLiveRun =
@@ -948,6 +931,13 @@ export function ComputeBatchResults({
     refreshRuns();
   }, [latestTerminalRunId, refreshRuns]);
 
+  const resetHistory = () => {
+    setHistoryCursor(null);
+    setLoadedHistory([]);
+    refreshRuns();
+    refreshStorage();
+  };
+
   const handleCleanupRun = async () => {
     if (!selectedRun || selectedRun.localStorage.status !== "retained") return;
     const retained = selectedRun.localStorage.totalBytes;
@@ -964,18 +954,9 @@ export function ComputeBatchResults({
       input: { cwd: props.cwd, runId: selectedRun.receipt.runId },
     });
     setOperation(null);
-    if (result._tag === "Success") {
-      setHistoryCursor(null);
-      setLoadedHistory([]);
-      refreshRuns();
-      refreshStorage();
-    } else if (!isAtomCommandInterrupted(result)) {
-      reportFailure(gt`Unable to remove local run data`, result);
-      setHistoryCursor(null);
-      setLoadedHistory([]);
-      refreshRuns();
-      refreshStorage();
-    }
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag !== "Success") reportFailure(gt`Unable to remove local run data`, result);
+    resetHistory();
   };
 
   const handleCleanupProject = async () => {
@@ -993,18 +974,10 @@ export function ComputeBatchResults({
       input: { cwd: props.cwd, expectedRetainedBytes: storage.totalBytes },
     });
     setOperation(null);
-    if (result._tag === "Success") {
-      setHistoryCursor(null);
-      setLoadedHistory([]);
-      refreshRuns();
-      refreshStorage();
-    } else if (!isAtomCommandInterrupted(result)) {
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag !== "Success")
       reportFailure(gt`Unable to clean up local analysis data`, result);
-      setHistoryCursor(null);
-      setLoadedHistory([]);
-      refreshRuns();
-      refreshStorage();
-    }
+    resetHistory();
   };
 
   const handlePromoteRun = async () => {
@@ -1166,10 +1139,9 @@ export function ComputeBatchResults({
                   className="max-w-44"
                   aria-label={gt`${{ runtime: props.runtimeLabel }} runs of this file`}
                 >
-                  <span className="truncate">
-                    {selectedRun
-                      ? formatTimestamp(selectedRun.receipt.startedAt, timestampFormat)
-                      : gt({ context: "noun, runs of a file" })`Runs`}
+                  {/* A host-locale time keeps its own order in a right-to-left interface. */}
+                  <span className="truncate" {...ownDirectionProps(selectedRunTime)}>
+                    {selectedRunTime ?? gt({ context: "noun, runs of a file" })`Runs`}
                   </span>
                   <ChevronDown className="size-3 shrink-0" />
                 </Button>
@@ -1382,4 +1354,3 @@ export function ComputeBatchResults({
     </section>
   );
 }
-import { useStableCallback } from "~/hooks/useStableCallback";

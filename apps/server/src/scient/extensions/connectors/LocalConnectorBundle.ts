@@ -712,7 +712,7 @@ const ACRONYMS = new Set([
  * A title for an environment name the program reads (`GOOGLE_ACCESS_TOKEN` → "Google access
  * token"). The name itself stays the exact key; other names are already titles.
  */
-export const envTitle = (name: string): string => {
+const envTitle = (name: string): string => {
   if (!/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u.test(name)) return name;
   const words = name.split("_").map((word) => (ACRONYMS.has(word) ? word : word.toLowerCase()));
   const first = words[0]!;

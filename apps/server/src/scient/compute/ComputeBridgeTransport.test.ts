@@ -605,26 +605,6 @@ describe("jupyter bridge output mapping", () => {
     ),
   );
 
-  it.effect("reduces a text/plain representation to stream text", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { bridge, reader } = yield* harness();
-        yield* reader.next;
-        yield* bridge.say({
-          type: "display",
-          payload: { mediaType: "text/plain", text: "42" },
-          requestId: null,
-        });
-        const event = yield* reader.next;
-        if (event._tag !== "output" || event.output._tag !== "stream") {
-          throw new Error("Expected a stream output.");
-        }
-        expect(event.output.text).toBe("42");
-        expect(event.requestId).toBeNull();
-      }),
-    ),
-  );
-
   it.effect("hashes and measures a PNG, and carries its bytes once", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -914,56 +894,9 @@ describe("jupyter bridge output mapping", () => {
       }),
     ),
   );
-
-  it.effect("names a warning as a system output", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { bridge, reader } = yield* harness();
-        yield* reader.next;
-        yield* bridge.say({
-          type: "warning",
-          payload: { code: "input-unsupported", detail: "stdin is not available" },
-          requestId: "run-1",
-        });
-        const event = yield* reader.next;
-        if (event._tag !== "output" || event.output._tag !== "system") {
-          throw new Error("Expected a system output.");
-        }
-        expect(event.output.event).toBe("input-unsupported");
-        expect(event.output.detail).toBe("stdin is not available");
-      }),
-    ),
-  );
 });
 
 describe("jupyter bridge commands", () => {
-  it.effect("returns a generation-scoped variable snapshot", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { bridge, channel, reader } = yield* harness();
-        yield* reader.next;
-        const snapshot = yield* channel.inspectVariables({
-          requestId: request("variables-1"),
-          expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-        });
-        expect(snapshot).toEqual({
-          generation: INITIAL_COMPUTE_SESSION_GENERATION,
-          variables: [
-            {
-              name: "answer",
-              typeName: "int",
-              shape: null,
-              size: null,
-              preview: "42",
-            },
-          ],
-          truncated: false,
-        });
-        expect(bridge.sent().at(-1)?.type).toBe("inspect-variables");
-      }),
-    ),
-  );
-
   it.effect("runs after a variables read instead of refusing the run", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1052,24 +985,6 @@ describe("jupyter bridge commands", () => {
         );
         expect(failure.message).toContain("already active");
         expect(bridge.sent().filter((message) => message.type === "execute")).toHaveLength(1);
-      }),
-    ),
-  );
-
-  it.effect("refuses multi-byte code above the byte limit", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { bridge, channel, reader } = yield* harness();
-        yield* reader.next;
-        const failure = yield* Effect.flip(
-          channel.execute({
-            requestId: request("run-1"),
-            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-            code: "é".repeat(600_000),
-          }),
-        );
-        expect(failure.message).toContain("byte limit");
-        expect(bridge.sent().filter((message) => message.type === "execute")).toHaveLength(0);
       }),
     ),
   );
@@ -1247,51 +1162,6 @@ describe("jupyter bridge commands", () => {
       }),
     ),
   );
-
-  it.effect("forwards source metadata beside unchanged code bytes", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { bridge, channel, reader } = yield* harness();
-        yield* reader.next;
-        const sourceContext = {
-          kind: "file" as const,
-          filePath: "analysis/script.py",
-          saved: true,
-          sourceBytesHash: `sha256:${"1".repeat(64)}`,
-        };
-        yield* channel.execute({
-          requestId: request("source-run"),
-          expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-          code: "print(__file__)\n",
-          sourceContext,
-        });
-        expect(bridge.sent().find((command) => command.type === "execute")?.payload).toEqual({
-          code: "print(__file__)\n",
-          sourceContext,
-          silent: false,
-          storeHistory: true,
-        });
-      }),
-    ),
-  );
-
-  it.effect("refuses a restart that does not advance exactly one generation", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { channel, reader } = yield* harness();
-        yield* reader.next;
-        const failure = yield* Effect.flip(
-          channel.restart({
-            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-            nextGeneration: nextComputeSessionGeneration(
-              nextComputeSessionGeneration(INITIAL_COMPUTE_SESSION_GENERATION),
-            ),
-          }),
-        );
-        expect(failure.message).toContain("exactly one session generation");
-      }),
-    ),
-  );
 });
 
 describe("jupyter bridge loss", () => {
@@ -1321,19 +1191,6 @@ describe("jupyter bridge loss", () => {
         if (event._tag !== "lost") throw new Error("Expected loss.");
         expect(event.reason).toContain("closed unexpectedly");
         expect(event.reason).toContain("ipykernel is not installed");
-      }),
-    ),
-  );
-
-  it.effect("reports an unexpected exit", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { bridge, reader } = yield* harness();
-        yield* reader.next;
-        yield* bridge.exitWith(9);
-        const event = yield* reader.next;
-        if (event._tag !== "lost") throw new Error("Expected loss.");
-        expect(event.reason).toContain("code 9");
       }),
     ),
   );

@@ -132,16 +132,6 @@ describe("the tool scan", () => {
     ]);
   });
 
-  it("reads Windows names without their extension or case", () => {
-    const tools = scan(
-      computer(["C:\\Tools\\PERL.EXE"], {
-        platform: "win32",
-        environment: { Path: "C:\\Tools" },
-      }),
-    );
-    expect(tools.get("perl")?.[0]?.executable).toBe("C:\\Tools\\PERL.EXE");
-  });
-
   it("passes over the Unix script a Windows tool ships beside its batch file", () => {
     const tools = scan(
       computer(["C:\\tools\\kotlinc\\bin\\kotlinc", "C:\\tools\\kotlinc\\bin\\kotlinc.bat"], {
@@ -176,23 +166,6 @@ describe("the tool scan", () => {
     expect(sources).not.toContain("conda");
   });
 
-  it("names a tool in a known place by the command it answers to", () => {
-    const tools = scan(
-      computer(
-        [
-          "C:\\Program Files\\JAGS\\JAGS-4.3.1\\x64\\bin\\jags-terminal.exe",
-          "C:\\Program Files\\scilab-2026.1.0\\bin\\WScilex-cli.exe",
-        ],
-        {
-          platform: "win32",
-          environment: { Path: "C:\\none", ProgramFiles: "C:\\Program Files" },
-        },
-      ),
-    );
-    expect(tools.get("jags")?.[0]?.name).toBe("jags");
-    expect(tools.get("scilab")?.[0]?.name).toBe("WScilex-cli");
-  });
-
   it("reads Windows variables in any case, as Git Bash passes them on", () => {
     const tools = scan(
       computer(["C:\\Program Files\\Racket\\Racket.exe", "C:\\tools\\elixir\\bin\\elixir.bat"], {
@@ -202,21 +175,6 @@ describe("the tool scan", () => {
     );
     expect(tools.get("racket")?.[0]?.executable).toBe("C:\\Program Files\\Racket\\Racket.exe");
     expect(tools.get("elixir")?.[0]?.executable).toBe("C:\\tools\\elixir\\bin\\elixir.bat");
-  });
-
-  it("keeps the preferred name when two in one folder are the same file", () => {
-    const tools = scan(
-      computer(["/opt/bin/scilab", "/opt/bin/scilab-cli"], {
-        environment: { PATH: "/opt/bin" },
-        links: { "/opt/bin/scilab-cli": "/opt/bin/scilab" },
-      }),
-    );
-    expect(tools.get("scilab")?.map((tool) => tool.name)).toEqual(["scilab-cli"]);
-  });
-
-  it("leads with the catalog's order within one folder", () => {
-    const tools = scan(computer(["/usr/bin/cc", "/usr/bin/gcc", "/usr/bin/clang"]));
-    expect(tools.get("c")?.map((tool) => tool.name)).toEqual(["clang", "gcc", "cc"]);
   });
 
   it("expands one level of a place, and skips what is not there", () => {

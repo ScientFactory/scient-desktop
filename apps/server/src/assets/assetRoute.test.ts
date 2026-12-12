@@ -43,7 +43,7 @@ const testLayer = Layer.mergeAll(
       Effect.die("This fixture serves files and never reads provider tool output."),
   }),
   // The route reads host media through the drivers' own services; this fixture serves files only.
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
+  Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
     resolve: () => Effect.die("This fixture serves files and never resolves a repository."),
   }),

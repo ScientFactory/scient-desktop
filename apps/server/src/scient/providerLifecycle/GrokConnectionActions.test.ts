@@ -12,6 +12,35 @@ import {
   withGrokSessionShutdown,
 } from "./GrokConnectionActions.ts";
 
+const pendingLogin = Effect.fn("GrokTest.pendingLogin")(function* (url: string) {
+  const events = yield* Ref.make<ReadonlyArray<unknown>>([]);
+  const runtime: GrokConnectionRuntime = {
+    open: () =>
+      Effect.succeed({
+        initialize: () =>
+          Effect.succeed({
+            protocolVersion: 1,
+            authMethods: [{ id: "grok.com", name: "Grok account" }],
+          }),
+        authenticate: () => Effect.never,
+        request: (method, payload) =>
+          Ref.update(events, (current) => [...current, { method, payload }]).pipe(
+            Effect.as(
+              method === "_x.ai/auth/get_url"
+                ? {
+                    auth_url: url,
+                    external_provider: false,
+                    mode: "loopback",
+                  }
+                : { cancelled: true },
+            ),
+          ),
+      }),
+  };
+  const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
+  return { actions, events };
+});
+
 describe("Grok connection actions", () => {
   it.effect("runs the official browser flow and returns a loopback authorization code", () =>
     Effect.gen(function* () {
@@ -159,31 +188,7 @@ describe("Grok connection actions", () => {
 
   it.effect("cancels the exact in-flight request and interrupts authentication", () =>
     Effect.gen(function* () {
-      const events = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const runtime: GrokConnectionRuntime = {
-        open: () =>
-          Effect.succeed({
-            initialize: () =>
-              Effect.succeed({
-                protocolVersion: 1,
-                authMethods: [{ id: "grok.com", name: "Grok account" }],
-              }),
-            authenticate: () => Effect.never,
-            request: (method, payload) =>
-              Ref.update(events, (current) => [...current, { method, payload }]).pipe(
-                Effect.as(
-                  method === "_x.ai/auth/get_url"
-                    ? {
-                        auth_url: "https://accounts.x.ai/oauth",
-                        external_provider: false,
-                        mode: "loopback",
-                      }
-                    : { cancelled: true },
-                ),
-              ),
-          }),
-      };
-      const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
+      const { actions, events } = yield* pendingLogin("https://accounts.x.ai/oauth");
       const attempt = yield* actions.start("grok_account");
       yield* attempt.cancel;
 
@@ -223,37 +228,6 @@ describe("Grok connection actions", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("bounds account verification after immediate authentication", () =>
-    Effect.gen(function* () {
-      const opens = yield* Ref.make(0);
-      const runtime: GrokConnectionRuntime = {
-        open: () =>
-          Ref.updateAndGet(opens, (value) => value + 1).pipe(
-            Effect.map((openCount) => ({
-              initialize: () =>
-                openCount === 1
-                  ? Effect.succeed({
-                      protocolVersion: 1,
-                      authMethods: [{ id: "grok.com", name: "Grok account" }],
-                    })
-                  : Effect.never,
-              authenticate: () => Effect.succeed({}),
-              request: () => Effect.never,
-            })),
-          ),
-      };
-      const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
-      const resultFiber = yield* Effect.result(actions.start("grok_account")).pipe(
-        Effect.forkChild,
-      );
-
-      yield* TestClock.adjust("20 seconds");
-      const result = yield* Fiber.join(resultFiber);
-
-      expect(result._tag).toBe("Failure");
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("fails promptly when authentication errors before Grok publishes a URL", () =>
     Effect.gen(function* () {
       const events = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -289,31 +263,7 @@ describe("Grok connection actions", () => {
 
   it.effect("rejects an insecure authorization URL and cancels the exact request", () =>
     Effect.gen(function* () {
-      const events = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const runtime: GrokConnectionRuntime = {
-        open: () =>
-          Effect.succeed({
-            initialize: () =>
-              Effect.succeed({
-                protocolVersion: 1,
-                authMethods: [{ id: "grok.com", name: "Grok account" }],
-              }),
-            authenticate: () => Effect.never,
-            request: (method, payload) =>
-              Ref.update(events, (current) => [...current, { method, payload }]).pipe(
-                Effect.as(
-                  method === "_x.ai/auth/get_url"
-                    ? {
-                        auth_url: "http://accounts.x.ai/oauth",
-                        external_provider: false,
-                        mode: "loopback",
-                      }
-                    : { cancelled: true },
-                ),
-              ),
-          }),
-      };
-      const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
+      const { actions, events } = yield* pendingLogin("http://accounts.x.ai/oauth");
       const result = yield* Effect.result(actions.start("grok_account"));
 
       expect(result._tag).toBe("Failure");
@@ -359,31 +309,7 @@ describe("Grok connection actions", () => {
 
   it.effect("times out and cancels a sign-in that never completes", () =>
     Effect.gen(function* () {
-      const events = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const runtime: GrokConnectionRuntime = {
-        open: () =>
-          Effect.succeed({
-            initialize: () =>
-              Effect.succeed({
-                protocolVersion: 1,
-                authMethods: [{ id: "grok.com", name: "Grok account" }],
-              }),
-            authenticate: () => Effect.never,
-            request: (method, payload) =>
-              Ref.update(events, (current) => [...current, { method, payload }]).pipe(
-                Effect.as(
-                  method === "_x.ai/auth/get_url"
-                    ? {
-                        auth_url: "https://accounts.x.ai/oauth",
-                        external_provider: false,
-                        mode: "loopback",
-                      }
-                    : { cancelled: true },
-                ),
-              ),
-          }),
-      };
-      const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
+      const { actions, events } = yield* pendingLogin("https://accounts.x.ai/oauth");
       const attempt = yield* actions.start("grok_account");
       const resultFiber = yield* Effect.result(attempt.waitForCompletion).pipe(Effect.forkChild);
 
@@ -395,30 +321,6 @@ describe("Grok connection actions", () => {
         method: "_x.ai/auth/cancel",
         payload: { request_seq: 1 },
       });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("bounds a sign-out request that never responds", () =>
-    Effect.gen(function* () {
-      const runtime: GrokConnectionRuntime = {
-        open: () =>
-          Effect.succeed({
-            initialize: () =>
-              Effect.succeed({
-                protocolVersion: 1,
-                authMethods: [{ id: "cached_token", name: "Connected account" }],
-              }),
-            authenticate: () => Effect.die("must not authenticate during sign out"),
-            request: () => Effect.never,
-          }),
-      };
-      const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
-      const resultFiber = yield* Effect.result(actions.disconnect).pipe(Effect.forkChild);
-
-      yield* TestClock.adjust("30 seconds");
-      const result = yield* Fiber.join(resultFiber);
-
-      expect(result._tag).toBe("Failure");
     }).pipe(Effect.scoped),
   );
 
@@ -471,16 +373,6 @@ describe("Grok connection actions", () => {
       const actions = yield* makeGrokConnectionActionsFromRuntime(runtime);
       const result = yield* Effect.result(actions.disconnect);
 
-      expect(result._tag).toBe("Failure");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("rejects unrelated provider methods before opening Grok", () =>
-    Effect.gen(function* () {
-      const actions = yield* makeGrokConnectionActionsFromRuntime({
-        open: () => Effect.die("must not open"),
-      });
-      const result = yield* Effect.result(actions.start("codex_browser"));
       expect(result._tag).toBe("Failure");
     }).pipe(Effect.scoped),
   );

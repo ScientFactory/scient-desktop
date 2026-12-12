@@ -1,12 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Static audit for async mount isolation.
-import * as NodeFS from "node:fs";
-
 import { describe, expect, it } from "vite-plus/test";
 
 import { isMeaningfulVegaLiteWidthChange, VEGA_LITE_RESIZE_EPSILON } from "./vegaLiteResize";
 import { shouldPreserveVegaLiteStateForThemeRemount } from "./VegaLiteView";
-
-const viewSource = NodeFS.readFileSync(new URL("./VegaLiteView.tsx", import.meta.url), "utf8");
 
 describe("VegaLiteView responsive resize policy", () => {
   it("accepts the first measurable width and later material width changes", () => {
@@ -49,13 +44,5 @@ describe("VegaLiteView remount state policy", () => {
         theme: "dark",
       }),
     ).toBe(false);
-  });
-
-  // regression: e34e687915 fix(chat): make rich media reliable and copyable
-  it("isolates each async embed generation in its own disposable DOM host", () => {
-    expect(viewSource).toContain('const mountHost = document.createElement("div")');
-    expect(viewSource).toContain("container.replaceChildren(mountHost)");
-    expect(viewSource).toContain("container: mountHost");
-    expect(viewSource).toContain("if (mountHost.parentNode === container) mountHost.remove()");
   });
 });

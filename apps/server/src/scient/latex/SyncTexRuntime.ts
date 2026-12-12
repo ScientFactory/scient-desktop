@@ -28,8 +28,6 @@ const RuntimeReceipt = Schema.Struct({
 });
 const decodeRuntimeReceipt = Schema.decodeUnknownEffect(Schema.fromJsonString(RuntimeReceipt));
 
-export type SyncTexRuntimeErrorReason = "damaged" | "missing" | "unsupported";
-
 export class SyncTexRuntimeError extends Schema.TaggedError<SyncTexRuntimeError>()(
   "SyncTexRuntimeError",
   {
@@ -47,7 +45,7 @@ export interface ResolvedSyncTexRuntime {
   readonly source: "bundled";
 }
 
-export function syncTexRuntimePlatformKey(platform: string, architecture: string): string | null {
+function syncTexRuntimePlatformKey(platform: string, architecture: string): string | null {
   const key = `${platform}-${architecture}`;
   return new Set(["darwin-arm64", "darwin-x64", "linux-x64", "win32-x64"]).has(key) ? key : null;
 }
@@ -143,8 +141,3 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(SyncTexRuntime, make);
-
-/** @public */
-export const layerTest = (
-  runtime: ResolvedSyncTexRuntime = { command: "synctex", source: "bundled" },
-) => Layer.succeed(SyncTexRuntime, SyncTexRuntime.of({ resolve: Effect.succeed(runtime) }));

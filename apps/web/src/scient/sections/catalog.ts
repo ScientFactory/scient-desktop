@@ -41,7 +41,7 @@ const previousCatalogs = new Map<EnvironmentId, EnvironmentSectionCatalog & { ra
  * environment whose catalog holds it, whichever client is looking. The
  * hosted app has no primary and still sees every environment's catalog.
  */
-export const sectionCatalogsAtom = Atom.make((get): readonly EnvironmentSectionCatalog[] => {
+const sectionCatalogsAtom = Atom.make((get): readonly EnvironmentSectionCatalog[] => {
   const configs = get(environmentServerConfigsAtom);
   const primaryEnvironmentId = get(primaryEnvironmentIdAtom);
   const catalogs: EnvironmentSectionCatalog[] = [];

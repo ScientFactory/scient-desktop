@@ -351,7 +351,39 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
       `${location.pathname} ${document.title}`,
     ) &&
     login.recoveryCodes().length > 0;
-  if (fields.username === -1 && fields.password === -1 && !setup && !newPassword && !codes)
+  // A sign-in's code step: a code box and no login box. Never filled; the server answers it. A box
+  // whose autocomplete or words name other data is a checkout's or a form's, not a sign-in's.
+  const codeBox = fields.inputs[fields.otp];
+  const purposes = (codeBox?.autocomplete ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const oneTimeCode = purposes.includes("one-time-code");
+  const codeWords = codeBox
+    ? [
+        codeBox.name,
+        codeBox.id,
+        codeBox.placeholder,
+        codeBox.title,
+        codeBox.getAttribute("aria-label"),
+        ...Array.from(codeBox.labels ?? [], (label) => label.textContent),
+      ].join(" ")
+    : "";
+  // Only real autofill names of other data count: sites set made-up values ("nope", "chrome-off")
+  // or "new-password" to stop browser autofill on their own code boxes.
+  const otherData =
+    purposes.some((token) =>
+      /^(postal-code|cc-.*|street-address|address-.*|country.*|tel.*|email|bday.*|transaction-.*)$/.test(
+        token,
+      ),
+    ) ||
+    /zip|postal|post.?code|card|cvv|cvc|csc|promo|coupon|voucher|gift|discount|referral|redeem/i.test(
+      codeWords,
+    );
+  const code =
+    codeBox !== undefined &&
+    fields.username === -1 &&
+    fields.password === -1 &&
+    !setup &&
+    (oneTimeCode || !otherData);
+  if (fields.username === -1 && fields.password === -1 && !setup && !newPassword && !codes && !code)
     return null;
   const indexes = [fields.username, fields.other, fields.password, fields.otp];
   const inputs = indexes.flatMap((index) => {
@@ -380,6 +412,8 @@ export function loginFormReport(login: LoginFieldsKit = loginFieldsKit) {
         ? { offer: "recovery-codes" as const }
         : {}),
     ...(newPassword ? { newPassword } : {}),
+    ...(code ? { code: true as const } : {}),
+    ...(code && oneTimeCode ? { oneTimeCode: true as const } : {}),
   };
 }
 
@@ -428,14 +462,13 @@ function submitPageLook(login: LoginFieldsKit = loginFieldsKit) {
 
 export const submitPageLookScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return (${submitPageLook.toString()})(${loginFieldsKitSource}); })()`;
 
-/** The page's own document came back as an HTTP error, such as a refused form's 400 or a 404. */
-export const documentFailedScript = `(() => (performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0) >= 400)()`;
-
-/** The page says the site is limiting sign-ins (too many attempts, a lockout). */
-export const pageLimitedScript = `(() => new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(document.body?.innerText ?? ""))()`;
-
-/** The page's document as the form reports name it (`LoginDocumentState`); null before one. */
-export const documentIdScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return loginDocumentState()?.documentId ?? null; })()`;
+/**
+ * One look at a sign-in page, in one evaluation: its `signInPageState`; `failed`, the page's own
+ * document came back as an HTTP error, such as a refused form's 400 or a 404; `limited`, the page
+ * says the site is limiting sign-ins (too many attempts, a lockout); and `documentId`, the page's
+ * document as the form reports name it (`LoginDocumentState`), null before one.
+ */
+export const signInPageReportScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return { state: ${signInPageStateScript}, failed: (performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0) >= 400, limited: new RegExp(${JSON.stringify(SITE_LIMITED_TEXT)}, "i").test(document.body?.innerText ?? ""), documentId: loginDocumentState()?.documentId ?? null }; })()`;
 
 export const loginFormReportScript = `(() => { const loginDocumentState = ${loginDocumentState.toString()}; return (${loginFormReport.toString()})(${loginFieldsKitSource}); })()`;
 

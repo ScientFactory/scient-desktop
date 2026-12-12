@@ -8,7 +8,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { syncDirectory } from "./RetainedFileMutation.ts";
 
 /** Scient's own autosaves are kept this far apart. A change from elsewhere is always kept. */
 const KEEP_OWN_SAVES_EVERY_MS = 5 * 60 * 1000;
@@ -57,17 +57,6 @@ const sizeOf = (path: string) =>
       throw cause;
     },
   );
-
-const syncFolder = async (folder: string) => {
-  // Windows has no supported way to flush a folder; the copy itself is flushed first.
-  if (HostProcess.Platform.defaultValue() === "win32") return;
-  const handle = await NodeFSP.open(folder, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-};
 
 const revisionOf = async (path: string) => {
   const hash = NodeCrypto.createHash("sha256");
@@ -140,8 +129,8 @@ export async function keepFileVersion(input: {
     }`;
     const kept = NodePath.join(folder, name);
     await NodeFSP.rename(partial, kept);
-    await syncFolder(folder);
-    if (created !== undefined) await syncFolder(input.directory);
+    await syncDirectory(folder);
+    if (created !== undefined) await syncDirectory(input.directory);
     for (const old of versions.slice(VERSIONS_PER_FILE - 1))
       await NodeFSP.rm(old.path, { force: true });
     await limitTotal(input.directory, limit, kept);

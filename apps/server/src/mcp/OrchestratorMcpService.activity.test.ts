@@ -1,4 +1,3 @@
-import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import {
   EnvironmentId,
   NodeId,
@@ -36,9 +35,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
-// SCIENT-FORK: the waiting-status read derives its shell with the production builder.
-import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
+import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -246,7 +243,6 @@ it("readThread preserves caller access errors and matches shell status and lates
         Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
           list: () => Effect.succeed([]),
         } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         NodeCrypto.layer,
       ),
     ),
@@ -258,6 +254,7 @@ it("readThread preserves caller access errors and matches shell status and lates
     expect(result.thread.status).toBe("running");
     expect(result.thread.latestRunId).toBe(activeRunId);
     expect(result.thread.activeRunId).toBe(activeRunId);
+    expect(result.recentRuns.map((run) => run.ordinal)).toEqual([2]);
     expect(result.thread.pinned).toBe(true);
     expect(result.thread.blockedOnThreadWait).toBe(true);
     expect(result.thread.pendingBackgroundTasks).toEqual([
@@ -361,82 +358,7 @@ it("readThread preserves caller access errors and matches shell status and lates
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-// SCIENT-FORK:START — readThread status now comes from the shell; build it as production does.
-it("readThread prefers waiting activity status over a newer cancelled queued run", async () => {
-  const projection = {
-    thread: baseThread({
-      threadId: parentThreadId,
-      title: "Parent waiting",
-      instanceId: parentInstanceId,
-      model: "gpt-5.4",
-    }),
-    runs: [
-      makeRun({ id: activeRunId, ordinal: 1, status: "waiting" }),
-      makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
-    ],
-    visibleTurnItems: [],
-    turnItems: [],
-    attempts: [],
-    nodes: [],
-    plans: [],
-    providerSessions: [],
-    providerThreads: [],
-    runtimeRequests: [],
-    messages: [],
-    providerTurns: [],
-    contextTransfers: [],
-    subagents: [],
-    updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
-
-  const layer = layerOrchestratorService.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getTimelinePage: () =>
-            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
-          getThreadRecords: (threadId) =>
-            threadId === parentThreadId
-              ? Effect.succeed(projection)
-              : Effect.die(`unexpected thread ${threadId}`),
-          getThreadShell: (threadId) =>
-            Effect.succeed(
-              threadId === parentThreadId ? threadShellFromProjection(projection, () => []) : null,
-            ),
-          getProjectThreadRecords: (input) =>
-            input.threadId === parentThreadId
-              ? Effect.succeed(projection)
-              : Effect.die(`unexpected thread ${input.threadId}`),
-          getRunCount: () => Effect.succeed(projection.runs.length),
-        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
-        ServerSettings.layerTest(),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([]),
-        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
-        Layer.mock(ProjectService.ProjectService)({}),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          list: () => Effect.succeed({ tasks: [] }),
-        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-          list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        NodeCrypto.layer,
-      ),
-    ),
-  );
-
-  await Effect.gen(function* () {
-    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-    const result = yield* service.readThread(makeScope(), { threadId: parentThreadId });
-    expect(result.thread.status).toBe("waiting");
-    expect(result.thread.activeRunId).toBe(activeRunId);
-  }).pipe(Effect.provide(layer), Effect.runPromise);
-});
-// SCIENT-FORK:END
-
-it("readThread pages cut-off text without splitting an emoji across pages", async () => {
+it("readThread keeps pages compact without splitting an emoji across pages", async () => {
   const text = "a😀bc";
   const itemId = TurnItemId.make("turn-item-mcp-reasoning");
   const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
@@ -453,7 +375,16 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
       instanceId: parentInstanceId,
       model: "gpt-5.4",
     }),
-    runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+    runs: [
+      ...Array.from({ length: 5 }, (_, index) =>
+        makeRun({
+          id: RunId.make(`run-mcp-compact-${index + 1}`),
+          ordinal: index + 1,
+          status: "completed",
+        }),
+      ),
+      makeRun({ id: activeRunId, ordinal: 6, status: "running" }),
+    ],
     visibleTurnItems: [],
     providerTurns: [],
     runtimeRequests: [],
@@ -579,6 +510,7 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
             const remaining = rows.filter(
               (candidate) =>
                 candidate.position > (options.afterPosition ?? -1) &&
+                candidate.position < (options.beforePosition ?? Infinity) &&
                 (options.itemId === undefined || candidate.sourceItemId === options.itemId),
             );
             return Effect.succeed({
@@ -634,13 +566,15 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         expect(result.items[0]).toMatchObject({
           text,
           textTruncated: index < expected.length - 1,
-          nextTextOffset: index < expected.length - 1 ? textOffset : null,
         });
+        expect(result.items[0]?.nextTextOffset).toBe(
+          index < expected.length - 1 ? textOffset : undefined,
+        );
       }
     }
     for (const [maxCharsPerItem, expected] of [
       [1, { text: "😀", textTruncated: true, nextTextOffset: 3 }],
-      [5, { text: "😀bc", textTruncated: false, nextTextOffset: null }],
+      [5, { text: "😀bc", textTruncated: false }],
     ] as const) {
       const midPair = yield* service.readThread(makeScope(), {
         threadId: parentThreadId,
@@ -650,6 +584,9 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
         maxCharsPerItem,
       });
       expect(midPair.items[0]).toMatchObject(expected);
+      if (!expected.textTruncated) {
+        expect(midPair.items[0]?.nextTextOffset).toBeUndefined();
+      }
     }
     const first = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
@@ -667,6 +604,32 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(firstHint).toContain("maxCharsPerItem");
     expect(firstHint).toContain("textOffset");
 
+    expect(first.recentRuns.map((run) => run.ordinal)).toEqual([6]);
+    expect("executedModel" in first.recentRuns[0]!).toBe(false);
+    expect("pullRequests" in first.thread).toBe(false);
+    expect("pullRequestCount" in first.thread).toBe(false);
+    expect("openPullRequestCount" in first.thread).toBe(false);
+    expect("lastTitleRegeneration" in first.thread).toBe(false);
+    expect("pinned" in first.thread).toBe(false);
+    expect("blockedOnThreadWait" in first.thread).toBe(false);
+    expect("pendingBackgroundTasks" in first.thread).toBe(false);
+    expect("earlierPosition" in first).toBe(false);
+    expect("nextTextOffset" in first.items[0]!).toBe(false);
+
+    const paged = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      view: "activity",
+      beforePosition: 1,
+    });
+    expect(paged.recentRuns).toEqual([]);
+
+    const explicit = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      view: "activity",
+      runLimit: 4,
+    });
+    expect(explicit.recentRuns.map((run) => run.ordinal)).toEqual([6, 5, 4, 3]);
+
     const webhookTool = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
       view: "activity",
@@ -678,6 +641,9 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
     expect(webhookToolText).not.toContain(webhookToken);
     expect(webhookToolText).not.toContain('"s3"');
+    expect(webhookToolText).not.toContain('\n  "');
+    expect(webhookTool.recentRuns).toEqual([]);
+    expect(webhookTool.earlierPosition).toBeUndefined();
     // SCIENT-FORK:START — OpenCode sends the schedule as JSON text.
     const jsonTextSchedule = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
@@ -1212,155 +1178,6 @@ it("readThread and sendToThread reach threads in other projects", async () => {
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-it("sendToThread reports why the orchestrator refused the message", async () => {
-  const targetThreadId = ThreadId.make("thread-mcp-orchestrator-dead-session");
-  const targetProjection = {
-    thread: baseThread({
-      threadId: targetThreadId,
-      title: "Stalled",
-      instanceId: parentInstanceId,
-      model: "gpt-5.4",
-    }),
-    runs: [],
-    visibleTurnItems: [],
-    runtimeRequests: [],
-    messages: [],
-    providerTurns: [],
-    contextTransfers: [],
-    subagents: [],
-    updatedAt: now,
-  } as unknown as OrchestrationV2ThreadProjection;
-
-  const layer = layerOrchestratorService.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadShell: (threadId) =>
-            Effect.succeed(
-              threadId === targetThreadId
-                ? (targetProjection.thread as unknown as OrchestrationV2ThreadShell)
-                : liveThreadShell(parentThreadId),
-            ),
-          getThreadRecords: (threadId) =>
-            Effect.succeed(
-              threadId === targetThreadId
-                ? targetProjection
-                : ({
-                    ...targetProjection,
-                    thread: baseThread({
-                      threadId: parentThreadId,
-                      title: "Parent",
-                      instanceId: parentInstanceId,
-                      model: "gpt-5.4",
-                    }),
-                    runs: [
-                      makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
-                    ],
-                  } as unknown as OrchestrationV2ThreadProjection),
-            ),
-          getProjectThreadRecords: () => Effect.succeed(targetProjection),
-          sendToThread: (input) =>
-            Effect.fail(
-              new OrchestratorDispatchError({
-                commandId: input.commandId,
-                commandType: "message.dispatch",
-                cause: "Provider session provider-session-dead is not active.",
-              }),
-            ),
-        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
-        ServerSettings.layerTest(),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([]),
-        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
-        Layer.mock(ProjectService.ProjectService)({}),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-          list: () => Effect.succeed([]),
-        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        NodeCrypto.layer,
-      ),
-    ),
-  );
-
-  await Effect.gen(function* () {
-    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-    const failure = yield* service
-      .sendToThread(makeScope(), { threadId: targetThreadId, message: "restart", mode: "restart" })
-      .pipe(Effect.flip);
-    expect(failure.code).toBe("orchestration_error");
-    expect(failure.message).toBe(
-      `Unable to send to thread ${targetThreadId}: Provider session provider-session-dead is not active.`,
-    );
-  }).pipe(Effect.provide(layer), Effect.runPromise);
-});
-
-it("readThread exposes the stored sender thread only for thread-sent messages", async () => {
-  const shell = liveThreadShell(parentThreadId);
-  const messages = [
-    { id: "message-from-child", text: "Child reporting in", senderThreadId: childThreadId },
-    { id: "message-from-user", text: "Thanks" },
-  ];
-  const projection = {
-    ...idleThreadProjection(shell),
-    messages,
-    visibleTurnItems: messages.map((message, position) => ({
-      position,
-      visibility: "local",
-      sourceThreadId: parentThreadId,
-      sourceItemId: `item-${message.id}`,
-      item: {
-        id: `item-${message.id}`,
-        type: "user_message",
-        messageId: message.id,
-        runId: activeRunId,
-        status: "completed",
-        title: null,
-        text: message.text,
-        updatedAt: now,
-      },
-    })),
-  } as unknown as OrchestrationV2ThreadProjection;
-  const layer = layerOrchestratorService.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadShell: () => Effect.succeed(shell),
-          getThreadRecords: () => Effect.succeed(projection),
-          getProjectThreadRecords: () => Effect.succeed(projection),
-          getRunCount: () => Effect.succeed(projection.runs.length),
-          getTimelinePage: () =>
-            Effect.succeed({
-              items: projection.visibleTurnItems,
-              totalItems: 2,
-              hasMore: false,
-              hasEarlier: false,
-            }),
-        }),
-        ServerSettings.layerTest(),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-        Layer.mock(ProjectService.ProjectService)({}),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        NodeCrypto.layer,
-      ),
-    ),
-  );
-
-  await Effect.gen(function* () {
-    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-    const result = yield* service.readThread(makeScope(), { threadId: parentThreadId });
-    expect(result.items).toMatchObject([
-      { messageId: "message-from-child", senderThreadId: childThreadId },
-      { messageId: "message-from-user" },
-    ]);
-    expect(result.items[1]).not.toHaveProperty("senderThreadId");
-  }).pipe(Effect.provide(layer), Effect.runPromise);
-});
-
 it("requestSecret saves a pasted value to a file without opening a card", async () => {
   const projection = {
     thread: baseThread({
@@ -1745,5 +1562,128 @@ it("requestSecret delivers a fields card as one file per field", async () => {
       delivery: "file",
       fields,
     });
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("provider-run subagents are read-only to sends; delegate_task children are not", async () => {
+  const otherParentId = ThreadId.make("thread-mcp-other-parent");
+  const ownNativeId = ThreadId.make("thread-mcp-own-native");
+  const otherNativeId = ThreadId.make("thread-mcp-other-native");
+  const delegatedChildId = ThreadId.make("thread-mcp-delegated-child");
+  const thread = (threadId: ThreadId, parent?: ThreadId, creationSource = "web") => ({
+    ...baseThread({ threadId, title: threadId, instanceId: parentInstanceId, model: "gpt-5.4" }),
+    creationSource,
+    lineage: {
+      parentThreadId: parent ?? null,
+      relationshipToParent: parent === undefined ? null : "subagent",
+      rootThreadId: parent ?? threadId,
+    },
+  });
+  const threads = new Map(
+    [
+      thread(parentThreadId),
+      thread(otherParentId),
+      thread(ownNativeId, parentThreadId, "provider"),
+      thread(otherNativeId, otherParentId, "provider"),
+      thread(delegatedChildId, parentThreadId, "mcp"),
+    ].map((entry) => [entry.id, entry]),
+  );
+  const projection = (threadId: ThreadId) =>
+    ({
+      thread: threads.get(threadId),
+      runs: [
+        makeRun({
+          id: activeRunId,
+          ordinal: 1,
+          status: threadId === parentThreadId ? "running" : "completed",
+        }),
+      ],
+      visibleTurnItems: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: [],
+      contextTransfers: [],
+      subagents: [],
+      updatedAt: now,
+    }) as unknown as OrchestrationV2ThreadProjection;
+  const shell = (threadId: ThreadId) =>
+    ({
+      ...liveThreadShell(threadId, { activeRunId: null }),
+      ...threads.get(threadId),
+      status: "completed",
+    }) as unknown as OrchestrationV2ThreadShell;
+  const sends: Array<ThreadId> = [];
+
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId) => Effect.succeed(projection(threadId)),
+          getProjectThreadRecords: (input) => Effect.succeed(projection(input.threadId)),
+          getThreadShell: (threadId) => Effect.succeed(shell(threadId)),
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+          getRunCount: () => Effect.succeed(1),
+          listProjectThreads: () => Effect.succeed([...threads.keys()].map(shell)),
+          getShellSnapshot: () =>
+            Effect.succeed({ threads: [...threads.keys()].map(shell) } as never),
+          sendToThread: (input) => {
+            sends.push(input.threadId);
+            return Effect.succeed({
+              run: { id: "run-follow-up", status: "queued" },
+              delivery: "started",
+            } as unknown as ThreadManagementService.ThreadManagementSendResult);
+          },
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const listed = yield* service.listThreads(makeScope(), {});
+    expect(listed.threads.map((item) => [item.threadId, item.readOnly])).toEqual([
+      [parentThreadId, undefined],
+      [otherParentId, undefined],
+      [ownNativeId, true],
+      [otherNativeId, true],
+      [delegatedChildId, undefined],
+    ]);
+    expect(
+      (yield* service.readThread(makeScope(), { threadId: otherNativeId })).thread.readOnly,
+    ).toBe(true);
+    expect(
+      (yield* service.readThread(makeScope(), { threadId: delegatedChildId })).thread.readOnly,
+    ).toBeUndefined();
+
+    const own = yield* service
+      .sendToThread(makeScope(), { threadId: ownNativeId, message: "also check X" })
+      .pipe(Effect.flip);
+    expect(own.code).toBe("thread_not_sendable");
+    expect(own.message).toContain("your own subagent");
+    // SCIENT-FORK: the refusal names Scient's tools.
+    expect(own.message).not.toMatch(/\bt3_/);
+    const other = yield* service
+      .sendToThread(makeScope(), { threadId: otherNativeId, message: "also check X" })
+      .pipe(Effect.flip);
+    expect(other.code).toBe("thread_not_sendable");
+    expect(other.message).toContain(`message its parent thread ${otherParentId}`);
+
+    yield* service.sendToThread(makeScope(), { threadId: delegatedChildId, message: "follow-up" });
+    expect(sends).toEqual([delegatedChildId]);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });

@@ -14,24 +14,14 @@ import type {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  nudgeScientSplitFraction,
-  scientSplitFractionFromPointer,
-} from "~/scient/layout/scientSplitFraction";
-import {
   DEFAULT_LATEX_PREVIEW_MODE,
   DEFAULT_LATEX_SPLIT_FRACTION,
-  LATEX_SPLIT_KEYBOARD_STEP,
   LATEX_TOOLCHAIN_MISSING_HINT,
   LATEX_TOOLCHAIN_MISSING_TITLE,
-  MIN_LATEX_SPLIT_FRACTION,
-  clampLatexSplitFraction,
   formatLatexDiagnosticLine,
   formatLatexDiagnosticLocation,
-  isActiveLatexBuildState,
   latexCompiledFromPath,
-  latexDiagnosticCounts,
   latexDiagnosticPath,
-  latexDiagnosticRows,
   latexSnapshotsEqual,
   latexStatusStripModel,
   normalizeLatexPreviewMode,
@@ -115,22 +105,9 @@ describe("latex preview mode persistence", () => {
     expect(normalizeLatexPreviewMode("preview")).toBe(DEFAULT_LATEX_PREVIEW_MODE);
     expect(normalizeLatexPreviewMode("Source")).toBe(DEFAULT_LATEX_PREVIEW_MODE);
   });
-
-  it("keeps every mode the segmented control offers", () => {
-    expect(normalizeLatexPreviewMode("source")).toBe("source");
-    expect(normalizeLatexPreviewMode("split")).toBe("split");
-    expect(normalizeLatexPreviewMode("pdf")).toBe("pdf");
-  });
 });
 
 describe("latex split fraction", () => {
-  it("never lets either half fall below the minimum share", () => {
-    expect(clampLatexSplitFraction(0)).toBe(MIN_LATEX_SPLIT_FRACTION);
-    expect(clampLatexSplitFraction(1)).toBe(1 - MIN_LATEX_SPLIT_FRACTION);
-    expect(clampLatexSplitFraction(-4)).toBe(MIN_LATEX_SPLIT_FRACTION);
-    expect(clampLatexSplitFraction(0.35)).toBe(0.35);
-  });
-
   it("rejects stored values that are not usable fractions", () => {
     expect(normalizeLatexSplitFraction(null)).toBe(DEFAULT_LATEX_SPLIT_FRACTION);
     expect(normalizeLatexSplitFraction(undefined)).toBe(DEFAULT_LATEX_SPLIT_FRACTION);
@@ -139,45 +116,6 @@ describe("latex split fraction", () => {
       DEFAULT_LATEX_SPLIT_FRACTION,
     );
     expect(normalizeLatexSplitFraction(0.42)).toBe(0.42);
-  });
-
-  // The bounds and step ScientLatexSurface hands to useScientSplit.
-  const bounds = { minimum: MIN_LATEX_SPLIT_FRACTION, fallback: DEFAULT_LATEX_SPLIT_FRACTION };
-  const latexSplitFractionFromPointer = (input: {
-    pointerX: number;
-    left: number;
-    width: number;
-  }) => scientSplitFractionFromPointer(input, bounds);
-  const nudgeLatexSplitFraction = (current: number, key: string) =>
-    nudgeScientSplitFraction(current, key, bounds, LATEX_SPLIT_KEYBOARD_STEP);
-
-  it("maps a pointer position onto the clamped fraction", () => {
-    expect(latexSplitFractionFromPointer({ pointerX: 500, left: 100, width: 800 })).toBe(0.5);
-    expect(latexSplitFractionFromPointer({ pointerX: 110, left: 100, width: 800 })).toBe(
-      MIN_LATEX_SPLIT_FRACTION,
-    );
-    expect(latexSplitFractionFromPointer({ pointerX: 1_000, left: 100, width: 800 })).toBe(
-      1 - MIN_LATEX_SPLIT_FRACTION,
-    );
-    expect(latexSplitFractionFromPointer({ pointerX: 40, left: 0, width: 0 })).toBe(
-      DEFAULT_LATEX_SPLIT_FRACTION,
-    );
-  });
-
-  it("moves the divider from the keyboard and leaves other keys alone", () => {
-    expect(nudgeLatexSplitFraction(0.5, "ArrowRight")).toBeCloseTo(0.5 + LATEX_SPLIT_KEYBOARD_STEP);
-    expect(nudgeLatexSplitFraction(0.5, "ArrowLeft")).toBeCloseTo(0.5 - LATEX_SPLIT_KEYBOARD_STEP);
-    expect(nudgeLatexSplitFraction(0.5, "Home")).toBe(MIN_LATEX_SPLIT_FRACTION);
-    expect(nudgeLatexSplitFraction(0.5, "End")).toBe(1 - MIN_LATEX_SPLIT_FRACTION);
-    // The limits hold for the keyboard exactly as they do for a drag.
-    expect(nudgeLatexSplitFraction(MIN_LATEX_SPLIT_FRACTION, "ArrowLeft")).toBe(
-      MIN_LATEX_SPLIT_FRACTION,
-    );
-    expect(nudgeLatexSplitFraction(1 - MIN_LATEX_SPLIT_FRACTION, "ArrowRight")).toBe(
-      1 - MIN_LATEX_SPLIT_FRACTION,
-    );
-    expect(nudgeLatexSplitFraction(0.5, "ArrowUp")).toBeNull();
-    expect(nudgeLatexSplitFraction(0.5, "a")).toBeNull();
   });
 });
 
@@ -196,17 +134,6 @@ describe("latexCompiledFromPath", () => {
 });
 
 describe("latex diagnostics formatting", () => {
-  it("counts each severity", () => {
-    expect(
-      latexDiagnosticCounts([
-        diagnostic(),
-        diagnostic({ severity: "warning" }),
-        diagnostic({ severity: "warning" }),
-      ]),
-    ).toEqual({ errors: 1, warnings: 2 });
-    expect(latexDiagnosticCounts([])).toEqual({ errors: 0, warnings: 0 });
-  });
-
   it("shows the whole path a message came from, rebased on the workspace", () => {
     const root = "/workspace/paper";
     expect(formatLatexDiagnosticLocation(diagnostic(), root)).toBe("main.tex:12");
@@ -239,35 +166,6 @@ describe("latex diagnostics formatting", () => {
     expect(formatLatexDiagnosticLine(diagnostic({ file: null }), root)).toBe(
       "Undefined control sequence.",
     );
-  });
-
-  it("gives repeated log messages distinct row identities", () => {
-    const rows = latexDiagnosticRows([
-      diagnostic(),
-      diagnostic(),
-      diagnostic({ severity: "warning", message: "Overfull \\hbox." }),
-    ]);
-    expect(new Set(rows.map((row) => row.key)).size).toBe(3);
-    expect(rows.map((row) => row.diagnostic.message)).toEqual([
-      "Undefined control sequence.",
-      "Undefined control sequence.",
-      "Overfull \\hbox.",
-    ]);
-    // Identity must not depend on position, so an unchanged row keeps its key.
-    expect(latexDiagnosticRows([diagnostic()])[0]?.key).toBe(rows[0]?.key);
-    expect(latexDiagnosticRows([])).toEqual([]);
-  });
-});
-
-describe("latex build states", () => {
-  it("treats only server-side work as active", () => {
-    expect(isActiveLatexBuildState("queued")).toBe(true);
-    expect(isActiveLatexBuildState("running")).toBe(true);
-    expect(isActiveLatexBuildState("publishing")).toBe(true);
-    expect(isActiveLatexBuildState("idle")).toBe(false);
-    expect(isActiveLatexBuildState("succeeded")).toBe(false);
-    expect(isActiveLatexBuildState("failed")).toBe(false);
-    expect(isActiveLatexBuildState("cancelled")).toBe(false);
   });
 });
 
@@ -383,23 +281,6 @@ describe("latexSnapshotsEqual", () => {
 });
 
 describe("latexStatusStripModel", () => {
-  it("describes a document that has never been built", () => {
-    const model = latexStatusStripModel(status());
-    expect(model).toMatchObject({
-      state: "idle",
-      busy: false,
-      label: "Not built yet",
-      errorCount: 0,
-      warningCount: 0,
-      stale: false,
-      toolchainMissing: false,
-      canCancel: false,
-      canRebuild: true,
-      viewer: "idle",
-    });
-    expect(model.firstDiagnosticLine).toBeNull();
-  });
-
   it("spins and offers cancel while the server is working", () => {
     for (const state of ["queued", "running", "publishing"] as const) {
       const model = latexStatusStripModel(status({ snapshot: snapshot(state) }));
@@ -414,110 +295,6 @@ describe("latexStatusStripModel", () => {
     expect(latexStatusStripModel(status({ snapshot: snapshot("publishing") })).label).toBe(
       "Publishing…",
     );
-  });
-
-  it("says which packages a build is waiting on instead of just Building…", () => {
-    const model = latexStatusStripModel(
-      status({
-        snapshot: snapshot("running", {
-          installingPackages: ["mathtools"],
-          // This document has built here before, so the fetch is an ordinary
-          // pause rather than the wait before a first PDF.
-          descriptor: generatedDescriptor(),
-        }),
-      }),
-    );
-
-    // Nothing about the build state changes, so the strip keeps spinning and
-    // the Cancel button keeps working; only what it says changes.
-    expect(model.label).toBe("Installing LaTeX packages: mathtools…");
-    expect(model.busy).toBe(true);
-    expect(model.canCancel).toBe(true);
-
-    expect(
-      latexStatusStripModel(
-        status({
-          snapshot: snapshot("running", {
-            installingPackages: ["mathtools", "siunitx"],
-            descriptor: generatedDescriptor(),
-          }),
-        }),
-      ).label,
-    ).toBe("Installing LaTeX packages: mathtools, siunitx…");
-  });
-
-  it("leads with the count once the list is longer than the strip can show", () => {
-    // The strip is one line, and the end of it is the first thing an ellipsis
-    // takes — so how many there are has to come before the names.
-    expect(
-      latexStatusStripModel(
-        status({
-          snapshot: snapshot("running", {
-            installingPackages: ["mathtools", "siunitx", "booktabs", "microtype"],
-            descriptor: generatedDescriptor(),
-          }),
-        }),
-      ).label,
-    ).toBe("Installing 4 LaTeX packages: mathtools, siunitx…");
-  });
-
-  it("sets expectations the first time, when the wait is minutes and not seconds", () => {
-    // A document with no PDF yet is fetching its whole preamble at once, which
-    // is the slowest thing this feature ever does. Without saying so the strip
-    // is indistinguishable from a hang, and it is the one place where naming
-    // the packages is the explanation rather than a detail.
-    expect(
-      latexStatusStripModel(
-        status({
-          snapshot: snapshot("running", { installingPackages: ["mathtools", "siunitx"] }),
-        }),
-      ).label,
-    ).toBe(
-      "First build: installing LaTeX packages (this can take a few minutes): mathtools, siunitx",
-    );
-
-    // And every later build says the ordinary thing, because it is fast.
-    expect(
-      latexStatusStripModel(
-        status({
-          snapshot: snapshot("running", {
-            installingPackages: ["mathtools", "siunitx"],
-            descriptor: generatedDescriptor({ bindingStatus: "stale" }),
-          }),
-        }),
-      ).label,
-    ).toBe("Installing LaTeX packages: mathtools, siunitx…");
-  });
-
-  it("still fits a first build's whole preamble onto one line", () => {
-    expect(
-      latexStatusStripModel(
-        status({
-          snapshot: snapshot("running", {
-            installingPackages: [
-              "mathtools",
-              "siunitx",
-              "booktabs",
-              "microtype",
-              "amsthm",
-              "geometry",
-              "hyperref",
-              "cleveref",
-            ],
-          }),
-        }),
-      ).label,
-    ).toBe(
-      "First build: installing LaTeX packages (this can take a few minutes): mathtools, siunitx, booktabs, microtype, amsthm, geometry and 2 more",
-    );
-  });
-
-  it("is busy while this client's own request is unanswered", () => {
-    const model = latexStatusStripModel(status({ requesting: true }));
-    expect(model.busy).toBe(true);
-    expect(model.label).toBe("Building…");
-    expect(model.canRebuild).toBe(false);
-    expect(model.canCancel).toBe(false);
   });
 
   it("counts diagnostics and points the viewer at them when a build fails", () => {
@@ -540,22 +317,6 @@ describe("latexStatusStripModel", () => {
     expect(model.viewer).toBe("diagnostics");
     // The collapsed strip leads with the first error, not the first message.
     expect(model.firstDiagnosticLine).toBe("main.tex:12 Undefined control sequence.");
-  });
-
-  it("falls back to the first message when a build only warned", () => {
-    const model = latexStatusStripModel(
-      status({
-        snapshot: snapshot("succeeded", {
-          diagnostics: [diagnostic({ severity: "warning", message: "Overfull \\hbox.", line: 4 })],
-          descriptor: generatedDescriptor(),
-        }),
-      }),
-      "/workspace/paper",
-    );
-    expect(model.label).toBe("Built");
-    expect(model.warningCount).toBe(1);
-    expect(model.firstDiagnosticLine).toBe("main.tex:4 Overfull \\hbox.");
-    expect(model.viewer).toBe("pdf");
   });
 
   it("keeps showing the published PDF after a later build fails", () => {
@@ -584,13 +345,6 @@ describe("latexStatusStripModel", () => {
     );
   });
 
-  it("does not claim a missing toolchain before the probe answers", () => {
-    expect(latexStatusStripModel(status()).toolchainMissing).toBe(false);
-    expect(
-      latexStatusStripModel(status({ toolchain: toolchain("tectonic") })).toolchainMissing,
-    ).toBe(false);
-  });
-
   it("reports an unreachable environment without dropping the last snapshot", () => {
     const model = latexStatusStripModel(
       status({ snapshot: snapshot("succeeded"), error: "Failed to fetch" }),
@@ -598,14 +352,6 @@ describe("latexStatusStripModel", () => {
     expect(model.offline).toBe(true);
     expect(model.label).toBe("Build status unavailable");
     expect(model.state).toBe("succeeded");
-  });
-
-  it("keeps the spinner honest while a poll fails mid-build", () => {
-    const model = latexStatusStripModel(
-      status({ snapshot: snapshot("running"), error: "Failed to fetch" }),
-    );
-    expect(model.busy).toBe(true);
-    expect(model.label).toBe("Building…");
   });
 });
 

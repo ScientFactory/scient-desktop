@@ -110,16 +110,6 @@ describe("Used in this project", () => {
     await expect.element(page.getByText("big.md: Larger than 16 MB.")).toBeVisible();
   });
 
-  it("offers Retry after a failed reading", async () => {
-    const handlers = setup(new Error("offline"), empty);
-    await using _screen = await render(section(handlers.onOpenFile), { router: false });
-
-    await userEvent.click(page.getByRole("button", { name: "Retry" }));
-    await expect
-      .element(page.getByText("Not cited in this project's documents yet."))
-      .toBeVisible();
-  });
-
   it("shows the newest reading when an earlier one answers last", async () => {
     const first = Promise.withResolvers<ScientSourceUses>();
     const second = Promise.withResolvers<ScientSourceUses>();

@@ -1,5 +1,8 @@
 import { msg } from "gt-react";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  backgroundCompactionDescription,
+  managedCapabilityDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -31,6 +34,7 @@ import {
 } from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { threadPopoutsSupported } from "~/threadPopoutStore";
 // SCIENT-FORK:START — the sidebar's icon rail, on by default.
 import { SidebarNavRailSettingRow } from "~/scient/sidebar/SidebarNavRailSettingRow";
 // SCIENT-FORK:END
@@ -45,14 +49,15 @@ export function LabsSettingsPanel() {
         {/* SCIENT-FORK:START — the sidebar's icon rail, on by default. */}
         <SidebarNavRailSettingRow />
         {/* SCIENT-FORK:END */}
+        <ThreadGroupsRow />
+        {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* SCIENT-FORK:START — guests arrive through Scient Connect; builds without it offer no guest links. */}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : null}
         {/* SCIENT-FORK:END */}
-        <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
-        <PromptSuggestionsRow />
+        <BackgroundCompactionRow />
         {/* SCIENT-FORK: no MCP gateway row; Scient keeps it off (ScientMcpGatewayGate). */}
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -81,11 +86,34 @@ function BoringSidebarRow() {
       }
     >
       {settings.boringSidebarEnabled ? (
-        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+        <div className="mt-2 mb-2 border-s-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
         </div>
       ) : null}
     </SettingsRow>
+  );
+}
+
+function ThreadGroupsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("thread-groups")}
+      settingKeys={["threadGroupsEnabled"]}
+      description={gt`Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["threadGroupsEnabled"]}
+          checked={settings.threadGroupsEnabled}
+          onCheckedChange={(checked) => updateSettings({ threadGroupsEnabled: Boolean(checked) })}
+          aria-label={gt`Thread groups`}
+        />
+      }
+    />
   );
 }
 
@@ -107,6 +135,29 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt`Two-line folder rows`}
+        />
+      }
+    />
+  );
+}
+
+function ThreadPopoutWindowsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("thread-popout-windows")}
+      devicePreference
+      description={gt`Right-click a thread to open it in its own window.`}
+      control={
+        <Switch
+          checked={settings.threadPopoutWindowsEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Thread pop-out windows`}
         />
       }
     />
@@ -172,40 +223,6 @@ function GuestLinksRow() {
           checked={settings.guestSharingEnabled}
           onCheckedChange={(checked) => updateSettings({ guestSharingEnabled: Boolean(checked) })}
           aria-label={gt`Guest links`}
-        />
-      }
-    />
-  );
-}
-
-function LinkedEnvironmentsRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("linked-environments-beta")}
-      settingKeys={["linkedEnvironmentsEnabled"]}
-      description={
-        <T>
-          Let agents here work on your other machines, and theirs here. Turn it on for each machine,
-          then link them in{" "}
-          <Link to="/settings/connections" className="underline underline-offset-2">
-            Connections
-          </Link>
-          . While off, nothing new starts over a link; running tasks finish.
-        </T>
-      }
-      control={
-        <ScopedSwitch
-          settingKeys={["linkedEnvironmentsEnabled"]}
-          checked={settings.linkedEnvironmentsEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
-          }
-          aria-label={gt`Linked environments`}
         />
       }
     />
@@ -288,31 +305,31 @@ function WorkflowSkippedRunsRow() {
   );
 }
 
-function PromptSuggestionsRow() {
+function BackgroundCompactionRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const m = useMessages();
   return (
     <SettingsRow
       serverScoped
-      {...searchableSetting("prompt-suggestions-beta")}
-      settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a Claude, Codex or Scient Agent turn. Tab uses it. Each is an extra cached request. Needs Codex 0.165+. Claude threads update on restart.`}
+      {...searchableSetting("background-compaction-beta")}
+      settingKeys={["backgroundCompactionEnabled"]}
+      description={m(backgroundCompactionDescription)}
       control={
         <ScopedSwitch
-          settingKeys={["promptSuggestionsEnabled"]}
-          checked={settings.promptSuggestionsEnabled}
+          settingKeys={["backgroundCompactionEnabled"]}
+          checked={settings.backgroundCompactionEnabled}
           onCheckedChange={(checked) =>
-            updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
+            updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
           }
-          aria-label={gt`Suggest next prompt`}
+          aria-label={gt`Background compaction`}
         />
       }
     />
   );
 }
-
 function SimlockHostsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();

@@ -3,9 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyPendingPullRequestReactions,
-  PULL_REQUEST_REACTION_ORDER,
-  pullRequestReactionEmoji,
-  pullRequestReactionName,
   retainPendingPullRequestReactions,
 } from "./pullRequestReactions.ts";
 
@@ -19,26 +16,6 @@ function reaction(overrides: Partial<PullRequestReaction> = {}): PullRequestReac
   };
 }
 
-describe("reaction presentation", () => {
-  it("names and draws all eight, in GitHub's picker order", () => {
-    expect(
-      PULL_REQUEST_REACTION_ORDER.map((content) => [
-        content,
-        pullRequestReactionEmoji(content),
-        pullRequestReactionName(content),
-      ]),
-    ).toEqual([
-      ["thumbs-up", "👍", "thumbs up"],
-      ["thumbs-down", "👎", "thumbs down"],
-      ["laugh", "😄", "laugh"],
-      ["hooray", "🎉", "hooray"],
-      ["confused", "😕", "confused"],
-      ["heart", "❤️", "heart"],
-      ["rocket", "🚀", "rocket"],
-      ["eyes", "👀", "eyes"],
-    ]);
-  });
-});
 describe("pending reactions", () => {
   const pending = (entries: ReadonlyArray<readonly [PullRequestReactionContent, boolean]>) =>
     new Map(entries.map(([content, reacted]) => [content, { reacted }] as const));

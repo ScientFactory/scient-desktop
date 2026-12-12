@@ -1,12 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Paths are joined as the module joins them, per platform.
 import * as NodePath from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createBrowserConnections,
   parseActivePort,
-  switchSaved,
   type BrowserConnectionDeps,
   type SocketLike,
 } from "./browserConnection.ts";
@@ -29,22 +28,18 @@ function fakeBrowser(options: {
   readonly answer?: "allow" | "decline" | "never";
   readonly jars?: Record<string, ReadonlyArray<object>>;
 }) {
-  const files = { ...options.files };
   const tabs: Array<{ targetId: string; url: string; profile: string }> = [];
   const sent: Array<{ method: string; params: Record<string, unknown>; sessionId?: string }> = [];
-  const sockets: Array<{ closed: boolean; ended: Promise<void> }> = [];
-  const opened: Array<{ profile: string; url: string }> = [];
+  const sockets: Array<{ closed: boolean }> = [];
   const deps: BrowserConnectionDeps = {
-    readFile: async (path) => files[path] ?? null,
+    readFile: async (path) => options.files?.[path] ?? null,
     serverAnswers: async () => options.listening ?? true,
     openTab: (_target, profile, url) => {
-      opened.push({ profile, url });
       tabs.push({ targetId: `tab-${tabs.length}`, url, profile });
       return true;
     },
     openSocket: () => {
-      const ended = Promise.withResolvers<void>();
-      const state = { closed: false, ended: ended.promise };
+      const state = { closed: false };
       sockets.push(state);
       const socket: SocketLike = {
         onopen: null,
@@ -58,7 +53,10 @@ function fakeBrowser(options: {
             queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ id, result }) }));
           if (method === "Target.getTargets")
             reply({
-              targetInfos: tabs.map(({ targetId, url }) => ({ targetId, url, type: "page" })),
+              targetInfos: [
+                { targetId: "other", url: "data:text/html;charset=utf-8,other", type: "page" },
+                ...tabs.map(({ targetId, url }) => ({ targetId, url, type: "page" })),
+              ],
             });
           else if (method === "Target.attachToTarget")
             reply({ sessionId: `on-${params.targetId}` });
@@ -69,7 +67,6 @@ function fakeBrowser(options: {
         },
         close: () => {
           state.closed = true;
-          ended.resolve();
         },
       };
       const answer = options.answer ?? "allow";
@@ -79,7 +76,7 @@ function fakeBrowser(options: {
     },
     times,
   };
-  return { deps, sent, sockets, opened, files };
+  return { deps, sent, sockets, opened: tabs };
 }
 
 const target = { userDataDirectory: DIR, executable: "/browser/chrome.exe" };
@@ -109,15 +106,12 @@ describe("parseActivePort", () => {
   });
 });
 
-describe("switchSaved", () => {
-  it("is on only when the browser saved the person's switch on", () => {
-    expect(switchSaved(ON)).toBe(true);
-    expect(switchSaved(JSON.stringify({ devtools: { remote_debugging: {} } }))).toBe(false);
-    expect(switchSaved("{")).toBe(false);
-  });
-});
-
 describe("createBrowserConnections", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    return () => void vi.useRealTimers();
+  });
+
   it("opens nothing while remote debugging is off", async () => {
     const browser = fakeBrowser({ listening: false });
     const connections = createBrowserConnections(browser.deps);
@@ -158,14 +152,17 @@ describe("createBrowserConnections", () => {
         .map(({ params }) => params.targetId),
     ).toEqual(["tab-0", "tab-1"]);
     // Unused, it closes, and the browser's banner goes with it.
-    await browser.sockets[0]?.ended;
+    expect(browser.sockets[0]?.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(times.idle);
     expect(browser.sockets[0]?.closed).toBe(true);
   });
 
   it("finds only the tab it opened, by its nonce", async () => {
     const browser = fakeBrowser({ files: { [ACTIVE]: "9222\n/devtools/browser/x", [STATE]: ON } });
     const connections = createBrowserConnections(browser.deps);
-    await connections.readProfile(target, "Default");
+    expect((await connections.readProfile(target, "Default")).ok).toBe(true);
+    const attach = browser.sent.find(({ method }) => method === "Target.attachToTarget");
+    expect(attach?.params).toMatchObject({ targetId: "tab-0" });
     const url = browser.opened[0]?.url ?? "";
     expect(url.startsWith("data:text/html;charset=utf-8,")).toBe(true);
     expect(decodeURIComponent(url)).toContain(
@@ -181,7 +178,9 @@ describe("createBrowserConnections", () => {
       reason: "connectionDeclined",
     });
     const silent = fakeBrowser({ files, answer: "never" });
-    expect(await createBrowserConnections(silent.deps).readProfile(target, "Default")).toEqual({
+    const unanswered = createBrowserConnections(silent.deps).readProfile(target, "Default");
+    await vi.advanceTimersByTimeAsync(times.answer);
+    expect(await unanswered).toEqual({
       ok: false,
       reason: "connectionUnanswered",
     });
@@ -190,7 +189,9 @@ describe("createBrowserConnections", () => {
 
   it("fails when a browser with the switch on never starts listening", async () => {
     const browser = fakeBrowser({ files: { [STATE]: ON }, listening: false });
-    expect(await createBrowserConnections(browser.deps).readProfile(target, "Default")).toEqual({
+    const starting = createBrowserConnections(browser.deps).readProfile(target, "Default");
+    await vi.advanceTimersByTimeAsync(times.startup);
+    expect(await starting).toEqual({
       ok: false,
       reason: "connectionFailed",
     });

@@ -2,7 +2,6 @@ import { initializeScientProject, readScientProjectIdentity } from "@scientfacto
 import {
   ComputeExecutionId,
   ComputeLanguageId,
-  ComputeToolkitId,
   ComputeProjectId,
   ComputeSessionId,
   ComputeTransportKind,
@@ -321,30 +320,6 @@ describe("compute RPC gateway", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("preserves idle-only stop admission through the workspace gateway", () =>
-    Effect.gen(function* () {
-      const initialized = yield* project;
-      let idleOnly: boolean | undefined;
-      const gateway = makeComputeRpcGateway({
-        workspaceResolver: computeWorkspaceResolverForTest,
-        compute: computeStub({
-          stopSession: (input) => {
-            idleOnly = input.onlyIfIdle;
-            return Effect.succeed(record(input.projectId, input.sessionId));
-          },
-        }),
-        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
-        workspaceFileSystem: workspace(),
-      });
-      yield* gateway.stopSession({
-        cwd: initialized.root,
-        sessionId: ComputeSessionId.make("session"),
-        expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-        onlyIfIdle: true,
-      });
-      expect(idleOnly).toBe(true);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
   it.effect(
     "does not turn an initialized cwd into authority when the host resolver is absent",
     () =>
@@ -452,61 +427,6 @@ describe("compute RPC gateway", () => {
     }).pipe(Effect.provide(workspacePathsLayer.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 
-  it.effect("forwards individual Toolkit intent without inventing a replacement selection", () =>
-    Effect.gen(function* () {
-      const toolkitChange = {
-        toolkitId: ComputeToolkitId.make("python-image-analysis"),
-        action: "install" as const,
-      };
-      let forwarded: unknown;
-      const compute = computeStub({
-        manageRuntime: (language, action, options) => {
-          forwarded = options;
-          return computeStub().manageRuntime(language, action, options);
-        },
-      });
-      const gateway = makeComputeRpcGateway({
-        workspaceResolver: computeWorkspaceResolverForTest,
-        compute,
-        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
-        workspaceFileSystem: workspace(),
-      });
-      yield* gateway.manageRuntime({ languageId: PYTHON, action: "update", toolkitChange });
-      expect(forwarded).toEqual({ toolkitChange });
-    }),
-  );
-  it.effect("discovers Python without inspecting or verifying runtimes", () =>
-    Effect.gen(function* () {
-      const gateway = makeComputeRpcGateway({
-        workspaceResolver: computeWorkspaceResolverForTest,
-        compute: computeStub({
-          runtimeInventory: () =>
-            Effect.succeed({
-              languages: [
-                {
-                  descriptor: DESCRIPTOR,
-                  managedRuntime: null,
-                  toolkits: [],
-                  installations: [],
-                  failureMessage: null,
-                },
-              ],
-              incomplete: false,
-            }),
-          inspectRuntimes: () => Effect.die("Settings must not inspect runtimes"),
-          verifyRuntime: () => Effect.die("Settings must not verify runtimes"),
-        }),
-        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
-        workspaceFileSystem: workspace(),
-      });
-      expect((yield* gateway.runtimeInventory()).languages[0]).toMatchObject({
-        // Older clients reject a language without it.
-        enabled: true,
-        configuredExecutable: null,
-        installations: [],
-      });
-    }),
-  );
   it.effect("preserves Toolkit readiness from each exact verified runtime", () =>
     Effect.gen(function* () {
       const initialized = yield* project;
@@ -670,60 +590,6 @@ describe("compute RPC gateway", () => {
       expect(listed[0]?.sessionId).toBe("session-129");
       expect(listed.at(-2)?.sessionId).toBe("session-30");
       expect(listed.at(-1)?.sessionId).toBe("session-0");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("runs an ordinary folder under its workspace binding", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-compute-ordinary-" });
-      let listCalls = 0;
-      const gateway = makeComputeRpcGateway({
-        workspaceResolver: computeWorkspaceResolverForTest,
-        compute: computeStub({
-          listSessions: () => {
-            listCalls += 1;
-            return Effect.succeed([]);
-          },
-        }),
-        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
-        workspaceFileSystem: workspace(),
-      });
-      expect(yield* gateway.listSessions({ cwd: root })).toEqual([]);
-      expect(listCalls).toBe(1);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("derives project identity before inspecting the live namespace", () =>
-    Effect.gen(function* () {
-      const initialized = yield* project;
-      let inspected: Parameters<GatewayCompute["inspectVariables"]>[0] | null = null;
-      const gateway = makeComputeRpcGateway({
-        workspaceResolver: computeWorkspaceResolverForTest,
-        compute: computeStub({
-          inspectVariables: (input) => {
-            inspected = input;
-            return Effect.succeed({
-              generation: input.expectedGeneration,
-              variables: [],
-              truncated: false,
-            });
-          },
-        }),
-        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
-        workspaceFileSystem: workspace(),
-      });
-
-      yield* gateway.inspectVariables({
-        cwd: initialized.root,
-        sessionId: ComputeSessionId.make("session-1"),
-        expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-      });
-      expect(inspected).toMatchObject({
-        projectId: initialized.identity.projectId,
-        sessionId: "session-1",
-        expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
-      });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

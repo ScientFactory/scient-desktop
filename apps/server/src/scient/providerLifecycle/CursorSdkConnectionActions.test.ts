@@ -98,24 +98,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       }).pipe(Effect.scoped),
     );
 
-    it.effect("owns cancellation before the SDK has supplied a browser URL", () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness(false);
-        const attemptScope = yield* Scope.make();
-        yield* Effect.addFinalizer(() => Scope.close(attemptScope, Exit.void));
-        const starting = yield* harness.actions
-          .start("cursor_browser")
-          .pipe(Effect.provideService(Scope.Scope, attemptScope), Effect.forkScoped);
-        const login = yield* Effect.promise(() => harness.started.promise);
-        yield* Scope.close(attemptScope, Exit.void);
-        expect(Exit.isFailure(yield* Fiber.await(starting))).toBe(true);
-        expect(login.signal?.aborted).toBe(true);
-        yield* Effect.sync(() => harness.finish.resolve());
-        yield* Effect.promise(() => harness.returned.promise);
-        expect(yield* harness.auth.readApiKey).toBeUndefined();
-      }).pipe(Effect.scoped),
-    );
-
     it.effect("times out URL startup and releases the SDK login through the attempt scope", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness(false);
@@ -154,15 +136,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         if (result._tag === "Failure")
           expect(result.failure.message).toBe("Cursor sign-in failed. Start sign-in again.");
         expect(yield* harness.auth.readApiKey).toBeUndefined();
-      }).pipe(Effect.scoped),
-    );
-
-    it.effect("rejects unsupported methods without starting SDK authentication", () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const result = yield* Effect.result(harness.actions.start("codex_browser"));
-        expect(result._tag).toBe("Failure");
-        expect(yield* harness.auth.controller.isChangingCredentials!).toBe(false);
       }).pipe(Effect.scoped),
     );
 

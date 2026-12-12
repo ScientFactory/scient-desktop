@@ -87,7 +87,7 @@ require a cosmetic folder migration.
 - [Scientific computing](./user/scientific-computing.md)
 - [Run a MATLAB file](./user/matlab-run-file.md)
 - [Library and Zotero import](./user/sources.md)
-- [Run a server without the desktop app](./user/background-service.md)
+- [Run Scient in the background](./user/background-service.md)
 - [Outside agents (MCP)](./user/outside-agents.md)
 - [Workflows](./user/workflows.md)
 - [MCP servers and skills](./user/tools.md)

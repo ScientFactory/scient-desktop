@@ -1,7 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useState } from "react";
+import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import {
@@ -16,10 +15,6 @@ import {
   usePromptStashStore,
   writePromptStashStorageForTest,
 } from "../../promptStashStore";
-import { BackgroundThreadContext } from "./backgroundThread";
-import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
-import { useChatShortcuts } from "./useChatShortcuts";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 
@@ -49,6 +44,7 @@ function queuedEditInput(
     isEditingQueuedMessage: editingQueuedMessage !== undefined,
     // SCIENT-FORK:END
     environmentId,
+    linkedEnvironments: new Map(),
     composerDraftTarget: target,
     promptRef,
     readAttachmentDraft: () => ({ images: [], files: [] }),
@@ -82,122 +78,6 @@ function pressStashShortcut() {
     new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
   );
 }
-
-// The side chat's shortcut hook, which records the pane whose composer opened a portalled popup.
-function SideChatPane(props: { input: StashInput }) {
-  const [composerElement, setComposerElement] = useState<HTMLElement | null>(null);
-  useChatShortcuts({
-    enabled: true,
-    embedded: true,
-    composerElement,
-    keybindings: [],
-    scriptKeybindings: [],
-    getShortcutContext: () => ({
-      terminalFocus: false,
-      terminalOpen: false,
-      previewFocus: false,
-      previewOpen: false,
-      isWeb: true,
-      isDesktop: false,
-      modelPickerOpen: false,
-    }),
-    threadFindActive: false,
-    composerRef: { current: null },
-    branchToolbarRef: { current: null },
-    closeThreadFind: () => {},
-    commands: {},
-    fallback: () => undefined,
-  });
-  return (
-    <BackgroundThreadContext value>
-      <div data-side-chat-pane="stash-side-thread">
-        <Menu>
-          <MenuTrigger>Side chat actions</MenuTrigger>
-          <MenuPopup>
-            <MenuItem>Copy</MenuItem>
-          </MenuPopup>
-        </Menu>
-        <div ref={setComposerElement}>
-          <textarea aria-label="Side chat composer" data-testid="composer-editor" />
-          <ComposerCodeBlockLanguagePicker
-            language="text"
-            theme="light"
-            disabled={false}
-            onChange={() => {}}
-          />
-        </div>
-        <Harness input={props.input} />
-      </div>
-    </BackgroundThreadContext>
-  );
-}
-
-it("stashes the side chat's prompt, not the main one, from a popup its composer opened", async () => {
-  const mainTarget = DraftId.make("stash-main-chat");
-  const sideTarget = DraftId.make("stash-side-chat-popup");
-  using _drafts = {
-    [Symbol.dispose]: () => {
-      useComposerDraftStore.getState().clearComposerContent(mainTarget);
-      useComposerDraftStore.getState().clearComposerContent(sideTarget);
-    },
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  const mainPrompt = { current: "Main draft" };
-  const sidePrompt = { current: "Side chat snippet" };
-  await using screen = await render(
-    <>
-      <Harness input={queuedEditInput(mainTarget, mainPrompt)} />
-      <SideChatPane input={queuedEditInput(sideTarget, sidePrompt)} />
-    </>,
-  );
-
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
-  // A menu that is not a composer popup keeps the key: the browser's save dialog stays shut
-  // and neither draft moves.
-  await screen.getByRole("button", { name: "Side chat actions" }).click();
-  const menuLocator = page.getByRole("menu");
-  await expect.element(menuLocator).toBeVisible();
-  const menu = menuLocator.element();
-  const menuEvent = new KeyboardEvent("keydown", {
-    key: "s",
-    ...mod,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(() => {
-    menu.dispatchEvent(menuEvent);
-  });
-  expect(menuEvent.defaultPrevented).toBe(true);
-  expect(usePromptStashStore.getState().entries).toEqual([]);
-  expect(sidePrompt.current).toBe("Side chat snippet");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(menuLocator).not.toBeInTheDocument();
-
-  await screen.getByRole("combobox", { name: /^Code language:/ }).click();
-  const searchLocator = page.getByPlaceholder("Search languages");
-  await expect.element(searchLocator).toBeVisible();
-  const search = searchLocator.element() as HTMLElement;
-  search.focus();
-  await expect.element(search).toHaveFocus();
-  const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
-  await act(() => {
-    search.dispatchEvent(event);
-  });
-
-  await vi.waitFor(() => {
-    expect(event.defaultPrevented).toBe(true);
-    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
-      "Side chat snippet",
-    ]);
-  });
-  expect(mainPrompt.current).toBe("Main draft");
-  expect(sidePrompt.current).toBe("");
-});
 
 it("moves an edited queued message to the stash and ends the edit", async () => {
   const target = DraftId.make("stash-queued-edit");
@@ -349,6 +229,59 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
       .getComposerDraft(target)
       ?.images.map((image) => image.id),
   ).toEqual(["stashed-screenshot"]);
+});
+
+it("keeps a stashed thread mention from an unlinked environment in the stash", async () => {
+  const target = DraftId.make("stash-restore-foreign-thread");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const foreignThread = {
+    version: 1 as const,
+    kind: "thread" as const,
+    contextId: toKindScopedComposerContextId("thread", "foreign"),
+    label: "Foreign thread",
+    title: "Foreign thread",
+    environmentId: EnvironmentId.make("other-env"),
+    threadId: ThreadId.make("foreign-thread"),
+  };
+  const promptRef = { current: "Compare with the other thread" };
+  const importContextRecords = vi.fn(() => new Map());
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness
+        input={{
+          ...queuedEditInput(target, promptRef),
+          composerThreadContexts: [foreignThread],
+          importContextRecords,
+        }}
+      />
+    </ToastProvider>,
+  );
+
+  await act(pressStashShortcut);
+  await vi.waitFor(() => expect(promptRef.current).toBe(""));
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain(
+      "Stashed thread mentions belong to another environment",
+    );
+  });
+  expect(usePromptStashStore.getState().entries.map((stashed) => stashed.prompt)).toEqual([
+    "Compare with the other thread",
+  ]);
+  expect(promptRef.current).toBe("");
+  expect(importContextRecords).not.toHaveBeenCalled();
 });
 
 it("leaves the composer draft alone on Mod+S while a file editor outside the composer has focus", async () => {

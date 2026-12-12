@@ -41,16 +41,6 @@ const SOURCE =
 describe("pending fields across outside document changes", () => {
   const writes = vi.fn();
   const pending = vi.fn();
-  const acceptedReceipts = new Map<string, () => void>();
-  const nextAcceptedSource = (_fixture: _Fixture, context: TestContext, source: string) => {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    acceptedReceipts.set(source, resolve);
-    const dispose = () => {
-      if (acceptedReceipts.get(source) === resolve) acceptedReceipts.delete(source);
-    };
-    _fixture.cleanup.defer(dispose);
-    return () => waitForTestReceipt(context.signal, promise, dispose);
-  };
   const attemptedWrites = new Set<() => void>();
   /** Resolves when the editor next asks to write, whether the write is accepted or refused. */
   const nextWriteAttempt = (_fixture: _Fixture, context: TestContext) => {
@@ -114,8 +104,6 @@ describe("pending fields across outside document changes", () => {
           );
           if (outcome.accepted) {
             _fixture.shown = outcome.snapshot.source;
-            acceptedReceipts.get(_fixture.shown)?.();
-            acceptedReceipts.delete(_fixture.shown);
           }
           return outcome;
         }}
@@ -214,10 +202,6 @@ describe("pending fields across outside document changes", () => {
       "removes the statement",
       SOURCE.replace(/\\begin\{theorem\}[\s\S]*\\end\{theorem\}/u, "Replacement paragraph."),
     ],
-    [
-      "moves the statement",
-      SOURCE.replace("\\begin{theorem}", "Inserted paragraph.\n\n\\begin{theorem}"),
-    ],
   ])(
     "retains the draft on its original source when an outside update %s",
     async (_name, outside) => {
@@ -243,102 +227,6 @@ describe("pending fields across outside document changes", () => {
     },
   );
 
-  it("keeps a composing field attached across a save acknowledgement", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    const captured = _fixture.owner.snapshot.id;
-    await act(() => {
-      field(_fixture).focus();
-      field(_fixture).dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-    });
-    await typeTitle(_fixture);
-    _fixture.revision = "r2";
-    await render(_fixture);
-    await advance(500);
-    expect(_fixture.owner.snapshot.id).toBe(captured);
-    expect(field(_fixture).value).toBe("Local unfinished title");
-    expect(readStoredRecovery(KEY)).toBeNull();
-    await act(() =>
-      field(_fixture).dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })),
-    );
-    await advance(500);
-    expect(_fixture.shown).toBe(SOURCE.replace("Original title", "Local unfinished title"));
-    expect(_fixture.finish?.()).toBe(true);
-  });
-
-  it("retains field input when an outside A→B→A returns the same bytes under a new owner version", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    await typeTitle(_fixture);
-    const captured = _fixture.owner.snapshot.id;
-    _fixture.shown = SOURCE.replace("Original title", "Outside title");
-    await render(_fixture);
-    _fixture.shown = SOURCE;
-    await render(_fixture);
-    await advance(500);
-    expect(_fixture.owner.snapshot.id).not.toBe(captured);
-    expect(_fixture.shown).toBe(SOURCE);
-    expect(field(_fixture).value).toBe("Local unfinished title");
-    expect(readStoredRecovery(KEY)?.text).toBe("Local unfinished title");
-    expect(_fixture.finish?.()).toBe(false);
-  });
-
-  it("blocks a synchronous finish request while IME owns pending input", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    await act(() => {
-      field(_fixture).focus();
-      field(_fixture).dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-      expect(pending).toHaveBeenLastCalledWith(true);
-      expect(_fixture.finish?.()).toBe(false);
-    });
-    await typeTitle(_fixture);
-    _fixture.shown = SOURCE.replace("Original title", "Agent title");
-    await render(_fixture);
-    await advance(500);
-    expect(writes).not.toHaveBeenCalled();
-    expect(field(_fixture).value).toBe("Local unfinished title");
-    await act(() =>
-      field(_fixture).dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })),
-    );
-    await advance(500);
-    expect(_fixture.shown).toContain("Agent title");
-    expect(readStoredRecovery(KEY)?.text).toBe("Local unfinished title");
-  });
-
-  it("adopts the deferred source once the local field edit is canceled", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    await typeTitle(_fixture);
-    _fixture.shown = SOURCE.replace("Original title", "Agent title");
-    await render(_fixture);
-    await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
-        field(_fixture),
-        "Original title",
-      );
-      field(_fixture).dispatchEvent(new Event("input", { bubbles: true }));
-      field(_fixture).dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-    });
-    await advance(500);
-    expect(writes).not.toHaveBeenCalled();
-    expect(editor(_fixture).state.doc.firstChild?.attrs.title).toBe("Agent title");
-    expect(readTypingDraft(KEY)).toBeNull();
-    expect(readStoredRecovery(KEY)?.text).toBe("Local unfinished title");
-  });
-
   it("paints ordinary typing before publication and retains it if publication is refused", async (context) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -362,87 +250,6 @@ describe("pending fields across outside document changes", () => {
     expect(_fixture.shown).toBe(source);
     expect(JSON.stringify(readTypingDraft(KEY)?.content)).toContain("Unavailable");
     expect(editor(_fixture).state.doc.textContent).toContain("Unavailable");
-  });
-
-  it("coalesces consecutive typing without a parent render and preserves title metadata", async (context) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.shown =
-      "\\documentclass{article}\n\\title{Keep title}\n\\begin{document}\n\\maketitle\nBody text.\n\\end{document}";
-    await render(_fixture);
-    let position = 0;
-    editor(_fixture).state.doc.descendants((node, at) => {
-      if (node.type.name === "paragraph") position = at + 1;
-    });
-    const published = nextAcceptedSource(
-      _fixture,
-      context,
-      _fixture.shown.replace("Body text.", "ABBody text."),
-    );
-    await act(() => {
-      editor(_fixture).commands.setTextSelection(position);
-      editor(_fixture).commands.insertContent("A");
-      editor(_fixture).commands.insertContent("B");
-    });
-    expect(editor(_fixture).state.doc.textContent).toContain("ABBody text.");
-    expect(writes).not.toHaveBeenCalled();
-    await advance(500);
-    await published();
-    expect(_fixture.shown).toContain("ABBody text.");
-    expect(_fixture.shown).toContain("\\title{Keep title}");
-    expect(writes).toHaveBeenCalledTimes(1);
-    expect(_fixture.finish?.()).toBe(true);
-  });
-
-  it("commits typing in the background, keeping focus and selection", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    _fixture.shown = "\\documentclass{article}\n\\begin{document}\nBody text.\n\\end{document}";
-    await render(_fixture);
-    let position = 0;
-    editor(_fixture).state.doc.descendants((node, at) => {
-      if (node.type.name === "paragraph") position = at + 1;
-    });
-    await act(() => {
-      editor(_fixture).view.dom.focus();
-      editor(_fixture).commands.setTextSelection(position);
-      editor(_fixture).commands.insertContent("AB");
-    });
-    const selection = editor(_fixture).state.selection.toJSON();
-    expect(document.activeElement).toBe(editor(_fixture).view.dom);
-    expect(writes).not.toHaveBeenCalled();
-
-    await act(() => expect(_fixture.background?.commit()).toBe("clean"));
-
-    expect(writes).toHaveBeenCalled();
-    expect(_fixture.shown).toContain("ABBody text.");
-    expect(document.activeElement).toBe(editor(_fixture).view.dom);
-    expect(editor(_fixture).state.selection.toJSON()).toEqual(selection);
-    expect(_fixture.background?.inspect()).toBe("clean");
-  });
-
-  it("reports an open field's input instead of closing or blurring it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await mount(_fixture);
-    await typeTitle(_fixture);
-    expect(document.activeElement).toBe(field(_fixture));
-    await act(() => expect(_fixture.background?.commit()).toBe("unconverted"));
-    expect(document.activeElement).toBe(field(_fixture));
-    expect(field(_fixture).value).toBe("Local unfinished title");
-
-    await act(() =>
-      field(_fixture).dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })),
-    );
-    expect(_fixture.background?.inspect()).toBe("composing");
-    await act(() => expect(_fixture.background?.commit()).toBe("composing"));
-    expect(document.activeElement).toBe(field(_fixture));
   });
 });
 

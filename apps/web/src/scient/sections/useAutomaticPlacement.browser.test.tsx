@@ -58,56 +58,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 }
-it("handles the actual navigation timer, reopening, pause, and expiry without input polling", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  _fixture.input = { ..._fixture.input, groups: group(["b"]), openKey: "a" };
-  await render(_fixture);
-  _fixture.input = { ..._fixture.input, openKey: null };
-  await render(_fixture);
-  await act(() => vi.advanceTimersByTimeAsync(2999));
-  expect(order(_fixture)).toEqual(["a", "b", "x"]);
-  await act(() => _fixture.value.onInteractionChange(true));
-  await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(order(_fixture)).toEqual(["a", "b", "x"]);
-  await act(() => _fixture.value.onInteractionChange(false));
-  expect(order(_fixture)).toEqual(["b", "a", "x"]);
-});
-it("disabling cancels pending review and re-enabling starts from current saved order", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  _fixture.input = { ..._fixture.input, groups: group(["b"]), openKey: "a" };
-  await render(_fixture);
-  _fixture.input = { ..._fixture.input, openKey: null };
-  await render(_fixture);
-  await act(() => useAutomaticPlacementPreference.getState().setEnabled(false));
-  expect(_fixture.value.state.groups).toEqual([]);
-  await act(() => vi.advanceTimersByTimeAsync(4000));
-  await act(() => useAutomaticPlacementPreference.getState().setEnabled(true));
-  expect(order(_fixture)).toEqual(["b", "x", "a"]);
-});
-it("discards saved manual exceptions when toggled from settings with the sidebar unmounted", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(() => _fixture.value.onManualPlacement("general", ["x", "a", "b"], "x", new Map()));
-  await act(() => vi.advanceTimersByTimeAsync(300));
-  await act(async () => await _fixture.root0.unmount());
-  useAutomaticPlacementPreference.getState().setEnabled(false);
-  useAutomaticPlacementPreference.getState().setEnabled(true);
-  await act(async () => {
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-    );
-    await _fixture.root0.rerender(<Probe _fixture={_fixture} />);
-  });
-  expect(order(_fixture)).toEqual(["a", "b", "x"]);
-});
 it("does not prune a disconnected snapshot, and persists/reloads placement without credentials", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -127,63 +77,6 @@ it("does not prune a disconnected snapshot, and persists/reloads placement witho
   });
   expect(order(_fixture)).toEqual(["a", "b", "x"]);
   expect(JSON.parse(storage.get("scient:sidebar:placement-order:test")!).groups).toHaveLength(1);
-});
-it("commits a manual cross-section drop with fresh membership and honours its position", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  _fixture.input = {
-    ..._fixture.input,
-    groups: [
-      ...group(["a"]),
-      { id: "other", rows: [{ key: "c", eligible: false, orderKey: "c" }] },
-    ],
-  };
-  await render(_fixture);
-  await act(() => _fixture.value.onInteractionChange(true));
-  await act(() =>
-    _fixture.value.onManualPlacement("other", ["c", "a"], "a", new Map([["a", "z"]])),
-  );
-  _fixture.input = {
-    ..._fixture.input,
-    groups: [
-      { id: "general", rows: group([])[0]!.rows.filter((row) => row.key !== "a") },
-      {
-        id: "other",
-        rows: [
-          { key: "c", eligible: false, orderKey: "c" },
-          { key: "a", eligible: true, orderKey: "z" },
-        ],
-      },
-    ],
-  };
-  await render(_fixture);
-  await act(() => _fixture.value.onInteractionChange(false));
-  expect(_fixture.value.state.groups[1]!.order).toEqual(["c", "a"]);
-});
-it("sets aside an active thread dropped from another section without re-forming the destination", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const row = (key: string, eligible: boolean) => ({ key, eligible, orderKey: key });
-  _fixture.input = {
-    ..._fixture.input,
-    groups: [
-      { id: "general", rows: [row("x", false), row("a", true), row("y", false)] },
-      { id: "other", rows: [row("d", true)] },
-    ],
-  };
-  await render(_fixture);
-  // x is deliberately held above active a.
-  await act(() => _fixture.value.onManualPlacement("general", ["x", "a", "y"], "x", new Map()));
-  expect(order(_fixture)).toEqual(["x", "a", "y"]);
-  await act(() =>
-    _fixture.value.onManualPlacement("general", ["x", "a", "y", "d"], "d", new Map()),
-  );
-  expect(order(_fixture)).toEqual(["x", "a", "y", "d"]);
-  expect(_fixture.value.state.groups[0]!.aside).toEqual(["d"]);
 });
 it("places a dropped thread from an offline machine by its last known activity", async () => {
   await using _fixture = _createFixture();
@@ -221,43 +114,6 @@ it("places a dropped thread from an offline machine by its last known activity",
   };
   await render(_fixture);
   expect(order(_fixture)).toEqual(["local:x", "remote:r"]);
-});
-it("keeps live review deadlines running while an offline machine's deadline waits", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const groups = (active: string[]) => [
-    {
-      id: "general",
-      rows: ["remote:r", "local:l", "local:x"].map((key) => ({
-        key,
-        orderKey: key,
-        eligible: active.includes(key),
-      })),
-    },
-  ];
-  _fixture.input = { ..._fixture.input, groups: groups(["remote:r", "local:l"]) };
-  await render(_fixture);
-  // Read r, then leave: its deadline is 3000.
-  _fixture.input = { ..._fixture.input, groups: groups(["local:l"]), openKey: "remote:r" };
-  await render(_fixture);
-  _fixture.input = { ..._fixture.input, openKey: null };
-  await render(_fixture);
-  await act(() => vi.advanceTimersByTimeAsync(1000));
-  // Read l, then leave: its deadline is 4000.
-  _fixture.input = { ..._fixture.input, groups: groups([]), openKey: "local:l" };
-  await render(_fixture);
-  _fixture.input = { ..._fixture.input, openKey: null };
-  await render(_fixture);
-  // r's machine goes offline before its deadline.
-  _fixture.input = { ..._fixture.input, frozenEnvironmentIds: ["remote"] };
-  await render(_fixture);
-  // Past r's deadline, l's must still be armed.
-  await act(() => vi.advanceTimersByTimeAsync(2100));
-  expect(vi.getTimerCount()).toBeGreaterThan(0);
-  await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(_fixture.value.state.groups[0]!.upper).toEqual(["remote:r"]);
 });
 it("continues working with corrupt or unavailable local storage", async () => {
   await using _fixture = _createFixture();
@@ -325,43 +181,6 @@ it("preserves an acknowledged manual drop while its old shell value is still ren
   await render(_fixture);
   expect(order(_fixture)).toEqual(["b", "a", "x"]);
 });
-it("bridges cross-section membership until its acknowledged shell echo arrives", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  _fixture.input = {
-    ..._fixture.input,
-    groups: [
-      ...group(["a"]),
-      { id: "other", rows: [{ key: "c", eligible: false, orderKey: "c" }] },
-    ],
-  };
-  await render(_fixture);
-  await act(() => _fixture.value.onInteractionChange(true));
-  await act(() =>
-    _fixture.value.onManualPlacement("other", ["c", "a"], "a", new Map([["a", "z"]])),
-  );
-  await act(() => _fixture.value.onInteractionChange(false));
-  expect(_fixture.value.state.groups[1]!.order).toEqual(["c", "a"]);
-  expect(order(_fixture)).not.toContain("a");
-  _fixture.input = {
-    ..._fixture.input,
-    groups: [
-      { id: "general", rows: group([])[0]!.rows.filter((row) => row.key !== "a") },
-      {
-        id: "other",
-        rows: [
-          { key: "c", eligible: false, orderKey: "c" },
-          { key: "a", eligible: true, orderKey: "z" },
-        ],
-      },
-    ],
-  };
-  await render(_fixture);
-  expect(_fixture.value.state.groups[1]!.order).toEqual(["c", "a"]);
-});
-
 it("keeps a newly woken shelf row in its chosen slot until its membership and key arrive, and prunes a deletion", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

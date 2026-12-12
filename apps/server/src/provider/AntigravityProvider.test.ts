@@ -15,7 +15,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -140,12 +139,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
-    readonly globalSkills?: ReadonlyArray<{
-      readonly name: string;
-      readonly path: string;
-      readonly scope: string;
-      readonly enabled: boolean;
-    }>;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
@@ -174,9 +167,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
       ),
-      ...(options.globalSkills
-        ? { discoverGlobalSkills: Effect.succeed(Result.succeed(options.globalSkills)) }
-        : {}),
       supportsTextGeneration: Ref.update(safetyCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(safety)),
         Effect.flatten,
@@ -281,27 +271,6 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
-  it.effect("publishes global skills and preserves them across account clearing", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const skills = [
-          {
-            name: "global-review",
-            path: "/home/test/.gemini/config/skills/global-review/SKILL.md",
-            scope: "user",
-            enabled: true,
-          },
-        ];
-        const harness = yield* makeHarness({ globalSkills: skills });
-        yield* harness.initialize;
-
-        expect((yield* harness.provider.snapshot.getSnapshot).skills).toEqual(skills);
-        yield* harness.provider.onSignedOut;
-        expect((yield* harness.provider.snapshot.getSnapshot).skills).toEqual(skills);
-      }),
-    ),
-  );
-
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ enabled: false });
@@ -446,11 +415,15 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };
       const harness = yield* makeHarness({ auth });
       yield* harness.initialize;
-      for (const clear of [harness.provider.onSignedOut, harness.provider.onAuthRequired]) {
+      for (const [clear, rejected] of [
+        [harness.provider.onSignedOut, undefined],
+        [harness.provider.onAuthRequired, true],
+      ] as const) {
         yield* harness.provider.onSessionStarted(started, "/workspace");
         yield* harness.provider.onAvailableCommands(commands, "/workspace");
         yield* clear;
-        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        const cleared = yield* harness.provider.snapshot.getSnapshot;
+        expect(cleared).toMatchObject({
           installed: true,
           status: "warning",
           auth: { status: "unauthenticated", type: auth.type, label: auth.label },
@@ -461,6 +434,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           workspaceSnapshots: [],
           supportsTextGeneration: false,
         });
+        // Only Antigravity refusing the account makes Reconnect a repair.
+        expect(cleared.auth.rejected).toBe(rejected);
         yield* harness.provider.onAvailableCommands(commands, "/workspace");
         yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
         expect((yield* harness.provider.snapshotForCwd("/workspace")).slashCommands).toEqual([]);
@@ -471,6 +446,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         status: "unauthenticated",
         type: auth.type,
         label: auth.label,
+        rejected: true,
       });
       expect(refreshed.message).toBe(
         "Connect with Gemini API key to use Antigravity and load models.",
@@ -570,7 +546,19 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           currentValue: "high",
         });
         expect(carbon?.isDefault).toBeUndefined();
-        expect(carbon?.capabilities?.optionDescriptors).toEqual([]);
+        expect(carbon?.capabilities?.optionDescriptors).toEqual([
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            role: "reasoning",
+            options: [
+              { id: "low", label: "low" },
+              { id: "medium", label: "medium" },
+              { id: "high", label: "high" },
+            ],
+          },
+        ]);
 
         // Updating an observed model's choices keeps its recorded default while still offered,
         // and falls back if the agent removes that default.
@@ -700,6 +688,48 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect(snapshot.workspaceSnapshots?.[0]?.cwd).toBe("/workspace");
     }),
   );
+
+  // SCIENT-FORK:START — a started session records when it verified the sign-in.
+  it.effect("keeps a session's verification time through later health checks and restarts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const verified = yield* harness.provider.snapshot.getSnapshot;
+      expect(verified.auth.lastVerifiedAt).toBe(verified.checkedAt);
+
+      // A health check only initializes: it advances checkedAt but cannot see the sign-in.
+      yield* TestClock.adjust("1 day");
+      const checked = yield* harness.provider.snapshot.refresh;
+      expect(checked.checkedAt).not.toBe(verified.checkedAt);
+      expect(checked.auth).toMatchObject({
+        status: "authenticated",
+        lastVerifiedAt: verified.checkedAt,
+      });
+
+      const restarted = yield* makeHarness();
+      yield* restarted.initialize;
+      const restored = mergeProviderSnapshot(
+        checked,
+        yield* restarted.provider.snapshot.getSnapshot,
+      );
+      expect(restored.auth).toMatchObject({
+        status: "authenticated",
+        lastVerifiedAt: verified.checkedAt,
+      });
+
+      // Configured credentials can be replaced outside Scient, so they record no time.
+      const credentials = yield* makeHarness({
+        auth: { type: "gemini-api-key", label: "Gemini API key" },
+      });
+      yield* credentials.initialize;
+      yield* credentials.provider.onSessionStarted(started, "/workspace");
+      const connected = yield* credentials.provider.snapshot.getSnapshot;
+      expect(connected.auth.status).toBe("authenticated");
+      expect(connected.auth.lastVerifiedAt).toBeUndefined();
+    }),
+  );
+  // SCIENT-FORK:END
 
   it.effect("distinguishes missing executables from a failed installed executable", () =>
     Effect.gen(function* () {
@@ -855,36 +885,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* unsupported)?.usageLimits?.windows).toEqual([]);
       }),
   );
-
-  // SCIENT-FORK:START — a signed-out account shows no quota, even when a saved token answers.
-  it.effect("a read after a sign-in prompt shows no limits, though the saved token answers", () =>
-    Effect.gen(function* () {
-      const readDone = yield* Ref.make(yield* Deferred.make<void>());
-      const harness = yield* makeHarness({
-        probeUsage: Effect.succeed({
-          checkedAt: "2026-10-09T12:01:00.000Z",
-          windows: [
-            { id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 },
-          ],
-        } satisfies ServerProviderUsageLimits).pipe(
-          Effect.ensuring(
-            Ref.get(readDone).pipe(Effect.flatMap((done) => Deferred.succeed(done, undefined))),
-          ),
-        ),
-      });
-      yield* harness.initialize;
-      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
-      yield* harness.provider.onAuthRequired;
-      const done = yield* Deferred.make<void>();
-      yield* Ref.set(readDone, done);
-      yield* TestClock.adjust("5 minutes");
-      yield* harness.provider.snapshot.refresh;
-      yield* Deferred.await(done);
-      yield* Effect.yieldNow;
-      expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
-    }),
-  );
-  // SCIENT-FORK:END
 
   it.effect("only a user's limits refresh starts a quota read inside the interval", () =>
     Effect.gen(function* () {

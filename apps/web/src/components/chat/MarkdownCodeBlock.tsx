@@ -26,6 +26,7 @@ import {
   createHighlightCacheKey,
   estimateHighlightedSize,
   extractFenceLanguage,
+  highlighterLanguageOf,
 } from "./MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -76,7 +77,7 @@ export function MarkdownCodeBlockFrame({
       <div
         {...headerProps}
         className={cn(
-          "chat-markdown-codeblock-header flex items-center justify-between gap-2 pt-1.5 pr-1.5 pb-0 pl-3 select-none",
+          "chat-markdown-codeblock-header flex items-center justify-between gap-2 pt-1.5 pe-1.5 pb-0 ps-3 select-none",
           headerProps?.className,
         )}
       >
@@ -228,7 +229,7 @@ export function MarkdownCodeBlock({
   if (diagram) {
     return (
       <div className="my-[0.65rem] border border-transparent" data-language={language}>
-        <div className="flex items-center justify-end gap-0.5 pt-1.5 pr-1.5 select-none">
+        <div className="flex items-center justify-end gap-0.5 pt-1.5 pe-1.5 select-none">
           {viewToggle}
           {copyButton}
         </div>
@@ -309,7 +310,7 @@ export function SuspenseShikiCodeBlock({
 }: SuspenseShikiCodeBlockProps) {
   const [hasStreamed, setHasStreamed] = useState(isStreaming);
   if (isStreaming && !hasStreamed) setHasStreamed(true);
-  const language = extractFenceLanguage(className);
+  const language = highlighterLanguageOf(extractFenceLanguage(className));
   const cacheKey = createHighlightCacheKey(code, language, themeName);
   // Once lines are mounted individually, keep that renderer when streaming
   // finishes so switching to cached HTML cannot clear an existing selection.

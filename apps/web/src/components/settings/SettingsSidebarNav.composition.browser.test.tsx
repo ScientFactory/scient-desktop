@@ -3,11 +3,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
-import {
-  settingsNavGroups,
-  SETTINGS_SECTION_LABELS,
-  type SettingsSearchItem,
-} from "./settingsSearch";
+import { type SettingsSearchItem } from "./settingsSearch";
 
 const THEME_ITEM: SettingsSearchItem = { id: "theme", title: "Theme", to: "/settings/appearance" };
 const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
@@ -56,45 +52,118 @@ it("ignores composing keys in the search", async () => {
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );
+  await expect.element(search).toHaveValue("");
 });
 
-function renderNav() {
-  return render(
+it("keeps the query after opening a result on a wide layout and clears it when narrowed", async () => {
+  const accent: SettingsSearchItem = {
+    id: "theme-accent",
+    title: "Theme accent",
+    to: "/settings/general",
+  };
+  setup([THEME_ITEM, accent]);
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1280, 800);
+  await using screen = await render(
     <SidebarProvider defaultOpen>
       <SettingsSidebarNav pathname="/settings/general" />
     </SidebarProvider>,
     { router: "/settings/general" },
   );
-}
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await search.fill("theme");
 
-it("moves Tab through every settings section", async () => {
+  await page.getByRole("option", { name: /^Theme\s*Appearance/ }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.hash).toBe("theme"));
+  expect(screen.router?.state.location.pathname).toBe("/settings/appearance");
+  await expect.element(search).toHaveValue("theme");
+
+  await page.getByRole("option", { name: /Theme accent/ }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.hash).toBe("theme-accent"));
+  expect(screen.router?.state.location.pathname).toBe("/settings/general");
+  await expect.element(search).toHaveValue("theme");
+
+  await search.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(page.getByRole("option", { name: /Theme accent/ })).not.toBeInTheDocument();
+
+  let documentEscapes = 0;
+  const countEscape = (event: KeyboardEvent) => {
+    if (event.key === "Escape") documentEscapes += 1;
+  };
+  document.addEventListener("keydown", countEscape);
+  using _listener = {
+    [Symbol.dispose]: () => document.removeEventListener("keydown", countEscape),
+  };
+  await search.fill("theme");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(page.getByRole("button", { name: "Clear settings search" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
+  expect(documentEscapes).toBe(0);
+
+  await search.fill("theme");
+  await page.getByRole("option", { name: /Theme accent/ }).click();
+  await page.viewport(640, 800);
+  await expect.element(search).toHaveValue("");
+  await expect.element(page.getByRole("option", { name: /Theme accent/ })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Appearance" })).toBeInTheDocument();
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await search.fill("theme");
+  await expect.element(page.getByRole("option", { name: /Theme accent/ })).toBeVisible();
+});
+
+it("navigates from a section label in the compact search overlay and closes on blank space or Escape", async () => {
   setup();
-  await page.viewport(1280, 800);
-  await using _screen = await renderNav();
-  await userEvent.click(page.getByRole("combobox", { name: "Search settings" }));
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(640, 800);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await expect.element(page.getByRole("combobox", { name: "Search settings" })).toHaveFocus();
 
-  const sections = settingsNavGroups(false, false)
-    .flatMap((group) => group.paths)
-    .map((to) => SETTINGS_SECTION_LABELS[to]);
-  const tabbed: string[] = [];
-  // SCIENT-FORK:START — the active section's page outline (Scient) sits between two sections;
-  // Tab passes through it, and stops counting once focus leaves the section list.
-  const buttons = [...document.querySelectorAll("[data-settings-section]")];
-  let list = buttons[0]?.parentElement ?? null;
-  while (list && !buttons.every((button) => list?.contains(button))) list = list.parentElement;
-  for (let step = 0; step < sections.length * 4 && tabbed.length < buttons.length; step += 1) {
-    await userEvent.tab();
-    const focused = document.activeElement;
-    if (!focused || !list?.contains(focused)) break;
-    const section = focused.closest("[data-settings-section]");
-    if (section && section === focused) tabbed.push(section.textContent ?? "");
-  }
-  // Scient hides Voice & Transcription outside the desktop app and Accounts where the server lacks it.
-  const shown = buttons.map((button) => button.textContent ?? "");
-  expect(sections.filter((label) => !shown.includes(label))).toEqual([
-    "Voice & Transcription",
-    "Accounts & secrets",
-  ]);
-  expect(tabbed).toEqual(shown);
-  // SCIENT-FORK:END
+  await page.getByText("Appearance").click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
+  );
+  await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await page.getByRole("heading", { name: "Agents" }).click();
+  await expect.element(page.getByRole("button", { name: "Search settings" })).toBeVisible();
+
+  let documentEscapes = 0;
+  const countEscape = (event: KeyboardEvent) => {
+    if (event.key === "Escape") documentEscapes += 1;
+  };
+  document.addEventListener("keydown", countEscape);
+  using _listener = {
+    [Symbol.dispose]: () => document.removeEventListener("keydown", countEscape),
+  };
+  const searchButton = page.getByRole("button", { name: "Search settings" });
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await searchButton.click();
+  await search.fill("theme");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(searchButton).toHaveFocus();
+  expect(documentEscapes).toBe(0);
+
+  await page.viewport(1280, 800);
+  await search.click();
+  await userEvent.keyboard("{Escape}");
+  expect(documentEscapes).toBe(1);
 });

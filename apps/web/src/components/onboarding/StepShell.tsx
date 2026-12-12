@@ -19,7 +19,7 @@ export function StepShell({
     <>
       {onBack ? (
         <Button
-          className="mb-5 -ml-2"
+          className="mb-5 -ms-2"
           disabled={backDisabled}
           onClick={onBack}
           size="xs"

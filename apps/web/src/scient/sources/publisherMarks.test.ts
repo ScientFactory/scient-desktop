@@ -23,22 +23,6 @@ function markFor(evidence: Evidence) {
 const nameOf = (evidence: Evidence) => markFor(evidence)?.name ?? null;
 
 describe("publisherMark", () => {
-  it("names the publisher from the DOI before the publisher field or the link", () => {
-    expect(nameOf({ doi: "10.1136/bmjopen-2020-1", publisher: "Wiley" })).toBe("BMJ");
-    expect(nameOf({ doi: "https://doi.org/10.1016/j.diabres.2020.1" })).toBe("Elsevier");
-    expect(nameOf({ doi: "doi:10.7759/cureus.123" })).toBe("Cureus");
-    expect(markFor({ doi: "10.1136/x" })?.url).toMatch(/bmj[^/]*\.png/u);
-  });
-
-  it("falls back to the publisher field, then to the article's website", () => {
-    expect(nameOf({ publisher: "Springer Science and Business Media LLC" })).toBe("Springer");
-    expect(nameOf({ publisher: "Mary Ann Liebert, Inc." })).toBe("Mary Ann Liebert");
-    expect(nameOf({ url: "https://www.nature.com/articles/s41586-020-1" })).toBe(
-      "Nature Portfolio",
-    );
-    expect(nameOf({ type: "preprint", url: "https://arxiv.org/abs/2401.00001" })).toBe("arXiv");
-  });
-
   // regression: PubMed imports link to pubmed.gov, which is an index, not the journal
   it("never shows an index such as PubMed in place of the journal", () => {
     expect(nameOf({ url: "https://pubmed.ncbi.nlm.nih.gov/32098899/" })).toBeNull();

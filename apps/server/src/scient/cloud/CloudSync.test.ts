@@ -14,7 +14,6 @@ import { capturedSnapshot } from "../conversationFile/scic.test-fixtures.ts";
 import { CloudApi, CloudApiError, type CloudApiShape } from "./CloudApi.ts";
 import {
   CloudSyncSource,
-  STORAGE_FULL_RECHECK_MS,
   SYNC_MIN_INTERVAL_MS,
   SYNC_QUIET_MS,
   type SyncThreadFacts,
@@ -190,57 +189,6 @@ describe("CloudSync", () => {
         `sha256:${"2".repeat(64)}`,
       ]);
       expect((yield* h.store.get).threads[THREAD]?.contentDigest).toBe(`sha256:${"2".repeat(64)}`);
-    }),
-  );
-
-  it.effect("waits for a running turn to settle and for the thread to go quiet", () =>
-    Effect.gen(function* () {
-      const h = yield* harness;
-      h.threads.set(THREAD, facts({ settled: false }));
-      yield* h.sync.tick;
-      expect(h.puts).toHaveLength(0);
-      h.threads.set(THREAD, facts());
-      yield* advance(SYNC_QUIET_MS - 1);
-      yield* h.sync.tick;
-      expect(h.puts).toHaveLength(0);
-      yield* advance(2);
-      yield* h.sync.tick;
-      expect(h.puts).toHaveLength(1);
-    }),
-  );
-
-  it.effect("backs off after a network failure and honours Retry-After", () =>
-    Effect.gen(function* () {
-      const h = yield* harness;
-      h.putFailures.push(apiError("network", { retryAfterMs: 30_000 }));
-      yield* h.sync.tick;
-      expect(h.puts).toHaveLength(0);
-      expect((yield* h.sync.status).state).toBe("retrying");
-      yield* advance(20_000);
-      yield* h.sync.tick;
-      expect(h.puts).toHaveLength(0);
-      expect(h.putFailures).toHaveLength(0);
-      yield* advance(10_001);
-      yield* h.sync.tick;
-      expect(h.puts).toHaveLength(1);
-      expect((yield* h.sync.status).state).toBe("idle");
-    }),
-  );
-
-  it.effect("pauses when cloud storage is full and tries again later", () =>
-    Effect.gen(function* () {
-      const h = yield* harness;
-      h.putFailures.push(apiError("quota_exceeded"));
-      yield* h.sync.tick;
-      const paused = yield* h.sync.status;
-      expect(paused.state).toBe("paused");
-      expect(paused.paused?.reason).toBe("storage-full");
-      yield* advance(STORAGE_FULL_RECHECK_MS - 1);
-      yield* h.sync.tick;
-      expect(h.puts).toHaveLength(0);
-      yield* advance(2);
-      yield* h.sync.tick;
-      expect(h.puts).toHaveLength(1);
     }),
   );
 

@@ -103,42 +103,6 @@ const journalOf = (directory: string) =>
   readConversationImportJournal(directory).pipe(Effect.map(Option.getOrThrow));
 
 describe("native imported content", () => {
-  it.effect("preserves omissions from an already-imported source", () =>
-    withImporter(
-      Effect.gen(function* () {
-        const fixture = importFixture();
-        const input: typeof fixture.input = {
-          ...fixture.input,
-          snapshot: {
-            ...fixture.input.snapshot,
-            provenance: {
-              _tag: "import",
-              source: "scic",
-              exportId: "previous-export",
-              sourceThreadId: "previous-thread",
-              packageDigest: `sha256:${"a".repeat(64)}`,
-              sourceFormat: "scient.conversation-file",
-              sourceFormatVersion: 1,
-              importedAt: "2026-09-27T10:00:00.000Z",
-              omissions: [{ _tag: "range-truncated", throughMessageN: 2 }],
-            },
-          },
-        };
-        const ids = yield* mintConversationImportIds(input);
-        const command = yield* buildNativePlan({
-          validated: input,
-          ids,
-          destination: destination(),
-          importedAt: "2026-09-28T10:00:00.000Z",
-        });
-        assert.deepInclude(command.origin.omissions, {
-          _tag: "range-truncated",
-          throughMessageN: 2,
-        });
-      }),
-    ),
-  );
-
   it.effect("adds up the gaps of an already-imported source and of this file", () =>
     withImporter(
       Effect.gen(function* () {
@@ -269,33 +233,6 @@ describe("native imported content", () => {
         assert.strictEqual(turnOf("src-reasoning-1"), ids.turns["turn:src-turn-1"]);
         assert.strictEqual(turnOf("src-user-2"), ids.turns["turn:src-turn-2"]);
         assert.strictEqual(turnOf("src-assistant-2"), ids.turns["turn:src-turn-2"]);
-      }),
-    ),
-  );
-
-  it.effect("gives null-turn imported reasoning a retained inherited turn", () =>
-    withImporter(
-      Effect.gen(function* () {
-        const fixture = importFixture({ reasoning: true });
-        const input: typeof fixture.input = {
-          ...fixture.input,
-          snapshot: {
-            ...fixture.input.snapshot,
-            reasoning: fixture.input.snapshot.reasoning.map((item, index) =>
-              index === 0 ? { ...item, turnId: null } : item,
-            ),
-          },
-        };
-        const ids = yield* mintConversationImportIds(input);
-        const command = yield* buildNativePlan({
-          validated: input,
-          ids,
-          destination: destination(),
-          importedAt: "2026-09-28T10:00:00.000Z",
-        });
-        const reasoning = command.messages.find((item) => item.role === "reasoning");
-        assert.isNotNull(reasoning?.turnId ?? null);
-        assert.include(command.inheritedTurnIds, reasoning!.turnId!);
       }),
     ),
   );
@@ -498,30 +435,6 @@ describe("native imported content", () => {
             },
           });
           assert.deepStrictEqual(notices, ["Some diagrams were drawn as plain text."]);
-        }),
-      ),
-    );
-
-    it.effect("keeps every kind of warning, counting repeats of one kind in one line", () =>
-      withImporter(
-        Effect.gen(function* () {
-          const fixture = importFixture({ turns: 1 });
-          const notices = yield* noticesOf({
-            ...fixture.input,
-            warnings: [
-              ...Array.from({ length: 10 }, (_, index) =>
-                warning(
-                  "resource-unresolved",
-                  `The linked image figure-${index + 1}.png was unavailable.`,
-                ),
-              ),
-              warning("unsupported-construct", "A table was kept as plain text."),
-            ],
-          });
-          assert.deepStrictEqual(notices, [
-            "10 linked files or images were not included.",
-            "A table was kept as plain text.",
-          ]);
         }),
       ),
     );

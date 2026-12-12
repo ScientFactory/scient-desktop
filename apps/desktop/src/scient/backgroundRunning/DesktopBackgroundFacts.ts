@@ -19,7 +19,7 @@ import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
 
 const SUMMARY_INTERVAL = "24 hours";
 /** A requested window not shown by then counts as a failed attempt; the period stays open. */
-export const RETURN_TIMEOUT = "2 minutes";
+const RETURN_TIMEOUT = "2 minutes";
 
 export type ReturnVia = "tray" | "dock" | "second-launch" | "other";
 export type QuitPrompt = "none" | "confirmed" | "cancelled";
@@ -32,7 +32,7 @@ export const CurrentReturnVia = Context.Reference<ReturnVia>(
 );
 
 /** Windowless time, from minutes after a window closes to days left running. */
-export function windowlessBucket(ms: number): string {
+function windowlessBucket(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "unknown";
   if (ms < 60_000) return "under-1m";
   if (ms < 600_000) return "1-10m";

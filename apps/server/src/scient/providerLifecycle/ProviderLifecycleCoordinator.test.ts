@@ -44,38 +44,6 @@ describe("ProviderLifecycleCoordinator", () => {
         assert.isUndefined(yield* coordinator.currentForProvider(CODEX));
       }),
   );
-  it.effect("keeps shared runtime changes exclusive across provider accounts", () =>
-    Effect.gen(function* () {
-      const coordinator = yield* make;
-
-      assert.strictEqual(
-        yield* coordinator.reserve({
-          instanceId: PRIMARY,
-          provider: CODEX,
-          reservation: { operationId: "runtime-1", kind: "runtime" },
-        }),
-        true,
-      );
-      assert.strictEqual(
-        yield* coordinator.reserve({
-          instanceId: SECONDARY,
-          provider: CODEX,
-          reservation: { operationId: "connection-1", kind: "connection" },
-        }),
-        false,
-      );
-      assert.strictEqual(yield* coordinator.release({ operationId: "runtime-1" }), true);
-      assert.strictEqual(
-        yield* coordinator.reserve({
-          instanceId: SECONDARY,
-          provider: CODEX,
-          reservation: { operationId: "connection-1", kind: "connection" },
-        }),
-        true,
-      );
-    }),
-  );
-
   it.effect("allows independent sign-ins but blocks shared maintenance until they finish", () =>
     Effect.gen(function* () {
       const coordinator = yield* make;

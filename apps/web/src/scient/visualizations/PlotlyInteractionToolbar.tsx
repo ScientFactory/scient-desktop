@@ -180,7 +180,7 @@ export function PlotlyInteractionToolbar({
       <span className="hidden text-[10px] text-muted-foreground sm:inline">
         {scrollZoom ? gt`Scroll or pinch to zoom` : gt`Use the tools to zoom or pan`}
       </span>
-      <span className="ml-auto inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-secondary/45 p-0.5">
+      <span className="ms-auto inline-flex items-center gap-0.5 rounded-md border border-border/60 bg-secondary/45 p-0.5">
         {controls}
       </span>
     </div>

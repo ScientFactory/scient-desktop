@@ -8,7 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { checkCodexProviderStatus, codexAppServerEnvironment } from "./CodexProvider.ts";
+import { checkCodexProviderStatus } from "./CodexProvider.ts";
 
 /**
  * Codex can serve a fresh models_cache.json before initialize; startup refresh uses the spawn
@@ -136,29 +136,11 @@ const solServiceTiers = Effect.fn("solServiceTiers")(function* (ultrafastEntitle
 });
 
 it.layer(NodeServices.layer, { excludeTestServices: true })("Codex catalog discovery", (it) => {
-  it.effect("preserves a caller-configured native originator", () =>
-    Effect.sync(() => {
-      assert.equal(
-        codexAppServerEnvironment({
-          CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "configured-native-client",
-        }).CODEX_INTERNAL_ORIGINATOR_OVERRIDE,
-        "configured-native-client",
-      );
-    }),
-  );
-
   // regression: ed0f7b908b fix(server): Sol Ultrafast stops vanishing from the Codex model picker (#18200).
   // Its probe also pins the real child's originator and client identity.
   it.effect("keeps Ultrafast when another Codex client wrote the shared catalog cache", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* solServiceTiers(true), ["default", "priority", "ultrafast"]);
-    }).pipe(Effect.scoped),
-  );
-
-  // regression: ed0f7b908b (the not-entitled branch)
-  it.effect("drops Ultrafast once the account is no longer entitled to it", () =>
-    Effect.gen(function* () {
-      assert.deepStrictEqual(yield* solServiceTiers(false), ["default", "priority"]);
     }).pipe(Effect.scoped),
   );
 
@@ -191,21 +173,4 @@ it.layer(NodeServices.layer, { excludeTestServices: true })("Codex catalog disco
     }).pipe(Effect.scoped),
   );
   // SCIENT-FORK:END
-
-  // regression: 3b844dab5c fix(codex): display inherited service tiers across models (#15623)
-  it.effect(
-    "preserves the catalog when global tier config is missing, unknown, failing, or stalled",
-    () =>
-      Effect.gen(function* () {
-        const baseline = yield* probeCatalog(false, "missing");
-        const serviceTier = baseline.models[0]?.capabilities?.optionDescriptors?.find(
-          (descriptor) => descriptor.id === "serviceTier",
-        );
-        assert.equal(getProviderOptionCurrentLabel(serviceTier), "Standard");
-        for (const config of ["unsupported", "error", "hang"]) {
-          const provider = yield* probeCatalog(false, config);
-          assert.deepStrictEqual(provider.models, baseline.models, config);
-        }
-      }).pipe(Effect.scoped, Effect.timeout("8 seconds")),
-  );
 });

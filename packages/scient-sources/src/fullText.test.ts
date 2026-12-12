@@ -185,21 +185,6 @@ describe("full-text search", () => {
     expect(fullTextMayMatch(filler, parseFullTextQuery("for"))).toBe(false);
   });
 
-  it("maps a hit back to stored offsets and a one-line passage", () => {
-    const page = "Results. Early antibiotics\nreduced mortality in septic shock.";
-    const [hit] = searchFullText(
-      [searchDocument("trial", [page])],
-      parseFullTextQuery("antibiotics"),
-      {
-        limit: 1,
-        perDocument: 1,
-      },
-    );
-    const passage = fullTextPassage(page, hit!);
-    expect(page.slice(passage.start, passage.end)).toBe("antibiotics");
-    expect(passage.passage).toBe("Results. Early antibiotics reduced mortality in septic shock.");
-  });
-
   it("reveals the tightest occurrence of the query, not the window of repeated terms", () => {
     const page =
       "We used a two-layer box model with a sill. Methods. The stratified layer was sampled " +

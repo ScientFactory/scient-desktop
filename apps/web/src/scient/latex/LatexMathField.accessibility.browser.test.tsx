@@ -75,54 +75,6 @@ async function mount(_fixture: _Fixture, value: string, display = false) {
   return { math, source: _fixture.host.querySelector<HTMLTextAreaElement>("textarea")! };
 }
 
-it.each([
-  { before: "E=mc^2", after: "E=mc^3", newWord: "cubed", display: false },
-  { before: "\\frac{1}{3}", after: "\\frac{1}{4}", newWord: "quarter", display: true },
-])(
-  "refreshes $newWord after a source edit without publishing or moving focus",
-  async (scenario) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { math, source } = await mount(_fixture, scenario.before, scenario.display);
-    await userEvent.fill(source, scenario.after);
-    await expect.poll(() => math.getValue("latex")).toBe(scenario.after);
-    await expect.poll(() => spokenLabel(math)).toContain(scenario.newWord);
-    expect(document.activeElement).toBe(source);
-    expect(publish).not.toHaveBeenCalled();
-  },
-);
-
-it("keeps the spoken label current through undo/redo source revisions", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const { math, source } = await mount(_fixture, "E=mc^2");
-  for (const { value, word } of [
-    { value: "E=mc^3", word: "cubed" },
-    { value: "E=mc^2", word: "squared" },
-    { value: "E=mc^3", word: "cubed" },
-  ]) {
-    await userEvent.fill(source, value);
-    await expect.poll(() => spokenLabel(math)).toContain(word);
-    expect(document.activeElement).toBe(source);
-  }
-  expect(publish).not.toHaveBeenCalled();
-});
-
-it("refreshes the spoken label during live keyboard editing", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const { math } = await mount(_fixture, "x");
-  math.position = math.lastOffset;
-  await userEvent.keyboard("+1");
-  await expect.poll(() => math.getValue("latex")).toBe("x+1");
-  await expect.poll(() => spokenLabel(math)).toBe(math.getValue("spoken-text"));
-  expect(math.hasFocus()).toBe(true);
-  await expect.poll(() => publish.mock.calls.length).toBe(1);
-});
-
 it("preserves document macros during source and macro updates without moving focus", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

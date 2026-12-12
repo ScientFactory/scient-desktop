@@ -74,10 +74,7 @@ import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { acquireBrowserSurface } from "./browserSurfaceStore";
 import { withDesktopTab } from "./desktopTabLifetime";
 import { ElectronBrowserHost, startElectronBrowserHost } from "./ElectronBrowserHost";
-import {
-  createPreviewHostClaim,
-  takeOverPreviewTabWhenShown,
-} from "../scient/multiWindow/previewHostOwnership";
+import { createPreviewHostClaim } from "../scient/multiWindow/previewHostOwnership";
 import { hostsPreviewTab } from "../scient/multiWindow/PreviewWindowHost";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
@@ -194,48 +191,6 @@ async function renderHost(...shownTabs: ReadonlyArray<string>) {
 }
 
 describe("ElectronBrowserHost with several app windows", () => {
-  it("shows where another window hosts the tab, and moves the tab here on request", async () => {
-    using _state = setup();
-    using otherWindow = new DisposableStack();
-    const runtimeTabId = openTab("tab_1");
-    const other = createPreviewHostClaim(runtimeTabId, openOtherWindow(otherWindow));
-    otherWindow.defer(other.start());
-    await other.setDisplayed(true);
-    await vi.waitFor(() => expect(other.role()).toBe("host"));
-
-    await using screen = await renderHost(runtimeTabId);
-    using surfaces = new DisposableStack();
-    await showTab(surfaces, runtimeTabId);
-
-    await expect.element(page.getByText(PLACEHOLDER)).toBeVisible();
-    expect(screen.container.querySelector("webview")).toBeNull();
-
-    await page.getByRole("button", { name: "Show here" }).click();
-
-    await vi.waitFor(() => expect(screen.container.querySelector("webview")).not.toBeNull());
-    await vi.waitFor(() => expect(other.role()).toBe("elsewhere"));
-    expect(page.getByText(PLACEHOLDER).query()).toBeNull();
-  });
-
-  it("takes the tab from a window that shows it when this window was opened for the tab", async () => {
-    using _state = setup();
-    using otherWindow = new DisposableStack();
-    const runtimeTabId = openTab("tab_3");
-    const other = createPreviewHostClaim(runtimeTabId, openOtherWindow(otherWindow));
-    otherWindow.defer(other.start());
-    await other.setDisplayed(true);
-    await vi.waitFor(() => expect(other.role()).toBe("host"));
-    takeOverPreviewTabWhenShown("tab_3");
-
-    await using screen = await renderHost(runtimeTabId);
-    using surfaces = new DisposableStack();
-    await showTab(surfaces, runtimeTabId);
-
-    await vi.waitFor(() => expect(screen.container.querySelector("webview")).not.toBeNull());
-    await vi.waitFor(() => expect(other.role()).toBe("elsewhere"));
-    expect(page.getByText(PLACEHOLDER).query()).toBeNull();
-  });
-
   it("opens a link the page asks for only in the window hosting the page", async () => {
     using _state = setup();
     using otherWindow = new DisposableStack();

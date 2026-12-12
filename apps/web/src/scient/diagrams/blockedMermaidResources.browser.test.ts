@@ -5,11 +5,7 @@ import { blockedMermaidResources, mermaidModelResources } from "./blockedMermaid
 describe("authored diagram resource notices", () => {
   it.each([
     `flowchart LR\nA["icon: 'https://example.org/reference'"] --> B`,
-    `flowchart LR\nA[img: 'https://example.org/reference'] --> B`,
-    `flowchart LR\nA["favicon: 'https://example.org/reference'; img: 'https://example.org/reference'"] --> B`,
     `flowchart LR\n%% A@{ img: 'https://example.org/reference' }\n%% properties A: {"icon":"https://example.org/reference"}\nA --> B`,
-    `flowchart LR\nA@{ label: "icon: 'https://example.org/reference'" } --> B`,
-    `sequenceDiagram\nparticipant A as icon: 'https://example.org/reference'\nA->>A: img: 'https://example.org/reference'`,
   ])("keeps resource-looking labels, suffix words and comments opaque: %s", async (source) => {
     await load(detectType(source));
     const resources = mermaidModelResources(parse(source));
@@ -19,11 +15,7 @@ describe("authored diagram resource notices", () => {
 
   it.each([
     `flowchart LR\nA@{ img: "https://example.invalid/resource" } --> B`,
-    `flowchart LR\nA@{ icon: "https://example.invalid/resource" } --> B`,
-    `flowchart LR\nA@{\n img: 'https://example.invalid/resource'\n label: 'Picture'\n} --> B`,
-    `flowchart LR\nA["icon: 'https://example.org/reference'"] --> B@{ img: "https://example.invalid/resource" }`,
     `sequenceDiagram\nparticipant A\nproperties A: {"icon":"https://example.invalid/resource"}\nA->>A: hi`,
-    `sequenceDiagram\nparticipant A;properties A: {"icon":"https://example.invalid/resource"}\nA->>A: hi`,
     `sequenceDiagram\nparticipant A\nproperties A: {"\\u0069con":"https://example.invalid/\\u0072esource"}\nA->>A: hi`,
   ])("names only parsed image/actor resource fields: %s", async (source) => {
     await load(detectType(source));

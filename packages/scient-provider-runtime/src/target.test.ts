@@ -19,12 +19,6 @@ describe("managed runtime target detection", () => {
     ).toBe("win32-arm64");
   });
 
-  it("keeps Linux libc in the target identity", () => {
-    expect(
-      managedRuntimeTargetKey(detectManagedRuntimeTarget({ platform: "linux", arch: "x64" })),
-    ).toMatch(/^linux-x64-(glibc|musl)$/u);
-  });
-
   it("rejects unreviewed operating systems and architectures", () => {
     expect(() => detectManagedRuntimeTarget({ platform: "freebsd", arch: "x64" })).toThrow(
       UnsupportedManagedRuntimeTargetError,

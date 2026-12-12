@@ -5,7 +5,6 @@ import { createMemoryStorage } from "./lib/storage";
 
 import {
   PROMPT_STASH_STORAGE_KEY,
-  MAX_STASH_ENTRIES,
   MAX_STASH_ENTRY_ATTACHMENT_CHARS,
   partitionStashAttachments,
   usePromptStashStore,
@@ -80,22 +79,8 @@ describe("promptStashStore", () => {
 
   afterEach(() => {
     resetPromptStashStore();
-    // SCIENT-FORK:START
   });
 
-  it("refreshes the same recovery entry without evicting an unrelated draft at capacity", () => {
-    const store = usePromptStashStore.getState();
-    for (let index = 0; index < MAX_STASH_ENTRIES; index += 1)
-      store.stashEntry(makeEntry({ id: `entry-${index}` }));
-    const result = store.stashEntry(makeEntry({ id: "entry-1", prompt: "late typing" }));
-    expect(result.written).toBe(true);
-    const entries = usePromptStashStore.getState().entries;
-    expect(entries.find((entry) => entry.id === "entry-0")).toBeDefined();
-    expect(entries.filter((entry) => entry.id === "entry-1").map((entry) => entry.prompt)).toEqual([
-      "late typing",
-    ]);
-    // SCIENT-FORK:END
-  });
   // regression: #4787 stashed prompts were lost when switching providers
   it("distinguishes a memory-only write (written, not durable) from a failed one", () => {
     const store = usePromptStashStore.getState();
@@ -190,6 +175,36 @@ describe("promptStashStore", () => {
           (entry: PromptStashEntry) => entry.id === "encoding-image",
         )?.attachments,
       ).toEqual(finalized);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("drops entries another tab cleared from storage but keeps them when storage cannot be read", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const thisTab = await import("./promptStashStore");
+      thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "kept" }));
+      const getItem = vi.spyOn(sharedStorage, "getItem").mockImplementation(() => {
+        throw new DOMException("denied", "SecurityError");
+      });
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      expect(thisTab.usePromptStashStore.getState().entries.map((entry) => entry.id)).toEqual([
+        "kept",
+      ]);
+      getItem.mockRestore();
+
+      sharedStorage.removeItem(PROMPT_STASH_STORAGE_KEY);
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
+      expect(thisTab.usePromptStashStore.getState().entries).toEqual([]);
+
+      thisTab.usePromptStashStore.getState().stashEntry(makeEntry({ id: "new" }));
+      const saved = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
+      expect(saved.state.entries.map((entry: PromptStashEntry) => entry.id)).toEqual(["new"]);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

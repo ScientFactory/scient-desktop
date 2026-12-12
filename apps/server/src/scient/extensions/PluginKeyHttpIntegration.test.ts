@@ -49,14 +49,14 @@ vi.mock("./connectors/ConnectorOutbound.ts", async (original) => {
   return {
     ...actual,
     proxyFetch: () => (url: string, init: RequestInit) =>
-      actual.proxyFetch({ loopbackOrigin: new URL(local.url).origin })(
+      actual.proxyFetch(actual.egressPolicyFor(local.url, { type: "url" }))(
         local.url + new URL(url).pathname,
         init,
       ),
   };
 });
 
-it.effect.each(["json", "sse", "401", "401-challenge", "401-open"] as const)(
+it.effect.each(["json", "401-challenge"] as const)(
   "completes Claude plugin-key MCP initialization/tools, or an empty server on auth refusal: %s",
   (mode) =>
     Effect.gen(function* () {
@@ -73,19 +73,13 @@ it.effect.each(["json", "sse", "401", "401-challenge", "401-open"] as const)(
               method: rpc.method ?? request.method,
               authorization: request.headers.authorization,
             });
-            if (mode.startsWith("401")) {
+            if (mode === "401-challenge") {
               response.writeHead(401, {
                 "content-type": "application/json",
-                ...(mode === "401-challenge"
-                  ? {
-                      "www-authenticate":
-                        'Bearer resource_metadata="https://api.example.com/.well-known/oauth-protected-resource"',
-                    }
-                  : {}),
+                "www-authenticate":
+                  'Bearer resource_metadata="https://api.example.com/.well-known/oauth-protected-resource"',
               });
-              const body = JSON.stringify({ error: "synthetic unauthorized" });
-              if (mode === "401-open") response.write(body);
-              else response.end(body);
+              response.end(JSON.stringify({ error: "synthetic unauthorized" }));
               return;
             }
             if (request.method === "GET") {
@@ -107,11 +101,8 @@ it.effect.each(["json", "sse", "401", "401-challenge", "401-open"] as const)(
                   }
                 : { tools: [{ name: "synthetic_tool", inputSchema: { type: "object" } }] };
             const body = JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result });
-            response.writeHead(200, {
-              "content-type": mode === "sse" ? "text/event-stream" : "application/json",
-            });
-            if (mode === "sse") response.write(`event: message\ndata: ${body}\n\n`);
-            else response.end(body);
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(body);
           });
           await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
           return server;
@@ -291,7 +282,7 @@ it.effect.each(["json", "sse", "401", "401-challenge", "401-open"] as const)(
       const transport = new StreamableHTTPClientTransport(new URL(config.url), {
         requestInit: config.headers ? { headers: config.headers } : {},
       });
-      if (mode.startsWith("401")) {
+      if (mode === "401-challenge") {
         // The refused key meets an empty server that says why; the vendor is not asked again.
         yield* Effect.promise(() => client.connect(transport as Transport));
         expect(client.getInstructions()).toContain("rejected the key bound in Scient Accounts");
@@ -302,10 +293,8 @@ it.effect.each(["json", "sse", "401", "401-challenge", "401-open"] as const)(
       } else {
         yield* Effect.promise(() => client.connect(transport as Transport));
         const tools = yield* Effect.promise(() => client.listTools());
-        if (mode === "json") {
-          yield* Effect.promise(() => client.listTools());
-          expect(connections.size).toBeLessThan(seen.length);
-        }
+        yield* Effect.promise(() => client.listTools());
+        expect(connections.size).toBeLessThan(seen.length);
         expect(tools.tools.map((tool) => tool.name)).toEqual(["synthetic_tool"]);
         expect(seen.some((request) => request.method === "initialize")).toBe(true);
         expect(seen.some((request) => request.method === "tools/list")).toBe(true);

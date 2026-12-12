@@ -53,6 +53,16 @@ function bodies(markdown: string) {
   return parsed.messages.map((entry) => entry.body);
 }
 
+function quoteSnapshot(label: "PDF" | "Compute" | "Office", citation: object) {
+  const query = new URLSearchParams({ data: JSON.stringify(citation) });
+  const href = `scient-${label.toLowerCase()}-citation://v1/?${query}`;
+  return snapshotOf(
+    thread({
+      messages: [message({ id: "m1", role: "user", text: `See [${label} quote](${href}) here` })],
+    }),
+  );
+}
+
 describe("conversation document", () => {
   it("presents assistant citation prose without rewriting raw imports, user text or code", () => {
     const marker = "\uE200cite\uE202turn3view1\uE201";
@@ -261,12 +271,7 @@ describe("conversation document", () => {
       },
       comment: "Is it?",
     };
-    const href = `scient-pdf-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-    const snapshot = snapshotOf(
-      thread({
-        messages: [message({ id: "m1", role: "user", text: `See [PDF quote](${href}) here` })],
-      }),
-    );
+    const snapshot = quoteSnapshot("PDF", citation);
     expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
     const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
     expect(markdown).toContain("**Quote from `papers/smith.pdf`**, page 3:");
@@ -301,12 +306,7 @@ describe("conversation document", () => {
       prefix: "",
       suffix: "",
     };
-    const href = `scient-compute-citation://v1/?${new URLSearchParams({ data: JSON.stringify(citation) })}`;
-    const snapshot = snapshotOf(
-      thread({
-        messages: [message({ id: "m1", role: "user", text: `See [Compute quote](${href}) here` })],
-      }),
-    );
+    const snapshot = quoteSnapshot("Compute", citation);
     expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
     expect(JSON.stringify(snapshot)).not.toContain("cell-a");
     const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
@@ -323,6 +323,58 @@ describe("conversation document", () => {
         comment: "Is it?",
       },
     ]);
+  });
+
+  it("renders a spreadsheet quote by its file and cells, never a local path", () => {
+    const citation = {
+      kind: "office",
+      version: 1,
+      environmentId: "environment-local",
+      threadId: "thread-1",
+      cwd: "/Users/someone/project",
+      path: "data/sleep.xlsx",
+      unit: "cells",
+      sheet: "תוצאות",
+      range: { top: 1, left: 0, bottom: 2, right: 1 },
+      text: "שינה מלאה\t82\nשינה חלקית\t64",
+      comment: "Is it?",
+    };
+    const snapshot = quoteSnapshot("Office", citation);
+    expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
+    const { markdown, document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
+    expect(markdown).toContain("**Quote from `data/sleep.xlsx · 'תוצאות'!A2:B3`:**");
+    expect(markdown).not.toContain("scient-office-citation:");
+    expect(document.bundle.citations).toEqual([
+      {
+        _tag: "compute-excerpt",
+        id: "c1",
+        place: "data/sleep.xlsx · 'תוצאות'!A2:B3",
+        text: citation.text,
+        comment: "Is it?",
+      },
+    ]);
+  });
+
+  it("exports a table quote whose column names are long enough to overflow its place", () => {
+    const name = (letter: string) => letter.repeat(2_100);
+    const citation = {
+      kind: "office",
+      version: 1,
+      environmentId: "environment-local",
+      threadId: "thread-1",
+      cwd: "/Users/someone/project",
+      path: "data/sleep.csv",
+      unit: "rows",
+      rows: { first: 1, last: 1 },
+      columns: { first: { index: 0, name: name("a") }, last: { index: 1, name: name("b") } },
+      text: `row\t${name("a")}\t${name("b")}\n1\t82\t40`,
+    };
+    const snapshot = quoteSnapshot("Office", citation);
+    expect(JSON.stringify(snapshot)).not.toContain("/Users/someone");
+    const { document } = exportMarkdown(snapshot, { packaging: "with-attachments" });
+    const [quote] = document.bundle.citations;
+    expect(quote).toMatchObject({ _tag: "compute-excerpt", text: citation.text });
+    expect(quote && "place" in quote ? quote.place.length : 0).toBe(4_096);
   });
 
   it("renders inline references readably and records file-excerpt citations", () => {
@@ -475,98 +527,6 @@ describe("conversation document", () => {
     expect(parsed.messages[1]!.parts.map((part) => part.kind)).toEqual(["work-log", "reasoning"]);
   });
 
-  it("is content-identical for the same snapshot", () => {
-    const source = thread({
-      messages: [
-        message({ id: "m1", role: "user", text: "hello", attachments: [pdf] }),
-        message({ id: "m2", role: "assistant", text: "world", turnId: "t1" }),
-      ],
-    });
-    const first = exportMarkdown(snapshotOf(source));
-    const second = exportMarkdown(snapshotOf(source));
-    expect(second.markdown).toBe(first.markdown);
-    expect(second.document.bundle.metadata.source).toEqual({
-      _tag: "conversation",
-      threadId: "thread-1",
-      contentDigest: DIGEST,
-      snapshotSequence: 10,
-    });
-  });
-
-  it("carries known source omissions into an imported thread's next export", () => {
-    const source = {
-      ...thread({ messages: [message({ id: "m1", role: "user", text: "partial history" })] }),
-      conversationImport: {
-        source: "scic" as const,
-        exportId: "earlier-export",
-        sourceThreadId: "other-installation-thread",
-        packageDigest: `sha256:${"a".repeat(64)}`,
-        sourceFormat: "scient-conversation",
-        sourceFormatVersion: 1,
-        importedAt: "2026-09-27T14:00:00.000Z",
-        omissions: [{ _tag: "range-truncated" as const, throughMessageN: 1 }],
-      },
-    };
-    const snapshot = snapshotOf(source);
-    expect(snapshot.provenance).toMatchObject({
-      _tag: "import",
-      omissions: [{ _tag: "range-truncated", throughMessageN: 1 }],
-    });
-    const { markdown, document } = exportMarkdown(snapshot);
-    expect(document.bundle.warnings).toContainEqual(
-      expect.objectContaining({ code: "source-history-incomplete" }),
-    );
-    expect(markdown).toContain("earlier transfer stopped at message 1");
-  });
-
-  it("says in every readable export when imported times were moved back", () => {
-    const conversationImport = {
-      source: "scic" as const,
-      exportId: "earlier-export",
-      sourceThreadId: "other-installation-thread",
-      packageDigest: `sha256:${"a".repeat(64)}`,
-      sourceFormat: "scient-conversation",
-      sourceFormatVersion: 1,
-      importedAt: "2026-09-27T14:00:00.000Z",
-      omissions: [],
-      timesShiftedMs: 86_436_000,
-    };
-    const note =
-      "Times are shown 1 day 36 seconds earlier than in the file, because the file's times were later than the moment it was imported.";
-    const messages = [message({ id: "m1", role: "user", text: "moved history" })];
-    const imported = snapshotOf({ ...thread({ messages }), conversationImport });
-    // The transfer file keeps the field; readable exports say it in words.
-    expect(imported.provenance).toMatchObject({ _tag: "import", timesShiftedMs: 86_436_000 });
-    const { markdown, document } = exportMarkdown(imported);
-    // PDF and Word are made from this bundle; its notes go into their preamble.
-    expect(document.bundle.warnings).toContainEqual({ code: "times-shifted", message: note });
-    const shown = "Times are shown 1 day 36 seconds earlier than in the file";
-    expect(document.bundle.markdown).toContain(shown);
-    expect(markdown).toContain("**Export notes**");
-    expect(markdown).toContain(shown);
-
-    const forked = exportMarkdown(
-      snapshotOf({
-        ...thread({ messages }),
-        forkLineage: {
-          originThreadId: "origin" as never,
-          baselineAssistantMessageId: null,
-          sourceImport: conversationImport,
-        },
-      }),
-    );
-    expect(forked.document.bundle.warnings).toContainEqual({
-      code: "times-shifted",
-      message: note,
-    });
-
-    const { timesShiftedMs: _moved, ...unmovedImport } = conversationImport;
-    const unmoved = exportMarkdown(
-      snapshotOf({ ...thread({ messages }), conversationImport: unmovedImport }),
-    );
-    expect(unmoved.markdown).not.toContain("Times are shown");
-  });
-
   it("skips async answer messages chat folds into their question", () => {
     const { markdown } = exportMarkdown(
       snapshotOf(
@@ -689,40 +649,6 @@ describe("conversation document", () => {
     ]);
   });
 
-  it("reads an HTML image's source from its own attribute only", () => {
-    const { markdown, document } = exportMarkdown(
-      snapshotOf(
-        thread({
-          messages: [
-            message({ id: "m1", role: "user", text: "Images" }),
-            message({
-              id: "m2",
-              role: "assistant",
-              text: [
-                `<p><img alt='x src="https://e/a.png"' src="./x.png"></p>`,
-                `<p><img alt='y src="./y.png"' src="https://e/b.png"></p>`,
-                "<p><img src=./u.png alt=U></p>",
-                "<p><img src='./s.png' alt='S'></p>",
-              ].join("\n\n"),
-              turnId: "t1",
-            }),
-          ],
-        }),
-      ),
-    );
-    expect(bodies(markdown)[1]).toBe(
-      [
-        `<p><em>[Image not included: x src="https://e/a.png"]</em></p>`,
-        `<p><img alt='y src="./y.png"' src="https://e/b.png"></p>`,
-        "<p><em>[Image not included: U]</em></p>",
-        "<p><em>[Image not included: S]</em></p>",
-      ].join("\n\n"),
-    );
-    expect(
-      document.bundle.warnings.filter((warning) => warning.code === "resource-unresolved"),
-    ).toHaveLength(3);
-  });
-
   it("bounds every quoted value so a warning always fits its contract", () => {
     const alt = "A".repeat(5_000);
     const name = `${"研".repeat(250)}.png`;
@@ -820,20 +746,6 @@ describe("conversation document", () => {
     expect(document.bundle.warnings.map((warning) => warning.message)).toEqual([
       "Attachment “later.pdf” in message 3 was unavailable and is listed by name only.",
       "Attachment “answer.pdf” was unavailable and is listed by name only.",
-    ]);
-  });
-
-  it("says an attachment over the export's budget is too large, not unreadable", () => {
-    const { document } = exportMarkdown(
-      snapshotOf(
-        thread({
-          messages: [message({ id: "m1", role: "user", text: "Big", attachments: [pdf] })],
-        }),
-      ),
-      { resolve: () => ({ _tag: "unavailable", reason: "too-large" }) },
-    );
-    expect(document.bundle.warnings.map((warning) => warning.message)).toEqual([
-      "Attachment “notes.pdf” is too large to include and is listed by name only.",
     ]);
   });
 

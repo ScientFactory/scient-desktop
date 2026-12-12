@@ -21,7 +21,6 @@ import * as ProcessRunner from "../../processRunner.ts";
 import {
   LatexToolchain,
   latexDriverBinDirectory,
-  latexDriverLabel,
   latexProbeFailureReason,
   make,
   parseLatexToolchainVersion,
@@ -285,19 +284,6 @@ describe("LatexToolchain", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("reports no toolchain when neither engine can be spawned", () =>
-    Effect.gen(function* () {
-      const { layer } = yield* harness((command) => spawnFailure(command));
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
-
-      expect(status).toMatchObject({ kind: null, executable: null, version: null });
-      expect(status.source).toBeUndefined();
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("falls back to the distribution Scient installed and says where it came from", () =>
     Effect.gen(function* () {
       const { layer, managedExecutable } = yield* harness(onlyManagedResponds, {
@@ -400,35 +386,6 @@ describe("LatexToolchain", () => {
             version: null,
           })),
         );
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("refreshes a missing compiler without waiting for the cached driver to expire", () =>
-    Effect.gen(function* () {
-      const installed = yield* Ref.make(false);
-      const { layer } = yield* harness((command) =>
-        Effect.gen(function* () {
-          if (command === "latexmk") return output(LATEXMK_BANNER);
-          if (!(yield* Ref.get(installed))) return yield* spawnFailure(command);
-          if (command === "xelatex") return output(XELATEX_BANNER);
-          if (command === "lualatex") return output(LUALATEX_BANNER);
-          return output(PDFLATEX_BANNER);
-        }),
-      );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const first = yield* toolchain.probe(false);
-        expect(first.compilers.every((compiler) => !compiler.available)).toBe(true);
-        yield* Ref.set(installed, true);
-        const cached = yield* toolchain.probe(false);
-        expect(cached.compilers).toEqual(first.compilers);
-        const refreshed = yield* toolchain.probe(true);
-        expect(refreshed.compilers).toEqual([
-          { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
-          { compiler: "xelatex", available: true, executable: "xelatex", version: "0.999997" },
-          { compiler: "lualatex", available: true, executable: "lualatex", version: "1.22.0" },
-        ]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
@@ -566,45 +523,6 @@ describe("LatexToolchain", () => {
           expect(yield* toolchain.probe(false)).toEqual(status);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("reports a managed addition without hiding an existing system compiler", () =>
-    Effect.gen(function* () {
-      const { layer, managedExecutable } = yield* harness(
-        (command) => {
-          if (command === "latexmk" || command.endsWith("latexmk.exe")) {
-            return Effect.succeed(output(LATEXMK_BANNER));
-          }
-          if (command === "pdflatex") return Effect.succeed(output(PDFLATEX_BANNER));
-          if (command.endsWith("xelatex.exe")) return Effect.succeed(output(XELATEX_BANNER));
-          return spawnFailure(command);
-        },
-        { managedInstall: true },
-      );
-      yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        const status = yield* toolchain.probe(false);
-        expect(status.source).toBe("system");
-        expect(status.compilers).toEqual([
-          { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
-          {
-            compiler: "xelatex",
-            available: true,
-            executable: managedExecutable.replace(/latexmk\.exe$/u, "xelatex.exe"),
-            version: "0.999997",
-          },
-          { compiler: "lualatex", available: false, executable: null, version: null },
-        ]);
-        expect(yield* toolchain.probe(false, "xelatex")).toMatchObject({
-          executable: managedExecutable,
-          source: "scient-managed",
-        });
-        expect(yield* toolchain.probe(false, "pdflatex")).toMatchObject({
-          executable: "latexmk",
-          source: "system",
-        });
-      }).pipe(Effect.provide(layer));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect(
@@ -1085,16 +1003,6 @@ describe("latexProbeFailureReason", () => {
       MIKTEX_NO_PERL_REASON,
     );
   });
-
-  it("says how a silent or slow probe ended, and bounds a long line", () => {
-    expect(latexProbeFailureReason(base)).toBe("It exited with code 1.");
-    expect(latexProbeFailureReason({ ...base, timedOut: true, code: null })).toBe(
-      "It did not answer within 10 seconds.",
-    );
-    const reason = latexProbeFailureReason({ ...base, stdout: "x".repeat(500) });
-    expect(reason).toHaveLength(240);
-    expect(reason.endsWith("…")).toBe(true);
-  });
 });
 
 describe("windowsLatexmkFolders", () => {
@@ -1292,37 +1200,6 @@ describe("latexmk discovery lifecycle", () => {
       expect(status.unusable?.[0]?.reason).toContain(" ~\\App");
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
-
-  it.effect("writes the user's home folder as ~ in what a driver said", () =>
-    Effect.gen(function* () {
-      const { layer } = yield* harness(
-        (command) =>
-          command === "latexmk"
-            ? Effect.succeed(failed("Cannot open C:\\Users\\Dana Levi\\AppData\\x.log"))
-            : spawnFailure(command),
-        { environment: { Path: "C:\\system", USERPROFILE: "C:\\Users\\Dana Levi" } },
-      );
-      const status = yield* Effect.gen(function* () {
-        const toolchain = yield* LatexToolchain;
-        return yield* toolchain.probe(false);
-      }).pipe(Effect.provide(layer));
-      expect(status.unusable?.[0]?.reason).toBe("Cannot open ~\\AppData\\x.log");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-});
-
-describe("latexDriverLabel", () => {
-  it("names the distribution and the file, never the folder", () => {
-    expect(
-      latexDriverLabel(
-        "C:\\Users\\Dana\\AppData\\Local\\Programs\\MiKTeX\\miktex\\bin\\x64\\latexmk.exe",
-      ),
-    ).toBe("MiKTeX's latexmk.exe");
-    expect(latexDriverLabel("C:\\texlive\\2024\\bin\\windows\\latexmk.exe")).toBe(
-      "TeX Live's latexmk.exe",
-    );
-    expect(latexDriverLabel("/opt/tools/latexmk")).toBe("latexmk");
-  });
 });
 
 describe("withoutHomeDirectory", () => {

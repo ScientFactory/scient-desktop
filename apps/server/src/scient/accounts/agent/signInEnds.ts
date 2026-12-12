@@ -3,6 +3,7 @@ import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { withNeedEnded } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import { AccountsService } from "../AccountsService.ts";
 import type { SignInAttempt } from "./guardedSignIn.ts";
 
@@ -27,6 +28,7 @@ export const recordSignInEnd = Effect.fn("AccountsAgent.recordSignInEnd")(functi
     accountId,
     outcome: Exit.isSuccess(exit) ? signInEndOf(exit.value) : "failed",
     ...(message ? { message: message.slice(0, MESSAGE_LENGTH) } : {}),
+    ...(Exit.isSuccess(exit) && exit.value.siteSaid ? { siteSaid: exit.value.siteSaid } : {}),
     at: DateTime.formatIso(yield* DateTime.now),
   } satisfies AccountSignInEnd;
   yield* (yield* AccountsService).setSignInEnd(end);
@@ -45,7 +47,9 @@ const settleNeedsYou = Effect.fn("AccountsAgent.settleNeedsYou")(function* (
   const accounts = yield* AccountsService;
   const needId = `sign-in:${end.accountId}`;
   if (end.outcome === "signed-in" || end.outcome === "cancelled")
-    return yield* accounts.clearNeedsYou(needId);
+    return yield* accounts
+      .clearNeedsYou(needId)
+      .pipe(withNeedEnded(needId, end.outcome === "signed-in" ? "answered" : "dismissed"));
   if (end.outcome === "failed") return;
   const account = (yield* accounts.snapshot).accounts.find(
     (row) => row.accountId === end.accountId,

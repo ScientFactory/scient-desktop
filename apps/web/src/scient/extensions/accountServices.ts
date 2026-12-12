@@ -15,6 +15,7 @@ import {
   providerAvailable,
   providerLabel,
   providerStoreAudience,
+  scientAgentLoadsCodexPlugin,
   storeInstallTarget,
 } from "./extensionsView";
 
@@ -95,7 +96,7 @@ const claudeConnectors = new Map(
  * The claude.ai connector for a service, from Anthropic's public directory (refreshed by
  * scripts/generate-claude-connectors.mjs). Only a name in that list gets a claude.ai link.
  */
-export function claudeConnectorFor(
+function claudeConnectorFor(
   name: string,
 ): { readonly name: string; readonly page: string } | undefined {
   const key = comparable(name);
@@ -176,7 +177,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     description: msg(
       "Codex and Scient Agent reach Microsoft Teams through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
-    categories: ["most-used", "communication"],
+    categories: ["communication"],
     websiteUrl: "https://teams.microsoft.com",
     chatgptAppId: "connector_246af0940da3457da0e751171dc1ce60",
     claude: claudeConnectorFor("Microsoft Teams"),
@@ -249,6 +250,18 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     websiteUrl: "https://www.figma.com",
     chatgptAppId: "connector_68df038e0ba48191908c8434991bbac2",
     claude: claudeConnectorFor("Figma"),
+  },
+  {
+    id: "capture",
+    name: "Capture",
+    tagline: msg("Record videos and screenshots of what you built"),
+    description: msg(
+      "Codex and Scient Agent reach Capture through OpenAI’s Capture plugin for Codex. It records the app running on this computer as a screenshot or short video, adds captions and privacy masks, and can attach the result to a pull request.",
+    ),
+    categories: ["most-used", "code"],
+    websiteUrl:
+      "https://help.openai.com/en/articles/20001731-capturing-screenshots-and-videos-in-codex",
+    stores: { codex: "capture@openai-curated-remote" },
   },
   {
     id: "zotero",
@@ -701,25 +714,38 @@ function accountServiceRoutesFromInventory(
     };
     const fromStore = (family: StorePluginRoute["family"], id: string | undefined) =>
       id === undefined ? [] : [storeRoute(provider, base, family, id, service, resolve)];
+    const chatgptRoute = (id: string) => ({
+      ...base,
+      family: "chatgpt" as const,
+      page: chatGptServicePage(service, id),
+    });
+    /** Connected, or one step from it: connecting the app in ChatGPT. */
+    const chatgptApp = (
+      chatgpt: ReturnType<typeof chatgptRoute>,
+      connected: boolean,
+    ): AccountAppRoute =>
+      connected
+        ? { ...chatgpt, state: "connected" }
+        : {
+            ...chatgpt,
+            state: "connect",
+            reason: resolve(msg`Connect ${{ service: service.name }} in ChatGPT`),
+          };
     if (provider.driver === "scient") {
       if (appId === undefined) {
         if (service.stores?.claude) return fromStore("claude-store", service.stores.claude);
         // A Codex plugin reaches a Scient Agent that loads Codex's plugins from the same home,
-        // installed through that home's Codex; OpenAI's host-coupled ones never do.
+        // installed through that home's Codex, when that agent loads it at all.
         const codexId = service.stores?.codex;
         const codex =
-          codexId && provider.usesCodexPlugins && !codexId.endsWith("@openai-bundled")
+          codexId && scientAgentLoadsCodexPlugin(provider, codexId)
             ? storeInstallTarget(provider, "codex", providers)
             : undefined;
         return codex && codexId
           ? [storeRoute(codex, base, "codex-store", codexId, service, resolve)]
           : [];
       }
-      const chatgpt = {
-        ...base,
-        family: "chatgpt" as const,
-        page: chatGptServicePage(service, appId),
-      };
+      const chatgpt = chatgptRoute(appId);
       const chatGptSignedIn = (provider.connection?.accounts ?? []).some(
         (account) => account.connected && account.id === "openai-codex",
       );
@@ -749,23 +775,11 @@ function accountServiceRoutesFromInventory(
           },
         ];
       }
-      return [
-        scientHas(provider, service)
-          ? { ...chatgpt, state: "connected" }
-          : {
-              ...chatgpt,
-              state: "connect",
-              reason: resolve(msg`Connect ${{ service: service.name }} in ChatGPT`),
-            },
-      ];
+      return [chatgptApp(chatgpt, scientHas(provider, service))];
     }
     if (provider.driver === "codex") {
       if (appId === undefined) return fromStore("codex-store", service.stores?.codex);
-      const chatgpt = {
-        ...base,
-        family: "chatgpt" as const,
-        page: chatGptServicePage(service, appId),
-      };
+      const chatgpt = chatgptRoute(appId);
       if (provider.auth.status !== "authenticated" || provider.auth.type !== "chatgpt")
         return [
           { ...chatgpt, state: "sign-in", reason: resolve(msg("Sign in to Codex with ChatGPT")) },
@@ -780,15 +794,8 @@ function accountServiceRoutesFromInventory(
           },
         ];
       const email = chatGptEmail(provider);
-      return [
-        app === "on" || (email !== undefined && chatGptAccountsWith.has(email))
-          ? { ...chatgpt, state: "connected" }
-          : {
-              ...chatgpt,
-              state: "connect",
-              reason: resolve(msg`Connect ${{ service: service.name }} in ChatGPT`),
-            },
-      ];
+      const connected = app === "on" || (email !== undefined && chatGptAccountsWith.has(email));
+      return [chatgptApp(chatgpt, connected)];
     }
     // Antigravity's own Marketplace plugin; its sign-in happens the first time a chat uses it.
     if (provider.driver === "antigravity")

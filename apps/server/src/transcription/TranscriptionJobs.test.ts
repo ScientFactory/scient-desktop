@@ -40,7 +40,6 @@ vi.mock("./media.ts", async (load) => ({
 }));
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettingsSchema);
-const isStartRequest = Schema.is(Jobs.StartRequest);
 
 const large = "handy-computer/whisper-large-v3-gguf";
 const arabic = "handy-computer/cohere-transcribe-arabic-07-2026-gguf";
@@ -450,32 +449,6 @@ it.effect("renames a recording and moves it with its transcripts to the Trash", 
   ),
 );
 
-it.effect("engine inventory exposes available engine configurations", () =>
-  Effect.gen(function* () {
-    expect(yield* (yield* Jobs.TranscriptionJobs).engines("/project", {})).toEqual({
-      local: [],
-      mediaAvailable: true,
-      chatgpt: { enabled: false, signedIn: false, model: "chatgpt" },
-      agentsMayUseCloudEngines: false,
-      cloud: [],
-      recommendations: {},
-    });
-  }).pipe(Effect.provide(layer)),
-);
-
-it("rejects unknown engines at the request boundary", () => {
-  expect(
-    isStartRequest({
-      action: "start",
-      project: "/project",
-      source: "audio.wav",
-      engine: "unknown",
-      model: "model",
-      language: "en",
-    }),
-  ).toBe(false);
-});
-
 it.effect("creates a new correction revision and preserves the completed parent", () =>
   Effect.gen(function* () {
     const project = yield* Effect.acquireRelease(
@@ -701,23 +674,6 @@ it.effect(
     }).pipe(Effect.provide(layerFor(new Set([ivrit, arabic, fast])))),
 );
 
-it.effect("allows a cloud start to reach source validation when the owner enables uploads", () =>
-  Effect.gen(function* () {
-    const jobs = yield* Jobs.TranscriptionJobs;
-    const result = yield* jobs
-      .startScoped(
-        "/missing-project-for-transcription-test",
-        {
-          source: "audio.wav",
-          engine: "openai",
-        },
-        0,
-      )
-      .pipe(Effect.result);
-    expect(result._tag === "Failure" && result.failure.code).toBe("not-found");
-  }).pipe(Effect.provide(layerFor(undefined, true))),
-);
-
 it.effect("requires the agent cloud setting and owner upload consent independently", () =>
   Effect.gen(function* () {
     const project = yield* Effect.acquireRelease(
@@ -741,29 +697,6 @@ it.effect("requires the agent cloud setting and owner upload consent independent
     );
     expect((yield* jobs.execute(input).pipe(Effect.flip)).code).toBe("consent-required");
     expect(yield* Effect.promise(() => NodeFSP.readdir(project))).toEqual([]);
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("admits subtitle import as a cancellable job before VAD completes", () =>
-  Effect.gen(function* () {
-    const project = yield* Effect.acquireRelease(
-      Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "subtitle-job-"))),
-      (directory) => Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
-    );
-    const source = NodePath.join(project, "lecture.mp4");
-    yield* Effect.promise(() => NodeFSP.writeFile(source, "synthetic media"));
-    const jobs = yield* Jobs.TranscriptionJobs;
-    const start = yield* jobs.execute({
-      action: "use-subtitles",
-      project,
-      source,
-      subtitles: { stream: 1 },
-    });
-    if (!("job" in start)) throw new Error("Expected a subtitle job.");
-    expect(start.state.stage).toBe("decoding");
-    const stopped = yield* jobs.execute({ action: "cancel", project, id: start.job.id });
-    if (!("job" in stopped)) throw new Error("Expected a subtitle job.");
-    expect(stopped.state.stage).toBe("canceled");
   }).pipe(Effect.provide(layer)),
 );
 

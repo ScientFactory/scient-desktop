@@ -5,7 +5,7 @@ import { markdownPersistenceRegistry } from "../markdownEditor/persistence/markd
 import { readLatexToolchain } from "./client";
 import type { LatexBuildTarget } from "./latexBuildStore";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 /** Read the root and environment capabilities without acquiring another document writer. */
 export function useLatexDocumentCompiler(input: {

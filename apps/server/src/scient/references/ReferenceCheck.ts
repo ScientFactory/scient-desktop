@@ -37,6 +37,7 @@ import { listScientSourceRecords } from "@scientfactory/scient-sources/store";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 
+import { publicationYear } from "../sources/publicationYear.ts";
 import {
   resolveSourceIdentifierBatch,
   verifiableSourceIdentifier,
@@ -128,11 +129,6 @@ const text = (value: string | null | undefined) => {
   return trimmed ? trimmed : null;
 };
 
-const parseYear = (value: string | null | undefined) => {
-  const match = value?.match(/(?:^|\D)(1[5-9]\d{2}|20\d{2}|21\d{2})(?:\D|$)/u);
-  return match?.[1] ? Number(match[1]) : null;
-};
-
 function bibtexFirstAuthor(authors: string | undefined): string | null {
   const first = authors?.split(/\s+and\s+/iu)[0]?.trim();
   if (!first) return null;
@@ -181,7 +177,7 @@ function bibtexSubject(entry: ReferenceEntry, path: string, keyRepeats: boolean)
     claimed: {
       title: text(fields.title),
       firstAuthor: bibtexFirstAuthor(fields.author ?? fields.editor),
-      year: parseYear(fields.year ?? fields.date),
+      year: publicationYear(fields.year ?? fields.date),
       container: text(fields.journal ?? fields.journaltitle ?? fields.booktitle),
       volume: text(fields.volume),
       pages: text(fields.pages),
@@ -347,7 +343,7 @@ function cslClaimed(csl: typeof CslItem.Type): ClaimedReference {
   return {
     title: text(csl.title),
     firstAuthor: text(csl.author?.[0]?.family ?? csl.author?.[0]?.literal),
-    year: issued === undefined ? parseYear(csl.issued?.raw) : parseYear(String(issued)),
+    year: issued === undefined ? publicationYear(csl.issued?.raw) : publicationYear(String(issued)),
     container: text(csl["container-title"]),
     volume: csl.volume === undefined ? null : text(String(csl.volume)),
     pages: text(csl.page),

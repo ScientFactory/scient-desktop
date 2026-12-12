@@ -484,7 +484,7 @@ function AbstractPreview(props: {
         ))}
       </div>
       {canExpand ? (
-        <div className="-ml-1 mt-1 flex items-center gap-1">
+        <div className="-ms-1 mt-1 flex items-center gap-1">
           {mode !== "compact" ? (
             <Button
               type="button"
@@ -546,7 +546,7 @@ function MetadataRefreshConfirmation(props: {
     >
       <PopoverPopup
         anchor={anchor}
-        side="right"
+        side="inline-end"
         align="start"
         sideOffset={8}
         className="w-[18rem] max-w-[calc(100vw-1rem)]"

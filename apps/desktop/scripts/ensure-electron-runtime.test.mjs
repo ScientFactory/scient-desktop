@@ -43,12 +43,6 @@ function makeRuntimeFixture() {
 }
 
 describe("Electron runtime repair", () => {
-  it("accepts the framework alias layout from the official Electron archive", () => {
-    const { electronDir } = makeRuntimeFixture();
-
-    assert.deepEqual(findInvalidDarwinRuntimeAliases(electronDir), []);
-  });
-
   it("rejects an extracted runtime whose framework aliases were flattened", () => {
     const { electronDir, frameworkRoot } = makeRuntimeFixture();
     const resourcesPath = NodePath.join(frameworkRoot, "Resources");

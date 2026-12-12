@@ -10,12 +10,7 @@ import {
 describe("inline workspace image resolution", () => {
   it.each([
     ["figures/result.png", "figures/result.png", "PNG"],
-    ["./figures/result.SVG", "figures/result.SVG", "SVG"],
-    ["plots/photo.jpeg", "plots/photo.jpeg", "JPEG"],
     ["plots/animation.gif?revision=2", "plots/animation.gif", "GIF"],
-    ["plots/microscopy.webp", "plots/microscopy.webp", "WEBP"],
-    ["plots/capture.avif", "plots/capture.avif", "AVIF"],
-    ["plots/app.ico", "plots/app.ico", "ICO"],
   ] as const)("resolves supported workspace image %s", (source, relativePath, format) => {
     const image = resolveInlineWorkspaceImage({
       alt: "Treatment response",

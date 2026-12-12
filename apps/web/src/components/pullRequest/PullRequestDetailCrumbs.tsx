@@ -7,6 +7,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
@@ -45,7 +46,7 @@ function BackButton({ onBack, focusable }: { onBack: () => void; focusable: bool
           variant="ghost-muted"
           {...(focusable ? {} : { tabIndex: -1 })}
           onClick={onBack}
-          className="-ml-1.5"
+          className="-ms-1.5"
           aria-label={gt`Back to this thread's pull requests`}
         >
           <ArrowLeftIcon aria-hidden className="size-3.5" />
@@ -135,7 +136,7 @@ export function PullRequestDetailCrumbs({
   const openLink = useOpenLink(threadRef);
   const ready = detail !== null && toneClassName !== null;
   return (
-    <div className="pl-4 grid h-7 min-w-0 items-center overflow-hidden">
+    <div className="ps-4 grid h-7 min-w-0 items-center overflow-hidden">
       <div
         aria-hidden={condensed}
         inert={condensed}
@@ -162,7 +163,7 @@ export function PullRequestDetailCrumbs({
                       if (event.button === 1)
                         void openLink(repositoryUrl, { event }).catch(console.error);
                     }}
-                    className="min-w-0 cursor-pointer truncate text-left font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    className="min-w-0 cursor-pointer truncate text-start font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                   >
                     {detail.repository}
                   </button>
@@ -211,7 +212,12 @@ export function PullRequestDetailCrumbs({
             />
             <SharedTooltipTrigger
               render={
-                <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
+                <span
+                  className="min-w-0 truncate font-medium text-foreground"
+                  dir={textDirection(detail.title)}
+                >
+                  {detail.title}
+                </span>
               }
               label={detail.title}
             />

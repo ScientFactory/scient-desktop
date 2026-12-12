@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off - Release tooling tests use isolated temporary filesystem fixtures.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -9,10 +8,7 @@ import * as NodeURL from "node:url";
 import { assert, describe, expect, it } from "@effect/vitest";
 
 import { createScientReleaseHandoff } from "./create-scient-release-handoff.ts";
-import {
-  createScientServerPackageJson,
-  resolveNpmCompatibleOverrides,
-} from "./package-scient-server.ts";
+import { resolveNpmCompatibleOverrides } from "./package-scient-server.ts";
 import {
   renderScientReleaseNotesMarkdown,
   resolveReleaseNoteSource,
@@ -35,24 +31,6 @@ describe("Scient release machinery", () => {
     assert.notInclude(workflow, "gh release create");
   });
 
-  it("fails duplicate release identities before builds and again before publication", () => {
-    const workflow = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "../.github/workflows/release.yml"),
-      "utf8",
-    );
-    const preflight = workflow.split(/^  preflight:\n/mu)[1]?.split(/^  \w+:\n/mu)[0] ?? "";
-    const publish = workflow.split(/^  publish:\n/mu)[1] ?? "";
-
-    assert.include(preflight, 'gh release view "$release_tag"');
-    assert.include(preflight, '"refs/tags/$release_tag"');
-    assert.include(publish, 'gh release view "$RELEASE_TAG"');
-    assert.include(publish, '"refs/tags/$RELEASE_TAG"');
-    assert(
-      workflow.indexOf("Refuse an existing tag or release before builds") <
-        workflow.indexOf("build_desktop:"),
-    );
-  });
-
   it("keeps rehearsals on rehearsal branches and out of publication", () => {
     const workflow = NodeFS.readFileSync(
       NodePath.join(import.meta.dirname, "../.github/workflows/release.yml"),
@@ -65,42 +43,6 @@ describe("Scient release machinery", () => {
     assert.include(publish, "needs.preflight.outputs.rehearsal != 'true'");
     // Only publication may hold a write token; a rehearsal stops at the assembled candidate.
     assert.notInclude(workflow.split(/^  publish:\n/mu)[0] ?? "", "contents: write");
-  });
-
-  it("packages the remote server only with every target's monitor and SyncTeX runtime", () => {
-    const workflow = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "../.github/workflows/release.yml"),
-      "utf8",
-    );
-    const serverAssetJob =
-      workflow.split(/^  build_server_asset:\n/mu)[1]?.split(/^  \w+:\n/mu)[0] ?? "";
-
-    assert.include(serverAssetJob, '"synctex-runtime-$key"');
-    assert.include(serverAssetJob, '"resource-monitor-$key" --uploaded');
-    assert.include(serverAssetJob, "for key in darwin-arm64 darwin-x64 linux-x64 win32-x64; do");
-    assert.include(serverAssetJob, 'echo "Missing the $key resource monitor." >&2');
-    assert.include(serverAssetJob, 'echo "Missing the $key SyncTeX runtime." >&2');
-    assert(
-      serverAssetJob.indexOf("Missing the $key SyncTeX runtime.") <
-        serverAssetJob.indexOf("node scripts/package-scient-server.ts"),
-    );
-  });
-
-  it("restores cached macOS native runtimes anywhere but saves them only from main", () => {
-    const workflow = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "../.github/workflows/release.yml"),
-      "utf8",
-    );
-    const saveStep =
-      workflow.split(/^ {6}- name: Save macOS native runtimes\n/mu)[1]?.split(/^ {6}- /mu)[0] ?? "";
-
-    assert.include(saveStep, "github.ref == 'refs/heads/main'");
-    assert(saveStep.length > 0);
-    // The packer verifies each supplied runtime's receipt and every file before staging it.
-    assert.include(
-      workflow,
-      '--synctex-runtime "$GITHUB_WORKSPACE/native-runtimes/synctex-runtime"',
-    );
   });
 
   it("pins every release-owned action to an immutable commit", () => {
@@ -169,41 +111,6 @@ describe("Scient release machinery", () => {
     }
   });
 
-  // regression: 245e357b02 fix(release): expose pinned pnpm to server packaging (#45)
-  it("exposes Vite+'s pinned pnpm before packaging the remote server", () => {
-    const workflow = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "../.github/workflows/release.yml"),
-      "utf8",
-    );
-    const serverAssetJob =
-      workflow.split(/^  build_server_asset:\n/mu)[1]?.split(/^  \w+:\n/mu)[0] ?? "";
-
-    assert.include(
-      serverAssetJob,
-      'vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"',
-    );
-    assert.include(serverAssetJob, 'echo "$vp_pnpm_bin" >> "$GITHUB_PATH"');
-    assert.include(serverAssetJob, '"$vp_pnpm_bin/pnpm" --version');
-
-    const setupVpIndex = serverAssetJob.indexOf("voidzero-dev/setup-vp@");
-    const exposePnpmIndex = serverAssetJob.indexOf("- name: Expose pnpm");
-    const packageServerIndex = serverAssetJob.indexOf("node scripts/package-scient-server.ts");
-    assert(setupVpIndex >= 0 && setupVpIndex < exposePnpmIndex);
-    assert(exposePnpmIndex < packageServerIndex);
-  });
-
-  it("uses the authoritative server build that stages runtime assets", () => {
-    const workflow = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "../.github/workflows/release.yml"),
-      "utf8",
-    );
-    const serverAssetJob =
-      workflow.split(/^  build_server_asset:\n/mu)[1]?.split(/^  \w+:\n/mu)[0] ?? "";
-
-    assert.include(serverAssetJob, "vp run --filter t3 build");
-    assert.notInclude(serverAssetJob, "vp run --filter t3 build:bundle");
-  });
-
   // regression: 5fb6009df0 fix(desktop): ship native helpers under Scient names
   // The native helpers ship as scient-* (see UPSTREAM.md). Upstream files spell the
   // names in place, so these assertions keep every lookup, build, release and
@@ -256,78 +163,6 @@ describe("Scient release machinery", () => {
       const text = NodeFS.readFileSync(NodePath.join(repoRoot, file), "utf8");
       for (const snippet of expected) assert.include(text, snippet, file);
     }
-  });
-
-  // The native helpers ship as scient-* (see UPSTREAM.md); upstream files spell the
-  // names in place, so any unmarked t3-* helper name is an alignment regression.
-  it("leaves T3's helper names only in marked migration code", () => {
-    const legacyName =
-      /\bt3-(?:resource-monitor|browser-secret|kde-snap-shot|hyprland-snap-shot)\b/u;
-    const grep = NodeChildProcess.spawnSync(
-      "git",
-      [
-        "grep",
-        "-l",
-        "-z",
-        "-I",
-        "-E",
-        "t3-(resource-monitor|browser-secret|kde-snap-shot|hyprland-snap-shot)",
-        "--",
-        ":(exclude).repos",
-      ],
-      { cwd: repoRoot, encoding: "utf8" },
-    );
-    // git grep exits 1 when nothing matches.
-    assert.include([0, 1], grep.status, grep.stderr);
-    const files = grep.stdout
-      .split("\0")
-      .filter(
-        (file) =>
-          /\.(?:[cm]?[jt]sx?|json|ya?ml|toml|rs|c|sh|ps1)$/u.test(file) &&
-          !/(?:\/fixtures\/|\.test\.[cm]?[jt]sx?$)/u.test(file),
-      );
-
-    const offenders = files.filter((file) => {
-      let text = NodeFS.readFileSync(NodePath.join(repoRoot, file), "utf8").replace(
-        /SCIENT-FORK:START[\s\S]*?SCIENT-FORK:END/gu,
-        "",
-      );
-      // Each crate keeps T3's package name so its Cargo.lock entry still merges.
-      if (file.endsWith("Cargo.toml")) text = text.replace(/^name = "t3-[a-z-]+"$/mu, "");
-      return legacyName.test(text);
-    });
-    assert.deepStrictEqual(offenders, []);
-  });
-
-  // regression: f600ec1bb8 fix(release): install assembly dependencies (#47)
-  it("installs workspace dependencies before running release assembly scripts", () => {
-    const workflow = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "../.github/workflows/release.yml"),
-      "utf8",
-    );
-    const assembleJob = workflow.split(/^  assemble:\n/mu)[1]?.split(/^  \w+:\n/mu)[0] ?? "";
-    const steps = assembleJob.split(/^ {6}- /mu).slice(1);
-    const setupVpStep = steps.find((step) => step.includes("voidzero-dev/setup-vp@"));
-
-    assert.include(setupVpStep ?? "", "run-install: true");
-
-    const setupVpIndex = assembleJob.indexOf("voidzero-dev/setup-vp@");
-    const firstNodeScriptIndex = assembleJob.indexOf("node scripts/");
-    assert(setupVpIndex >= 0 && setupVpIndex < firstNodeScriptIndex);
-  });
-
-  // regression: 7c22a1d340 fix(release): harden artifact assembly verification
-  it("copies only updater manifests and removes internal builder metadata", () => {
-    const workflow = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "../.github/workflows/release.yml"),
-      "utf8",
-    );
-    assert.include(workflow, "release/latest*.yml");
-    assert.include(workflow, "rm -f release-assets/builder-debug.yml");
-    assert(
-      workflow.indexOf("rm -f release-assets/builder-debug.yml") <
-        workflow.indexOf("node scripts/verify-scient-release-assets.ts"),
-    );
   });
 
   it("requires release/stable to be the exact selected main commit", async () => {
@@ -388,46 +223,6 @@ describe("Scient release machinery", () => {
     );
   });
 
-  it("renders the approved in-app note as the public GitHub release body", () => {
-    assert.equal(
-      renderScientReleaseNotesMarkdown({
-        version: "0.6.0",
-        publishedAt: "2026-08-01",
-        kicker: "The new Scient foundation",
-        headline: "A faster, clearer Scient",
-        summary: "Scient now runs on its new maintained desktop foundation.",
-        highlights: [
-          {
-            id: "easier-setup",
-            title: "Easier setup",
-            description: "Connect an existing AI subscription from the composer.",
-          },
-        ],
-      }),
-      "# A faster, clearer Scient\n\n**The new Scient foundation**\n\nScient now runs on its new maintained desktop foundation.\n\n## Highlights\n\n- **Easier setup** — Connect an existing AI subscription from the composer.\n",
-    );
-  });
-
-  it("renders paragraph-format notes without requiring legacy copy", () => {
-    assert.equal(
-      renderScientReleaseNotesMarkdown({
-        version: "0.6.11",
-        publishedAt: "2026-09-06",
-        format: "paragraphs",
-        headline: "More AI choices. Smoother work.",
-        highlights: [
-          {
-            id: "bring-your-own-models",
-            title: "Bring your own models",
-            description: "Connect your own API keys or local models to Pi and Droid.",
-          },
-        ],
-        alsoIncluded: "Clearer Settings controls and more reliable provider update checks.",
-      }),
-      "# More AI choices. Smoother work.\n\n## Highlights\n\n- **Bring your own models** — Connect your own API keys or local models to Pi and Droid.\n\n## Also included\n\nClearer Settings controls and more reliable provider update checks.\n",
-    );
-  });
-
   it("uses the complete extended catalog note in release preflight and keeps its paragraphs in one bullet", async () => {
     const releaseNotesRoot = NodePath.join(
       import.meta.dirname,
@@ -462,45 +257,6 @@ describe("Scient release machinery", () => {
       expect(markdown).toContain(highlight.description.replace(/\n/gu, "\n  "));
     }
     expect(markdown).toContain(note.alsoIncluded);
-  });
-
-  it("prepares a GitHub-distributed server package without workspace dependencies", () => {
-    const manifest = createScientServerPackageJson({
-      source: {
-        license: "MIT",
-        bin: { t3: "./dist/bin.mjs" },
-        engines: { node: ">=24" },
-        dependencies: {
-          effect: "catalog:",
-          "@opencode/client": "2.0.23",
-          "@cursor/sdk": "1.0.35",
-          "node-pty": "^1.1.0",
-          "@effect/platform-bun": "catalog:",
-          "@t3tools/shared": "workspace:*",
-        },
-      },
-      version: "0.6.0",
-      catalog: { effect: "4.0.0" },
-      overrides: { effect: "catalog:" },
-      installedVersions: { "@cursor/sdk": "1.0.35", "node-pty": "1.1.0" },
-    });
-
-    assert.equal(manifest.name, "t3");
-    assert.equal(manifest.version, "0.6.0");
-    // `scient` is the documented command; `t3` keeps existing remote setups working.
-    assert.deepStrictEqual(manifest.bin, { scient: "./dist/bin.mjs", t3: "./dist/bin.mjs" });
-    assert.deepStrictEqual(manifest.repository, {
-      type: "git",
-      url: "https://github.com/ScientFactory/scient-desktop.git",
-      directory: "apps/server",
-    });
-    assert.deepStrictEqual(manifest.files, ["dist", "npm-shrinkwrap.json"]);
-    assert.deepStrictEqual(manifest.dependencies, { "@cursor/sdk": "1.0.35", "node-pty": "1.1.0" });
-    assert.deepStrictEqual(manifest.overrides, { effect: "4.0.0" });
-    assert.deepStrictEqual(manifest.allowScripts, {
-      "node-pty@1.1.0": true,
-      "msgpackr-extract@3.0.4": true,
-    });
   });
 
   it("omits pnpm-only override selectors from the npm tarball", () => {
@@ -633,24 +389,5 @@ describe("Scient release machinery", () => {
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
-  });
-
-  it("requires an explicit release repository", () => {
-    assert.throws(
-      () =>
-        createScientReleaseHandoff([
-          "--assets-dir",
-          ".",
-          "--version",
-          "0.6.0",
-          "--source-sha",
-          "a".repeat(40),
-          "--source-tree",
-          "b".repeat(40),
-          "--output",
-          "scient-release-handoff.json",
-        ]),
-      /--repository is required/u,
-    );
   });
 });

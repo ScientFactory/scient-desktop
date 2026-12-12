@@ -490,6 +490,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsProfileRetire]: "accounts",
   [WS_METHODS.accountsSessionsSeen]: "accounts",
   [WS_METHODS.accountsKeepTyped]: "accounts",
+  [WS_METHODS.accountsTabCode]: "accounts",
   [WS_METHODS.accountsSessionsQualify]: "accounts",
   [WS_METHODS.accountsSessionsReceive]: "accounts",
   [WS_METHODS.accountsSessionsApplied]: "accounts",

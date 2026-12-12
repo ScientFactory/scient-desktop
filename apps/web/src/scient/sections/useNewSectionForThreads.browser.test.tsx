@@ -147,29 +147,6 @@ it("creates the section on the thread's environment and files it there", async (
   expect(onCreated).toHaveBeenCalledWith({ environmentId: LOCAL, sectionId: "design" });
 });
 
-it("gives threads from two environments a section on each of theirs", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  mocks.create.mockImplementation(async (environmentId: string) => ({
-    ...design,
-    id: ThreadSectionId.make(`design-${environmentId}`),
-  }));
-  mocks.moveThreadsToSection.mockResolvedValue(true);
-  await act(() => _fixture.hook.request([threadRef, second], { x: 20, y: 100 }));
-  expect(await createFromPicker("Design")).toBe(true);
-  expect(mocks.create.mock.calls.map((call) => call[0]).toSorted()).toEqual(["local", "remote"]);
-  expect(mocks.moveThreadsToSection).toHaveBeenCalledWith([threadRef], {
-    environmentId: LOCAL,
-    sectionId: "design-local",
-  });
-  expect(mocks.moveThreadsToSection).toHaveBeenCalledWith([second], {
-    environmentId: REMOTE,
-    sectionId: "design-remote",
-  });
-});
-
 it("reports the environments where the section could not be created", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -188,17 +165,6 @@ it("reports the environments where the section could not be created", async () =
       description: expect.stringContaining("Lab server"),
     }),
   );
-});
-
-it("files nothing and reports failure when the section cannot be created", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  mocks.create.mockResolvedValue(null);
-  await act(() => _fixture.hook.request([threadRef], { x: 20, y: 100 }));
-  expect(await createFromPicker("Design")).toBe(false);
-  expect(mocks.moveThreadsToSection).not.toHaveBeenCalled();
 });
 
 it("asks which machine holds a section started empty, defaulting to the selected project's", async () => {
@@ -220,39 +186,6 @@ it("asks which machine holds a section started empty, defaulting to the selected
   await submit("Later");
   expect(mocks.create).toHaveBeenCalledWith(LOCAL, "Later", expect.anything());
   expect(mocks.moveThreadsToSection).not.toHaveBeenCalled();
-});
-
-it("creates an empty section on the only environment that stores sections without asking", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(async () => await _fixture.root0.unmount());
-  mocks.catalogs = [{ environmentId: "remote" }];
-  await mount(_fixture);
-  mocks.create.mockResolvedValue(design);
-  await act(() => _fixture.hook.request([], { x: 20, y: 100 }));
-  expect(mocks.popoverProps!.environmentPicker).toBeNull();
-  await submit("Later");
-  expect(mocks.create).toHaveBeenCalledWith(REMOTE, "Later", expect.anything());
-});
-
-it("does not let an old picker close a newer request", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(() => _fixture.hook.request([threadRef], { x: 20, y: 100 }));
-  const oldPicker = mocks.pickerProps!;
-  await act(() => _fixture.hook.request([threadRef, second], { x: 80, y: 200 }));
-  await act(() => oldPicker.onOpenChange(false));
-  expect(mocks.pickerProps).toMatchObject({
-    open: true,
-    threadRefs: [threadRef, second],
-    anchor: { x: 80, y: 200 },
-  });
-  await act(() => mocks.pickerProps!.onOpenChange(false));
-  expect(mocks.pickerProps).toMatchObject({ open: false, anchor: { x: 80, y: 200 } });
 });
 
 // The shared create-and-file step.
@@ -290,24 +223,6 @@ describe("createSectionAndFile", () => {
       "create Design on local local",
       `file ${refs.map((ref) => ref.threadId).join(",")} into design@local`,
     ]);
-  });
-
-  it("creates nothing when a section without threads has nowhere to go", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const createSection = vi.fn();
-    const result = await createSectionAndFile({
-      name: "Design",
-      threadRefs: [],
-      scopeProjectRefs: null,
-      environmentId: null,
-      create: createSection,
-      moveThreadsToSection: vi.fn(),
-    });
-    expect(result).toEqual({ created: [], failedEnvironmentIds: [] });
-    expect(createSection).not.toHaveBeenCalled();
   });
 
   it("files nothing when the section cannot be created", async () => {

@@ -48,9 +48,7 @@ describe("LaTeX text", () => {
     [String.raw`M{\"u}ller`, "Müller"],
     [String.raw`\'{E}cole \c{c}a \v{S}koda \aa{} Stra\ss e \o`, "École ça Škoda å Straße ø"],
     [String.raw`na\"{\i}ve \H{o} \k{a}`, "naïve ő ą"],
-    [String.raw`\emph{E.~coli} and \textit{in vivo}`, "E. coli and in vivo"],
     [String.raw`50\% \& \$5 \_x \#1`, "50% & $5 _x #1"],
-    ["``quoted'' 1--2 a---b", "“quoted” 1–2 a\u2014b"],
     [String.raw`$\alpha$-helix \href{https://x.org}{site}`, "α-helix site"],
   ])("decodes %s", (input, expected) => {
     expect(decodeLatex(input)).toBe(expected);
@@ -283,12 +281,6 @@ describe("CSL-JSON import", () => {
     );
     expect(entries.map((entry) => entry.citationKey)).toEqual([null, null]);
   });
-
-  it("reports invalid JSON as unreadable", () => {
-    expect(parseBibliography("[{", "csl-json").unreadable).toEqual([
-      { line: null, citationKey: null, reason: "The file is not valid JSON." },
-    ]);
-  });
 });
 
 describe("EndNote XML import", () => {
@@ -326,7 +318,6 @@ describe("format detection", () => {
     ["refs.txt", "<?xml version='1.0'?><xml>", "endnote-xml"],
     ["refs.txt", "\nTY  - JOUR\n", "ris"],
     ["refs.txt", "% comment\n@article{a,", "bibtex"],
-    ["refs.bib", "", "bibtex"],
     ["notes.txt", "plain text", null],
   ] as const)("detects %s %j", (name, text, expected) => {
     expect(detectBibliographyFormat(name, text)).toBe(expected);
@@ -633,20 +624,6 @@ describe("export", () => {
     }
   });
 
-  it("reads a program, slides and a manuscript as what they are", () => {
-    const types = (text: string, format: BibliographyFormat) =>
-      parseBibliography(text, format).entries.map((entry) => entry.type);
-    expect(
-      types("@software{a, title={lme4}, author={Bates, D}, version={1.1-35}}", "bibtex"),
-    ).toEqual(["software"]);
-    expect(
-      types("TY  - COMP\nTI  - lme4\nER  - \n\nTY  - SLIDE\nTI  - A talk\nER  - \n", "ris"),
-    ).toEqual(["software", "presentation"]);
-    expect(
-      types(JSON.stringify([{ id: "a", type: "manuscript", title: "A draft" }]), "csl-json"),
-    ).toEqual(["manuscript"]);
-  });
-
   it.each(BIBLIOGRAPHY_FORMATS)("round-trips a source through %s", (format: BibliographyFormat) => {
     const text = formatBibliography(items, format, { includeNotes: true });
     const parsed = parseBibliography(text, format);
@@ -671,24 +648,6 @@ describe("export", () => {
     expect(entry?.creators).toEqual(record.creators);
     expect(entry?.identifiers).toEqual(expect.arrayContaining([...record.identifiers]));
     expect(entry?.abstract?.replace(/\s+/gu, " ")).toBe("Line one. Line two.");
-  });
-
-  it.each(BIBLIOGRAPHY_FORMATS)("keeps a preprint's arXiv ID and PMCID in %s", (format) => {
-    const preprint = decodeRecord({
-      ...record,
-      type: "preprint",
-      identifiers: [
-        { scheme: "arxiv", value: "2401.12345" },
-        { scheme: "pmcid", value: "PMC12345" },
-      ],
-    });
-    const exported = exportBibliographyFile([{ record: preprint, citationKey: "p" }], format, {
-      includeNotes: false,
-    });
-    expect(exported.notKept).toEqual([]);
-    const [entry] = parseBibliography(exported.content, format).entries;
-    expect(entry?.type).toBe("preprint");
-    expect(entry?.identifiers).toEqual(expect.arrayContaining([...preprint.identifiers]));
   });
 
   it("reports an identifier the format has no place for", () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from "~/lib/utils";
+import { createIndexedDbConnection } from "~/scient/storage/indexedDbConnection";
 
 /**
  * The person's own LaTeX templates, kept on this device in every project:
@@ -22,43 +23,33 @@ const DATABASE = "scient-document-templates";
 const STORE = "templates";
 const CHANNEL = "scient-document-templates";
 
-let database: Promise<IDBDatabase> | undefined;
-function db(): Promise<IDBDatabase> {
-  return (database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
-    request.addEventListener("upgradeneeded", () => {
-      if (!request.result.objectStoreNames.contains(STORE))
-        request.result.createObjectStore(STORE, { keyPath: "id" });
-    });
-    request.addEventListener("success", () => {
-      request.result.addEventListener("versionchange", () => request.result.close());
-      resolve(request.result);
-    });
-    request.addEventListener("error", () => {
-      database = undefined;
-      reject(request.error);
-    });
-    request.addEventListener("blocked", () => {
-      database = undefined;
-      reject(new Error("Close older Scient windows and reload to use your templates."));
-    });
-  }));
+const database = createIndexedDbConnection({
+  name: DATABASE,
+  version: 1,
+  upgrade: (open) => {
+    if (!open.objectStoreNames.contains(STORE)) open.createObjectStore(STORE, { keyPath: "id" });
+  },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- same English text the hand-written open threw before; translating it is a separate change
+  blockedMessage: "Close older Scient windows and reload to use your templates.",
+});
+
+/** Settles when the transaction commits, with what `result` then returns. */
+function committed<T>(transaction: IDBTransaction, result: () => T): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    transaction.addEventListener("complete", () => resolve(result()));
+    transaction.addEventListener("error", () => reject(transaction.error));
+    transaction.addEventListener("abort", () => reject(transaction.error));
+  });
 }
 
 function run<T>(
   mode: IDBTransactionMode,
   work: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
-  return db().then(
-    (open) =>
-      new Promise<T>((resolve, reject) => {
-        const transaction = open.transaction(STORE, mode);
-        const request = work(transaction.objectStore(STORE));
-        transaction.addEventListener("complete", () => resolve(request.result));
-        transaction.addEventListener("error", () => reject(transaction.error));
-        transaction.addEventListener("abort", () => reject(transaction.error));
-      }),
-  );
+  return database.transaction(STORE, mode, (transaction) => {
+    const request = work(transaction.objectStore(STORE));
+    return committed(transaction, () => request.result);
+  });
 }
 
 let templates: readonly UserTemplate[] = [];
@@ -126,9 +117,7 @@ export const userTemplates = {
    * window's older copy.
    */
   async rename(id: string, name: string): Promise<void> {
-    const open = await db();
-    const renamed = await new Promise<UserTemplate | null>((resolve, reject) => {
-      const transaction = open.transaction(STORE, "readwrite");
+    const renamed = await database.transaction(STORE, "readwrite", (transaction) => {
       const store = transaction.objectStore(STORE);
       let result: UserTemplate | null = null;
       const read = store.get(id) as IDBRequest<UserTemplate | undefined>;
@@ -137,9 +126,7 @@ export const userTemplates = {
         result = { ...read.result, name, updatedAt: Date.now() };
         store.put(result);
       });
-      transaction.addEventListener("complete", () => resolve(result));
-      transaction.addEventListener("error", () => reject(transaction.error));
-      transaction.addEventListener("abort", () => reject(transaction.error));
+      return committed(transaction, () => result);
     });
     if (!renamed) return;
     settle([...templates.filter((entry) => entry.id !== id), renamed]);

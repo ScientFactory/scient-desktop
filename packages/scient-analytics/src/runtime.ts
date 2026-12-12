@@ -116,6 +116,7 @@ export function createAnalyticsRuntime(options: AnalyticsRuntimeOptions): Analyt
   let nextRequestId = 1;
   const queue: AnalyticsEventDraft[] = [];
   const inFlight = new Map<number, ReadonlyArray<AnalyticsEventDraft>>();
+  const startupWaiters = new Set<() => void>();
   const ingestions = new Map<number, (persisted: boolean) => void>();
   const requests = new Map<
     number,
@@ -127,6 +128,25 @@ export function createAnalyticsRuntime(options: AnalyticsRuntimeOptions): Analyt
 
   const bufferedCount = () =>
     queue.length + [...inFlight.values()].reduce((count, batch) => count + batch.length, 0);
+
+  const wakeStartupWaiters = () => {
+    for (const wake of startupWaiters) wake();
+  };
+
+  /** Waits, at most `controlTimeoutMs`, until the worker is ready or analytics stops. */
+  const waitForStartup = (): Promise<void> => {
+    if (ready || !available) return Promise.resolve();
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        startupWaiters.delete(wake);
+        resolve();
+      };
+      const timer = setTimeout(wake, controlTimeoutMs);
+      timer.unref();
+      startupWaiters.add(wake);
+    });
+  };
 
   const settleRequests = () => {
     for (const request of requests.values()) {
@@ -149,6 +169,7 @@ export function createAnalyticsRuntime(options: AnalyticsRuntimeOptions): Analyt
     for (const settle of ingestions.values()) settle(false);
     ingestions.clear();
     settleRequests();
+    wakeStartupWaiters();
   };
 
   const post = (command: AnalyticsWorkerCommand): boolean => {
@@ -212,6 +233,7 @@ export function createAnalyticsRuntime(options: AnalyticsRuntimeOptions): Analyt
       case "ready":
         ready = true;
         drain();
+        wakeStartupWaiters();
         return;
       case "diagnostics":
         record("app.diagnostics", {
@@ -318,7 +340,7 @@ export function createAnalyticsRuntime(options: AnalyticsRuntimeOptions): Analyt
     if (closed || !available) return false;
     const drafts = events.flatMap((event) => recordedDraft(event) ?? []);
     if (drafts.length === 0) return true;
-    await waitForCondition(() => ready || !available, Date.now() + controlTimeoutMs);
+    await waitForStartup();
     if (!ready || !available || closed) return false;
     const batchId = nextBatchId++;
     return new Promise((resolve) => {
@@ -349,7 +371,7 @@ export function createAnalyticsRuntime(options: AnalyticsRuntimeOptions): Analyt
     ingest,
     flush: async () => {
       if (closed || !available) return 0;
-      await waitForCondition(() => ready || !available, Date.now() + controlTimeoutMs);
+      await waitForStartup();
       if (!ready || !available) return 0;
       drain();
       return (
@@ -361,7 +383,7 @@ export function createAnalyticsRuntime(options: AnalyticsRuntimeOptions): Analyt
     },
     pendingCount: async () => {
       if (closed || !available) return bufferedCount();
-      await waitForCondition(() => ready || !available, Date.now() + controlTimeoutMs);
+      await waitForStartup();
       if (!ready || !available) return bufferedCount();
       drain();
       return (

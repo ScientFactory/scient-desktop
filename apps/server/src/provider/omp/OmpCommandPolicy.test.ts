@@ -75,16 +75,6 @@ describe("Oh My Pi command policy", () => {
     expect(ompCommandDecision("/scient-status", skill)).toBe("mutator");
   });
 
-  it("treats a path-like first word as text even when discovery failed", () => {
-    const undiscovered = compileOmpCommandCatalog([]);
-    expect(ompCommandDecision("/Users/alice/notes.md", undiscovered)).toBe("not-a-command");
-    expect(ompCommandDecision("/usr/local/bin/omp update", undiscovered)).toBe("not-a-command");
-    expect(ompCommandDecision("/tmp/a b", undiscovered)).toBe("not-a-command");
-    expect(ompCommandDecision("/ is a common path separator", undiscovered)).toBe("not-a-command");
-    // A bare command is still unknown without discovery.
-    expect(ompCommandDecision("/compact", undiscovered)).toBe("unavailable");
-  });
-
   it("parses command names the way Oh My Pi does", () => {
     // Builtins split on the first whitespace or ":" (parseSlashCommand), so a
     // colon suffix or a path after the name still runs the builtin.

@@ -418,7 +418,7 @@ export function RecentChangesDialog(props: {
                       ) : null}
                     </div>
                     {state ? (
-                      <span className="max-w-56 shrink-0 text-right text-xs break-words text-muted-foreground">
+                      <span className="max-w-56 shrink-0 text-end text-xs break-words text-muted-foreground">
                         {state}
                       </span>
                     ) : offered.always || props.canChange ? (

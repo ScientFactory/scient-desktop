@@ -463,7 +463,7 @@ export function SyncedFolderMark(props: { readonly Mark: Icon; readonly dot: str
       {props.dot ? (
         <span
           className={cn(
-            "pointer-events-none absolute -left-0.5 -top-0.5 size-2 rounded-full ring-2 ring-background",
+            "pointer-events-none absolute -start-0.5 -top-0.5 size-2 rounded-full ring-2 ring-background",
             props.dot,
           )}
           aria-hidden

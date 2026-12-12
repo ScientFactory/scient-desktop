@@ -54,3 +54,16 @@ export function detectManagedRuntimeTarget(input: {
 export function managedRuntimeTargetKey(target: ManagedRuntimeTarget): string {
   return `${target.platform}-${target.arch}${target.libc ? `-${target.libc}` : ""}`;
 }
+
+/**
+ * The `<platform>-<arch>` key of a reviewed release table, or undefined when the table has no
+ * entry. Linux musl targets get no key: these releases publish no separately qualified musl build.
+ */
+export function glibcArtifactKey<Key extends string>(
+  artifacts: Readonly<Record<Key, unknown>>,
+  target: ManagedRuntimeTarget,
+): Key | undefined {
+  if (target.platform === "linux" && target.libc === "musl") return undefined;
+  const key = `${target.platform}-${target.arch}`;
+  return key in artifacts ? (key as Key) : undefined;
+}

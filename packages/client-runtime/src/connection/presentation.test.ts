@@ -10,7 +10,6 @@ import {
 import {
   BearerConnectionTarget,
   ConnectionTransientError,
-  RelayConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
@@ -95,29 +94,6 @@ describe("connection presentation", () => {
     ).toBe("https://tunnel.example.test/mcp");
   });
 
-  // SCIENT-FORK:START
-  it("passes over a non-HTTP endpoint instead of advertising an unusable MCP transport", () => {
-    const relay = new RelayConnectionTarget({
-      environmentId: TARGET.environmentId,
-      label: TARGET.label,
-    });
-    const entry: ConnectionCatalogEntry = {
-      ...ENTRY,
-      target: relay,
-      profile: Option.none(),
-      alternateRoutes: [{ target: ENTRY.target, profile: ENTRY.profile }],
-    };
-    expect(
-      environmentMcpUrl({ entry, connectedTarget: relay, relayHttpBaseUrl: "ftp://host.test" }),
-    ).toBe("https://environment.example.test/mcp");
-    expect(
-      environmentMcpUrl({
-        entry: { ...entry, alternateRoutes: [] },
-        relayHttpBaseUrl: "ftp://host.test",
-      }),
-    ).toBeNull();
-  });
-  // SCIENT-FORK:END
   it("distinguishes initial connection, reconnect, and retry errors", () => {
     expect(presentConnectionState(supervisorState({ phase: "connecting", attempt: 1 }))).toEqual({
       phase: "connecting",

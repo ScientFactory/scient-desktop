@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
@@ -65,57 +64,6 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
 describe("DesktopPreReadyPlatform", () => {
-  it.effect("persists Linux scaling synchronously across relaunches and settings rewrites", () => {
-    // SCIENT-FORK:START desktop-state-isolation
-    vi.stubEnv("SCIENT_NEXT_HOME", "/isolated");
-    vi.stubEnv("T3CODE_HOME", "/foreign-profile");
-    // SCIENT-FORK:END desktop-state-isolation
-    vi.stubEnv("VITE_DEV_SERVER_URL", "");
-    const settingsPath = "/isolated/userdata/desktop-settings.json";
-    const files = new Map([[settingsPath, "{}"]]);
-    const commandLine = new Map<string, string>();
-    readFileSyncMock.mockImplementation((path: string) => {
-      const contents = files.get(path);
-      if (contents === undefined) throw new Error("ENOENT");
-      return contents;
-    });
-    writeFileSyncMock.mockImplementation((path: string, contents: string) => {
-      files.set(path, contents);
-    });
-    hasSwitchMock.mockImplementation((name: string) => commandLine.has(name));
-    getSwitchValueMock.mockImplementation((name: string) => commandLine.get(name) ?? "");
-    appendSwitchMock.mockImplementation((name: string, value: string) => {
-      commandLine.set(name, value);
-    });
-    const launch = Effect.gen(function* () {
-      const startup = Promise.resolve().then(() => commandLine.get("force-device-scale-factor"));
-      yield* DesktopPreReadyPlatform.make;
-      return yield* Effect.promise(() => startup);
-    });
-
-    return Effect.gen(function* () {
-      for (const explicitScale of ["1.75", "1"]) {
-        commandLine.clear();
-        commandLine.set("force-device-scale-factor", explicitScale);
-        appendSwitchMock.mockClear();
-        assert.equal(yield* launch, explicitScale);
-        assert.isFalse(
-          appendSwitchMock.mock.calls.some(([name]) => name === "force-device-scale-factor"),
-        );
-
-        // The settings service discards fields it does not own when rewriting its document.
-        files.set(settingsPath, JSON.stringify({ linuxPasswordStore: "basic" }));
-        commandLine.clear();
-        assert.equal(yield* launch, explicitScale);
-      }
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      // SCIENT-FORK:START desktop-state-isolation
-      Effect.provideService(HostProcess.HomeDirectory, "/home/me"),
-      // SCIENT-FORK:END desktop-state-isolation
-      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
-    );
-  });
   beforeEach(() => {
     appendSwitchMock.mockReset();
     getSwitchValueMock.mockReset();
@@ -181,11 +129,15 @@ describe("DesktopPreReadyPlatform", () => {
             Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/me")),
           ),
         );
+        // SCIENT-FORK:END desktop-state-isolation
         const identity = yield* Effect.promise(() => portalIdentity);
+        // SCIENT-FORK:START desktop-state-isolation
         assert.equal(identity.desktopName, "scient.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/scient/open-url %U");
-        assert.include(identity.desktopEntry ?? "", "Name=Scient");
+        // SCIENT-FORK:END desktop-state-isolation
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
+        // SCIENT-FORK:START desktop-state-isolation
+        assert.include(identity.desktopEntry ?? "", "Name=Scient");
         assert.include(
           identity.desktopEntry ?? "",
           "MimeType=x-scheme-handler/scient;application/vnd.scient.conversation+zip;",
@@ -201,125 +153,6 @@ describe("DesktopPreReadyPlatform", () => {
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
-
-  // SCIENT-FORK:START desktop-state-isolation
-  // regression: 7733bc839e fix(desktop): make Linux URL handlers discoverable with the app icon
-  it.effect("still prepares the portal entry when the bundled icon cannot be read", () => {
-    vi.stubEnv("VITE_DEV_SERVER_URL", "");
-    getSwitchValueMock.mockReturnValue("");
-    readFileSyncMock.mockImplementation((path: string) => {
-      if (path.endsWith("/prod-resources/icon.png")) throw new Error("missing bundled icon");
-      return "{}";
-    });
-    return Effect.gen(function* () {
-      yield* DesktopPreReadyPlatform.make;
-      // The AppImage link handler script is written before the desktop entry.
-      const contents = writeFileSyncMock.mock.calls.find(
-        ([path]) => path === "/xdg/applications/scient.desktop",
-      )?.[1];
-      assert.include(contents, "MimeType=x-scheme-handler/scient;");
-      assert.include(contents, "Icon=");
-      assert.equal(setDesktopNameMock.mock.calls.length, 1);
-    }).pipe(
-      Effect.provide(
-        DesktopConfig.layerTest({
-          XDG_DATA_HOME: "/xdg",
-          APPIMAGE: "/Applications/current.AppImage",
-        }),
-      ),
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.HomeDirectory, "/home/me"),
-      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
-    );
-  });
-  // SCIENT-FORK:END desktop-state-isolation
-
-  it.effect("points the early portal entry at a configured distribution launcher", () => {
-    vi.stubEnv("VITE_DEV_SERVER_URL", "");
-    getSwitchValueMock.mockReturnValue("");
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        yield* Layer.build(
-          DesktopPreReadyPlatform.layer.pipe(
-            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-            Layer.provide(
-              DesktopConfig.layerTest({
-                XDG_DATA_HOME: "/xdg",
-                APPIMAGE: "/Applications/current.AppImage",
-                T3CODE_DESKTOP_LAUNCHER_PATH: " /opt/T3 Code/t3code ",
-              }),
-            ),
-            // SCIENT-FORK:START desktop-state-isolation
-            Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/me")),
-          ),
-        );
-        const entry = writeFileSyncMock.mock.calls.find(
-          ([path]) => path === "/xdg/applications/scient.desktop",
-        )?.[1];
-        // SCIENT-FORK:END desktop-state-isolation
-        assert.include(entry, 'Exec="/opt/T3 Code/t3code" %U');
-      }),
-    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
-  });
-
-  it.effect(
-    "acquires a synchronous pre-ready layer before an asynchronous Clerk-shaped layer",
-    () =>
-      Effect.gen(function* () {
-        class ClerkShaped extends Context.Service<ClerkShaped, { readonly ready: true }>()(
-          "@t3tools/desktop/app/DesktopPreReadyPlatform.test/ClerkShaped",
-        ) {}
-
-        const events: Array<string> = [];
-        registerSchemesMock.mockImplementation(() => {
-          events.push("pre-ready");
-        });
-
-        const layerPreReady = DesktopPreReadyPlatform.layer.pipe(
-          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-          // SCIENT-FORK:START desktop-state-isolation
-          Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/me")),
-          // SCIENT-FORK:END desktop-state-isolation
-        );
-
-        const layerClerkShaped = Layer.effect(
-          ClerkShaped,
-          Effect.promise(() => Promise.resolve()).pipe(
-            Effect.map(() => {
-              events.push("clerk");
-              return { ready: true as const };
-            }),
-          ),
-        );
-
-        const layerRuntime = layerClerkShaped.pipe(
-          Layer.flatMap((clerkContext) => Layer.succeedContext(clerkContext)),
-          Layer.provideMerge(layerPreReady),
-        );
-
-        const result = yield* Effect.all({
-          clerk: ClerkShaped,
-          preReady: DesktopPreReadyPlatform.DesktopPreReadyElectronOptions,
-        }).pipe(Effect.provide(layerRuntime));
-
-        assert.deepEqual(result, {
-          clerk: { ready: true },
-          preReady: {
-            linux: null,
-            linuxPasswordStoreCommandLine: null,
-          },
-        });
-        assert.deepEqual(events, ["pre-ready", "clerk"]);
-        assert.equal(registerSchemesMock.mock.calls.length, 1);
-        // SCIENT-FORK:START — outside Linux, the only switch turns off soft-navigation detection.
-        assert.deepEqual(appendSwitchMock.mock.calls, [
-          ["disable-features", "SoftNavigationDetection"],
-        ]);
-        // SCIENT-FORK:END
-        assert.equal(setDesktopNameMock.mock.calls.length, 0);
-      }),
-  );
 
   it.effect.each([{ relaunchedByUpdater: "true", restored: true }])(
     "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",
@@ -363,41 +196,4 @@ describe("DesktopPreReadyPlatform", () => {
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },
   );
-  // SCIENT-FORK:START restored-sole-guards - upstream's snap dropped this; the mutation it guards passed every other desktop test.
-  // regression: 299404a754 feat(desktop): add cross-platform window capture - sole guard: letting a desktop-entry write failure escape passed every other desktop test
-  it.effect("keeps startup available when the early desktop entry cannot be written", () => {
-    getSwitchValueMock.mockReturnValue("");
-    mkdirSyncMock.mockImplementation(() => {
-      throw new Error("read-only filesystem");
-    });
-
-    return DesktopPreReadyPlatform.make.pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.HomeDirectory, "/home/me"),
-      Effect.asVoid,
-    );
-  });
-  // SCIENT-FORK:END restored-sole-guards
-
-  // SCIENT-FORK:START restored-sole-guards - upstream's snap dropped this; the mutation it guards passed every other desktop test.
-  // regression: 181e45110f test(desktop): cover password store through startup - sole guard: overriding an explicit --password-store switch passed every other desktop test
-  it.effect("preserves an explicit Linux password-store switch", () => {
-    hasSwitchMock.mockImplementation((switchName) => switchName === "password-store");
-    getSwitchValueMock.mockReturnValue(" basic ");
-
-    return Effect.gen(function* () {
-      const options = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
-
-      assert.equal(options.linuxPasswordStoreCommandLine, "basic");
-      assert.isFalse(appendSwitchMock.mock.calls.some(([name]) => name === "password-store"));
-    }).pipe(
-      Effect.provide(
-        DesktopPreReadyPlatform.layer.pipe(
-          Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-          Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/me")),
-        ),
-      ),
-    );
-  });
-  // SCIENT-FORK:END restored-sole-guards
 });

@@ -21,6 +21,7 @@ import { scientOcrAssets } from "./scripts/scientOcrAssets";
 import { scientPdfAssets } from "./scripts/scientPdfAssets";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -225,6 +226,13 @@ const browserTestProject = {
         },
         // SCIENT-FORK:START — SCIENT_TEST_CPU_THROTTLE (test/scientCpuThrottle.ts).
         applyCpuThrottle,
+        // SCIENT-FORK:END
+        // SCIENT-FORK:START — userEvent advances fake timers while an action waits for its
+        // target; this wheel leaves the test's clock where the test put it.
+        wheelOver: async ({ iframe, page }, selector: string, deltaY: number) => {
+          await iframe.locator(selector).hover();
+          await page.mouse.wheel(0, deltaY);
+        },
         // SCIENT-FORK:END
       },
     },
@@ -473,6 +481,7 @@ export default defineConfig(({ command, mode }) => {
       scientPdfAssets(),
       scientOcrAssets(),
       devCompressionPlugin(),
+      desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
@@ -596,6 +605,12 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
+    },
+    // Dev transforms default to esnext, so Safari gets `using` it cannot parse.
+    // Mirror the build's baseline-widely-available list; Oxc lowers `using` for
+    // chrome111 (its compat data has no Safari entry, so safari16.4 alone won't).
+    oxc: {
+      target: ["chrome111", "edge111", "firefox114", "safari16.4", "ios16.4"],
     },
     experimental: {
       bundledDev,

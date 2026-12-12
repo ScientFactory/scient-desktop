@@ -101,4 +101,20 @@ describe("prompt stash across app windows", () => {
     expect(storedIds(storage)).toContain("older-0");
     expect(storedIds(storage)).not.toContain("from-second");
   });
+
+  it("refreshes the same recovery entry without evicting an unrelated draft at capacity", async () => {
+    using stash = await openStashWindow(sharedLocalStorage());
+    for (let index = 0; index < MAX_STASH_ENTRIES; index += 1) {
+      stash.store.getState().stashEntry(entry(`entry-${index}`, "2026-10-30T11:00:00.000Z"));
+    }
+    const result = stash.store
+      .getState()
+      .stashEntry({ ...entry("entry-1", "2026-10-30T12:00:00.000Z"), prompt: "late typing" });
+    expect(result.written).toBe(true);
+    const entries = stash.store.getState().entries;
+    expect(entries.some((stashed) => stashed.id === "entry-0")).toBe(true);
+    expect(
+      entries.filter((stashed) => stashed.id === "entry-1").map(({ prompt }) => prompt),
+    ).toEqual(["late typing"]);
+  });
 });

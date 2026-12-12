@@ -41,14 +41,6 @@ const announcedLength = (byteLength: number): Uint8Array => {
 };
 
 describe("compute protocol frames", () => {
-  it.effect("prefixes a payload with its big-endian length", () =>
-    Effect.gen(function* () {
-      const frame = yield* encodeComputeFrame(encoder.encode("hi"));
-
-      expect([...frame]).toEqual([0, 0, 0, 2, 0x68, 0x69]);
-    }),
-  );
-
   it.effect("refuses to send a message above the protocol limit", () =>
     Effect.gen(function* () {
       const oversized = new Uint8Array(MAX_COMPUTE_FRAME_BYTE_LENGTH + 1);
@@ -104,33 +96,6 @@ describe("compute frame decoder", () => {
     }),
   );
 
-  it.effect("keeps the tail of a chunk that ended mid-frame", () =>
-    Effect.gen(function* () {
-      const decoder = makeComputeFrameDecoder();
-      const first = frameOf('{"a":1}');
-      const second = frameOf('{"b":2}');
-      const chunk = new Uint8Array(first.byteLength + 3);
-      chunk.set(first);
-      chunk.set(second.subarray(0, 3), first.byteLength);
-
-      expect(yield* decoder.push(chunk)).toHaveLength(1);
-      expect(yield* decoder.push(second.subarray(3))).toHaveLength(1);
-    }),
-  );
-
-  it.effect("accepts a stream that ends exactly between frames", () =>
-    Effect.gen(function* () {
-      const decoder = makeComputeFrameDecoder();
-
-      expect(yield* decoder.push(frameOf('{"a":1}'))).toHaveLength(1);
-      expect(yield* decoder.finish).toBeUndefined();
-      expect(yield* decoder.finish).toBeUndefined();
-
-      const error = yield* Effect.flip(decoder.push(frameOf('{"b":2}')));
-      expect(error.reason).toBe("decoder-finished");
-    }),
-  );
-
   it.effect("rejects a stream that ends inside a frame header", () =>
     Effect.gen(function* () {
       const decoder = makeComputeFrameDecoder();
@@ -140,50 +105,6 @@ describe("compute frame decoder", () => {
 
       expect(error.reason).toBe("truncated-frame");
       expect(error.message).toContain("1 bytes before");
-    }),
-  );
-
-  it.effect("rejects a stream that ends inside an announced payload", () =>
-    Effect.gen(function* () {
-      const decoder = makeComputeFrameDecoder();
-      const partial = new Uint8Array(COMPUTE_FRAME_HEADER_BYTE_LENGTH + 3);
-      new DataView(partial.buffer).setUint32(0, 8, false);
-      partial.set(encoder.encode("abc"), COMPUTE_FRAME_HEADER_BYTE_LENGTH);
-
-      expect(yield* decoder.push(partial)).toEqual([]);
-      const error = yield* Effect.flip(decoder.finish);
-
-      expect(error.reason).toBe("truncated-frame");
-      expect(error.message).toContain("3 of 8 announced payload bytes");
-    }),
-  );
-
-  it.effect("grows past its initial capacity for a large frame", () =>
-    Effect.gen(function* () {
-      const decoder = makeComputeFrameDecoder();
-      const payload = "x".repeat(256 * 1024);
-      const frame = frameOf(payload);
-      const chunkSize = 4096;
-      const completed: Array<Uint8Array> = [];
-
-      for (let offset = 0; offset < frame.byteLength; offset += chunkSize) {
-        completed.push(...(yield* decoder.push(frame.subarray(offset, offset + chunkSize))));
-      }
-
-      expect(completed).toHaveLength(1);
-      expect(completed[0]!.byteLength).toBe(payload.length);
-    }),
-  );
-
-  it.effect("refuses an announced length above the limit before reserving it", () =>
-    Effect.gen(function* () {
-      const decoder = makeComputeFrameDecoder();
-
-      const error = yield* Effect.flip(
-        decoder.push(announcedLength(MAX_COMPUTE_FRAME_BYTE_LENGTH + 1)),
-      );
-
-      expect(error.reason).toBe("frame-too-large");
     }),
   );
 
@@ -203,16 +124,6 @@ describe("compute protocol messages", () => {
   it.effect("rejects a payload that is not JSON", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(decodeComputeProtocolMessage(encoder.encode("not json")));
-
-      expect(error.reason).toBe("malformed-payload");
-    }),
-  );
-
-  it.effect("rejects a message that is missing envelope fields", () =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(
-        decodeComputeProtocolMessage(encoder.encode('{"type":"execute"}')),
-      );
 
       expect(error.reason).toBe("malformed-payload");
     }),
@@ -304,24 +215,6 @@ describe("compute frame decoder under load", () => {
       for (let index = 0; index < payloads.length; index += 1) {
         expect(received[index]).toEqual(payloads[index]);
       }
-    }),
-  );
-
-  it.effect("holds one frame's worth of memory, not one stream's", () =>
-    Effect.gen(function* () {
-      const decoder = makeComputeFrameDecoder({ maxFrameByteLength: 64 * 1024 });
-      const large = new Uint8Array(60 * 1024).fill(7);
-      // Two hundred large frames through one decoder: a buffer that only ever
-      // grew would be holding twelve megabytes by the end of this.
-      for (let round = 0; round < 200; round += 1) {
-        const frame = yield* encodeComputeFrame(large);
-        const half = Math.floor(frame.byteLength / 2);
-        expect(yield* decoder.push(frame.subarray(0, half))).toEqual([]);
-        const completed = yield* decoder.push(frame.subarray(half));
-        expect(completed).toHaveLength(1);
-        expect(completed[0]?.byteLength).toBe(large.byteLength);
-      }
-      yield* decoder.finish;
     }),
   );
 

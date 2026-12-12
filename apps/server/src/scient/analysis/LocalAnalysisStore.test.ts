@@ -97,12 +97,14 @@ describe("LocalAnalysisStore", () => {
           Effect.gen(function* () {
             const store = yield* LocalAnalysisStore;
             yield* store.persistRun(run);
-            yield* store.appendOutput(run.projectId, run.receipt.runId, {
-              sequence: 0,
-              stream: "stdout",
-              text: "scient-analysis-ok\n",
-              observedAt: "2026-08-12T00:00:01.000Z",
-            });
+            yield* store.appendOutputs(run.projectId, run.receipt.runId, [
+              {
+                sequence: 0,
+                stream: "stdout",
+                text: "scient-analysis-ok\n",
+                observedAt: "2026-08-12T00:00:01.000Z",
+              },
+            ]);
           }).pipe(Effect.provide(storeLayer)),
         );
 
@@ -507,12 +509,14 @@ describe("LocalAnalysisStore", () => {
               },
             ],
           });
-          yield* store.appendOutput(run.projectId, run.receipt.runId, {
-            sequence: 0,
-            stream: "stdout",
-            text: "retained output\n",
-            observedAt: "2026-08-12T00:00:01.000Z",
-          });
+          yield* store.appendOutputs(run.projectId, run.receipt.runId, [
+            {
+              sequence: 0,
+              stream: "stdout",
+              text: "retained output\n",
+              observedAt: "2026-08-12T00:00:01.000Z",
+            },
+          ]);
           const measured = yield* store.measureRunStorage(run.projectId, run.receipt.runId);
           expect(measured.outputBytes).toBeGreaterThan(0);
           expect(measured.artifactBytes).toBe(3);

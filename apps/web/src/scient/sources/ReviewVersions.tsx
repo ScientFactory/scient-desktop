@@ -316,7 +316,7 @@ export function ReviewVersionsLine(props: {
     <>
       <button
         type="button"
-        className="group block w-full cursor-pointer text-left text-sm text-muted-foreground outline-none"
+        className="group block w-full cursor-pointer text-start text-sm text-muted-foreground outline-none"
         onClick={() => {
           setOpen(true);
           setVersions(null);

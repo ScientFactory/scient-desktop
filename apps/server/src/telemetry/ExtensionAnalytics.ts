@@ -5,8 +5,14 @@
  * Never a full address, path, key, account or tool argument.
  */
 import type { ServerProvider } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
+import type {
+  Credential,
+  CredentialBrokenState,
+  CredentialDetector,
+} from "./CredentialAnalytics.ts";
 
 type Facts = Record<string, string | number | boolean>;
 
@@ -132,6 +138,128 @@ export function connectorChangeEvents(
   }
   for (const record of previous.values()) event("removed", record);
   return events;
+}
+
+/**
+ * A connector's sign-in or key as a credential: its registry name only when it has a public one,
+ * and its hosted service's host; a local server has none.
+ */
+export function connectorCredential(
+  record: Pick<ConnectorRecord, "connectorId" | "url" | "source" | "local">,
+): Credential {
+  const { source } = record;
+  const owner =
+    source.type === "registry" || source.type === "catalog"
+      ? source.name
+      : source.type === "local"
+        ? source.registry?.name
+        : undefined;
+  const site = record.local === undefined ? extensionHost(record.url) : undefined;
+  return {
+    kind: "connector",
+    id: record.connectorId,
+    ...(owner === undefined ? {} : { owner }),
+    ...(site === undefined ? {} : { site }),
+  };
+}
+
+/** Connectors a person signs in to or gives a key; others have no credential to count. */
+export const holdsCredential = (record: Pick<ConnectorRecord, "auth">) =>
+  record.auth.type === "oauth" || record.auth.type === "credential";
+
+export type ConnectorCredentialChange = {
+  readonly change: "signed_in" | "broke" | "removed";
+  readonly credential: Credential;
+};
+
+/**
+ * What a saved change did to each connector's credential: connected (first, again, or with a new
+ * credential), lost its sign-in or key while connected, or removed.
+ */
+export function connectorCredentialChanges(
+  before: ReadonlyArray<ConnectorRecord>,
+  after: ReadonlyArray<ConnectorRecord>,
+): ReadonlyArray<ConnectorCredentialChange> {
+  const previous = new Map(before.map((record) => [record.connectorId, record]));
+  const changes: ConnectorCredentialChange[] = [];
+  for (const record of after) {
+    const old = previous.get(record.connectorId);
+    previous.delete(record.connectorId);
+    if (!holdsCredential(record)) continue;
+    const credential = connectorCredential(record);
+    if (record.status === "connected") {
+      if (
+        old === undefined ||
+        old.status !== "connected" ||
+        old.authRevision !== record.authRevision
+      )
+        changes.push({ change: "signed_in", credential });
+    } else if (old?.status === "connected") changes.push({ change: "broke", credential });
+  }
+  for (const record of previous.values())
+    if (holdsCredential(record))
+      changes.push({ change: "removed", credential: connectorCredential(record) });
+  return changes;
+}
+
+/** Why a connector's status is changing, named by the code that changes it. */
+export type ConnectorCredentialCause =
+  | {
+      readonly type: "broke";
+      readonly detectedBy: CredentialDetector;
+      readonly state: CredentialBrokenState;
+    }
+  /** The person moved its address: a sign-in that can't follow ends on purpose. */
+  | { readonly type: "moved" };
+
+export type ConnectorCredentialAction =
+  | { readonly type: "signedIn"; readonly credential: Credential }
+  | { readonly type: "forget"; readonly credential: Credential }
+  | {
+      readonly type: "broke";
+      readonly credential: Credential;
+      readonly detectedBy: CredentialDetector;
+      readonly state: CredentialBrokenState;
+    };
+
+/**
+ * What each saved change does to the connectors' credentials, with the cause the code around the
+ * write named (`around`); a change with none was seen by a check of the saved state.
+ */
+export function createConnectorCredentialCauses() {
+  const causes = new Map<string, ConnectorCredentialCause>();
+  return {
+    around:
+      (connectorId: string, cause: ConnectorCredentialCause) =>
+      <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          causes.set(connectorId, cause);
+          return effect;
+        }).pipe(Effect.ensuring(Effect.sync(() => causes.delete(connectorId)))),
+    actions(
+      before: ReadonlyArray<ConnectorRecord>,
+      after: ReadonlyArray<ConnectorRecord>,
+    ): ReadonlyArray<ConnectorCredentialAction> {
+      return connectorCredentialChanges(before, after).flatMap(
+        ({ change, credential }): ReadonlyArray<ConnectorCredentialAction> => {
+          const cause = causes.get(credential.id);
+          if (change === "removed") return [{ type: "forget", credential }];
+          // A move that keeps the sign-in signs nothing in; one that drops it ends it.
+          if (cause?.type === "moved")
+            return change === "broke" ? [{ type: "forget", credential }] : [];
+          if (change === "signed_in") return [{ type: "signedIn", credential }];
+          return [
+            {
+              type: "broke",
+              credential,
+              detectedBy: cause?.detectedBy ?? "status_probe",
+              state: cause?.state ?? "unknown",
+            },
+          ];
+        },
+      );
+    },
+  };
 }
 
 /**

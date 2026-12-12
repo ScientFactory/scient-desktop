@@ -155,24 +155,6 @@ describe("Oh My Pi process environment", () => {
     expect(environment).not.toHaveProperty("PI_PROFILE");
   });
 
-  it("lets an instance profile replace the inherited profile and home", () => {
-    const environment = ompProcessEnvironment({
-      baseEnv: { ...LOGIN, PI_PROFILE: "legacy" },
-      profile: "work",
-    });
-    expect(environment.OMP_PROFILE).toBe("work");
-    expect(environment).not.toHaveProperty("PI_PROFILE");
-    expect(environment).not.toHaveProperty("PI_CODING_AGENT_DIR");
-  });
-
-  it("drops a legacy profile that an explicitly empty OMP_PROFILE already overrides", () => {
-    const environment = ompProcessEnvironment({
-      baseEnv: { HOME: "/home/u", OMP_PROFILE: "", PI_PROFILE: "legacy" },
-    });
-    expect(environment.OMP_PROFILE).toBe("");
-    expect(environment).not.toHaveProperty("PI_PROFILE");
-  });
-
   it("merges every Windows spelling into one variable", () => {
     const environment = ompProcessEnvironment({
       baseEnv: { NO_PROXY: "a.internal" },

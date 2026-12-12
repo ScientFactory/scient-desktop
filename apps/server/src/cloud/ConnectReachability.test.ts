@@ -1,19 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - reads the user guide to check its anchors.
-import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
-
-import {
-  // SCIENT-FORK:START — Scient's help-page anchors.
-  SCIENT_CONNECT_TROUBLESHOOTING_ANCHORS,
-  // SCIENT-FORK:END
-  T3_CONNECT_TROUBLESHOOTING_SECTIONS,
-} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tools/shared/shell";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -60,21 +53,6 @@ describe("classifyReachability", () => {
   ] as const)("maps endpoint result %o to %s", (endpoint, cause) => {
     expect(classifyReachability(facts({ endpoint, edgeReachable: true }), checkedAt)).toMatchObject(
       { status: "unreachable", cause },
-    );
-  });
-
-  it.each([
-    { managedTunnelConfigured: false, connector: null },
-    { connector: null },
-    { endpoint: { kind: "status", status: 502 } as const },
-    { endpoint: { kind: "status", status: 530 } as const },
-  ])("keeps recovery guidance on Scient without suggesting cloud activation: %o", (overrides) => {
-    const result = classifyReachability(facts(overrides), checkedAt);
-    expect(result.status).toBe("unreachable");
-    if (result.status !== "unreachable") throw new Error("expected unreachable");
-    expect(result.fix).toContain("Scient");
-    expect(result.fix).not.toMatch(
-      /\bnpx\b|\bt3 connect\b|\bscient connect\b|\bt3 service\b|T3 Code/,
     );
   });
 });
@@ -199,6 +177,32 @@ describe("ConnectReachability stale connector recovery", () => {
   );
 });
 
+describe("ConnectReachability latest result", () => {
+  // Turning T3 Connect off and on stores the same config but starts a new connector.
+  it.effect("hides a result checked against a connector that has since been replaced", () =>
+    Effect.gen(function* () {
+      using _connect = mockEdgeConnect();
+      const layer = reachabilityLayer(Effect.succeed({ status: 200, body: "" }), () =>
+        Effect.succeed(false),
+      );
+      yield* Effect.gen(function* () {
+        const reachability = yield* ConnectReachability.ConnectReachability;
+        yield* reachability.check;
+        const running = { configured: true, connectorPid: connected.pid };
+        expect(Option.isSome(yield* reachability.latest(running))).toBe(true);
+        expect(
+          Option.isNone(yield* reachability.latest({ configured: true, connectorPid: null })),
+        ).toBe(true);
+        expect(
+          Option.isNone(
+            yield* reachability.latest({ configured: true, connectorPid: connected.pid + 1 }),
+          ),
+        ).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+});
+
 // undici wraps getaddrinfo's error in `TypeError: fetch failed`. glibc behind
 // systemd-resolved can report an NXDOMAIN as EBUSY rather than ENOTFOUND.
 const lookupFailed = (code: string) =>
@@ -246,47 +250,6 @@ describe("ConnectReachability DNS failures", () => {
       }
     }),
   );
-});
-
-describe("T3 Connect troubleshooting links", () => {
-  it("each section names a heading in the guide", () => {
-    const guide = NodeFS.readFileSync(
-      new URL("../../../../docs/internals/t3-connect-troubleshooting.md", import.meta.url),
-      "utf8",
-    );
-    // GitHub's heading anchors: lowercase, drop punctuation, spaces become hyphens.
-    const anchors = new Set(
-      [...guide.matchAll(/^#{2,3} (.+)$/gm)].map(([, heading]) =>
-        heading!
-          .toLowerCase()
-          .replace(/[^\p{L}\p{N} _-]/gu, "")
-          .replace(/ /g, "-"),
-      ),
-    );
-    for (const section of T3_CONNECT_TROUBLESHOOTING_SECTIONS) {
-      expect(anchors, section).toContain(section);
-    }
-  });
-
-  // SCIENT-FORK:START — the links open Scient's help page, so its headings must match too.
-  it("each section maps to a heading in Scient's help page", () => {
-    const guide = NodeFS.readFileSync(
-      new URL("../../../../docs/user/scient-connect-troubleshooting.md", import.meta.url),
-      "utf8",
-    );
-    const anchors = new Set(
-      [...guide.matchAll(/^#{2,3} (.+)$/gm)].map(([, heading]) =>
-        heading!
-          .toLowerCase()
-          .replace(/[^\p{L}\p{N} _-]/gu, "")
-          .replace(/ /g, "-"),
-      ),
-    );
-    for (const section of T3_CONNECT_TROUBLESHOOTING_SECTIONS) {
-      expect(anchors, section).toContain(SCIENT_CONNECT_TROUBLESHOOTING_ANCHORS[section]);
-    }
-  });
-  // SCIENT-FORK:END
 });
 
 describe("ConnectReachability endpoint probe", () => {

@@ -1,13 +1,24 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Project skill cache signatures read local file metadata.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import { SCIENT_IDENTITY_FILE, SCIENT_TRANSACTION_FILE } from "@scientfactory/project-init";
 import {
   loadProjectSkillCatalog,
+  MAX_PROJECT_SKILLS,
+  MAX_RELEASE_FILES,
   readProjectSkillLock,
   resolveExactSkillRelease,
+  SCIENT_SKILLS_LOCK_FILE,
   skillReleaseKey,
   type ProjectSkillCatalog,
+  type ProjectSkillLockReadResult,
   type SkillInvocationPolicy,
   type SkillRelease,
 } from "@scientfactory/scient-skills";
 import type { ProviderDriverKind } from "@t3tools/contracts";
+import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -96,6 +107,11 @@ export interface ScientSkillSessionPlannerShape {
     /** Whether this exact configured adapter can attach the host-issued MCP
      * session. Provider kind alone is insufficient for external runtimes. */
     readonly mcpSessionAvailable?: boolean;
+    /** Skills turned off in Settings, the project or the thread. */
+    readonly disabledSkills?: ReadonlyArray<string>;
+    /** Enabled provider-native skill names: a same-named Scient skill steps aside unless selected. */
+    readonly nativeSkillNames?: ReadonlyArray<string>;
+    readonly selectedSkillNames?: ReadonlyArray<string>;
   }) => Effect.Effect<ScientSkillSessionPlan>;
 }
 
@@ -116,10 +132,76 @@ export class ScientSkillSessionPlanner extends Context.Reference<ScientSkillSess
   },
 ) {}
 
+const PROJECT_SKILL_CACHE_LIMIT = 64;
+const MAX_SIGNATURE_ENTRIES = MAX_PROJECT_SKILLS * (MAX_RELEASE_FILES + 4);
+
+/**
+ * Metadata of every file the project's skill lock and catalog are read from, including each
+ * nested entry under `.scient/skills`: a nested edit or a swapped-in folder changes it even when
+ * no directory's own mtime does. Null when it cannot be taken, and then nothing is cached.
+ */
+async function projectSkillSignature(projectRoot: string): Promise<string | null> {
+  const root = await NodeFSP.realpath(projectRoot).catch(() => null);
+  if (root === null) return null;
+  const hash = NodeCrypto.createHash("sha256").update(root);
+  let budget = MAX_SIGNATURE_ENTRIES;
+  const visit = async (relative: string, walk: boolean): Promise<boolean> => {
+    const path = NodePath.join(root, relative);
+    const stat = await NodeFSP.lstat(path).catch(() => null);
+    const token =
+      stat === null
+        ? "missing"
+        : [stat.mode, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+    hash.update(`\n${relative}:${token}`);
+    if (!walk || !stat?.isDirectory()) return true;
+    const names = await NodeFSP.readdir(path).catch(() => null);
+    if (names === null || (budget -= names.length) < 0) return false;
+    for (const name of names.toSorted()) {
+      if (!(await visit(NodePath.join(relative, name), true))) return false;
+    }
+    return true;
+  };
+  for (const file of [
+    ".scient",
+    SCIENT_IDENTITY_FILE,
+    SCIENT_TRANSACTION_FILE,
+    SCIENT_SKILLS_LOCK_FILE,
+  ])
+    await visit(file, false);
+  return (await visit(NodePath.join(".scient", "skills"), true)) ? hash.digest("hex") : null;
+}
+
+/** Reuses a project read while the project's skill files are unchanged; failed reads are not kept. */
+function cachedProjectRead<A>(
+  cache: Map<string, { readonly signature: string; readonly value: A }>,
+  projectRoot: string,
+  signature: string | null,
+  read: (projectRoot: string) => Promise<A>,
+): Promise<A> {
+  const cached = cache.get(projectRoot);
+  if (signature !== null && cached?.signature === signature) return Promise.resolve(cached.value);
+  return read(projectRoot).then((value) => {
+    if (signature === null) return value;
+    cache.delete(projectRoot);
+    cache.set(projectRoot, { signature, value });
+    const oldest = cache.keys().next().value;
+    if (cache.size > PROJECT_SKILL_CACHE_LIMIT && oldest !== undefined) cache.delete(oldest);
+    return value;
+  });
+}
+
 const make = Effect.fn("ScientSkillSessionPlanner.make")(function* () {
   const skillRegistry = yield* ScientSkillRegistry.ScientSkillRegistry;
   const policy = yield* ScientSkillPolicy.ScientSkillPolicy;
   const personalSkills = yield* PersonalSkills.PersonalSkills;
+  const projectLocks = new Map<
+    string,
+    { readonly signature: string; readonly value: ProjectSkillLockReadResult }
+  >();
+  const projectCatalogs = new Map<
+    string,
+    { readonly signature: string; readonly value: ProjectSkillCatalog }
+  >();
 
   const resolveRelease = (
     registry: ScientSkillRegistry.ScientSkillCatalogView,
@@ -174,8 +256,11 @@ const make = Effect.fn("ScientSkillSessionPlanner.make")(function* () {
     let projectRoot: string | undefined;
     if (input.projectRoot) {
       const requestedProjectRoot = input.projectRoot;
+      // Taken before the reads, so a change during them is seen on the next turn.
+      const signature = yield* Effect.promise(() => projectSkillSignature(requestedProjectRoot));
       const lock = yield* Effect.tryPromise({
-        try: () => readProjectSkillLock(requestedProjectRoot),
+        try: () =>
+          cachedProjectRead(projectLocks, requestedProjectRoot, signature, readProjectSkillLock),
         catch: (cause) => new ProjectSkillReadError({ projectRoot: requestedProjectRoot, cause }),
       }).pipe(
         Effect.orElseSucceed(() => ({
@@ -217,7 +302,13 @@ const make = Effect.fn("ScientSkillSessionPlanner.make")(function* () {
       }
 
       const projectCatalog: ProjectSkillCatalog = yield* Effect.tryPromise({
-        try: () => loadProjectSkillCatalog(requestedProjectRoot),
+        try: () =>
+          cachedProjectRead(
+            projectCatalogs,
+            requestedProjectRoot,
+            signature,
+            loadProjectSkillCatalog,
+          ),
         catch: (cause) => new ProjectSkillReadError({ projectRoot: requestedProjectRoot, cause }),
       }).pipe(
         Effect.catch(() =>
@@ -313,6 +404,9 @@ const make = Effect.fn("ScientSkillSessionPlanner.make")(function* () {
         diagnostics,
       };
     }
+    const disabledSkills = input.disabledSkills ?? [];
+    const nativeNames = new Set(input.nativeSkillNames?.map((name) => name.toLowerCase()));
+    const selectedNames = new Set(input.selectedSkillNames?.map((name) => name.toLowerCase()));
     const candidates = [...releases.entries()]
       .map(([releaseKey, activation]) => ({
         releaseKey,
@@ -323,6 +417,12 @@ const make = Effect.fn("ScientSkillSessionPlanner.make")(function* () {
         activationScope: activation.activationScope,
         invocationPolicy: activation.invocationPolicy,
       }))
+      .filter(
+        (skill) =>
+          !isSkillDisabled(disabledSkills, skill.name) &&
+          (!nativeNames.has(skill.name.toLowerCase()) ||
+            selectedNames.has(skill.name.toLowerCase())),
+      )
       .sort(
         (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
       );

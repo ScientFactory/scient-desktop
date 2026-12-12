@@ -1,4 +1,7 @@
-import { investigationUnsupported } from "@t3tools/provider-core/server/textGenerationOperations";
+import {
+  investigationUnsupported,
+  timeoutResponse,
+} from "@t3tools/provider-core/server/textGenerationOperations";
 import { TextGenerationError, type ModelSelection } from "@t3tools/contracts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import {
@@ -408,7 +411,13 @@ export const makeOmpTextGeneration = Effect.fn("makeOmpTextGeneration")(function
         prompt: built.prompt,
         outputSchema: built.outputSchema,
         modelSelection: input.modelSelection,
-      }).pipe(Effect.map((value) => ({ branch: sanitizeBranchFragment(value.branch) })));
+      }).pipe(
+        timeoutResponse({
+          operation: "generateBranchName",
+          responseTimeout: input.responseTimeout,
+        }),
+        Effect.map((value) => ({ branch: sanitizeBranchFragment(value.branch) })),
+      );
     },
     generateThreadTitle: (input) => {
       const built = buildThreadTitlePrompt(input);

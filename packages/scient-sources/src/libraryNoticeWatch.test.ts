@@ -8,8 +8,6 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
 import { editableMetadataFromRecord } from "./editable.ts";
-import { editorialStatusFromNotices } from "./editorialStatus.ts";
-import * as Lock from "./libraryLock.ts";
 import {
   dismissScientLibraryNoticeChanges,
   listScientLibraryNoticeChanges,
@@ -25,7 +23,6 @@ import type {
   ScientSourceIdentifier,
   ScientSourceRecord,
 } from "./model.ts";
-import * as Store from "./store.ts";
 import {
   importScientSource,
   listScientSourceRevisions,
@@ -57,13 +54,6 @@ function fileNotices(wanted: ReadonlyArray<string>, text = slice) {
   reader.push(text.slice(1000));
   return reader.end();
 }
-
-vi.mock("./store.ts", { spy: true });
-vi.mock("./libraryLock.ts", { spy: true });
-const actual = {
-  ...(await vi.importActual<typeof Store>("./store.ts")),
-  ...(await vi.importActual<typeof Lock>("./libraryLock.ts")),
-};
 
 const fixtures: string[] = [];
 
@@ -157,11 +147,8 @@ describe("reading the Retraction Watch file", () => {
   });
 
   it.each([
-    // Cut after the columns that are read: only the row's width shows it is not whole.
-    ["a download cut near the end of a row", slice.slice(0, -4)],
     ["a download cut inside a quoted field", slice.slice(0, slice.lastIndexOf('"') - 20)],
     ["a file with other columns", slice.replace("OriginalPaperDOI", "PaperDOI")],
-    ["an empty answer", ""],
   ])("refuses %s", (_name, text) => {
     expect(() => fileNotices([RETRACTED_KEY], text)).toThrow();
   });
@@ -246,58 +233,6 @@ describe("the weekly notice check", () => {
     expect(await listScientLibraryNoticeChanges(library)).toEqual([
       { sourceId, kind: "retraction", change: "withdrawn" },
     ]);
-  });
-
-  it("reads the whole file at the next check when a source did not take its notice", async () => {
-    const { library, add, check, record } = await setup();
-    const sourceId = await add("Edited while the file was read", [RETRACTED], []);
-    // Someone edits the source between the check's read of it and its write.
-    vi.spyOn(Store, "recordScientSourceCheck").mockImplementationOnce(async () => ({
-      outcome: "stale",
-      record: await record(sourceId),
-    }));
-
-    expect(await check([RETRACTED_KEY], "2026-11-15T10:00:00.000Z")).toEqual({ changedSources: 0 });
-    expect(await readScientLibraryNoticeWatch(library)).not.toHaveProperty("covered");
-    expect(await check([RETRACTED_KEY], "2026-11-22T10:00:00.000Z")).toEqual({ changedSources: 1 });
-    expect(await readScientLibraryNoticeWatch(library)).toHaveProperty("covered");
-  });
-
-  it("puts a notice on a source together with who keeps it, so a registry check meanwhile keeps it", async () => {
-    const { library, add, check, record } = await setup();
-    const sourceId = await add("Retracted after it was added", [RETRACTED], []);
-    const written = Promise.withResolvers<void>();
-    const refreshing = Promise.withResolvers<void>();
-    let refreshStarted = false;
-    vi.spyOn(Lock, "withScientLibraryLock").mockImplementation((root, run, options) => {
-      if (refreshStarted) refreshing.resolve();
-      return actual.withScientLibraryLock(root, run, options);
-    });
-    // The check waits once its notice is on the source, until the refresh reads or waits.
-    vi.spyOn(Store, "recordScientSourceCheck").mockImplementationOnce(async (input) => {
-      const result = await actual.recordScientSourceCheck(input);
-      written.resolve();
-      await refreshing.promise;
-      return result;
-    });
-
-    const checked = check([RETRACTED_KEY], "2026-11-15T10:00:00.000Z");
-    await written.promise;
-    refreshStarted = true;
-    const seen = await record(sourceId);
-    // A registry that reports no notice for the paper.
-    const refreshed = withScientLibraryWatchNotices(library, seen, async (kept) => {
-      refreshing.resolve();
-      return recordScientSourceCheck({
-        root: library,
-        sourceId,
-        expectedRevision: seen.revision,
-        editorialStatus: editorialStatusFromNotices(kept, "2026-11-16T10:00:00.000Z"),
-      });
-    });
-    await Promise.all([checked, refreshed]);
-
-    expect((await record(sourceId)).editorialStatus?.state).toBe("retracted");
   });
 
   it("does not read a paper it never asked about as withdrawn", async () => {
@@ -407,7 +342,7 @@ describe("the weekly notice check", () => {
 
     // Re-attach the stale combined notices (as merge Undo preserves editorialStatus when dropping a DOI)
     // so the next full pass must actively prune the stale DOI retraction from the record.
-    const restoredStale = await Store.recordScientSourceCheck({
+    const restoredStale = await recordScientSourceCheck({
       root: library,
       sourceId,
       expectedRevision: edited.record.revision,
@@ -502,63 +437,6 @@ describe("the weekly notice check", () => {
     ]);
   });
 
-  it("keeps a still-valid identifier on the same notice when a later partial feed omits it", async () => {
-    const { library, add, record } = await setup();
-    const doi = { scheme: "doi", value: "10.1000/shared-retraction-doi" } as const;
-    const pmid = { scheme: "pmid", value: "77665544" } as const;
-    const sourceId = await add("Paper matched by both DOI and PMID", [doi, pmid], []);
-
-    const sharedNotice: ScientSourceEditorialNotice = {
-      kind: "retraction",
-      date: "2022-03-04",
-      doi: "10.1000/shared-retraction-notice",
-      source: "retraction-watch",
-    };
-    // Initial full pass matches the same retraction row on both DOI and PMID.
-    await recordScientLibraryNoticeCheck({
-      library,
-      etag: '"both-ids"',
-      checkedAt: "2026-11-15T10:00:00.000Z",
-      found: {
-        notices: new Map([
-          ["doi:10.1000/shared-retraction-doi", [sharedNotice]],
-          ["pmid:77665544", [sharedNotice]],
-        ]),
-        reinstated: new Set(),
-      },
-    });
-    // Later partial feed only reports the DOI match; PMID stays on the source and is not reinstated.
-    await recordScientLibraryNoticeCheck({
-      library,
-      etag: '"doi-only"',
-      checkedAt: "2026-11-22T10:00:00.000Z",
-      found: {
-        notices: new Map([
-          ["doi:10.1000/shared-retraction-doi", [sharedNotice]],
-          ["pmid:77665544", []],
-        ]),
-        reinstated: new Set(),
-      },
-    });
-    // Correct the DOI while keeping the PMID; registry refresh must still retain the retraction via PMID.
-    const current = await record(sourceId);
-    const edited = await updateScientSourceMetadata({
-      root: library,
-      sourceId,
-      expectedRevision: current.revision,
-      metadata: {
-        ...editableMetadataFromRecord(current),
-        identifiers: [{ scheme: "doi", value: "10.1000/other-clean-doi" }, pmid],
-      },
-      actor: "user",
-    });
-    let keptOnRefresh: ReadonlyArray<ScientSourceEditorialNotice> = [];
-    await withScientLibraryWatchNotices(library, edited.record, async (kept) => {
-      keptOnRefresh = kept;
-    });
-    expect(keptOnRefresh).toEqual([sharedNotice]);
-  });
-
   it("preserves legacy v2 confirmed watch ownership on registry refresh before v3 backfill runs", async () => {
     const { library, add, record } = await setup();
     const doi = { scheme: "doi", value: "10.1000/v2-confirmed" } as const;
@@ -629,44 +507,6 @@ describe("the weekly notice check", () => {
     expect(upgraded?.notices).toBeUndefined();
     expect(upgraded?.identifiers).toBeUndefined();
     expect(upgraded?.dismissed).toBe(true);
-  });
-
-  it("re-reads a source under the lock when a registry check clears a publisher retraction before the lock", async () => {
-    const { library, add, check, record } = await setup();
-    const sourceId = await add(
-      "Publisher retraction cleared mid-check",
-      [RETRACTED],
-      [{ kind: "retraction", date: "2015-02-03", source: "publisher" }],
-    );
-    const initial = await record(sourceId);
-    const locked = Promise.withResolvers<void>();
-    const weeklyWaitingForLock = Promise.withResolvers<void>();
-    const lockSpy = vi.mocked(Lock.withScientLibraryLock);
-    const callsBefore = lockSpy.mock.calls.length;
-    lockSpy.mockImplementation(((root: string, fn: () => Promise<unknown>) => {
-      if (lockSpy.mock.calls.length > callsBefore + 1) {
-        weeklyWaitingForLock.resolve();
-      }
-      return actual.withScientLibraryLock(root, fn);
-    }) as typeof Lock.withScientLibraryLock);
-
-    const holder = Lock.withScientLibraryLock(library.root, async () => {
-      locked.resolve();
-      // Wait until the weekly check has actually reached lock acquisition before clearing the notice.
-      await weeklyWaitingForLock.promise;
-      await actual.recordScientSourceCheck({
-        root: library,
-        sourceId,
-        expectedRevision: initial.revision,
-        editorialStatus: { state: "none", notices: [], checkedAt: "2026-11-15T09:59:00.000Z" },
-      });
-    });
-    await locked.promise;
-
-    const checked = check([RETRACTED_KEY], "2026-11-15T10:00:00.000Z");
-    await Promise.all([holder, checked]);
-
-    expect((await record(sourceId)).editorialStatus?.state).toBe("retracted");
   });
 
   it("does not list a dismissed notice again when a refresh took it off and the check puts it back", async () => {

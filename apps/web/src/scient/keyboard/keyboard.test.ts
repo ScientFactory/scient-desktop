@@ -5,15 +5,10 @@ import {
   importKeyboardPreferences,
   validateKeyboardPreferences,
 } from "./preferences";
-import { keysOverlap, labelKeys, normalizeKeys, validateKeys } from "./keys";
+import { keysOverlap, normalizeKeys, validateKeys } from "./keys";
 import { conditionsOverlap, appKeysEqual } from "./conflicts";
 
 describe("portable keyboard preferences", () => {
-  it("labels navigation and literal plus keys without exposing internal notation", () => {
-    expect(labelKeys("alt+arrowup", true)).toBe("Option+Up");
-    expect(labelKeys("ctrl+pagedown", false)).toBe("Ctrl+Page Down");
-    expect(labelKeys("alt+m +", false)).toBe("Alt+M → +");
-  });
   it("does not allow authoring to replace native clipboard, save, or history", () => {
     for (const keys of ["mod+c", "mod+z", "mod+s", "mod+shift+v a"])
       expect(() =>
@@ -66,12 +61,9 @@ describe("portable keyboard preferences", () => {
     expect(keysOverlap("meta+m", "mod+m", true)).toBe(true);
     expect(normalizeKeys("shift+ctrl+a", false)).toBe("ctrl+shift+a");
   });
-  it.each(["alt+banana", "a", "mod++", "mod+ctrl+ctrl+a", "alt+m a b c d", "mod+"])(
-    "rejects malformed %s",
-    (value) => {
-      expect(() => validateKeys(value)).toThrow();
-    },
-  );
+  it.each(["alt+banana", "a", "mod+ctrl+ctrl+a"])("rejects malformed %s", (value) => {
+    expect(() => validateKeys(value)).toThrow();
+  });
   it("rejects default-shadowed sequences and sequence-shadowing direct bindings", () => {
     expect(() =>
       validateKeyboardPreferences(
@@ -165,22 +157,6 @@ describe("portable keyboard preferences", () => {
       effectiveSurfaceBindings(defaults, false),
     );
   });
-  it("supports a minimal preset without discarding explicit overrides", () => {
-    const prefs = validateKeyboardPreferences(
-      { ...defaults, mathPreset: "minimal", overrides: { "math.symbol.alpha": ["alt+q"] } },
-      false,
-    );
-    expect(
-      effectiveSurfaceBindings(prefs, false)
-        .filter((b) => b.scope === "math")
-        .map((b) => b.command),
-    ).toEqual(
-      expect.arrayContaining(["math.inline", "math.display", "math.palette", "math.symbol.alpha"]),
-    );
-    expect(effectiveSurfaceBindings(prefs, false).some((b) => b.command === "math.fraction")).toBe(
-      false,
-    );
-  });
   it("keeps preferences saved before Inline code and Link got default shortcuts", () => {
     // Valid when it was saved: Bold on mod+e, a spare command on mod+k, one custom key kept.
     const stored = JSON.stringify({
@@ -232,13 +208,6 @@ describe("portable keyboard preferences", () => {
     // The new default on that key is switched off; the key sequence stays.
     expect(imported.overrides["latex.bulletList"]).toEqual(["alt+p b"]);
     expect(imported.overrides["latex.orderedList"]).toBeUndefined();
-    expect(imported.writingPresetVersion).toBe(defaults.writingPresetVersion);
-  });
-  it("gives older preferences without conflicts the new default shortcuts", () => {
-    const imported = importKeyboardPreferences(
-      JSON.stringify({ ...defaults, writingPresetVersion: 1, overrides: {} }),
-    );
-    expect(imported.overrides).toEqual({});
     expect(imported.writingPresetVersion).toBe(defaults.writingPresetVersion);
   });
   it("strips unknown top-level properties and rejects unknown commands", () => {

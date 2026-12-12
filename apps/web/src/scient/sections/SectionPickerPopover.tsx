@@ -44,7 +44,7 @@ export function SectionPickerPopover(props: {
     <Popover open={props.open} onOpenChange={props.onOpenChange} modal={false}>
       <PopoverPopup
         anchor={anchor ?? undefined}
-        side="right"
+        side="inline-end"
         align="start"
         width="sm"
         padding="tight"

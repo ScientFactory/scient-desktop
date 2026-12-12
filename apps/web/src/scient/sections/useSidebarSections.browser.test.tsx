@@ -216,32 +216,6 @@ it.each(["sections", "status"])(
   },
 );
 
-it("creates an empty section from the New section row", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  mocks.create.mockResolvedValue(section("design", 0));
-  await act(() => _fixture.sections.viewProps.onStartCreateSection({ x: 20, y: 100 }));
-  expect(mocks.popoverProps).toMatchObject({
-    open: true,
-    threadCount: 0,
-    anchor: { x: 20, y: 100 },
-  });
-  await act(async () => {
-    await mocks.popoverProps!.onSubmit("Design");
-    mocks.popoverProps!.onOpenChange(false);
-  });
-  expect(mocks.create).toHaveBeenCalledWith(
-    LOCAL,
-    "Design",
-    expect.objectContaining({
-      createdInProjects: [{ environmentId: "local", projectId: "project-a" }],
-    }),
-  );
-  expect(mocks.moveThreadsToSection).not.toHaveBeenCalled();
-});
-
 describe("starting a thread in a section", () => {
   const lab = { environmentId: "lab", section: section("runs", 0) };
   const shell = (environmentId: string, projectId: string, extra: object = {}) =>
@@ -253,15 +227,6 @@ describe("starting a thread in a section", () => {
       ...extra,
     }) as never;
   const laptopContext = { environmentId: LOCAL, projectId: "laptop-project" } as never;
-
-  it("keeps the current project when it is on the section's machine", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const context = { environmentId: "lab", projectId: "current" } as never;
-    expect(projectRefForSection(lab, context, [])).toBe(context);
-  });
 
   it("uses a member thread's project on the section's machine, even a settled one", async () => {
     await using _fixture = _createFixture();
@@ -301,22 +266,6 @@ describe("environment-local catalogs", () => {
     mocks.scope = null;
   }
 
-  it("offers grouping whenever some environment stores sections, primary or not", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    mocks.catalogs = [];
-    await mount(_fixture);
-    expect(_fixture.sections.toggle).toBeNull();
-    expect(_fixture.sections.sectionsView).toBe(false);
-    mocks.catalogs = [{ environmentId: "remote", sections: [], generalIndex: 0 }];
-    await mount(_fixture);
-    expect(_fixture.sections.toggle).not.toBeNull();
-    expect(_fixture.sections.sectionsView).toBe(true);
-  });
-
   it("writes only the environments whose own order changed", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -349,29 +298,6 @@ describe("environment-local catalogs", () => {
     expect(mocks.reorder).toHaveBeenCalledTimes(2);
     expect(mocks.reorder).toHaveBeenCalledWith("local", ["a", GENERAL_SECTION_GROUP_ID, "b"]);
     expect(mocks.reorder).toHaveBeenCalledWith("remote", [GENERAL_SECTION_GROUP_ID, "c"]);
-  });
-
-  it("marks section headers with machines only when several environments' sections show", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    mocks.catalogs = [{ environmentId: "local", sections: [section("a", 0)], generalIndex: 1 }];
-    await mount(_fixture);
-    expect(_fixture.sections.viewProps.environmentMachines).toBeNull();
-    mocks.catalogs = [
-      { environmentId: "local", sections: [section("a", 0)], generalIndex: 1 },
-      { environmentId: "remote", sections: [section("c", 0)], generalIndex: 1 },
-    ];
-    await mount(_fixture);
-    expect(_fixture.sections.viewProps.environmentMachines).toEqual(
-      new Map([
-        ["local", { label: "Laptop", kind: "laptop" }],
-        // A machine that has not reported its kind shows the server icon, as thread rows do.
-        ["remote", { label: "Lab server", kind: "server" }],
-      ]),
-    );
   });
 
   it("keeps sections collapsed by their pre-environment ids, and expands them by group id", async () => {

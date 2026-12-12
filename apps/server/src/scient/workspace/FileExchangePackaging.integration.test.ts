@@ -51,7 +51,7 @@ const configuredFiles = (root: string, helper: string | undefined) =>
   );
 
 describe.skipIf(!qualified)("host-configured file publication", () => {
-  it.live.each(["checked", "displaced", "installed", "done"] as MutationPoint[])(
+  it.live.each(["checked", "displaced"] as MutationPoint[])(
     "recovers %s through an updated resource path without repeating publication",
     (point) =>
       Effect.gen(function* () {

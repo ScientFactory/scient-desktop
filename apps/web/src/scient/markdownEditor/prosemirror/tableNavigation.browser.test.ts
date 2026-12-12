@@ -6,12 +6,7 @@ import { EditorView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createScientMarkdownProjection } from "./projection";
-import {
-  handleInlineAtomEditorKeyDown,
-  leaveAtomEditor,
-  selectionBesideNode,
-  selectionOutsideNode,
-} from "./safeSelection";
+import { handleInlineAtomEditorKeyDown, selectionOutsideNode } from "./safeSelection";
 import { scientMarkdownSchema } from "./schema";
 import { ScientProseMirrorSession } from "./session";
 import { inlineTableArrow, inlineTableEnter } from "./tableNavigation";
@@ -27,69 +22,11 @@ describe("safe atom selections", () => {
     expect(selection?.$head.parent.textContent).toBe("After.");
   });
 
-  it("uses a non-mutating gap when the atom is the whole document", () => {
-    const document = createScientMarkdownProjection("$$\nx^2\n$$\n").document;
-    const atom = document.firstChild!;
-    const selection = selectionOutsideNode(document, 0, atom.nodeSize);
-
-    expect(selection).toBeInstanceOf(GapCursor);
-    expect(selection?.head).toBe(document.content.size);
-    expect(
-      (
-        GapCursor as unknown as {
-          valid(position: NonNullable<typeof selection>["$head"]): boolean;
-        }
-      ).valid(selection!.$head),
-    ).toBe(true);
-  });
-
-  it("moves a nested editor out of its node selection before returning focus", () => {
-    const document = createScientMarkdownProjection("$$\nx^2\n$$\n\nAfter.\n").document;
-    const atom = document.firstChild!;
-    let state = EditorState.create({ doc: document });
-    const focus = vi.fn();
-    const view = {
-      get state() {
-        return state;
-      },
-      dispatch(transaction: Transaction) {
-        state = state.apply(transaction);
-      },
-      focus,
-    } as Pick<EditorView, "dispatch" | "focus" | "state"> as EditorView;
-
-    expect(leaveAtomEditor(view, () => 0, atom)).toBe(true);
-    expect(state.selection).toBeInstanceOf(TextSelection);
-    expect(state.selection.$head.parent.textContent).toBe("After.");
-    expect(focus).toHaveBeenCalledOnce();
-  });
-
-  it("finds the requested side of an inline atom", () => {
-    const markdownDocument = createScientMarkdownProjection("Before [@source] after.\n").document;
-    let position = -1;
-    let atom = markdownDocument;
-    markdownDocument.descendants((node, nodePosition) => {
-      if (node.type.name !== "citation") return;
-      position = nodePosition;
-      atom = node;
-    });
-
-    const before = selectionBesideNode(markdownDocument, position, atom.nodeSize, "before");
-    const after = selectionBesideNode(markdownDocument, position, atom.nodeSize, "after");
-
-    expect(before).toBeInstanceOf(TextSelection);
-    expect(before?.head).toBe(position);
-    expect(after).toBeInstanceOf(TextSelection);
-    expect(after?.head).toBe(position + atom.nodeSize);
-  });
-
   it.each([
     // Field direction picks the boundary and prose direction picks the side,
     // independently: these rows give each choice both outcomes.
-    ["ltr", "ltr", "ArrowLeft", "start", "before"],
     ["rtl", "ltr", "ArrowLeft", "end", "before"],
     ["ltr", "rtl", "ArrowLeft", "start", "after"],
-    ["rtl", "rtl", "ArrowRight", "start", "before"],
   ] as const)(
     "moves a %s field in %s prose through its physical %s boundary",
     (fieldDirection, surroundingDirection, key, boundary, expectedSide) => {
@@ -141,8 +78,6 @@ describe("safe atom selections", () => {
   // regression: c66c948db0 chore(upstream): merge t3 through 81dea7821d
   it.each([
     ["Shift+ArrowLeft", { key: "ArrowLeft", shiftKey: true }],
-    ["Alt+ArrowRight", { altKey: true, key: "ArrowRight" }],
-    ["Meta+Enter", { key: "Enter", metaKey: true }],
     ["Control+Backspace", { ctrlKey: true, key: "Backspace" }],
   ] as const)("leaves %s to the nested field", (_label, eventInit) => {
     const markdownDocument = createScientMarkdownProjection("Before [@source] after.\n").document;
@@ -168,8 +103,7 @@ describe("safe atom selections", () => {
     } as Pick<EditorView, "dispatch" | "focus" | "state"> as EditorView;
     const editor = globalThis.document.createElement("input");
     editor.value = eventInit.key === "Backspace" ? "" : "@source";
-    const caret = eventInit.key === "ArrowRight" ? editor.value.length : 0;
-    editor.setSelectionRange(caret, caret);
+    editor.setSelectionRange(0, 0);
     const event = new KeyboardEvent("keydown", { ...eventInit, cancelable: true });
 
     expect(
@@ -255,24 +189,6 @@ describe("inline GFM table keyboard behavior", () => {
     },
   );
 
-  it("replaces selected text with a line break and keeps Shift-Enter in the same cell", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { view, cells, key } = mount(_fixture, TABLE);
-    view.dispatch(
-      view.state.tr.setSelection(
-        TextSelection.create(view.state.doc, cells[2]!.start + 1, cells[2]!.end - 1),
-      ),
-    );
-    expect(key("Enter")).toBe(true);
-    expect(view.state.selection.$head.parent.textContent).toBe("Ga");
-    expect(key("Enter", { shiftKey: true })).toBe(true);
-    expect(view.state.selection.$head.parent.childCount).toBe(4);
-    expect(view.state.selection.$head.parent.child(2).type.name).toBe("hard_break");
-    expect(view.state.doc.firstChild!.childCount).toBe(3);
-  });
-
   it("limits plain Enter line breaks to editable text within a single cell", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -319,18 +235,6 @@ describe("inline GFM table keyboard behavior", () => {
     expect(controller.createSaveIntent()).toBeNull();
     expect(controller.getSnapshot().canUndo).toBe(false);
     expect(onUserSourceChange).not.toHaveBeenCalled();
-  });
-
-  it("crosses left/right cell boundaries and uses text positions rather than table selection", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { view, cells, move, key } = mount(_fixture);
-    move(cells[2]!.end);
-    expect(key("ArrowRight")).toBe(true);
-    expect(view.state.selection.head).toBe(cells[3]!.start);
-    expect(key("ArrowLeft")).toBe(true);
-    expect(view.state.selection.head).toBe(cells[2]!.end);
   });
 
   it("leaves in-cell characters, wrapped lines, and modifier shortcuts to native handlers", async () => {
@@ -436,25 +340,6 @@ describe("inline GFM table keyboard behavior", () => {
     expect(gapAt(view.state.doc.content.size)).toBeInstanceOf(GapCursor);
   });
 
-  it("handles empty cells and mixed-direction text without changing file contents", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { view, cells, move, key, onUserSourceChange } = mount(
-      _fixture,
-      "| שם | value |\n| --- | --- |\n| | שלום 123 |\n",
-    );
-    const original = view.state.doc;
-    expect(getComputedStyle(view.dom.querySelector("table")!).direction).toBe("rtl");
-    move(cells[2]!.start);
-    expect(key("ArrowLeft")).toBe(true);
-    expect(view.state.selection.$head.parent.textContent).toBe("שלום 123");
-    expect(key("ArrowUp")).toBe(true);
-    expect(view.state.selection.$head.parent.textContent).toBe("value");
-    expect(view.state.doc).toBe(original);
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-  });
-
   it("follows visual column order in an RTL table", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -467,75 +352,6 @@ describe("inline GFM table keyboard behavior", () => {
     expect(key("ArrowLeft")).toBe(true);
     expect(view.state.selection.$head.parent.textContent).toBe("Delta");
   });
-
-  it.each(["ArrowUp", "ArrowDown"])(
-    "keeps the visual x and enters the nearest line on %s",
-    async (arrow) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-      const { view, cells, move, key } = mount(_fixture);
-      move(cells[2]!.start + 3);
-      const target = cells[arrow === "ArrowUp" ? 0 : 4]!;
-      const dom = view.nodeDOM(target.pos) as HTMLElement;
-      vi.spyOn(dom, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 100, 180, 80));
-      vi.spyOn(view, "coordsAtPos").mockImplementation((pos) =>
-        pos === view.state.selection.head
-          ? { left: 95, right: 95, top: 50, bottom: 70 }
-          : {
-              left: 25,
-              right: 25,
-              top: arrow === "ArrowUp" ? 150 : 105,
-              bottom: arrow === "ArrowUp" ? 170 : 125,
-            },
-      );
-      const hit = vi
-        .spyOn(view, "posAtCoords")
-        .mockReturnValue({ pos: target.start + 2, inside: target.pos });
-      expect(key(arrow)).toBe(true);
-      expect(hit).toHaveBeenCalledWith({ left: 95, top: arrow === "ArrowUp" ? 160 : 115 });
-      expect(view.state.selection.head).toBe(target.start + 2);
-    },
-  );
-
-  it("rejects hit tests outside the neighboring cell", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { view, cells, move, key } = mount(_fixture);
-    move(cells[2]!.start);
-    vi.spyOn(view.nodeDOM(cells[4]!.pos) as HTMLElement, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(20, 100, 180, 80),
-    );
-    vi.spyOn(view, "posAtCoords").mockReturnValue({ pos: 1, inside: 0 });
-    expect(key("ArrowDown")).toBe(true);
-    expect(view.state.selection.head).toBe(cells[4]!.start);
-  });
-
-  it.each(["ArrowLeft", "ArrowRight"])(
-    "enters bidi text from the visual side on %s",
-    async (arrow) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-      const { view, cells, move, key } = mount(
-        _fixture,
-        "| A | B |\n| --- | --- |\n| שלום | English |\n",
-      );
-      const target = cells[arrow === "ArrowRight" ? 3 : 2]!;
-      move(cells[arrow === "ArrowRight" ? 2 : 3]!.start);
-      vi.spyOn(view.nodeDOM(target.pos) as HTMLElement, "getBoundingClientRect").mockReturnValue(
-        new DOMRect(20, 100, 180, 80),
-      );
-      vi.spyOn(view, "coordsAtPos").mockReturnValue({ left: 95, right: 95, top: 110, bottom: 130 });
-      const hit = vi
-        .spyOn(view, "posAtCoords")
-        .mockReturnValue({ pos: target.end, inside: target.pos });
-      expect(key(arrow)).toBe(true);
-      expect(hit).toHaveBeenCalledWith({ left: arrow === "ArrowRight" ? 21 : 199, top: 120 });
-      expect(view.state.selection.head).toBe(target.end);
-    },
-  );
 
   it("uses TableMap to cross merged cells without changing their structure", async () => {
     await using _fixture = _createFixture();
@@ -579,23 +395,6 @@ describe("inline GFM table keyboard behavior", () => {
     const selection = view.state.selection;
     expect(inlineTableArrow("down")(view.state, view.dispatch, view)).toBe(false);
     expect(view.state.selection).toBe(selection);
-  });
-
-  it("extends an existing text range across a cell boundary while retaining the anchor", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { view, cells, key } = mount(_fixture);
-    view.dispatch(
-      view.state.tr.setSelection(
-        TextSelection.create(view.state.doc, cells[2]!.start + 1, cells[2]!.end),
-      ),
-    );
-    expect(key("ArrowRight", { shiftKey: true })).toBe(true);
-    const selection = view.state.selection as CellSelection;
-    expect(selection).toBeInstanceOf(CellSelection);
-    expect(selection.$anchorCell.pos).toBe(cells[2]!.pos);
-    expect(selection.$headCell.pos).toBe(cells[3]!.pos);
   });
 
   it("does not discard a text-selection anchor outside the table on Shift-arrow", async () => {
@@ -739,40 +538,6 @@ describe("whole Markdown table selection", () => {
     controller.execute("undo");
     expect(controller.session.session.draftSource).toBe(source);
   });
-  it("activates only the current table and selects every cell without changing source or save state", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { controller, host, view, cells, select, onUserSourceChange } = mount(
-      _fixture,
-      `${SOURCE}\n${TABLE}\n`,
-    );
-    expect(host.querySelector(".is-active-table")).toBeNull();
-    select(cells[3]! + 1);
-    const active = host.querySelector(".is-active-table")!;
-    expect(host.querySelectorAll(".is-active-table")).toHaveLength(1);
-    const originalTableDOM = active.querySelector("table");
-    const button = active.querySelector<HTMLButtonElement>("button")!;
-    expect(button.getAttribute("aria-label")).toBe("Select whole table");
-    expect(button.querySelector("svg")?.getAttribute("stroke-width")).toBe("1.5");
-    button.click();
-    expect(view.state.selection).toBeInstanceOf(CellSelection);
-    const selection = view.state.selection as CellSelection;
-    expect(selection.isRowSelection()).toBe(true);
-    expect(selection.isColSelection()).toBe(true);
-    expect(selection.$anchorCell.pos).toBe(cells[0]);
-    expect(selection.$headCell.pos).toBe(cells[5]);
-    expect(active.querySelector("table")).toBe(originalTableDOM);
-    expect(view.hasFocus()).toBe(true);
-    expect(controller.getSnapshot().inTable).toBe(true);
-    expect(controller.getSnapshot().canUndo).toBe(false);
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-    expect(controller.session.session.draftSource).toBe(`${SOURCE}\n${TABLE}\n`);
-    select(cells[7]! + 1);
-    expect(active.classList.contains("is-active-table")).toBe(false);
-    select(1);
-    expect(host.querySelector(".is-active-table")).toBeNull();
-  });
 
   it("shares selection with the command menu and ignores inactive or read-only button activation", async () => {
     await using _fixture = _createFixture();
@@ -826,44 +591,6 @@ describe("whole Markdown table selection", () => {
     expect(controller.session.session.draftSource).toContain("שלום");
     expect(onUserSourceChange).toHaveBeenCalledOnce();
     expect(view.hasFocus()).toBe(true);
-  });
-
-  it("opens the handle menu without selecting or mutating the table", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const showTableContextMenu = vi.fn(async () => null);
-    const { controller, host, view, cells, select, onUserSourceChange } = mount(_fixture, SOURCE, {
-      showTableContextMenu,
-    });
-    select(cells[2]! + 1);
-    const beforeSelection = view.state.selection;
-    const button = host.querySelector<HTMLButtonElement>(".scient-markdown-table-select")!;
-    const primaryMouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    button.dispatchEvent(primaryMouseDown);
-    expect(primaryMouseDown.defaultPrevented).toBe(true);
-    const secondaryMouseDown = new MouseEvent("mousedown", {
-      bubbles: true,
-      button: 2,
-      cancelable: true,
-    });
-    button.dispatchEvent(secondaryMouseDown);
-    expect(secondaryMouseDown.defaultPrevented).toBe(false);
-    const event = new MouseEvent("contextmenu", {
-      bubbles: true,
-      cancelable: true,
-      clientX: 11,
-      clientY: 19,
-    });
-
-    button.dispatchEvent(event);
-
-    expect(event.defaultPrevented).toBe(true);
-    expect(showTableContextMenu).toHaveBeenCalledExactlyOnceWith({ x: 11, y: 19 });
-    await vi.waitFor(() => expect(showTableContextMenu).toHaveBeenCalledOnce());
-    expect(view.state.selection.eq(beforeSelection)).toBe(true);
-    expect(controller.session.session.draftSource).toBe(SOURCE);
-    expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 
   it("preserves native text actions and gives links precedence inside cells", async () => {

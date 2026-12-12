@@ -5,6 +5,8 @@ import type {
 import { BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from "electron";
 import * as Effect from "effect/Effect";
 
+import { openIsolatedRenderWindow, type IsolatedRenderWindow } from "./isolatedRenderWindow.ts";
+
 const CONTROLLED_RENDER_PARTITION = "scient-next-controlled-html-pdf";
 const CONTROLLED_RENDER_TIMEOUT_MS = 60_000;
 
@@ -14,15 +16,8 @@ export interface ControlledHtmlPdfRendererError {
   readonly cause?: unknown;
 }
 
-interface ControlledRenderWindow {
-  readonly loadURL: (url: string) => Promise<unknown>;
-  readonly destroy: () => void;
-  readonly isDestroyed: () => boolean;
-  readonly webContents: WebContents;
-}
-
 export interface ControlledHtmlPdfRendererOptions {
-  readonly createWindow?: (options: BrowserWindowConstructorOptions) => ControlledRenderWindow;
+  readonly createWindow?: (options: BrowserWindowConstructorOptions) => IsolatedRenderWindow;
   readonly render: (
     webContents: WebContents,
   ) => Effect.Effect<
@@ -162,75 +157,16 @@ export function createControlledHtmlPdfRenderer(options: ControlledHtmlPdfRender
 
     return Effect.acquireUseRelease(
       Effect.try({
-        try: () => {
-          const window = createWindow({
-            show: false,
+        try: () =>
+          openIsolatedRenderWindow({
+            createWindow,
+            partition: CONTROLLED_RENDER_PARTITION,
             width: 1_280,
             height: 900,
-            backgroundColor: "#ffffff",
-            webPreferences: {
-              partition: CONTROLLED_RENDER_PARTITION,
-              sandbox: true,
-              contextIsolation: true,
-              nodeIntegration: false,
-              webviewTag: false,
-              backgroundThrottling: false,
-              navigateOnDragDrop: false,
-              safeDialogs: true,
-              spellcheck: false,
-              webSecurity: true,
-              allowRunningInsecureContent: false,
-            },
-          });
-          const browserSession = window.webContents.session;
-          const blockedRequests = { count: 0 };
-          const blockEscapingRequest = (
-            details: Electron.OnBeforeRequestListenerDetails,
-            callback: (response: Electron.CallbackResponse) => void,
-          ) => {
-            const allowed = isControlledAssetUrlAllowed(scope, details.url);
-            if (!allowed) blockedRequests.count += 1;
-            callback({ cancel: !allowed });
-          };
-          const preventNavigation = (event: Electron.Event, url: string) => {
-            if (!isControlledAssetUrlAllowed(scope, url) || url !== scope.sourceUrl) {
-              blockedRequests.count += 1;
-              event.preventDefault();
-            }
-          };
-          const preventWebview = (event: Electron.Event) => event.preventDefault();
-          const preventDownload = (event: Electron.Event) => event.preventDefault();
-
-          browserSession.setPermissionRequestHandler((_contents, _permission, callback) => {
-            callback(false);
-          });
-          browserSession.setPermissionCheckHandler(() => false);
-          browserSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, blockEscapingRequest);
-          browserSession.on("will-download", preventDownload);
-          window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-          window.webContents.on("will-navigate", preventNavigation);
-          window.webContents.on("will-redirect", preventNavigation);
-          window.webContents.on("will-attach-webview", preventWebview);
-
-          return {
-            window,
-            blockedRequests,
-            cleanup: async () => {
-              window.webContents.off("will-navigate", preventNavigation);
-              window.webContents.off("will-redirect", preventNavigation);
-              window.webContents.off("will-attach-webview", preventWebview);
-              browserSession.off("will-download", preventDownload);
-              browserSession.webRequest.onBeforeRequest(null);
-              browserSession.setPermissionRequestHandler(null);
-              browserSession.setPermissionCheckHandler(null);
-              if (!window.isDestroyed()) window.destroy();
-              await Promise.allSettled([
-                browserSession.clearCache(),
-                browserSession.clearStorageData(),
-              ]);
-            },
-          };
-        },
+            isRequestAllowed: (url) => isControlledAssetUrlAllowed(scope, url),
+            isNavigationAllowed: (url) =>
+              isControlledAssetUrlAllowed(scope, url) && url === scope.sourceUrl,
+          }),
         catch: (cause) => rendererError("renderHtmlPdf.createWindow", cause),
       }),
       ({ window, blockedRequests }) =>

@@ -53,6 +53,18 @@ export function useScientFileOpening(input: {
       return;
     }
 
+    const fallBack = (error: unknown) => {
+      openSource(relativePath);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Unable to preview HTML")),
+          description: m(
+            msg`${{ error: error instanceof Error ? error.message : m(msg("An error occurred.")) }} Opened the source instead.`,
+          ),
+        }),
+      );
+    };
     void (async () => {
       try {
         const result = await openFileInPreview({
@@ -65,30 +77,10 @@ export function useScientFileOpening(input: {
           isCurrent,
         });
         if (result._tag === "Success" || isAtomCommandInterrupted(result) || !isCurrent()) return;
-
-        openSource(relativePath);
-        const error = squashAtomCommandFailure(result);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("Unable to preview HTML")),
-            description: m(
-              msg`${{ error: error instanceof Error ? error.message : m(msg("An error occurred.")) }} Opened the source instead.`,
-            ),
-          }),
-        );
+        fallBack(squashAtomCommandFailure(result));
       } catch (cause) {
         if (!isCurrent()) return;
-        openSource(relativePath);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("Unable to preview HTML")),
-            description: m(
-              msg`${{ error: cause instanceof Error ? cause.message : m(msg("An error occurred.")) }} Opened the source instead.`,
-            ),
-          }),
-        );
+        fallBack(cause);
       }
     })();
   };

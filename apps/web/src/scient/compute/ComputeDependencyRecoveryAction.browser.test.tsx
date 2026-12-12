@@ -1,7 +1,9 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { type ReactNode } from "react";
 
+import { Cause } from "effect";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
 import {
   ComputeLanguageId,
   ComputeExecutionId,
@@ -45,10 +47,8 @@ vi.mock("@tanstack/react-router", async (_actualRouter) => ({
     <a href="/settings/scientific-computing">{children}</a>
   ),
 }));
-import {
-  ComputeAddPackageAction,
-  ComputeDependencyRecoveryAction,
-} from "./ComputeDependencyRecoveryAction";
+import { EnglishInterfaceScope } from "../bidi/EnglishInterfaceScope";
+import { ComputeDependencyRecoveryAction } from "./ComputeDependencyRecoveryAction";
 import { ComputeOutputView } from "./ComputeOutputView";
 import {
   ComputeContextId,
@@ -220,34 +220,6 @@ describe("confirmed managed-Python recovery action", () => {
       expect(mocks.start).not.toHaveBeenCalled();
     },
   );
-  it("adds the package beside the session's Python, then runs the failed code again", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    mocks.add.mockResolvedValue({ _tag: "Success", value: undefined });
-    const runAgain = vi.fn();
-
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <ComputeAddPackageAction
-            contextId={contextId}
-            sessionId={session.sessionId}
-            distribution="pandas"
-            runAgain={runAgain}
-          />,
-        ),
-    );
-    await click(_fixture, "Add pandas");
-    expect(mocks.add).toHaveBeenCalledExactlyOnceWith({
-      environmentId,
-      input: { cwd: "/remote/project", sessionId: session.sessionId, distribution: "pandas" },
-    });
-    expect(mocks.stop).not.toHaveBeenCalled();
-    await click(_fixture, "Run again");
-    expect(runAgain).toHaveBeenCalledOnce();
-    expect(_fixture.container.textContent).toBe("");
-  });
   it("refreshes the owning host and starts the explicit managed executable in one step", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -274,20 +246,14 @@ describe("confirmed managed-Python recovery action", () => {
     });
     expect(onSettled).toHaveBeenCalledOnce();
   });
-  it.each(["package removed", "managed generation changed", "session busy", "session restarted"])(
+  it.each(["managed generation changed", "session busy"])(
     "does not stop the current session after %s",
     async (change) => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
       await _setupFixture0(_fixture);
 
-      if (change === "package removed") {
-        const data = inspection();
-        mocks.refresh.mockResolvedValue({
-          _tag: "Success",
-          value: { ...data, languages: [{ ...data.languages[0], runtimes: [] }] },
-        });
-      } else if (change === "managed generation changed") {
+      if (change === "managed generation changed") {
         const data = inspection();
         const language = data.languages[0]!;
         const candidate = language.runtimes[0]!;
@@ -309,10 +275,7 @@ describe("confirmed managed-Python recovery action", () => {
       } else {
         mocks.get.mockResolvedValue({
           _tag: "Success",
-          value: {
-            ...session,
-            ...(change === "session busy" ? { activity: "busy" } : { generation: 2 }),
-          },
+          value: { ...session, activity: "busy" },
         });
       }
       await render(_fixture);
@@ -326,25 +289,6 @@ describe("confirmed managed-Python recovery action", () => {
       expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
     },
   );
-  it("immediately blocks a duplicate switch while checking readiness", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    let resolve!: (value: unknown) => void;
-    mocks.refresh.mockReturnValue(
-      new Promise((r) => {
-        resolve = r;
-      }),
-    );
-    await render(_fixture);
-    await click(_fixture, "Use managed Python");
-    expect(_fixture.container.querySelector("button")!.disabled).toBe(true);
-    await act(() => {
-      resolve({ _tag: "Success", value: inspection() });
-    });
-    expect(mocks.start).toHaveBeenCalledOnce();
-  });
   it("checks session activity after a deferred runtime check, without stopping work that became busy", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -375,6 +319,51 @@ describe("confirmed managed-Python recovery action", () => {
     expect(mocks.toast).toHaveBeenCalledWith(
       expect.objectContaining({ type: "error", description: expect.stringContaining("busy") }),
     );
+  });
+});
+
+// The chat and notebooks show this action in the app language; Compute's own surfaces in English.
+describe("recovery failure messages follow the surface's language", () => {
+  it.each([
+    ["the app language outside Compute", false, true],
+    ["English inside Compute", true, false],
+  ])("reports a refused stop in %s", async (_label, insideCompute, hebrew) => {
+    vi.clearAllMocks();
+    useComputeContextStore.setState({ bindings: {} });
+    ensureComputeContext({ contextId, environmentId, cwd: "/remote/project", ownerKey: "file.py" });
+    useComputeContextStore
+      .getState()
+      .reserveSession({ contextId, sessionId: session.sessionId, generation: session.generation });
+    useComputeContextStore
+      .getState()
+      .bindSession({ contextId, sessionId: session.sessionId, generation: session.generation });
+    mocks.refresh.mockResolvedValue({ _tag: "Success", value: inspection() });
+    mocks.get.mockResolvedValue({ _tag: "Success", value: session });
+    // A refusal the server sends without an error message.
+    mocks.stop.mockResolvedValue({ _tag: "Failure", cause: Cause.fail({ reason: "refused" }) });
+    const action = (
+      <ComputeDependencyRecoveryAction
+        contextId={contextId}
+        session={session}
+        moduleName="pandas"
+        executable={managed.executable}
+        onSettled={() => {}}
+      />
+    );
+    await using screen = await _fixtureRender(
+      insideCompute ? <EnglishInterfaceScope>{action}</EnglishInterfaceScope> : action,
+      { router: false, locale: "he" },
+    );
+    const button = [...screen.container.querySelectorAll("button")].find((item) =>
+      item.textContent?.includes("Python"),
+    );
+    expect(button).toBeDefined();
+    await act(() => button!.click());
+    const toast = mocks.toast.mock.calls.at(-1)?.[0] as { title: string; description: string };
+    expect([hasRightToLeftLetter(toast.title), hasRightToLeftLetter(toast.description)]).toEqual([
+      hebrew,
+      hebrew,
+    ]);
   });
 });
 

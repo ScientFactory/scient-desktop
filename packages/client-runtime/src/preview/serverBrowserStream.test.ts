@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts";
+
 import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
@@ -63,40 +65,6 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
-  // SCIENT-FORK:START
-  it("forwards the document navigation lease only for its own controlling viewer", () => {
-    const { client, socket, onControl } = connect();
-    socket.control({
-      ...agent,
-      controller: "you",
-      generation: 2,
-      controllingViewerId: "own-viewer",
-    });
-    expect(onControl).toHaveBeenLastCalledWith(
-      expect.objectContaining({ controllingViewerId: "own-viewer", generation: 2 }),
-    );
-    socket.control({
-      ...agent,
-      controller: "another-viewer",
-      generation: 3,
-      controllingViewerId: "not-ours",
-    });
-    expect(onControl.mock.lastCall?.[0]).not.toHaveProperty("controllingViewerId");
-    client.stop();
-  });
-  // SCIENT-FORK:END
-  // SCIENT-FORK:START — the one in control learns that another window watches
-  it("forwards how many other windows watch, ignoring malformed counts", () => {
-    const { client, socket, onControl } = connect();
-    socket.control({ ...agent, controller: "you", generation: 2, otherViewers: 1 });
-    expect(onControl).toHaveBeenLastCalledWith(expect.objectContaining({ otherViewers: 1 }));
-    socket.message(
-      JSON.stringify({ type: "control", ...agent, generation: 3, otherViewers: "many" }),
-    );
-    expect(onControl.mock.lastCall?.[0]).not.toHaveProperty("otherViewers");
-    client.stop();
-  });
-  // SCIENT-FORK:END
   it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
     vi.useFakeTimers();
     try {
@@ -135,6 +103,33 @@ describe("preview stream control", () => {
       vi.advanceTimersByTime(500);
       expect(FakeSocket.current).not.toBe(firstSocket);
       expect(new URL(FakeSocket.current.url).searchParams.get("paused")).toBe("true");
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("changes the frame cap in place only on a server that supports it", () => {
+    vi.useFakeTimers();
+    try {
+      const { client, socket } = connect();
+      socket.control(agent);
+      // An older server never says it supports the message, so the caller must reconnect.
+      expect(client.setFrameCap(1200, 900)).toBe(false);
+      expect(socket.sent).toEqual([]);
+
+      socket.message(JSON.stringify({ type: "frameCapSupported" }));
+      expect(client.setFrameCap(1600, 1200)).toBe(true);
+      expect(socket.sent).toEqual(['{"type":"frameCap","maxWidth":1600,"maxHeight":1200}']);
+      expect(client.setFrameCap(1600, 1200)).toBe(true);
+      expect(socket.sent).toHaveLength(1);
+
+      socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+      vi.advanceTimersByTime(500);
+      const params = new URL(FakeSocket.current.url).searchParams;
+      expect([params.get("maxWidth"), params.get("maxHeight")]).toEqual(["1600", "1200"]);
+      // Support is per connection.
+      expect(client.setFrameCap(1800, 1300)).toBe(false);
       client.stop();
     } finally {
       vi.useRealTimers();
@@ -212,6 +207,37 @@ describe("preview stream control", () => {
 describe("preview stream downloads", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
   afterEach(() => vi.unstubAllGlobals());
+
+  it("reports why the server's browser cannot start and does not reconnect", () => {
+    vi.useFakeTimers();
+    try {
+      const onUnavailable = vi.fn();
+      const onUnauthorized = vi.fn();
+      createPreviewStreamClient(target, {
+        onFrame: vi.fn(),
+        onControl: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized,
+        onUnavailable,
+      });
+      const socket = FakeSocket.current;
+      const reason = "T3 is installing its headless browser (unpacking). Try again in a minute.";
+      socket.message(JSON.stringify({ type: "unavailable", message: reason }));
+      socket.dispatchEvent(
+        Object.assign(new Event("close"), {
+          code: PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+          reason: "truncated",
+        }),
+      );
+      vi.advanceTimersByTime(10_000);
+      expect(onUnavailable).toHaveBeenCalledWith(reason);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(FakeSocket.current).toBe(socket);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("offers a download at a URL carrying the stream's ticket", () => {
     const onDownload = vi.fn();

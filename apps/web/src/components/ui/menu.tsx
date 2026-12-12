@@ -10,6 +10,11 @@ import { renderClosingPositioner } from "./closing-positioner";
 import { Input, type InputProps } from "./input";
 import { Spinner } from "./spinner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+// SCIENT-FORK: the menu's switch item draws the switch's thumb.
+import { switchThumbTravel } from "./switch";
+// SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import { usePortalContainer } from "./portal-container";
 
 function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
@@ -61,7 +66,12 @@ function MenuPopup({
   const owner = explicitOwner ?? inheritedOwner;
   const scrollScope = useContext(OverlayScrollScope);
   return (
-    <MenuPrimitive.Portal keepMounted={keepMounted}>
+    <MenuPrimitive.Portal
+      container={usePortalContainer()}
+      keepMounted={keepMounted}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
       {keepMounted ? null : <OpenPopupRegistration />}
       <MenuPrimitive.Positioner
@@ -110,6 +120,12 @@ function MenuPopup({
   );
 }
 
+const forcedColorsHighlightClassName =
+  "forced-colors:data-highlighted:bg-[Highlight]! forced-colors:data-highlighted:text-[HighlightText]! forced-colors:data-highlighted:forced-color-adjust-none forced-colors:data-highlighted:[&_*]:text-[HighlightText]! forced-colors:data-highlighted:[&_[data-slot=kbd]]:bg-transparent!";
+
+const forcedColorsOpenSubmenuClassName =
+  "forced-colors:data-popup-open:bg-[Highlight]! forced-colors:data-popup-open:text-[HighlightText]! forced-colors:data-popup-open:forced-color-adjust-none forced-colors:data-popup-open:[&_*]:text-[HighlightText]! forced-colors:data-popup-open:[&_[data-slot=kbd]]:bg-transparent!";
+
 /** A menu's filter field, drawn like `ComboboxSearchInput` so every searchable popup matches. */
 function MenuSearchInput({
   busy = false,
@@ -124,12 +140,12 @@ function MenuSearchInput({
             aria-hidden="true"
             size="md"
             tone="muted"
-            className="pointer-events-none absolute top-1.5 left-0"
+            className="pointer-events-none absolute top-1.5 start-0"
           />
         ) : (
           <SearchIcon
             aria-hidden="true"
-            className="pointer-events-none absolute top-1.5 left-0 size-4 shrink-0 text-muted-foreground/55"
+            className="pointer-events-none absolute top-1.5 start-0 size-4 shrink-0 text-muted-foreground/55"
           />
         )}
         <Input
@@ -200,6 +216,7 @@ function MenuItem({
           "focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring",
         // SCIENT-FORK:END
         className,
+        forcedColorsHighlightClassName,
       )}
       data-active={active || undefined}
       data-density={density}
@@ -233,8 +250,8 @@ function MenuCheckboxItem({
   indicatorPlacement = "start",
   ...props
 }: MenuPrimitive.CheckboxItem.Props & {
-  // SCIENT-FORK: "button" and "icon-slot" serve Scient's chip menus and writing docks.
-  variant?: "default" | "icon" | "switch" | "button" | "icon-slot";
+  // SCIENT-FORK: "icon-slot" serves Scient's writing docks.
+  variant?: "default" | "icon" | "switch" | "icon-slot";
   indicatorPlacement?: "start" | "end";
 }) {
   // Icon rows reuse the leading icon slot for the check, without an extra gutter.
@@ -259,27 +276,6 @@ function MenuCheckboxItem({
       </MenuPrimitive.CheckboxItem>
     );
   }
-  if (variant === "button") {
-    return (
-      <MenuPrimitive.CheckboxItem
-        checked={checked}
-        className={cn(
-          buttonVariants({ size: "micro", variant: checked ? "selected-strong" : "outline" }),
-          "data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:outline-1 data-highlighted:outline-ring",
-          className,
-        )}
-        data-slot="menu-checkbox-item"
-        {...props}
-      >
-        {children}
-        <span aria-hidden="true" className="flex size-3 shrink-0 items-center justify-center">
-          <MenuPrimitive.CheckboxItemIndicator>
-            <CheckIcon />
-          </MenuPrimitive.CheckboxItemIndicator>
-        </span>
-      </MenuPrimitive.CheckboxItem>
-    );
-  }
   const trailingIndicator = variant !== "switch" && indicatorPlacement === "end";
   return (
     <MenuPrimitive.CheckboxItem
@@ -293,6 +289,7 @@ function MenuCheckboxItem({
             : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
         variant === "icon" && !trailingIndicator && "grid-cols-[0.625rem_minmax(0,1fr)]",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-slot="menu-checkbox-item"
       {...props}
@@ -303,9 +300,21 @@ function MenuCheckboxItem({
           <MenuPrimitive.CheckboxItemIndicator
             className="inset-shadow-[0_1px_--theme(--color-black/4%)] inline-flex h-[calc(var(--thumb-size)+2px)] w-[calc(var(--thumb-size)*2-2px)] shrink-0 items-center rounded-full p-px outline-none transition-[background-color,box-shadow] duration-200 [--thumb-size:--spacing(4)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-checked:bg-primary data-unchecked:bg-input data-disabled:opacity-64 sm:[--thumb-size:--spacing(3)]"
             keepMounted
-          >
-            <span className="pointer-events-none block aspect-square h-full in-[[data-slot=menu-checkbox-item][data-checked]]:origin-[var(--thumb-size)_50%] origin-left in-[[data-slot=menu-checkbox-item][data-checked]]:translate-x-[calc(var(--thumb-size)-4px)] in-[[data-slot=menu-checkbox-item]:active]:not-data-disabled:scale-x-110 in-[[data-slot=menu-checkbox-item]:active]:rounded-[var(--thumb-size)/calc(var(--thumb-size)*1.10)] rounded-(--thumb-size) bg-background shadow-sm/5 [transition:translate_.15s,border-radius_.15s,scale_.1s_.1s,transform-origin_.15s]" />
-          </MenuPrimitive.CheckboxItemIndicator>
+            // SCIENT-FORK:START — the thumb carries data-checked itself, so it shares the switch's
+            // travel, which mirrors right to left.
+            render={(props, state) => (
+              <span {...props}>
+                <span
+                  className={cn(
+                    "pointer-events-none block aspect-square h-full in-[[data-slot=menu-checkbox-item]:active]:not-data-disabled:scale-x-110 in-[[data-slot=menu-checkbox-item]:active]:rounded-[var(--thumb-size)/calc(var(--thumb-size)*1.10)] rounded-(--thumb-size) bg-background shadow-sm/5 [transition:translate_.15s,border-radius_.15s,scale_.1s_.1s,transform-origin_.15s]",
+                    switchThumbTravel,
+                  )}
+                  data-checked={state.checked ? "" : undefined}
+                />
+              </span>
+            )}
+            // SCIENT-FORK:END
+          />
         </>
       ) : (
         <>
@@ -359,6 +368,7 @@ function MenuRadioItem({
         "[&_svg]:-mx-0.5 flex min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center rounded-sm px-2 py-1 text-base text-foreground outline-none data-checked:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         size === "compact" && "min-h-7 sm:text-xs",
         className,
+        forcedColorsHighlightClassName,
       )}
       data-size={size}
       data-slot="menu-radio-item"
@@ -462,6 +472,8 @@ function MenuSubTrigger({
         "[&>svg:not(:last-child)]:-mx-0.5 flex min-h-8 cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-base text-foreground outline-none data-disabled:cursor-not-allowed data-disabled:pointer-events-none data-highlighted:bg-accent data-popup-open:bg-accent data-inset:ps-8 data-highlighted:text-accent-foreground data-popup-open:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground [&>svg:not(:last-child):not([class*='opacity-'])]:opacity-80 [&_svg]:pointer-events-none [&>svg]:shrink-0",
         density === "touch" && "min-h-10 sm:min-h-10",
         className,
+        forcedColorsHighlightClassName,
+        forcedColorsOpenSubmenuClassName,
       )}
       data-density={density}
       data-inset={inset}

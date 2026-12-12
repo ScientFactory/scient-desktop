@@ -240,7 +240,7 @@ export const documentCache = createDocumentCache({
 });
 
 /** The memory documents with no reader may hold, from the computer's memory in GB. */
-export function keptBytes(deviceMemory: number | undefined) {
+function keptBytes(deviceMemory: number | undefined) {
   return Math.min(8, Math.max(2, deviceMemory ?? 4)) * 64 * 1024 * 1024;
 }
 

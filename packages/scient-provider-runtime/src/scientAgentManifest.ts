@@ -2,7 +2,7 @@ import {
   isSupportedManagedRuntimeStableVersion,
   type ManagedRuntimeArtifactPolicy,
 } from "./managedRuntimeArtifact.ts";
-import type { ManagedRuntimeTarget } from "./target.ts";
+import { glibcArtifactKey, type ManagedRuntimeTarget } from "./target.ts";
 
 const SCIENT_AGENT_MINIMUM_VERSION = "0.1.0";
 
@@ -43,17 +43,11 @@ export const SCIENT_AGENT_TARGETS: ReadonlyArray<ManagedRuntimeTarget> = [
   { platform: "win32", arch: "x64" },
 ];
 
-function artifactKey(target: ManagedRuntimeTarget): keyof typeof ARTIFACTS | undefined {
-  if (target.platform === "linux" && target.libc === "musl") return undefined;
-  const key = `${target.platform}-${target.arch}`;
-  return key in ARTIFACTS ? (key as keyof typeof ARTIFACTS) : undefined;
-}
-
 /** Packaging policy only: an installable artifact requires a qualified published release. */
 export function resolveScientAgentArtifactPolicy(
   target: ManagedRuntimeTarget,
 ): ManagedRuntimeArtifactPolicy | undefined {
-  const key = artifactKey(target);
+  const key = glibcArtifactKey(ARTIFACTS, target);
   if (!key) return undefined;
   const { artifactName, executablePath } = ARTIFACTS[key];
   return {

@@ -72,13 +72,14 @@ export function bundleSourceDigest(bundle: DocumentBundle): Sha256Digest | null 
   return SHA256_DIGEST.test(digest) ? (digest as Sha256Digest) : null;
 }
 
-/** Capture warnings within the contract's limit, ending with a count of those left out. */
+/** Document warnings within the contract's limit, ending with a count of those left out. */
 export function boundCaptureWarnings(
   warnings: ReadonlyArray<DocumentWarning>,
+  mandatory: ReadonlyArray<DocumentWarning> = [],
 ): ReadonlyArray<DocumentWarning> {
   return boundWarnings({
     ordinary: warnings,
-    mandatory: [],
+    mandatory,
     limit: SCIENT_DOCUMENT_MAX_WARNINGS,
     omitted: (count) => ({
       code: warnings[0]?.code ?? "resource-unresolved",

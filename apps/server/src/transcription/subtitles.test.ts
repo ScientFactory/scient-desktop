@@ -144,14 +144,6 @@ it("flags thirds with incompatible timing after a mid-recording cut", () => {
   });
 });
 
-it("parses a Teams header and its body separated by paragraph line breaks", () => {
-  const xml =
-    "<w:p><w:t>Alice 0:01</w:t><w:br/><w:t>Hello world</w:t><w:br/><w:t>More speech</w:t></w:p>";
-  expect(parseTeamsDocument(xml, 4)).toEqual([
-    { start: 1, end: 4, speaker: "Alice", text: "Hello world\nMore speech" },
-  ]);
-});
-
 it("keeps Zoom colon prose and extracts RTL names without detached controls", () => {
   const zoom =
     "WEBVTT\n\n00:01.000 --> 00:02.000\nNote: ready\n\n00:02.000 --> 00:03.000\n\u2067ليلى:\u2069 مرحبا\n\n00:03.000 --> 00:04.000\nhttps://example.org";

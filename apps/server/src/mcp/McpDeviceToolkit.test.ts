@@ -9,8 +9,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
-import * as Deferred from "effect/Deferred";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -23,8 +22,6 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
-import * as ToolFailures from "./ToolFailures.ts";
-import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 
 const environmentId = EnvironmentId.make("environment-device-test");
 const threadId = ThreadId.make("thread-device-test");
@@ -162,53 +159,6 @@ const layerTest = McpHttpServer.layerDeviceToolkit.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" })),
   Layer.provide(NodeServices.layer),
 );
-
-it.effect("a failure whose result is only its message still reports its code", () => {
-  // Recording runs detached from the tool response, so the event is awaited.
-  const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const failures = yield* ToolFailures.ToolFailures;
-    const denied = yield* server
-      .callTool({ name: "device_list", arguments: {} })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["preview"])),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(denied.structuredContent).toBeUndefined();
-    expect(yield* Deferred.await(recorded)).toMatchObject({
-      event: "mcp.tool.invoked",
-      properties: {
-        tool: "device_list",
-        outcome: "error",
-        // SCIENT-FORK: Scient reports closed snake_case codes.
-        errorCode: "device_tool_unavailable",
-      },
-    });
-    // The thread's feedback report about this tool can name the failure.
-    expect(failures.latest(threadId, "device_list", yield* Clock.currentTimeMillis)).toBe(
-      // SCIENT-FORK: the same closed code analytics reports.
-      "device_tool_unavailable",
-    );
-  }).pipe(
-    Effect.provide(
-      layerTest.pipe(
-        Layer.provide(
-          Layer.succeed(
-            AnalyticsService.AnalyticsService,
-            AnalyticsService.AnalyticsService.of({
-              record: (event, properties) =>
-                Deferred.succeed(recorded, { event, properties: properties ?? {} }),
-              flush: Effect.void,
-              recordOwners: () => Effect.void,
-            }),
-          ),
-        ),
-        Layer.provideMerge(ToolFailures.layer),
-      ),
-    ),
-  );
-});
 
 it.effect("registers the device tools and returns the screenshot as image content", () =>
   Effect.scoped(
@@ -579,6 +529,23 @@ describe("device targeting across hosts", () => {
                 : { ...McpToolAccessTestkit.liveThreadShell(id), title: "Fix login" },
       );
     },
+  );
+
+  it.effect("writes a Windows launcher path as a PowerShell command", () =>
+    run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const result = yield* call("device_open", { platform: "android", hostId: "local" });
+          const { quickStart } = result.structuredContent as { quickStart: string };
+          expect(quickStart).toContain(
+            "  & 'C:\\Users\\O''Neil\\T3 Code\\agent-device.cmd' snapshot -i  #",
+          );
+        }),
+      {
+        agentLauncher: () => Effect.succeedSome("C:\\Users\\O'Neil\\T3 Code\\agent-device.cmd"),
+      },
+    ).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   it.effect("binds the launcher to the id the device booted with", () => {

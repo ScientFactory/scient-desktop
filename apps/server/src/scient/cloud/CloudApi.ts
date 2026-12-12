@@ -134,11 +134,16 @@ const resolveCloudUrl = Effect.gen(function* () {
 
 const isGzip = (bytes: Uint8Array) => bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
 
+// Async, so a large conversation does not stall the event loop while it decompresses.
 const gunzipIfNeeded = (bytes: Uint8Array) =>
   isGzip(bytes)
-    ? Effect.try({
+    ? Effect.tryPromise({
         try: () =>
-          new Uint8Array(NodeZlib.gunzipSync(bytes, { maxOutputLength: 512 * 1024 * 1024 })),
+          new Promise<Uint8Array>((resolve, reject) =>
+            NodeZlib.gunzip(bytes, { maxOutputLength: 512 * 1024 * 1024 }, (error, result) =>
+              error ? reject(error) : resolve(new Uint8Array(result)),
+            ),
+          ),
         catch: () => failure("unexpected", "The cloud copy could not be decompressed."),
       })
     : Effect.succeed(bytes);

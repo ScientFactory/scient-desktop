@@ -593,7 +593,7 @@ export const captureScreenshot = DesktopIpc.makeIpcMethod({
 
 // SCIENT-FORK:START — tab hover-card thumbnail. Any failure is simply "no
 // thumbnail": the card falls back to title and site, so nothing to surface.
-export const captureTabThumbnail = DesktopIpc.makeIpcMethod({
+const captureTabThumbnail = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_TAB_THUMBNAIL_CHANNEL,
   payload: DesktopPreviewTabThumbnailInputSchema,
   result: Schema.NullOr(Schema.String),

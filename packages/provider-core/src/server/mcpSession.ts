@@ -81,6 +81,8 @@ export interface McpProviderSessionTools {
   readonly servers: ReadonlyArray<ResolvedMcpServer>;
   /** Skill names hidden from the agent, sorted. */
   readonly disabledSkills: ReadonlyArray<string>;
+  /** Servers of the agent's own config the session skips, sorted; absent means none. */
+  readonly disabledAgentMcpServers?: ReadonlyArray<string>;
   /**
    * Changes whenever `servers` or `disabledSkills` do, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.
@@ -105,6 +107,8 @@ export interface McpProviderSessionConfig {
   // SCIENT-FORK:START Scient Extensions connectors
   /** Connectors delivered with this credential, in a stable order. Empty when none. */
   readonly connectors: ReadonlyArray<McpProviderSessionConnector>;
+  /** Connectors equivalent to an HTTP settings server: ACP agents that accept HTTP MCP withhold them. */
+  readonly httpSettingsSameServiceConnectors?: ReadonlyArray<string>;
   /** Private envelope contents never enter provider config. */
   readonly pluginKeyStdioServers?: ReadonlyArray<{
     readonly serverName: string;
@@ -119,6 +123,12 @@ export interface McpProviderSessionConfig {
    * The issuing server binds the reporter to its own receipt store before connector registration.
    */
   readonly beginConnectorRegistration?: Effect.Effect<McpConnectorRegistrationReporter>;
+  /**
+   * Scient Agent: the Codex plugins from OpenAI's online catalogs that Codex reports installed and
+   * turned on, as `<name>@<marketplace>` ids. Codex keeps them out of the `config.toml` the agent
+   * reads, so the adapter hands them to the agent process it starts.
+   */
+  readonly codexRemotePlugins?: ReadonlyArray<string>;
   // SCIENT-FORK:END
   /**
    * Set when the session may drive devices. Adapters spread this into the

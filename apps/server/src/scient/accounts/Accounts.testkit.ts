@@ -35,7 +35,7 @@ import {
 } from "./AccountVault.ts";
 import * as AccountPersistence from "./AccountPersistence.ts";
 import { AccountSources } from "./AccountSources.ts";
-import { AccountsService } from "./AccountsService.ts";
+import { AccountsService, type HandoffCodeChoice } from "./AccountsService.ts";
 import * as AccountsServiceLive from "./AccountsServiceLive.ts";
 import * as SignInAttemptsStore from "./agent/signInAttempts.ts";
 import { signedOutOfSite } from "./signOuts.ts";
@@ -268,7 +268,7 @@ export const makeHarness = Effect.fn("AccountsTestkit.make")(function* (
           ? Layer.empty
           : Layer.mergeAll(
               Layer.mock(SourceControlProviderRegistry)({
-                resolveLink: () => undefined,
+                resolveLink: () => Effect.undefined,
                 discover: options.sourceControl.discover,
                 discoverProvider: (kind) =>
                   options.sourceControl!.discover.pipe(
@@ -284,6 +284,19 @@ export const makeHarness = Effect.fn("AccountsTestkit.make")(function* (
   );
   return { service: Context.get(context, AccountsService), vault, ...storage };
 });
+
+/**
+ * The first published snapshot that `ready` accepts: what Accounts shows of other services is
+ * read in the background, and a read that changes it is published.
+ */
+export const snapshotWhen = (
+  service: AccountsService["Service"],
+  ready: (snapshot: AccountsSnapshot) => boolean,
+) =>
+  service.snapshot.pipe(
+    Effect.andThen(service.changes.pipe(Stream.filter(ready), Stream.runHead)),
+    Effect.map(Option.getOrThrow),
+  );
 
 export const website = (value = syntheticValue()) => ({
   name: "Synthetic website",
@@ -312,10 +325,11 @@ export function fakeAccounts(
 ) {
   const claimed = new Set<string>();
   const handoffs = new Map<string, AccountHandoff>();
-  const chosen = new Map<string, string>();
+  const chosen = new Map<string, HandoffCodeChoice>();
   const needs = new Map<string, Omit<AccountNeedsYou, "since">>();
   const signOuts: Array<{ profileId: BrowserProfileId; site: string }> = [];
   const attempts = new Map<string, AccountSignInAttempt>();
+  const codeSenders = new Map<string, Set<string>>();
   const signInEnds = new Map<AccountId, AccountSignInEnd>();
   const cancelled = new Set<string>();
   const uses: Array<Omit<AccountActivityEntry, "at" | "decision">> = [];
@@ -370,7 +384,7 @@ export function fakeAccounts(
       Effect.sync(() => {
         cancelled.add(id);
       }),
-    insertHandoffCode: (id, codeId) => Effect.sync(() => void chosen.set(id, codeId)),
+    insertHandoffCode: (id, choice) => Effect.sync(() => void chosen.set(id, choice)),
     // As the service does: a click claims its hand-off when it's made, so Scient's own claim loses.
     claimHandoffCode: (id) =>
       Effect.sync(() => {
@@ -402,6 +416,13 @@ export function fakeAccounts(
     deferredRenewals: Effect.succeed([]),
     setRenewalDeferred: () => Effect.void,
     noteSignInFactor: () => Effect.void,
+    codeSenders: (sites) =>
+      Effect.sync(() => new Set(sites.flatMap((site) => [...(codeSenders.get(site) ?? [])]))),
+    noteCodeSender: (sites, sender) =>
+      Effect.sync(() => {
+        for (const site of sites)
+          codeSenders.set(site, (codeSenders.get(site) ?? new Set<string>()).add(sender));
+      }),
     updateTaskPin: () => Effect.void,
     clearNeedsYou: (needId) => Effect.sync(() => void needs.delete(needId)),
     chosenHandoffCode: (id) =>
@@ -421,6 +442,7 @@ export function fakeAccounts(
           agentAccess: options.agentAccess ?? true,
         }) as unknown as AccountsSnapshot,
     ),
+    apiKeys: Effect.sync(() => accounts.filter((account) => account.details.kind === "api-key")),
     changes: Stream.empty,
     save: (input) =>
       Effect.sync(() => {
@@ -501,11 +523,14 @@ export function fakeAccounts(
     agentControls: () => unsupported,
     agentRemove: () => unsupported,
     agentSaveOffer: () => unsupported,
-    recordChange: () => Effect.void,
     checkCodeSources: unsupported,
     undoPasswordUpdate: () => unsupported,
     codeSourcesOn: Effect.succeed(false),
     codeSourcesVersion: Effect.succeed(0),
+    macCodesOn: Effect.succeed(false),
+    codeSourceOn: () => Effect.succeed(false),
+    registerCodeReader: () => Effect.void,
+    readConnectedCodes: () => Effect.succeed([]),
     setKeyLink: () => Effect.void,
     respondApproval: () => unsupported,
     activity: () => Effect.succeed([]),
@@ -524,6 +549,7 @@ export function fakeAccounts(
     peek: () => Effect.succeed({ decision: "allowed" as const }),
     passwordVersion: () => Effect.undefined,
     rowVersion: () => Effect.undefined,
+    signInBudget: () => Effect.undefined,
     takeFallback: (() => {
       const taken = new Set<string>();
       return (key: string) =>

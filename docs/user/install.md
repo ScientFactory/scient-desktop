@@ -118,7 +118,7 @@ computer.
 
 | Provider            | Install and authenticate                                                                                                                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex               | **Set up** on the Welcome page installs [Codex CLI](https://developers.openai.com/codex/cli) and signs in, or run `codex login`. See [Connect with ChatGPT](./providers-codex.md#connect-with-chatgpt). |
+| Codex               | **Set up** on the Welcome page installs [Codex CLI](https://developers.openai.com/codex/cli) and signs in, or run `codex login`. See [ChatGPT account](./providers-codex.md#connect-a-chatgpt-account). |
 | Claude              | **Set up** on the Welcome page installs [Claude Code](https://claude.com/product/claude-code) and signs in, or run `claude auth login`.                                                                 |
 | Cursor              | Install [Cursor CLI](https://cursor.com/cli), then run `agent login`.                                                                                                                                   |
 | Grok                | Install [Grok CLI](https://x.ai/cli), then run `grok login`.                                                                                                                                            |
@@ -216,6 +216,6 @@ installation, update checks, and shutdown limits keep their existing behavior.
 - [Working with threads](./thread-sidebar.md): start tasks and organize parallel work.
 - [Permission modes](./permission-modes.md): choose when agents ask before acting.
 - [Remote access](./remote-access.md): connect from another device.
-- [Running a server without the desktop app](./background-service.md): host an environment on another machine.
+- [Run Scient in the background](./background-service.md): keep a computer reachable with no app open, or host an environment on another machine.
 - [Updating Scient](./updating.md): update the app and connected servers.
 - [Managed policy](./managed-policy.md): configure Scient for everyone on a machine.

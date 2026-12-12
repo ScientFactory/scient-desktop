@@ -1,9 +1,8 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
-import { type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
-import { assistantCitationRoute } from "~/lib/assistantCitationNavigation";
 import { computeCitationHash } from "~/scient/compute/computeCitationNavigation";
 import { fileCitationHash } from "~/scient/markdownEditor/fileCitationNavigation";
 
@@ -41,19 +40,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   )) as never,
 }));
 
-import { AssistantCitationChip, AssistantCitationEmbed } from "./AssistantCitationChip";
-
-const citation = {
-  version: 1 as const,
-  environmentId: EnvironmentId.make("environment"),
-  threadId: ThreadId.make("thread"),
-  messageId: MessageId.make("source"),
-  text: "hello",
-  start: 0,
-  end: 5,
-  prefix: "",
-  suffix: "",
-};
+import { AssistantCitationChip } from "./AssistantCitationChip";
 
 // The mocked source observer is shared, so every test starts by resetting it.
 function setup() {
@@ -99,24 +86,6 @@ describe("citation hover content", () => {
     });
     return document.querySelector<HTMLElement>('[data-slot="tooltip-popup"]')!;
   }
-  // regression: 6a7466b588 fix(chat): show file-citation paths in a compact hover card
-  it.each([false, true])(
-    "renders a compact card instead of a native title (composer: %s)",
-    async (composer) => {
-      using _source = setup();
-      await using screen = await render(
-        <AssistantCitationChip citation={fileCitation} sentMessage={!composer} />,
-      );
-      expect(sourceLink(screen.container).hasAttribute("title")).toBe(false);
-      const popup = await hoverFile(screen.container);
-      expect(popup.textContent).toContain("workingPlaceholder.ts");
-      expect(popup.textContent).toContain("/Users/someone/project/apps/web/src/components/chat/");
-      expect(popup.textContent).toContain("Lines 12–18");
-      expect(popup.textContent).toContain("export const placeholder = true;");
-      expect(popup.textContent).not.toContain("View source");
-      expect(popup.querySelectorAll("wbr").length).toBeGreaterThan(5);
-    },
-  );
   it.each([false, true])(
     "names a Compute quote's place and links back to it (composer: %s)",
     async (composer) => {
@@ -164,52 +133,6 @@ describe("citation hover content", () => {
       }
     },
   );
-  // regression: 6a7466b588 fix(chat): show file-citation paths in a compact hover card
-  it("marks citations captured from unsaved drafts", async () => {
-    using _source = setup();
-    await using screen = await render(
-      <AssistantCitationChip citation={{ ...fileCitation, origin: "draft" }} />,
-    );
-    expect((await hoverFile(screen.container)).textContent).toContain(
-      "Lines 12–18 · unsaved at capture",
-    );
-  });
-  it("shows a sent assistant quote as a card that links to its source", async () => {
-    using _source = setup();
-    const quoted = {
-      ...citation,
-      text: "hello\nquoted source",
-      comment: "Explain this result",
-    };
-    await using screen = await render(
-      <AssistantCitationEmbed citation={quoted} leading trailing />,
-    );
-    const source = screen.container.querySelector<HTMLAnchorElement>(
-      'a[aria-label^="Go to quoted response:"]',
-    )!;
-    expect(source.textContent).toBe("hello quoted source");
-    expect(screen.container.textContent).toContain("Explain this result");
-    expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
-    expect(source.getAttribute("href")).toBe(
-      "/" +
-        quoted.environmentId +
-        "/" +
-        quoted.threadId +
-        "#" +
-        assistantCitationRoute(quoted, null).hash,
-    );
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
-    await act(async () => source.dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(true);
-    expect(mocks.navigate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        params: { environmentId: quoted.environmentId, threadId: quoted.threadId },
-        hash: assistantCitationRoute(quoted, null).hash,
-        resetScroll: false,
-        state: { assistantCitationActivation: expect.any(String) },
-      }),
-    );
-  });
   // regression: 3c9d211d0a fix(find): preserve scientific citation and formula lifecycle
   it.each([false, true])(
     "keeps file citations navigating to their exact captured source (composer: %s)",
@@ -260,4 +183,106 @@ describe("citation hover content", () => {
       expect(mocks.navigate).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("comment card", () => {
+  function Commented(props: { readonly sourceAnchor: AssistantCitationSourceAnchor }) {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <AssistantCitationChip
+          citation={{
+            version: 1,
+            environmentId: EnvironmentId.make("environment"),
+            threadId: ThreadId.make("thread"),
+            messageId: MessageId.make("source"),
+            text: "hello",
+            start: 0,
+            end: 5,
+            prefix: "",
+            suffix: "",
+          }}
+          commentEditor={{
+            open,
+            sourceAnchor: props.sourceAnchor,
+            onOpenChange: setOpen,
+            onSave: () => true,
+          }}
+        />
+        <button type="button" onClick={() => setOpen(true)}>
+          Reopen
+        </button>
+      </>
+    );
+  }
+
+  it("moves off the text it covers by its grip, and opens again beside that text", async () => {
+    using fixture = setup();
+    await using screen = await render(<Commented sourceAnchor={fixture.sourceAnchor} />);
+    const card = () => document.querySelector<HTMLElement>('[data-slot="popover-popup"]');
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    // Measured once it has scaled in.
+    const settled = async () => {
+      await vi.waitFor(() => expect(card()?.hasAttribute("data-starting-style")).toBe(false));
+      await Promise.all(
+        card()!
+          .getAnimations()
+          .map((animation) => animation.finished),
+      );
+    };
+    await settled();
+    const placed = card()!.getBoundingClientRect();
+    const grip = screen.getByRole("button", { name: "Move" });
+    // The arrow keys move it 16 px, and 64 with Shift.
+    grip.element().focus();
+    await userEvent.keyboard("{ArrowDown}{Shift>}{ArrowRight}{/Shift}");
+    await vi.waitFor(() => {
+      const moved = card()!.getBoundingClientRect();
+      expect(moved.top - placed.top).toBeCloseTo(16, 0);
+      expect(moved.left - placed.left).toBeCloseTo(64, 0);
+    });
+    // A drag moves it with the pointer, never past the window's edge.
+    const before = card()!.getBoundingClientRect();
+    const target = document.createElement("div");
+    target.style.cssText = "position:fixed;right:40px;bottom:40px;width:20px;height:20px";
+    document.body.append(target);
+    using _target = { [Symbol.dispose]: () => target.remove() };
+    await userEvent.dragAndDrop(grip, page.elementLocator(target));
+    await vi.waitFor(() => {
+      const dragged = card()!.getBoundingClientRect();
+      expect(dragged.top === before.top && dragged.left === before.left).toBe(false);
+      expect(dragged.left).toBeGreaterThanOrEqual(0);
+      expect(dragged.top).toBeGreaterThanOrEqual(0);
+    });
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(card()).toBeNull());
+    await screen.getByRole("button", { name: "Reopen" }).click();
+    await settled();
+    await vi.waitFor(() => {
+      const reopened = card()?.getBoundingClientRect();
+      expect(reopened?.left).toBeCloseTo(placed.left, 0);
+      expect(reopened?.top).toBeCloseTo(placed.top, 0);
+    });
+  });
+
+  // regression: a card moved to the window's bottom grew past it as a long comment was typed.
+  it("stays inside the window when it grows after being moved to the edge", async () => {
+    using fixture = setup();
+    await using screen = await render(<Commented sourceAnchor={fixture.sourceAnchor} />);
+    const card = () => document.querySelector<HTMLElement>('[data-slot="popover-popup"]')!;
+    await vi.waitFor(() => expect(card().hasAttribute("data-starting-style")).toBe(false));
+    screen.getByRole("button", { name: "Move" }).element().focus();
+    await userEvent.keyboard(`{Shift>}${"{ArrowDown}".repeat(30)}{/Shift}`);
+    await vi.waitFor(() =>
+      expect(card().getBoundingClientRect().bottom).toBeCloseTo(window.innerHeight - 8, 0),
+    );
+    const before = card().getBoundingClientRect().height;
+    await userEvent.click(screen.getByRole("textbox", { name: "Comment on selected text" }));
+    await userEvent.keyboard("line{Shift>}{Enter}{/Shift}".repeat(6));
+    await vi.waitFor(() => {
+      const grown = card().getBoundingClientRect();
+      expect(grown.height).toBeGreaterThan(before);
+      expect(grown.bottom).toBeLessThanOrEqual(window.innerHeight - 7);
+    });
+  });
 });

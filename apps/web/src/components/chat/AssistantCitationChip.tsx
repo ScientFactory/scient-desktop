@@ -37,6 +37,7 @@ import {
   officeCitationHash,
   officeCitationNavigation,
 } from "~/scient/office/officeQuote";
+import { useDraggableCard } from "~/scient/chat/draggableCard";
 // SCIENT-FORK:END
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -63,7 +64,10 @@ import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
+import {
+  AssistantCitationCommentEditor,
+  type AssistantCitationCommentEditorHandle,
+} from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -290,6 +294,7 @@ export function AssistantCitationChip({
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const draftCommentRef = useRef<string | null>(null);
+  const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [unavailableSourceAnchor, setUnavailableSourceAnchor] =
     useState<AssistantCitationSourceAnchor | null>(null);
   const commentOpen = commentEditor?.open ?? false;
@@ -299,9 +304,13 @@ export function AssistantCitationChip({
   useEffect(() => {
     if (!commentOpen) draftCommentRef.current = null;
   }, [commentOpen]);
+  // SCIENT-FORK:START — the card can be moved off the text it covers.
+  const draggableCard = useDraggableCard(commentPopupRef, commentOpen);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient's voice comment control owns dictation (scient/voice); T3's
   // dictation hand-off to its own speech hook does not apply.
   const settleDraftOnClose = (reason: string): boolean => {
+    if (reason === "escape-key" && editorRef.current?.confirmDiscard()) return false;
     const dismissal = resolveAssistantCitationCommentDismissal({
       reason,
       draft: draftCommentRef.current,
@@ -330,12 +339,27 @@ export function AssistantCitationChip({
       sourceAnchor ??
       (assistantQuote ? findAssistantCitationSourceAnchor(document, assistantQuote) : null);
     if (!anchor) return;
-    return observeAssistantCitationCommentSource({
+    const stopObserving = observeAssistantCitationCommentSource({
       anchor,
       citation: assistantQuote,
       // SCIENT-FORK:END
       onUnavailable: onSourceUnavailable,
     });
+    if (!sourceAnchor) return stopObserving;
+    // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
+    const { range, viewport } = sourceAnchor;
+    const checkInView = () => {
+      const rects = range.getClientRects();
+      const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) onSourceUnavailable();
+    };
+    checkInView();
+    viewport.addEventListener("scroll", checkInView, { capture: true, passive: true });
+    return () => {
+      viewport.removeEventListener("scroll", checkInView, { capture: true });
+      stopObserving();
+    };
   }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
   const popupAnchor = activeSourceAnchor
     ? {
@@ -488,7 +512,13 @@ export function AssistantCitationChip({
               width="md"
               padding="compact"
               onPointerDown={(event) => event.stopPropagation()}
+              // SCIENT-FORK:START — moved by its grip.
+              style={draggableCard.style}
+              // SCIENT-FORK:END
             >
+              {/* SCIENT-FORK:START — the grip that moves the card. */}
+              {draggableCard.handle}
+              {/* SCIENT-FORK:END */}
               <AssistantCitationCommentEditor
                 // SCIENT-FORK:START — file quotes; the editor's create mode.
                 key={serializeComposerCitation(citation)}
@@ -496,6 +526,7 @@ export function AssistantCitationChip({
                 {...(commentEditor.mode ? { mode: commentEditor.mode } : {})}
                 // SCIENT-FORK:END
                 inputRef={commentInputRef}
+                editorRef={editorRef}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;
                   commentEditor.onDraftChange?.(comment);

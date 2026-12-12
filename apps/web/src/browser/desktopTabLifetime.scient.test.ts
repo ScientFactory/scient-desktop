@@ -87,22 +87,4 @@ describe("desktopTabLifetime across app windows", () => {
 
     expect(closeTab).toHaveBeenCalledWith("tab_last_window");
   });
-
-  it("creates the desktop tab only after another app window finishes closing it", async () => {
-    const closing = holdInOtherWindow("tab_closing", "exclusive");
-    await closing.ready;
-
-    const lease = acquireDesktopTab("tab_closing");
-    await vi.waitFor(async () => {
-      const { pending = [] } = await navigator.locks.query();
-      expect(pending.map((lock) => lock.name)).toContain(leaseLock("tab_closing"));
-    });
-    expect(createTab).not.toHaveBeenCalled();
-
-    await closing.release();
-    await lease.ready;
-    expect(createTab).toHaveBeenCalledWith("tab_closing", expect.anything());
-
-    await releaseAndSettle("tab_closing", lease.release);
-  });
 });

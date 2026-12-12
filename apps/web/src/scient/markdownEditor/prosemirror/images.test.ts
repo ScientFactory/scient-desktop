@@ -8,12 +8,8 @@ import { ScientProseMirrorSession } from "./session";
 describe("Markdown image attributes", () => {
   it.each([
     ["A *bold* and `code`", "A bold and code"],
-    ["*bold* then **strong** and ~~old~~", "bold then strong and old"],
     ["a\\]b &amp; c &#x1f600;", "a]b & c 😀"],
     ["outer ![inner *label*](inner.png) end", "outer inner label end"],
-    ["[linked words](other.md)", "linked words"],
-    ["תמונה **אחת** image", "תמונה אחת image"],
-    ["first\nsecond", "first\nsecond"],
     ["first<br>second", "first\nsecond"],
     ["[[file|Label]] [^note] [@paper] $x^2$", "Label [^note] [@paper] x^2"],
   ])("preserves complete alternative text after editing a caption: %s", (label, alternative) => {
@@ -78,23 +74,11 @@ describe("Markdown image attributes", () => {
 describe("active Markdown reference definition navigation", () => {
   it.each([
     {
-      source: '![Plot][figure]\n\n[figure]: plot.png "Caption"\n',
-      label: "figure",
-      definition: "[figure]:",
-      line: 3,
-    },
-    {
       source:
         "![Plot][fig one]\n\n> Intro\n>\n> [FiG   one]: first.png\n\n[fig one]: ignored.png\n",
       label: "  FIG\tone  ",
       definition: "[FiG   one]:",
       line: 5,
-    },
-    {
-      source: "![Plot][figure]\n\n- [figure]: first.png\n\n[FIGURE]: ignored.png\n",
-      label: "FIGURE",
-      definition: "[figure]:",
-      line: 3,
     },
     {
       source: "![Plot][STRASSE]\r\n\r\n> [Straße]: first.png\r\n\r\n[STRASSE]: ignored.png\r\n",

@@ -10,7 +10,7 @@ import {
   hydrateManagedRuntimeArtifact,
   managedRuntimeArtifactReceipt,
 } from "./managedRuntimeArtifact.ts";
-import { ManagedScientAgentRuntime } from "./managedScientAgentRuntime.ts";
+import { ManagedScientAgentRuntime } from "./managedRuntimes.ts";
 import { resolveScientAgentArtifactPolicy } from "./scientAgentManifest.ts";
 
 it("persists and repairs the exact Scient release without touching an OMP installation", async () => {

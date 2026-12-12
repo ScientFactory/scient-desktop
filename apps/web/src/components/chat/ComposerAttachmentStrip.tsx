@@ -49,6 +49,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
+import { fileFitsUploadLimit } from "./composerAttachmentFiles";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { PreparingComposerImage } from "./preparingComposerImages";
 import {
@@ -297,7 +298,7 @@ export function ComposerAttachmentMediaRow({
                     <span
                       role="img"
                       aria-label={gt`Draft attachment may not persist`}
-                      className="absolute left-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-warning-foreground"
+                      className="absolute start-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-warning-foreground"
                     >
                       <CircleAlertIcon className="size-3" />
                     </span>
@@ -328,7 +329,7 @@ export function ComposerAttachmentMediaRow({
                     <Button
                       variant="overlay"
                       size="icon-xs"
-                      className="absolute bottom-1 left-1"
+                      className="absolute bottom-1 start-1"
                       onClick={() =>
                         retryAttachmentUpload({
                           environmentId,
@@ -347,7 +348,7 @@ export function ComposerAttachmentMediaRow({
               )}
               <span
                 className={cn(
-                  "absolute right-1 top-1 flex",
+                  "absolute end-1 top-1 flex",
                   source?.kind === "snap-shot" &&
                     "opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
                 )}
@@ -383,8 +384,7 @@ export function ComposerAttachmentMediaRow({
       {videos.map((file) => {
         const fileCanUpload =
           supportsAttachmentUploads &&
-          maxFileAttachmentBytes !== null &&
-          file.sizeBytes <= maxFileAttachmentBytes;
+          fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
         return (
           <div
@@ -424,7 +424,7 @@ export function ComposerAttachmentMediaRow({
                   <Button
                     variant="overlay"
                     size="icon-xs"
-                    className="absolute bottom-1 left-1"
+                    className="absolute bottom-1 start-1"
                     onClick={() =>
                       retryAttachmentUpload({
                         environmentId,
@@ -444,7 +444,7 @@ export function ComposerAttachmentMediaRow({
             <Button
               variant="media-close"
               size="icon-xs"
-              className="absolute right-1 top-1"
+              className="absolute end-1 top-1"
               onClick={() => onRemoveFile(file.id)}
               aria-label={gt`Remove ${{ name: file.name }}`}
             >
@@ -492,8 +492,7 @@ export function ComposerAttachmentFileList({
         const session = file.source?._tag === "session" ? file.source : undefined;
         const fileCanUpload =
           supportsAttachmentUploads &&
-          maxFileAttachmentBytes !== null &&
-          file.sizeBytes <= maxFileAttachmentBytes;
+          fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
         const needsReattach = composerFileNeedsReattach(file);
         const canReattachFile = fileStagingLimit !== null && file.sizeBytes <= fileStagingLimit;
@@ -768,7 +767,7 @@ export function ComposerQueuedAttachmentRow({
           <Button
             variant="media-close"
             size="icon-xs"
-            className="absolute right-1 top-1"
+            className="absolute end-1 top-1"
             onClick={() => onRemove(attachment.id)}
             aria-label={gt`Remove ${{ name: attachment.name }}`}
           >

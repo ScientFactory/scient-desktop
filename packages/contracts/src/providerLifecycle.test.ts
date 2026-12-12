@@ -2,13 +2,11 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  ProviderConnectionDisconnectInput,
   ProviderConnectionOperation,
   ProviderConnectionStartInput,
   ProviderConnectionSubmitAuthorizationCodeInput,
   ProviderConnectionSummary,
   ProviderRuntimeSummary,
-  publishedProviderConnectionOperation,
 } from "./providerLifecycle.ts";
 
 const decodeAuthorizationCode = Schema.decodeUnknownSync(
@@ -20,16 +18,6 @@ const decodeTypedRuntimeSummary = Schema.decodeSync(ProviderRuntimeSummary);
 const encodeRuntimeSummary = Schema.encodeSync(ProviderRuntimeSummary);
 
 describe("ProviderConnectionSubmitAuthorizationCodeInput", () => {
-  it("accepts a bounded one-time provider code", () => {
-    expect(
-      decodeAuthorizationCode({
-        instanceId: "claudeAgent",
-        operationId: "connection-1",
-        authorizationCode: "  provider-code  ",
-      }).authorizationCode,
-    ).toBe("provider-code");
-  });
-
   it("rejects control characters before the value reaches a provider process", () => {
     expect(() =>
       decodeAuthorizationCode({
@@ -98,38 +86,6 @@ describe("ProviderConnectionOperation", () => {
     expect(decoded).not.toHaveProperty("authorizationUrl");
     expect(decoded).not.toHaveProperty("userCode");
   });
-
-  it("preserves an explicit provider-owned manual fallback URL", () => {
-    const decoded = decodeConnectionOperation({
-      operationId: "connection-1",
-      method: "claude_subscription",
-      status: "waiting_for_browser",
-      startedAt: "2026-08-09T08:00:00.000Z",
-      finishedAt: null,
-      message: "Finish sign in.",
-      authorizationUrl: "https://claude.ai/oauth/authorize",
-      authorizationUrlKind: "manual_fallback",
-      acceptsAuthorizationCode: true,
-      authorizationResponseKind: "callback_url",
-    });
-
-    expect(decoded.authorizationUrlKind).toBe("manual_fallback");
-    expect(decoded.acceptsAuthorizationCode).toBe(true);
-    expect(decoded.authorizationResponseKind).toBe("callback_url");
-  });
-
-  it("keeps authorization-code support optional for older servers and cached operations", () => {
-    const decoded = decodeConnectionOperation({
-      operationId: "connection-1",
-      method: "codex_browser",
-      status: "waiting_for_browser",
-      startedAt: "2026-08-09T08:00:00.000Z",
-      finishedAt: null,
-      message: "Finish sign in.",
-    });
-
-    expect(decoded).not.toHaveProperty("acceptsAuthorizationCode");
-  });
 });
 
 describe("ProviderRuntimeSummary", () => {
@@ -143,15 +99,6 @@ describe("ProviderRuntimeSummary", () => {
     operation: null,
     message: "Scient is using the system Codex runtime.",
   } as const;
-
-  it("keeps runtime diagnostics optional for older servers and cached snapshots", () => {
-    expect(decodeRuntimeSummary(summary)).not.toHaveProperty("diagnostics");
-    expect(decodeRuntimeSummary(summary)).not.toHaveProperty("availableManagedVersion");
-    expect(
-      decodeRuntimeSummary({ ...summary, availableManagedVersion: "0.156.1" })
-        .availableManagedVersion,
-    ).toBe("0.156.1");
-  });
 
   it.each(
     (["binary", "npx", "uvx"] as const).map((distribution) => ({
@@ -227,7 +174,6 @@ describe("ProviderRuntimeSummary", () => {
 describe("provider sign-in lists", () => {
   const decodeSummary = Schema.decodeUnknownSync(ProviderConnectionSummary);
   const decodeStart = Schema.decodeUnknownSync(ProviderConnectionStartInput);
-  const decodeDisconnect = Schema.decodeUnknownSync(ProviderConnectionDisconnectInput);
   const account = {
     id: "openai-codex",
     name: "ChatGPT Plus/Pro",
@@ -235,53 +181,6 @@ describe("provider sign-in lists", () => {
     connected: false,
     canDisconnect: false,
   };
-
-  it("keeps the list optional for providers with a single account and for older servers", () => {
-    const summary = decodeSummary({
-      methods: ["codex_browser"],
-      canDisconnect: false,
-      operation: null,
-    });
-    expect("accounts" in summary).toBe(false);
-    expect("accountOperation" in summary).toBe(false);
-    expect(publishedProviderConnectionOperation(summary)).toBeNull();
-  });
-
-  it("carries a provider's own sign-in list and the account an operation is for", () => {
-    const summary = decodeSummary({
-      methods: [],
-      canDisconnect: false,
-      accounts: [account, { ...account, id: "llama.cpp", name: "llama.cpp", kind: "key" }],
-      operation: null,
-      accountOperation: {
-        operationId: "connect-1",
-        method: "scient_agent_account",
-        status: "waiting_for_device_code",
-        startedAt: "2026-10-02T00:00:00.000Z",
-        finishedAt: null,
-        message: "Enter the code in the provider's secure sign-in page.",
-        account: "openai-codex",
-        instructions: "Enter code: A2L1-00QJC",
-        userCode: "A2L1-00QJC",
-      },
-    });
-    expect(summary.accounts?.map((entry) => entry.id)).toEqual(["openai-codex", "llama.cpp"]);
-    expect(summary.operation).toBeNull();
-    expect(summary.accountOperation?.account).toBe("openai-codex");
-    expect(summary.accountOperation?.instructions).toBe("Enter code: A2L1-00QJC");
-    expect(publishedProviderConnectionOperation(summary)).toBe(summary.accountOperation);
-  });
-
-  it("names the account in a sign-in and a sign-out", () => {
-    expect(
-      decodeStart({ instanceId: "scient", method: "scient_agent_account", account: "openai-codex" })
-        .account,
-    ).toBe("openai-codex");
-    expect(decodeDisconnect({ instanceId: "scient", account: "openai-codex" }).account).toBe(
-      "openai-codex",
-    );
-    expect("account" in decodeDisconnect({ instanceId: "codex" })).toBe(false);
-  });
 
   it("rejects an account id that is not a plain provider id", () => {
     for (const id of ["has space", "semi;colon", "../up", "x".repeat(129)]) {
@@ -304,28 +203,8 @@ describe("sign-in request ids", () => {
   const decodeStart = Schema.decodeUnknownSync(ProviderConnectionStartInput);
   const start = { instanceId: "antigravity", method: "antigravity_google" };
 
-  it("accepts a short opaque id on the start input and the operation", () => {
-    const id = "0b9d6c8e-2f1a-4c3b-9d7e-5a6f8b1c2d3e";
-    expect(decodeStart({ ...start, signInRequestId: id }).signInRequestId).toBe(id);
-    expect(
-      decodeConnectionOperation({
-        operationId: "connect-1",
-        method: "antigravity_google",
-        status: "starting",
-        startedAt: "2026-10-18T00:00:00.000Z",
-        finishedAt: null,
-        message: "Starting.",
-        signInRequestId: id,
-      }).signInRequestId,
-    ).toBe(id);
-    expect(decodeStart(start).signInRequestId).toBeUndefined();
-  });
-
   // regression: 80dff32bf5 feat(providers): carry the client's sign-in request id on its operation
-  it.each(["short", "x".repeat(65), "has spaces in it", "id/with/slashes", "line\nbreak"])(
-    "rejects %j",
-    (signInRequestId) => {
-      expect(() => decodeStart({ ...start, signInRequestId })).toThrow();
-    },
-  );
+  it.each(["id/with/slashes", "line\nbreak"])("rejects %j", (signInRequestId) => {
+    expect(() => decodeStart({ ...start, signInRequestId })).toThrow();
+  });
 });

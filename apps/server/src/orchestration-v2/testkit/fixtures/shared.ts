@@ -296,7 +296,6 @@ export interface ProviderOrchestratorReplayVariant {
   readonly transcriptEntriesThroughLabel?: string;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicyOverride?: RuntimePolicyV2Override;
-  readonly runContinuationWorker?: boolean;
   readonly expectedAbsentWorkspacePaths?: ReadonlyArray<string>;
   readonly assertOutput: (
     result: OrchestratorV2ScenarioResult,
@@ -602,13 +601,11 @@ export function materializeFixtureInput(input: {
             );
             if (shouldRunInBackground) {
               activeRunDispatchKeys.add(key);
-            } else if (
-              !(
-                nextStep !== undefined &&
-                (nextStep.type === "steer" || nextStep.type === "restart") &&
-                nextStep.targetRunIndex === runIndex
-              )
-            ) {
+            } else if (!(
+              nextStep !== undefined &&
+              (nextStep.type === "steer" || nextStep.type === "restart") &&
+              nextStep.targetRunIndex === runIndex
+            )) {
               steps.push({ type: "await_thread_idle", threadId: ids.threadId });
             }
           }

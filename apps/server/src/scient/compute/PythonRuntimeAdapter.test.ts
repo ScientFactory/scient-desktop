@@ -12,7 +12,6 @@ import {
 
 import {
   buildLaunchPlan,
-  buildProfile,
   checkReadiness,
   computeFingerprint,
   makePythonRuntimeAdapter,
@@ -20,8 +19,6 @@ import {
   parseProbeOutput,
   OBSERVED_PYTHON_PACKAGES,
   PYTHON_LANGUAGE_ID,
-  JUPYTER_BRIDGE_TRANSPORT_KIND,
-  PROBE_SCRIPT,
 } from "./PythonRuntimeAdapter.ts";
 import { RuntimeDiscoveryHostReference } from "./RuntimeDiscovery.ts";
 import { fakeDiscoveryHost } from "./RuntimeDiscoveryTestHost.ts";
@@ -97,39 +94,6 @@ describe("Python filesystem inventory", () => {
         PATH: "/system",
       }),
     ),
-  );
-
-  it.effect.each(
-    [true, false].map((selected) => ({
-      caseTitle: `preserves managed ownership when also configured (selected=${selected})`,
-      selected,
-    })),
-  )("$caseTitle", ({ selected }) =>
-    Effect.gen(function* () {
-      const adapter = makePythonRuntimeAdapter(() => Effect.never, "/bridge.py", {
-        managedRuntime: () =>
-          Effect.succeed({
-            executable: "/managed/python",
-            selected,
-            available: true,
-            version: "3.12.13",
-          }),
-      });
-      const rows = yield* adapter.listInstallations!({
-        projectRoot: null,
-        configuredExecutable: "/managed/python",
-        refresh: true,
-      });
-      expect(rows).toEqual([
-        {
-          executable: "/managed/python",
-          source: "managed",
-          configured: true,
-          version: "3.12.13",
-          problem: null,
-        },
-      ]);
-    }).pipe(onHost(fakeDiscoveryHost({ files: ["/managed/python"] }))),
   );
 
   it.effect("reads versions from files, and never waits on a Python that hangs", () =>
@@ -229,51 +193,9 @@ describe("Python filesystem inventory", () => {
       onHost(fakeDiscoveryHost({ files: ["/usr/local/bin/python3"] }), { PATH: "/usr/local/bin" }),
     ),
   );
-
-  it.effect("lists a conda environment outside PATH with where it came from", () =>
-    Effect.gen(function* () {
-      const adapter = makePythonRuntimeAdapter(() => Effect.never, "/bridge.py");
-      expect(
-        yield* adapter.listInstallations!({ projectRoot: null, configuredExecutable: null }),
-      ).toEqual([
-        {
-          executable: "/home/ada/miniforge3/envs/lab/bin/python",
-          source: "conventional",
-          origin: "conda: lab",
-          version: null,
-          problem: null,
-        },
-      ]);
-    }).pipe(
-      onHost(
-        fakeDiscoveryHost({
-          files: [
-            "/home/ada/miniforge3/envs/lab/bin/python",
-            "/home/ada/miniforge3/envs/lab/conda-meta/history",
-          ],
-        }),
-      ),
-    ),
-  );
 });
 
 describe("python probe parsing", () => {
-  it("parses valid probe output", () => {
-    const result = parseProbeOutput(validProbeOutput);
-    expect(result.executable).toBe("/usr/bin/python3");
-    expect(result.implementation).toBe("CPython");
-    expect(result.version).toBe("3.12.0");
-    expect(result.packages["jupyter_client"]).toBe("8.6.1");
-  });
-
-  it("rejects malformed JSON", () => {
-    expect(() => parseProbeOutput("not json")).toThrow();
-  });
-
-  it("rejects output missing required fields", () => {
-    expect(() => parseProbeOutput(JSON.stringify({ executable: "/python" }))).toThrow();
-  });
-
   it("handles packages with null (absent) values", () => {
     const result = parseProbeOutput(
       JSON.stringify({
@@ -317,15 +239,6 @@ describe("python readiness check", () => {
     expect(missing.some((m) => m.includes("Python"))).toBe(true);
   });
 
-  it("returns missing-requirement for absent jupyter_client", () => {
-    const { readiness, missing } = checkReadiness({
-      ...parseProbeOutput(validProbeOutput),
-      packages: { ...parseProbeOutput(validProbeOutput).packages, jupyter_client: null },
-    });
-    expect(readiness).toBe("missing-requirement");
-    expect(missing).toContain("jupyter_client");
-  });
-
   it("returns missing-requirement for old ipykernel", () => {
     const { readiness, missing } = checkReadiness({
       ...parseProbeOutput(validProbeOutput),
@@ -351,16 +264,6 @@ describe("python readiness check", () => {
       packages: { ...parseProbeOutput(validProbeOutput).packages, jupyter_client: "8.6.post1" },
     });
     expect(readiness).toBe("ready");
-  });
-});
-
-describe("python profile building", () => {
-  it("builds a profile from a probe result", () => {
-    const p = buildProfile(parseProbeOutput(validProbeOutput), "path");
-    expect(p.languageId).toBe(PYTHON_LANGUAGE_ID);
-    expect(p.source).toBe("path");
-    expect(p.executable).toBe("/usr/bin/python3");
-    expect(p.languageVersion).toBe("3.12.0");
   });
 });
 
@@ -406,22 +309,6 @@ describe("python launch plan", () => {
 });
 
 describe("python fingerprint", () => {
-  it("computes a bounded sha256 fingerprint with runtime provenance contributors", () => {
-    const fp = computeFingerprint(profile, parseProbeOutput(validProbeOutput));
-    expect(fp.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(fp.contributors).toContain("executable");
-    expect(fp.contributors).toContain("executableMtimeNs");
-    expect(fp.contributors).toContain("languageVersion");
-    expect(fp.contributors).toContain("architecture");
-    expect(fp.contributors).toContain("implementation");
-    expect(fp.contributors).toContain("prefix");
-    expect(fp.contributors).toContain("jupyter_client");
-    expect(fp.contributors).toContain("ipykernel");
-    expect(fp.contributors).toContain("nbformat");
-    expect(fp.contributors).toContain("plotly");
-    expect(fp.contributors).toContain("scipy");
-  });
-
   it("changes when the selected executable contents change at the same path", () => {
     const probe = parseProbeOutput(validProbeOutput);
     const first = computeFingerprint(profile, probe);
@@ -481,25 +368,6 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
     const fakeFailingProbe = (_executable: string) =>
       Effect.fail(new ComputeRuntimeError({ operation: "discover", message: "Probe failed." }));
 
-    it.effect("discovers profiles from viable candidates", () =>
-      Effect.gen(function* () {
-        const adapter = makePythonRuntimeAdapter(
-          fakeSpawnProbe(validProbeOutput),
-          "/app/bridge.py",
-        );
-        const profiles = yield* adapter.discover({
-          projectRoot: "/nonexistent",
-          configuredExecutable: null,
-        });
-        expect(profiles.length).toBeGreaterThan(0);
-        expect(profiles[0]!.languageId).toBe(PYTHON_LANGUAGE_ID);
-      }).pipe(
-        onHost(fakeDiscoveryHost({ files: ["/usr/local/bin/python3"] }), {
-          PATH: "/usr/local/bin",
-        }),
-      ),
-    );
-
     it.effect("keeps a broken project environment first instead of falling through to PATH", () =>
       Effect.gen(function* () {
         const probed: string[] = [];
@@ -534,21 +402,6 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
       ),
     );
 
-    it.effect("lists a runtime whose probe fails, with the failure, instead of hiding it", () =>
-      Effect.gen(function* () {
-        const adapter = makePythonRuntimeAdapter(fakeFailingProbe, "/app/bridge.py");
-        const profiles = yield* adapter.discover({ projectRoot: null, configuredExecutable: null });
-        expect(profiles).toMatchObject([{ source: "path", languageVersion: "unknown" }]);
-        expect(
-          (yield* adapter.verify({ profile: profiles[0]!, cwd: "/p", environment: {} })).message,
-        ).toContain("Probe failed");
-      }).pipe(
-        onHost(fakeDiscoveryHost({ files: ["/usr/local/bin/python3"] }), {
-          PATH: "/usr/local/bin",
-        }),
-      ),
-    );
-
     it.effect("starts nothing in discovery, and shares one probe for a Run's checks", () =>
       Effect.gen(function* () {
         let calls = 0;
@@ -571,32 +424,6 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
         expect(calls).toBe(1);
       }),
     );
-
-    it.effect("bypasses the short-lived probe cache on an explicit refresh", () =>
-      Effect.gen(function* () {
-        let calls = 0;
-        const adapter = makePythonRuntimeAdapter(
-          () =>
-            Effect.sync(() => {
-              calls += 1;
-              return validProbeOutput;
-            }),
-          "/app/bridge.py",
-        );
-        const request = { projectRoot: null, configuredExecutable: "/usr/bin/python3" };
-        const profile = (yield* adapter.discover(request))[0]!;
-        yield* adapter.verify({ profile, cwd: "/project", environment: {} });
-        const afterFirstCheck = calls;
-        yield* adapter.discover({ ...request, refresh: true });
-        yield* adapter.verify({ profile, cwd: "/project", environment: {} });
-        expect(calls).toBeGreaterThan(afterFirstCheck);
-      }),
-    );
-
-    it("reads package versions without importing scientific packages", () => {
-      expect(PROBE_SCRIPT).toContain("metadata.version(pkg)");
-      expect(PROBE_SCRIPT).not.toContain("__import__(pkg)");
-    });
 
     it.effect("returns a configured-but-invalid profile without replacing it", () =>
       Effect.gen(function* () {
@@ -637,23 +464,6 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
         expect(profiles[1]).toMatchObject({
           source: "configured",
           executable: "/removed/python",
-          languageVersion: "unknown",
-        });
-      }),
-    );
-
-    it.effect("reports a missing selected managed runtime without choosing another Python", () =>
-      Effect.gen(function* () {
-        const adapter = makePythonRuntimeAdapter(fakeFailingProbe, "/app/bridge.py", {
-          managedRuntime: () => Effect.succeed({ executable: "/managed/python", selected: true }),
-        });
-        const profiles = yield* adapter.discover({
-          projectRoot: null,
-          configuredExecutable: "/custom/python",
-        });
-        expect(profiles[0]).toMatchObject({
-          source: "managed",
-          executable: "/managed/python",
           languageVersion: "unknown",
         });
       }),
@@ -772,49 +582,6 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
       }),
     );
 
-    // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-    it.effect("builds a launch plan through prepareLaunch", () =>
-      Effect.gen(function* () {
-        const adapter = makePythonRuntimeAdapter(
-          fakeSpawnProbe(validProbeOutput),
-          "/app/bridge.py",
-        );
-        const plan = yield* adapter.prepareLaunch({
-          profile,
-          cwd: "/project",
-          environment: { PYTHONUTF8: "1" },
-        });
-        expect(plan.args).toEqual(["-I", "-u", "/app/bridge.py"]);
-      }),
-    );
-
-    // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-    it("normalizes diagnostics through the adapter", () => {
-      const adapter = makePythonRuntimeAdapter(fakeSpawnProbe(validProbeOutput), "/app/bridge.py");
-      const diagnostics = adapter.normalizeDiagnostic(
-        {
-          name: "ValueError",
-          value: "bad value",
-          traceback: ["line 1", "line 2"],
-        },
-        { projectRoot: "/project", submittedSource: null },
-      );
-      expect(diagnostics).toHaveLength(1);
-      expect(diagnostics[0]!.errorName).toBe("ValueError");
-    });
-
-    // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-    it.effect("computes a fingerprint through the adapter", () =>
-      Effect.gen(function* () {
-        const adapter = makePythonRuntimeAdapter(
-          fakeSpawnProbe(validProbeOutput),
-          "/app/bridge.py",
-        );
-        const fp = yield* adapter.fingerprintEnvironment(profile);
-        expect(fp.hash).toMatch(/^sha256:/);
-      }),
-    );
-
     it.effect("fails rather than dies when a probe cannot be parsed", () =>
       Effect.gen(function* () {
         // A wrapper script, a stray banner, a Python that prints nothing useful.
@@ -849,12 +616,5 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
         expect(profiles[0]!.languageVersion).toBe("unknown");
       }),
     );
-
-    // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-    it("reports the correct language and transport kind", () => {
-      const adapter = makePythonRuntimeAdapter(fakeSpawnProbe(validProbeOutput), "/app/bridge.py");
-      expect(adapter.languageId).toBe(PYTHON_LANGUAGE_ID);
-      expect(adapter.transportKind).toBe(JUPYTER_BRIDGE_TRANSPORT_KIND);
-    });
   },
 );

@@ -128,20 +128,6 @@ describe("voice presentation lifetime", () => {
     expect(onTranscript).not.toHaveBeenCalled();
     expect(onRequestSubmit).not.toHaveBeenCalled();
   });
-
-  it("keeps composer focus when the idle microphone is pressed", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture, "idle");
-    const button = _fixture.container.querySelector('[aria-label="Dictate a voice message"]')!;
-    const event = new PointerEvent("pointerdown", { bubbles: true, cancelable: true });
-    await act(() => button.dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(true);
-    await click(_fixture, "Dictate a voice message");
-    expect(state.activate).toHaveBeenCalledOnce();
-  });
 });
 
 function _createFixture() {

@@ -10,6 +10,7 @@ import {
   type ResolvedPdfSource,
 } from "@scientfactory/document-artifacts";
 import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import {
   EnvironmentFilePath,
   EnvironmentId,
@@ -23,9 +24,7 @@ import { useAssetUrlState, type AssetUrlState } from "~/assets/assetUrls";
 import { ensureLocalApi } from "~/localApi";
 
 function sha256Hex(value: string): string {
-  return [...sha256(new TextEncoder().encode(value))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+  return bytesToHex(sha256(utf8ToBytes(value)));
 }
 
 function environmentPdfFileName(fileName: string): string {
@@ -204,7 +203,7 @@ export function pdfContentKey(
   }
 }
 
-export function usePdfSourceState(source: PdfSourceDescriptorType): AssetUrlState {
+function usePdfSourceState(source: PdfSourceDescriptorType): AssetUrlState {
   return useAssetUrlState(EnvironmentId.make(source.authority), pdfSourceAssetResource(source));
 }
 

@@ -8,16 +8,13 @@ import { rewriteGuidedPlaces } from "../latex/latexGuidanceText";
 import { projectLatexVisualDocument } from "../latex/latexVisualDocument";
 import {
   DOCUMENT_TEMPLATES,
-  companionFiles,
   createNewDocumentSource,
   isUntouchedNewLatexDocument,
   newDocumentCandidate,
   newDocumentStem,
   newDocumentTitle,
-  sameTitleText,
   switchNewLatexDocument,
   templateCompanions,
-  templateHasTitle,
 } from "./documentTemplates";
 
 const article = createNewDocumentSource({
@@ -42,15 +39,6 @@ describe("new documents", () => {
     expect(newDocumentCandidate("untitled", "latex", 1)).toBe("untitled.tex");
     expect(newDocumentCandidate("untitled", "markdown", 3)).toBe("untitled-3.md");
     expect(newDocumentCandidate("notes", "latex", 2, "papers/")).toBe("papers/notes-2.tex");
-  });
-
-  it("starts with an empty title for the person to write", () => {
-    expect(
-      createNewDocumentSource({ format: "markdown", template: "blank", language: "english" }),
-    ).toBe("# \n");
-    expect(article).toContain("\\title{}");
-    expect(article).toContain("\\begin{abstract}");
-    expect(newDocumentTitle(article, "latex")).toBe("");
   });
 
   it("reads the title a document gives itself", () => {
@@ -81,14 +69,6 @@ describe("new documents", () => {
     expect(isUntouchedNewLatexDocument(report, "article", "english")).toBe(false);
   });
 
-  it("knows which templates print a title", () => {
-    for (const template of DOCUMENT_TEMPLATES)
-      if (template.id !== "letter" && template.id !== "cv")
-        expect(templateHasTitle(template.id)).toBe(true);
-    expect(templateHasTitle("letter")).toBe(false);
-    expect(templateHasTitle("cv")).toBe(false);
-  });
-
   it("carries a title into a name and a name into a title across templates", () => {
     const titled = switchNewLatexDocument(article, "article", "english").replace(
       "\\title{}",
@@ -101,12 +81,6 @@ describe("new documents", () => {
     expect(newDocumentTitle(back, "latex")).toBe("Heat flow sinks");
     expect(back).toContain("\\title{Heat flow \\& sinks}");
     expect(isUntouchedNewLatexDocument(back, "lab-report", "english")).toBe(true);
-  });
-
-  it("compares title text as words", () => {
-    expect(sameTitleText("Heat \\& light", "Heat & light")).toBe(true);
-    expect(sameTitleText("Heat  kernel", " Heat kernel ")).toBe(true);
-    expect(sameTitleText("Heat", "Heat kernel")).toBe(false);
   });
 
   it("sets Hebrew up the way the editor reads it, on a Unicode engine", () => {
@@ -211,18 +185,5 @@ describe("new documents", () => {
         ).toEqual([]);
         expect(isUntouchedNewLatexDocument(source, template.id, language)).toBe(true);
       }
-  });
-
-  it("gives the templates that cite a bibliography beside them", () => {
-    const cites = DOCUMENT_TEMPLATES.filter(
-      (template) => companionFiles(template.source).length > 0,
-    ).map((template) => template.id);
-    expect(cites).toEqual(["article", "thesis", "lab-report", "lecture-notes", "grant-proposal"]);
-    for (const id of cites)
-      expect(
-        companionFiles(
-          createNewDocumentSource({ format: "latex", template: id, language: "english" }),
-        ),
-      ).toEqual(["references.bib"]);
   });
 });

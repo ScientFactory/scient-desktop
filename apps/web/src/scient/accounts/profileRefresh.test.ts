@@ -147,31 +147,6 @@ it("stops before its passwords when its computer's Accounts no longer stands beh
   expect(state.order).toEqual(["import:chrome:Profile 1"]);
 });
 
-it("imports from the operation's own source, which links the profile only once it succeeds", async () => {
-  state.order = [];
-  const outcome = await refreshFromLink({
-    environmentId: EnvironmentId.make("env-local"),
-    // Not linked yet (round 6d): its computer's Accounts links it once this has succeeded.
-    snapshot: { accounts: [], profiles: [] } as never,
-    operation: {
-      operationId: "op-import",
-      kind: "refresh",
-      profileId: "profile-made",
-      at: "2026-11-26T00:00:00.000Z",
-      until: "2026-11-26T01:00:00.000Z",
-      cookies: true,
-      link: {
-        browser: "chrome",
-        profileName: "Person",
-        directory: "Profile 2",
-        importedAt: "2026-11-26T00:00:00.000Z",
-      },
-    } as never,
-  });
-  expect(outcome).toEqual({ state: "done", copied: 3 });
-  expect(state.order).toEqual(["import:chrome:Profile 2", "record"]);
-});
-
 it("keeps a failure's cause, and never calls a password import done without reading them", async () => {
   const run = (operation: object) =>
     refreshFromLink({

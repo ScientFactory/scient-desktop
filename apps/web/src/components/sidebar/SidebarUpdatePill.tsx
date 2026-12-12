@@ -21,6 +21,7 @@ import {
   getDesktopUpdateActionError,
   getDesktopUpdateBackgroundTooltip,
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateDisabledReason,
   getDesktopUpdateDownloadedVersion,
   getScientDesktopUpdateLabel,
   getDesktopUpdateIdleTooltip,
@@ -632,7 +633,20 @@ function SidebarUpdateControl({
       </>
     );
   }
-  if (!isElectron) {
+  // A build that cannot update itself shows no idle check button; other updates keep their circle.
+  const canShowIdleDesktopUpdate =
+    isElectron &&
+    state !== null &&
+    getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
+  if (
+    !isElectron ||
+    (!canShowIdleDesktopUpdate &&
+      !showUpdateDetails &&
+      !showCheckIcon &&
+      !isPreparing &&
+      !restartNotice.open &&
+      askingPass === null)
+  ) {
     return (
       <SidebarOtherUpdates
         placement="footer"
@@ -761,7 +775,7 @@ function SidebarUpdateControl({
 
   // SCIENT-FORK:START — progress, then the reason a restart stopped, announced as they change.
   const restartNoticeContent = restartNotice.open ? (
-    <div aria-live="polite" className="text-left" role="status">
+    <div aria-live="polite" className="text-start" role="status">
       {restartNotice.title ? <div className="font-medium">{restartNotice.title}</div> : null}
       <div className={restartNotice.title ? "text-muted-foreground" : undefined}>
         {restartNotice.description}
@@ -831,9 +845,9 @@ function SidebarUpdateControl({
               className={
                 // SCIENT-FORK: an off-screen control's notice is a corner toast instead.
                 restartNotice.open
-                  ? "max-w-56 text-left in-data-[anchor-hidden]:invisible"
+                  ? "max-w-56 text-start in-data-[anchor-hidden]:invisible"
                   : showUpdateDetails
-                    ? "max-w-48 text-left"
+                    ? "max-w-48 text-start"
                     : undefined
               }
               // SCIENT-FORK:START — the icon rail's header control opens its cards below.
@@ -843,7 +857,7 @@ function SidebarUpdateControl({
             >
               {restartNoticeContent ??
                 (!isPreparing && idleTooltip?.detail ? (
-                  <div className="text-left">
+                  <div className="text-start">
                     <div className="font-medium">{idleTooltip.title}</div>
                     <div className="text-muted-foreground">{idleTooltip.detail}</div>
                   </div>
@@ -911,7 +925,7 @@ function SidebarUpdateControl({
     // SCIENT-FORK:END
     <SidebarMenuItem
       // SCIENT-FORK:START — the circle for other machines and providers sits beside the pill.
-      className="ml-auto flex shrink-0 items-center"
+      className="ms-auto flex shrink-0 items-center"
       // SCIENT-FORK:END
       data-update-active={showUpdateDetails || undefined}
     >

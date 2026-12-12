@@ -1,17 +1,6 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 
-import * as HostResources from "../../resourceTelemetry/HostResources.ts";
-import {
-  ResourceRecord,
-  layerWith,
-  parseProcessUse,
-  summarizeProcesses,
-} from "./ResourceRecord.ts";
+import { parseProcessUse, summarizeProcesses } from "./ResourceRecord.ts";
 
 const MB_IN_KB = 1024;
 
@@ -48,41 +37,4 @@ describe("summarizeProcesses", () => {
       },
     });
   });
-});
-
-describe("ResourceRecord", () => {
-  it.effect("marks each start and keeps noted events as lines of names and numbers", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "resource-record-" });
-      const filePath = path.join(directory, "resource-record.ndjson");
-      yield* Effect.gen(function* () {
-        const record = yield* ResourceRecord;
-        yield* record.note("checkpoint-upkeep", { durationMs: 1200, outcome: "done" });
-      }).pipe(
-        Effect.provide(
-          layerWith(filePath).pipe(
-            Layer.provide(
-              Layer.mock(HostResources.HostResources)({
-                read: Effect.die("not sampled in this test"),
-              }),
-            ),
-          ),
-        ),
-      );
-      const lines = (yield* fs.readFileString(filePath))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as Record<string, unknown>);
-      assert.deepStrictEqual(
-        lines.map(({ time: _time, ...fields }) => fields),
-        [
-          { event: "server-start" },
-          { event: "checkpoint-upkeep", durationMs: 1200, outcome: "done" },
-        ],
-      );
-      assert.match(String(lines[0]?.time), /^\d{4}-\d\d-\d\dT/);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
 });

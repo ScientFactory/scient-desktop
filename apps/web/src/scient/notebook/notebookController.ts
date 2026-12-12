@@ -13,6 +13,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { createStore } from "zustand/vanilla";
+import { shallow } from "zustand/vanilla/shallow";
 
 import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
@@ -570,7 +571,10 @@ export function createNotebookController(transport: NotebookTransport) {
           toRecord.push({ cellId, execution });
         }
       }
-      store.setState({ activity, liveRuns });
+      // Runs on every surface render: an unchanged snapshot notifies no subscriber.
+      if (!shallow(activity, state.activity) || !shallow(liveRuns, state.liveRuns)) {
+        store.setState({ activity, liveRuns });
+      }
       toRecord.sort((left, right) =>
         left.execution.request.submittedAt.localeCompare(right.execution.request.submittedAt),
       );

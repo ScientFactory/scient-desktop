@@ -12,6 +12,15 @@ import { AnalysisArtifactResourceRef } from "@scientfactory/analysis";
 import { ComputeOutputResourceRef } from "@scientfactory/compute";
 import * as Schema from "effect/Schema";
 
+/** The one file a claim grants and the revision it was issued for. */
+const FileClaimFields = {
+  path: Schema.String,
+  fileName: Schema.String,
+  expiresAt: Schema.Number,
+  revisionSize: Schema.Number,
+  revisionMtimeMs: Schema.NullOr(Schema.Number),
+};
+
 export const ScientAssetClaimsSchemas = [
   Schema.Struct({
     version: Schema.Literal(1),
@@ -19,40 +28,24 @@ export const ScientAssetClaimsSchemas = [
     authority: ArtifactAuthority,
     artifactId: ArtifactId,
     revisionId: ArtifactRevisionId,
-    path: Schema.String,
-    fileName: Schema.String,
-    expiresAt: Schema.Number,
-    revisionSize: Schema.Number,
-    revisionMtimeMs: Schema.NullOr(Schema.Number),
+    ...FileClaimFields,
   }),
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("analysis-artifact"),
     ...AnalysisArtifactResourceRef.fields,
-    path: Schema.String,
-    fileName: Schema.String,
-    expiresAt: Schema.Number,
-    revisionSize: Schema.Number,
-    revisionMtimeMs: Schema.NullOr(Schema.Number),
+    ...FileClaimFields,
   }),
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("compute-output"),
     ...ComputeOutputResourceRef.fields,
-    path: Schema.String,
-    fileName: Schema.String,
-    expiresAt: Schema.Number,
-    revisionSize: Schema.Number,
-    revisionMtimeMs: Schema.NullOr(Schema.Number),
+    ...FileClaimFields,
   }),
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("environment-file-exact"),
-    path: Schema.String,
-    fileName: Schema.String,
-    expiresAt: Schema.Number,
-    revisionSize: Schema.Number,
-    revisionMtimeMs: Schema.NullOr(Schema.Number),
+    ...FileClaimFields,
   }),
   Schema.Struct({
     version: Schema.Literal(1),

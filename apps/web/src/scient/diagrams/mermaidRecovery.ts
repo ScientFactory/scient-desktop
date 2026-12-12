@@ -572,12 +572,10 @@ export function planMermaidRecovery(source: string): MermaidRecovery | null {
     flowchart,
   );
   if (metadata.length) {
-    if (
-      !(
-        flowchart ||
-        ["sequenceDiagram", "pie", "classDiagram", "stateDiagram-v2", "stateDiagram"].includes(kind)
-      )
-    )
+    if (!(
+      flowchart ||
+      ["sequenceDiagram", "pie", "classDiagram", "stateDiagram-v2", "stateDiagram"].includes(kind)
+    ))
       return null;
     const kinds = metadata.map((span) => span.text.trim().split(":")[0]!.trim());
     if (

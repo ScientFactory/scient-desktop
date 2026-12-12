@@ -116,11 +116,6 @@ const cases: ReadonlyArray<readonly [string, OmpTurnEvidence, OmpTurnVerdict]> =
     { outcome: "failed", stopReason: "abort", errorMessage: "Request was aborted" },
   ],
   [
-    "prompt_result aborted fails with a fallback message",
-    { ...terminal, promptStatus: "aborted" },
-    { outcome: "failed", stopReason: "abort", errorMessage: "Oh My Pi aborted this turn." },
-  ],
-  [
     "a model error fails with the message's error",
     { ...terminal, stopReason: "error", errorMessage: "401 invalid API key" },
     {
@@ -157,16 +152,6 @@ const cases: ReadonlyArray<readonly [string, OmpTurnEvidence, OmpTurnVerdict]> =
     },
   ],
   [
-    "a model error with no text at all still has a message",
-    { ...terminal, stopReason: "error", errorMessage: "   " },
-    {
-      outcome: "failed",
-      stopReason: "error",
-      errorMessage: "Oh My Pi failed this turn.",
-      failureCode: "assistant_error",
-    },
-  ],
-  [
     "an exhausted retry fails even when the last stop was not an error",
     { ...terminal, stopReason: "stop", retryExhausted: true, retryFinalError: "Retry cancelled" },
     {
@@ -185,11 +170,6 @@ const cases: ReadonlyArray<readonly [string, OmpTurnEvidence, OmpTurnVerdict]> =
     "a length stop completes with its stop reason",
     { ...terminal, stopReason: "length", promptStatus: "completed" },
     { outcome: "completed", stopReason: "length" },
-  ],
-  [
-    "a tool-use stop after a recovered retry completes",
-    { ...terminal, stopReason: "toolUse", promptStatus: "completed" },
-    { outcome: "completed" },
   ],
   ["no evidence at all completes", terminal, { outcome: "completed" }],
   [

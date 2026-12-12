@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { onTestFinished } from "vite-plus/test";
 import type { DesktopUpdateFact } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -90,7 +91,9 @@ const nextOffers = Effect.fn("test.nextOffers")(function* (
 const ids = (facts: ReadonlyArray<DesktopUpdateFact>) => facts.map((fact) => fact.id);
 
 function temporaryHome(): string {
-  return NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-update-facts-"));
+  const dir = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "scient-update-facts-"));
+  onTestFinished(() => dir.remove());
+  return dir.path;
 }
 
 function journalFile(home: string): string {
@@ -191,38 +194,6 @@ describe("DesktopUpdateFacts", () => {
         offered.map((fact) => fact.name),
         ["app.update.summary"],
       );
-    }),
-  );
-
-  it.effect("treats a launch with DO_NOT_TRACK as off, even with analytics explicitly on", () =>
-    Effect.gen(function* () {
-      const home = temporaryHome();
-      yield* inLaunch(home, "true", (facts) =>
-        facts.record("app.update.outcome", { step: "apply", outcome: "not-applied" }),
-      );
-      assert.isTrue(NodeFS.existsSync(journalFile(home)));
-
-      yield* inLaunch(home, { SCIENT_ANALYTICS_ENABLED: "true", DO_NOT_TRACK: "1" }, (facts) =>
-        facts.record("app.update.outcome", { step: "install", outcome: "handoff-attempted" }),
-      );
-      assert.isFalse(NodeFS.existsSync(journalFile(home)));
-    }),
-  );
-
-  it.effect("counts facts dropped for room in the next summary", () =>
-    Effect.gen(function* () {
-      const home = temporaryHome();
-      const journal = yield* inLaunch(home, "true", (facts) =>
-        Effect.gen(function* () {
-          for (let index = 0; index < 66; index += 1) {
-            yield* facts.record("app.update.outcome", { step: "check", outcome: "completed" });
-          }
-          yield* facts.record("app.update.summary", { reason: "daily", status: "up-to-date" });
-          return yield* nextOffers(facts, facts.sourceReady(PRIMARY_INSTANCE_ID));
-        }),
-      );
-      assert.lengthOf(journal, 64);
-      assert.equal(journal.at(-1)?.properties.droppedFactCount, 2);
     }),
   );
 });

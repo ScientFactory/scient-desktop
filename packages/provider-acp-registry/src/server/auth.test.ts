@@ -113,6 +113,7 @@ const makeHarness = (
               }),
             authenticate: (methodId) =>
               Effect.gen(function* () {
+                // SCIENT-FORK: Scient's ACP authenticate takes a method id or request.
                 authenticated.push(typeof methodId === "string" ? methodId : methodId.methodId);
                 if (authenticateError !== undefined) {
                   return yield* authenticateError;
@@ -128,7 +129,7 @@ const makeHarness = (
                     },
                     { requestId: "login", method: "elicitation/create" },
                   );
-                return {};
+                return {}; // SCIENT-FORK: Scient's authenticate returns the ACP response.
               }),
             start: () =>
               Effect.gen(function* () {
@@ -401,6 +402,30 @@ it.effect("surfaces the agent error message when authenticate fails with AcpRequ
       failed.message,
       "The ACP agent could not complete sign-in. Connect to the VPN, then sign in again.",
     );
+    assert.deepEqual(h.changed, []);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("surfaces error.data.details when authenticate fails with a generic message", () =>
+  Effect.gen(function* () {
+    const details =
+      "Missing API key for openai auth. Provide an API key via settings (security.auth.apiKey), or set the environment variable 'OPENAI_API_KEY'.";
+    const error = new AcpRequestError({
+      method: "authenticate",
+      code: -32603,
+      errorMessage: "Internal error",
+      data: { details },
+    });
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({ agentId: "test-agent" }),
+      instanceId,
+      error,
+    );
+    yield* h.controller.start("owner", Effect.void, "browser");
+    const failed = yield* h.phase("failed");
+    assert.include(failed.message, details);
     assert.deepEqual(h.changed, []);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

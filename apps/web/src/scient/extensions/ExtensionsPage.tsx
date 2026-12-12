@@ -370,11 +370,6 @@ export function SectionTitleChevron() {
 let lastListPage: { readonly href: string; readonly label: string } | null = null;
 const ITEM_PATH_PREFIX = "/settings/extensions/item/";
 
-/** Forgets the remembered list, as a new window starts; tests start each case this way. */
-export function forgetListPage() {
-  lastListPage = null;
-}
-
 /** Called by every list page so the item pages opened from it can go back to it. */
 export function useRememberListPage(label: string) {
   const href = useLocation({ select: (location) => location.href });

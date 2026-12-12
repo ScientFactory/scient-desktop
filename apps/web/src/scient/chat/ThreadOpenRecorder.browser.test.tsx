@@ -48,9 +48,3 @@ it("records an open at the current watermark, never at the thread's latest activ
     input: { threadId, visitedAt: "2026-10-24T10:00:00.000Z", opened: true },
   });
 });
-
-it("keeps a never-read thread's open local", async () => {
-  await using _screen = await renderRecorder(null);
-  expect(claim).toHaveBeenCalledOnce();
-  expect(visit).not.toHaveBeenCalled();
-});

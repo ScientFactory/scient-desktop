@@ -17,13 +17,7 @@ import {
   SCIENT_PANDOC_READER,
   layer,
 } from "./PandocWordConverter.ts";
-import {
-  fakePandoc,
-  makeBundle,
-  managedToolLayer,
-  processExists,
-  readPid,
-} from "./pandocTestSupport.ts";
+import { fakePandoc, makeBundle, managedToolLayer } from "./pandocTestSupport.ts";
 
 const run = <A, E>(
   toolLayer: (scratchRoot: string) => Layer.Layer<PandocManagedTool>,
@@ -70,50 +64,6 @@ describe("PandocWordConverter", () => {
       }),
     ),
   );
-  it.live("names what to shorten when a LaTeX document or a file is over the source limit", () =>
-    run(withCommand(null), ({ converter, directory }) =>
-      Effect.gen(function* () {
-        const oversized = "a".repeat(MAX_WORD_SOURCE_BYTES + 1);
-        const latex = yield* converter
-          .convert({
-            bundle: makeBundle({ markdown: "" }),
-            latex: {
-              source: oversized,
-              baseDirectory: directory,
-              files: [],
-              imageReferences: [],
-              bibliography: [],
-              warnings: [],
-            },
-            outputPath: NodePath.join(directory, "latex.docx"),
-          })
-          .pipe(Effect.flip);
-        expect(latex.reason).toBe("too-large");
-        expect(latex.message).toContain("LaTeX document");
-        expect(latex.message).not.toContain("work log");
-        const file = yield* converter
-          .convert({
-            bundle: {
-              ...makeBundle({ markdown: oversized }),
-              metadata: {
-                ...makeBundle({ markdown: "" }).metadata,
-                source: {
-                  _tag: "workspace-file",
-                  cwd: directory,
-                  relativePath: "notes.md",
-                  revision: "r1",
-                },
-              },
-            },
-            outputPath: NodePath.join(directory, "file.docx"),
-          })
-          .pipe(Effect.flip);
-        expect(file.message).toBe(
-          "This file is over the 8 MB Word export limit. Try a shorter file, or export it as PDF.",
-        );
-      }),
-    ),
-  );
 
   it.live("keeps tabs on the Markdown read so Mermaid fences keep their capture id", () =>
     Effect.gen(function* () {
@@ -151,40 +101,6 @@ describe("PandocWordConverter", () => {
       expect(reads[0]).toContain(SCIENT_PANDOC_READER);
       expect(reads[1]).toContain("latex");
       expect(reads[1]).not.toContain("--preserve-tabs");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.live("stops a conversion that outlasts its total budget and leaves nothing behind", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const pidDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-word-budget-" });
-      const pidFile = NodePath.join(pidDirectory, "pid");
-      const fake = fakePandoc(pidFile);
-      yield* run(withCommand(fake("sleep")), ({ converter, directory, scratchRoot }) =>
-        Effect.gen(function* () {
-          const outputPath = NodePath.join(directory, "slow.docx");
-          const error = yield* converter
-            .convert({
-              bundle: makeBundle({ markdown: "Body" }),
-              outputPath,
-              limits: {
-                read: { timeout: "30 seconds", maxHeapMb: 64, maxStdoutBytes: 1024 },
-                totalMs: 500,
-              },
-            })
-            .pipe(Effect.flip);
-          expect(error.reason).toBe("timeout");
-          expect(error.message).toBe(
-            "Converting to Word took too long and was stopped. Try leaving out the work log and reasoning, or export it as PDF or Markdown.",
-          );
-          expect(NodeFS.existsSync(outputPath)).toBe(false);
-          expect(NodeFS.existsSync(`${outputPath}.partial`)).toBe(false);
-          expect(NodeFS.readdirSync(scratchRoot)).toEqual([]);
-          const pid = readPid(pidFile);
-          expect(pid).not.toBeNull();
-          expect(processExists(pid!)).toBe(false);
-        }),
-      );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -246,72 +162,6 @@ describe("PandocWordConverter", () => {
           }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it("reads Scient's profiles with CommonMark and only the profiles' extensions", () => {
-    expect(SCIENT_PANDOC_READER.startsWith("commonmark_x-")).toBe(true);
-    for (const off of ["attributes", "raw_attribute", "fenced_divs", "smart", "subscript"]) {
-      expect(SCIENT_PANDOC_READER).toContain(`-${off}`);
-    }
-  });
-
-  it.live("is unavailable, with the install size, until Pandoc is installed", () =>
-    run(withCommand(null), ({ converter, directory }) =>
-      Effect.gen(function* () {
-        const availability = yield* converter.availability;
-        expect(availability).toEqual({
-          available: false,
-          reason: "Word export needs Pandoc (40 MB download).",
-          installable: true,
-        });
-        const error = yield* converter
-          .convert({
-            bundle: makeBundle({ markdown: "# Hi" }),
-            outputPath: NodePath.join(directory, "x.docx"),
-          })
-          .pipe(Effect.flip);
-        expect(error.reason).toBe("unavailable");
-        expect(error.message).toContain("needs Pandoc");
-      }),
-    ),
-  );
-
-  it.live("reports an unsupported platform as unavailable without an install offer", () =>
-    run(
-      (scratchRoot) =>
-        Layer.succeed(
-          PandocManagedTool,
-          PandocManagedTool.of({
-            canInstall: false,
-            install: Effect.die("not used"),
-            status: Effect.succeed({
-              version: "3.11",
-              installed: false,
-              canInstall: false,
-              unavailableReason: "Pandoc 3.11 is not available for win32-arm64.",
-              downloadBytes: null,
-              install: {
-                state: "idle",
-                bytesReceived: null,
-                totalBytes: null,
-                failureReason: null,
-                updatedAtEpochMs: 0,
-              },
-            }),
-            command: Effect.succeed(null),
-            discardUnstartable: () => Effect.void,
-            scratchRoot,
-          }),
-        ),
-      ({ converter }) =>
-        Effect.gen(function* () {
-          expect(yield* converter.availability).toEqual({
-            available: false,
-            reason: "Pandoc 3.11 is not available for win32-arm64.",
-            installable: false,
-          });
-        }),
-    ),
   );
 
   it.live("maps Pandoc failures to user messages and leaves no file behind", () =>

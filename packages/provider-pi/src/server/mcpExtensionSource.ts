@@ -1,9 +1,19 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { piContextExtension } from "./contextExtension.ts";
+// SCIENT-FORK:START — Scient Extensions: settings servers' helpers, shared with Scient Agent.
+import { SETTINGS_SERVER_EXTENSION_HELPERS } from "@t3tools/shared/settingsServerDelivery";
+// SCIENT-FORK:END
+import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
+
+export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
@@ -12,8 +22,28 @@ export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 // SCIENT-FORK:START — Scient Extensions: connectors delivered with the session credential.
 /** JSON array of `{ serverName, url }`; set only when the session delivers connectors. */
 export const T3_MCP_CONNECTORS_ENV = "T3_MCP_CONNECTORS";
+/**
+ * Path of a private file holding the session's settings servers, with their own headers or
+ * command and variables; set only when the session gets some. The extension reads it once and
+ * deletes it, so no key is ever in Pi's environment.
+ */
+export const T3_MCP_SETTINGS_SERVERS_FILE_ENV = "T3_MCP_SETTINGS_SERVERS_FILE";
 // SCIENT-FORK:END
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
+// Pi reports no compaction settings over RPC, so the extension reports its model's compaction
+// point as this status whenever a turn starts or the model changes.
+export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
+// Turns that status on; T3 sends it before each turn while background compaction is on.
+export const PI_T3_COMPACTION_POINT_COMMAND = "t3-compaction-point";
+// Pi's built-in compaction.reserveTokens.
+const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
+// Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
+export const PI_ANTHROPIC_FAST_MODE_MODELS = [
+  "claude-fable-5-2",
+  "claude-mythos-5-2",
+  "claude-opus-5-5",
+] as const;
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -24,6 +54,10 @@ export const makePiMcpExtensionSource = (
 ): string => {
   return /* SCIENT-FORK:END */ `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+// SCIENT-FORK:START: Scient Extensions: settings servers run as commands.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+// SCIENT-FORK:END
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -37,9 +71,13 @@ const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 // SCIENT-FORK:START: Scient Extensions: connector list; authenticated with TOKEN_ENV.
 const CONNECTORS_ENV = ${JSON.stringify(T3_MCP_CONNECTORS_ENV)};
+// Settings servers, each with its own credentials; never TOKEN_ENV.
+const SETTINGS_SERVERS_FILE_ENV = ${JSON.stringify(T3_MCP_SETTINGS_SERVERS_FILE_ENV)};
 // SCIENT-FORK:END
 const RUNTIME_GUIDANCE_ENV = "PI_RUNTIME_GUIDANCE";
 const TOOL_NAME_MAP_ENV = "PI_TOOL_NAME_MAP";
+const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
+const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
 const ORCHESTRATION_INSTRUCTIONS = ${
     // SCIENT-FORK:START — serialize the selected host copy into generated source.
     JSON.stringify(orchestrationInstructions.trim())
@@ -47,6 +85,14 @@ const ORCHESTRATION_INSTRUCTIONS = ${
   };
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
+const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
+const COMPACTION_POINT_COMMAND = ${JSON.stringify(PI_T3_COMPACTION_POINT_COMMAND)};
+const DEFAULT_COMPACTION_RESERVE_TOKENS = ${PI_DEFAULT_COMPACTION_RESERVE_TOKENS};
+const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MODE_MODELS)});
+const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
+const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
+const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -327,14 +373,25 @@ function isMcpToolError(result: unknown): boolean {
   );
 }
 
-function createMcpClient(endpoint: string, token: string) {
+// SCIENT-FORK:START: Scient Extensions: a settings server sends its own headers, not the bearer.
+function createMcpClient(
+  endpoint: string,
+  token: string | undefined,
+  ownHeaders: Record<string, string> = {},
+) {
+// SCIENT-FORK:END
   let nextId = 1;
   let sessionId: string | undefined;
 
   const headers = (): Record<string, string> => {
     const next: Record<string, string> = {
+      // SCIENT-FORK:START
+      ...ownHeaders,
+      ...(token === undefined
+        ? {}
+        : { authorization: token.startsWith("Bearer ") ? token : \`Bearer \${token}\` }),
+      // SCIENT-FORK:END
       accept: "application/json, text/event-stream",
-      authorization: token.startsWith("Bearer ") ? token : \`Bearer \${token}\`,
       "content-type": "application/json",
       // Effect's HTTP MCP rejects post-initialize requests without this
       // (400). The worktree client in McpHttpServer tests sends the same
@@ -349,6 +406,8 @@ function createMcpClient(endpoint: string, token: string) {
     const id = nextId++;
     const response = await fetch(endpoint, {
       method: "POST",
+      // SCIENT-FORK: a redirect would carry a settings server's headers to another address.
+      redirect: "error",
       headers: headers(),
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
       signal,
@@ -372,6 +431,8 @@ function createMcpClient(endpoint: string, token: string) {
   const notify = async (method: string, params?: unknown, signal?: AbortSignal) => {
     await fetch(endpoint, {
       method: "POST",
+      // SCIENT-FORK
+      redirect: "error",
       headers: headers(),
       body: JSON.stringify({ jsonrpc: "2.0", method, params }),
       signal,
@@ -445,6 +506,270 @@ function connectorSessionsFromEnv(token: string): ConnectorSession[] {
   return sessions;
 }
 
+// SCIENT-FORK:START: Scient Extensions: settings servers, each on its own credentials.
+type SettingsServer =
+  | {
+      readonly type: "http";
+      readonly serverName: string;
+      readonly url: string;
+      readonly headers: Record<string, string>;
+      readonly secrets: ReadonlyArray<string>;
+    }
+  | {
+      readonly type: "stdio";
+      readonly serverName: string;
+      readonly command: string;
+      readonly args: ReadonlyArray<string>;
+      // Scient resolved the command for this host: on Windows a shim runs as one cmd.exe line.
+      readonly shell: boolean;
+      readonly env: Record<string, string>;
+      readonly secrets: ReadonlyArray<string>;
+    };
+
+function stringRecord(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  );
+}
+
+const SETTINGS_SERVERS_KEY = Symbol.for("scient.pi.settingsServers");
+
+${SETTINGS_SERVER_EXTENSION_HELPERS}
+// Read once per process, then deleted; a reloaded extension finds the list here.
+function settingsServersFromBootstrap(): ReadonlyArray<SettingsServer> {
+  const store = globalThis as unknown as Record<symbol, ReadonlyArray<SettingsServer> | undefined>;
+  const path = env(SETTINGS_SERVERS_FILE_ENV);
+  delete process.env[SETTINGS_SERVERS_FILE_ENV];
+  if (path === undefined) return store[SETTINGS_SERVERS_KEY] ?? [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(NodeFS.readFileSync(path, "utf8"));
+  } catch {
+    parsed = [];
+  } finally {
+    try {
+      NodeFS.unlinkSync(path);
+    } catch {}
+  }
+  const servers = (Array.isArray(parsed) ? parsed : []).flatMap((entry): SettingsServer[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const server = entry as Record<string, unknown>;
+    const serverName = server.serverName;
+    if (typeof serverName !== "string" || !/^[a-z0-9_-]{1,48}$/.test(serverName)) return [];
+    const secrets = Array.isArray(server.secrets)
+      ? server.secrets.filter((secret): secret is string => typeof secret === "string")
+      : [];
+    if (server.type === "http" && typeof server.url === "string" && server.url.length > 0)
+      return [{ type: "http", serverName, url: server.url, headers: stringRecord(server.headers), secrets }];
+    if (server.type === "stdio" && typeof server.command === "string" && server.command.length > 0)
+      return [{
+        type: "stdio",
+        serverName,
+        command: server.command,
+        args: Array.isArray(server.args)
+          ? server.args.filter((arg): arg is string => typeof arg === "string")
+          : [],
+        shell: server.shell === true,
+        env: stringRecord(server.env),
+        secrets,
+      }];
+    return [];
+  });
+  store[SETTINGS_SERVERS_KEY] = servers;
+  return servers;
+}
+
+/**
+ * A settings server run as a command, as Claude and Codex start one: its variables added to
+ * Pi's environment without Scient's own, newline-delimited JSON-RPC on stdin and stdout. A
+ * failed start or handshake stops it, so a retry starts it again; it ends with Pi.
+ */
+function createStdioMcpClient(
+  server: Extract<SettingsServer, { readonly type: "stdio" }>,
+): ConnectorClient {
+  type Pending = {
+    readonly resolve: (value: JsonValue | undefined) => void;
+    readonly reject: (error: Error) => void;
+  };
+  const child = settingsServerChildSlot();
+  let failure: Error | undefined;
+  let nextId = 1;
+  let buffer = "";
+  const pending = new Map<number, Pending>();
+  const fail = (error: Error) => {
+    failure ??= error;
+    for (const entry of pending.values()) entry.reject(failure);
+    pending.clear();
+  };
+  const stop = child.stop;
+  const write = (message: unknown) => {
+    if (failure === undefined) child.current()?.stdin?.write(JSON.stringify(message) + "\\n");
+  };
+  const onLine = (line: string) => {
+    let message: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+      message = parsed as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (typeof message.method === "string") {
+      // The server's own requests: answer a ping, decline the rest so it never waits.
+      if ("id" in message)
+        write(
+          message.method === "ping"
+            ? { jsonrpc: "2.0", id: message.id, result: {} }
+            : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Not supported." } },
+        );
+      return;
+    }
+    const id = typeof message.id === "number" ? message.id : undefined;
+    const entry = id === undefined ? undefined : pending.get(id);
+    if (id === undefined || entry === undefined) return;
+    pending.delete(id);
+    const error = message.error as { readonly message?: unknown } | undefined;
+    if (error !== undefined && error !== null)
+      entry.reject(
+        new Error(typeof error.message === "string" ? error.message : "MCP request failed"),
+      );
+    else entry.resolve(message.result as JsonValue | undefined);
+  };
+  const start = () => {
+    if (child.current() !== undefined) return;
+    failure = undefined;
+    buffer = "";
+    const started = NodeChildProcess.spawn(server.command, [...server.args], {
+      env: settingsServerChildEnvironment(process.env, server.env),
+      shell: server.shell,
+      stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    child.set(started);
+    started.once("error", (error) => {
+      child.release(started);
+      fail(new Error("Could not start " + server.serverName + ": " + error.message));
+    });
+    started.once("exit", () => {
+      child.release(started);
+      fail(new Error(server.serverName + " stopped."));
+    });
+    started.stdin?.on("error", () => undefined);
+    started.stdout?.setEncoding("utf8");
+    started.stdout?.on("data", (chunk: string) => {
+      buffer += chunk;
+      for (let end = buffer.indexOf("\\n"); end !== -1; end = buffer.indexOf("\\n")) {
+        const line = buffer.slice(0, end).trim();
+        buffer = buffer.slice(end + 1);
+        if (line.length > 0) onLine(line);
+      }
+      if (buffer.length > 16 * 1024 * 1024) {
+        fail(new Error(server.serverName + " sent a message over its size limit."));
+        stop();
+      }
+    });
+  };
+  process.once("exit", stop);
+  const request = (method: string, params: unknown, signal?: AbortSignal) =>
+    new Promise<JsonValue | undefined>((resolve, reject) => {
+      if (failure !== undefined || child.current() === undefined)
+        return reject(failure ?? new Error(server.serverName + " is not running."));
+      const id = nextId++;
+      const onAbort = () => {
+        pending.delete(id);
+        write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id } });
+        reject(signal?.reason instanceof Error ? signal.reason : new Error("Aborted"));
+      };
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const settle =
+        <A,>(finish: (value: A) => void) =>
+        (value: A) => {
+          signal?.removeEventListener("abort", onAbort);
+          finish(value);
+        };
+      pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
+      write({ jsonrpc: "2.0", id, method, params });
+    });
+  return {
+    async connect(signal?: AbortSignal) {
+      start();
+      try {
+        await request(
+          "initialize",
+          {
+            protocolVersion: PROTOCOL,
+            capabilities: {},
+            clientInfo: { name: "scient-pi-mcp", version: "1.0.0" },
+          },
+          signal,
+        );
+        write({ jsonrpc: "2.0", method: "notifications/initialized", params: {} });
+      } catch (error) {
+        stop();
+        throw error;
+      }
+    },
+    async listTools(signal?: AbortSignal) {
+      const tools: McpTool[] = [];
+      let cursor: string | undefined;
+      do {
+        const result = (await request(
+          "tools/list",
+          cursor === undefined ? {} : { cursor },
+          signal,
+        )) as { tools?: McpTool[]; nextCursor?: string } | undefined;
+        tools.push(...(result?.tools ?? []));
+        cursor = result?.nextCursor;
+      } while (cursor);
+      return tools;
+    },
+    async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
+      return request("tools/call", { name, arguments: args }, signal);
+    },
+  };
+}
+
+// The server's keys stay with the server: its catalog, results and errors reach Pi masked, after
+// the protocol has read them.
+function maskedClient(client: ConnectorClient, secrets: ReadonlyArray<string>): ConnectorClient {
+  const mask = settingsServerMasker(secrets);
+  const guard = async <A,>(run: () => Promise<A>): Promise<A> => {
+    try {
+      return await run();
+    } catch (error) {
+      throw mask.error(error);
+    }
+  };
+  return {
+    connect: (signal) => guard(() => client.connect(signal)),
+    listTools: (signal) => guard(async () => mask.tools(await client.listTools(signal))),
+    callTool: (name, args, signal) =>
+      guard(async () => mask.result(await client.callTool(name, args, signal))),
+  };
+}
+
+function settingsServerSessions(
+  servers: ReadonlyArray<SettingsServer>,
+  taken: ReadonlyArray<ConnectorSession>,
+): ConnectorSession[] {
+  return servers
+    .filter((server) => !taken.some((session) => session.serverName === server.serverName))
+    .map((server) => ({
+      serverName: server.serverName,
+      client: maskedClient(
+        server.type === "http"
+          ? createMcpClient(server.url, undefined, server.headers)
+          : createStdioMcpClient(server),
+        server.secrets,
+      ),
+      catalog: [],
+      started: undefined,
+    }));
+}
+// SCIENT-FORK:END
+
 /**
  * Model-facing name for a connector tool, valid for every model API:
  * ^[A-Za-z_][A-Za-z0-9_-]{0,63}$. A name that is too long or already taken
@@ -498,14 +823,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!event.text.includes("$")) return;
+    if (!/\\p{Sc}/u.test(event.text)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
-      const name = match[2];
-      if (name === undefined || seen.has(name)) continue;
+    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+      // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
+      const token = match[1] ?? "";
+      let end = token.length;
+      while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
+      const name = token.slice(0, end);
+      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);
@@ -528,13 +857,109 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Pi has no service tier setting, so Scient sets one through this command before each turn.
-  // Only a tier the active model advertises is sent; Standard sends none.
+  // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;
   pi.registerCommand(SERVICE_TIER_COMMAND, {
     description: "Set the service tier Scient sends with provider requests",
     handler: async (args) => {
       serviceTier = args.trim() || undefined;
     },
+  });
+
+  // Off until T3 asks, so the status exists only while background compaction is on.
+  let reportsCompactionPoint = false;
+  const reportCompactionPoint = (model, ctx, cleared = false) => {
+    if (!reportsCompactionPoint) return;
+    const settings = typeof pi.getSettings === "function" ? pi.getSettings() : undefined;
+    const compaction = settings?.compaction ?? {};
+    const key = model === undefined ? undefined : model.provider + "/" + model.id;
+    const reserve = settings === undefined || key === undefined || compaction.enabled === false
+      ? undefined
+      : compaction.modelOverrides?.[key]?.reserveTokens ??
+        compaction.reserveTokens ?? DEFAULT_COMPACTION_RESERVE_TOKENS;
+    const tokens = reserve === undefined ? 0 : (model.contextWindow ?? 0) - reserve;
+    ctx.ui.setStatus(
+      COMPACTION_POINT_STATUS,
+      tokens > 0 || cleared ? JSON.stringify({ model: key, tokens, cleared: cleared || undefined }) : undefined,
+    );
+  };
+  pi.on("agent_start", (_event, ctx) => reportCompactionPoint(ctx.model, ctx));
+  const invalidateCompaction = (model, ctx) => {
+    const cleared = preparedCompaction !== undefined;
+    preparedCompaction = undefined;
+    reportCompactionPoint(model, ctx, cleared);
+  };
+  pi.on("model_select", (event, ctx) => invalidateCompaction(event.model, ctx));
+  pi.on("session_shutdown", (event, ctx) => {
+    // A reload replaces the extension but keeps the same session and model.
+    if (event.reason === "reload") invalidateCompaction(undefined, ctx);
+  });
+  pi.registerCommand(COMPACTION_POINT_COMMAND, {
+    description: "Report where Pi compacts, for Scient's background compaction",
+    handler: async (args, ctx) => {
+      reportsCompactionPoint = args.trim() !== "off";
+      if (reportsCompactionPoint) reportCompactionPoint(ctx.model, ctx);
+      else ctx.ui.setStatus(COMPACTION_POINT_STATUS, undefined);
+    },
+  });
+
+  // A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from
+  // firstKeptEntryId on, so it is used only while the copy's cut and last entry are still on the
+  // branch. A later context edit can replace or remove a message the summary already covers.
+  type PreparedCompaction = {
+    sessionFile: string;
+    model: string;
+    leafId: string;
+    summary: string;
+    firstKeptEntryId: string;
+    tokensBefore: number;
+    estimatedTokensAfter: number;
+    usage?: unknown;
+    details?: unknown;
+  };
+  let preparedCompaction: PreparedCompaction | undefined;
+  pi.registerCommand(PREPARED_COMPACTION_COMMAND, {
+    description: "Hand Pi a compaction Scient prepared on a copy of this session",
+    handler: async (args) => {
+      const encoded = args.trim();
+      preparedCompaction = encoded
+        ? JSON.parse(Buffer.from(encoded, "base64").toString("utf8"))
+        : undefined;
+    },
+  });
+  pi.on("session_compact", () => {
+    preparedCompaction = undefined;
+  });
+  pi.on("session_before_compact", (event, ctx) => {
+    const prepared = preparedCompaction;
+    if (prepared === undefined || event.customInstructions) return;
+    if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
+    if (ctx.sessionManager.getSessionFile() !== prepared.sessionFile) return;
+    const entries = event.branchEntries;
+    const leaf = entries.findIndex((entry) => entry.id === prepared.leafId);
+    const kept = entries.findIndex((entry) => entry.id === prepared.firstKeptEntryId);
+    if (leaf === -1 || kept === -1 || kept > leaf) return;
+    if (entries.slice(leaf + 1).some((entry) =>
+      entry.type === "compaction" || entry.type === "context_edit"
+    )) return;
+    // Everything since the cut stays, so skip a copy that would leave Pi over its compaction point.
+    const after =
+      prepared.estimatedTokensAfter +
+      Math.max(0, event.preparation.tokensBefore - prepared.tokensBefore);
+    const contextWindow = ctx.model?.contextWindow;
+    const reserve = event.preparation.settings?.reserveTokens;
+    if (!Number.isFinite(reserve) || reserve < 0) return;
+    // Written so a missing or non-numeric value never counts as fitting.
+    if (!(after < (contextWindow ?? Number.NaN) - reserve)) return;
+    return {
+      compaction: {
+        summary: prepared.summary,
+        firstKeptEntryId: prepared.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+        usage: prepared.usage,
+        details: prepared.details,
+      },
+    };
   });
 
   // An image whose declared type disagrees with its bytes makes Anthropic reject the request, and it
@@ -590,11 +1015,17 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       }
     }
     const tiers = (ctx.model as { serviceTiers?: unknown } | undefined)?.serviceTiers;
-    if (
+    const advertised =
       serviceTier !== undefined &&
       Array.isArray(tiers) &&
-      tiers.some((tier) => tier?.id === serviceTier)
-    ) {
+      tiers.some((tier) => tier?.id === serviceTier);
+    // Anthropic's fast mode is the \`speed\` field; its \`service_tier\` means Priority Tier.
+    if (serviceTier === "fast" && ctx.model?.api === "anthropic-messages") {
+      if (advertised || (tiers == null && ANTHROPIC_FAST_MODE_MODELS.has(ctx.model.id))) {
+        replacement.speed = "fast";
+        changed = true;
+      }
+    } else if (advertised) {
       replacement.service_tier = serviceTier;
       changed = true;
     }
@@ -667,6 +1098,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     toolNameMap = {};
   }
   delete process.env[TOOL_NAME_MAP_ENV];
+  // SCIENT-FORK:START: read even without Scient's endpoint, so the keys never stay on disk.
+  const settingsServers = settingsServersFromBootstrap();
+  // SCIENT-FORK:END
   const modelToolName = (canonicalName: string) => toolNameMap[canonicalName] ?? canonicalName;
   // SCIENT-FORK:START: Pi's search covers only tools not loaded yet; say so wherever it is offered.
   const toolSearchNote = () =>
@@ -681,6 +1115,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       toolSearchNote(),
       endpoint && token ? ORCHESTRATION_INSTRUCTIONS : "",
       endpoint && token ? PULL_REQUEST_LINKING_INSTRUCTIONS : "",
+      // Host awareness carries the browser text.
+      endpoint && token && !awareness && env(BROWSER_TOOLS_ENV) === "1" ? BROWSER_INSTRUCTIONS : "",
     ]
       .filter(Boolean)
       .join("\\n\\n");
@@ -722,6 +1158,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Its tools are "<server>__<tool>" (or a hashed alias), always deferrable, and
   // always confirmed like any non-Scient tool. A failing connector never blocks the others.
   const connectors = connectorSessionsFromEnv(token);
+  // Settings servers join the connectors' registration, naming and retries.
+  connectors.push(...settingsServerSessions(settingsServers, connectors));
   // "server/tool" -> model tool name, stable across re-registration.
   const connectorToolNames = new Map<string, string>();
 

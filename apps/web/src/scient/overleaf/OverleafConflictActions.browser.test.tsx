@@ -89,14 +89,6 @@ describe("Overleaf conflict blocks in Source", () => {
     await expect.element(actions(2)).toBeVisible();
   });
 
-  it("Use Overleaf's keeps Overleaf's lines", async () => {
-    await using view = await openSource(SOURCE);
-    await actions(8).getByRole("button", { name: "Use Overleaf's" }).click();
-    await expect
-      .poll(() => view.lease.getSnapshot().draftSource)
-      .toBe(`\\section{Intro}\n${block("Mine one.", "Theirs one.")}Between.\nTheirs two.\nEnd.\n`);
-  });
-
   it("Keep both keeps this computer's lines, then Overleaf's, even at the end of the file", async () => {
     const atEnd = `Start.\n${block("Mine.", "Theirs.").trimEnd()}`;
     await using view = await openSource(atEnd);

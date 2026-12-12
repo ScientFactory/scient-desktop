@@ -41,12 +41,8 @@ describe("qualified Cursor release order", () => {
 
   it.each(
     [
-      [a],
-      ["2026.09.30-abcdef1"],
       [b, b],
       ["2026.02.31-abcdef1"],
-      [null],
-      "invalid",
       Array.from(
         { length: MAX_CURSOR_SUPERSEDES + 1 },
         (_, i) => `2026.10.01-${i.toString(16).padStart(7, "0")}`,

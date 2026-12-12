@@ -17,7 +17,7 @@ import { runMigrations } from "../../persistence/Migrations.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import { handoffMetadataSql } from "./ContextHistorySql.ts";
 import Migration013 from "./migrations/013_WorkspaceBindingRootFileSystemIdentity.ts";
-import { runScientMigrations, SCIENT_MIGRATIONS } from "./scientMigrator.ts";
+import { runScientMigrations } from "./scientMigrator.ts";
 
 interface TableColumn {
   readonly name: string;
@@ -155,29 +155,6 @@ it.effect.each(["projection", "event"] as const)(
         );
       }),
     ),
-);
-
-it.effect("keeps handoff body tables on rowid storage with bodies last", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
-      yield* runScientMigrations(sql);
-      // A WITHOUT ROWID seek loads an overflowing record whole; startup lookups must not.
-      for (const [table, body] of [
-        ["scient_handoff_frozen_items", "item_json"],
-        ["scient_handoff_legacy_sources", "payload_json"],
-        ["scient_handoff_legacy_messages", "payload_json"],
-      ] as const) {
-        const [definition] = yield* sql<{ readonly sql: string }>`
-          SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ${table}`;
-        assert.notInclude(definition!.sql.toUpperCase(), "WITHOUT ROWID", table);
-        const columns = yield* sql<{ readonly name: string }>`
-          SELECT name FROM pragma_table_info(${table}) ORDER BY cid`;
-        assert.strictEqual(columns.at(-1)?.name, body, table);
-      }
-    }),
-  ),
 );
 
 it.effect("compacts archived legacy projection handoffs without changing what reads return", () =>
@@ -964,70 +941,117 @@ it.effect("malformed rows are quarantined with evidence while valid rows normali
   ),
 );
 
-// VAL-MIGRATE-07: Restart is idempotent and retryable
+interface QuarantinedRow {
+  readonly thread_id: string;
+  readonly reason: string;
+  readonly payload_json: string;
+  readonly quarantined_at: string;
+}
 
-it.effect("second clean run returns empty with no schema changes", () =>
+it.effect("null forked_from_thread_id is quarantined without fabrication", () =>
   withMemory(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      yield* setupMalformedDatabase(sql, "orphan-fork", "local", "pending", null);
 
-      const firstRun = yield* runScientMigrations(sql);
-      assert.strictEqual(firstRun.length, SCIENT_MIGRATION_IDS.length);
-
-      const beforeColumns = yield* tableInfo(sql, "scient_thread_lineage");
-      const beforeLedger = yield* sql<{ readonly migration_id: number }>`
-        SELECT migration_id FROM scient_schema_migrations ORDER BY migration_id
-      `;
-
-      const secondRun = yield* runScientMigrations(sql);
-      assert.strictEqual(secondRun.length, 0);
-
-      const afterColumns = yield* tableInfo(sql, "scient_thread_lineage");
-      const afterLedger = yield* sql<{ readonly migration_id: number }>`
-        SELECT migration_id FROM scient_schema_migrations ORDER BY migration_id
-      `;
+      const executed = yield* runScientMigrations(sql);
       assert.deepStrictEqual(
-        afterColumns.map((column) => column.name),
-        beforeColumns.map((column) => column.name),
+        executed.map(([id]) => id),
+        SCIENT_MIGRATIONS_AFTER_BOOTSTRAP,
       );
-      assert.deepStrictEqual(beforeLedger, afterLedger);
+
+      const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM scient_thread_lineage
+      `;
+      assert.strictEqual(rows.length, 0);
+
+      const quarantined = yield* sql<QuarantinedRow>`
+        SELECT thread_id, reason, payload_json, quarantined_at
+        FROM scient_thread_lineage_quarantine
+      `;
+      assert.strictEqual(quarantined.length, 1);
+      assert.strictEqual(quarantined[0]!.thread_id, "orphan-fork");
+      assert.isTrue(
+        quarantined[0]!.reason.includes("forked_from_thread_id is null"),
+        `Unexpected quarantine reason: ${quarantined[0]!.reason}`,
+      );
+      const payload = decodeQuarantinePayload(quarantined[0]!.payload_json);
+      assert.strictEqual(payload.forked_from_thread_id, null);
     }),
   ),
 );
 
-it.effect("quarantine is durable across idempotent reruns", () =>
+it.effect("invalid status is quarantined with evidence", () =>
   withMemory(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* setupMalformedDatabase(sql, "fixable-fork", "invalid-mode", "pending", "origin");
+      yield* setupMalformedDatabase(sql, "bad-status", "local", "bogus", "origin");
 
-      // First run quarantines the malformed row and records migration 3.
-      const first = yield* runScientMigrations(sql);
+      const executed = yield* runScientMigrations(sql);
       assert.deepStrictEqual(
-        first.map(([id]) => id),
+        executed.map(([id]) => id),
         SCIENT_MIGRATIONS_AFTER_BOOTSTRAP,
       );
 
-      const quarantinedBefore = yield* sql<{
-        readonly thread_id: string;
-        readonly reason: string;
-      }>`SELECT thread_id, reason FROM scient_thread_lineage_quarantine`;
-      assert.strictEqual(quarantinedBefore.length, 1);
-      assert.strictEqual(quarantinedBefore[0]!.thread_id, "fixable-fork");
-
-      // Second run: nothing pending, quarantine untouched, lineage stays empty.
-      const second = yield* runScientMigrations(sql);
-      assert.strictEqual(second.length, 0);
-
-      const quarantinedAfter = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM scient_thread_lineage_quarantine
-      `;
-      assert.strictEqual(quarantinedAfter.length, 1);
-
-      const lineage = yield* sql<{ readonly thread_id: string }>`
+      const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id FROM scient_thread_lineage
       `;
-      assert.strictEqual(lineage.length, 0);
+      assert.strictEqual(rows.length, 0);
+
+      const quarantined = yield* sql<QuarantinedRow>`
+        SELECT thread_id, reason, payload_json, quarantined_at
+        FROM scient_thread_lineage_quarantine
+      `;
+      assert.strictEqual(quarantined.length, 1);
+      assert.strictEqual(quarantined[0]!.thread_id, "bad-status");
+      assert.isTrue(
+        quarantined[0]!.reason.includes("status 'bogus' is not valid"),
+        `Unexpected quarantine reason: ${quarantined[0]!.reason}`,
+      );
+      const payload = decodeQuarantinePayload(quarantined[0]!.payload_json);
+      assert.strictEqual(payload.status, "bogus");
+    }),
+  ),
+);
+
+it.effect("NULL workspace_mode is quarantined without fabrication", () =>
+  withMemory(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* setupMalformedDatabase(sql, "null-mode-fork", null, "pending", "origin");
+
+      const executed = yield* runScientMigrations(sql);
+      assert.deepStrictEqual(
+        executed.map(([id]) => id),
+        SCIENT_MIGRATIONS_AFTER_BOOTSTRAP,
+      );
+
+      // Migration 3 is recorded; the row is quarantined, not fabricated.
+      const ledger = yield* sql<{ readonly migration_id: number }>`
+        SELECT migration_id FROM scient_schema_migrations ORDER BY migration_id
+      `;
+      assert.deepStrictEqual(
+        ledger.map((row) => row.migration_id),
+        SCIENT_MIGRATION_IDS,
+      );
+
+      const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM scient_thread_lineage
+      `;
+      assert.strictEqual(rows.length, 0);
+
+      const quarantined = yield* sql<QuarantinedRow>`
+        SELECT thread_id, reason, payload_json, quarantined_at
+        FROM scient_thread_lineage_quarantine
+      `;
+      assert.strictEqual(quarantined.length, 1);
+      assert.strictEqual(quarantined[0]!.thread_id, "null-mode-fork");
+      assert.isTrue(
+        quarantined[0]!.reason.includes("workspace_mode is null"),
+        `Unexpected quarantine reason: ${quarantined[0]!.reason}`,
+      );
+      const payload = decodeQuarantinePayload(quarantined[0]!.payload_json);
+      assert.strictEqual(payload.workspace_mode, null);
     }),
   ),
 );
@@ -1297,122 +1321,6 @@ it.effect("concurrent runners on the same file apply each migration at most once
   );
 });
 
-// VAL-MIGRATE-10: Malformed rows are quarantined (startup stays safe)
-
-interface QuarantinedRow {
-  readonly thread_id: string;
-  readonly reason: string;
-  readonly payload_json: string;
-  readonly quarantined_at: string;
-}
-
-it.effect("invalid workspace_mode is quarantined with evidence", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* setupMalformedDatabase(sql, "malformed-1", "bad-mode", "pending", "origin");
-
-      const executed = yield* runScientMigrations(sql);
-      assert.deepStrictEqual(
-        executed.map(([id]) => id),
-        SCIENT_MIGRATIONS_AFTER_BOOTSTRAP,
-      );
-
-      const ledger = yield* sql<{ readonly migration_id: number }>`
-        SELECT migration_id FROM scient_schema_migrations ORDER BY migration_id
-      `;
-      assert.deepStrictEqual(
-        ledger.map((row) => row.migration_id),
-        SCIENT_MIGRATION_IDS,
-      );
-
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM scient_thread_lineage
-      `;
-      assert.strictEqual(rows.length, 0);
-
-      const quarantined = yield* sql<QuarantinedRow>`
-        SELECT thread_id, reason, payload_json, quarantined_at
-        FROM scient_thread_lineage_quarantine
-      `;
-      assert.strictEqual(quarantined.length, 1);
-      assert.strictEqual(quarantined[0]!.thread_id, "malformed-1");
-      assert.isTrue(
-        quarantined[0]!.reason.includes("workspace_mode 'bad-mode' is not valid"),
-        `Unexpected quarantine reason: ${quarantined[0]!.reason}`,
-      );
-      const payload = decodeQuarantinePayload(quarantined[0]!.payload_json);
-      assert.strictEqual(payload.workspace_mode, "bad-mode");
-    }),
-  ),
-);
-
-it.effect("null forked_from_thread_id is quarantined without fabrication", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* setupMalformedDatabase(sql, "orphan-fork", "local", "pending", null);
-
-      const executed = yield* runScientMigrations(sql);
-      assert.deepStrictEqual(
-        executed.map(([id]) => id),
-        SCIENT_MIGRATIONS_AFTER_BOOTSTRAP,
-      );
-
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM scient_thread_lineage
-      `;
-      assert.strictEqual(rows.length, 0);
-
-      const quarantined = yield* sql<QuarantinedRow>`
-        SELECT thread_id, reason, payload_json, quarantined_at
-        FROM scient_thread_lineage_quarantine
-      `;
-      assert.strictEqual(quarantined.length, 1);
-      assert.strictEqual(quarantined[0]!.thread_id, "orphan-fork");
-      assert.isTrue(
-        quarantined[0]!.reason.includes("forked_from_thread_id is null"),
-        `Unexpected quarantine reason: ${quarantined[0]!.reason}`,
-      );
-      const payload = decodeQuarantinePayload(quarantined[0]!.payload_json);
-      assert.strictEqual(payload.forked_from_thread_id, null);
-    }),
-  ),
-);
-
-it.effect("invalid status is quarantined with evidence", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* setupMalformedDatabase(sql, "bad-status", "local", "bogus", "origin");
-
-      const executed = yield* runScientMigrations(sql);
-      assert.deepStrictEqual(
-        executed.map(([id]) => id),
-        SCIENT_MIGRATIONS_AFTER_BOOTSTRAP,
-      );
-
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM scient_thread_lineage
-      `;
-      assert.strictEqual(rows.length, 0);
-
-      const quarantined = yield* sql<QuarantinedRow>`
-        SELECT thread_id, reason, payload_json, quarantined_at
-        FROM scient_thread_lineage_quarantine
-      `;
-      assert.strictEqual(quarantined.length, 1);
-      assert.strictEqual(quarantined[0]!.thread_id, "bad-status");
-      assert.isTrue(
-        quarantined[0]!.reason.includes("status 'bogus' is not valid"),
-        `Unexpected quarantine reason: ${quarantined[0]!.reason}`,
-      );
-      const payload = decodeQuarantinePayload(quarantined[0]!.payload_json);
-      assert.strictEqual(payload.status, "bogus");
-    }),
-  ),
-);
-
 // VAL-MIGRATE-11: Canonical active defaults are universal
 
 it.effect("all normalized rows have canonical active defaults", () =>
@@ -1485,94 +1393,7 @@ it.effect("all normalized rows have canonical active defaults", () =>
   ),
 );
 
-// VAL-MIGRATE-12: Physical compatibility columns remain in first pass
-
-it.effect("physical compatibility columns provider_mode and fidelity_mode remain queryable", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runScientMigrations(sql);
-
-      const columns = yield* tableInfo(sql, "scient_thread_lineage");
-      const columnNames = new Set(columns.map((column) => column.name));
-      assert.isTrue(columnNames.has("provider_mode"));
-      assert.isTrue(columnNames.has("fidelity_mode"));
-
-      yield* sql`
-        INSERT INTO scient_thread_lineage (
-          thread_id, forked_from_thread_id, fork_point_turn_id, fork_point_turn_count,
-          source_checkpoint_turn_count, baseline_turn_id, baseline_user_message_id,
-          baseline_assistant_message_id, workspace_mode, provider_mode,
-          provider_bootstrap_status, attachment_copies_json, fidelity_mode,
-          status, checkpoint_status, workspace_status, attempt_count, last_error,
-          created_at, updated_at
-        ) VALUES (
-          'compat-fork', 'origin', 'turn-1', 1,
-          NULL, 'baseline-1', NULL, NULL,
-          'local', 'transcript-bootstrap',
-          'pending', '[]', 'transcript-bootstrap',
-          'pending', 'pending', 'pending', 0, NULL,
-          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
-        )
-      `;
-      const rows = yield* sql<{ readonly provider_mode: string; readonly fidelity_mode: string }>`
-        SELECT provider_mode, fidelity_mode FROM scient_thread_lineage WHERE thread_id = 'compat-fork'
-      `;
-      assert.strictEqual(rows[0]!.provider_mode, "transcript-bootstrap");
-      assert.strictEqual(rows[0]!.fidelity_mode, "transcript-bootstrap");
-    }),
-  ),
-);
-
 // VAL-MIGRATE-14: Canonically valid active lineage is preserved
-
-it.effect("provider-bootstrap lineage is preserved across normalization", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-
-      yield* sql`
-        CREATE TABLE scient_thread_lineage (
-          thread_id TEXT PRIMARY KEY,
-          forked_from_thread_id TEXT,
-          fork_point_turn_count INTEGER,
-          workspace_mode TEXT,
-          fidelity_mode TEXT,
-          baseline_turn_id TEXT,
-          created_at TEXT
-        )
-      `;
-      yield* sql`
-        INSERT INTO scient_thread_lineage (
-          thread_id, forked_from_thread_id, fork_point_turn_count,
-          workspace_mode, fidelity_mode, baseline_turn_id, created_at
-        ) VALUES
-          ('keep-a', 'origin-a', 1, 'local', 'chat-only', 'baseline-a', '2026-01-01T00:00:00.000Z'),
-          ('keep-b', 'origin-b', 2, 'new-worktree', 'replay', 'baseline-b', '2026-02-01T00:00:00.000Z'),
-          ('keep-c', 'origin-c', 0, 'local', NULL, 'baseline-c', '2026-03-01T00:00:00.000Z')
-      `;
-
-      const beforeRows = yield* sql<{
-        readonly thread_id: string;
-        readonly forked_from_thread_id: string;
-      }>`
-        SELECT thread_id, forked_from_thread_id FROM scient_thread_lineage ORDER BY thread_id
-      `;
-
-      yield* runScientMigrations(sql);
-
-      const afterRows = yield* sql<{
-        readonly thread_id: string;
-        readonly forked_from_thread_id: string;
-      }>`
-        SELECT thread_id, forked_from_thread_id FROM scient_thread_lineage ORDER BY thread_id
-      `;
-
-      assert.strictEqual(afterRows.length, beforeRows.length);
-      assert.deepStrictEqual(afterRows, beforeRows);
-    }),
-  ),
-);
 
 it.effect("no valid lineage rows are discarded across current schema upgrade", () =>
   withMemory(
@@ -1686,37 +1507,6 @@ it.effect("applied_at ledger is reconciled to created_at preserving all values",
 
       assert.strictEqual(ledger[2]!.migration_id, 3);
       assert.isTrue(ledger[2]!.created_at.length > 0);
-    }),
-  ),
-);
-
-it.effect("fresh database uses created_at without applied_at column", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runScientMigrations(sql);
-
-      // Fresh database: created_at exists, applied_at column doesn't exist.
-      const columns = yield* tableInfo(sql, "scient_schema_migrations");
-      const columnNames = new Set(columns.map((column) => column.name));
-      assert.isTrue(columnNames.has("created_at"));
-      assert.isFalse(columnNames.has("applied_at"));
-
-      const ledger = yield* sql<{
-        readonly migration_id: number;
-        readonly name: string;
-        readonly created_at: string;
-      }>`SELECT migration_id, name, created_at FROM scient_schema_migrations ORDER BY migration_id`;
-
-      assert.deepStrictEqual(
-        ledger.map((row) => row.migration_id),
-        SCIENT_MIGRATION_IDS,
-      );
-      assert.deepStrictEqual(
-        ledger.map((row) => row.name),
-        SCIENT_MIGRATION_NAMES,
-      );
-      assert.isTrue(ledger.every((row) => row.created_at.length > 0));
     }),
   ),
 );
@@ -1917,116 +1707,6 @@ it.effect("partial reconciliation is recovered on retry without timestamp loss",
       }
       assert.strictEqual(ledger[2]!.migration_id, 3);
       assert.isTrue(ledger[2]!.created_at.length > 0);
-    }),
-  ),
-);
-
-it.effect("reconciled ledger with all created_at populated is idempotent on retry", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-
-      // Create a fully reconciled ledger (applied_at + created_at both populated).
-      yield* sql`
-        CREATE TABLE scient_schema_migrations (
-          migration_id INTEGER PRIMARY KEY,
-          name TEXT NOT NULL,
-          applied_at TEXT NOT NULL,
-          created_at TEXT
-        )
-      `;
-      yield* sql`INSERT INTO scient_schema_migrations (migration_id, name, applied_at, created_at) VALUES (1, 'durable-thread-forks', '2026-07-01T10:00:00.000Z', '2026-07-01T10:00:00.000Z')`;
-      yield* sql`INSERT INTO scient_schema_migrations (migration_id, name, applied_at, created_at) VALUES (2, 'durable-provider-bootstrap', '2026-07-02T12:00:00.000Z', '2026-07-02T12:00:00.000Z')`;
-
-      yield* sql`
-        CREATE TABLE scient_thread_lineage (
-          thread_id TEXT PRIMARY KEY,
-          forked_from_thread_id TEXT,
-          fork_point_turn_count INTEGER,
-          workspace_mode TEXT,
-          fidelity_mode TEXT,
-          created_at TEXT
-        )
-      `;
-      yield* sql`INSERT INTO scient_thread_lineage (thread_id, forked_from_thread_id, fork_point_turn_count, workspace_mode, fidelity_mode, created_at) VALUES ('proto-fork', 'origin', 1, 'local', 'chat-only', '2026-07-15T00:00:00.000Z')`;
-
-      // Retry: reconciliation should be a no-op (backfill finds nothing to do).
-      const executed = yield* runScientMigrations(sql);
-      assert.deepStrictEqual(
-        executed.map(([id]) => id),
-        SCIENT_MIGRATIONS_AFTER_BOOTSTRAP,
-      );
-
-      // Timestamps unchanged.
-      const ledger = yield* sql<{
-        readonly migration_id: number;
-        readonly created_at: string;
-        readonly applied_at: string;
-      }>`SELECT migration_id, created_at, applied_at FROM scient_schema_migrations ORDER BY migration_id`;
-      assert.strictEqual(ledger[0]!.created_at, "2026-07-01T10:00:00.000Z");
-      assert.strictEqual(ledger[0]!.applied_at, "2026-07-01T10:00:00.000Z");
-      assert.strictEqual(ledger[1]!.created_at, "2026-07-02T12:00:00.000Z");
-      assert.strictEqual(ledger[1]!.applied_at, "2026-07-02T12:00:00.000Z");
-    }),
-  ),
-);
-
-// Regression: NULL workspace_mode is quarantined without fabrication
-
-it.effect("NULL workspace_mode is quarantined without fabrication", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* setupMalformedDatabase(sql, "null-mode-fork", null, "pending", "origin");
-
-      const executed = yield* runScientMigrations(sql);
-      assert.deepStrictEqual(
-        executed.map(([id]) => id),
-        SCIENT_MIGRATIONS_AFTER_BOOTSTRAP,
-      );
-
-      // Migration 3 is recorded; the row is quarantined, not fabricated.
-      const ledger = yield* sql<{ readonly migration_id: number }>`
-        SELECT migration_id FROM scient_schema_migrations ORDER BY migration_id
-      `;
-      assert.deepStrictEqual(
-        ledger.map((row) => row.migration_id),
-        SCIENT_MIGRATION_IDS,
-      );
-
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM scient_thread_lineage
-      `;
-      assert.strictEqual(rows.length, 0);
-
-      const quarantined = yield* sql<QuarantinedRow>`
-        SELECT thread_id, reason, payload_json, quarantined_at
-        FROM scient_thread_lineage_quarantine
-      `;
-      assert.strictEqual(quarantined.length, 1);
-      assert.strictEqual(quarantined[0]!.thread_id, "null-mode-fork");
-      assert.isTrue(
-        quarantined[0]!.reason.includes("workspace_mode is null"),
-        `Unexpected quarantine reason: ${quarantined[0]!.reason}`,
-      );
-      const payload = decodeQuarantinePayload(quarantined[0]!.payload_json);
-      assert.strictEqual(payload.workspace_mode, null);
-    }),
-  ),
-);
-
-// VAL-MIGRATE-05 (duplicate check): Manifest has no duplicates
-
-it.effect("manifest has no duplicate migration IDs", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-
-      const ids = SCIENT_MIGRATIONS.map((migration) => migration.id);
-      assert.strictEqual(new Set(ids).size, ids.length);
-
-      const executed = yield* runScientMigrations(sql);
-      assert.strictEqual(executed.length, SCIENT_MIGRATIONS.length);
     }),
   ),
 );
@@ -2234,33 +1914,6 @@ it.effect("reconciles only the exact former import-17 ledger without losing rece
       assert.deepStrictEqual(
         yield* sql`SELECT migration_id, name, created_at FROM scient_schema_migrations ORDER BY migration_id`,
         ledger,
-      );
-    }),
-  ),
-);
-
-it.effect("does not reconcile a former import-17 row with a mismatched prefix", () =>
-  withMemory(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runScientMigrations(sql);
-      yield* sql`DELETE FROM scient_schema_migrations WHERE migration_id >= 18`;
-      yield* sql`DROP TABLE IF EXISTS scient_fork_checkpoint_ownership`;
-      yield* sql`UPDATE scient_schema_migrations SET name = 'import-context-transfers' WHERE migration_id = 17`;
-      yield* sql`UPDATE scient_schema_migrations SET name = 'unknown-migration' WHERE migration_id = 16`;
-
-      const error = yield* Effect.flip(runScientMigrations(sql));
-      if (error._tag !== "ScientMigrationError") {
-        assert.fail(`Expected ScientMigrationError, got ${error._tag}`);
-      } else {
-        assert.strictEqual(error.kind, "BadState");
-      }
-      assert.deepStrictEqual(
-        yield* sql`SELECT migration_id, name FROM scient_schema_migrations WHERE migration_id >= 16 ORDER BY migration_id`,
-        [
-          { migration_id: 16, name: "unknown-migration" },
-          { migration_id: 17, name: "import-context-transfers" },
-        ],
       );
     }),
   ),

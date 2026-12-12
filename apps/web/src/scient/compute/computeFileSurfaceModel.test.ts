@@ -8,18 +8,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  DEFAULT_COMPUTE_FILE_SPLIT,
-  DEFAULT_COMPUTE_FILE_SPLIT_LAYOUT,
-  DEFAULT_COMPUTE_FILE_RESULTS_VIEW,
-  MIN_COMPUTE_FILE_SPLIT,
-  clampComputeFileSplit,
-  computeFileViewAfterRun,
-  normalizeComputeFileSplit,
-  normalizeComputeFileSplitLayout,
-  normalizeComputeFileResultsView,
-  computeRuntimeDisplayLabel,
   computeConsoleRuntime,
-  computeRuntimeChoiceLabel,
   resolveComputeRuntimeToolbarState,
   resolveComputePreRunRuntimeChoice,
   defaultComputeRuntime,
@@ -139,16 +128,6 @@ describe("python compute surface model", () => {
     ).toBeNull();
   });
 
-  it("names runtimes by version and source without exposing executable paths", () => {
-    expect(computeRuntimeDisplayLabel(pythonRuntime)).toBe("Python 3.12.13 · Custom");
-    expect(computeRuntimeDisplayLabel({ ...pythonRuntime, source: "managed" })).toBe(
-      "Python 3.12.13 · Scient-managed",
-    );
-    expect(computeRuntimeDisplayLabel({ ...pythonRuntime, source: "path" })).toBe(
-      "Python 3.12.13 · System",
-    );
-  });
-
   it("does not skip an unavailable default in favor of an unrelated ready Python", () => {
     const candidate = (source: "managed" | "path", ready: boolean) => ({
       profile: { ...pythonRuntime, source, executable: `/${source}/python` },
@@ -264,24 +243,6 @@ describe("python compute surface model", () => {
     ).toBe(true);
   });
 
-  it("remembers only a results layout and keeps the split readable", () => {
-    expect(normalizeComputeFileResultsView("split")).toBe("split");
-    expect(normalizeComputeFileResultsView("results")).toBe("results");
-    expect(normalizeComputeFileResultsView("code")).toBe(DEFAULT_COMPUTE_FILE_RESULTS_VIEW);
-    expect(normalizeComputeFileResultsView("console")).toBe(DEFAULT_COMPUTE_FILE_RESULTS_VIEW);
-    expect(computeFileViewAfterRun("code", "results")).toBe("results");
-    expect(computeFileViewAfterRun("code", "split")).toBe("split");
-    expect(computeFileViewAfterRun("results", "split")).toBe("results");
-    expect(computeFileViewAfterRun("split", "results")).toBe("split");
-    expect(normalizeComputeFileSplit(null)).toBe(DEFAULT_COMPUTE_FILE_SPLIT);
-    expect(clampComputeFileSplit(0.01)).toBe(MIN_COMPUTE_FILE_SPLIT);
-    expect(clampComputeFileSplit(0.99)).toBe(1 - MIN_COMPUTE_FILE_SPLIT);
-    expect(normalizeComputeFileSplitLayout("stacked")).toBe("stacked");
-    expect(normalizeComputeFileSplitLayout("horizontal")).toBe("side-by-side");
-    expect(normalizeComputeFileSplitLayout("vertical")).toBe("stacked");
-    expect(normalizeComputeFileSplitLayout("invalid")).toBe(DEFAULT_COMPUTE_FILE_SPLIT_LAYOUT);
-  });
-
   it("keeps runtime readiness in one quiet contextual status", () => {
     expect(
       resolveComputeRuntimeToolbarState({
@@ -346,25 +307,6 @@ describe("python compute surface model", () => {
         scientificPackagesMissing: false,
       }),
     ).toEqual({ kind: "status", label: "Python", canRun: true });
-  });
-
-  it("says a language with its own kernel was not found, rather than offering setup", () => {
-    expect(
-      resolveComputeRuntimeToolbarState({
-        languageId: "wolfram-language",
-        languageName: "Wolfram Language",
-        liveSession: null,
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: false,
-        preferredRuntimeExecutable: null,
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({
-      kind: "status",
-      label: "Not found",
-      canRun: false,
-      note: "Wolfram Language was not found on this computer",
-    });
   });
 
   it("uses the active session as authority for Python run availability", () => {
@@ -563,49 +505,6 @@ describe("python compute surface model", () => {
       ),
     ).toBe(false);
     expect(isExactTerminalComputeSession({ ...stopped, status: "stopping" }, expected)).toBe(false);
-  });
-});
-
-describe("Console language choices", () => {
-  const profile = {
-    languageVersion: "3.14.7",
-    source: "managed",
-  } as unknown as ComputeLanguageRuntimeInspection["runtimes"][number]["profile"];
-  const python = { languageId: "python", languageName: "Python", profile };
-
-  it("names a language by version, and adds the source only to tell two apart", () => {
-    expect(computeRuntimeChoiceLabel(python, [{ languageId: "python" }])).toBe("Python 3.14.7");
-    expect(
-      computeRuntimeChoiceLabel(python, [{ languageId: "python" }, { languageId: "python" }]),
-    ).toBe("Python 3.14.7 · Scient-managed");
-    expect(
-      computeRuntimeChoiceLabel(
-        {
-          languageId: "python",
-          languageName: "Python",
-          profile: { ...profile, source: "path", origin: "Homebrew" },
-        },
-        [{ languageId: "python" }, { languageId: "python" }],
-      ),
-    ).toBe("Python 3.14.7 · Homebrew");
-  });
-
-  it("does not show DuckDB's version as SQL's, or a version a kernel does not report", () => {
-    expect(
-      computeRuntimeChoiceLabel({ ...python, languageId: "sql", languageName: "SQL" }, [
-        { languageId: "sql" },
-      ]),
-    ).toBe("SQL");
-    expect(
-      computeRuntimeChoiceLabel(
-        {
-          languageId: "rust",
-          languageName: "Rust",
-          profile: { ...profile, languageVersion: "unknown" },
-        },
-        [{ languageId: "rust" }],
-      ),
-    ).toBe("Rust");
   });
 });
 

@@ -115,6 +115,8 @@ import {
 import {
   buildPiRpcLaunch,
   materializePiT3McpExtension,
+  // SCIENT-FORK
+  writePiSettingsServersBootstrap,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
 import {
@@ -122,7 +124,13 @@ import {
   nativeTurnTokenUsage,
   type NativeTurnUsage,
 } from "@t3tools/provider-core/server/turnUsage";
-import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  PI_T3_COMPACTION_POINT_COMMAND,
+  PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 import { piRequestUsage } from "./requestUsage.ts";
 
@@ -139,7 +147,12 @@ const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const encodePiJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const PI_SESSION_TIMEOUT_MS = 60_000;
+// A compaction of a large session takes minutes; one still running after this is stuck.
+const PI_BACKGROUND_COMPACTION_TIMEOUT_MS = 20 * 60_000;
+/** pi refreshes an idle prompt cache only while it runs: first after 270 s, then for up to 30 minutes. */
+const PI_IDLE_CACHE_WARMING_MS = 30 * 60_000;
 const MAX_EXTENSION_STATUSES = 32;
 const MAX_EXTENSION_STATUS_KEY_LENGTH = 256;
 const MAX_EXTENSION_STATUS_TEXT_LENGTH = 4096;
@@ -148,6 +161,8 @@ const PI_UNSOLICITED_ACTIVITY_ERROR =
   "Pi started agent work outside an active Scient turn. The session was stopped to prevent invisible tool execution.";
 const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
+/** pi-subagents batches an idle parent's completion wake for up to 1 s by default. */
+const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
 
 const PiProviderCapabilitiesV2 = {
   runtimePolicy: { enforcement: "client-boundary" },
@@ -530,6 +545,8 @@ interface BufferedPiWork {
 interface PiThreadState {
   providerThread: OrchestrationV2ProviderThread;
   activeTurn: ActivePiTurn | null;
+  /** The last turn to end in this native session; extension output that follows it lands here. */
+  settledTurn: ActivePiTurn | null;
   /** Files an extension moved this thread off (ctx.newSession); queued turns may still name them. */
   readonly supersededSessionFiles: Set<string>;
 }
@@ -600,6 +617,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const nativePath = path;
       const mcpSession =
         input.configureMcp === false ? undefined : yield* mcpSessions.read(input.threadId);
+      const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -717,12 +735,20 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const startConnection = Effect.fnUntraced(function* (sessionPath: string) {
         const launchScope = yield* Scope.fork(transportScope, "sequential");
         return yield* Effect.gen(function* () {
+          // SCIENT-FORK:START — Scient Extensions: each launch reads its own settings servers file.
+          const settingsServersPath = yield* writePiSettingsServersBootstrap(
+            mcpSession,
+            launchEnvironment,
+          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+          // SCIENT-FORK:END
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: { ...launchEnvironment, T3CODE_THREAD_ID: input.threadId },
             mcpSession,
             extensionPath,
+            // SCIENT-FORK
+            settingsServersPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
           });
@@ -747,6 +773,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             args: scopedLaunch.args,
             cwd,
             env: launch.env,
+            hold: scopeUnit === undefined ? undefined : (pid) => agentScope.hold(scopeUnit, pid),
           });
           // Its tools carry T3CODE_THREAD_ID, so port discovery must scan while Pi runs.
           const trackAgent = host.trackAgent;
@@ -831,6 +858,28 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           readonly emitted: Map<string, string>;
         }
       >();
+      // Settled async runs' coordinator turns, by provider turn, until Pi's completion wake is
+      // dispatched; releasing them earlier lets a finished delegate's process close first.
+      const asyncCompletionWakeHolds = new Map<
+        OrchestrationV2ProviderTurn["id"],
+        OrchestrationV2ProviderThread["id"]
+      >();
+      // In-flight tool calls by toolCallId so updates/completions after their turn settles still
+      // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
+      const openTools = new Map<string, ActivePiTurn>();
+      const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
+        const currentTurn = threadState?.activeTurn ?? null;
+        for (const toolTurn of openTools.values()) {
+          if (toolTurn === currentTurn) continue;
+          if (
+            providerThreadId === undefined ||
+            toolTurn.turnInput.providerThread.id === providerThreadId
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
       // The launch snapshot arrives before the tool result that names its run.
       let latestAsyncSnapshotRuns: ReadonlyArray<unknown> = [];
       // Pi can settle immediately after dialog response; serialize so terminal cannot overtake request resolution.
@@ -878,6 +927,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         // SCIENT-FORK: the live native selection, from its owned module.
         nativeSelection = piNativeSelection(data, options.instanceId);
       };
+      // Open while registration's lifecycle request may terminate Pi, so the pump awaits its replacement.
+      let registrationLifecycle: Deferred.Deferred<void> | null = null;
       let extensionStatusReset: {
         previous: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>;
         readonly touched: Set<string>;
@@ -927,6 +978,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       let baselineModel: { provider: string; modelId: string } | null = null;
       let baselineThinking: string | null = null;
       let contextWindow: number | null = null;
+      // Where Pi compacts for its current model; null while unreported or auto-compaction is off.
+      // Only background compaction reads it, so usage and the context meter stay as before.
+      let compactionPoint: { readonly model: string; readonly tokens: number } | null = null;
+      // Models a copy without extensions cannot load, such as ones an extension registers.
+      const copyUnsupportedModels = new Set<string>();
       const modelContextWindows = new Map<string, number>();
       let discoveredModels: ReadonlyArray<unknown> | null = null;
       let nextPromptId = 0;
@@ -938,6 +994,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi rejects every prompt while it compacts, including compaction an
       // extension starts after the turn settled. Hold prompts until it ends.
       let nativeCompacting = false;
+      // Whether T3's extension may hold a prepared summary. Extension commands run even
+      // mid-compaction, so clears wait for compaction_end, which clears any summary: the
+      // scheduler forgets its copy on every compaction, and a failed one leaves it installed.
+      let preparedMayBeInstalled = false;
+      let nativeCompactions = 0;
+      const preparedHandOffPermit = Semaphore.makeUnsafe(1);
+      // Whether this adapter turned on the extension's compaction point reports.
+      let compactionPointReporting = false;
       const heldPrompts: Array<PiPromptSend> = [];
       // Prompts sent before the pump observed compaction_start are rejected
       // after it; they precede every prompt held since.
@@ -959,6 +1023,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // A just-released prompt has not started its run yet, so a settle probe
       // racing it would see Pi idle. Its ack re-arms the probe instead.
       let releasedPromptTurnId: OrchestrationV2ProviderTurn["id"] | null = null;
+      // Extensions can notify or send displayable messages after the turn that caused them settles.
+      const extensionOutputTurn = (state: PiThreadState | null) =>
+        state?.activeTurn ?? state?.settledTurn ?? null;
 
       const compactRpcRecord = (command: PiCompactCommand): PiRpcRecord =>
         command.customInstructions === undefined
@@ -972,6 +1039,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         turn: ActivePiTurn,
         messageId: MessageId,
         status: "pending" | "completed" | "cancelled",
+        atPromptStart = false,
       ) =>
         emit({
           type: "steer.updated",
@@ -980,6 +1048,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           runId: turn.turnInput.runId,
           messageId,
           status,
+          ...(atPromptStart ? { atPromptStart: true } : {}),
         });
 
       const updateProviderSession =
@@ -1109,6 +1178,28 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return ordinal;
       };
 
+      const replaceConnection = Effect.fnUntraced(function* () {
+        yield* Scope.close(started.scope, Exit.void);
+        yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
+        // SCIENT-FORK: the replacement launch gets an owned session file too.
+        started = yield* allocateFreshSession.pipe(
+          Effect.flatMap(startConnection),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        connection = started.connection;
+        // The replaced Pi's compaction never ends, so prompts it held would wait forever.
+        yield* sessionEventPermit.withPermits(1)(
+          Effect.sync(() => {
+            nativeCompacting = false;
+            preparedMayBeInstalled = false;
+            compactionPointReporting = false;
+            rejectedHeldCount = 0;
+            heldPrompts.length = 0;
+            if (threadState !== null) threadState.settledTurn = null;
+          }),
+        );
+      });
+
       const request = Effect.fnUntraced(function* (
         record: PiRpcRecord,
         timeoutMs = PI_REQUEST_TIMEOUT_MS,
@@ -1136,13 +1227,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               // Pi can exit on an unusable --session before RPC starts.
               // Finish failing its queue before retiring the readers.
               yield* Queue.fail(connection.events, error);
-              yield* Scope.close(started.scope, Exit.void);
-              yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
-              // SCIENT-FORK:START — the replacement launch gets an owned session file too, and its
-              // failure stays a Pi RPC failure for callers.
-              started = yield* allocateFreshSession.pipe(
-                Effect.flatMap(startConnection),
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              // SCIENT-FORK: its failure stays a Pi RPC failure for callers.
+              yield* replaceConnection().pipe(
                 Effect.mapError(
                   (cause) =>
                     new PiRpcError({
@@ -1152,8 +1238,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     }),
                 ),
               );
-              // SCIENT-FORK:END
-              connection = started.connection;
               if (closed || stopRequested) {
                 yield* connection.terminate;
                 return yield* error;
@@ -1689,6 +1773,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         // Pi tags every phase of a call made through ctx.executeTool, such as from a codemode script.
         const parentToolCallId = recordString(event, "parentToolCallId");
         if (toolCallId === undefined) return;
+        if (phase === "end") {
+          openTools.delete(toolCallId);
+        } else if (!openTools.has(toolCallId)) {
+          openTools.set(toolCallId, turn);
+        }
         if (phase === "update" && (toolName === "bash" || toolName === "powershell")) {
           yield* emitCommandOutputDelta(turn, toolCallId, event["partialResult"]);
           return;
@@ -1967,12 +2056,39 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         for (const other of piAsyncRuns.values()) {
           if (other.turn.providerTurn.id === providerTurnId) return;
         }
+        // A busy session gets the result as a steer; an idle one only through a later wake.
+        if (threadState?.activeTurn === null && !closed) {
+          asyncCompletionWakeHolds.set(providerTurnId, tracked.turn.turnInput.providerThread.id);
+          yield* Effect.sleep(PI_ASYNC_COMPLETION_WAKE_GRACE).pipe(
+            Effect.andThen(
+              sessionEventPermit.withPermits(1)(releaseAsyncCompletionWakeHolds(providerTurnId)),
+            ),
+            Effect.forkIn(scope),
+          );
+          return;
+        }
         yield* emit({
           type: "background_work.updated",
           driver: PI_PROVIDER,
           providerTurnId,
           pending: false,
         });
+      });
+
+      const releaseAsyncCompletionWakeHolds = Effect.fnUntraced(function* (
+        only?: OrchestrationV2ProviderTurn["id"],
+      ) {
+        for (const providerTurnId of asyncCompletionWakeHolds.keys()) {
+          if (only !== undefined && providerTurnId !== only) continue;
+          asyncCompletionWakeHolds.delete(providerTurnId);
+          if (closed) continue;
+          yield* emit({
+            type: "background_work.updated",
+            driver: PI_PROVIDER,
+            providerTurnId,
+            pending: false,
+          });
+        }
       });
 
       const updateAsyncSubagents = Effect.fnUntraced(function* (event: PiRpcRecord) {
@@ -2058,12 +2174,18 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         level?: "info" | "warning" | "error",
       ) {
         const emittedAt = yield* DateTime.now;
-        yield* emitItemNode(turn, nativeItemId, "system", "completed", emittedAt, emittedAt);
+        // The settled turn's run no longer ingests, so the session persists late notices itself.
+        const settled = threadState?.activeTurn !== turn;
+        if (!settled) {
+          yield* emitItemNode(turn, nativeItemId, "system", "completed", emittedAt, emittedAt);
+        }
         yield* emit({
           type: "turn_item.updated",
           driver: PI_PROVIDER,
+          ...(settled ? { sessionScoped: true } : {}),
           turnItem: {
             ...baseItemFields(turn, nativeItemId, emittedAt, emittedAt),
+            ...(settled ? { nodeId: null } : {}),
             status: "completed",
             completedAt: emittedAt,
             title: message,
@@ -2112,7 +2234,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (method === undefined) return;
         if (method === "notify") {
           const state = threadState;
-          const turn = state?.activeTurn ?? null;
+          const turn = extensionOutputTurn(state);
           const message = recordString(event, "message") ?? "";
           if (turn === null || message.length === 0) return;
           if (message.startsWith("scient:context-recovery:")) turn.contextRecoveryPending = true;
@@ -2439,6 +2561,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const turn = state.activeTurn;
         if (turn === null) return;
         state.activeTurn = null;
+        state.settledTurn = turn;
         const interrupted = turn.interrupted || turn.nativeAborted;
         const completedAt = yield* DateTime.now;
         yield* completeOpenStreamItems(turn);
@@ -2574,7 +2697,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             failureItemOrdinal: itemOrdinal(turn, failureItemId),
             status: "failed",
             failure,
-            ...(!closed && [...piAsyncRuns.values()].some((run) => run.turn === turn)
+            ...(!closed &&
+            ([...piAsyncRuns.values()].some((run) => run.turn === turn) ||
+              [...openTools.values()].some((toolTurn) => toolTurn === turn))
               ? { childTurnsContinue: true }
               : {}),
             ...(turn.activeProviderRetry === null
@@ -2729,7 +2854,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           dispatchIfCurrent: (dispatch) =>
             Effect.suspend(() => {
               if (!isCurrent()) return Effect.succeedNone;
-              return dispatch.pipe(Effect.asSome);
+              return dispatch.pipe(
+                Effect.asSome,
+                // The work's run now holds the task open, so a settled async run's turn can end.
+                Effect.tap(() =>
+                  sessionEventPermit.withPermits(1)(releaseAsyncCompletionWakeHolds()),
+                ),
+              );
             }),
           clearIfCurrent: () => disposeBufferedWork(work),
         };
@@ -2747,6 +2878,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (event["type"] === "t3.extension_status_reset") {
           const reset = extensionStatusReset;
           if (reset !== null && event["reset"] === reset) {
+            // Extensions restart with the session; their startup notices belong to no turn.
+            if (threadState !== null) threadState.settledTurn = null;
             reset.previous = sessionEntity.extensionStatuses ?? [];
             reset.touched.clear();
             yield* clearExtensionStatuses();
@@ -2756,6 +2889,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         // A native wake may wait for a turn owner; status belongs to the live session immediately.
         if (event["type"] === "extension_ui_request" && event["method"] === "setStatus") {
+          if (recordString(event, "statusKey") === PI_T3_COMPACTION_POINT_STATUS) {
+            const point = Option.getOrUndefined(
+              decodePiJson(recordString(event, "statusText") ?? ""),
+            );
+            if (recordField(point, "cleared") === true) preparedMayBeInstalled = false;
+            const model = recordString(point, "model");
+            const tokens = nonNegativeInteger(point, "tokens");
+            compactionPoint =
+              model === undefined || tokens === undefined || tokens === 0
+                ? null
+                : { model, tokens };
+            return;
+          }
           yield* updateExtensionStatus(event);
           return;
         }
@@ -2763,12 +2909,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const interactiveUiRequest =
           event["type"] === "extension_ui_request" &&
           ["select", "confirm", "input", "editor"].includes(String(event["method"]));
+        // Updates/completions for an already-open tool call belong to its originating turn even
+        // after that turn settled or while later native work is buffered.
+        const openToolCallId =
+          event["type"] === "tool_execution_update" || event["type"] === "tool_execution_end"
+            ? recordString(event, "toolCallId")
+            : undefined;
+        const openToolTurn =
+          openToolCallId === undefined ? undefined : openTools.get(openToolCallId);
         const state = threadState;
         const turn = state?.activeTurn ?? null;
         if (turn === null && bufferedWork !== null) {
           // Correlated responses are transport-owned, and old deferred acks
           // or idle probes must not become a new generation's acceptance.
           if (
+            openToolTurn === undefined &&
             !interactiveUiRequest &&
             !String(event["type"]).startsWith("t3.") &&
             event["type"] !== "response"
@@ -2857,7 +3012,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
             if (turn !== null && readSteer !== undefined) {
-              yield* emitSteerStatus(turn, readSteer, "completed");
+              yield* emitSteerStatus(turn, readSteer, "completed", true);
             }
             return;
           }
@@ -2906,8 +3061,24 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return;
           }
           case "message_end": {
-            if (turn === null) return;
             const message = event["message"];
+            // pi.sendMessage({ display: true }) records, shown in Pi's own UI whenever they arrive.
+            if (
+              recordString(message, "role") === "custom" &&
+              recordField(message, "display") === true
+            ) {
+              const target = extensionOutputTurn(state);
+              const text = contentText(recordField(message, "content"));
+              if (target === null || text.length === 0) return;
+              yield* emitSystemNotice(
+                target,
+                `custom:${target.providerTurn.id}:${target.nextItemOrdinal}`,
+                text,
+                "info",
+              );
+              return;
+            }
+            if (turn === null) return;
             if (recordString(message, "role") !== "assistant") return;
             turn.outputTruncated = recordString(message, "stopReason") === "length";
             const request = piRequestUsage(message);
@@ -2950,6 +3121,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               });
               turn.modelFailure = turn.failure;
             }
+            // Some providers stream zero usage and report it only on the finished message, whose
+            // totalTokens is the context Pi compares to its compaction point.
+            if (yield* backgroundCompactionEnabled) {
+              yield* reportLiveUsage(turn, recordField(message, "usage"));
+            }
             return;
           }
           case "tool_execution_start":
@@ -2958,12 +3134,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               yield* emitToolItem(turn, event, "start");
             }
             return;
-          case "tool_execution_update":
-            if (turn !== null) yield* emitToolItem(turn, event, "update");
+          case "tool_execution_update": {
+            const targetTurn = openToolTurn ?? turn;
+            if (targetTurn !== null) yield* emitToolItem(targetTurn, event, "update");
             return;
-          case "tool_execution_end":
-            if (turn !== null) yield* emitToolItem(turn, event, "end");
+          }
+          case "tool_execution_end": {
+            const targetTurn = openToolTurn ?? turn;
+            if (targetTurn !== null) yield* emitToolItem(targetTurn, event, "end");
             return;
+          }
           case "compaction_start": {
             if (turn === null) return;
             yield* markTurnAccepted(turn);
@@ -3421,6 +3601,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               PiRpcError: Effect.fnUntraced(function* (error: PiRpcError) {
                 // Let activation replace the failed startup before publishing its transport error.
                 if (initialActivationPending) yield* Deferred.await(initialActivationDone);
+                if (registrationLifecycle !== null) yield* Deferred.await(registrationLifecycle);
                 if (activeConnection !== connection) return undefined;
                 return yield* error;
               }),
@@ -3429,11 +3610,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (event === undefined || activeConnection !== connection) continue;
           yield* sessionEventPermit.withPermits(1)(
             Effect.gen(function* () {
+              if (activeConnection !== connection) return;
               // Tracked here rather than in handleSessionEvent, which also
               // replays buffered wake events after they were observed.
-              if (event["type"] === "compaction_start") nativeCompacting = true;
+              if (event["type"] === "compaction_start") {
+                nativeCompacting = true;
+                nativeCompactions += 1;
+              }
               if (event["type"] === "compaction_end") {
                 nativeCompacting = false;
+                if (preparedMayBeInstalled) {
+                  yield* handPreparedCompaction(undefined).pipe(
+                    Effect.ignore,
+                    Effect.forkIn(scope),
+                  );
+                }
                 // Send before the handler can probe settlement, so Pi sees the
                 // prompt first. Prompts whose turn ended or is stopping are dropped.
                 rejectedHeldCount = 0;
@@ -3470,6 +3661,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 state.activeTurn === null &&
                 !hadBufferedWork && // SCIENT-FORK: T3's pendingWake === null
                 piAsyncRuns.size === 0 &&
+                asyncCompletionWakeHolds.size === 0 &&
+                openTools.size === 0 &&
                 pendingPrompts.size === 0 &&
                 !nativeCompacting &&
                 !registrationInProgress &&
@@ -3477,6 +3670,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 extensionStatusReset === null &&
                 pendingPromptResponsesDrained === null;
               closed = true;
+              openTools.clear();
               if (pendingPromptResponsesDrained !== null)
                 yield* Deferred.fail(
                   pendingPromptResponsesDrained,
@@ -3601,6 +3795,215 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }),
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       });
+
+      // One at a time, so a hand-off and a clear reach the extension in the order decided here.
+      // A hand-off passes `compactionsAtCopy`; a native compaction since then makes the copy stale.
+      const handPreparedCompaction = (payload: unknown, compactionsAtCopy?: number) =>
+        preparedHandOffPermit.withPermit(
+          Effect.gen(function* () {
+            if (payload !== undefined) {
+              if (nativeCompacting || compactionsAtCopy !== nativeCompactions) {
+                return yield* protocolError("Pi compacted by itself since the copy was taken");
+              }
+              preparedMayBeInstalled = true;
+            }
+            const encoded =
+              payload === undefined
+                ? ""
+                : Buffer.from(yield* encodePiJson(payload)).toString("base64");
+            // Extension commands run at once, even while a turn streams.
+            const result = yield* request({
+              type: "prompt",
+              message: `/${PI_T3_PREPARED_COMPACTION_COMMAND} ${encoded}`.trimEnd(),
+            });
+            const disposition = recordString(result, "disposition");
+            if (disposition !== undefined && disposition !== "handled") {
+              return yield* protocolError(
+                "Scient's Pi extension did not take the prepared compaction",
+              );
+            }
+            if (payload === undefined) preparedMayBeInstalled = false;
+          }),
+        );
+
+      const clearPreparedCompaction = Effect.suspend(() =>
+        closed || nativeCompacting || !preparedMayBeInstalled
+          ? Effect.void
+          : handPreparedCompaction(undefined).pipe(Effect.ignore),
+      );
+
+      // Pi's own compaction on a copy of the session, handed to T3's extension in the live Pi,
+      // which uses it the next time Pi compacts. The live session keeps working meanwhile.
+      const prepareCompaction = Effect.fn("PiAdapter.prepareCompaction")(
+        function* (prepareInput: {
+          readonly providerThread: OrchestrationV2ProviderThread;
+          readonly modelSelection: ModelSelection;
+        }) {
+          const sessionFile = prepareInput.providerThread.nativeThreadRef?.nativeId;
+          const state = threadState;
+          if (!(yield* backgroundCompactionEnabled)) {
+            return yield* protocolError("Background compaction is off");
+          }
+          if (
+            closed ||
+            sessionFile == null ||
+            state?.providerThread.id !== prepareInput.providerThread.id ||
+            state.providerThread.nativeThreadRef?.nativeId !== sessionFile
+          ) {
+            return yield* protocolError(
+              "Pi is not running this session, so it cannot compact a copy of it",
+            );
+          }
+          const live = yield* request({ type: "get_state" });
+          const liveModel = recordField(live, "model");
+          const provider = recordString(liveModel, "provider");
+          const modelId = recordString(liveModel, "id");
+          const thinkingLevel = recordString(live, "thinkingLevel");
+          if (recordString(live, "sessionFile") !== sessionFile) {
+            return yield* protocolError("Pi moved to another session file");
+          }
+          if (provider === undefined || modelId === undefined) {
+            return yield* protocolError("Pi has no model to compact with");
+          }
+          const modelKey = `${provider}/${modelId}`;
+          if (copyUnsupportedModels.has(modelKey)) {
+            return yield* protocolError(`Pi cannot load ${modelKey} without extensions`);
+          }
+          let handed = false;
+          const compactionsAtCopy = nativeCompactions;
+          const helper = Effect.gen(function* () {
+            const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-compaction-" });
+            // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
+            const bytes = yield* fileSystem.readFile(sessionFile);
+            const end = bytes.lastIndexOf(10);
+            const lastLine = new TextDecoder().decode(
+              bytes.subarray(bytes.lastIndexOf(10, end - 1) + 1, Math.max(end, 0)),
+            );
+            const leafId = readPiSessionEntry(
+              Option.getOrUndefined(decodeSessionLine(lastLine)),
+            )?.[0];
+            if (end === -1 || leafId === undefined) {
+              return yield* protocolError("Pi's session has nothing to compact");
+            }
+            const snapshot = path.join(dir, "snapshot.jsonl");
+            yield* fileSystem.writeFile(snapshot, bytes.subarray(0, end + 1));
+            const launch = buildPiRpcLaunch({
+              launchArgs: resolvedLaunchArgs.args,
+              environment: options.environment,
+              mcpSession: undefined,
+              extensionPath: undefined,
+              shortLived: true,
+              disableExtensions: true,
+              disableTools: true,
+            });
+            const copy = yield* makePiRpcConnection({
+              command: options.settings.binaryPath || "pi",
+              args: [...launch.args, "--session-dir", dir, "--fork", snapshot],
+              cwd,
+              env: launch.env,
+            });
+            yield* Stream.fromQueue(copy.events).pipe(
+              Stream.runDrain,
+              Effect.ignore,
+              Effect.forkScoped,
+            );
+            yield* copy
+              .request({ type: "set_model", provider, modelId })
+              .pipe(
+                Effect.tapError((error) =>
+                  error._tag === "PiRpcError" && error.operation === "set_model"
+                    ? Effect.sync(() => copyUnsupportedModels.add(modelKey))
+                    : Effect.void,
+                ),
+              );
+            if (thinkingLevel !== undefined) {
+              yield* copy.request({ type: "set_thinking_level", level: thinkingLevel });
+            }
+            const result = yield* copy.request(
+              { type: "compact" },
+              PI_BACKGROUND_COMPACTION_TIMEOUT_MS,
+            );
+            const summary = recordString(result, "summary");
+            const firstKeptEntryId = recordString(result, "firstKeptEntryId");
+            const tokensBefore = nonNegativeInteger(result, "tokensBefore");
+            const estimatedTokensAfter = nonNegativeInteger(result, "estimatedTokensAfter");
+            if (
+              summary === undefined ||
+              firstKeptEntryId === undefined ||
+              tokensBefore === undefined ||
+              estimatedTokensAfter === undefined
+            ) {
+              return yield* protocolError("Pi did not compact the copy", result);
+            }
+            if (!(yield* backgroundCompactionEnabled)) {
+              return yield* protocolError("Background compaction turned off");
+            }
+            // The copy took minutes; a summary for another file or model must not reach Pi.
+            const now = yield* request({ type: "get_state" });
+            const nowModel = recordField(now, "model");
+            if (
+              recordString(now, "sessionFile") !== sessionFile ||
+              `${recordString(nowModel, "provider")}/${recordString(nowModel, "id")}` !== modelKey
+            ) {
+              return yield* protocolError("Pi changed session or model while the copy compacted");
+            }
+            handed = true;
+            yield* handPreparedCompaction(
+              {
+                sessionFile,
+                model: modelKey,
+                leafId,
+                summary,
+                firstKeptEntryId,
+                tokensBefore,
+                estimatedTokensAfter,
+                usage: recordField(result, "usage"),
+                details: recordField(result, "details"),
+              },
+              compactionsAtCopy,
+            );
+            return {
+              nativeThreadId: sessionFile,
+              sourceNativeThreadId: sessionFile,
+              cutPoint: leafId,
+              afterTokenCount: estimatedTokensAfter,
+              isInstalled: () => preparedMayBeInstalled,
+            } satisfies ProviderAdapter.ProviderAdapterV2PreparedCompaction;
+          }).pipe(
+            Effect.scoped,
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+          // In the live session's scope, so closing the session also stops the copy's Pi.
+          const fiber = yield* helper.pipe(Effect.forkIn(scope));
+          return yield* Fiber.join(fiber).pipe(
+            Effect.onInterrupt(() => Fiber.interrupt(fiber)),
+            // A summary the live Pi may hold must not outlive a prepare that did not return it.
+            Effect.onExit((exit) =>
+              Exit.isSuccess(exit) || !handed ? Effect.void : clearPreparedCompaction,
+            ),
+          );
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              Predicate.isTagged(cause, "ProviderAdapterProtocolError")
+                ? cause
+                : new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: PI_PROVIDER,
+                    detail: "Pi could not compact a copy of the session",
+                    cause,
+                  }),
+            ),
+          ),
+      );
+
+      const discardPreparedCompaction = Effect.fn("PiAdapter.discardPreparedCompaction")(
+        // Clears whatever the live Pi holds, even after a switch, so it cannot surface on a switch back.
+        function* (_prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction) {
+          yield* clearPreparedCompaction;
+        },
+        (effect) => Effect.ignore(effect),
+      );
 
       const readSessionFile = Effect.fnUntraced(function* (file: string) {
         const entries = new Map<string, PiSessionEntry>();
@@ -3787,15 +4190,46 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             baselineModel = null;
             baselineThinking = null;
             contextWindow = null;
-            const result =
+            compactionPoint = null;
+            const lifecycle =
               resumeId != null && existing !== undefined
-                ? yield* reportingResume(
+                ? reportingResume(
                     lifecycleRequest({
                       type: "switch_session",
                       sessionPath: yield* sessionFileInCwd(resumeId, existing.createdAt),
                     }),
                   )
-                : yield* lifecycleRequest({ type: "new_session" });
+                : lifecycleRequest({ type: "new_session" });
+            const gate = yield* Deferred.make<void>();
+            registrationLifecycle = gate;
+            const result = yield* lifecycle.pipe(
+              // The failed request terminated Pi; a fresh-session fallback needs a live one.
+              // SCIENT-FORK:START — only a request Pi answered or dropped is replaced. A timed-out
+              // one may still apply late, so that Pi stays retired with native admission closed.
+              // The replacement starts a new native generation, so admission reopens for it.
+              Effect.tapError((error) =>
+                error._tag === "PiRpcError" &&
+                !closed &&
+                !stopRequested &&
+                !unsolicitedActivityDetected
+                  ? replaceConnection().pipe(
+                      Effect.andThen(
+                        Effect.sync(() => {
+                          if (!closed && !stopRequested) generationAdmissionClosed = false;
+                        }).pipe(generationAdmissionFence.withPermits(1)),
+                      ),
+                      Effect.ignore,
+                    )
+                  : Effect.void,
+              ),
+              // SCIENT-FORK:END
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (registrationLifecycle === gate) registrationLifecycle = null;
+                  return Deferred.succeed(gate, undefined);
+                }),
+              ),
+            );
             if (recordField(result, "cancelled") === true) {
               return yield* protocolError("A Pi extension cancelled the session switch");
             }
@@ -3876,7 +4310,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 "Cannot switch Pi threads while native work is awaiting a turn",
               );
             }
-            threadState = { providerThread, activeTurn: null, supersededSessionFiles: new Set() };
+            threadState = {
+              providerThread,
+              activeTurn: null,
+              settledTurn: null,
+              supersededSessionFiles: new Set(),
+            };
           }
           boundThreadId = threadInput.threadId;
           expectedNativeSessionId = recordString(stateData, "sessionId");
@@ -3912,7 +4351,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       );
 
       // SCIENT-FORK: the same confirmed native selection policy as discovery and one-shot generation.
-      const selectionClient = makePiSelectionClient((record) => request(record));
+      // Pi waits for extension model_select hooks before replying to set_model.
+      const selectionClient = makePiSelectionClient((record) =>
+        request(
+          record,
+          record.type === "set_model" ? PI_SESSION_TIMEOUT_MS : PI_REQUEST_TIMEOUT_MS,
+        ),
+      );
       const resolveSelectedModel = Effect.fnUntraced(function* (slug: string) {
         // Extensions and models.json edits can add providers after the first discovery.
         if (slug !== appliedModel && findReportedPiModel(slug, discoveredModels) === undefined) {
@@ -4004,6 +4449,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         return thinkingLevel;
       });
 
+      // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
+      const syncBackgroundCompaction = Effect.fnUntraced(function* (continuation: boolean) {
+        if (yield* backgroundCompactionEnabled) {
+          if (continuation) return;
+          // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
+          yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND}` }).pipe(
+            Effect.tap(() => Effect.sync(() => (compactionPointReporting = true))),
+            Effect.ignore,
+          );
+          return;
+        }
+        // Turned off since: nothing T3 handed over may outlive the setting.
+        yield* clearPreparedCompaction;
+        if (!compactionPointReporting) return;
+        yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND} off` }).pipe(
+          Effect.tap(() => Effect.sync(() => (compactionPointReporting = false))),
+          Effect.ignore,
+        );
+      });
+
       const resolvePromptPayload = Effect.fnUntraced(function* (
         text: string,
         attachments: ReadonlyArray<ChatAttachment>,
@@ -4089,18 +4554,27 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return Option.some(yield* commit);
         }, generationAdmissionFence.withPermits(1)),
         canResumeAfterRestart: true,
+        idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,
-        // An async pi-subagents run dies with the Pi process, so the session stays loaded for it.
-        hasPendingBackgroundWork: Effect.sync(() => bufferedWork !== null || piAsyncRuns.size > 0),
+        // An async pi-subagents run or outlived open tool dies with the Pi process, so the session stays loaded.
+        hasPendingBackgroundWork: Effect.sync(
+          () =>
+            bufferedWork !== null ||
+            piAsyncRuns.size > 0 ||
+            asyncCompletionWakeHolds.size > 0 ||
+            hasOutlivedOpenTools(),
+        ),
         hasPendingBackgroundWorkForThread: (providerThread, probe) =>
           Effect.sync(
             () =>
               bufferedWork?.providerThread.id === providerThread.id ||
+              hasOutlivedOpenTools(providerThread.id) ||
               (probe?.includeSubagents === true &&
-                [...piAsyncRuns.values()].some(
+                ([...piAsyncRuns.values()].some(
                   (run) => run.turn.turnInput.providerThread.id === providerThread.id,
-                )),
+                ) ||
+                  [...asyncCompletionWakeHolds.values()].includes(providerThread.id))),
           ),
         getModelContextWindow: (selection) => {
           if (selection.instanceId !== options.instanceId) return undefined;
@@ -4151,6 +4625,21 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ...turnInput,
             message: { ...turnInput.message, text: "/compact" },
           }),
+        // Pi uses a prepared compaction at its own compaction point, mid-turn or at /compact,
+        // without moving sessions, so turn start has nothing to apply.
+        prepareCompaction,
+        discardPreparedCompaction,
+        compactionThreshold: (nativeThreadId: string) =>
+          backgroundCompactionEnabled.pipe(
+            Effect.map((enabled) =>
+              !enabled ||
+              threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+              compactionPoint === null ||
+              copyUnsupportedModels.has(compactionPoint.model)
+                ? undefined
+                : compactionPoint.tokens,
+            ),
+          ),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
             if (closed) return yield* protocolError("Pi session is closed");
@@ -4249,6 +4738,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               adoptedWork === null && !continuation
                 ? yield* applySelection(turnInput.modelSelection)
                 : undefined;
+            yield* syncBackgroundCompaction(continuation || adoptedWork !== null);
             if (
               threadState !== state ||
               generationAdmissionClosed ||
@@ -4381,6 +4871,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   ...activeTurn.providerTurn,
                   nativeAcceptance: "unknown",
                 };
+                yield* releaseAsyncCompletionWakeHolds();
                 if (!continuation && compactCommand !== null) {
                   yield* send(compactRpcRecord(compactCommand));
                   pendingCompactResponses.push({

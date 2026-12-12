@@ -1,8 +1,12 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { installDesktopUpdateNow } from "~/scient/desktopUpdate/updateReadyNotice";
 import {
+  collectServerUpdateTargets,
   resolveRestoredRetry,
+  runUpdateEverything,
+  supportedBulkServerTargets,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
@@ -79,5 +83,118 @@ describe("resolveRestoredRetry keeps the confirmed update mechanism", () => {
 
   it("still settles a server already on its target, whatever was saved", () => {
     expect(resolveRestoredRetry(restored(), current("0.6.21", "respawn"))).toBe("current");
+  });
+});
+
+const downloadedState: DesktopUpdateState = {
+  enabled: true,
+  status: "downloaded",
+  channel: "latest",
+  currentVersion: "0.6.1",
+  availableVersion: "0.6.2",
+  downloadedVersion: "0.6.2",
+  hostArch: "arm64",
+  appArch: "arm64",
+  runningUnderArm64Translation: false,
+  releaseNotes: [],
+  omittedReleaseCount: 0,
+  downloadPercent: null,
+  checkedAt: null,
+  message: null,
+  errorContext: null,
+  canRetry: false,
+};
+
+describe("Scient bulk update authority", () => {
+  it("requires owned exact artifact availability while retaining remote desktop feed authority", () => {
+    const machines = (["boot-service", "desktop-managed", "respawn"] as const).map(
+      (selfUpdate) => ({ ...current("0.6.1", selfUpdate)[0]! }),
+    );
+    const named = ["service", "desktop", "respawn"].map((label, index) => ({
+      ...machines[index]!,
+      environmentId: EnvironmentId.make(label),
+      label,
+    }));
+    const { targets: candidates } = collectServerUpdateTargets(named, "0.6.2");
+    expect(candidates.map((target) => target.serverLabel)).toEqual([
+      "service",
+      "desktop",
+      "respawn",
+    ]);
+    expect(supportedBulkServerTargets(candidates).map((target) => target.serverLabel)).toEqual([
+      "desktop",
+    ]);
+    expect(
+      supportedBulkServerTargets(candidates, false).map((target) => target.serverLabel),
+    ).toEqual(["desktop"]);
+    expect(
+      supportedBulkServerTargets(candidates, true).map((target) => target.serverLabel),
+    ).toEqual(["service", "desktop"]);
+  });
+});
+
+describe("Scient's one desktop installer", () => {
+  it("composes bulk and explicit install actions through the one Scient installer", async () => {
+    const calls: string[] = [];
+    let finishInstall = () => {};
+    let beganInstall = () => {};
+    const installed = new Promise<void>((resolve) => {
+      finishInstall = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      beganInstall = resolve;
+    });
+    const shell = {
+      onUpdateState: () => () => {},
+      installUpdate: async () => {
+        calls.push("install");
+        beganInstall();
+        await installed;
+        return { accepted: true, completed: true, state: downloadedState };
+      },
+    };
+    const outcome = await runUpdateEverything({
+      downloadLocal: async () => {
+        calls.push("download");
+        return true;
+      },
+      updateProviders: async () => {
+        calls.push("providers");
+      },
+      updateServers: async () => {
+        calls.push("servers");
+      },
+    });
+    expect(outcome.localReady).toBe(true);
+    const reported: string[] = [];
+    const bulkInstall = installDesktopUpdateNow(shell, (title, description) => {
+      reported.push(`${title}: ${description}`);
+    });
+    await started;
+    const explicitRestart = installDesktopUpdateNow(shell);
+    expect(explicitRestart).toBe(bulkInstall);
+    finishInstall();
+    expect(await Promise.all([bulkInstall, explicitRestart])).toEqual([true, true]);
+    expect(calls).toEqual(["download", "providers", "servers", "install"]);
+    expect(reported).toEqual([]);
+  });
+
+  it("reports a failed install to the pass and resolves false", async () => {
+    const reported: string[] = [];
+    const relaunching = await installDesktopUpdateNow(
+      {
+        onUpdateState: () => () => {},
+        installUpdate: async () => ({
+          accepted: true,
+          completed: false,
+          state: { ...downloadedState, status: "error", message: "Signature mismatch" },
+        }),
+      },
+      (title, description) => {
+        reported.push(`${title}: ${description}`);
+      },
+    );
+    expect(relaunching).toBe(false);
+    expect(reported).toEqual(["Could not install update: Signature mismatch"]);
   });
 });

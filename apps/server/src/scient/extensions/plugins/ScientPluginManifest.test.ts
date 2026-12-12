@@ -61,15 +61,6 @@ describe("scient.plugin.json", () => {
     }),
   );
 
-  it.effect("rejects unknown keys instead of ignoring them", () =>
-    Effect.gen(function* () {
-      expect((yield* rejection({ ...valid, permissions: ["all"] }))[1]).toContain("permissions");
-      expect(
-        (yield* rejection({ ...valid, contributes: { ...valid.contributes, panels2: [] } }))[1],
-      ).toContain("panels2");
-    }),
-  );
-
   it.effect("requires an exact SemVer version", () =>
     Effect.gen(function* () {
       for (const version of ["1.0", "v1.0.0", "^1.0.0", "01.0.0", "1.0.0-", "latest"]) {

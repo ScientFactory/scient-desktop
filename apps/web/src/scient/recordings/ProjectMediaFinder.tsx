@@ -226,7 +226,7 @@ export function ProjectMediaFinder({
               <MediaIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm">
-                  <MiddleTruncate value={fileName(item.source)} />
+                  <MiddleTruncate value={fileName(item.source)} valueDirection="auto" />
                 </span>
                 {item.folder && (
                   <span className="block truncate text-xs text-muted-foreground">

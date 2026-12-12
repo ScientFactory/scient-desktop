@@ -22,6 +22,7 @@ import { AnimatedHeight } from "../AnimatedHeight";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import { Input } from "../ui/input";
@@ -248,7 +249,7 @@ function RetentionControl({
               aria-label={gt`${{ label }} in days`}
               autoFocus={value === null}
               size={5}
-              className="w-auto grow-0 text-right"
+              className="w-auto grow-0 text-end"
               // Any typed or pasted edit replaces a held age: NumberField commits it on blur itself,
               // and text it cannot parse yet must not leave the held age to be saved.
               onChange={() => {
@@ -258,7 +259,11 @@ function RetentionControl({
               onPaste={() => setHeld(false)}
               onBlur={() => setEdited(false)}
               onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                  // Base UI's Escape dismiss skips isComposing, not a bare keyCode 229 from an IME.
+                  if (event.key === "Escape") event.stopPropagation();
+                  return;
+                }
                 if (event.key === "Enter") {
                   // Blurring lets NumberField parse the visible text and commit it once. It
                   // skips an unedited value, so an untouched draft is committed here.
@@ -270,7 +275,7 @@ function RetentionControl({
                 }
               }}
             />
-            <span aria-hidden="true" className="self-center pr-2 text-xs">
+            <span aria-hidden="true" className="self-center pe-2 text-xs">
               {gt`${plural({ count: draft ?? 0 }, { one: "day", other: "days" })}`}
             </span>
             <NumberFieldIncrement aria-label={gt`Increase ${{ label }}`} />
@@ -319,6 +324,7 @@ function CleanupResults({
   environmentLabel: string;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   return (
     <>
       {report.entries.map((entry, index) => {
@@ -339,7 +345,7 @@ function CleanupResults({
                 <span className={`block ${entry.outcome === "failed" ? "text-destructive" : ""}`}>
                   {entry.reason}
                 </span>
-                <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-l border-border/60 pl-3">
+                <span className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 border-s border-border/60 ps-3">
                   <span>
                     <T>Machine</T>
                   </span>
@@ -380,8 +386,8 @@ function CleanupResults({
                       ? gt`${plural(
                           { count: entry.files },
                           {
-                            one: part`${{ formatted: entry.files.toLocaleString() }} file`,
-                            other: part`${{ formatted: entry.files.toLocaleString() }} files`,
+                            one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
+                            other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
                           },
                         )}`
                       : null,
@@ -400,8 +406,8 @@ function CleanupResults({
           {gt`${plural(
             { omitted: report.omittedCount },
             {
-              one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more result.`,
-              other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more results.`,
+              one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more result.`,
+              other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString(locale) }} more results.`,
             },
           )}`}
         </p>

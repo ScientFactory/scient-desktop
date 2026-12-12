@@ -204,7 +204,14 @@ export function SubagentTooltipContent(props: {
           <div key={label} className="flex min-w-0 items-center gap-2">
             <Icon aria-hidden className="size-3 shrink-0" />
             <span className="sr-only">{label}</span>
-            <MiddleTruncate value={value} className="flex" showTitle={false} />
+            <MiddleTruncate
+              value={value}
+              className="flex"
+              showTitle={false}
+              // SCIENT-FORK:START
+              valueDirection={hasProjectRow && index === 0 ? "auto" : "ltr"}
+              // SCIENT-FORK:END
+            />
           </div>
         );
       })}

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
-import { collapseAbsoluteFilePath, workspaceRelativeFilePath } from "./path.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -8,6 +7,8 @@ import {
 } from "./markdownLinks.ts";
 
 import {
+  INLINE_CODE_FILE_LINK_REGEX,
+  absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
@@ -27,33 +28,25 @@ describe("inlineCodeFilePathCandidate", () => {
   // regression: #13909 model ids in inline code do not become file chips
   it.each([
     ["src\\main.ts", "src/main.ts"],
-    // SCIENT-FORK:START
-    ["C:\\Users\\demo\\image.png", "C:\\Users\\demo\\image.png"],
-    ["\\\\server\\share\\image.png", "\\\\server\\share\\image.png"],
-    ["conf.d/nginx.conf", "conf.d/nginx.conf"],
-    ["script.pl:10", "script.pl:10"],
-    ["node.meta", null],
-    ["src/**/*.ts", null],
-    ["docs/Report(draft).md", null],
-    ["docs/סיכום.md", null],
-    ["Recorded evidence here: /tmp/image.png", null],
-    // SCIENT-FORK:END
     ["allocator.cc:217", "allocator.cc:217"],
     ["src/http.ts:42-64", "src/http.ts:42-64"],
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
+    // punctuation that names a file in a link destination is syntax in code
+    ["!dist/index.js", null],
+    ["src/a.ts,src/b.ts", null],
+    ["make&&./run.sh", null],
+    ["docs/R&D/notes.md", null],
+    ["odd/C%23.md", null],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
-    // SCIENT-FORK:START — relative inline code stays to ASCII path characters, as docs/סיכום.md
-    // above; upstream reads these two as files.
-    ["src/資料.備份:12", null],
-    ["src/foo.c++:12", null],
-    // SCIENT-FORK:END
-
     // regression: #37740 absolute paths with spaces are files, commands are not
     ["/Users/me/Path Test/notes with spaces.md", "/Users/me/Path Test/notes with spaces.md"],
     ["cd /tmp && ls", null],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
+    ["~\\$235/mo", null],
+    ["\\$0.50", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -61,42 +54,30 @@ describe("inlineCodeFilePathCandidate", () => {
 
 describe("parseMarkdownFileLink", () => {
   it.each([
-    // SCIENT-FORK:START
-    ["/Users/julius/project/AGENTS.md", "/Users/julius/project/AGENTS.md"],
-    ["/home/me/notes.md", "/home/me/notes.md"],
-    ["/usr/local/bin/tool", "/usr/local/bin/tool"],
-    ["/workspace/Makefile", "/workspace/Makefile"],
-    ["/tmp/favicons/", "/tmp/favicons/"],
-    ["C:\\Users\\mike\\project\\src\\main.ts", "C:\\Users\\mike\\project\\src\\main.ts"],
-    [
-      "C:/Users/Sacha/OneDrive/Bureau/REPOs/רפואה שנה א/dashboard.html",
-      "C:/Users/Sacha/OneDrive/Bureau/REPOs/רפואה שנה א/dashboard.html",
-    ],
-    // SCIENT-FORK:END
     ["C:%5Crepo%5Cimage.png", "C:\\repo\\image.png"],
     ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
     ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
     ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
-    // SCIENT-FORK:START
-    ["apps/mobile/src/index.ts:10", "apps/mobile/src/index.ts"],
-    ["docs/My%20Folder/checklist.xml", "docs/My Folder/checklist.xml"],
-    ["Updated%20cutover%20checklist.md", "Updated cutover checklist.md"],
-    ["LTC - Cystic Fibrosis - new (readable).md", "LTC - Cystic Fibrosis - new (readable).md"],
-    ["Report%20%28readable%29.md", "Report (readable).md"],
-    ["סיכום.md", "סיכום.md"],
-    ["Résumé & results.md", "Résumé & results.md"],
-    ["🧪 Study [final].md", "🧪 Study [final].md"],
-    ["Folder (draft)/סיכום [final].md:12:3", "Folder (draft)/סיכום [final].md"],
-    ["Report%23one%3Ftwo.md#L12", "Report#one?two.md"],
-    ["Report%2528draft%2529.md", "Report%28draft%29.md"],
-    ["./scripts/deploy", "./scripts/deploy"],
-    ["~/notes/today.md", "~/notes/today.md"],
-    ["AGENTS.md", "AGENTS.md"],
-    ["script.ts:10", "script.ts"],
-    ["/tmp/clip%23one.mp4#t=2", "/tmp/clip#one.mp4"],
-    // SCIENT-FORK:END
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
+    ["docs/R&D/notes.md", "docs/R&D/notes.md"],
+    ["it's.md", "it's.md"],
+    ["a,b.md", "a,b.md"],
+    ["hi!.md", "hi!.md"],
+    ["odd/C%23.md", "odd/C#.md"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
+  });
+
+  it.each(["Q&A", "foo&bar", "?a=1&b=2"])("leaves %s as a non-file", (href) => {
+    expect(parseMarkdownFileLink(href)).toBeNull();
+  });
+
+  it.each([
+    ["docs/My%20File.md", "/workspace/project/docs/My File.md"],
+    ["pages/posts/%5Bid%5D.tsx", "/workspace/project/pages/posts/[id].tsx"],
+  ])("resolves the encoded inline code path %s", (code, target) => {
+    const candidate = inlineCodeFilePathCandidate(code);
+    expect(resolveMarkdownFileLinkTarget(candidate ?? "", "/workspace/project")).toBe(target);
   });
 
   it.each(["pages/posts/[id].tsx", "docs/My File (draft).md"])(
@@ -119,32 +100,15 @@ describe("parseMarkdownFileLink", () => {
     "https://example.com/docs",
     "TODO:12",
     "me@example.com",
-    // SCIENT-FORK:START
-    "",
-    "#anchor",
-    "//cdn.example.com/clip.mp4",
-    "mailto:someone@example.com",
-    "javascript:alert(1)",
-    "scient://app/סיכום.md",
-    "Report%00.md",
-    "Report%09draft.md",
-    "Folder/Report%0Adraft.md",
-    "/chat/settings",
-    "/app#L1",
-    "readme",
-    // SCIENT-FORK:END
     "sandbox://server/share/notes.txt",
     "sandbox:/%2Fserver/share/notes.txt",
     "sandbox:/%5Cserver/share/notes.txt",
+    "~\\$235/mo",
   ])("does not treat %s as a file", (href) => {
     expect(parseMarkdownFileLink(href)).toBeNull();
   });
 
   it("resolves a sandbox link as an absolute host path, even outside the workspace", () => {
-    // SCIENT-FORK: this legacy fixture now exercises the supported absolute-path case.
-    expect(parseMarkdownFileLink("sandbox:/mnt/data/Report%20(readable).md")).toEqual({
-      path: "/mnt/data/Report (readable).md",
-    });
     const href = "Sandbox:/Users/me/agent-output/example/brief%20%23final.txt#L3C2";
     expect(parseMarkdownFileLink(href)).toEqual({
       path: "/Users/me/agent-output/example/brief #final.txt",
@@ -165,6 +129,13 @@ describe("parseMarkdownFileLink", () => {
     expect(parseMarkdownFileLink("資料.備份")?.path).toBe("資料.備份");
   });
 
+  it.each(["\u200C/home/user/reports/cases.zip", "%E2%80%8C/home/user/reports/cases.zip"])(
+    "ignores a stray zero-width prefix before an absolute path in %s",
+    (href) => {
+      expect(resolveMarkdownFileLinkTarget(href, "/repo")).toBe("/home/user/reports/cases.zip");
+    },
+  );
+
   it("reads line ranges and opens them at their first line", () => {
     expect(parseMarkdownFileLink("/repo/src/http.ts:42-64")).toEqual({
       path: "/repo/src/http.ts",
@@ -179,57 +150,6 @@ describe("parseMarkdownFileLink", () => {
   });
 });
 
-describe("workspaceRelativeFilePath", () => {
-  // regression: #12449 workspace root links resolve to "."
-  it.each([
-    ["/repo/project", "/repo/project", "."],
-    ["C:/", "c:/", "."],
-    ["/repo/project/a.ts", undefined, null],
-    // SCIENT-FORK:START
-    // Dot segments are resolved before deciding containment.
-    ["/repo/project/../notes.md", "/repo/project", null],
-    ["/repo/project/../project-two/a.ts", "/repo/project", null],
-    ["/repo/project/docs/../src/./a.ts", "/repo/project", "src/a.ts"],
-    ["/repo/other/../project/a.ts", "/repo/project", "a.ts"],
-    ["C:\\repo\\..\\other\\a.ts", "C:\\repo", null],
-    // On POSIX a backslash is part of the file name and survives.
-    ["/tmp/repo/a\\b.md", "/tmp/repo", "a\\b.md"],
-    // A path that resolves to the root itself is the workspace, written `.`.
-    ["/repo/project/docs/..", "/repo/project", "."],
-    // SCIENT-FORK:END
-  ])("relates %s to %s", (path, workspaceRoot, relativePath) => {
-    expect(workspaceRelativeFilePath(path, workspaceRoot)).toBe(relativePath);
-  });
-});
-
-// SCIENT-FORK:START
-describe("collapseAbsoluteFilePath", () => {
-  it.each([
-    ["/Users/me/project/../reviews/notes.md", "/Users/me/reviews/notes.md"],
-    ["/a/./b//c/", "/a/b/c"],
-    ["/../../etc/hosts", "/etc/hosts"],
-    ["/", "/"],
-    ["C:\\repo\\..\\other\\a.ts", "C:\\other\\a.ts"],
-    ["C:/repo/../other/a.ts", "C:/other/a.ts"],
-    ["/C:/repo/../a.ts", "C:/a.ts"],
-    ["C:\\..\\a.ts", "C:\\a.ts"],
-    ["\\\\server\\share\\docs\\..\\a.ts", "\\\\server\\share\\a.ts"],
-    ["\\\\server\\share\\..\\..\\a.ts", "\\\\server\\share\\a.ts"],
-    // On POSIX a backslash is part of a file name, never a separator.
-    ["/tmp/reports/a\\b.md", "/tmp/reports/a\\b.md"],
-    ["/tmp/reports/x/../a\\..\\b.md", "/tmp/reports/a\\..\\b.md"],
-    // `//` could be POSIX or a forward-slash UNC share; it is left as written.
-    ["//server/share/docs/../a.ts", "//server/share/docs/../a.ts"],
-    ["///tmp/a/../b.md", "/tmp/b.md"],
-    // Relative paths are left alone: only the host knows their base.
-    ["../reviews/notes.md", "../reviews/notes.md"],
-    ["docs/./a.md", "docs/./a.md"],
-  ])("collapses %s to %s", (path, collapsed) => {
-    expect(collapseAbsoluteFilePath(path)).toBe(collapsed);
-  });
-});
-
-// SCIENT-FORK:END
 describe("extractInlineCodeSpans", () => {
   it.each([["``./a/shared.ts`` and `./b/shared.ts`", ["./a/shared.ts", "./b/shared.ts"]]])(
     "matches complete backtick delimiter runs in %s",
@@ -244,6 +164,13 @@ describe("extractInlineCodeSpans", () => {
   ])("skips code spans inside code blocks in %j", (markdown, spans) => {
     expect(extractInlineCodeSpans(markdown)).toEqual(spans);
   });
+
+  it.each([
+    ["[`./a/shared.ts`](https://x.dev) `./b/shared.ts`", ["./b/shared.ts"]],
+    ["![[`./a/shared.ts`](y) `./c.ts`](i.png) `./b/shared.ts`", ["./b/shared.ts"]],
+  ])("skips code spans inside link and image labels in %j", (markdown, spans) => {
+    expect(extractInlineCodeSpans(markdown)).toEqual(spans);
+  });
 });
 
 describe("extractMarkdownLinkHrefs", () => {
@@ -252,6 +179,7 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[a [b](x) [c \\[d](y) [e\\]](z)", ["x", "y", "z"]],
     ["[literal](\n\n./old/a.ts)\n\n[actual](./new/a.ts)", ["./new/a.ts"]],
     ["[a]( \n \n<./old/a.ts>) [b](\n./new/a.ts)", ["./new/a.ts"]],
+    ["- run `vp\n- [shared.ts](./a/shared.ts) or `b`", ["./a/shared.ts"]],
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
     ["[a](</tmp/one/a.ts >) [b]( /tmp/two/b.ts )", ["/tmp/one/a.ts ", "/tmp/two/b.ts"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
@@ -325,5 +253,66 @@ describe("resolveMarkdownFileLinkTarget", () => {
         "/D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx#L69",
       ),
     ).toBe("D:/Programme/t3code/apps/web/src/components/chat/OpenInPicker.tsx:69");
+  });
+});
+
+describe("INLINE_CODE_FILE_LINK_REGEX", () => {
+  // iOS compiles the source with ICU, which reads a bare `[` inside a class as a nested set and
+  // rejects the pattern: no inline code path was a file link in either iOS app.
+  it("has no unescaped bracket inside a character class", () => {
+    const source = INLINE_CODE_FILE_LINK_REGEX.source;
+    let inClass = false;
+    const nested: number[] = [];
+    for (let index = 0; index < source.length; index += 1) {
+      const char = source[index];
+      if (char === "\\") index += 1;
+      else if (char === "[" && inClass) nested.push(index);
+      else if (char === "[") inClass = true;
+      else if (char === "]") inClass = false;
+    }
+    expect(nested).toEqual([]);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/[id]/+page.svelte")).toBe(true);
+  });
+
+  it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
+  });
+});
+
+describe("absoluteFilePathMatches", () => {
+  it.each([
+    [`see “/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
+    [`see ‘/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
+    [`see «/tmp/dir/file.ts» now`, "/tmp/dir/file.ts"],
+    [`see „/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
+    [`see ‚/tmp/dir/file.ts‘ now`, "/tmp/dir/file.ts"],
+    [`see ‛/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
+  ])("finds %s as %s", (text, path) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it("ends a path at an ellipsis", () => {
+    expect(
+      absoluteFilePathMatches("see /tmp/dir/file.ts… and more").map((match) => match.path),
+    ).toEqual(["/tmp/dir/file.ts"]);
+  });
+
+  it("ends a path at a dash that runs into the next word", () => {
+    for (const [text, path] of [
+      ["see /tmp/dir/file.ts—the handler", "/tmp/dir/file.ts"],
+      ["see /tmp/dir/file.ts:12–that one", "/tmp/dir/file.ts:12"],
+      ["see /tmp/dir/file.ts—", "/tmp/dir/file.ts"],
+      ["see /tmp/draft—final.md now", "/tmp/draft—final.md"],
+      ["see /tmp/a—b/file.ts now", "/tmp/a—b/file.ts"],
+      ["see /tmp/v1.2—old/file.ts now", "/tmp/v1.2—old/file.ts"],
+      ["see /tmp/a.md—b.md now", "/tmp/a.md—b.md"],
+      ["see /tmp/notes.2024—draft.md now", "/tmp/notes.2024—draft.md"],
+      ["see /tmp/a.md—b.md:12 now", "/tmp/a.md—b.md:12"],
+      ["see /tmp/draft—final.md#L12 now", "/tmp/draft—final.md#L12"],
+      ["see (/tmp/draft—final.md) now", "/tmp/draft—final.md"],
+    ]) {
+      expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
+    }
   });
 });

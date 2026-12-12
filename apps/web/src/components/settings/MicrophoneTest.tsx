@@ -3,6 +3,9 @@ import { m } from "~/i18n/messages";
 import { MICROPHONE_PERMISSION_ERROR } from "@t3tools/client-runtime/voice-input";
 import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
+// SCIENT-FORK:START — the playback fill follows the interface direction.
+import { useDirection } from "@base-ui/react/direction-provider";
+// SCIENT-FORK:END
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -287,6 +290,9 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
   const [position, setPosition] = useState(0);
   const [failed, setFailed] = useState(false);
   const progress = duration > 0 ? Math.min(position / duration, 1) * 100 : 0;
+  // SCIENT-FORK:START — the fill grows from the start edge, where the thumb starts.
+  const fillsTo = useDirection() === "rtl" ? "left" : "right";
+  // SCIENT-FORK:END
 
   const togglePlayback = async () => {
     const player = audio.current;
@@ -337,7 +343,9 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
           step={0.01}
           value={Math.min(position, duration)}
           style={{
-            background: `linear-gradient(to right, var(--primary) ${progress}%, var(--muted) ${progress}%)`,
+            // SCIENT-FORK:START
+            background: `linear-gradient(to ${fillsTo}, var(--primary) ${progress}%, var(--muted) ${progress}%)`,
+            // SCIENT-FORK:END
           }}
           disabled={duration <= 0}
           onChange={(event) => {
@@ -345,7 +353,7 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
             if (audio.current) audio.current.currentTime = next;
             setPosition(next);
           }}
-          className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted accent-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-slider-thumb]:size-2.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary [&::-moz-range-thumb]:size-2.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-primary"
+          className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full bg-muted accent-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-slider-thumb]:size-2.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-primary [&::-moz-range-thumb]:size-2.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-primary forced-colors:appearance-auto forced-colors:[&::-webkit-slider-thumb]:appearance-auto"
         />
       )}
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">

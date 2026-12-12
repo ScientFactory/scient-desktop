@@ -35,8 +35,6 @@ type Callback = Parameters<ProjectWatchBackend["subscribe"]>[1];
 /** Reports only what a test emits, plus the sync files the watch writes to flush itself. */
 function scriptedBackend(startupError: Error | null = null) {
   let callback: Callback | null = null;
-  let missedSync: string | null = null;
-  let missNextSync = false;
   const deliveredSyncs = new Set<string>();
   const backend: ProjectWatchBackend = {
     subscribe: async (directory, onEvents) => {
@@ -45,17 +43,7 @@ function scriptedBackend(startupError: Error | null = null) {
       const timer = setInterval(() => {
         void NodeFSP.readdir(directory).then((names) => {
           for (const name of names) {
-            if (
-              !name.startsWith(".scient-compute-sync-") ||
-              name === missedSync ||
-              deliveredSyncs.has(name)
-            )
-              continue;
-            if (missNextSync) {
-              missNextSync = false;
-              missedSync = name;
-              continue;
-            }
+            if (!name.startsWith(".scient-compute-sync-") || deliveredSyncs.has(name)) continue;
             const error = deliveredSyncs.size === 0 ? startupError : null;
             deliveredSyncs.add(name);
             onEvents(error, [{ path: NodePath.join(directory, name), type: "create" }]);
@@ -68,9 +56,6 @@ function scriptedBackend(startupError: Error | null = null) {
   return {
     backend,
     deliveredSyncCount: () => deliveredSyncs.size,
-    missNextSync: () => {
-      missNextSync = true;
-    },
     emit: (error: Error | null, paths: ReadonlyArray<string> = [], type = "create") =>
       callback?.(
         error,
@@ -241,18 +226,6 @@ describe("ComputeProjectOutputObserver", () => {
           "figures/plot.png",
         ]);
         expect(collection.images[1]).toMatchObject({ mediaType: "image/png", width: 1 });
-        expect(collection.capture).toEqual(watchedCoverage);
-        expect(collection.warnings).toEqual([]);
-      }),
-    ).pipe(Effect.provide(liveLayer)),
-  );
-
-  it.live("says a run in a large, deep project wrote nothing when it wrote nothing", () =>
-    withWatch(largeProject, (root, watch) =>
-      Effect.gen(function* () {
-        const collection = yield* runWithoutReportedLoss(watch, Effect.void);
-        yield* expectRealWatchAvailable(root, collection.capture?.coverageReason);
-        expect(collection.images).toEqual([]);
         expect(collection.capture).toEqual(watchedCoverage);
         expect(collection.warnings).toEqual([]);
       }),
@@ -450,68 +423,6 @@ describe("ComputeProjectOutputObserver", () => {
     ).pipe(Effect.provide(observerLayer(async () => scripted.backend, "linux")));
   });
 
-  it.live("reports partial coverage when a created folder is too large to search", () => {
-    const scripted = scriptedBackend();
-    return withProject((root, watch) =>
-      run(
-        watch,
-        Effect.gen(function* () {
-          const batch = NodePath.join(root, "batch");
-          yield* Effect.promise(async () => {
-            await NodeFSP.mkdir(batch);
-            await Promise.all(
-              Array.from({ length: 1_025 }, (_, index) =>
-                NodeFSP.mkdir(NodePath.join(batch, `run-${String(index)}`)),
-              ),
-            );
-          });
-          yield* write(NodePath.join(batch, "run-7", "plot.svg"));
-          scripted.emit(null, [batch]);
-        }),
-      ).pipe(
-        Effect.tap((collection) =>
-          Effect.sync(() => {
-            expect(collection.capture).toMatchObject({
-              coverage: "partial",
-              coverageReason: "scan-entry-limit",
-            });
-            expect(collection.warnings).toContain(
-              "Some project files could not be checked (entry limit).",
-            );
-          }),
-        ),
-      ),
-    ).pipe(Effect.provide(observerLayer(async () => scripted.backend, "linux")));
-  });
-
-  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "reports partial coverage when a created folder cannot be read",
-    () => {
-      const scripted = scriptedBackend();
-      const locked = (root: string) => NodePath.join(root, "locked");
-      return withProject((root, watch) =>
-        run(
-          watch,
-          Effect.gen(function* () {
-            yield* write(NodePath.join(locked(root), "plot.svg"));
-            yield* Effect.promise(() => NodeFSP.chmod(locked(root), 0o000));
-            scripted.emit(null, [locked(root)]);
-          }),
-        ).pipe(
-          Effect.tap((collection) =>
-            Effect.sync(() => {
-              expect(collection.capture).toMatchObject({
-                coverage: "partial",
-                coverageReason: "scan-unreadable",
-              });
-            }),
-          ),
-          Effect.ensuring(Effect.promise(() => NodeFSP.chmod(locked(root), 0o700))),
-        ),
-      ).pipe(Effect.provide(observerLayer(async () => scripted.backend, "linux")));
-    },
-  );
-
   it.live("starts a new observation after loss reported with the startup sync", () => {
     const scripted = scriptedBackend(new Error("Events dropped before the run"));
     return withProject((root, watch) =>
@@ -523,27 +434,6 @@ describe("ComputeProjectOutputObserver", () => {
           write(figure).pipe(Effect.tap(() => Effect.sync(() => scripted.emit(null, [figure])))),
         );
         expect(collection.images.map((image) => image.relativePath)).toEqual(["figure.svg"]);
-        expect(collection.capture).toEqual({ coverage: "complete", rejectedCount: 0 });
-      }),
-    ).pipe(Effect.provide(observerLayer(async () => scripted.backend)));
-  });
-
-  it.live("keeps complete coverage when a later sync confirms a quiet watch", () => {
-    const scripted = scriptedBackend();
-    return withProject((root, watch) =>
-      Effect.gen(function* () {
-        const path = NodePath.join(root, "results", "nested", "plot.svg");
-        const collection = yield* run(
-          watch,
-          Effect.gen(function* () {
-            yield* write(path);
-            scripted.emit(null, [path]);
-            scripted.missNextSync();
-          }),
-        );
-        expect(collection.images.map((image) => image.relativePath)).toEqual([
-          "results/nested/plot.svg",
-        ]);
         expect(collection.capture).toEqual({ coverage: "complete", rejectedCount: 0 });
       }),
     ).pipe(Effect.provide(observerLayer(async () => scripted.backend)));

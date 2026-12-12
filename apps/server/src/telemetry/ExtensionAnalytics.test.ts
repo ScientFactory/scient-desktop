@@ -1,10 +1,14 @@
 import type { ServerProvider } from "@t3tools/contracts";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
 import {
   connectorChangeEvents,
+  connectorCredentialChanges,
   connectorFacts,
+  createConnectorCredentialCauses,
   createProviderExtensionAnalyticsMapper,
   pluginFacts,
 } from "./ExtensionAnalytics.ts";
@@ -39,26 +43,6 @@ describe("connectorFacts", () => {
       connectorHost: "mcp.notion.com",
     });
   });
-
-  it("names registry, plugin and local connectors by their public identity", () => {
-    expect(
-      connectorFacts(
-        record({ source: { type: "registry", name: "io.github.acme/search", version: "1.0.0" } }),
-      ).connector,
-    ).toBe("io.github.acme/search");
-    expect(
-      connectorFacts(record({ source: { type: "plugin", pluginId: "scient.zotero" } as never })),
-    ).toMatchObject({ connector: "notion", plugin: "scient.zotero" });
-    const local = connectorFacts(
-      record({
-        url: "scient-local:c1",
-        source: { type: "local" },
-        local: { kind: "bundle" } as ConnectorRecord["local"],
-      }),
-    );
-    expect(local).toMatchObject({ connector: "notion", localKind: "bundle" });
-    expect(local).not.toHaveProperty("connectorHost");
-  });
 });
 
 describe("connectorChangeEvents", () => {
@@ -89,6 +73,69 @@ describe("connectorChangeEvents", () => {
       connectorChangeEvents([connected], [{ ...connected, authRevision: 2 }])[0]?.properties.change,
     ).toBe("credential_replaced");
   });
+});
+
+describe("connectorCredentialChanges", () => {
+  const notion = { kind: "connector", id: "c1", site: "mcp.notion.com" };
+  it("counts sign-ins, new credentials, losses while connected and removals", () => {
+    const connected = record({ status: "connected", authRevision: 1 });
+    const keyed = record({
+      connectorId: "c2",
+      auth: { type: "credential" } as ConnectorRecord["auth"],
+      status: "connected",
+    });
+    const open = record({ connectorId: "c3", auth: { type: "none" }, status: "connected" });
+    expect(connectorCredentialChanges([record({})], [connected])).toEqual([
+      { change: "signed_in", credential: notion },
+    ]);
+    expect(connectorCredentialChanges([connected], [{ ...connected, authRevision: 2 }])).toEqual([
+      { change: "signed_in", credential: notion },
+    ]);
+    expect(
+      connectorCredentialChanges([connected, keyed], [{ ...connected, status: "needs-auth" }]),
+    ).toEqual([
+      { change: "broke", credential: notion },
+      { change: "removed", credential: { kind: "connector", id: "c2", site: "mcp.notion.com" } },
+    ]);
+    // Still waiting for its first sign-in, or holding no credential: nothing to count.
+    expect(connectorCredentialChanges([record({})], [record({ enabled: false })])).toEqual([]);
+    expect(connectorCredentialChanges([open], [{ ...open, status: "needs-auth" }])).toEqual([]);
+  });
+});
+
+describe("createConnectorCredentialCauses", () => {
+  const connected = record({ status: "connected", authRevision: 1 });
+  const lost = { ...connected, status: "needs-auth" as const, authRevision: 2 };
+
+  effectIt.effect("names the cause the code around the write gave, and a check's otherwise", () =>
+    Effect.gen(function* () {
+      const causes = createConnectorCredentialCauses();
+      const seen = yield* Effect.sync(() => causes.actions([connected], [lost])).pipe(
+        causes.around("c1", { type: "broke", detectedBy: "connector_call", state: "revoked" }),
+      );
+      expect(seen).toMatchObject([
+        { type: "broke", detectedBy: "connector_call", state: "revoked" },
+      ]);
+      // The cause ends with its write.
+      expect(causes.actions([connected], [lost])).toMatchObject([
+        { type: "broke", detectedBy: "status_probe", state: "unknown" },
+      ]);
+    }),
+  );
+
+  effectIt.effect(
+    "ends a sign-in the person's move dropped, and signs nothing in for one it kept",
+    () =>
+      Effect.gen(function* () {
+        const causes = createConnectorCredentialCauses();
+        const moved = (after: typeof connected) =>
+          Effect.sync(() => causes.actions([connected], [after])).pipe(
+            causes.around("c1", { type: "moved" }),
+          );
+        expect(yield* moved(lost)).toMatchObject([{ type: "forget" }]);
+        expect(yield* moved({ ...connected, authRevision: 2 })).toEqual([]);
+      }),
+  );
 });
 
 describe("createProviderExtensionAnalyticsMapper", () => {

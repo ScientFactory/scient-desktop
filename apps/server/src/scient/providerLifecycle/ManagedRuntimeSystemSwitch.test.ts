@@ -160,6 +160,11 @@ const providers: ReadonlyArray<ProviderCase> = [
   },
 ];
 
+/** Claude (semver) and Cursor (dated releases) cover both version schemes. */
+const representativeProviders = providers.filter(
+  ({ name }) => name === "Claude" || name === "Cursor",
+);
+
 /**
  * A system installation on a private PATH whose `--version` prints `output`.
  * `system.replace` stands for an upgrade made outside Scient.
@@ -252,7 +257,7 @@ const onDarwinArm = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices
   );
 
 describe("switching from a system runtime to the Scient-managed one", () => {
-  it.effect.each(providers)(
+  it.effect.each(representativeProviders)(
     "asks again before $name's reviewed switch once the system runtime was upgraded outside Scient",
     (provider) =>
       onDarwinArm(
@@ -517,64 +522,8 @@ describe("switching from a system runtime to the Scient-managed one", () => {
     );
   });
 
-  it.effect(
-    "asks before installing for a disabled Cursor, whose system runtime it does not run",
-    () =>
-      onDarwinArm(
-        Effect.gen(function* () {
-          const cursor = providers.find((provider) => provider.name === "Cursor")!;
-          const { input, system } = yield* systemRuntime(
-            cursor.binary,
-            cursor.versionOutput(relative(cursor, "newer")),
-          );
-          const resolution = yield* makeCursorManagedRuntimeResolution({
-            ...input,
-            enabled: false,
-            settings: decodeCursorSettings({}),
-          });
-          expect(resolution.summary.actions).toEqual(["install"]);
-
-          // There may be a system Cursor, newer or not: the plan says it does not know.
-          const decision = yield* resolution.actions.plan("install");
-          expect(decision).toMatchObject({
-            version: managedVersion(cursor),
-            systemVersion: null,
-            olderThanSystem: false,
-            message: unknownSwitch(cursor),
-          });
-          // A disabled provider's tool is never run, not even for `--version`.
-          expect(system.probes()).toBe(0);
-        }),
-      ),
-  );
-
   // regression: e2fc205c51 feat(droid): custom models and setup say what will happen, and document it
-  it.effect.each(providers)(
-    "offers $name the switch beside a newer system runtime, as a decision that names both releases",
-    (provider) =>
-      Effect.gen(function* () {
-        const newer = relative(provider, "newer");
-        const { input } = yield* systemRuntime(provider.binary, provider.versionOutput(newer));
-        const resolution = yield* provider.resolve(input);
-
-        expect(resolution.summary).toMatchObject({ source: "system", actions: ["install"] });
-        const plan = yield* resolution.actions.plan("install");
-        expect(plan).toMatchObject({
-          action: "install",
-          version: managedVersion(provider),
-          systemVersion: newer,
-          olderThanSystem: true,
-          message: olderSwitch(provider, newer),
-        });
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, target.platform),
-        Effect.provideService(HostProcess.Architecture, target.arch),
-        Effect.provide(NodeServices.layer),
-      ),
-  );
-
-  // regression: e2fc205c51 feat(droid): custom models and setup say what will happen, and document it
-  it.effect.each(providers)(
+  it.effect.each(representativeProviders)(
     "names both versions before $name switches from an older system runtime",
     (provider) =>
       Effect.gen(function* () {

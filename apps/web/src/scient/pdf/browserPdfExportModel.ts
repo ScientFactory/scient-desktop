@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 
 import {
   trackedHtmlLogicalDocumentKey,
@@ -6,9 +7,7 @@ import {
 } from "../documentExport/htmlPdfSource";
 
 function sha256Hex(value: string): string {
-  return [...sha256(new TextEncoder().encode(value))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+  return bytesToHex(sha256(utf8ToBytes(value)));
 }
 
 function redactSignedAssetCapability(url: URL): boolean {

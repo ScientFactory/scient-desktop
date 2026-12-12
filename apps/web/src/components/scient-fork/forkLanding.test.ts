@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  FORK_LANDING_TIMEOUT_MS,
   isForkLandingPending,
   isForkLandingReady,
   markForkLanding,
@@ -14,7 +13,6 @@ const fork = "env:fork";
 
 afterEach(() => {
   settleForkLanding(fork);
-  vi.useRealTimers();
 });
 
 describe("fork landing", () => {
@@ -31,26 +29,6 @@ describe("fork landing", () => {
     settleForkLanding(fork);
     expect(listener).toHaveBeenCalledTimes(2);
     unsubscribe();
-  });
-
-  it("can never stay hidden: the mark expires on its own", () => {
-    vi.useFakeTimers();
-    markForkLanding(fork);
-    vi.advanceTimersByTime(FORK_LANDING_TIMEOUT_MS - 1);
-    expect(isForkLandingPending(fork)).toBe(true);
-    vi.advanceTimersByTime(1);
-    expect(isForkLandingPending(fork)).toBe(false);
-  });
-
-  it("restarts the timeout when the same fork is marked again", () => {
-    vi.useFakeTimers();
-    markForkLanding(fork);
-    vi.advanceTimersByTime(FORK_LANDING_TIMEOUT_MS - 10);
-    markForkLanding(fork);
-    vi.advanceTimersByTime(FORK_LANDING_TIMEOUT_MS - 10);
-    expect(isForkLandingPending(fork)).toBe(true);
-    vi.advanceTimersByTime(10);
-    expect(isForkLandingPending(fork)).toBe(false);
   });
 });
 

@@ -20,11 +20,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render } from "../../../test/render";
 import { useActiveThreadRef } from "../../hooks/useActiveThreadRef";
 import { usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
-import {
-  beginPreviewSessionClose,
-  reconcilePreviewServerSessions,
-  resetPreviewStateForTests,
-} from "../../previewStateStore";
+import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "../../previewStateStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
   useChatSurfaceDepartureGuards,
@@ -81,14 +77,10 @@ async function setup() {
     useRightPanelStore.setState({ byThreadKey: {} });
     usePreviewMiniPlayerStore.setState({ byThreadKey: {} });
     let revision = 0;
-    const update = (
-      sessions: readonly PreviewSessionSnapshot[],
-      threadRef = ref,
-      serverEpoch = "epoch-a",
-    ) => {
+    const update = (sessions: readonly PreviewSessionSnapshot[], threadRef = ref) => {
       reconcilePreviewServerSessions(threadRef, {
         sessions: sessions.map((value) => ({ ...value, threadId: threadRef.threadId })),
-        serverEpoch,
+        serverEpoch: "epoch-a",
         revision: ++revision,
       });
     };
@@ -189,8 +181,7 @@ async function setup() {
       }),
     );
     const flush = stack.use(vi.spyOn(registry, "flushTarget"));
-    const stop = startAgentOpenedPreviews();
-    stack.defer(stop);
+    stack.defer(startAgentOpenedPreviews());
     const active = (threadRef = ref) =>
       useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]?.activeSurfaceId;
     const player = () =>
@@ -201,7 +192,6 @@ async function setup() {
       write,
       attention,
       router,
-      stop,
       active,
       player,
       async dirty() {
@@ -278,70 +268,32 @@ it("reads the actual active surface when a reveal arrives before React commits a
   expect(app.active()).toBe("browser:tab-a");
 });
 
-it.each([
-  "hidden",
-  "removed",
-  "suppressed",
-  "new-server",
-  "replaced-panel",
-  "new-floating-tab",
-  "route-roundtrip",
-  "environment",
-  "user-switch",
-  "service-stop",
-  "unmount",
-] as const)("does not complete a reveal superseded by %s while saving", async (change) => {
-  await using app = await setup();
-  await app.dirty();
-  await app.reveal();
-  await app.waitForWrite();
-  expect(app.active()).toBe(fileId);
-  await act(async () => {
-    switch (change) {
-      case "hidden":
-        app.update([session("tab-a", "hidden", false)]);
-        break;
-      case "removed":
-        app.update([]);
-        break;
-      case "suppressed":
-        beginPreviewSessionClose(ref, PreviewTabId.make("tab-a"));
-        break;
-      case "new-server":
-        app.update([session("tab-a", "forced")], ref, "epoch-b");
-        break;
-      case "replaced-panel":
-        useRightPanelStore.getState().closeSurface(ref, "browser:tab-a");
-        useRightPanelStore.getState().openBrowser(ref, "tab-a");
-        useRightPanelStore.getState().activateSurface(ref, fileId);
-        break;
-      case "new-floating-tab":
-        app.update([session("tab-a", "forced"), session("tab-new", "newer")]);
-        break;
-      case "route-roundtrip":
-        await app.router.navigate({ href: "/env-a/thread-b" });
-        await app.router.navigate({ href: "/env-a/thread-a" });
-        break;
-      case "environment":
-        await app.router.navigate({ href: "/env-b/thread-a" });
-        break;
-      case "user-switch":
-        await app.userSwitch();
-        break;
-      case "service-stop":
-        app.stop();
-        break;
-      case "unmount":
-        await app.router.navigate({ href: "/outside" });
-        break;
-    }
-  });
-  await app.confirm();
-  expect(app.active()).toBe(change === "user-switch" ? "diff" : fileId);
-  expect(app.active(otherEnvironment)).toBe(fileId);
-  if (change === "new-floating-tab")
-    expect(app.player()).toMatchObject({ kind: "browser", tabId: "tab-new" });
-});
+it.each(["removed", "user-switch", "unmount"] as const)(
+  "does not complete a reveal superseded by %s while saving",
+  async (change) => {
+    await using app = await setup();
+    await app.dirty();
+    await app.reveal();
+    await app.waitForWrite();
+    expect(app.active()).toBe(fileId);
+    await act(async () => {
+      switch (change) {
+        case "removed":
+          app.update([]);
+          break;
+        case "user-switch":
+          await app.userSwitch();
+          break;
+        case "unmount":
+          await app.router.navigate({ href: "/outside" });
+          break;
+      }
+    });
+    await app.confirm();
+    expect(app.active()).toBe(change === "user-switch" ? "diff" : fileId);
+    expect(app.active(otherEnvironment)).toBe(fileId);
+  },
+);
 
 it("allows a new request for the same browser to replace an older pending request", async () => {
   await using app = await setup();

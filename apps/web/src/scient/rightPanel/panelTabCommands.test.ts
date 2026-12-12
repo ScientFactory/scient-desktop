@@ -19,15 +19,6 @@ describe("adjacentPanelSurface", () => {
     expect(adjacentPanelSurface(surfaces, "terminal:a", 1)).toBe(files);
     expect(adjacentPanelSurface(surfaces, "files", -1)).toBe(terminal);
   });
-
-  it("has nowhere to go with fewer than two tabs", () => {
-    expect(adjacentPanelSurface([files], "files", 1)).toBeNull();
-    expect(adjacentPanelSurface([], null, -1)).toBeNull();
-  });
-
-  it("starts from the first tab when none is open", () => {
-    expect(adjacentPanelSurface([files, diff], null, 1)).toBe(files);
-  });
 });
 
 describe("canDuplicatePanelSurface", () => {

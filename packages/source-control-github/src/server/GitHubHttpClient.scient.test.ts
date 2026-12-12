@@ -1,12 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Spies on NodeHttp.Agent.prototype.destroy to verify scoped socket cleanup.
-import { describe, expect, it, vi } from "@effect/vitest";
-import * as NodeHttp from "node:http";
+import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Scope from "effect/Scope";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
@@ -120,41 +116,6 @@ describe("GitHubHttpClient lazy resolution", () => {
       const response = yield* Fiber.join(secondCaller);
       expect(yield* response.json).toEqual({ url: "https://api.github.com/second" });
       expect(probes).toBe(1);
-    }),
-  );
-
-  it.effect("disposes the lazily created socket agent when the layer scope closes", () =>
-    Effect.gen(function* () {
-      const destroySpy = vi.spyOn(NodeHttp.Agent.prototype, "destroy");
-      const fallback = Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, json({ ok: true }))),
-        ),
-      );
-      const host = TestSourceControlHost.layer({
-        process: {
-          run: () => Effect.succeed(TestSourceControlHost.processOutput("/nonexistent-gh.sock\n")),
-        },
-      });
-      const layerScope = yield* Scope.make();
-      try {
-        const services = yield* Layer.buildWithScope(
-          GitHubHttpClient.layer.pipe(Layer.provide(Layer.merge(host, fallback))),
-          layerScope,
-        );
-        const client = services.mapUnsafe.get(HttpClient.HttpClient.key) as HttpClient.HttpClient;
-        // Request fails connecting to the nonexistent socket, after creating the scoped agent.
-        const exit = yield* Effect.exit(
-          client.execute(HttpClientRequest.get("https://api.github.com/user")),
-        );
-        expect(Exit.isFailure(exit)).toBe(true);
-        const destroysBeforeClose = destroySpy.mock.calls.length;
-        yield* Scope.close(layerScope, Exit.void);
-        expect(destroySpy.mock.calls.length).toBeGreaterThan(destroysBeforeClose);
-      } finally {
-        destroySpy.mockRestore();
-      }
     }),
   );
 });

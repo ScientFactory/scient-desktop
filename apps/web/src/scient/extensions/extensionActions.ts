@@ -31,6 +31,8 @@ import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { observeCredentialRepair } from "../analytics/accountBrowserAnalytics";
+import { connectorRepairPrompt, openingOutcome } from "../accounts/credentialRepair";
 import { commandFailureMessage } from "./ExtensionsFeedback";
 import { useExtensionsEnvironment } from "./ExtensionsPage";
 import {
@@ -94,6 +96,8 @@ export interface ConnectorActionsState extends ItemActionsState {
   readonly undo: () => Promise<void>;
   /** Local connectors: saves it as an .mcpb file to share. */
   readonly exportBundle: () => Promise<void>;
+  /** Saves the same-origin address a Test reported it moved to; the server checks it again. */
+  readonly saveAddress: (url: string) => Promise<void>;
 }
 
 export interface PluginActionsState extends ItemActionsState {
@@ -206,9 +210,11 @@ async function confirmDestructive(message: string): Promise<boolean> {
 }
 
 export function useConnectorActions(connector: ConnectorSummary): ConnectorActionsState {
-  const { environmentId, callbackOrigin } = useExtensionsEnvironment();
+  const { environmentId, callbackOrigin, inventory } = useExtensionsEnvironment();
   const connectorId = connector.connectorId;
   const lock = useActionLock(connectorItem(connectorId));
+  // SCIENT-FORK: Decision 9 (2026-12-07): a server that lists removals keeps them for Undo.
+  const keepsRemoval = connector.local !== undefined || inventory?.removed !== undefined;
   const update = useAtomCommand(updateConnector, { reportFailure: true });
   const remove = useAtomCommand(removeConnector, { reportFailure: true });
   const undoChange = useAtomCommand(undoConnector, { reportFailure: true });
@@ -242,18 +248,24 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
     canSignIn: !lock.locked && callbackOrigin !== null,
     signIn: async () => {
       if (callbackOrigin === null) return;
-      await lock.signIn(
-        "sign-in",
-        async () => {
-          const result = await startSignIn({
-            environmentId,
-            input: { connectorId, callbackOrigin },
-          });
-          lock.setError(commandFailureMessage(result));
-          return result._tag === "Success" ? result.value.authorizationUrl : null;
-        },
-        connector.updatedAt,
-      );
+      const start = () =>
+        lock.signIn(
+          "sign-in",
+          async () => {
+            const result = await startSignIn({
+              environmentId,
+              input: { connectorId, callbackOrigin },
+            });
+            lock.setError(commandFailureMessage(result));
+            return result._tag === "Success" ? result.value.authorizationUrl : null;
+          },
+          connector.updatedAt,
+        );
+      // A locked item starts nothing, so only an unlocked one answers the prompt.
+      const repair = lock.locked ? undefined : connectorRepairPrompt(connector, "connector_card");
+      await (repair
+        ? observeCredentialRepair(environmentId, repair, "reconnect", start, openingOutcome)
+        : start());
     },
     test: async () => {
       const identity = toolsIdentity;
@@ -277,8 +289,8 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
       lock.run("availability", () => update({ environmentId, input: { connectorId, agents } })),
     remove: async () => {
       if (lock.locked) return false;
-      // A local connector is kept for Undo; a remote one's stored sign-in or key is deleted.
-      if (connector.local !== undefined) {
+      // Kept for Undo for 30 days; an older server deletes a remote one's sign-in or key at once.
+      if (keepsRemoval) {
         const removed = await lock.run("remove", () =>
           remove({ environmentId, input: { connectorId } }),
         );
@@ -288,7 +300,16 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
           title: m(msg`Removed ${{ name: connector.displayName }}`),
           actionProps: {
             children: m(msg("Undo")),
-            onClick: () => void undoChange({ environmentId, input: { connectorId } }),
+            onClick: () =>
+              void undoChange({ environmentId, input: { connectorId } }).then((result) => {
+                const message = commandFailureMessage(result);
+                if (message === null) return;
+                toastManager.add({
+                  type: "error",
+                  title: m(msg`Couldn't bring back ${{ name: connector.displayName }}`),
+                  description: message,
+                });
+              }),
           },
         });
         return true;
@@ -316,7 +337,27 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
       if (exported?._tag === "Success")
         downloadFile(exported.value.fileName, exported.value.base64);
     },
+    saveAddress: async (url: string) => {
+      const saved = await lock.run("move", () =>
+        update({ environmentId, input: { connectorId, url } }),
+      );
+      if (saved?._tag === "Success") setTested(null);
+    },
   };
+}
+
+/**
+ * Whether this connection can add servers to the environment's settings: the same permission and
+ * stale-change check as changing one, and no policy locking the whole list.
+ */
+export function useCanAddSettingsServer(): boolean {
+  const { environmentId } = useExtensionsEnvironment();
+  const config = useEnvironment(environmentId)?.serverConfig;
+  return (
+    useEnvironmentScope(environmentId, AuthProvidersManageScope) &&
+    config?.mcpServersExpected === true &&
+    config.managedPolicy?.lockedSettings.includes("mcpServers") !== true
+  );
 }
 
 /** Changes one server in the environment's settings, only while it is still `server`. */

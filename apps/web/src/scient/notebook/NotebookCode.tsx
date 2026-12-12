@@ -69,7 +69,7 @@ export function NotebookCodeHeader(props: {
   return (
     <div
       className={cn(
-        "scient-markdown-code-header flex min-h-7 items-center justify-between gap-1.5 pt-1.5 pr-1.5 pl-3 select-none",
+        "scient-markdown-code-header flex min-h-7 items-center justify-between gap-1.5 pt-1.5 pe-1.5 ps-3 select-none",
         folded ? "pb-1.5" : "pb-0",
       )}
     >
@@ -81,7 +81,7 @@ export function NotebookCodeHeader(props: {
           aria-expanded={!folded}
           className={cn(
             labelClass,
-            "-ml-1.5 rounded-sm px-1.5 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
+            "-ms-1.5 rounded-sm px-1.5 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none",
           )}
           onClick={(event) => {
             event.stopPropagation();
@@ -168,6 +168,19 @@ function textOffsetAt(root: HTMLElement, x: number, y: number): number | "end" {
   return "end";
 }
 
+function renderSpans(spans: ReadonlyArray<HighlightedCodeSpan>): ReactNode[] {
+  return spans.map((span, index) =>
+    span.className === "" ? (
+      span.text
+    ) : (
+      // oxlint-disable-next-line react/no-array-index-key -- spans are the text in order and have no identity.
+      <span key={index} className={span.className}>
+        {span.text}
+      </span>
+    ),
+  );
+}
+
 /** A cell's code without an editor. It lays out exactly like one, so opening never moves it. */
 export function NotebookCodeSource(props: {
   readonly source: string;
@@ -216,24 +229,13 @@ export function NotebookCodeSource(props: {
               data-line={line.number}
               data-line-start={line.startOffset}
               className={cn(
-                "grid gap-x-2.5 before:content-[attr(data-line)] before:text-right before:font-mono before:text-[11px] before:leading-5 before:text-muted-foreground/65 before:tabular-nums before:select-none",
+                "grid gap-x-2.5 before:content-[attr(data-line)] before:text-end before:font-mono before:text-[11px] before:leading-5 before:text-muted-foreground/65 before:tabular-nums before:select-none",
                 wrapped
                   ? "grid-cols-[2rem_minmax(0,1fr)]"
-                  : "grid-cols-[2rem_max-content] before:sticky before:left-0 before:bg-(--markdown-code-block-background)",
+                  : "grid-cols-[2rem_max-content] before:sticky before:start-0 before:bg-(--markdown-code-block-background)",
               )}
             >
-              <span className="min-h-5 min-w-0">
-                {line.spans.map((span, index) =>
-                  span.className === "" ? (
-                    span.text
-                  ) : (
-                    // oxlint-disable-next-line react/no-array-index-key -- spans are the text in order and have no identity.
-                    <span key={index} className={span.className}>
-                      {span.text}
-                    </span>
-                  ),
-                )}
-              </span>
+              <span className="min-h-5 min-w-0">{renderSpans(line.spans)}</span>
             </span>
           ))}
         </span>
@@ -243,23 +245,12 @@ export function NotebookCodeSource(props: {
   return (
     <pre
       className={cn(
-        "min-w-0 py-[calc(--spacing(1)+4px)] pr-[calc(--spacing(1)+2px)] pl-[calc(--spacing(1)+6px)] font-mono text-[13px] leading-[1.4] wrap-anywhere whitespace-break-spaces",
+        "min-w-0 py-[calc(--spacing(1)+4px)] pe-[calc(--spacing(1)+2px)] ps-[calc(--spacing(1)+6px)] font-mono text-[13px] leading-[1.4] wrap-anywhere whitespace-break-spaces",
         editable && "cursor-text",
       )}
       onClick={editable ? editAt : undefined}
     >
-      {spans === null
-        ? source
-        : spans.map((span, index) =>
-            span.className === "" ? (
-              span.text
-            ) : (
-              // oxlint-disable-next-line react/no-array-index-key -- spans are the text in order and have no identity.
-              <span key={index} className={span.className}>
-                {span.text}
-              </span>
-            ),
-          )}
+      {spans === null ? source : renderSpans(spans)}
       {source === "" || source.endsWith("\n") ? "\n" : null}
     </pre>
   );

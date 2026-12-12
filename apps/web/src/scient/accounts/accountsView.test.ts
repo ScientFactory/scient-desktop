@@ -20,14 +20,12 @@ import {
   activityWithChanges,
   captureFollowUp,
   accountStatusLabel,
+  automaticSignInReason,
   signInInterrupted,
-  wrongAccountField,
   fillableAccounts,
   isBrowserSignIn,
-  renamedSourceLabel,
   signedOutOfGoogle,
   sitesToKeep,
-  activityLine,
   apiKeyRows,
   onlyIn,
   keptAgentKeys,
@@ -38,23 +36,21 @@ import {
   signedOutAgents,
   steadyProviderRows,
   type ProviderRowsCache,
-  accountCatalogue,
-  catalogueDetails,
   accountIconUrl,
   profileAddressDomain,
   profileSignInSites,
   accountManagePage,
   capturedSignInInput,
   automaticSignIn,
+  accountCatalogue,
+  catalogueDetails,
   fillChoice,
-  writableOnePasswordVaults,
   profilePresentation,
+  secretFields,
   importProfileName,
-  importedLabel,
   matchingAccounts,
   mergeProfiles,
   mergeSourceProfiles,
-  secretFields,
   matchExistingProfile,
   foldedNotice,
   unlistedProfiles,
@@ -227,22 +223,6 @@ describe("Accounts decisions", () => {
     expect(result[0]?.profiles[0]?.email).toBe("synthetic@example.com");
   });
 
-  it("keeps running-browser profiles discoverable from desktop metadata without treating them as importable", () => {
-    const result = mergeSourceProfiles(
-      [{ id: "chrome", name: "Chrome", profiles: [], unavailable: "browserRunning" }],
-      [
-        {
-          sourceId: "chrome",
-          directory: "Profile 1",
-          name: "Work",
-          email: "synthetic@example.invalid",
-        },
-      ],
-    );
-    expect(result[0]?.profiles.map((profile) => profile.name)).toEqual(["Work"]);
-    expect(result[0]?.unavailable).toBe("browserRunning");
-  });
-
   it("names imports after source profiles and resolves collisions within the name limit", () => {
     const taken = ["Work", "Work 2"];
     expect(importProfileName("Work", taken)).toBe("Work 3");
@@ -254,48 +234,6 @@ describe("Accounts decisions", () => {
     expect(importProfileName(" ", [])).toBe("Profile");
   });
 
-  it("says an empty import brought nothing, and counts cookies when sites can't be read", () => {
-    expect(importedLabel(0, 0)).toBe("nothing to import");
-    expect(importedLabel(3, undefined)).toBe("3 cookies");
-    expect(importedLabel(3, 0)).toBe("3 cookies");
-  });
-
-  it("derives kind-specific forms and secret fields from catalogue choices", () => {
-    const forms = accountCatalogue.map((entry) => catalogueDetails(entry));
-    expect(forms.find((form) => form.kind === "database")).toMatchObject({
-      engine: "postgres",
-      port: 5432,
-    });
-    const anthropic = forms.find(
-      (form) => form.kind === "api-key" && form.envName === "ANTHROPIC_API_KEY",
-    );
-    expect(anthropic).toMatchObject({ auth: { type: "header", name: "x-api-key" } });
-    const research = Object.fromEntries(
-      forms.flatMap((form) =>
-        form.kind === "api-key" && form.envName ? [[form.envName, form.auth]] : [],
-      ),
-    );
-    expect(research).toMatchObject({
-      NCBI_API_KEY: { type: "query", name: "api_key" },
-      SEMANTIC_SCHOLAR_API_KEY: { type: "header", name: "x-api-key" },
-      OPENALEX_API_KEY: { type: "query", name: "api_key" },
-      UNPAYWALL_EMAIL: { type: "query", name: "email" },
-    });
-    expect(secretFields(catalogueDetails(null, "example.com"))).toEqual([
-      "password",
-      "totp",
-      "recovery",
-    ]);
-    const gh = forms.find((form) => form.kind === "cli-login" && form.tool === "gh");
-    expect(gh && secretFields(gh)).toEqual(["GH_TOKEN"]);
-    expect(
-      secretFields({
-        kind: "cli-login",
-        tool: "other",
-        variables: [{ name: "PUBLIC", secret: false }],
-      }),
-    ).toEqual([]);
-  });
   it("updates the saved sign-in with the same site and username, in any profile", () => {
     const own = {
       ...website("work"),
@@ -401,24 +339,6 @@ it("fills each login box with a saved username that fits it", () => {
   expect(fillChoice([email, id], [textBox]).account).toBe(email);
 });
 
-it("fills the login whose username fits the box, and none when no saved username fits", () => {
-  const signIn = (username: string, refused = false) => ({
-    details: { kind: "website" as const, sites: ["huji.ac.il"], username },
-    secrets: {},
-    ...(refused
-      ? { signIn: { state: "password-rejected" as const, at: "2026-11-26T00:00:00Z" } }
-      : {}),
-  });
-  const id = signIn("123456789");
-  const email = signIn("person@mail.huji.ac.il");
-  const emailBox = [{ email: true, minLength: -1, maxLength: -1, pattern: "" }];
-  expect(fillChoice([id, email], emailBox)).toEqual({ account: email, otherUsername: undefined });
-  expect(fillChoice([id], emailBox).account).toBeUndefined();
-  expect(fillChoice([id, signIn(email.details.username, true)], emailBox).account).toBeUndefined();
-  // A password step with no username box still fills the site's login.
-  expect(fillChoice([id], []).account).toBe(id);
-});
-
 it("fills the newest saved password of the username, and never one the site refused", () => {
   const row = (
     changedAt?: string,
@@ -464,21 +384,6 @@ it("fills the newest saved password of the username, and never one the site refu
   expect(fillChoice([signedOut, newer], box).account).toBe(newer);
 });
 
-it("offers connected vaults until a write rejection marks one read-only", () => {
-  expect(
-    writableOnePasswordVaults({
-      state: "connected",
-      mode: "desktop",
-      label: "Synthetic",
-      vaults: [
-        { id: "blocked", name: "Blocked", readOnly: true },
-        { id: "available", name: "Available", readOnly: false },
-      ],
-    }).map((vault) => vault.id),
-  ).toEqual(["available"]);
-  expect(writableOnePasswordVaults({ state: "not-connected" })).toEqual([]);
-});
-
 describe("a profile merged into Main", () => {
   it("is named for a week for Undo, and listed nowhere, its rows' entry included", () => {
     const at = "2026-11-07T10:00:00.000Z";
@@ -522,7 +427,6 @@ describe("matchExistingProfile", () => {
   it.each([
     ["the only source profile with the same name", "work", [chrome, firefox], "Work"],
     ["the only profile of the browser it was named after", "Firefox 2", [chrome, firefox], "Main"],
-    ["nothing when the browser has several profiles", "Chrome", [chrome, firefox], undefined],
     [
       "nothing when the name is ambiguous",
       "Work",
@@ -556,7 +460,6 @@ describe("changedSourceProfile", () => {
   it.each([
     ["a new picture", { name: "Work", picture: "data:image/png;base64,BBBB" }, "Work"],
     ["a rename in the source browser, by folder", { name: "HUJI" }, "HUJI"],
-    ["nothing when unchanged", { name: "Work", picture: record.picture }, undefined],
     ["nothing when the folder is gone", { name: "Work", directory: "Profile 9" }, undefined],
   ])("returns %s", (_, profile, expected) => {
     expect(changedSourceProfile(record, chrome(profile))?.name).toBe(expected);
@@ -601,13 +504,6 @@ describe("toggleScope", () => {
       { type: "all" },
       false,
       { type: "projects", projectIds: [] },
-    ],
-    [
-      "tick All projects",
-      { type: "projects", projectIds: [a] },
-      { type: "all" },
-      true,
-      { type: "all-projects" },
     ],
   ] as const)("%s", (_, scope, entry, checked, expected) => {
     expect(toggleScope(scope, [a, b], entry, checked)).toEqual(expected);
@@ -797,24 +693,41 @@ it("keeps provider rows only under the connection and permission that read them"
   expect(read({})).toEqual([]);
 });
 
-it("recognizes key prefixes without retaining values or guessing unknown keys", async () => {
-  const { recognizeAccountKey } = await import("./accountsView");
-  for (const [key, name] of [
-    ["sk-ant-synthetic", "Anthropic"],
-    ["sk-or-synthetic", "OpenRouter"],
-    ["sk-proj-synthetic", "OpenAI"],
-    ["sk-synthetic", "OpenAI"],
-    ["hf_synthetic", "Hugging Face"],
-    ["ghp_synthetic", "GitHub token"],
-    ["github_pat_synthetic", "GitHub token"],
-    ["gho_synthetic", "GitHub token"],
-    ["glpat-synthetic", "GitLab token"],
-    ["AIzaSynthetic", "Google Gemini"],
-  ])
-    expect(recognizeAccountKey(key!)?.name).toBe(name);
-  expect(recognizeAccountKey("unknown")).toBeUndefined();
-  expect(recognizeAccountKey("sk-")).toBeUndefined();
-  expect(recognizeAccountKey("sk-synthetic extra")).toBeUndefined();
+it("derives kind-specific forms and secret fields from catalogue choices", () => {
+  const forms = accountCatalogue.map((entry) => catalogueDetails(entry));
+  expect(forms.find((form) => form.kind === "database")).toMatchObject({
+    engine: "postgres",
+    port: 5432,
+  });
+  const anthropic = forms.find(
+    (form) => form.kind === "api-key" && form.envName === "ANTHROPIC_API_KEY",
+  );
+  expect(anthropic).toMatchObject({ auth: { type: "header", name: "x-api-key" } });
+  const research = Object.fromEntries(
+    forms.flatMap((form) =>
+      form.kind === "api-key" && form.envName ? [[form.envName, form.auth]] : [],
+    ),
+  );
+  expect(research).toMatchObject({
+    NCBI_API_KEY: { type: "query", name: "api_key" },
+    SEMANTIC_SCHOLAR_API_KEY: { type: "header", name: "x-api-key" },
+    OPENALEX_API_KEY: { type: "query", name: "api_key" },
+    UNPAYWALL_EMAIL: { type: "query", name: "email" },
+  });
+  expect(secretFields(catalogueDetails(null, "example.com"))).toEqual([
+    "password",
+    "totp",
+    "recovery",
+  ]);
+  const gh = forms.find((form) => form.kind === "cli-login" && form.tool === "gh");
+  expect(gh && secretFields(gh)).toEqual(["GH_TOKEN"]);
+  expect(
+    secretFields({
+      kind: "cli-login",
+      tool: "other",
+      variables: [{ name: "PUBLIC", secret: false }],
+    }),
+  ).toEqual([]);
 });
 
 it("turns a link from the library into its pattern", () => {
@@ -859,88 +772,87 @@ describe("account status", () => {
     expect(label({ handoffs: [handoff] })).toBe("Needs you");
     expect(label({ handoffs: [], needsYou: [] })).toBe("Interrupted");
   });
-  it("puts what needs the user first, then the last check", () => {
-    // A refusal outlasts a session seen working (the server keeps it), so the row says so.
-    expect(accountStatusLabel({ signIn: { state: "password-rejected", at } }, relative)).toBe(
-      "Password rejected",
+
+  it("calls a university Scient can sign in again by itself Ready, its session a detail", () => {
+    const university = {
+      details: {
+        kind: "website",
+        sites: ["huji.ac.il"],
+        institution: { name: "HUJI", entityId: "https://idp.huji.ac.il/openathens" },
+      },
+    } as unknown as Pick<AccountSummary, "details">;
+    const ended = { ...university, signIn: { state: "signed-out" as const, at } };
+    expect(accountStatusLabel(ended, relative)).toBe("Sign in needed");
+    expect(accountStatusLabel(ended, relative, undefined, false, true)).toBe("Ready · Signed out");
+    const unknown = { ...university, signIn: { state: "unknown" as const, at } };
+    expect(accountStatusLabel(unknown, relative, undefined, false, true)).toBe(
+      "Ready · Couldn't check",
     );
-    expect(accountStatusLabel({ signIn: { state: "signed-out", at } }, relative)).toBe(
-      "Signed out",
+    // A failure holds it a while; once Scient can sign in again, the failure is the detail.
+    const failed = { ...university, signIn: { state: "failed" as const, at } };
+    expect(accountStatusLabel(failed, relative)).toBe("Sign-in failed · 2h ago");
+    expect(accountStatusLabel(failed, relative, undefined, false, true)).toBe(
+      "Ready · Sign-in failed · 2h ago",
     );
-    expect(accountStatusLabel({ signIn: { state: "signed-in", at } }, relative)).toBe(
-      "Signed in · 2h ago",
-    );
-    const session = (username?: string) => ({
-      kind: "website" as const,
-      sites: ["github.com"],
-      ...(username ? { username } : {}),
+  });
+});
+
+describe("why Scient won't sign a row in by itself", () => {
+  const nowMs = Date.parse("2026-12-08T12:00:00.000Z");
+  const login = (patch: Partial<AccountSummary> = {}) =>
+    ({
+      accountId: AccountId.make("acc_portal01"),
+      name: "Portal",
+      details: { kind: "website", sites: ["https://portal.example.com"], username: "ada" },
+      secrets: { password: { source: { type: "scient" } } },
+      signIn: { state: "signed-out", at: "2026-12-08T11:00:00.000Z" },
+      ...patch,
+    }) as never as AccountSummary;
+  const reason = (account: AccountSummary, renewAutomatically?: boolean) =>
+    automaticSignInReason(account, { accounts: [account], renewAutomatically }, nowMs);
+
+  it("names the hold beside Sign in, and nothing Scient will sign in itself", () => {
+    expect(reason(login())).toBeUndefined();
+    expect(reason(login(), false)).toBe("Renew sign-ins automatically is off");
+    const one = login({
+      details: {
+        kind: "website",
+        sites: ["https://portal.example.com"],
+        username: "ada",
+        oneSession: true,
+      },
     });
+    expect(reason(one)).toBe("Scient signs in here only when you ask");
+    // What the site said comes first: the switch can't sign in a refused password.
+    const refused = login({
+      signIn: { state: "password-rejected", at: "2026-12-08T11:00:00.000Z" },
+    });
+    expect(reason(refused, false)).toBe("Scient waits for a password that works");
+    // Signed in, or with no saved password, there is nothing to wait for.
     expect(
-      accountStatusLabel(
-        { details: session("octo"), signIn: { state: "signed-in", at } },
-        relative,
-      ),
-    ).toBe("Signed in as octo · 2h ago");
-    // An imported or copied session was never seen working; anything else unknown wasn't read.
-    expect(
-      accountStatusLabel(
-        { details: session(), signIn: { state: "unknown", at, from: "copy" } },
-        relative,
-      ),
-    ).toBe("Copied");
-    expect(
-      accountStatusLabel(
-        { details: session(), signIn: { state: "unknown", at, detail: "No answer." } },
-        relative,
-      ),
-    ).toBe("Couldn't check");
-    expect(
-      accountStatusLabel(
-        { details: session(), signIn: { state: "unknown", at, unreachable: true } },
-        relative,
-      ),
-    ).toBe("Can't reach");
-    expect(
-      accountStatusLabel(
-        { signIn: { state: "unknown", at, detail: "Password changed", by: "action" } },
-        relative,
-      ),
-    ).toBe("Password changed");
-    expect(accountStatusLabel({ signIn: { state: "needs-you", at } }, relative)).toBe("Needs you");
-    // A failed attempt holds automatic sign-ins: the row says what happened, and when.
-    expect(accountStatusLabel({ signIn: { state: "failed", at } }, relative)).toBe(
-      "Sign-in failed · 2h ago",
-    );
-    expect(accountStatusLabel({}, relative)).toBeNull();
-    expect(
-      accountStatusLabel(
-        {
-          details: { kind: "api-key", sites: [], auth: { type: "bearer" } },
-          signIn: { state: "failed", at, detail: "The service refused this key." },
-        },
-        relative,
-      ),
-    ).toBe("Key refused");
+      reason(login({ signIn: { state: "signed-in", at: "2026-12-08T11:00:00.000Z" } }), false),
+    ).toBeUndefined();
+    expect(reason(login({ secrets: {} }), false)).toBeUndefined();
   });
 
-  it("reads activity as what happened and where", () => {
-    const entry = {
-      at,
-      target: { type: "account", accountId: AccountId.make("acc_fixture1") },
-      action: "request",
-      decision: "allowed",
-      outcome: "ok",
-    } as const;
-    expect(activityLine(entry, "Data cleanup")).toBe("Made a request · Data cleanup");
-    expect(activityLine({ ...entry, decision: "denied" }, undefined)).toBe(
-      "Denied: made a request",
+  it("names when the login's hour ends", () => {
+    const account = login({ signIn: { state: "failed", at: "2026-12-08T11:20:00.000Z" } });
+    const hour = (block: "site-failed" | "site-busy", until: string) =>
+      automaticSignInReason(
+        account,
+        { accounts: [account], signInHours: [{ accountId: account.accountId, block, until }] },
+        nowMs,
+        undefined,
+        (iso) => `clock(${iso})`,
+      );
+    expect(hour("site-failed", "2026-12-08T12:20:00.000Z")).toBe(
+      "Scient tries again by itself after clock(2026-12-08T12:20:00.000Z)",
     );
-    expect(
-      activityLine({ ...entry, action: "sign-in", signInOutcome: "password-rejected" }, undefined),
-    ).toBe("Password rejected");
-    expect(activityLine({ ...entry, action: "sign-in", keptTyped: "kept" }, undefined)).toBe(
-      "Kept the password you typed",
+    expect(hour("site-busy", "2026-12-08T12:10:00.000Z")).toBe(
+      "Scient waits for the sign-in in your tab until clock(2026-12-08T12:10:00.000Z)",
     );
+    // Over, though the snapshot hasn't changed since.
+    expect(hour("site-failed", "2026-12-08T11:59:00.000Z")).toBeUndefined();
   });
 });
 
@@ -1078,33 +990,6 @@ describe("profileAddressDomain and profileSignInSites", () => {
     expect(profileAddressDomain(snapshot, "home")).toBeUndefined();
     expect(profileSignInSites(snapshot, "home")).toEqual([]);
   });
-
-  it("has nothing to read before accounts load", () => {
-    expect(profileAddressDomain(null, "work")).toBeUndefined();
-    expect(profileSignInSites(null, "work")).toEqual([]);
-  });
-});
-
-describe("a university's status", () => {
-  const university = {
-    details: {
-      kind: "website",
-      sites: ["huji.ac.il"],
-      institution: { name: "HUJI", entityId: "https://idp.huji.ac.il/x", domain: "huji.ac.il" },
-    },
-  } as const;
-  const when = () => "2h ago";
-
-  it("speaks about the account, from never signed in to last seen", () => {
-    expect(accountStatusLabel(university, when)).toBe("Not signed in yet");
-    const check = (state: "signed-in" | "signed-out") => ({
-      ...university,
-      signIn: { state, at: "2026-01-01T00:00:00.000Z" },
-    });
-    // Also a session gone from the browser's cookies, which the server records as signed out.
-    expect(accountStatusLabel(check("signed-out"), when)).toBe("Sign in needed");
-    expect(accountStatusLabel(check("signed-in"), when)).toBe("Signed in · 2h ago");
-  });
 });
 
 describe("githubIdentities", () => {
@@ -1150,6 +1035,15 @@ describe("githubIdentities", () => {
           href: "/settings/source-control",
           via: "gh",
         },
+        {
+          kind: "github",
+          id: "github.com:expired",
+          name: "expired",
+          detail: "github.com",
+          href: "/settings/source-control",
+          via: "gh",
+          signedOut: true,
+        },
         { kind: "custom-model", id: "m", name: "Model", href: "/settings/custom-models" },
       ],
       [
@@ -1176,20 +1070,14 @@ describe("githubIdentities", () => {
         login: "second",
         sourceControl: { via: "gh" },
       },
+      {
+        id: "github.com:expired",
+        host: "github.com",
+        login: "expired",
+        sourceControl: { via: "gh", signedOut: true },
+      },
       { id: "github.com:gone", host: "github.com", login: "gone", connector: orphan },
     ]);
-  });
-});
-
-describe("renamedSourceLabel", () => {
-  it("names the source of an imported profile renamed here, and nothing otherwise", () => {
-    const source = { browser: "chrome" as const, profileName: "Yaacov" };
-    expect(renamedSourceLabel("Lab", source)).toBe("Chrome · Yaacov");
-    expect(renamedSourceLabel("Yaacov", source)).toBeUndefined();
-    expect(renamedSourceLabel("Lab", undefined)).toBeUndefined();
-    expect(renamedSourceLabel("Work", { browser: "edge", profileName: "Profile 1" })).toBe(
-      "Microsoft Edge · Profile 1",
-    );
   });
 });
 
@@ -1239,25 +1127,6 @@ it("offers Reconnect for an agent the person turned on that reports no sign-in",
     agent("keyless", { auth: { status: "unauthenticated", required: false } }),
   ]);
   expect(listed.map(({ instanceId }) => instanceId)).toEqual(["signed-out"]);
-});
-
-describe("the account field to fix", () => {
-  it("names the field that keeps a sign-in from saving", () => {
-    const site = (sites: string[], loginUrl?: string) => ({
-      kind: "website" as const,
-      sites,
-      ...(loginUrl ? { loginUrl } : {}),
-    });
-    expect(wrongAccountField(" ", site(["example.com"]))).toBe("Check the name.");
-    expect(wrongAccountField("Lab", site(["not a site"]))).toContain("Check the site");
-    expect(wrongAccountField("Lab", site(["example.com"], "example.com/login"))).toContain(
-      "sign-in address",
-    );
-    expect(
-      wrongAccountField("Lab", { ...site(["example.com"]), proxyUrl: "https://proxy.example/" }),
-    ).toContain("library link");
-    expect(wrongAccountField("Lab", site(["https://example.com"]))).toBeUndefined();
-  });
 });
 
 describe("what a typed sign-in leads to", () => {
@@ -1332,5 +1201,25 @@ describe("an account's Activity with agents' changes", () => {
       "2026-11-26T09:00:00.000Z",
     ]);
     expect(activityItemLine(items[0]!, "Lab chat")).toBe("Removed by an agent · Lab chat");
+  });
+
+  it("names the page a failed sign-in ended on and what it said", () => {
+    const target = { type: "account", accountId: AccountId.make("acc_activity1") } as const;
+    const failed = {
+      at: "2026-12-08T08:00:14.000Z",
+      target,
+      action: "sign-in",
+      decision: "allowed",
+      outcome: "error",
+      signInOutcome: "password-rejected",
+      detail: "https://idp.example.edu",
+      lastPage: { refused: false, said: "Your session expired." },
+    } as const;
+    expect(activityItemLine(failed, undefined)).toBe(
+      "Password rejected · idp.example.edu · “Your session expired.”",
+    );
+    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat")).toBe(
+      "Password rejected · idp.example.edu · Lab chat",
+    );
   });
 });

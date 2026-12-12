@@ -38,8 +38,8 @@ describe("effective provider skill inventory", () => {
     expect(result[1]).toMatchObject({ name: "review", path: expect.stringMatching(/^scient:/u) });
   });
 
-  it("lets provider-native skills win collisions and exposes reviewed MCP transports", () => {
-    const native = [{ name: "review", path: "/native", enabled: false }];
+  it("lets enabled provider-native skills win collisions and exposes reviewed MCP transports", () => {
+    const native = [{ name: "review", path: "/native", enabled: true }];
     expect(
       mergeEffectiveProviderSkills({
         provider: ProviderDriverKind.make("codex"),
@@ -47,6 +47,25 @@ describe("effective provider skill inventory", () => {
         inventory,
       }),
     ).toEqual(native);
+    // A native skill the provider has off does not take the name.
+    const off = [{ ...native[0]!, enabled: false }];
+    expect(
+      mergeEffectiveProviderSkills({
+        provider: ProviderDriverKind.make("codex"),
+        providerSkills: off,
+        inventory,
+      }).map((skill) => skill.path),
+    ).toEqual(["/native", expect.stringMatching(/^scient:/u)]);
+    // A turned-off name leaves the menu, native and Scient alike.
+    expect(
+      mergeEffectiveProviderSkills({
+        provider: ProviderDriverKind.make("codex"),
+        providerSkills: native,
+        inventory,
+        disabledSkills: ["REVIEW"],
+        nativeSkillNames: [],
+      }),
+    ).toEqual([]);
     for (const provider of ["antigravity", "cursor"] as const) {
       expect(
         mergeEffectiveProviderSkills({

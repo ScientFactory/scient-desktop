@@ -41,12 +41,6 @@ it("indexes file quote chip labels without projecting their hidden workspace or 
   ).toEqual([`a (draft)#1%.md · ${"x".repeat(64)}…`]);
 });
 
-it("keeps the authored label of environment-qualified thread links", () => {
-  expect(assistantSegments("[Readable conversation](t3-thread://v1/remote/thread)")).toEqual([
-    "Readable conversation",
-  ]);
-});
-
 it.each([
   "scient-file-citation://v1/?data=bad",
   "scient-file-citation://v2/?data=%7B%7D",

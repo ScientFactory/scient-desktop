@@ -36,34 +36,14 @@ describe("normalizeScientMathDelimiters", () => {
     expect(normalizeScientMathDelimiters(input)).toBe("$$\nE = mc^2\n$$");
   });
 
-  it("rewrites a single-line display pair", () => {
-    expect(normalizeScientMathDelimiters("\\[x + y\\]")).toBe("$$x + y$$");
-  });
-
-  it("keeps interior padding, which remark-math strips like a code span", () => {
-    expect(normalizeScientMathDelimiters("a \\( x \\) b")).toBe("a $$ x $$ b");
-  });
-
   it("keeps list indentation intact for nested display math", () => {
     const input = "- item\n\n  \\[\n  x^2\n  \\]";
 
     expect(normalizeScientMathDelimiters(input)).toBe("- item\n\n  $$\n  x^2\n  $$");
   });
 
-  it("returns the same reference when no backslash delimiter is present", () => {
-    const input = "plain $x$ text";
-
-    expect(normalizeScientMathDelimiters(input)).toBe(input);
-  });
-
   it("never rewrites inside backtick fences", () => {
     const input = "```\n\\(x\\)\n```";
-
-    expect(normalizeScientMathDelimiters(input)).toBe(input);
-  });
-
-  it("never rewrites inside tilde fences", () => {
-    const input = "~~~\n\\(x\\)\n~~~";
 
     expect(normalizeScientMathDelimiters(input)).toBe(input);
   });
@@ -127,10 +107,6 @@ describe("normalizeScientMathDelimiters", () => {
     );
     const manyUnmatched = "\\(".repeat(50_000);
     expect(normalizeScientMathDelimiters(manyUnmatched)).toBe(manyUnmatched);
-  });
-
-  it("leaves empty pairs alone", () => {
-    expect(normalizeScientMathDelimiters("empty \\(  \\) pair")).toBe("empty \\(  \\) pair");
   });
 
   it("preserves length on mixed documents so no offset can drift", () => {

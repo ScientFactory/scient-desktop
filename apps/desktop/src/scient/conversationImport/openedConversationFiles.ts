@@ -30,6 +30,7 @@ import * as Electron from "electron";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import { conversationFilePathsFromArgv } from "./conversationFileArguments.ts";
+import { matchesIdentity } from "./localConversationPreview.ts";
 import { reviewOpenedConversation, type ReviewedFileIdentity } from "./reviewOpenedConversation.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import { makeIpcMethod } from "../../ipc/DesktopIpc.ts";
@@ -97,14 +98,7 @@ export async function registerOpenedConversationFile(
   if (!path.toLowerCase().endsWith(SCIC_FILE_EXTENSION)) return false;
   const stat = await NodeFS.promises.stat(path, { bigint: true }).catch(() => null);
   if (stat === null || !stat.isFile()) return false;
-  if (
-    expected &&
-    (stat.dev.toString() !== expected.dev ||
-      stat.ino.toString() !== expected.ino ||
-      stat.size.toString() !== expected.size ||
-      stat.mtimeNs.toString() !== expected.mtimeNs)
-  )
-    return false;
+  if (expected && !matchesIdentity(stat, expected)) return false;
   for (const [token, file] of waiting) {
     if (file.path === path) waiting.delete(token);
   }
@@ -596,13 +590,7 @@ export async function installApprovedConversationFileHandoff(
       throw new Error("Invalid conversation file handoff.");
     }
     const stat = await NodeFS.promises.lstat(file.path, { bigint: true });
-    if (
-      !stat.isFile() ||
-      stat.dev.toString() !== file.identity.dev ||
-      stat.ino.toString() !== file.identity.ino ||
-      stat.size.toString() !== file.identity.size ||
-      stat.mtimeNs.toString() !== file.identity.mtimeNs
-    ) {
+    if (!stat.isFile() || !matchesIdentity(stat, file.identity)) {
       throw new Error(
         "The reviewed conversation changed during development startup. Open it again.",
       );

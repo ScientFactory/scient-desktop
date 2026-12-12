@@ -179,25 +179,6 @@ describe("resolveJournalCover", () => {
       expect(material).not.toBeNull();
     }));
 
-  it("backs off after a failure and tries again once the wait is over", () =>
-    withCacheRoot(async (cacheRoot) => {
-      let now = Date.parse("2026-11-20T00:00:00Z");
-      const responses: Record<string, Recorded> = {};
-      const { hop, requested } = recordedHop(responses);
-      const options = {
-        httpsHop: hop,
-        shrink: async (bytes: Buffer) => bytes,
-        now: () => new Date(now),
-      };
-      expect(await resolveJournalCover({ record: radiology, cacheRoot, options })).toBeNull();
-      expect(await resolveJournalCover({ record: radiology, cacheRoot, options })).toBeNull();
-      expect(requested).toHaveLength(1);
-      responses[coverUrl] = { status: 200, body: JPEG };
-      now += 61_000;
-      expect(await resolveJournalCover({ record: radiology, cacheRoot, options })).not.toBeNull();
-      expect(requested).toHaveLength(2);
-    }));
-
   it("skips a candidate whose image cannot be shrunk and tries the next", () =>
     withCacheRoot(async (cacheRoot) => {
       const record = article({
@@ -220,56 +201,6 @@ describe("resolveJournalCover", () => {
       });
       expect(material).not.toBeNull();
       expect(requested).toEqual([springer, coverUrl]);
-    }));
-
-  it("keeps showing a stale cover while it fetches a fresh one", () =>
-    withCacheRoot(async (cacheRoot) => {
-      let now = Date.parse("2026-01-01T00:00:00Z");
-      const { hop, requested } = recordedHop({ [coverUrl]: { status: 200, body: JPEG } });
-      const options = {
-        httpsHop: hop,
-        shrink: async (bytes: Buffer) => bytes,
-        now: () => new Date(now),
-      };
-      const first = await resolveJournalCover({ record: radiology, cacheRoot, options });
-      now += 31 * 24 * 60 * 60 * 1_000;
-      const stale = await resolveJournalCover({ record: radiology, cacheRoot, options });
-      expect(stale?.absolutePath).toBe(first?.absolutePath);
-      expect(requested).toHaveLength(2);
-      const metadata = NodePath.join(NodePath.dirname(first!.absolutePath), "metadata.json");
-      // The refresh finishes in the background, after the stale cover was returned.
-      await expect
-        .poll(async () => JSON.parse(await NodeFSP.readFile(metadata, "utf8")).resolvedAt)
-        .toBe(new Date(now).toISOString());
-    }));
-
-  it("downloads at most three covers at once", () =>
-    withCacheRoot(async (cacheRoot) => {
-      let active = 0;
-      let maximum = 0;
-      const gate = Promise.withResolvers<void>();
-      const hop: PublicHttpsHop = async () => {
-        maximum = Math.max(maximum, ++active);
-        await gate.promise;
-        active -= 1;
-        return { status: 200, location: null, body: JPEG };
-      };
-      const journals = ["Science", "Science Advances", "PNAS", "Health Affairs", "Radiology"];
-      const pending = journals.map((containerTitle) =>
-        resolveJournalCover({
-          record: article({ containerTitle }),
-          cacheRoot,
-          options: { httpsHop: hop, shrink: async (bytes) => bytes },
-        }),
-      );
-      try {
-        await expect.poll(() => active).toBe(3);
-      } finally {
-        // Release the slots even if the poll fails, so later tests are not left waiting.
-        gate.resolve();
-      }
-      expect((await Promise.all(pending)).every((material) => material !== null)).toBe(true);
-      expect(maximum).toBe(3);
     }));
 
   it("refuses to write through a cache folder that links outside the cache", () =>

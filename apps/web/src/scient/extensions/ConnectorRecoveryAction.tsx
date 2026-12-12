@@ -1,14 +1,20 @@
-import type { ConnectorId, EnvironmentId } from "@t3tools/contracts";
+import type { ConnectorId, ConnectorSummary, EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, type MouseEvent } from "react";
 
-import { InlineButton } from "../../components/ui/button";
+import { Button, InlineButton } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
 import { useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  observeCredentialRepair,
+  type CredentialRepairPrompt,
+  type CredentialRepairSurface,
+} from "../analytics/accountBrowserAnalytics";
+import { connectorRepairPrompt, openingOutcome } from "../accounts/credentialRepair";
 import { extensionsInventory, startConnectorSignIn } from "./extensionsState";
 import { callbackOriginOf } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
@@ -32,30 +38,52 @@ export function ConnectorSignInButton({
   environmentId,
   connectorId,
   displayName,
+  surface = "composer",
+  asButton = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connectorId: ConnectorId;
   readonly displayName: string;
+  readonly surface?: CredentialRepairSurface;
+  /** Among a settings row's buttons, rather than inline in a line of text. */
+  readonly asButton?: boolean;
 }) {
   const gt = useGT();
   const canSignIn = useAtomValue(startConnectorSignIn.permissionAtom(environmentId));
   const callbackOrigin = callbackOriginOf(useEnvironmentHttpBaseUrl(environmentId));
   const runSignIn = useAtomCommand(startConnectorSignIn, { reportFailure: false });
   const [busy, setBusy] = useState(false);
+  const connector = useEnvironmentQuery(
+    extensionsInventory({ environmentId, input: {} }),
+  ).data?.connectors.find((item) => item.connectorId === connectorId);
   if (!canSignIn || callbackOrigin === null) return null;
 
   const signIn = async () => {
     setBusy(true);
-    const opening = await openAuthorizationPage(async () => {
-      const result = await runSignIn({ environmentId, input: { connectorId, callbackOrigin } });
-      if (result._tag === "Success") return result.value.authorizationUrl;
-      toastManager.add({
-        type: "error",
-        title: gt`Couldn't start sign-in`,
-        description: formatEnvironmentQueryError(result.cause),
+    const open = () =>
+      openAuthorizationPage(async () => {
+        const result = await runSignIn({ environmentId, input: { connectorId, callbackOrigin } });
+        if (result._tag === "Success") return result.value.authorizationUrl;
+        toastManager.add({
+          type: "error",
+          title: gt`Couldn't start sign-in`,
+          description: formatEnvironmentQueryError(result.cause),
+        });
+        return null;
       });
-      return null;
-    }).finally(() => setBusy(false));
+    // Offered only for a connector that needs its sign-in: always a repair.
+    const repair: CredentialRepairPrompt = (connector &&
+      connectorRepairPrompt(connector, surface)) ?? {
+      surface,
+      credentialKind: "connector",
+    };
+    const opening = await observeCredentialRepair(
+      environmentId,
+      repair,
+      "reconnect",
+      open,
+      (opened) => openingOutcome(opened.outcome),
+    ).finally(() => setBusy(false));
     if (opening.outcome === "blocked") {
       toastManager.add({
         type: "warning",
@@ -64,27 +92,40 @@ export function ConnectorSignInButton({
     }
   };
 
-  return (
-    <InlineButton
-      aria-label={gt`Sign in to ${{ name: displayName }}`}
-      disabled={busy}
-      onClick={(event) => {
-        event.stopPropagation();
-        void signIn();
-      }}
-      onKeyDown={stopRowToggle}
-    >
-      {busy ? <T>Opening…</T> : <T>Sign in</T>}
-    </InlineButton>
-  );
+  const props = {
+    "aria-label": gt`Sign in to ${{ name: displayName }}`,
+    disabled: busy,
+    onClick: (event: MouseEvent<HTMLElement>) => {
+      event.stopPropagation();
+      void signIn();
+    },
+    onKeyDown: stopRowToggle,
+    children: busy ? <T>Opening…</T> : <T>Sign in</T>,
+  };
+  return asButton ? <Button size="xs" {...props} /> : <InlineButton {...props} />;
 }
 
 /** Opens the machine's installed connectors, where keys and availability are changed. */
-export function ManageConnectorsLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function ManageConnectorsLink({
+  environmentId,
+  asButton = false,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly asButton?: boolean;
+}) {
+  const link = {
+    to: "/settings/extensions/installed",
+    search: { machine: environmentId },
+  } as const;
+  if (asButton)
+    return (
+      <Button size="xs" variant="outline" render={<Link {...link} />}>
+        <T>Manage</T>
+      </Button>
+    );
   return (
     <Link
-      to="/settings/extensions/installed"
-      search={{ machine: environmentId }}
+      {...link}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={stopRowToggle}
       className="shrink-0 text-xs text-primary underline-offset-2 hover:underline"
@@ -92,6 +133,35 @@ export function ManageConnectorsLink({ environmentId }: { readonly environmentId
       <T>Manage</T>
     </Link>
   );
+}
+
+/** The repair a connector needs: its sign-in, or its page for a key or to turn it on. */
+function ConnectorRepair({
+  environmentId,
+  connector,
+  surface,
+  asButton = false,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly connector: ConnectorSummary;
+  readonly surface?: CredentialRepairSurface;
+  readonly asButton?: boolean;
+}) {
+  if (connector.enabled && connector.status === "needs-auth" && connector.auth.type === "oauth") {
+    return (
+      <ConnectorSignInButton
+        environmentId={environmentId}
+        connectorId={connector.connectorId}
+        displayName={connector.displayName}
+        asButton={asButton}
+        {...(surface ? { surface } : {})}
+      />
+    );
+  }
+  if (!connector.enabled || connector.status === "needs-credential") {
+    return <ManageConnectorsLink environmentId={environmentId} asButton={asButton} />;
+  }
+  return null;
 }
 
 /**
@@ -110,18 +180,26 @@ export function ConnectorRecoveryAction({
   const connector =
     inventory?.connectors.find((item) => item.serverName.toLowerCase() === needle) ??
     inventory?.connectors.find((item) => item.displayName.toLowerCase() === needle);
-  if (!connector) return null;
-  if (connector.enabled && connector.status === "needs-auth" && connector.auth.type === "oauth") {
-    return (
-      <ConnectorSignInButton
-        environmentId={environmentId}
-        connectorId={connector.connectorId}
-        displayName={connector.displayName}
-      />
-    );
-  }
-  if (!connector.enabled || connector.status === "needs-credential") {
-    return <ManageConnectorsLink environmentId={environmentId} />;
-  }
-  return null;
+  return connector ? <ConnectorRepair environmentId={environmentId} connector={connector} /> : null;
+}
+
+/** The same recovery for the connector a Needs you entry names. */
+export function ConnectorNeedRepair({
+  environmentId,
+  connectorId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly connectorId: string;
+}) {
+  const connector = useEnvironmentQuery(
+    extensionsInventory({ environmentId, input: {} }),
+  ).data?.connectors.find((item) => item.connectorId === connectorId);
+  return connector ? (
+    <ConnectorRepair
+      environmentId={environmentId}
+      connector={connector}
+      surface="needs_you"
+      asButton
+    />
+  ) : null;
 }

@@ -6,7 +6,13 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { LoaderIcon, LogOutIcon, PowerIcon, TriangleAlertIcon } from "lucide-react";
-import { type ReactNode, useContext, useState } from "react";
+import {
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+  useContext,
+  useState,
+} from "react";
 
 import { Button } from "../../components/ui/button";
 import {
@@ -33,9 +39,21 @@ import {
 } from "./providerConnectionPresentation";
 import { useProviderLifecycleController } from "./useProviderLifecycleController";
 import { useProviderEnableAction } from "./useProviderEnableAction";
+import { useProviderSignInSurface } from "./providerSignInOpenings";
 import { m } from "~/i18n/messages";
 
 export type AssistedProviderSetupSurface = "composer" | "management";
+
+type ControllerSetupView = ComponentType<ComponentProps<typeof ClaudeInlineSetup>>;
+
+/** Setup views that take only the lifecycle controller and the management props. */
+const CONTROLLER_SETUPS: Partial<Record<string, ControllerSetupView>> = {
+  antigravity: AntigravityInlineSetup,
+  claudeAgent: ClaudeInlineSetup,
+  codex: CodexInlineSetup,
+  cursor: CursorInlineSetup,
+  grok: GrokInlineSetup,
+};
 
 export function supportsAssistedProviderSetupSurface(
   driver: ProviderDriverKind,
@@ -100,7 +118,7 @@ export function AssistedProviderSetupHost(props: AssistedProviderSetupHostProps)
   if (props.provider.probePending === true && overlay?.instanceId !== props.provider.instanceId) {
     return <ProviderProbePendingSetup displayName={displayName} />;
   }
-  return <SupportedAssistedProviderSetupHost {...props} />;
+  return <SupportedAssistedProviderSetupHost {...props} displayName={displayName} />;
 }
 
 export function ProviderProbePendingSetup(props: { readonly displayName: string }) {
@@ -122,11 +140,15 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
     environmentId: props.environmentId,
     provider: props.provider,
   });
+  // This view shows the sign-in's code or link, so the app-level reminder stays away.
+  useProviderSignInSurface({
+    environmentId: props.environmentId,
+    instanceId: props.provider.instanceId,
+  });
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const gt = useGT();
-  const displayName =
-    props.displayName.trim() || props.provider.displayName?.trim() || String(props.provider.driver);
+  const displayName = props.displayName;
   const isManagement = props.surface === "management";
 
   const disconnect = async () => {
@@ -226,46 +248,6 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
         />
       );
       break;
-    case "antigravity":
-      setup = (
-        <AntigravityInlineSetup
-          {...managementProps}
-          controller={controller}
-          displayName={displayName}
-          provider={props.provider}
-        />
-      );
-      break;
-    case "claudeAgent":
-      setup = (
-        <ClaudeInlineSetup
-          {...managementProps}
-          controller={controller}
-          displayName={displayName}
-          provider={props.provider}
-        />
-      );
-      break;
-    case "codex":
-      setup = (
-        <CodexInlineSetup
-          {...managementProps}
-          controller={controller}
-          displayName={displayName}
-          provider={props.provider}
-        />
-      );
-      break;
-    case "cursor":
-      setup = (
-        <CursorInlineSetup
-          {...managementProps}
-          controller={controller}
-          displayName={displayName}
-          provider={props.provider}
-        />
-      );
-      break;
     case "droid":
       setup = isManagement ? (
         <>
@@ -274,6 +256,7 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
             controller={controller}
             displayName={displayName}
             provider={props.provider}
+            reportsSignInFailure
           />
           {props.provider.installed && !props.provider.probePending ? (
             <ConnectModelsButton
@@ -306,18 +289,18 @@ function SupportedAssistedProviderSetupHost(props: AssistedProviderSetupHostProp
         />
       );
       break;
-    case "grok":
-      setup = (
-        <GrokInlineSetup
+    default: {
+      const ControllerSetup = CONTROLLER_SETUPS[props.provider.driver];
+      setup = ControllerSetup ? (
+        <ControllerSetup
           {...managementProps}
           controller={controller}
           displayName={displayName}
           provider={props.provider}
+          reportsSignInFailure={isManagement}
         />
-      );
-      break;
-    default:
-      setup = null;
+      ) : null;
+    }
   }
 
   if (setup === null) return null;

@@ -36,6 +36,7 @@ import type {
 } from "../../provider/ScientProviderInstanceSeams.ts";
 import { ProviderLifecycleCoordinator } from "./ProviderLifecycleCoordinator.ts";
 import { observeAnalyticsEffect } from "../../telemetry/OperationAnalytics.ts";
+import { recordProviderSignOut } from "../../telemetry/ProviderCredentialAnalytics.ts";
 import { EXTERNAL_PROVIDER_AUTH_TYPES } from "./ClaudeApiEndpoint.ts";
 
 export interface ProviderConnectionManagerShape {
@@ -156,19 +157,6 @@ const ACCOUNT_CONNECTED_POLL = "15 seconds";
 
 /** The id the `count`th question of an operation is published and answered under. */
 const questionIdFor = (count: number) => `question-${count}`;
-
-const makeError = (input: {
-  readonly provider: ProviderDriverKind;
-  readonly instanceId: ProviderInstanceId;
-  readonly reason: ProviderConnectionError["reason"];
-  readonly message: string;
-}) =>
-  new ProviderConnectionError({
-    provider: input.provider,
-    instanceId: input.instanceId,
-    reason: input.reason,
-    message: input.message,
-  });
 
 export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
   const providerRegistry = yield* ProviderRegistry;
@@ -307,18 +295,19 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
       (provider) => provider.instanceId === input.instanceId,
     )?.driver;
     yield* providerRegistry.refreshInstanceStrict(input.instanceId).pipe(
-      Effect.mapError(() =>
-        makeError({
-          provider: providerBeforeRefresh ?? ProviderDriverKind.make("unknown"),
-          instanceId: input.instanceId,
-          reason: "connection_failed",
-          message: "Scient could not verify the provider before starting sign in. Try again.",
-        }),
+      Effect.mapError(
+        () =>
+          new ProviderConnectionError({
+            provider: providerBeforeRefresh ?? ProviderDriverKind.make("unknown"),
+            instanceId: input.instanceId,
+            reason: "connection_failed",
+            message: "Scient could not verify the provider before starting sign in. Try again.",
+          }),
       ),
     );
     const target = yield* readTarget(input.instanceId);
     if (!target.actions || !target.snapshot) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "unsupported_provider",
@@ -326,7 +315,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
       });
     }
     if (!target.snapshot.enabled) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "provider_disabled",
@@ -334,7 +323,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
       });
     }
     if (!target.snapshot.installed) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "provider_not_installed",
@@ -344,7 +333,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
 
     const actions = target.actions;
     if (!actions.methods.includes(input.method)) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "invalid_method",
@@ -361,7 +350,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
         ? listedAccounts?.some((candidate) => candidate.id === input.account) === true
         : input.account === undefined && listedAccounts === undefined;
     if (!accountValid) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "invalid_method",
@@ -411,7 +400,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
     });
     if (!lifecycleReserved) {
       yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "already_running",
@@ -429,7 +418,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
     if (!reserved) {
       yield* lifecycleCoordinator.release({ operationId });
       yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "already_running",
@@ -509,7 +498,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
             }),
           }),
         );
-        return yield* makeError({
+        return yield* new ProviderConnectionError({
           provider: target.provider,
           instanceId: input.instanceId,
           reason: "connection_failed",
@@ -679,9 +668,15 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
                     message: "Verifying the connected provider account.",
                   }),
                 });
-                const refreshResult = yield* providerRegistry
-                  .refreshInstanceAfterAccountChange(input.instanceId)
-                  .pipe(Effect.result);
+                const refreshResult = yield* (
+                  providerRegistry
+                    // SCIENT-FORK: a sign-in to one model account clears only that account's failure.
+                    .refreshInstanceAfterAccountChange(
+                      input.instanceId,
+                      input.account === undefined ? undefined : { account: input.account },
+                    )
+                    .pipe(Effect.result)
+                );
                 const refreshedProvider =
                   refreshResult._tag === "Success"
                     ? refreshResult.success.find(
@@ -839,7 +834,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
       const target = yield* readTarget(input.instanceId);
       const candidate = (yield* Ref.get(activeRef)).get(input.instanceId);
       if (!candidate || candidate.operationId !== input.operationId) {
-        return yield* makeError({
+        return yield* new ProviderConnectionError({
           provider: target.provider,
           instanceId: input.instanceId,
           reason: "operation_not_found",
@@ -850,7 +845,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
         Effect.gen(function* () {
           const active = (yield* Ref.get(activeRef)).get(input.instanceId);
           if (!active || active.operationId !== input.operationId) {
-            return yield* makeError({
+            return yield* new ProviderConnectionError({
               provider: target.provider,
               instanceId: input.instanceId,
               reason: "operation_not_found",
@@ -859,7 +854,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
           }
           const attempt = yield* Ref.get(active.attemptRef);
           if (!attempt?.submitAuthorizationCode) {
-            return yield* makeError({
+            return yield* new ProviderConnectionError({
               provider: target.provider,
               instanceId: input.instanceId,
               reason: "authorization_code_not_supported",
@@ -874,7 +869,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
               ? questionsAsked > 1
               : input.questionId !== questionIdFor(questionsAsked)
           ) {
-            return yield* makeError({
+            return yield* new ProviderConnectionError({
               provider: target.provider,
               instanceId: input.instanceId,
               reason: "authorization_code_not_supported",
@@ -888,7 +883,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
             (alreadySubmitted) => (alreadySubmitted ? [false, true] : [true, true]),
           );
           if (!claimed) {
-            return yield* makeError({
+            return yield* new ProviderConnectionError({
               provider: target.provider,
               instanceId: input.instanceId,
               reason: "authorization_code_not_supported",
@@ -909,7 +904,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
           Effect.result,
         );
       if (submitted._tag === "Failure") {
-        return yield* makeError({
+        return yield* new ProviderConnectionError({
           provider: target.provider,
           instanceId: input.instanceId,
           reason: "connection_failed",
@@ -920,7 +915,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
         Effect.gen(function* () {
           const active = (yield* Ref.get(activeRef)).get(input.instanceId);
           if (!active || active.operationId !== input.operationId) {
-            return yield* makeError({
+            return yield* new ProviderConnectionError({
               provider: target.provider,
               instanceId: input.instanceId,
               reason: "operation_not_found",
@@ -958,7 +953,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
     const target = yield* readTarget(input.instanceId);
     const candidate = (yield* Ref.get(activeRef)).get(input.instanceId);
     if (!candidate || candidate.operationId !== input.operationId) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "operation_not_found",
@@ -969,7 +964,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
       takeIfCurrent(input.instanceId, input.operationId),
     );
     if (!active) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "operation_not_found",
@@ -1020,7 +1015,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
             (candidate) => candidate.id === account && candidate.canDisconnect,
           ) === true;
     if (!target.actions || !target.snapshot || !supported) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "unsupported_provider",
@@ -1043,7 +1038,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
       reservation: { operationId, kind: "connection" },
     });
     if (!reserved) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "already_running",
@@ -1057,13 +1052,14 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
       // an explicit rejection leaves that account's running work unchanged.
       if (account === undefined) {
         yield* providerSessions.closeInstance(input.instanceId).pipe(
-          Effect.mapError(() =>
-            makeError({
-              provider: target.provider,
-              instanceId: input.instanceId,
-              reason: "disconnect_failed",
-              message: "Could not stop live sessions before signing out of the provider.",
-            }),
+          Effect.mapError(
+            () =>
+              new ProviderConnectionError({
+                provider: target.provider,
+                instanceId: input.instanceId,
+                reason: "disconnect_failed",
+                message: "Could not stop live sessions before signing out of the provider.",
+              }),
           ),
         );
       }
@@ -1104,30 +1100,39 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
               }),
             );
       if (result._tag === "Failure") {
-        return yield* makeError({
+        return yield* new ProviderConnectionError({
           provider: target.provider,
           instanceId: input.instanceId,
           reason: "disconnect_failed",
           message: result.failure.message,
         });
       }
+      // An account-scoped removal leaves the instance's own sign-in in place.
+      if (account === undefined) yield* recordProviderSignOut(input.instanceId, target.provider);
       yield* providerRegistry.setProviderConnectionOperation({
         instanceId: input.instanceId,
         operation: null,
       });
-      const providers = yield* providerRegistry
-        .refreshInstanceAfterAccountChange(input.instanceId)
-        .pipe(
-          Effect.mapError(() =>
-            makeError({
-              provider: target.provider,
-              instanceId: input.instanceId,
-              reason: "disconnect_failed",
-              message:
-                "The provider completed sign out, but Scient could not verify the current account state.",
-            }),
-          ),
-        );
+      const providers = yield* (
+        providerRegistry
+          // SCIENT-FORK: signing out of one model account clears only that account's failure.
+          .refreshInstanceAfterAccountChange(
+            input.instanceId,
+            account === undefined ? undefined : { account },
+          )
+          .pipe(
+            Effect.mapError(
+              () =>
+                new ProviderConnectionError({
+                  provider: target.provider,
+                  instanceId: input.instanceId,
+                  reason: "disconnect_failed",
+                  message:
+                    "The provider completed sign out, but Scient could not verify the current account state.",
+                }),
+            ),
+          )
+      );
       return { providers };
     }).pipe(
       (effect) =>

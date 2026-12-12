@@ -64,7 +64,7 @@ const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
   endedAt: ["running", "waiting", "paused"].includes(status) ? null : "2026-11-20T00:00:00.000Z",
 });
 
-/** Runs `t3 workflow <args>` against a live-looking server whose scient_workflow is `call`. */
+/** Runs `t3 workflow <args>` against a live-looking server whose t3_workflow is `call`. */
 const runCli = (
   args: ReadonlyArray<string>,
   call: McpBridge.McpToolSession["call"] = () => Effect.die("no tool call expected"),
@@ -144,5 +144,23 @@ it.effect("cancel sends --reason, and steers nothing when the run cannot take it
       );
       assert.include(errors, said);
     }
+  }),
+);
+
+it.effect("list pages with --limit and --before, and says on stderr when more runs follow", () =>
+  Effect.gen(function* () {
+    const page =
+      (more: boolean): McpBridge.McpToolSession["call"] =>
+      () =>
+        Effect.succeed({ structuredContent: { runs: [makeRun("completed")], more } });
+    // Stderr is kept across calls in a test, so the quiet last page goes first.
+    const last = yield* runCli(["list", "--limit", "1", "--before", "run-0"], page(false));
+    assert.isUndefined(last.error);
+    assert.deepStrictEqual(last.calls, [{ action: "list", limit: 1, before: "run-0" }]);
+    assert.deepStrictEqual(last.errors, []);
+
+    const first = yield* runCli(["list", "--limit", "1"], page(true));
+    assert.deepStrictEqual(first.calls, [{ action: "list", limit: 1 }]);
+    assert.include(first.errors, "More runs follow: pass --before run-1 for the next page.");
   }),
 );

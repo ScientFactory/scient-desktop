@@ -12,9 +12,7 @@ import {
   type NodeId,
   OrchestratorMcpCreateThreadsResult,
   OrchestratorMcpDelegateTaskResult,
-  OrchestratorMcpTaskCancelResult,
   OrchestratorMcpThreadInterruptResult,
-  OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
@@ -35,7 +33,6 @@ import {
   type ScheduledTaskUpsertInput,
   type ServerProvider,
   ThreadId,
-  ThreadMetadataMcpUpdateResult,
   TurnItemId,
   withMessageSenderNote,
 } from "@t3tools/contracts";
@@ -164,9 +161,6 @@ export const decodeThreadInterruptResult = Schema.decodeUnknownEffect(
 export const decodeThreadSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
 export const decodeThreadWaitResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadWaitResult);
 export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
-export const decodeTaskCancelResult = Schema.decodeUnknownEffect(OrchestratorMcpTaskCancelResult);
-export const decodeThreadUpdateResult = Schema.decodeUnknownEffect(ThreadMetadataMcpUpdateResult);
-export const decodeThreadListResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadListResult);
 const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
 /** Delegation in these scenarios always runs its child locally. */
 export const decodeLocalDelegateTaskResult = (input: unknown) =>
@@ -879,6 +873,14 @@ const makeLayerTest = (state: FixtureState) => {
     ScheduledTaskService.ScheduledTaskService,
     ScheduledTaskService.ScheduledTaskService.of({
       list: () => Ref.get(scheduledStore).pipe(Effect.map((tasks) => ({ tasks }))),
+      find: (id) =>
+        Ref.get(scheduledStore).pipe(
+          Effect.map((tasks) => tasks.find((task) => task.id === id) ?? null),
+        ),
+      findSettled: (id) =>
+        Ref.get(scheduledStore).pipe(
+          Effect.map((tasks) => tasks.find((task) => task.id === id) ?? null),
+        ),
       subscribeList: () => Stream.empty,
       upsert: (input) =>
         Effect.gen(function* () {
@@ -897,6 +899,7 @@ const makeLayerTest = (state: FixtureState) => {
       deleteForThread: () => Effect.die("unused in this test"),
       moveThreadTasks: () => Effect.die("unused in this test"),
       runNow: () => Effect.die("ScheduledTaskService.runNow is unused in this test"),
+      replay: () => Effect.die("unused in this test"),
       rotateWebhookToken: () => Effect.die("unused in this test"),
       listWebhookDeliveries: () => Effect.die("unused in this test"),
       getWebhookDelivery: () => Effect.die("unused in this test"),
@@ -1095,7 +1098,7 @@ const makeHandle = (
             ProviderContinuationService.layer.pipe(
               Layer.provide(
                 Layer.mergeAll(
-                  IdAllocator.layer,
+                  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
                   Layer.succeed(ThreadManagementService.ThreadManagementService, threads),
                   Layer.succeed(ProviderContinuationRequests.ProviderContinuationRequests, {
                     offer: (request) => Queue.offer(pendingOffers, request).pipe(Effect.asVoid),

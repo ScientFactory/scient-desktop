@@ -6,7 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { accountsState } from "./accountsState";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 import { useScratchThread } from "./useScratchThread";
@@ -32,6 +32,10 @@ export function useSignIn(environmentId: EnvironmentId) {
       : await scratchThread();
     if (!thread) return false;
     const panels = useRightPanelStore.getState();
+    // Where the person pressed Sign in, beside the conversation: the panel goes back there after.
+    const startedFrom = options.threadId
+      ? selectActiveRightPanelSurface(panels.byThreadKey, thread)?.id
+      : undefined;
     // A new conversation opens straight onto its browser, loading, rather than an empty chat.
     if (!options.threadId) {
       panels.requestMaximize(thread);
@@ -49,6 +53,9 @@ export function useSignIn(environmentId: EnvironmentId) {
     panels.openBrowser(
       scopeThreadRef(environmentId, started.value.threadId ?? thread.threadId),
       started.value.tabId,
+      started.value.threadId === undefined || started.value.threadId === thread.threadId
+        ? startedFrom
+        : undefined,
     );
     return true;
   };

@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -36,7 +37,7 @@ const decodeSettings = Schema.decodeEffect(AntigravitySettings);
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const TestLayer = Layer.mergeAll(
   NodeServices.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-agy-v2-" }).pipe(
     Layer.provide(NodeServices.layer),
   ),

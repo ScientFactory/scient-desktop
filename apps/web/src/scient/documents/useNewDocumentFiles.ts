@@ -9,19 +9,23 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import type { CreatedCompanion } from "./newDocumentCompanions";
 import type { FolderEntry, NewDocumentFileCommands } from "./newDocumentPlacement";
 
+/** Whether a file operation's failure says its path is taken. */
+export function isPathExistsFailure(cause: unknown): boolean {
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "failure" in cause &&
+    cause.failure === "path_exists"
+  );
+}
+
 /** Whether a project-file command failed because its path is taken. */
 function isPathTaken(result: {
   readonly _tag: string;
   readonly cause?: Cause.Cause<unknown>;
 }): boolean {
   if (result._tag !== "Failure" || result.cause === undefined) return false;
-  const failure = squashAtomCommandFailure({ cause: result.cause });
-  return (
-    typeof failure === "object" &&
-    failure !== null &&
-    "failure" in failure &&
-    failure.failure === "path_exists"
-  );
+  return isPathExistsFailure(squashAtomCommandFailure({ cause: result.cause }));
 }
 
 /**

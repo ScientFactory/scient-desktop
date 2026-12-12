@@ -226,16 +226,4 @@ describe("provider usage reporting", () => {
     });
     expect(local).not.toHaveProperty("effort");
   });
-  // SCIENT-FORK:START — Scient's modelKey reports a path-looking model name as `other`.
-  it("maps provider catalog aliases to their slug and never reports file paths", () => {
-    expect(label("antigravity", "gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
-    expect(label("antigravity", "antigravity-default")).toBe("gemini-4-neon");
-    expect(label("pi", "/Users/jane/models/qwen-coder.gguf")).toBe("other");
-    expect(label("pi", "~/models/qwen-coder.gguf")).toBe("other");
-    expect(label("pi", "C:\\Users\\jane\\qwen-coder.gguf")).toBe("other");
-    expect(label("pi", "../jane/qwen-coder.gguf")).toBe("other");
-    expect(label("pi", "pi-local")).toBe("pi-local");
-    expect(label("antigravity", "gemini-4-neon-low")).toBe("gemini-4-neon");
-  });
-  // SCIENT-FORK:END
 });

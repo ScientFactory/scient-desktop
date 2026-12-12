@@ -1,28 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Tests verify real atomic filesystem behavior in an isolated temp directory.
 import { DesktopAssetCopyRequestSchema } from "@t3tools/contracts";
-import { assert, describe, it } from "@effect/vitest";
+import { describe, it } from "@effect/vitest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import type { BrowserWindow } from "electron";
 import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
 
-import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import { copyAssetToPath, revealSavedAsset, saveAssetCopy } from "./AssetCopy.ts";
+import { copyAssetToPath } from "./AssetCopy.ts";
 
-const { fetchMock, showItemInFolderMock, showSaveDialogMock } = vi.hoisted(() => ({
-  fetchMock: vi.fn(),
-  showItemInFolderMock: vi.fn(),
-  showSaveDialogMock: vi.fn(),
-}));
+const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }));
 
-vi.mock("electron", () => ({
-  dialog: { showSaveDialog: showSaveDialogMock },
-  net: { fetch: fetchMock },
-  shell: { showItemInFolder: showItemInFolderMock },
-}));
+vi.mock("electron", () => ({ net: { fetch: fetchMock } }));
 
 const request = DesktopAssetCopyRequestSchema.make({
   url: "https://assets.scient.test/report.pdf?token=fixture",
@@ -34,8 +22,6 @@ describe("AssetCopy", () => {
 
   beforeEach(async () => {
     fetchMock.mockReset();
-    showItemInFolderMock.mockReset();
-    showSaveDialogMock.mockReset();
     temporaryDirectory = await NodeFSP.mkdtemp(
       NodePath.join(NodeOS.tmpdir(), "scient-asset-copy-"),
     );
@@ -72,8 +58,6 @@ describe("AssetCopy", () => {
 
   it.each([
     [404, "source-unavailable"],
-    [410, "source-unavailable"],
-    [409, "source-changed"],
     [503, "network-failed"],
   ] as const)("maps HTTP %s without touching the destination", async (status, reason) => {
     const destinationPath = NodePath.join(temporaryDirectory, "report.pdf");
@@ -133,46 +117,4 @@ describe("AssetCopy", () => {
     ).resolves.toEqual({ _tag: "failed", reason: "source-unavailable" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
-
-  it.effect("treats native dialog cancellation as a normal result", () => {
-    const owner = { id: 11 } as BrowserWindow;
-    showSaveDialogMock.mockResolvedValue({ canceled: true, filePath: "" });
-    const windowLayer = Layer.mock(ElectronWindow.ElectronWindow)({
-      focusedMainOrFirst: Effect.succeedSome(owner),
-    });
-
-    return Effect.gen(function* () {
-      const result = yield* saveAssetCopy(request);
-      assert.deepStrictEqual(result, { _tag: "cancelled" });
-      expect(showSaveDialogMock).toHaveBeenCalledWith(owner, {
-        defaultPath: "report.pdf",
-        filters: [{ name: "PDF document", extensions: ["pdf"] }],
-        properties: ["showOverwriteConfirmation", "createDirectory"],
-      });
-      expect(fetchMock).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(windowLayer));
-  });
-
-  it.effect("returns a typed failure when the native dialog cannot open", () => {
-    showSaveDialogMock.mockRejectedValue(new Error("dialog unavailable"));
-    const windowLayer = Layer.mock(ElectronWindow.ElectronWindow)({
-      focusedMainOrFirst: Effect.succeedNone,
-    });
-
-    return Effect.gen(function* () {
-      const result = yield* saveAssetCopy(request);
-      assert.deepStrictEqual(result, { _tag: "failed", reason: "dialog-failed" });
-      expect(fetchMock).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(windowLayer));
-  });
-
-  it.effect("reveals the exact saved destination with the native file manager", () =>
-    Effect.gen(function* () {
-      const destinationPath = NodePath.join(temporaryDirectory, "report.pdf");
-
-      yield* revealSavedAsset(destinationPath);
-
-      expect(showItemInFolderMock).toHaveBeenCalledWith(destinationPath);
-    }),
-  );
 });

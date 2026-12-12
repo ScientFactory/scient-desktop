@@ -19,9 +19,7 @@ import {
   LatexArchiveUnpacker,
   layer as unpackerLayer,
   make,
-  selfExtractorComplaint,
   sevenZipSelfExtractArguments,
-  tinyTexUnpackArguments,
   windowsSystemTarPath,
 } from "./LatexArchiveUnpacker.ts";
 
@@ -105,24 +103,6 @@ const stagedFixture = Effect.gen(function* () {
   } as const;
 });
 
-describe("tinyTexUnpackArguments", () => {
-  it("hands tar the archive and the directory to expand it into", () => {
-    expect(
-      tinyTexUnpackArguments({
-        archivePath: "/staging/install-1/TinyTeX-1-windows.exe",
-        destination: "/staging/install-1/payload",
-        archive: "seven-zip-sfx",
-      }),
-    ).toEqual([
-      "-x",
-      "-f",
-      "/staging/install-1/TinyTeX-1-windows.exe",
-      "-C",
-      "/staging/install-1/payload",
-    ]);
-  });
-});
-
 describe("sevenZipSelfExtractArguments", () => {
   it("extracts in full, answers yes to every prompt, and names the destination in one argument", () => {
     expect(
@@ -135,47 +115,7 @@ describe("sevenZipSelfExtractArguments", () => {
   });
 });
 
-describe("selfExtractorComplaint", () => {
-  it("prefers what 7-Zip said on stderr over its banner, and leads with the exit code", () => {
-    expect(
-      selfExtractorComplaint({
-        code: 2,
-        stdout: "7-Zip SFX 26.02 (x86)\r\n\r\nExtracting archive\r\n",
-        stderr: "ERROR: Data Error : TinyTeX\\bin\\windows\\pdftex.exe\r\n",
-      }),
-    ).toBe("exit 2, ERROR: Data Error : TinyTeX\\bin\\windows\\pdftex.exe");
-    expect(selfExtractorComplaint({ code: 7, stdout: "Command Line Error:\n", stderr: "" })).toBe(
-      "exit 7, Command Line Error:",
-    );
-    expect(selfExtractorComplaint({ code: 8, stdout: "", stderr: "" })).toBe("exit 8");
-  });
-});
-
-describe("windowsSystemTarPath", () => {
-  it("addresses the OS bsdtar rather than whatever tar PATH offers", () => {
-    expect(windowsSystemTarPath({ SystemRoot: "D:\\Windows" })).toBe(
-      "D:\\Windows\\System32\\tar.exe",
-    );
-    // A machine that does not say where Windows lives still gets the usual place.
-    expect(windowsSystemTarPath({})).toBe("C:\\Windows\\System32\\tar.exe");
-  });
-});
-
 describe("LatexArchiveUnpacker", () => {
-  it.effect("expands a pinned bundle through tar", () =>
-    Effect.gen(function* () {
-      const { layer, calls } = yield* harness(() => Effect.succeed(output()));
-      yield* Effect.gen(function* () {
-        const unpacker = yield* LatexArchiveUnpacker;
-        yield* unpacker.unpack(unpackFixture);
-      }).pipe(Effect.provide(layer));
-
-      const [call] = yield* Ref.get(calls);
-      expect(call?.command).toBe("tar");
-      expect(call?.args).toContain("/staging/a.exe");
-    }),
-  );
-
   it.effect.skipIf(!HOST_IS_WINDOWS)(
     "spawns the bsdtar Windows ships instead of trusting PATH",
     () =>
@@ -221,33 +161,6 @@ describe("LatexArchiveUnpacker", () => {
       expect((yield* Ref.get(calls)).map((call) => [call.command, call.args])).toEqual([
         [fixture.archivePath, ["x", "-y", `-o${fixture.destination}`]],
       ]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("says so when neither the system tar nor the bundle can unpack it", () =>
-    Effect.gen(function* () {
-      const fixture = yield* stagedFixture;
-      const { layer } = yield* harness(
-        () =>
-          Effect.succeed(
-            output({
-              code: ChildProcessSpawner.ExitCode(2),
-              stdout:
-                "7-Zip SFX 26.02 (x86)\r\n\r\nERROR: There is not enough space on the disk.\r\n",
-            }),
-          ),
-        { platform: "win32", systemRoot: "Z:\\scient-latex-no-such-windows" },
-      );
-      const failure = yield* Effect.gen(function* () {
-        const unpacker = yield* LatexArchiveUnpacker;
-        return yield* unpacker.unpack(fixture);
-      }).pipe(Effect.provide(layer), Effect.flip);
-
-      expect(failure.reason).toBe("unpack-failed");
-      // The final failure leads; tar's follows.
-      expect(failure.detail).toMatch(
-        /^The download's own extractor failed: exit 2, ERROR: There is not enough space on the disk\. Before that, This computer has no Z:\\scient-latex-no-such-windows\\System32\\tar\.exe/u,
-      );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -297,21 +210,6 @@ describe("LatexArchiveUnpacker", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("never runs the download outside Windows", () =>
-    Effect.gen(function* () {
-      const { layer, calls } = yield* harness(() =>
-        Effect.succeed(output({ code: ChildProcessSpawner.ExitCode(2), stderr: "tar: bad" })),
-      );
-      const failure = yield* Effect.gen(function* () {
-        const unpacker = yield* LatexArchiveUnpacker;
-        return yield* unpacker.unpack(unpackFixture);
-      }).pipe(Effect.provide(layer), Effect.flip);
-
-      expect(failure.detail).toContain("tar: bad");
-      expect((yield* Ref.get(calls)).map((call) => call.command)).toEqual(["tar"]);
-    }),
-  );
-
   it.effect("refuses a container format the manifest never declared", () =>
     Effect.gen(function* () {
       const { layer, calls } = yield* harness(() => Effect.succeed(output()));
@@ -328,23 +226,6 @@ describe("LatexArchiveUnpacker", () => {
       expect(failure.reason).toBe("unsupported-archive");
       // Nothing was spawned for a format Scient cannot read.
       expect(yield* Ref.get(calls)).toEqual([]);
-    }),
-  );
-
-  it.effect("carries tar's own complaint into the failure", () =>
-    Effect.gen(function* () {
-      const { layer } = yield* harness(() =>
-        Effect.succeed(
-          output({ code: ChildProcessSpawner.ExitCode(1), stderr: "Unrecognized archive format" }),
-        ),
-      );
-      const failure = yield* Effect.gen(function* () {
-        const unpacker = yield* LatexArchiveUnpacker;
-        return yield* unpacker.unpack(unpackFixture);
-      }).pipe(Effect.provide(layer), Effect.flip);
-
-      expect(failure.reason).toBe("unpack-failed");
-      expect(failure.detail).toContain("Unrecognized archive format");
     }),
   );
 

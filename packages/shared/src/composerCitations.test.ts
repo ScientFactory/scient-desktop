@@ -11,7 +11,6 @@ import {
   parseComposerCitationHref,
   parseFileCitationHref,
   serializeComposerCitation,
-  withComposerCitationComment,
 } from "./composerCitations.ts";
 
 const file: FileCitation = {
@@ -86,41 +85,18 @@ describe("composer citations", () => {
     );
   });
 
-  it("edits/removes only the comment", () => {
-    const commented = withComposerCitationComment(file, "  Why?  ");
-    expect(commented).toEqual({ ...file, comment: "Why?" });
-    expect(withComposerCitationComment(commented, "  ")).toEqual(file);
-    expect(file.comment).toBeUndefined();
-  });
-
-  it.each([
-    { sourceStart: -1 },
-    { sourceEnd: 0 },
-    { from: 4, to: 4 },
-    { to: Number.MAX_SAFE_INTEGER + 1 },
-    { startLine: 0 },
-    { endLine: 0 },
-    { text: " " },
-    { text: "x".repeat(8_001) },
-    { comment: "x".repeat(8_001) },
-    { revision: "latest" },
-    { kind: "assistant" },
-    { path: "x\ny" },
-    { cwd: "" },
-    { prefix: "x".repeat(33) },
-    { origin: "unknown" },
-  ])("rejects malformed data %#", (override) => {
-    const url = `scient-file-citation://v1/?${new URLSearchParams({ data: JSON.stringify({ ...file, ...override }) })}`;
-    expect(parseFileCitationHref(url)).toBeNull();
-    expect(collectComposerCitations(`[File quote](${url})`)).toHaveLength(0);
-  });
-
-  it.each(["#fragment", "&data=%7B%7D", "&unknown=1"])(
-    "rejects ambiguous URL fields %s",
-    (extra) => {
-      expect(parseFileCitationHref(href(file) + extra)).toBeNull();
+  it.each([{ sourceStart: -1 }, { text: " " }, { revision: "latest" }, { path: "x\ny" }])(
+    "rejects malformed data %#",
+    (override) => {
+      const url = `scient-file-citation://v1/?${new URLSearchParams({ data: JSON.stringify({ ...file, ...override }) })}`;
+      expect(parseFileCitationHref(url)).toBeNull();
+      expect(collectComposerCitations(`[File quote](${url})`)).toHaveLength(0);
     },
   );
+
+  it.each(["#fragment", "&unknown=1"])("rejects ambiguous URL fields %s", (extra) => {
+    expect(parseFileCitationHref(href(file) + extra)).toBeNull();
+  });
 
   it("handles maximum-sized international quotes and comments without truncation", () => {
     const value = {

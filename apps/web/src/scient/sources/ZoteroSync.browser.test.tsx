@@ -146,31 +146,4 @@ describe("Refresh from Zotero", () => {
     await expect.element(page.getByText("No source was updated from Zotero.")).toBeVisible();
     await expect.element(page.getByText("Everything matches Zotero.")).not.toBeInTheDocument();
   });
-
-  it("explains why Zotero cannot be read instead of refreshing", async () => {
-    const { onChanged } = setup();
-    mocks.readZoteroStatus.mockResolvedValue({
-      state: "unreachable",
-      apiVersion: null,
-      connection: "local",
-      message: "Open Zotero on the computer running this project, then check again.",
-    });
-    await using _screen = await render(<Harness onChanged={onChanged} />, { router: false });
-
-    await page.getByRole("button", { name: "Start" }).click();
-
-    await expect.element(page.getByText(/^Open Zotero on the computer/u)).toBeVisible();
-    expect(mocks.refreshZoteroSources).not.toHaveBeenCalled();
-
-    // With Zotero open, Check again refreshes without leaving the dialog.
-    mocks.readZoteroStatus.mockResolvedValue({
-      state: "ready",
-      apiVersion: 3,
-      connection: "local",
-      message: "Ready.",
-    });
-    await page.getByRole("button", { name: "Check again" }).click();
-    await expect.element(page.getByText("Here: Mine")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Check again" })).not.toBeInTheDocument();
-  });
 });

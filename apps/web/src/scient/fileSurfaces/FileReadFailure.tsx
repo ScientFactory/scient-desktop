@@ -50,7 +50,10 @@ export function FileReadFailure(props: {
     notFound && props.path ? (
       <>
         {copy.description}
-        <span className="mt-1.5 block font-mono break-all text-muted-foreground/80 select-text">
+        <span
+          dir="ltr"
+          className="mt-1.5 block font-mono break-all text-muted-foreground/80 select-text"
+        >
           {props.path}
         </span>
         {candidates.length > 0 ? (
@@ -89,7 +92,9 @@ export function FileReadFailure(props: {
               title={candidate}
               onClick={() => openCandidate(candidate)}
             >
-              <span className="truncate">{candidate}</span>
+              <span dir="ltr" className="truncate">
+                {candidate}
+              </span>
             </Button>
           ))
         : null}

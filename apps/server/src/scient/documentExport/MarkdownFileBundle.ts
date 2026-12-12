@@ -346,23 +346,20 @@ export const buildMarkdownFileBundle = Effect.fn("MarkdownFileBundle.build")(fun
       assetIds.set(destination, shared);
       continue;
     }
+    const keep = (content: Parameters<typeof addAsset>[2]) =>
+      assetIdsByFile.set(located.canonicalPath, addAsset(destination, located.fileName, content));
+    const perImage = `Image "${destination}" is larger than the per-image export limit and was not included.`;
+    const overTotal = `Image "${destination}" was not included because the document's images exceed the export size limit.`;
     const overBudget =
       located.size > budget.maxImageBytes
-        ? `Image "${destination}" is larger than the per-image export limit and was not included.`
+        ? perImage
         : heldImages >= budget.maxImages
           ? `Image "${destination}" was not included because the document has more than ${budget.maxImages} images.`
           : heldBytes + located.size > budget.maxTotalBytes
-            ? `Image "${destination}" was not included because the document's images exceed the export size limit.`
+            ? overTotal
             : null;
     if (overBudget !== null) {
-      assetIdsByFile.set(
-        located.canonicalPath,
-        addAsset(destination, located.fileName, {
-          _tag: "unavailable",
-          reason: "too-large",
-          message: overBudget,
-        }),
-      );
+      keep({ _tag: "unavailable", reason: "too-large", message: overBudget });
       continue;
     }
     const imageLimit = Math.max(0, Math.min(MAX_IMAGE_BYTES, budget.maxImageBytes));
@@ -377,52 +374,27 @@ export const buildMarkdownFileBundle = Effect.fn("MarkdownFileBundle.build")(fun
       Math.min(imageLimit, totalLimit),
     );
     if (read._tag === "too-large") {
-      assetIdsByFile.set(
-        located.canonicalPath,
-        addAsset(destination, located.fileName, {
-          _tag: "unavailable",
-          reason: "too-large",
-          message:
-            // The smaller limit is the one the read exceeded.
-            imageLimit <= totalLimit
-              ? `Image "${destination}" is larger than the per-image export limit and was not included.`
-              : `Image "${destination}" was not included because the document's images exceed the export size limit.`,
-        }),
-      );
+      // The smaller limit is the one the read exceeded.
+      const message = imageLimit <= totalLimit ? perImage : overTotal;
+      keep({ _tag: "unavailable", reason: "too-large", message });
       continue;
     }
     if (read._tag === "unsupported-platform") {
-      assetIdsByFile.set(
-        located.canonicalPath,
-        addAsset(destination, located.fileName, {
-          _tag: "unavailable",
-          reason: "unsupported",
-          message: `Image "${destination}" was not included because this platform cannot safely verify workspace image paths during PDF export.`,
-        }),
-      );
+      keep({
+        _tag: "unavailable",
+        reason: "unsupported",
+        message: `Image "${destination}" was not included because this platform cannot safely verify workspace image paths during PDF export.`,
+      });
       continue;
     }
     if (read._tag === "unreadable") {
-      assetIdsByFile.set(
-        located.canonicalPath,
-        addAsset(destination, located.fileName, {
-          _tag: "unavailable",
-          reason: "unreadable",
-          message: `Image "${destination}" could not be read.`,
-        }),
-      );
+      const message = `Image "${destination}" could not be read.`;
+      keep({ _tag: "unavailable", reason: "unreadable", message });
       continue;
     }
     heldBytes += read.bytes.byteLength;
     heldImages += 1;
-    assetIdsByFile.set(
-      located.canonicalPath,
-      addAsset(destination, located.fileName, {
-        _tag: "bytes",
-        bytes: read.bytes,
-        mediaType: located.mediaType,
-      }),
-    );
+    keep({ _tag: "bytes", bytes: read.bytes, mediaType: located.mediaType });
   }
   const rewritten = rewriteMarkdownImageDestinations(markdown, (destination) => {
     const id = assetIds.get(destination);

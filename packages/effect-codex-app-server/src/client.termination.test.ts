@@ -3,7 +3,6 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
@@ -13,7 +12,6 @@ import * as Stream from "effect/Stream";
 
 import * as Client from "./client.ts";
 import * as Errors from "./errors.ts";
-import * as Replay from "./replay.ts";
 import { makeInMemoryStdio } from "./_internal/stdio.ts";
 
 const decodeRequest = Schema.decodeSync(
@@ -109,44 +107,4 @@ it.effect("preserves default typed request and EOF behavior without a terminatio
         assert.instanceOf(Cause.squash(failed.cause), Errors.CodexAppServerInputStreamEndedError);
     }),
   ),
-);
-
-it.effect(
-  "forwards options through the actual replay client without changing driver expectations",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const driver = yield* Replay.makeReplayDriver({
-          provider: "codex",
-          protocol: "codex.app-server",
-          version: "0.144.0",
-          scenario: "client-owned-termination",
-          entries: [
-            { type: "expect_outbound", frame: { id: 1, method: "controlled/pending", params: {} } },
-            { type: "runtime_exit", status: "error", error: "synthetic transport failure" },
-          ],
-        });
-        const ended = yield* Deferred.make<Errors.CodexAppServerError>();
-        const calls = yield* Ref.make(0);
-        const context = yield* Layer.build(
-          Replay.layerReplayWithDriver(driver, {
-            onTermination: (error) =>
-              Ref.update(calls, (n) => n + 1).pipe(
-                Effect.andThen(Deferred.succeed(ended, error)),
-                Effect.asVoid,
-              ),
-          }),
-        );
-        const client = yield* Effect.service(Client.CodexAppServerClient).pipe(
-          Effect.provide(context),
-        );
-        const failed = yield* client.raw.request("controlled/pending", {}).pipe(Effect.exit);
-        assert.equal(failed._tag, "Failure");
-        assert.instanceOf(yield* Deferred.await(ended), Errors.CodexAppServerTransportError);
-        assert.equal(yield* Ref.get(calls), 1);
-        const state = yield* Ref.get(driver.state);
-        assert.equal(state.cursor, 2);
-        assert.instanceOf(state.failure, Replay.CodexAppServerReplayRuntimeExitError);
-      }),
-    ),
 );

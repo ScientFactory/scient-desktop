@@ -718,6 +718,8 @@ export function WorkflowInbox({
       if (
         event.key === "Enter" &&
         (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
         event.target === reasonInput.current &&
         selected !== null &&
         ask !== null &&
@@ -1119,7 +1121,7 @@ export function WorkflowInbox({
           aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
           // An attribute, not a class: focus returns to the list once it is no longer hidden.
           hidden={listHidden}
-          className="flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
+          className="flex min-h-0 w-full flex-col border-e md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
@@ -1139,7 +1141,7 @@ export function WorkflowInbox({
                 }}
               />
               {filter.text === "" ? (
-                <Kbd className="absolute top-1/2 right-1.5 -translate-y-1/2">/</Kbd>
+                <Kbd className="absolute top-1/2 end-1.5 -translate-y-1/2">/</Kbd>
               ) : null}
             </div>
             {allRuns ? (
@@ -1375,7 +1377,6 @@ export function WorkflowInbox({
               isShown={(reference) => showsReference(shownTab, reference)}
               onOpenLink={openLink}
               keysHere={KEY_AREAS.has(focusArea)}
-              reasonFocused={focusArea === "field"}
               viewer={viewer}
               narrow={!wide}
               onBack={() => setReading(false)}
@@ -1514,10 +1515,10 @@ function InboxRowItem({
       aria-setsize={count}
       data-inbox-row={row.key}
       className={cn(
-        "group flex h-8 cursor-pointer items-center gap-2 border-l-2 pr-3 pl-2.5 text-sm",
+        "group flex h-8 cursor-pointer items-center gap-2 border-s-2 pe-3 ps-2.5 text-sm",
         current
-          ? "border-l-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
-          : "border-l-transparent hover:bg-accent/50",
+          ? "border-s-primary bg-accent group-focus-visible/list:ring-1 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset"
+          : "border-s-transparent hover:bg-accent/50",
         answered !== null && "text-muted-foreground",
       )}
       onClick={onPick}
@@ -1572,7 +1573,7 @@ function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowM
   return (
     <span
       data-row-age
-      className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+      className="w-16 shrink-0 text-end text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
       {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
     </span>
@@ -1596,7 +1597,6 @@ function InboxPreview({
   isShown,
   onOpenLink,
   keysHere,
-  reasonFocused,
   viewer,
   narrow,
   onBack,
@@ -1624,8 +1624,6 @@ function InboxPreview({
   readonly onOpenLink: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
   /** Focus is where the queue's keys work, so the decision hint can offer them. */
   readonly keysHere: boolean;
-  /** Typing in the reason: Enter there is a new line, so the modified Enter sends. */
-  readonly reasonFocused: boolean;
   /** The linked item's own view, shown over the question; the decision below stays. */
   readonly viewer: ReactNode;
   readonly narrow: boolean;
@@ -1639,11 +1637,13 @@ function InboxPreview({
   readonly runDetail: ReactNode;
 }) {
   const gt = useGT();
+  const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const { run } = row;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
+  if (locked && reasonFocused) setReasonFocused(false);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* The run's own header stands in for this one while the run shows; kept mounted so the
@@ -1769,7 +1769,7 @@ function InboxPreview({
                     aria-pressed={isArmed}
                     onClick={() => onSubmit(choice)}
                     className={cn(
-                      "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
+                      "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-start transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
                       isArmed
                         ? "border-primary bg-primary/8 ring-1 ring-primary"
                         : "hover:border-foreground/25 hover:bg-accent/50",
@@ -1798,6 +1798,8 @@ function InboxPreview({
               disabled={locked}
               aria-label={gt`Reason for ${{ title: view.title }}`}
               placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+              onFocus={() => setReasonFocused(true)}
+              onBlur={() => setReasonFocused(false)}
               onChange={(event) => onReason(event.currentTarget.value)}
             />
             <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
@@ -1827,7 +1829,7 @@ function InboxPreview({
                     )}
                   </span>
                   <Kbd>
-                    {needsReason || (armedChoice.requireReason === true && reasonFocused)
+                    {needsReason || reasonFocused
                       ? isMacPlatform(navigator.platform)
                         ? "⌘ Enter"
                         : "Ctrl Enter"

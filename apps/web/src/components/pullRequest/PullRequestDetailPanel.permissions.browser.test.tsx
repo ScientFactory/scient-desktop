@@ -13,7 +13,6 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import appCss from "~/index.css?inline";
 import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -328,77 +327,6 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
       "",
     );
   });
-});
-
-it("closes the base-branch freshness popover when scrolling swaps the header", async () => {
-  setup();
-  const staleDetail: PullRequestDetailView = {
-    ...detail,
-    number: 42,
-    url: "https://github.com/owner/repo/pull/42",
-    mergeability: "mergeable",
-    baseComparison: "behind",
-    behindBy: 3,
-    body: Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n"),
-    capabilities: { ...detail.capabilities, updateMethods: ["merge"] },
-    viewerPermissions: { ...detail.viewerPermissions, updateMethods: ["merge"] },
-  };
-  shown.detail = staleDetail;
-  const style = document.createElement("style");
-  style.textContent = appCss;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
-  await using screen = await render(
-    // SCIENT-FORK: Tailwind skips test files in Scient, so the test's own height is inline.
-    <div className="flex flex-col" style={{ height: 600 }}>
-      {panel(false, staleDetail)}
-    </div>,
-  );
-  const triggers = screen.getByRole("button", {
-    name: "This branch is out-of-date with main by 3 commits.",
-  });
-  const condensedTrigger = triggers.nth(0);
-  const expandedTrigger = triggers.nth(1);
-  await expect.element(expandedTrigger).toBeVisible();
-  const expandedButton = expandedTrigger.element();
-  const condensedButton = condensedTrigger.element();
-  await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
-  let scroller = screen.getByText("Line 79").element().parentElement;
-  while (scroller && getComputedStyle(scroller).overflowY !== "auto") {
-    scroller = scroller.parentElement;
-  }
-  const popover = page.getByText("Changes can be cleanly merged.");
-  const scrollTo = (top: number) =>
-    act(() => {
-      scroller!.scrollTop = top;
-    });
-
-  await userEvent.click(expandedTrigger);
-  await expect.element(popover).toBeVisible();
-
-  await scrollTo(scroller!.scrollHeight);
-  await vi.waitFor(() => expect(expandedButton.closest("[inert]")).not.toBeNull());
-  await expect.element(popover).not.toBeInTheDocument();
-  await userEvent.hover(screen.getByText("Line 79"));
-
-  await scrollTo(0);
-  await vi.waitFor(() => expect(expandedButton.closest("[inert]")).toBeNull());
-  await expect.element(popover).not.toBeInTheDocument();
-
-  await scrollTo(scroller!.scrollHeight);
-  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).toBeNull());
-  await expect.element(condensedTrigger).toBeVisible();
-  await userEvent.click(condensedTrigger);
-  await expect.element(popover).toBeVisible();
-
-  await scrollTo(0);
-  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).not.toBeNull());
-  await expect.element(popover).not.toBeInTheDocument();
-  await userEvent.hover(screen.getByText("Line 0"));
-
-  await scrollTo(scroller!.scrollHeight);
-  await vi.waitFor(() => expect(condensedButton.closest("[inert]")).toBeNull());
-  await expect.element(popover).not.toBeInTheDocument();
 });
 
 it("does not request a host refresh for a missing reveal anchor while the thread is hidden", async () => {

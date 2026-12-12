@@ -3,12 +3,10 @@ import {
   ComputeLanguageId,
   computeLanguageComingSoon,
   computeLanguageDetail,
-  computeLanguageDownloadUrl,
   type ComputeLanguageRuntimeInventory,
   type ComputeManagedRuntimeStatus,
 } from "@t3tools/contracts";
 import {
-  automaticComputeRuntimeLabel,
   computeCurrentRuntimeSummary,
   computeLanguageAbsent,
   computeLanguageGroups,
@@ -53,25 +51,6 @@ const inventory: ComputeLanguageRuntimeInventory = {
 };
 
 describe("installation selection", () => {
-  it("labels automatic by its resolved source, without inventing a runtime or version", () => {
-    expect(automaticComputeRuntimeLabel(undefined)).toBe("Automatic");
-    expect(automaticComputeRuntimeLabel(inventory.installations[1])).toBe("Automatic · System");
-    expect(automaticComputeRuntimeLabel(inventory.installations[0])).toBe(
-      "Automatic · Scient-managed",
-    );
-  });
-  it("labels a runtime without its executable path", () => {
-    expect(computeRuntimePickerLabel(inventory.installations[0]!, "Python")).toBe(
-      "3.12.13 · Scient-managed",
-    );
-    expect(computeRuntimePickerLabel(inventory.installations[1]!, "Python")).toBe(
-      "Python · System",
-    );
-    expect(computeRuntimePickerLabel(inventory.installations[0]!, "Python")).not.toContain(
-      "/managed/python",
-    );
-  });
-
   it("disambiguates only otherwise-identical runtime choices", () => {
     const duplicate = {
       ...inventory.installations[1]!,
@@ -195,10 +174,6 @@ describe("installation selection", () => {
         { ...status, selection: "existing" },
       ),
     ).toBeUndefined();
-  });
-
-  it("does not reuse stale explicit candidate order while automatic discovery refreshes", () => {
-    expect(defaultComputeInstallation(inventory, { executable: "" }, null)).toBeUndefined();
   });
 
   it.each(["/system/python", ""])(
@@ -450,42 +425,6 @@ describe("what a language shows", () => {
     );
   };
 
-  it("names where a runtime came from, not just that it is on the system", () => {
-    expect(
-      computeRuntimePickerLabel(
-        {
-          executable: "/a",
-          source: "conventional",
-          version: "3.13.5",
-          problem: null,
-          origin: "uv",
-        },
-        "Python",
-      ),
-    ).toBe("3.13.5 · uv");
-    expect(
-      automaticComputeRuntimeLabel({
-        executable: "/a",
-        source: "path",
-        version: null,
-        problem: null,
-        origin: "Homebrew",
-      }),
-    ).toBe("Automatic · Homebrew");
-    expect(
-      computeRuntimePickerLabel(
-        {
-          executable: "/k",
-          source: "conventional",
-          version: null,
-          problem: null,
-          origin: "Octave",
-        },
-        "GNU Octave",
-      ),
-    ).toBe("GNU Octave");
-  });
-
   it("says Scient can always set up Python and SQL, and others need their language", () => {
     expect(computeLanguageAbsent(language("python", []))).toBe(false);
     expect(computeLanguageAbsent(language("sql", []))).toBe(false);
@@ -514,16 +453,6 @@ describe("what a language shows", () => {
     );
   });
 
-  it("points to where a missing language comes from", () => {
-    expect(computeLanguageDownloadUrl(language("r", []))).toContain("r-project");
-    const setup = { needs: "evcxr", url: "https://example.org/evcxr" };
-    const rust = language("rust", []);
-    expect(computeLanguageDownloadUrl({ ...rust, descriptor: { ...rust.descriptor, setup } })).toBe(
-      setup.url,
-    );
-    expect(computeLanguageDownloadUrl(language("spss", []))).toBeUndefined();
-  });
-
   it("says coming soon only of a language Scient has no way to run", () => {
     expect(computeLanguageComingSoon(undefined)).toBe(true);
     expect(computeLanguageComingSoon(language("brainfuck", []))).toBe(true);
@@ -538,17 +467,6 @@ describe("what a language shows", () => {
       group.entries.map((entry) => entry.languageId),
     );
     expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  it("leads each group with what is on this computer and otherwise keeps its order", () => {
-    const computerScience = (languages: ReadonlyArray<ComputeLanguageRuntimeInventory>) =>
-      computeLanguageGroups(languages)
-        .find((group) => group.title === "Computer science")!
-        .entries.map((entry) => entry.languageId);
-    expect(computerScience([]).slice(0, 2)).toEqual(["apl", "csharp"]);
-    expect(computerScience([language("haskell", [found])]).slice(0, 2)).toEqual(["haskell", "apl"]);
-    // A kernel removed since Scient started is listed but gone.
-    expect(computerScience([language("haskell", [])])[0]).toBe("apl");
   });
 
   it("gives a kernel the catalog does not name a place only while it is here", () => {

@@ -11,6 +11,13 @@ import * as Redacted from "effect/Redacted";
 import type { ResolvedModelConnection } from "./customModels.ts";
 import { makeModelReasoningResolver } from "./modelReasoning.ts";
 
+/** The capacity fields a metadata record actually sets, for overlaying onto another. */
+const definedCapacity = (metadata: ModelReasoningMetadata) => ({
+  ...(metadata.contextWindow !== undefined ? { contextWindow: metadata.contextWindow } : {}),
+  ...(metadata.maxOutputTokens !== undefined ? { maxOutputTokens: metadata.maxOutputTokens } : {}),
+  ...(metadata.images !== undefined ? { images: metadata.images } : {}),
+});
+
 /** Explicit setup only. Derived evidence is persisted separately from user overrides. */
 export function makeCustomModelReasoning(resolver = makeModelReasoningResolver()) {
   const enrich = Effect.fn("customModelReasoning.enrich")(function* (
@@ -53,17 +60,11 @@ export function makeCustomModelReasoning(resolver = makeModelReasoningResolver()
           ) {
             // The old reasoning assertion is not discovery. Its automatic capacity remains
             // independently reusable even if the user removes or changes that assertion.
+            // Prior capacity fills only the fields discovery left unset.
             discovered = {
               ...discovered,
-              ...(prior.contextWindow !== undefined && discovered.contextWindow === undefined
-                ? { contextWindow: prior.contextWindow }
-                : {}),
-              ...(prior.maxOutputTokens !== undefined && discovered.maxOutputTokens === undefined
-                ? { maxOutputTokens: prior.maxOutputTokens }
-                : {}),
-              ...(prior.images !== undefined && discovered.images === undefined
-                ? { images: prior.images }
-                : {}),
+              ...definedCapacity(prior),
+              ...definedCapacity(discovered),
               stale: true,
             };
           }
@@ -78,13 +79,7 @@ export function makeCustomModelReasoning(resolver = makeModelReasoningResolver()
           ) {
             discovered = {
               ...prior,
-              ...(discovered.contextWindow !== undefined
-                ? { contextWindow: discovered.contextWindow }
-                : {}),
-              ...(discovered.maxOutputTokens !== undefined
-                ? { maxOutputTokens: discovered.maxOutputTokens }
-                : {}),
-              ...(discovered.images !== undefined ? { images: discovered.images } : {}),
+              ...definedCapacity(discovered),
               stale: true,
               detail: "Model metadata could not be verified; retaining previous evidence.",
             };
@@ -110,13 +105,7 @@ export function makeCustomModelReasoning(resolver = makeModelReasoningResolver()
               reasoningMetadata = {
                 ...reasoningMetadata,
                 stale: discovered.stale,
-                ...(discovered.contextWindow !== undefined
-                  ? { contextWindow: discovered.contextWindow }
-                  : {}),
-                ...(discovered.maxOutputTokens !== undefined
-                  ? { maxOutputTokens: discovered.maxOutputTokens }
-                  : {}),
-                ...(discovered.images !== undefined ? { images: discovered.images } : {}),
+                ...definedCapacity(discovered),
               };
           } else {
             reasoningMetadata = discovered!;

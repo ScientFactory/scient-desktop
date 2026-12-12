@@ -52,55 +52,74 @@ describe("isEntrypoint", () => {
     },
   );
 
-  it.skipIf(!isLinux)(
-    "sets /proc/<pid>/comm to scient without overwriting /proc/<pid>/cmdline",
-    () => {
-      const dir = makeTempDir();
-      try {
-        const probePath = NodePath.join(dir, "probe.mjs");
-        const outputPath = NodePath.join(dir, "proc.json");
-        NodeFS.writeFileSync(
-          probePath,
-          [
-            'import * as NodeFS from "node:fs";',
-            'process.on("exit", () => {',
-            "  NodeFS.writeFileSync(",
-            "    process.env.T3_ENTRYPOINT_PROBE_OUT,",
-            "    JSON.stringify({",
-            '      comm: NodeFS.readFileSync(`/proc/${process.pid}/comm`, "utf8").trim(),',
-            '      cmdline: NodeFS.readFileSync(`/proc/${process.pid}/cmdline`, "utf8")',
-            '        .split("\\0")',
-            "        .filter((arg) => arg.length > 0),",
-            "    }),",
-            "  );",
-            "});",
-          ].join("\n"),
-        );
+  it.skipIf(!isLinux)("sets /proc/<pid>/comm to t3 without overwriting /proc/<pid>/cmdline", () => {
+    const dir = makeTempDir();
+    try {
+      const probePath = NodePath.join(dir, "probe.mjs");
+      const outputPath = NodePath.join(dir, "proc.json");
+      NodeFS.writeFileSync(
+        probePath,
+        [
+          'import * as NodeFS from "node:fs";',
+          'process.on("exit", () => {',
+          "  NodeFS.writeFileSync(",
+          "    process.env.T3_ENTRYPOINT_PROBE_OUT,",
+          "    JSON.stringify({",
+          '      comm: NodeFS.readFileSync(`/proc/${process.pid}/comm`, "utf8").trim(),',
+          '      cmdline: NodeFS.readFileSync(`/proc/${process.pid}/cmdline`, "utf8")',
+          '        .split("\\0")',
+          "        .filter((arg) => arg.length > 0),",
+          "    }),",
+          "  );",
+          "});",
+        ].join("\n"),
+      );
 
-        const cliArgs = ["serve", "--host", "127.0.0.1", "--port", "3773", "--help"];
-        const result = NodeChildProcess.spawnSync(
-          process.execPath,
-          ["--import", NodeURL.pathToFileURL(probePath).href, binPath, ...cliArgs],
-          {
-            encoding: "utf8",
-            env: {
-              ...process.env,
-              T3_ENTRYPOINT_PROBE_OUT: outputPath,
-            },
+      const cliArgs = ["serve", "--host", "127.0.0.1", "--port", "3773", "--help"];
+      const result = NodeChildProcess.spawnSync(
+        process.execPath,
+        ["--import", NodeURL.pathToFileURL(probePath).href, binPath, ...cliArgs],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            T3_ENTRYPOINT_PROBE_OUT: outputPath,
           },
-        );
+        },
+      );
 
-        expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-        const proc = JSON.parse(NodeFS.readFileSync(outputPath, "utf8")) as {
-          comm: string;
-          cmdline: string[];
-        };
-        expect(proc.comm).toBe("scient");
-        expect(proc.cmdline.slice(-cliArgs.length - 1)).toEqual([binPath, ...cliArgs]);
-        expect(proc.cmdline.join(" ")).toMatch(/ serve --host 127\.0\.0\.1 --port \d+/);
-      } finally {
-        NodeFS.rmSync(dir, { recursive: true, force: true });
-      }
-    },
-  );
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+      const proc = JSON.parse(NodeFS.readFileSync(outputPath, "utf8")) as {
+        comm: string;
+        cmdline: string[];
+      };
+      expect(proc.comm).toBe("scient");
+      expect(proc.cmdline.slice(-cliArgs.length - 1)).toEqual([binPath, ...cliArgs]);
+      expect(proc.cmdline.join(" ")).toMatch(/ serve --host 127\.0\.0\.1 --port \d+/);
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("t3 CLI", () => {
+  it("reports an unexpected failure on stderr, so --json stdout stays empty", () => {
+    const dir = makeTempDir();
+    try {
+      const baseDir = NodePath.join(dir, "not-a-directory");
+      NodeFS.writeFileSync(baseDir, "");
+
+      const result = NodeChildProcess.spawnSync(
+        process.execPath,
+        [binPath, "thread", "list", "--json", "--base-dir", baseDir],
+        { encoding: "utf8" },
+      );
+
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("ERROR");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

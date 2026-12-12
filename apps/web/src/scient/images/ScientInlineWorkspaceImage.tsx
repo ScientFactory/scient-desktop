@@ -10,7 +10,7 @@ import {
   RefreshCwIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, select } from "gt-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AssetImageDimensions, ScopedThreadRef } from "@t3tools/contracts";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
@@ -29,6 +29,7 @@ import { Menu, MenuItem, MenuTrigger } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { ScientTooltip } from "../presentation/ScientTooltip";
 import {
+  VisualCardActionButton,
   VisualCardDetails,
   VisualCardToolbar,
   VisualCardMenuPopup,
@@ -109,38 +110,6 @@ export function ScientPendingWorkspaceImage(props: {
         </span>
       </ScientTooltip>
     </span>
-  );
-}
-
-function ImageActionButton({
-  children,
-  disabled,
-  label,
-  onClick,
-}: {
-  readonly children: ReactNode;
-  readonly disabled?: boolean | undefined;
-  readonly label: string;
-  readonly onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-            size="icon-xs"
-            type="button"
-            variant="ghost"
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{label}</TooltipPopup>
-    </Tooltip>
   );
 }
 
@@ -490,17 +459,17 @@ export function ScientInlineWorkspaceImage(props: {
     useRightPanelStore.getState().openFile(props.threadRef, props.image.relativePath);
   };
 
+  // Byte actions resolve fresh access to the exact file, not the displayed URL.
+  const actionLocation = {
+    src: url,
+    asset: { environmentId: props.threadRef.environmentId, resource },
+  };
+
   const handleCopyImage = () => {
     if (url == null) return;
     runAction(
       "copy-image",
-      () =>
-        copyStaticImage(
-          resolveActionUrl({
-            src: url,
-            asset: { environmentId: props.threadRef.environmentId, resource },
-          }),
-        ),
+      () => copyStaticImage(resolveActionUrl(actionLocation)),
       msg("Image copied"),
       msg("Unable to copy the image."),
     );
@@ -510,61 +479,45 @@ export function ScientInlineWorkspaceImage(props: {
     if (url == null) return;
     runAction(
       "download",
-      async () =>
-        downloadStaticImage(
-          await resolveActionUrl({
-            src: url,
-            asset: { environmentId: props.threadRef.environmentId, resource },
-          }),
-          props.image.fileName,
-        ),
+      async () => downloadStaticImage(await resolveActionUrl(actionLocation), props.image.fileName),
       null,
       msg("Unable to download the image."),
     );
   };
 
-  const fileActions: readonly ScientImageAction[] = (() => {
-    const location = {
-      src: url,
-      asset: { environmentId: props.threadRef.environmentId, resource },
-    };
-    return [
-      { id: "open-file", label: gt`Open image file`, closeViewer: true, run: handleOpenFile },
-      {
-        id: "copy-image",
-        label: gt`Copy image`,
-        run: () => copyStaticImage(resolveActionUrl(location)),
-      },
-      {
-        id: "download-image",
-        label: gt`Download original`,
-        run: async () =>
-          downloadStaticImage(await resolveActionUrl(location), props.image.fileName),
-      },
-      {
-        id: "copy-source",
-        label: gt`Copy image source`,
-        run: () => navigator.clipboard.writeText(props.authoredSource ?? props.image.source),
-      },
-      {
-        id: "copy-full-path",
-        label: gt`Copy full path`,
-        run: () => navigator.clipboard.writeText(props.image.absolutePath),
-      },
-      {
-        id: "copy-relative-path",
-        label: gt`Copy relative path`,
-        run: () => navigator.clipboard.writeText(props.image.relativePath),
-      },
-    ];
-  })();
+  const fileActions: readonly ScientImageAction[] = [
+    { id: "open-file", label: gt`Open image file`, closeViewer: true, run: handleOpenFile },
+    {
+      id: "copy-image",
+      label: gt`Copy image`,
+      run: () => copyStaticImage(resolveActionUrl(actionLocation)),
+    },
+    {
+      id: "download-image",
+      label: gt`Download original`,
+      run: async () =>
+        downloadStaticImage(await resolveActionUrl(actionLocation), props.image.fileName),
+    },
+    {
+      id: "copy-source",
+      label: gt`Copy image source`,
+      run: () => navigator.clipboard.writeText(props.authoredSource ?? props.image.source),
+    },
+    {
+      id: "copy-full-path",
+      label: gt`Copy full path`,
+      run: () => navigator.clipboard.writeText(props.image.absolutePath),
+    },
+    {
+      id: "copy-relative-path",
+      label: gt`Copy relative path`,
+      run: () => navigator.clipboard.writeText(props.image.relativePath),
+    },
+  ];
   const showContextMenu: ScientImageContextMenuHandler = async (items, position) =>
     (await readLocalApi()?.contextMenu.show([...items], position)) ?? null;
   const resolveViewerSource = async () => {
-    const fresh = await resolveActionUrl({
-      src: url,
-      asset: { environmentId: props.threadRef.environmentId, resource },
-    });
+    const fresh = await resolveActionUrl(actionLocation);
     return fresh + (props.srcFragment ?? "");
   };
 
@@ -625,11 +578,11 @@ export function ScientInlineWorkspaceImage(props: {
             revisionKey={revisionKey}
           />
         ) : (
-          <VisualCardToolbar className="absolute top-1 right-1 z-10" label={gt`Image actions`}>
+          <VisualCardToolbar className="absolute top-1 end-1 z-10" label={gt`Image actions`}>
             {loaded ? (
-              <ImageActionButton label={gt`Expand image`} onClick={() => setExpanded(true)}>
+              <VisualCardActionButton label={gt`Expand image`} onClick={() => setExpanded(true)}>
                 <Maximize2Icon className="size-3" strokeWidth={1.5} />
-              </ImageActionButton>
+              </VisualCardActionButton>
             ) : null}
             <InlineImageActionsMenu
               copiedKind={actionNotice?.copiedKind}

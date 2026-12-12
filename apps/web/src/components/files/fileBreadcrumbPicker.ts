@@ -78,7 +78,7 @@ export function getFileBreadcrumbEntryIndex(
   return index;
 }
 
-export function fileBreadcrumbDirectoryParent(path: string): string | null {
+function fileBreadcrumbDirectoryParent(path: string): string | null {
   const normalizedPath = normalizeRelativePath(path);
   if (!normalizedPath) return null;
   return entryParentPath(normalizedPath);

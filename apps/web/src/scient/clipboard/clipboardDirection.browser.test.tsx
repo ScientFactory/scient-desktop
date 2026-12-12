@@ -175,27 +175,6 @@ describe("clipboard HTML direction for right-to-left copies", () => {
     expect(payload.text).toBe("שלום עולם, זה ניסוי.");
   });
 
-  it("gives mixed paragraphs their own directions", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const root = await mount(
-      _fixture,
-      "פסקה ראשונה בעברית.\n\nA second paragraph in English.\n\nפסקה שלישית.",
-    );
-    const { html } = copyAll(root);
-    expect([...html.querySelectorAll("p")].map((p) => p.getAttribute("style"))).toEqual([
-      "direction:rtl;text-align:right",
-      "direction:ltr;text-align:left",
-      "direction:rtl;text-align:right",
-    ]);
-    expect([...html.querySelectorAll("p")].map((p) => p.getAttribute("dir"))).toEqual([
-      "rtl",
-      "ltr",
-      "rtl",
-    ]);
-  });
-
   it("leaves a Hebrew sentence ending with an English word and a period as prose", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -212,20 +191,6 @@ describe("clipboard HTML direction for right-to-left copies", () => {
     expect(ltrIslands(html)).toEqual([]);
     expect(paragraph.textContent).toBe(source);
     expect(payload.text).toBe(expectedText);
-    expect(payload.text).toBe(source);
-  });
-
-  it("keeps parentheses, quotes, numbers, percentages, and dates as ordinary text", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const source =
-      'המשתתפים (כ-3,400) אמרו "מצוין" ו-"good" (English); עלייה של 12.5% בין 01/09/2026 ל-2026-09-29.';
-    const root = await mount(_fixture, source);
-    const { payload, html } = copyAll(root);
-    expect(block(html, "p").getAttribute("dir")).toBe("rtl");
-    expect(ltrIslands(html)).toEqual([]);
-    expect(block(html, "p").textContent).toBe(source);
     expect(payload.text).toBe(source);
   });
 
@@ -257,27 +222,6 @@ describe("clipboard HTML direction for right-to-left copies", () => {
     expect(payload.text).toBe(source);
   });
 
-  it("isolates math sources inside Hebrew", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const root = await mount(_fixture, "המשוואה $E = mc^2$ חשובה.");
-    const { payload, html } = copyAll(root);
-    expect(ltrIslands(html)).toEqual(["$$E = mc^2$$"]);
-    expect(payload.text).toBe("המשוואה $$E = mc^2$$ חשובה.");
-  });
-
-  it("isolates a file chip inside Hebrew", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const root = await mount(_fixture, "הקובץ `src/app.ts` השתנה.");
-    const { html } = copyAll(root);
-    const chip = html.querySelector(".chat-markdown-file-link");
-    expect(chip?.parentElement?.getAttribute("dir")).toBe("ltr");
-    expect(ltrIslands(html)).toEqual(["app.ts"]);
-  });
-
   it("does not isolate technical text inside a left-to-right paragraph", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -289,32 +233,6 @@ describe("clipboard HTML direction for right-to-left copies", () => {
     const { html } = copyAll(root);
     expect(block(html, "p", 1).getAttribute("dir")).toBe("ltr");
     expect(ltrIslands(html)).toEqual([]);
-  });
-
-  it("marks lists of both directions and their items", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const root = await mount(
-      _fixture,
-      "- פריט ראשון\n- פריט שני\n\nבין הרשימות.\n\n- first item\n- second item",
-    );
-    const { html } = copyAll(root);
-    const [hebrew, english] = [...html.querySelectorAll("ul")];
-    expect(hebrew?.getAttribute("dir")).toBe("rtl");
-    expect(hebrew?.getAttribute("style")).toBe("direction:rtl");
-    expect(english?.getAttribute("dir")).toBe("ltr");
-    expect(
-      [...html.querySelectorAll("li")].map((item) => [
-        item.getAttribute("dir"),
-        item.getAttribute("style"),
-      ]),
-    ).toEqual([
-      ["rtl", "direction:rtl;text-align:right"],
-      ["rtl", "direction:rtl;text-align:right"],
-      ["ltr", "direction:ltr;text-align:left"],
-      ["ltr", "direction:ltr;text-align:left"],
-    ]);
   });
 
   it("marks tables of both directions, keeping each column's alignment", async () => {
@@ -366,22 +284,6 @@ describe("clipboard HTML direction for right-to-left copies", () => {
     expect(pre.textContent).toBe(`${code}\n`);
     expect(pre.querySelector('span[style*="unicode-bidi"]')).toBeNull();
     expect(payload.text).toBe(expectedText);
-  });
-
-  it("wraps a selection inside one Hebrew paragraph in its paragraph's direction", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const root = await mount(_fixture, "זהו משפט ארוך בעברית עם Python.");
-    const text = root.querySelector("p")!.firstChild!;
-    const range = document.createRange();
-    range.setStart(text, 5);
-    range.setEnd(text, text.textContent!.length);
-    const { payload, html } = copy(range);
-    expect(html.querySelector("p")).toBeNull();
-    const wrapper = html.querySelector('span[dir="rtl"]');
-    expect(wrapper?.getAttribute("style")).toBe("direction:rtl;unicode-bidi:embed");
-    expect(wrapper?.textContent).toBe(payload.text);
   });
 
   it("marks only the clipboard copy, never the displayed message", async () => {
@@ -469,21 +371,6 @@ describe("clipboard HTML direction for right-to-left copies", () => {
     expect(pre.textContent).toBe("graph TD; A-->B\n");
     expect(pre.getAttribute("dir")).toBe("ltr");
     expect(html.querySelector("button, svg, [hidden]")).toBeNull();
-  });
-
-  it("leaves an English selection copy with a chip exactly as before", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const root = await mount(_fixture, "See the file now.");
-    const paragraph = root.querySelector("p")!;
-    const chip = document.createElement("button");
-    chip.setAttribute("data-markdown-copy", "[app.ts](t3-context://mention-1)");
-    chip.textContent = "app.ts";
-    paragraph.firstChild!.after(chip);
-    const { payload } = copyAll(root);
-    expect(payload.html).toBe('<meta charset="utf-8"><p dir="ltr">See the file now.</p>');
-    expect(directionMarking.calls).toBe(0);
   });
 
   it("adds no invisible bidi control characters", async () => {

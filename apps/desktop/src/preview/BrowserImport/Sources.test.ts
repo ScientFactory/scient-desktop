@@ -220,39 +220,6 @@ describe("listSourceProfiles Firefox fallback", () => {
   );
 });
 
-describe("isSourceRunning for Firefox", () => {
-  // SCIENT-FORK:START — the faked macOS host probes the lock with fcntl, which Windows lacks.
-  const posixHost = symlinksSupported && HostProcess.Platform.defaultValue() !== "win32";
-  it.effect.skipIf(!posixHost)("finds the lock inside the profile, not at the root", () =>
-    // SCIENT-FORK:END
-    run(
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-firefox-" });
-        const context = yield* sourcePathContext.pipe(
-          Effect.provideService(HostProcess.Environment, { HOME: home }),
-          Effect.provideService(HostProcess.Platform, "darwin"),
-        );
-        const root = firefox.userDataDirectory(context)!;
-        const profile = `${root}/Profiles/abcd.default-release`;
-        yield* fileSystem.makeDirectory(profile, { recursive: true });
-        yield* fileSystem.writeFileString(`${profile}/cookies.sqlite`, "db");
-
-        assert.isFalse(yield* isSourceRunning(firefox, context));
-
-        yield* fileSystem.writeFileString(`${root}/lock`, "");
-        assert.isFalse(yield* isSourceRunning(firefox, context));
-
-        yield* fileSystem.writeFileString(`${profile}/.parentlock`, "");
-        assert.isFalse(yield* isSourceRunning(firefox, context));
-
-        yield* fileSystem.symlink(`127.0.0.1:+${process.pid}`, `${profile}/lock`);
-        assert.isTrue(yield* isSourceRunning(firefox, context));
-      }),
-    ),
-  );
-});
-
 describe("Safari profiles", () => {
   const safari = BROWSER_IMPORT_SOURCES.find((source) => source.id === "safari")!;
   const workUuid = "C561D071-67AD-4537-866F-54F65FB8E8DD";

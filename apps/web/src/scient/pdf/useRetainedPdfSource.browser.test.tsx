@@ -1,7 +1,7 @@
-import { render as _fixtureRender, act } from "../../../test/render";
+import { render } from "../../../test/render";
 import { useLayoutEffect } from "react";
 
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import {
   ArtifactAuthority,
   LogicalDocumentKey,
@@ -27,16 +27,8 @@ const success = (url: string): Extract<PdfSourceResolution, { readonly _tag: "Su
   expiresAt: 99999999,
   refresh,
 });
-async function _cleanupFixture0(_fixture: _Fixture) {
-  await vi.unstubAllGlobals();
-}
 
 it("retains the reader through asset loading/failure, replaces it on success, and never leaks across documents", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  const mount = document.createElement("div");
-  const root = _fixture.stack.use(await _fixtureRender(null, { container: mount, router: false }));
   let displayed: ReturnType<typeof useRetainedPdfSource> = null;
   function Probe({ identity, asset }: { identity: string; asset: PdfSourceResolution }) {
     const retained = useRetainedPdfSource(identity, source, asset);
@@ -45,44 +37,30 @@ it("retains the reader through asset loading/failure, replaces it on success, an
     });
     return retained ? <textarea defaultValue="active input" /> : null;
   }
-  const render = async (identity: string, asset: PdfSourceResolution) => {
-    await act(async () => await root.rerender(<Probe identity={identity} asset={asset} />));
-  };
-  await render("env/doc", success("pdf-one"));
+  // Identity and resolution are inputs to the hook, independent of routing.
+  await using screen = await render(<Probe identity="env/doc" asset={success("pdf-one")} />, {
+    router: false,
+  });
+  const mount = screen.container;
+  const update = (identity: string, asset: PdfSourceResolution) =>
+    screen.rerender(<Probe identity={identity} asset={asset} />);
   const input = mount.querySelector("textarea");
-  await render("env/doc", { ...success("unsettled-pdf"), waiting: true });
+  expect(input).not.toBeNull();
+  await update("env/doc", { ...success("unsettled-pdf"), waiting: true });
   expect(mount.querySelector("textarea")).toBe(input);
   expect(displayed).toMatchObject({ asset: { url: "pdf-one" } });
-  await render("env/doc", { _tag: "Loading", refresh });
+  await update("env/doc", { _tag: "Loading", refresh });
   expect(mount.querySelector("textarea")).toBe(input);
   expect(displayed).toMatchObject({ asset: { url: "pdf-one" } });
-  await render("env/doc", { _tag: "Failure", refresh });
+  await update("env/doc", { _tag: "Failure", refresh });
   expect(mount.querySelector("textarea")).toBe(input);
-  await render("env/doc", success("pdf-two"));
+  await update("env/doc", success("pdf-two"));
   expect(mount.querySelector("textarea")).toBe(input);
   expect(displayed).toMatchObject({ asset: { url: "pdf-two" } });
-  await render("another-env/doc", { _tag: "Loading", refresh });
+  await update("another-env/doc", { _tag: "Loading", refresh });
   expect(displayed).toBeNull();
   expect(mount.querySelector("textarea")).toBeNull();
-  await render("another-env/doc", { ...success("unsettled-pdf"), waiting: true });
+  await update("another-env/doc", { ...success("unsettled-pdf"), waiting: true });
   expect(displayed).toBeNull();
   expect(mount.querySelector("textarea")).toBeNull();
-  await act(async () => await root.unmount());
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    stack,
-    cleanup,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;

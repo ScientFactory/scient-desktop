@@ -62,7 +62,7 @@ const SWEEP_ANIMATION_NAMES = new Set([
 ]);
 
 /** A label's sweep cycle, in seconds: the same pace for any width. */
-export function liveActivitySweepSeconds(labelWidthPx: number, remPx: number): number {
+function liveActivitySweepSeconds(labelWidthPx: number, remPx: number): number {
   // The light travels from just before the label to just past it (the label
   // plus its own width), and the next pass starts right away.
   const travelPx = labelWidthPx + SWEEP_BAND_REM * remPx;

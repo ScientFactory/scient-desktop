@@ -73,7 +73,7 @@ function FileRow(props: {
     <li className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent/30">
       <button
         type="button"
-        className="min-w-0 flex-1 truncate text-left text-sm hover:underline"
+        className="min-w-0 flex-1 truncate text-start text-sm hover:underline"
         onClick={() => props.onOpenFile(workspacePathOf(props.folder, props.path))}
       >
         {props.path}

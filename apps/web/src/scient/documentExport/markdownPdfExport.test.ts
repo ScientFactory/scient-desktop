@@ -1,5 +1,4 @@
 import type {
-  DesktopBridge,
   ScientDocumentPageRenderResult,
   ScientDocumentPdfPrepared,
   ScientDocumentPdfPublished,
@@ -7,17 +6,9 @@ import type {
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  DOCUMENT_PDF_DESKTOP_OUTDATED,
-  DOCUMENT_PDF_DESKTOP_REQUIRED,
-  documentPdfAvailability,
-  renderDocumentPagePdf,
-  renderDocumentPagePdfForHost,
-} from "./documentPagePdf";
-import {
   MARKDOWN_PDF_TOO_LARGE_MESSAGE,
   MarkdownPdfExportError,
   runMarkdownPdfExport,
-  summarizeDocumentWarnings,
   type MarkdownPdfExportDependencies,
 } from "./markdownPdfExport";
 
@@ -123,69 +114,5 @@ describe("Markdown PDF export", () => {
     // Neither capture will be published, so neither waits out its expiry.
     expect(refused.release).toHaveBeenCalledWith(expected.captureId);
     expect(tooLarge.release).toHaveBeenCalledWith(expected.captureId);
-  });
-
-  it("summarizes warnings briefly", () => {
-    const warnings = Array.from({ length: 5 }, (_, index) => ({
-      code: "resource-unresolved" as const,
-      message: `Warning ${index + 1}.`,
-    }));
-    expect(summarizeDocumentWarnings(warnings)).toBe(
-      "Warning 1.\nWarning 2.\nWarning 3.\nand 2 more, listed at the end of the PDF.",
-    );
-  });
-});
-
-describe("document page rendering on this desktop", () => {
-  const artifact = {
-    data: new Uint8Array([37, 80, 68, 70]),
-    readiness: { status: "ready" },
-    warnings: [],
-    sourceSignals: {},
-    blockedRequestCount: 0,
-  };
-
-  it("explains why PDF export is unavailable", () => {
-    expect(documentPdfAvailability(undefined)).toEqual({
-      available: false,
-      reason: DOCUMENT_PDF_DESKTOP_REQUIRED,
-    });
-    expect(documentPdfAvailability({} as DesktopBridge)).toEqual({
-      available: false,
-      reason: DOCUMENT_PDF_DESKTOP_OUTDATED,
-    });
-  });
-
-  it("resolves the capture against the environment and encodes the printed bytes", async () => {
-    const renderDocumentPagePdfBridge = vi.fn(async () => ({
-      _tag: "rendered" as const,
-      artifact,
-    }));
-    const bridge = {
-      renderDocumentPagePdf: renderDocumentPagePdfBridge,
-    } as unknown as DesktopBridge;
-    const outcome = await renderDocumentPagePdf({
-      httpBaseUrl: "https://environment.test",
-      request: { inputRelativeUrl: prepared.inputRelativeUrl, expected },
-      bridge,
-    });
-    expect(renderDocumentPagePdfBridge).toHaveBeenCalledWith({
-      inputUrl: "https://environment.test/api/assets/token/document.json",
-      expected,
-    });
-    expect(outcome).toMatchObject({ _tag: "rendered", result: { bytesBase64: "JVBERg" } });
-    expect(
-      await renderDocumentPagePdf({
-        httpBaseUrl: "https://environment.test",
-        request: { inputRelativeUrl: prepared.inputRelativeUrl, expected },
-        bridge: undefined,
-      }),
-    ).toMatchObject({ _tag: "rejected", detail: DOCUMENT_PDF_DESKTOP_REQUIRED });
-  });
-
-  it("rejects a malformed host request before touching the desktop", async () => {
-    await expect(
-      renderDocumentPagePdfForHost("https://environment.test", { inputRelativeUrl: "" }),
-    ).rejects.toThrow();
   });
 });

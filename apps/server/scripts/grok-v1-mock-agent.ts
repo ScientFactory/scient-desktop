@@ -31,15 +31,9 @@ const rpcs = CompatAgentRpcs.omit(
 );
 const sessionId = "mock-session-1";
 const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
-const pidLogPath = process.env.T3_ACP_PID_LOG_PATH;
 const emptyPromptAcknowledgement: AcpSchema.PromptResponse = {};
 const nativeV2 = process.env.T3_ACP_GROK_MOCK_GENERATION === "2";
 const effortMismatch = process.env.T3_ACP_GROK_EFFORT_MISMATCH === "1";
-const crashPrompt = process.env.T3_ACP_CRASH_PROMPT === "1";
-const emitXAiRateLimitThenHang = process.env.T3_ACP_EMIT_XAI_RATE_LIMIT_THEN_HANG === "1";
-const emitPlanThenHang = process.env.T3_ACP_EMIT_PLAN_THEN_HANG === "1";
-const emitGrokMonitorPostTurnPoll = process.env.T3_ACP_EMIT_GROK_MONITOR_POST_TURN_POLL === "1";
-if (pidLogPath) NodeFS.writeFileSync(pidLogPath, String(process.pid));
 
 const program = Effect.gen(function* () {
   let modelId = "grok-4.6";
@@ -156,88 +150,6 @@ const program = Effect.gen(function* () {
       ) {
         beginAcpMockPrompt(cancelledSessions, request.sessionId);
         cancelled = yield* Deferred.make<void>();
-        if (
-          crashPrompt &&
-          request.prompt.some((part) => part.type === "text" && part.text === "crash now")
-        ) {
-          return yield* Effect.sync(() => process.exit(23));
-        }
-        const promptId =
-          typeof request._meta?.promptId === "string"
-            ? request._meta.promptId
-            : "mock-xai-prompt-1";
-        if (emitXAiRateLimitThenHang) {
-          yield* notify("_x.ai/session/prompt_complete", {
-            sessionId,
-            promptId,
-            stopReason: "rate_limit",
-            agentResult: null,
-          });
-          return yield* Deferred.await(cancelled).pipe(
-            Effect.as({ stopReason: "cancelled" as const }),
-          );
-        }
-        if (emitPlanThenHang) {
-          yield* update({
-            sessionUpdate: "plan",
-            entries: [
-              { content: "Wait for more ACP progress", priority: "high", status: "in_progress" },
-            ],
-          });
-          return yield* Deferred.await(cancelled).pipe(
-            Effect.as({ stopReason: "cancelled" as const }),
-          );
-        }
-        if (emitGrokMonitorPostTurnPoll) {
-          const taskId = "01a05f41-5107-7550-821e-79e8d1cd7687";
-          const description = "Watch count-sheet Typst unit until done";
-          yield* update({
-            sessionUpdate: "tool_call",
-            toolCallId: "call-monitor-1",
-            title: "monitor",
-            kind: "other",
-            status: "pending",
-            rawInput: { description },
-            _meta: {
-              "x.ai/tool": { version: 1, name: "monitor", kind: "task", namespace: "grok_build" },
-            },
-          });
-          yield* update({
-            sessionUpdate: "tool_call_update",
-            toolCallId: "call-monitor-1",
-            status: "completed",
-            rawInput: { description },
-            rawOutput: { type: "Monitor", taskId, timeoutMs: 36_000_000 },
-          });
-          yield* notify("_x.ai/session/prompt_complete", {
-            sessionId,
-            promptId,
-            stopReason: "end_turn",
-            agentResult: null,
-          });
-          yield* Effect.sleep("120 millis");
-          yield* update({
-            sessionUpdate: "tool_call",
-            toolCallId: "call-monitor-poll-1",
-            title: "get_command_or_subagent_output",
-            kind: "other",
-            status: "completed",
-            rawInput: { variant: "TaskOutput", task_ids: [taskId], timeout_ms: 0 },
-            rawOutput: {
-              type: "TaskOutput",
-              Result: {
-                task_id: taskId,
-                command: `[monitor] ${description}`,
-                status: "completed",
-                exit_code: 0,
-                output: "Monitor finished.",
-              },
-            },
-          });
-          return yield* Deferred.await(cancelled).pipe(
-            Effect.as({ stopReason: "cancelled" as const }),
-          );
-        }
         yield* update({
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "hello from mock" },

@@ -8,11 +8,12 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { findEsmImportsOfExternalPackages } from "./cli-executable-imports.ts";
-// SCIENT-FORK
+// SCIENT-FORK:START — the build stages locked required peers too.
 import {
   readWorkspaceLockfile,
   withLockedRequiredPeers,
 } from "./scient-stage-locked-dependencies.ts";
+// SCIENT-FORK:END
 
 import {
   isRuntimeExternalCliDependency,
@@ -115,7 +116,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
       const violations: string[] = [];
       const seen = new Set<string>();
       const queue = [...installed.keys()].filter(isRuntimeExternal);
-      // SCIENT-FORK
+      // SCIENT-FORK:START — a staged locked peer is on disk too.
       const roots = yield* stagedRoots(
         decodeManifest(
           yield* (yield* FileSystem.FileSystem).readFileString(
@@ -123,6 +124,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
           ),
         ).dependencies ?? {},
       );
+      // SCIENT-FORK:END
 
       for (const name of queue) {
         if (seen.has(name)) continue;
@@ -137,6 +139,7 @@ it.layer(NodeServices.layer)("external package dependency closure", (it) => {
           ...manifest.peerDependencies,
         };
         for (const dependency of Object.keys(declared)) {
+          // SCIENT-FORK: staged locked peers are not violations.
           if (!isRuntimeExternal(dependency) && !Object.hasOwn(roots, dependency)) {
             violations.push(`${name} -> ${dependency}`);
           }

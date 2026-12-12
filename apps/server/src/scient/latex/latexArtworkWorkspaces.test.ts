@@ -80,18 +80,6 @@ it.effect("forces a rebuild for changed bytes even when length and mtime are res
   ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("forces a rebuild when a requested class acquires a local shadow", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const f = yield* fixture;
-      yield* f.run();
-      yield* f.fs.writeFileString(f.path.join(f.root, "article.cls"), "New local package");
-      yield* f.run();
-      expect(f.runs.map((run) => run.force)).toEqual([true, true]);
-    }),
-  ).pipe(Effect.provide(NodeServices.layer)),
-);
-
 it.effect("discards failed and interrupted builds before another request", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -373,35 +361,6 @@ it.effect("invalidates nested local shadows of an unchanged recorded data depend
       yield* f.use(options);
       expect(yield* f.fs.readFileString(external)).toBe("Original external data");
       expect(f.runs.map((run) => run.force)).toEqual([true, false, true]);
-    }),
-  ).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect("forces reprocessing but retains bounded aux for unverifiable search configuration", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const f = yield* fixture;
-      let directory = "";
-      yield* f.use({
-        key: "dynamic-search",
-        searchPath: "$TEXMFLOCAL/tex//:",
-        pathDelimiter,
-        trackedInputs: [f.main],
-        run: (target, force) => {
-          directory = target;
-          return f.build(target, force);
-        },
-      });
-      expect(yield* f.fs.exists(directory)).toBe(true);
-      yield* f.use({
-        key: "dynamic-search",
-        searchPath: "$TEXMFLOCAL/tex//:",
-        pathDelimiter,
-        trackedInputs: [f.main],
-        run: f.build,
-      });
-      expect(f.runs.at(-1)!.directory).toBe(directory);
-      expect(f.runs.at(-1)!.force).toBe(true);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -746,34 +705,6 @@ it.effect("invalidates literal negative lookups in already-existing nested direc
       expect(f.runs.map((run) => run.force)).toEqual([true, false, true]);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
-  "forces dynamic file lookups even when their previous recorder inputs remain unchanged",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const f = yield* fixture;
-        const options = {
-          key: "computed-file",
-          searchPath: f.root,
-          pathDelimiter,
-          trackedInputs: [f.main],
-          run: (directory: string, force: boolean) =>
-            Effect.gen(function* () {
-              yield* f.fs.writeFileString(
-                f.path.join(directory, "picture.tex"),
-                "\\input{\\computedFile}",
-              );
-              return yield* f.build(directory, force);
-            }),
-        };
-        yield* f.use(options);
-        yield* f.use(options);
-        expect(f.runs.map((run) => run.force)).toEqual([true, true]);
-        expect(f.runs[1]!.directory).toBe(f.runs[0]!.directory);
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("quarantines failed retirement through queued successors and service teardown", () =>

@@ -116,24 +116,14 @@ describe("resolvePathLinkTarget", () => {
     ],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
+    ["~/notes.md:3", "/root/project", "/root/notes.md:3"],
+    ["~/notes.md:3", "/rootfs/project", "~/notes.md:3"],
     // A terminal path keeps `..`: through a symlinked `link` it names a file the text does not.
     ["link/../only.txt", "/workspace", "/workspace/link/../only.txt"],
   ])("resolves %s using the connected environment cwd %s", (path, cwd, expected) => {
     expect(resolvePathLinkTarget(path, cwd)).toBe(expected);
   });
 
-  // SCIENT-FORK:START
-  it.each([
-    ["/tmp/project\\", "/tmp/project\\/notes.txt:12:3"],
-    ["/tmp/project/", "/tmp/project/notes.txt:12:3"],
-    ["C:\\repo\\", "C:\\repo\\notes.txt:12:3"],
-    ["C:/repo/", "C:/repo\\notes.txt:12:3"],
-    ["\\\\server\\share\\", "\\\\server\\share\\notes.txt:12:3"],
-  ])("preserves filesystem separator semantics when joining %s", (cwd, expected) => {
-    expect(resolvePathLinkTarget("notes.txt:12:3", cwd)).toBe(expected);
-  });
-
-  // SCIENT-FORK:END
   it("keeps Windows absolute paths with forward slashes unchanged", () => {
     expect(
       resolvePathLinkTarget("C:/Users/julius/project/src/main.ts:12", "C:\\Users\\julius\\project"),

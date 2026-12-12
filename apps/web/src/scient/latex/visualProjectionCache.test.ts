@@ -14,17 +14,4 @@ describe("projection reuse", () => {
     cache.put("Outside edit", "first setup", projection);
     expect(cache.get("Outside edit", "first setup")).toBeNull();
   });
-
-  it("evicts the least recently opened document and rejects oversized entries", () => {
-    const cache = createVisualProjectionCache(2);
-    for (const source of ["First", "Second"])
-      cache.put(source, source, projectLatexVisualDocument(source));
-    expect(cache.get("First", "First")).not.toBeNull();
-    cache.put("Third", "Third", projectLatexVisualDocument("Third"));
-    expect(cache.get("Second", "Second")).toBeNull();
-    expect(cache.get("First", "First")).not.toBeNull();
-    const tiny = createVisualProjectionCache(4, 1);
-    tiny.put("Text", "Text", projectLatexVisualDocument("Text"));
-    expect(tiny.get("Text", "Text")).toBeNull();
-  });
 });

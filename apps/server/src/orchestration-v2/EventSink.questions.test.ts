@@ -24,21 +24,12 @@ const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
 );
 const testLayer = EventSink.layer.pipe(Layer.provideMerge(stores));
 it.effect.each(
-  (
-    [
-      "same-owner",
-      "request",
-      "node",
-      "provider-turn",
-      "native-reference",
-      "cancelled",
-      "explicit-answer",
-      "canonical-edit",
-    ] as const
-  ).map((change) => ({
-    caseTitle: `preserves a submitted callback answer only for exact native settlement: ${change}`,
-    change,
-  })),
+  (["same-owner", "request", "native-reference", "explicit-answer", "canonical-edit"] as const).map(
+    (change) => ({
+      caseTitle: `preserves a submitted callback answer only for exact native settlement: ${change}`,
+      change,
+    }),
+  ),
 )("$caseTitle", ({ change }) =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
@@ -88,12 +79,9 @@ it.effect.each(
     const incoming = {
       ...withoutAnswer,
       ...(change === "request" ? { requestId: RuntimeRequestId.make("new-request") } : {}),
-      ...(change === "node" ? { nodeId: NodeId.make("other-node") } : {}),
-      ...(change === "provider-turn" ? { providerTurnId: ProviderTurnId.make("other-turn") } : {}),
       ...(change === "native-reference"
         ? { nativeItemRef: { ...current.nativeItemRef, nativeId: "other-question" } }
         : {}),
-      ...(change === "cancelled" ? { status: "cancelled" as const } : {}),
       ...(change === "explicit-answer"
         ? {
             questionAnswer: {

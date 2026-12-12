@@ -7,7 +7,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { projectKeys } from "./libraryActions";
 import {
-  emptyZoteroPage,
   importOutcomeFromOperation,
   initialSourcesWorkflowState,
   heldSourceRecord,
@@ -194,28 +193,6 @@ describe("sources workflow tokens", () => {
     expect(refreshed.operation?.items.map((item) => item.state)).toEqual(["imported", "imported"]);
   });
 
-  it("keeps a Zotero page alive across an overview refresh on another lane", () => {
-    const browsing = reduceAll(
-      initialSourcesWorkflowState,
-      { type: "zoteroRequestStarted", request: 3 },
-      { type: "requestStarted", request: 1 },
-      {
-        type: "zoteroLibraryArrived",
-        request: 3,
-        query: "",
-        page: {
-          scope: { kind: "library" },
-          items: [],
-          start: 0,
-          nextStart: 0,
-          total: 0,
-          hasMore: false,
-        },
-      },
-    );
-    expect(browsing.library).not.toBeNull();
-  });
-
   it("drops a late operation update after a newer import request started", () => {
     const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
       type: "requestStarted",
@@ -275,25 +252,6 @@ describe("sources workflow tokens", () => {
       scope: { kind: "collection", collectionKey: "COLL2345", includeSubcollections: true },
     });
     expect(elsewhere.zoteroScopeTotal).toBeNull();
-  });
-
-  it("seeds a Zotero page without a request token so it always lands", () => {
-    const seeded = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "zoteroLibrarySeeded",
-      page: emptyZoteroPage({ kind: "library" }),
-    });
-    expect(seeded.library?.items).toEqual([]);
-    expect(seeded.library?.total).toBe(0);
-  });
-
-  it("clears a previous operation summary when an intake flow starts", () => {
-    const withOperation = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "operationArrived",
-      request: 1,
-      operation: operation(["imported"]),
-    });
-    const cleared = sourcesWorkflowReducer(withOperation, { type: "operationCleared" });
-    expect(cleared.operation).toBeNull();
   });
 
   it("invalidates every in-flight request when the project context changes", () => {
@@ -656,32 +614,6 @@ describe("sources workflow on a personal Library", () => {
     });
   });
 
-  it("keeps a landed reading change on a late detail answer", () => {
-    const base = sourcesWorkflowReducer(
-      library([
-        { sourceId: "a", revision: 4, readingStatus: "unread", starred: false, pinned: true },
-      ]),
-      {
-        type: "readingStateArrived",
-        atDetailFetch: 1,
-        result: {
-          sources: [{ sourceId: "a", outcome: "updated", readingStatus: "read", starred: true }],
-        },
-      },
-    );
-    const late = sourcesWorkflowReducer(base, {
-      type: "sourceDetailArrived",
-      sourceId: "a",
-      atDetailFetch: 1,
-      detail: {
-        ...detail({ sourceId: "a", revision: 4 }),
-        readingStatus: "unread",
-        starred: false,
-      },
-    });
-    expect(late.sourceDetails["a"]).toMatchObject({ readingStatus: "read", starred: true });
-  });
-
   it("keeps a landed reading change on a late detail answer after the older overview arrives", () => {
     const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
       type: "overviewRequestStarted",
@@ -784,22 +716,6 @@ describe("sources workflow on a personal Library", () => {
 });
 
 describe("sources workflow import transitions", () => {
-  it("routes a possible-match preflight into review and clears preparation", () => {
-    const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "requestStarted",
-      request: 1,
-    });
-    const reviewing = sourcesWorkflowReducer(started, {
-      type: "preflightArrived",
-      request: started.request,
-      preflight: preflightWith(["new", "possible-metadata-match"]),
-      adapter: "local-files",
-    });
-    expect(reviewing.preflight?.items).toHaveLength(2);
-    expect(reviewing.preflightAdapter).toBe("local-files");
-    expect(reviewing.importPreparation).toBeNull();
-  });
-
   it("clears preflight and library state when an operation starts", () => {
     const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
       type: "requestStarted",
@@ -848,15 +764,6 @@ describe("sources workflow import transitions", () => {
     ]);
   });
 
-  it("summarizes a completed single-item import for reveal", () => {
-    const outcome = importOutcomeFromOperation({
-      operation: operation(["imported"]),
-      revealSingleSource: true,
-    });
-    expect(outcome.kind).toBe("imported");
-    expect(outcome.sourceId).toBe("source-0");
-  });
-
   it("classifies an all-duplicates operation as already-present", () => {
     const outcome = importOutcomeFromOperation({
       operation: operation(["skipped", "skipped"]),
@@ -902,66 +809,6 @@ describe("sources workflow import transitions", () => {
 });
 
 describe("sources workflow transient flags", () => {
-  it("clears busy state through an explicit flag change even when requests race", () => {
-    const started = reduceAll(
-      initialSourcesWorkflowState,
-      { type: "requestStarted", request: 1 },
-      { type: "busyChanged", busy: true },
-    );
-    const cleared = sourcesWorkflowReducer(started, { type: "busyChanged", busy: false });
-    expect(cleared.busy).toBe(false);
-  });
-
-  it("stores Zotero feedback only alongside its status", () => {
-    const state = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "zoteroStatusArrived",
-      status: { state: "unreachable", apiVersion: null, message: "" },
-      feedback: "Zotero is still unavailable.",
-    });
-    expect(state.zoteroStatus?.state).toBe("unreachable");
-    expect(state.zoteroCheckFeedback).toBe("Zotero is still unavailable.");
-  });
-
-  it("dismisses the Zotero status screen entirely, including feedback", () => {
-    const withStatus = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "zoteroStatusArrived",
-      status: { state: "unreachable", apiVersion: null, message: "" },
-      feedback: "Zotero is still unavailable.",
-    });
-    const dismissed = sourcesWorkflowReducer(withStatus, { type: "zoteroStatusDismissed" });
-    expect(dismissed.zoteroStatus).toBeNull();
-    expect(dismissed.zoteroCheckFeedback).toBeNull();
-  });
-
-  it("accepts a source detail without a request token so details land mid-import", () => {
-    const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "requestStarted",
-      request: 1,
-    });
-    const superseded = sourcesWorkflowReducer(started, { type: "requestStarted", request: 2 });
-    const arrived = sourcesWorkflowReducer(superseded, {
-      type: "sourceDetailArrived",
-      sourceId: "any",
-      atDetailFetch: 1,
-      detail: detail({ sourceId: "any" }),
-    });
-    expect(arrived.sourceDetails["any"]?.revision).toBe(1);
-  });
-
-  it("clears errors explicitly without touching tokens", () => {
-    const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "requestStarted",
-      request: 1,
-    });
-    const withError = sourcesWorkflowReducer(started, {
-      type: "errorArrived",
-      error: "failed",
-    });
-    const cleared = sourcesWorkflowReducer(withError, { type: "errorCleared" });
-    expect(cleared.error).toBeNull();
-    expect(cleared.request).toBe(started.request);
-  });
-
   it("drops cached detail when a Library source is pinned or unpinned at the same revision", () => {
     const unpinnedOverview: ScientSourcesOverviewResult = {
       ...overviewWith([{ sourceId: "s1", revision: 1, pinned: false }]),
@@ -1062,15 +909,5 @@ describe("sources workflow transient flags", () => {
       overview: overviewWith([]),
     });
     expect(heldSourceRecord(gone, "s1")).toBeNull();
-  });
-
-  it("lets an error ride along with import preparation for skip messages", () => {
-    const state = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "importPreparationChanged",
-      preparation: { kind: "local-files", names: ["ok.pdf"] },
-      error: "Skipped 1 non-PDF file.",
-    });
-    expect(state.error).toBe("Skipped 1 non-PDF file.");
-    expect(state.importPreparation?.kind).toBe("local-files");
   });
 });

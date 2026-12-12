@@ -43,12 +43,9 @@ import type {
 import type { ProviderAdapterV2SessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderSessionManagerV2Shape } from "../ProviderSessionManager.ts";
 import type { RuntimePolicyV2Shape } from "../RuntimePolicy.ts";
+import type { Emit, EmitEvent, MapDispatchError } from "./DispatchDeps.ts";
 
 type HeldDroidSteer = NonNullable<OrchestrationV2Run["heldDroidSteer"]>;
-
-type EmitEvent = <Event extends OrchestrationV2DomainEvent>(
-  event: Omit<Event, "id">,
-) => Effect.Effect<Event, OrchestratorDispatchError>;
 
 type SteerProjectionField =
   | "runs"
@@ -59,7 +56,8 @@ type SteerProjectionField =
   | "subagents"
   | "attempts"
   | "nodes"
-  | "turnItems";
+  | "turnItems"
+  | "runtimeRequests";
 
 /** The admitted held input, replayed through the orchestrator's ordinary steer path. */
 interface AdmittedSteerInput {
@@ -126,13 +124,8 @@ export const makeDroidHeldSteer = ({
   readonly projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">;
   readonly providerSessions: Pick<ProviderSessionManagerV2Shape, "get">;
   readonly runtimePolicy: Pick<RuntimePolicyV2Shape, "resolve">;
-  readonly emit: (
-    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-    command: OrchestrationV2ServerCommand,
-  ) => EmitEvent;
-  readonly mapDispatchError: (
-    command: OrchestrationV2ServerCommand,
-  ) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, OrchestratorDispatchError, R>;
+  readonly emit: Emit;
+  readonly mapDispatchError: MapDispatchError;
   readonly nextTurnItemOrdinal: (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
       Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
@@ -208,6 +201,7 @@ export const makeDroidHeldSteer = ({
         "attempts",
         "nodes",
         "turnItems",
+        "runtimeRequests",
       ]);
       const run = projection.runs.find((run) => run.id === command.runId);
       const held = run?.heldDroidSteer;

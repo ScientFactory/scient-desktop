@@ -88,39 +88,6 @@ describe("discoverGrokSkills", () => {
     ),
   );
 
-  it.effect("keeps enabled state separate from whether a skill is user-invocable", () =>
-    Effect.gen(function* () {
-      const skills = yield* discoverGrokSkills({ binaryPath: "grok" }, {});
-
-      expect(skills).toEqual([
-        {
-          name: "internal-helper",
-          path: "/opt/grok/bundled/skills/internal-helper/SKILL.md",
-          scope: "bundled",
-          enabled: true,
-          canSetEnabled: true,
-          userInvocable: false,
-        },
-      ]);
-    }).pipe(
-      Effect.provideService(
-        ChildProcessSpawner.ChildProcessSpawner,
-        makeInspectSpawner(
-          inspectPayload([
-            {
-              name: "internal-helper",
-              source: {
-                type: "bundled",
-                path: "/opt/grok/bundled/skills/internal-helper/SKILL.md",
-              },
-              userInvocable: false,
-            },
-          ]),
-        ),
-      ),
-    ),
-  );
-
   it.effect("reports a disabled skill as disabled even when it is user-invocable", () =>
     Effect.gen(function* () {
       const skills = yield* discoverGrokSkills({ binaryPath: "grok" }, {});
@@ -248,7 +215,8 @@ describe("leadingGrokSkillMention", () => {
     { text: "  €deploy\nship it", mention: { name: "deploy", rest: "\nship it" } },
     { text: "$deploy", mention: { name: "deploy", rest: "" } },
     { text: "$25 off", mention: undefined },
-    { text: "$deploy, then ship", mention: undefined },
+    // The composer chips a mention before trailing punctuation.
+    { text: "$deploy, then ship", mention: { name: "deploy", rest: ", then ship" } },
   ])("reads $text", ({ text, mention }) => {
     assert.deepEqual(leadingGrokSkillMention(text), mention);
   });

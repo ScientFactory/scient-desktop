@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState } from "react";
 
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";
 import { Button } from "../../components/ui/button";
@@ -38,7 +38,7 @@ import {
   type StorePluginRoute,
 } from "./accountServices";
 import { useProviderPluginActions } from "./extensionActions";
-import { DetailSection } from "./ExtensionDetailPages";
+import { CardRow, DetailSection } from "./ExtensionDetailPages";
 import { ActionFeedback } from "./ExtensionItems";
 import { ActionError } from "./ExtensionsFeedback";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
@@ -56,10 +56,6 @@ import {
   useStoreInstall,
 } from "./StoreInstall";
 import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
-
-function CardRow({ children }: { readonly children: ReactNode }) {
-  return <div className="flex min-h-14 items-center gap-3 px-4 py-3">{children}</div>;
-}
 
 /**
  * The service's place in every agent, from the agents' own inventories when Extensions has read

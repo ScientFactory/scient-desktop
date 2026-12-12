@@ -47,6 +47,7 @@ All work used synthetic databases/profile files. No live user profile was opened
 pnpm exec vp test run \
   apps/server/src/orchestration-v2/legacy/LegacyScientHistory.test.ts \
   apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.test.ts \
+  apps/server/src/orchestration-v2/legacy/LegacyV1ThreadImporter.scient.test.ts \
   apps/server/src/orchestration-v2/legacy/LegacyV1Cutover.integration.test.ts \
   apps/server/src/persistence/initializeV2Database.test.ts \
   apps/server/src/persistence/Migrations.compatibility.test.ts \

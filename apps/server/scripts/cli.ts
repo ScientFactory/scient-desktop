@@ -12,10 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts";
 import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
-import { injectLinuxArm64Sea } from "../../../scripts/lib/linux-arm64-sea.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   ServerCliBootstrapTooLargeError,
@@ -155,14 +152,9 @@ const buildExeCmd = Command.make(
 
       yield* Effect.log("[cli] Building single-executable...");
       const target = Option.getOrUndefined(config.target);
-      // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
-      const linuxArm64 =
-        !target &&
-        (yield* HostProcess.Platform) === "linux" &&
-        (yield* HostProcess.Architecture) === "arm64";
       const spawnCommand = yield* resolveSpawnCommand("vp", ["pack"]);
       const cliAssetDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-asset-" });
-      const pack = (packMode: "bundle" | "bootstrap" | "1") =>
+      const pack = (packMode: "bundle" | "1") =>
         runCommand(
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: serverDir,
@@ -179,7 +171,7 @@ const buildExeCmd = Command.make(
         );
 
       yield* pack("bundle");
-      yield* pack(linuxArm64 ? "bootstrap" : "1");
+      yield* pack("1");
 
       // Executables reject non-builtin imports even when bundling succeeds; inspect the emitted graph.
       const bootstrapPath = path.join(serverDir, "dist-exe/bin.mjs");
@@ -196,17 +188,6 @@ const buildExeCmd = Command.make(
         return yield* new ServerCliBootstrapTooLargeError({
           bootstrapPath,
           bytes: Number(bootstrapBytes),
-        });
-      }
-      // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
-      if (linuxArm64) {
-        yield* injectLinuxArm64Sea({
-          bundlePath: bootstrapPath,
-          cliAssetDir,
-          // SCIENT-FORK: the executable carries Scient's CLI command name, as vite.config.ts names it.
-          outputPath: path.join(serverDir, "dist-exe", SCIENT_DESKTOP_IDENTITY.cliCommandName),
-          nodeVersion: rootPackageJson.engines.node,
-          verbose: config.verbose,
         });
       }
       // SCIENT-FORK:START - Node worker threads can load sibling modules without a host Node binary.

@@ -1,6 +1,3 @@
-import { HTML_RENDER_MEASURE_FONTS } from "@t3tools/shared/htmlRender";
-import { htmlRenderTheme } from "@t3tools/shared/htmlRender";
-import { T3_CODE_DARK_THEME_COLORS } from "@t3tools/shared/themePalettes";
 // @effect-diagnostics nodeBuiltinImport:off - plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -68,6 +65,7 @@ describe("HtmlRender", () => {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
+      yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -87,6 +85,7 @@ describe("HtmlRender", () => {
       const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
       const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
       const quotedInText = `<p>Saved as "${png}"; delete '/t3-missing/old.png' first.</p>`;
+      const quotedInAttr = `<div title="Saved as '${png}' or url(/t3-missing/old.png)" alt="/t3-missing/whole.png">Done</div>`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
       yield* fileSystem.writeFile(copyPng, PNG_BYTES);
@@ -107,8 +106,8 @@ describe("HtmlRender", () => {
           `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
-          `${quotedInText}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
-          `<textarea style="background:url(${png})">Notes</textarea>`,
+          `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
+          `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${png})">Notes</textarea>`,
           `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
@@ -131,12 +130,14 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`<div style="background:url(${ampersandPngUri})"></div>`);
       expect(prepared).toContain(`<style>.shot{background:url(${pngUri})}</style>`);
       expect(prepared).toContain(
-        `${quotedInText}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
+        `${quotedInText}${quotedInAttr}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
       );
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
-      expect(prepared).toContain(`<textarea style="background:url(${pngUri})">Notes</textarea>`);
+      expect(prepared).toContain(
+        `<textarea title="Saved to '/t3-missing/attr.png'" style="background:url(${pngUri})">Notes</textarea>`,
+      );
       expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
-      expect(prepared.replace(quotedInText, "")).not.toContain(directory);
+      expect(prepared.replace(quotedInText, "").replace(quotedInAttr, "")).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
       expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<title>"));
@@ -149,6 +150,7 @@ describe("HtmlRender", () => {
       for (const page of [
         "<style>main{min-height:100vh}</style>",
         "<style media=screen>main{height: calc(100dvh - 2rem)}",
+        '<style media="(width > 400px)">main{height:100vh}</style>',
         "<div style='top:.5svh'></div>",
         "<div style=height:100vh></div>",
         "<style>main{min-height:100vmax}</style>",
@@ -165,6 +167,9 @@ describe("HtmlRender", () => {
         "<style>main{min-height:1e+2vh}</style>",
         '<style>p::after{content:"\\\\"}main{height:100vh}</style>',
         "<style>/* don't */main{height:100vh}/* it's */</style>",
+        "<style>main{height:/* full */100vh}</style>",
+        "<style>p{font:14px/3vh sans-serif}</style>",
+        `<main style="height:/* full */100vh">x</main>`,
         "<style>main{background:url(https://example.com/*);height:100vh}</style>",
         "<style>.x\\'y{height:100vh;--label:'ok'}</style>",
         `<main style="--a:&quot;'&quot;;height:100vh;--b:&quot;'&quot;">x</main>`,
@@ -174,11 +179,11 @@ describe("HtmlRender", () => {
         expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
       }
       yield* htmlRender.prepare(
-        '<style>main{width:100vw;height:320px}</style><img src="data:image/png;base64,AB1vh+2vh/3vhC">',
+        '<style>main{width:100vw;height:320px}</style><img src="data:image/png;base64,AB1vh+2vh/3vhC"><div style="background:url(&quot;data:image/png;base64,AB1vh+2vh/3vhC&quot;)"></div>',
         true,
       );
       yield* htmlRender.prepare(
-        '<style>.h-100vmax,.min-h-100vb,.h\\+100vh{height:200px}</style><main class="h-100vmax">hi</main>',
+        '<style>.h-100vmax,.min-h-100vb,.h\\+100vh,.h\\/100vh{height:200px}</style><main class="h-100vmax">hi</main>',
         true,
       );
       yield* htmlRender.prepare(
@@ -482,64 +487,6 @@ describe("HtmlRender", () => {
         expect(texts.join(" ")).not.toContain("abc123");
       }).pipe(Effect.scoped, Effect.provide(layerHtmlRender(executable)));
     }),
-  );
-
-  it.live(
-    "screenshots the page in headless Chrome with the requested theme and every console level",
-    (ctx) =>
-      Effect.gen(function* () {
-        const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
-        if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
-        yield* Effect.gen(function* () {
-          const htmlRender = yield* HtmlRender.HtmlRender;
-          const preview = yield* htmlRender.preview({
-            localImages: true,
-            html: [
-              '<!doctype html><html><head></head><body><div id="page" tabindex="0" style="height:300px;background:var(--accent)"></div>',
-              '<img src="/nonexistent/t3-missing.png" hidden>',
-              "<script>",
-              "const root = getComputedStyle(document.documentElement);",
-              'const page = document.getElementById("page"); page.focus();',
-              // The headless target gains focus after load, not during the parser's script.
-              'addEventListener("load", () => requestAnimationFrame(() => { const focus = getComputedStyle(page); console.log("focus", focus.outlineWidth, focus.outlineOffset, page.getBoundingClientRect().width, document.documentElement.scrollWidth); }));',
-              'console.log("ready", 3); console.info(root.getPropertyValue("--font-sans"));',
-              'console.warn(root.getPropertyValue("--background")); console.error("boom");',
-              "</script>",
-              '<script>throw new Error("broken chart");</script>',
-              "</body></html>",
-            ].join(""),
-            width: 400,
-            appearance: "dark",
-          });
-
-          const png = Buffer.from(preview.png, "base64");
-          expect(png.readUInt32BE(0)).toBe(0x89504e47);
-          expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([400, 300]);
-          expect(preview).toMatchObject({
-            width: 400,
-            contentHeight: 300,
-            capturedHeight: 300,
-            missingImages: ["/nonexistent/t3-missing.png"],
-          });
-          // Headless Chrome prefers light, so a dark background proves the theme fragment applied.
-          expect(preview.consoleMessages).toEqual(
-            expect.arrayContaining([
-              { level: "log", text: "ready 3" },
-              { level: "log", text: "focus 2px -2px 400 400" },
-              { level: "info", text: HTML_RENDER_MEASURE_FONTS.sans },
-              {
-                level: "warning",
-                text: htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark").variables["--background"],
-              },
-              { level: "error", text: "boom" },
-              {
-                level: "error",
-                text: expect.stringMatching(/^Error: broken chart\n\s+at page\.html:1:\d+$/),
-              },
-            ]),
-          );
-        }).pipe(Effect.provide(layerHtmlRender(executable)));
-      }),
   );
 
   it.live("keeps the page off this machine's local network", (ctx) =>

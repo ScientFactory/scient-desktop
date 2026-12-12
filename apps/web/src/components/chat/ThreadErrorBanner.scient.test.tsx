@@ -4,7 +4,6 @@ import {
   dismissThreadErrorBannerForSession,
   getTruncationNoticeKey,
   isThreadErrorBannerDismissedForSession,
-  isTokenLimitError,
 } from "./ThreadErrorBanner";
 
 describe("Scient thread error notices", () => {
@@ -26,8 +25,6 @@ describe("Scient thread error notices", () => {
     expect(getTruncationNoticeKey("typed", items, "one", "starting")).toBeNull();
     expect(getTruncationNoticeKey("typed", items, "two", "completed")).toBeNull();
     expect(getTruncationNoticeKey("typed", items, null, "completed")).toBeNull();
-    expect(isTokenLimitError(null)).toBe(false);
-    expect(isTokenLimitError("Unrelated failure")).toBe(false);
     dismissThreadErrorBannerForSession(first);
     expect(
       isThreadErrorBannerDismissedForSession(

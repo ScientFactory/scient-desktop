@@ -17,6 +17,59 @@ const ImportedActivity = Schema.Struct({
 const decodeImportedActivity = Schema.decodeUnknownOption(ImportedActivity);
 const decodeActivity = Schema.decodeUnknownOption(OrchestrationThreadActivity);
 
+interface HistoricalActivity {
+  readonly identity: string;
+  readonly activity: OrchestrationThreadActivity | null;
+}
+
+// Turn items are immutable and keep their identity across projection updates, so each one is
+// decoded once instead of on every render of a streaming thread.
+const decodedHistory = new WeakMap<
+  ThreadStructureTurnItem,
+  { readonly sourceThreadId: string; readonly decoded: HistoricalActivity | null }
+>();
+
+function decodeHistoricalActivity(
+  item: Extract<ThreadStructureTurnItem, { readonly type: "dynamic_tool" }>,
+  sourceThreadId: string,
+): HistoricalActivity | null {
+  const decoded = decodeImportedActivity(item.input);
+  if (Option.isNone(decoded)) return null;
+  const record = decoded.value;
+  if (
+    (item.inheritedFrom?.itemId ?? item.id) !==
+      `migration:v1:history:activity:${record.activityId}` ||
+    !record.kind.startsWith("task.")
+  )
+    return null;
+  const originThreadId = item.inheritedFrom?.threadId ?? sourceThreadId;
+  const identity = `${originThreadId}:${record.activityId}`;
+  const prefix = `historical:${originThreadId}:`;
+  const payload: Record<string, unknown> = {
+    ...record.payload,
+    agentKind:
+      record.payload.agentKind ??
+      classifyTaskAgentKind({
+        taskType: typeof record.payload.taskType === "string" ? record.payload.taskType : undefined,
+        agentId: typeof record.payload.agentId === "string" ? record.payload.agentId : undefined,
+      }),
+  };
+  for (const key of ["taskId", "agentId", "parentAgentId"]) {
+    if (typeof payload[key] === "string") payload[key] = `${prefix}${payload[key]}`;
+  }
+  const activity = decodeActivity({
+    id: identity,
+    turnId: record.turnId,
+    tone: record.tone,
+    kind: record.kind,
+    summary: record.summary,
+    payload,
+    ...(record.sequence === null ? {} : { sequence: record.sequence }),
+    createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+  });
+  return { identity, activity: Option.getOrNull(activity) };
+}
+
 /** Recover display history from retained migration records, never provider execution state. */
 export function historicalSubagentsToRuntime(
   items: ReadonlyArray<ThreadStructureTurnItem>,
@@ -32,44 +85,17 @@ export function historicalSubagentsToRuntime(
       item.nativeItemRef !== null
     )
       return;
-    const decoded = decodeImportedActivity(item.input);
-    if (Option.isNone(decoded)) return;
-    const record = decoded.value;
-    if (
-      (item.inheritedFrom?.itemId ?? item.id) !==
-        `migration:v1:history:activity:${record.activityId}` ||
-      !record.kind.startsWith("task.")
-    )
-      return;
-    const originThreadId = item.inheritedFrom?.threadId ?? sourceThreadId;
-    const identity = `${originThreadId}:${record.activityId}`;
-    if (seen.has(identity)) return;
-    seen.add(identity);
-    const prefix = `historical:${originThreadId}:`;
-    const payload: Record<string, unknown> = {
-      ...record.payload,
-      agentKind:
-        record.payload.agentKind ??
-        classifyTaskAgentKind({
-          taskType:
-            typeof record.payload.taskType === "string" ? record.payload.taskType : undefined,
-          agentId: typeof record.payload.agentId === "string" ? record.payload.agentId : undefined,
-        }),
-    };
-    for (const key of ["taskId", "agentId", "parentAgentId"]) {
-      if (typeof payload[key] === "string") payload[key] = `${prefix}${payload[key]}`;
+    const cached = decodedHistory.get(item);
+    let decoded: HistoricalActivity | null;
+    if (cached?.sourceThreadId === sourceThreadId) {
+      decoded = cached.decoded;
+    } else {
+      decoded = decodeHistoricalActivity(item, sourceThreadId);
+      decodedHistory.set(item, { sourceThreadId, decoded });
     }
-    const activity = decodeActivity({
-      id: identity,
-      turnId: record.turnId,
-      tone: record.tone,
-      kind: record.kind,
-      summary: record.summary,
-      payload,
-      ...(record.sequence === null ? {} : { sequence: record.sequence }),
-      createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
-    });
-    if (Option.isSome(activity)) activities.push(activity.value);
+    if (decoded === null || seen.has(decoded.identity)) return;
+    seen.add(decoded.identity);
+    if (decoded.activity !== null) activities.push(decoded.activity);
   };
   items.forEach((item) => collect(item, item.threadId));
   inherited.forEach((row) => collect(row.item, row.sourceThreadId));

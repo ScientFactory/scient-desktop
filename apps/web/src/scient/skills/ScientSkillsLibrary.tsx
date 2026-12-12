@@ -48,7 +48,7 @@ function SkillCategoryDisclosure(props: {
   const [open, setOpen] = useState(props.defaultOpen ?? false);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-3 px-3 py-4 text-left outline-none transition-colors hover:bg-foreground/[0.025] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4">
+      <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-3 px-3 py-4 text-start outline-none transition-colors hover:bg-foreground/[0.025] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4">
         <span className="min-w-0 flex-1">
           <span className="block text-base font-semibold tracking-[-0.01em] text-foreground">
             {props.title}

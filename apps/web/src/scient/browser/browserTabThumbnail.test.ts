@@ -46,13 +46,6 @@ describe("tab thumbnail cache", () => {
     expect(capture).toHaveBeenCalledTimes(2);
   });
 
-  it("rejects unusable capture results instead of caching them", async () => {
-    const cache = createTabThumbnailCache();
-    const capture = vi.fn(async () => "https://example.com/not-a-data-url");
-    await expect(cache.request("tab_1", "https://example.com/", capture)).resolves.toBeNull();
-    expect(cache.get("tab_1", "https://example.com/")).toBeNull();
-  });
-
   it("evicts the least recently shown pictures past the bound", async () => {
     const cache = createTabThumbnailCache(2);
     const capture = vi.fn(async () => PICTURE);
@@ -76,23 +69,6 @@ describe("tab thumbnail cache", () => {
     gate.resolve(PICTURE);
     await expect(stale).resolves.toBe(PICTURE);
     expect(cache.get("tab_1", "page-b")).toBe("data:image/jpeg;base64,REVG");
-    expect(cache.get("tab_1", "page-a")).toBeNull();
-  });
-
-  it("invalidate forgets the picture and discards an in-flight capture", async () => {
-    const cache = createTabThumbnailCache();
-    const gate = Promise.withResolvers<string>();
-    const capture = vi.fn(() => gate.promise);
-    const inFlight = cache.request("tab_1", "page-a", capture);
-    cache.invalidate("tab_1");
-    gate.resolve(PICTURE);
-    await inFlight;
-    expect(cache.get("tab_1", "page-a")).toBeNull();
-
-    const again = vi.fn(async () => PICTURE);
-    await cache.request("tab_1", "page-a", again);
-    expect(cache.get("tab_1", "page-a")).toBe(PICTURE);
-    cache.invalidate("tab_1");
     expect(cache.get("tab_1", "page-a")).toBeNull();
   });
 

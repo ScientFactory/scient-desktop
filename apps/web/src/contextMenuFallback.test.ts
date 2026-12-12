@@ -104,6 +104,11 @@ class FakeElement {
     return `${this.textValue}${this.children.map((child) => child.textContent).join("")}`;
   }
 
+  // The fake document has no direction; everything reads left to right.
+  matches(_selector: string) {
+    return false;
+  }
+
   querySelectorAll(tagName: string): FakeElement[] {
     const matches: FakeElement[] = [];
     if (this.tagName === tagName) {

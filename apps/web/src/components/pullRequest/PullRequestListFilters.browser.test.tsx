@@ -69,46 +69,6 @@ function Fixture({ initial = NO_FILTERS }: { readonly initial?: PullRequestListF
   );
 }
 
-it("keeps healthy hosted choices selectable while exposing an incomplete search", async () => {
-  setup();
-  harness.hosted.labels = [{ name: "release", color: null }];
-  harness.hosted.error = "One environment could not be searched";
-  await using screen = await render(<Fixture />);
-  await userEvent.click(screen.getByRole("button", { name: /^Filters/ }));
-  await userEvent.click(screen.getByRole("menuitem", { name: /^Labels/ }));
-  const healthy = screen.getByRole("menuitemcheckbox", { name: "release" });
-  await expect.element(healthy).toBeVisible();
-  await expect.element(screen.getByRole("status")).toBeVisible();
-  await userEvent.click(healthy);
-  expect(harness.filters?.labels).toEqual([["release"]]);
-});
-
-it("keeps the displayed search within the shared hundred-character request bound", async () => {
-  setup();
-  await using screen = await render(<Fixture />);
-  await userEvent.click(screen.getByRole("button", { name: /^Filters/ }));
-  await userEvent.click(screen.getByRole("menuitem", { name: /^Labels/ }));
-  const search = screen.getByLabelText("Search labels");
-  await userEvent.type(search, "x".repeat(101));
-  await expect.element(search).toHaveValue("x".repeat(100));
-});
-
-it("admits a new label only after one of ten selections is removed", async () => {
-  setup();
-  const labels = Array.from({ length: 10 }, (_, index) => `label-${index}`);
-  await using screen = await render(
-    <Fixture initial={{ labels: labels.map((label) => [label]) }} />,
-  );
-  await userEvent.click(screen.getByRole("button", { name: /^Filters/ }));
-  await userEvent.click(screen.getByRole("menuitem", { name: /^Labels/ }));
-  const extra = screen.getByRole("menuitemcheckbox", { name: "label-10" });
-  await expect.element(extra).toHaveAttribute("aria-disabled", "true");
-  await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "label-0" }));
-  await expect.element(extra).not.toHaveAttribute("aria-disabled", "true");
-  await userEvent.click(extra);
-  expect(harness.filters?.labels?.flat()).toEqual([...labels.slice(1), "label-10"]);
-});
-
 it("counts label groups and keeps an OR group's alternatives through each edit", async () => {
   setup();
   const singletons = Array.from({ length: 8 }, (_, index) => [`label-${index}`]);

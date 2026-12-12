@@ -64,7 +64,7 @@ const scientProviderHostLayer = Layer.effect(
 const testLayer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   serverConfigLayer,
   scientProviderHostLayer,
   McpProviderSessions.layer,
@@ -583,7 +583,6 @@ export {
   THREAD_ID,
   SESSION_ID,
   FAKE_SESSION_FILE,
-  FAKE_PID,
   runtimePolicy,
   modelSelection,
   recordedIdleState,

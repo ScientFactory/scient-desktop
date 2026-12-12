@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { SkillRelease } from "./model.ts";
+import { compareStrings, type SkillRelease } from "./model.ts";
 import { loadPersonalSkillRelease } from "./release.ts";
 
 export const MAX_PERSONAL_SKILLS = 200;
@@ -20,9 +20,6 @@ export interface PersonalSkillCatalog {
   readonly releases: ReadonlyArray<SkillRelease>;
   readonly diagnostics: ReadonlyArray<PersonalSkillDiagnostic>;
 }
-
-const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 const frozen = (catalog: PersonalSkillCatalog): PersonalSkillCatalog =>
   Object.freeze({

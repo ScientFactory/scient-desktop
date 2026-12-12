@@ -1,8 +1,3 @@
-import {
-  isMeasuredTransferShellUpdate,
-  TRANSFER_HISTORY_TURN_COUNT,
-  TRANSFER_THREAD_ID,
-} from "../../integration/TransferBudgetScenario.integration.ts";
 import { describe, expect, it } from "@effect/vitest";
 import type {
   ApplicationStoredEvent,
@@ -13,9 +8,7 @@ import type {
 import {
   OrchestrationV2ShellStreamItem as ShellStreamItemSchema,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
-  RunId,
   ThreadId,
   ThreadSectionId,
 } from "@t3tools/contracts";
@@ -79,6 +72,13 @@ describe("subagent shell events", () => {
     expect(shouldPublishShellApplicationEvent(stored("child", "node.updated"), subagents)).toBe(
       false,
     );
+    const rootTurn = (runId: string | null) =>
+      ({
+        event: { threadId: "child", type: "node.updated", payload: { kind: "root_turn", runId } },
+      }) as ApplicationStoredEvent;
+    // A provider-native subagent's runless root turn is its working state in the shell.
+    expect(shouldPublishShellApplicationEvent(rootTurn(null), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(rootTurn("run:child"), subagents)).toBe(false);
     expect(
       shouldPublishShellApplicationEvent(stored("child", "runtime-request.updated"), subagents),
     ).toBe(true);
@@ -738,10 +738,7 @@ describe("skipUnchangedThreadShells", () => {
         OrchestrationV2ShellStreamItem,
         { readonly kind: "synchronized" | "snapshot-required" }
       >;
-  const updated = (
-    sequence: number,
-    thread: OrchestrationV2ThreadShell,
-  ): Extract<OrchestrationV2ShellStreamItem, { readonly kind: "thread.updated" }> => ({
+  const updated = (sequence: number, thread: OrchestrationV2ThreadShell): Step => ({
     kind: "thread.updated",
     sequence,
     location: "active",
@@ -759,31 +756,6 @@ describe("skipUnchangedThreadShells", () => {
       Stream.runCollect,
       Effect.map((items) => Array.from(items, (item) => ("sequence" in item ? item.sequence : -1))),
     );
-
-  it.effect("recognizes a completed transfer shell before its suppressed duplicate cursor", () =>
-    Effect.gen(function* () {
-      const provider = ProviderDriverKind.make("codex");
-      const runId = RunId.make(`run-${TRANSFER_HISTORY_TURN_COUNT}`);
-      const completed = shell(TRANSFER_THREAD_ID, {
-        status: "completed",
-        latestRunId: runId,
-        latestRunCompletedAt: at(10),
-      });
-      const earlier = updated(147, completed);
-      expect(yield* run([earlier, updated(148, completed)])).toEqual([147]);
-      expect(isMeasuredTransferShellUpdate(earlier, provider, 140)).toBe(true);
-      expect(isMeasuredTransferShellUpdate(earlier, provider, 147)).toBe(false);
-      for (const stale of [
-        shell(TRANSFER_THREAD_ID, { ...completed, activeRunId: runId }),
-        shell(TRANSFER_THREAD_ID, { ...completed, latestRunCompletedAt: null }),
-        shell(TRANSFER_THREAD_ID, { ...completed, latestRunId: RunId.make("previous") }),
-        { ...completed, id: ThreadId.make("different-thread") },
-        { ...completed, providerInstanceId: ProviderInstanceId.make("claudeAgent") },
-      ]) {
-        expect(isMeasuredTransferShellUpdate(updated(148, stale), provider, 140)).toBe(false);
-      }
-    }),
-  );
 
   it.effect("sends the next update after a removal or an authoritative snapshot", () =>
     Effect.gen(function* () {

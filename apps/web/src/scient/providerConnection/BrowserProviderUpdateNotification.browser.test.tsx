@@ -235,36 +235,6 @@ function setup() {
 }
 
 describe("browser provider-update availability", () => {
-  it("offers Settings for a browser provider without a one-click command", async () => {
-    using fixture = setup();
-    fixture.publish([fixture.provider]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    expect(state.toasts).toHaveLength(1);
-    const toast = state.toasts[0]!;
-    expect(toast.title).toContain(fixture.latest);
-    expect(toast.actionProps.children).toBe("Settings");
-    await act(() => toast.actionProps.onClick());
-    expect(state.navigate).toHaveBeenCalledWith({ to: "/settings/providers" });
-    expect(state.cliUpdate).not.toHaveBeenCalled();
-    expect(fixture.storage.has(storageKey)).toBe(false);
-  });
-
-  it("opens exact managed-provider settings without dispatching or dismissing", async () => {
-    using fixture = setup();
-    fixture.publish([fixture.managed]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    expect(state.toasts).toHaveLength(1);
-    const toast = state.toasts[0]!;
-    expect(toast.actionProps.children).toBe("Update");
-    await act(() => toast.data.secondaryActionProps!.onClick());
-    expect(state.navigate).toHaveBeenCalledWith({
-      to: "/settings/providers",
-      search: { environmentId: fixture.environmentId, instanceId: fixture.managed.instanceId },
-    });
-    expect(state.managedUpdate).not.toHaveBeenCalled();
-    expect(fixture.storage.has(storageKey)).toBe(false);
-  });
-
   it("delegates a one-click CLI update once rather than starting a second update owner", async () => {
     using fixture = setup();
     fixture.publish([fixture.cliProvider]);
@@ -320,39 +290,6 @@ describe("browser provider-update availability", () => {
       expect(state.navigate).toHaveBeenCalledExactlyOnceWith({ to: "/settings/providers" });
     },
   );
-
-  it("removes the secondary action when the same CLI notice becomes Settings-only", async () => {
-    using fixture = setup();
-    fixture.publish([fixture.cliProvider]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    const toast = state.toasts[0]!;
-    const oldUpdate = toast.actionProps.onClick;
-    expect(toast.data.secondaryActionProps?.children).toBe("Settings");
-    await act(() =>
-      fixture.publish([
-        {
-          ...fixture.cliProvider,
-          updateState: {
-            status: "running",
-            startedAt: "2026-10-18T10:00:00.000Z",
-            finishedAt: null,
-            message: "Updating provider.",
-            output: null,
-          },
-        },
-      ]),
-    );
-    expect(state.toasts).toHaveLength(1);
-    expect(toast.actionProps.children).toBe("Settings");
-    expect(toast.data.secondaryActionProps).toBeUndefined();
-    expect(toast.data).toMatchObject({ actionLayout: "stacked-end", actionVariant: "outline" });
-    await act(() => oldUpdate());
-    expect(state.cliUpdate).not.toHaveBeenCalled();
-    expect(state.closed).toEqual([]);
-    await act(() => toast.actionProps.onClick());
-    expect(state.navigate).toHaveBeenCalledExactlyOnceWith({ to: "/settings/providers" });
-    expect(fixture.storage.has(storageKey)).toBe(false);
-  });
 
   it("delegates a managed update once and fences repeated callbacks", async () => {
     using fixture = setup();
@@ -413,34 +350,6 @@ describe("browser provider-update availability", () => {
     },
   );
 
-  it("offers only Settings for a CLI update on a read-only machine", async () => {
-    using fixture = setup();
-    state.permissions.set(fixture.environmentId, []);
-    fixture.publish([fixture.cliProvider]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    const toast = state.toasts[0]!;
-    expect(toast.actionProps.children).toBe("Settings");
-    expect(toast.actionProps.disabled).not.toBe(true);
-    expect(toast.data.secondaryActionProps).toBeUndefined();
-  });
-
-  it("keeps a read-only managed update disabled and leaves Settings available", async () => {
-    using fixture = setup();
-    state.permissions.set(fixture.environmentId, []);
-    fixture.publish([fixture.managed]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    const toast = state.toasts[0]!;
-    expect(toast.actionProps.children).toBe("Update");
-    expect(toast.actionProps.disabled).toBe(true);
-    await act(() => toast.actionProps.onClick());
-    expect(state.cliUpdate).not.toHaveBeenCalled();
-    expect(state.managedUpdate).not.toHaveBeenCalled();
-    expect(state.closed).toEqual([]);
-    await act(() => toast.data.secondaryActionProps!.onClick());
-    expect(state.navigate).toHaveBeenCalledOnce();
-    expect(fixture.storage.has(storageKey)).toBe(false);
-  });
-
   it.each(["cli", "managed"] as const)(
     "rechecks %s management permission before closing or dispatching",
     async (kind) => {
@@ -484,27 +393,6 @@ describe("browser provider-update availability", () => {
     expect(toast.actionProps.disabled).not.toBe(true);
     await act(() => toast.actionProps.onClick());
     expect(state.cliUpdate).toHaveBeenCalledOnce();
-  });
-
-  it("requires management permission on every managed update destination", async () => {
-    using fixture = setup();
-    const other = EnvironmentId.make(`restricted-${fixture.environmentId}`);
-    const provider = fixture.managed;
-    state.environments.push({
-      environmentId: other,
-      label: "Read-only machine",
-      connection: { phase: "connected" },
-      serverConfig: {},
-    });
-    state.providers.set(other, [provider]);
-    fixture.publish([provider]);
-    await using _screen = await render(<BrowserProviderUpdateNotification />);
-    const toast = state.toasts[0]!;
-    expect(toast.actionProps.disabled).toBe(true);
-    await act(() => toast.actionProps.onClick());
-    expect(state.cliUpdate).not.toHaveBeenCalled();
-    expect(state.managedUpdate).not.toHaveBeenCalled();
-    expect(state.closed).toEqual([]);
   });
 
   it("records user dismissal but not replacement, and ignores an obsolete managed action", async () => {

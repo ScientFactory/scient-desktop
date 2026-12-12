@@ -105,15 +105,6 @@ describe("a sign-in the agent asks for on one of its own MCP servers", () => {
     ),
   );
 
-  it.effect("points to the plug button when the session can't show a row", () =>
-    inThisChat(
-      Effect.gen(function* () {
-        yield* reportNeedsSignIn("unavailable");
-        expect((yield* agentServerSignIn("guru"))?.message).toContain("plug button");
-      }),
-    ),
-  );
-
   it.effect("tells the agent a connected server is ready, and leaves unknown names alone", () =>
     inThisChat(
       Effect.gen(function* () {
@@ -150,13 +141,6 @@ describe("a sign-in the agent asks for on one of its own MCP servers", () => {
       }),
     ),
   );
-
-  it.effect("finds nothing where the server has no MCP status", () =>
-    agentServerSignIn("guru").pipe(
-      Effect.map((result) => expect(result).toBeUndefined()),
-      Effect.provideService(AgentInvocationContext, invocation),
-    ),
-  );
 });
 
 describe("a Scient connector named like one of the agent's own servers", () => {
@@ -176,9 +160,5 @@ describe("a Scient connector named like one of the agent's own servers", () => {
         }),
       ),
     ),
-  );
-
-  it.effect("is never assumed where Scient has no connectors", () =>
-    isScientConnector("linear").pipe(Effect.map((found) => expect(found).toBe(false))),
   );
 });

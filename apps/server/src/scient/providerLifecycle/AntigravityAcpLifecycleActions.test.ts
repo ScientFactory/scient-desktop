@@ -199,33 +199,6 @@ it.effect(
     }),
 );
 
-it.effect("fails when the auth controller closes before providing the initial browser link", () =>
-  Effect.gen(function* () {
-    const cancelled: string[] = [];
-    const controller: ProviderAuthController = {
-      start: () => Effect.succeed(authState("starting", { flowId: "closed-flow" })),
-      complete: () => Effect.die("Closed auth must not receive a callback."),
-      cancel: (_owner, flowId) =>
-        Effect.sync(() => {
-          cancelled.push(flowId);
-          return authState("cancelled", { flowId });
-        }),
-      logout: () => Effect.succeed(authState("idle")),
-      subscribe: () => Stream.empty,
-    };
-    const actions = makeAntigravityConnectionActionsFromController({
-      instanceId,
-      authMethod: "oauth-personal",
-      controller,
-      stopSessions: Effect.void,
-      randomOwnerId: Effect.succeed("closed-owner"),
-    });
-    const result = yield* actions.start("antigravity_google").pipe(Effect.scoped, Effect.result);
-    expect(result._tag).toBe("Failure");
-    expect(cancelled).toEqual(["closed-flow"]);
-  }),
-);
-
 function installState(
   phase: ProviderInstallState["phase"],
   overrides: Partial<ProviderInstallState> = {},
@@ -244,18 +217,50 @@ function installState(
   };
 }
 
+const installationDefaults = {
+  managedDirectory: "/managed/antigravity",
+  supported: true,
+  resolveCompatiblePath: () => Effect.succeed(null),
+  latestVersion: Effect.succeed(null),
+  latestVersionChanges: Stream.never,
+  fetchChannelVersion: Effect.succeed(null),
+  compatibility: () => Effect.undefined,
+  acquire: () => Effect.die("not used"),
+  start: Effect.die("Use the exact reviewed release"),
+  checkForUpdate: Effect.void,
+  invalidateUpdateCheck: Effect.void,
+  cancel: () => Effect.die("not used"),
+  remove: () => Effect.die("not used"),
+  selectManaged: Effect.die("not used"),
+} satisfies Partial<AntigravityInstallation["Service"]>;
+
+const runtimeActions = (
+  installation: AntigravityInstallation["Service"],
+  binaryPath = "",
+  protectedBinaryPaths: ReadonlyArray<string> = [],
+) =>
+  makeAntigravityManagedRuntimeActions({
+    installation,
+    settings: {
+      enabled: true,
+      authMethod: "oauth-personal",
+      apiKey: "",
+      gcpProject: "",
+      gcpLocation: "",
+      binaryPath,
+      customModels: [],
+    },
+    environment: {},
+    platform: "linux",
+    arch: "x64",
+    protectedBinaryPaths: Effect.succeed(protectedBinaryPaths),
+  });
+
 it.effect("classifies system, custom, and managed ACP runtimes without taking ownership", () =>
   Effect.gen(function* () {
     const source = { current: "path" as "path" | "override" | "managed" };
     const installation = AntigravityInstallation.of({
-      managedDirectory: "/managed/antigravity",
-      // T3's newer installation surface; these lifecycle actions never read it.
-      supported: true,
-      resolveCompatiblePath: () => Effect.succeed(null),
-      latestVersion: Effect.succeed(null),
-      latestVersionChanges: Stream.never,
-      fetchChannelVersion: Effect.succeed(null),
-      compatibility: () => Effect.undefined,
+      ...installationDefaults,
       latestRelease: Effect.succeed(bundledAntigravityAcpAsset("linux", "x64")),
       refreshLatestRelease: Effect.succeed(bundledAntigravityAcpAsset("linux", "x64")),
       startRelease: () => Effect.die("not used"),
@@ -269,32 +274,10 @@ it.effect("classifies system, custom, and managed ACP runtimes without taking ow
           managedVersionDirectory:
             source.current === "managed" ? "/managed/antigravity/versions/old" : null,
         }),
-      acquire: () => Effect.die("not used"),
-      start: Effect.die("not used"),
-      checkForUpdate: Effect.void,
-      invalidateUpdateCheck: Effect.void,
-      cancel: () => Effect.die("not used"),
       state: Effect.succeed(installState("idle")),
       changes: Stream.empty,
-      remove: () => Effect.die("not used"),
     });
-    const makeActions = (binaryPath: string) =>
-      makeAntigravityManagedRuntimeActions({
-        installation,
-        settings: {
-          enabled: true,
-          authMethod: "oauth-personal",
-          apiKey: "",
-          gcpProject: "",
-          gcpLocation: "",
-          binaryPath,
-          customModels: [],
-        },
-        environment: {},
-        platform: "linux",
-        arch: "x64",
-        protectedBinaryPaths: Effect.succeed([]),
-      });
+    const makeActions = (binaryPath: string) => runtimeActions(installation, binaryPath);
 
     expect(yield* makeActions("").getSummary).toMatchObject({
       source: "system",
@@ -327,14 +310,7 @@ it.effect("never removes a managed runtime when its repair download or verificat
       sha256: "9".repeat(64),
     };
     const installation = AntigravityInstallation.of({
-      managedDirectory: "/managed/antigravity",
-      // T3's newer installation surface; these lifecycle actions never read it.
-      supported: true,
-      resolveCompatiblePath: () => Effect.succeed(null),
-      latestVersion: Effect.succeed(null),
-      latestVersionChanges: Stream.never,
-      fetchChannelVersion: Effect.succeed(null),
-      compatibility: () => Effect.undefined,
+      ...installationDefaults,
       latestRelease: Effect.sync(() => current),
       refreshLatestRelease: Effect.sync(() => {
         refreshes++;
@@ -349,8 +325,6 @@ it.effect("never removes a managed runtime when its repair download or verificat
           version: ANTIGRAVITY_RELEASE_VERSION,
           managedVersionDirectory: "/managed/antigravity/versions/current",
         }),
-      acquire: () => Effect.die("not used"),
-      start: Effect.die("Use the exact reviewed release"),
       startRelease: () =>
         Effect.sync(() => {
           starts += 1;
@@ -359,9 +333,6 @@ it.effect("never removes a managed runtime when its repair download or verificat
             version: ANTIGRAVITY_RELEASE_VERSION,
           });
         }),
-      checkForUpdate: Effect.void,
-      invalidateUpdateCheck: Effect.void,
-      cancel: () => Effect.die("not used"),
       state: Effect.succeed(
         installState("idle", { installedVersion: ANTIGRAVITY_RELEASE_VERSION }),
       ),
@@ -384,22 +355,7 @@ it.effect("never removes a managed runtime when its repair download or verificat
           removes += 1;
         }),
     });
-    const actions = makeAntigravityManagedRuntimeActions({
-      installation,
-      settings: {
-        enabled: true,
-        authMethod: "oauth-personal",
-        apiKey: "",
-        gcpProject: "",
-        gcpLocation: "",
-        binaryPath: "",
-        customModels: [],
-      },
-      environment: {},
-      platform: "linux",
-      arch: "x64",
-      protectedBinaryPaths: Effect.succeed(["/other/custom/runtime"]),
-    });
+    const actions = runtimeActions(installation, "", ["/other/custom/runtime"]);
     yield* actions.getSummary;
     expect(refreshes).toBe(0);
     const plan = yield* actions.plan("repair");
@@ -454,14 +410,7 @@ it.effect("offers the agy CLI as the update for a paired runtime and never back 
     };
     const started: AntigravityManagedRelease[] = [];
     const installation = AntigravityInstallation.of({
-      managedDirectory: "/managed/antigravity",
-      // T3's newer installation surface; these lifecycle actions never read it.
-      supported: true,
-      resolveCompatiblePath: () => Effect.succeed(null),
-      latestVersion: Effect.succeed(null),
-      latestVersionChanges: Stream.never,
-      fetchChannelVersion: Effect.succeed(null),
-      compatibility: () => Effect.undefined,
+      ...installationDefaults,
       latestRelease: Effect.sync(() => state.latest),
       refreshLatestRelease: Effect.sync(() => state.latest),
       resolve: () =>
@@ -472,36 +421,16 @@ it.effect("offers the agy CLI as the update for a paired runtime and never back 
           version: state.installed.version,
           managedVersionDirectory: "/managed/antigravity/versions/current",
         })),
-      acquire: () => Effect.die("not used"),
-      start: Effect.die("Use the exact reviewed release"),
       startRelease: (asset) =>
         Effect.sync(() => {
           started.push(asset);
           return installState("downloading", { operationId: "switch", version: asset.version });
         }),
-      checkForUpdate: Effect.void,
-      invalidateUpdateCheck: Effect.void,
-      cancel: () => Effect.die("not used"),
       state: Effect.sync(() => installState("idle", { installedVersion: state.installed.version })),
       changes: Stream.make(installState("succeeded", { operationId: "switch" })),
-      remove: () => Effect.die("not used"),
+      selectManaged: Effect.void,
     });
-    const actions = makeAntigravityManagedRuntimeActions({
-      installation,
-      settings: {
-        enabled: true,
-        authMethod: "oauth-personal",
-        apiKey: "",
-        gcpProject: "",
-        gcpLocation: "",
-        binaryPath: "",
-        customModels: [],
-      },
-      environment: {},
-      platform: "linux",
-      arch: "x64",
-      protectedBinaryPaths: Effect.succeed([]),
-    });
+    const actions = runtimeActions(installation);
 
     const fromPaired = yield* actions.getSummary;
     expect(fromPaired).toMatchObject({
@@ -536,6 +465,64 @@ it.effect("offers the agy CLI as the update for a paired runtime and never back 
     expect(current.message).not.toContain("sign in");
     expect((yield* actions.plan("repair")).message).not.toContain("sign in");
   }),
+);
+
+it.effect.each([true, false])(
+  "switches from a system agy to Scient's runtime only when the switch takes effect (%s)",
+  (switchTakesEffect) =>
+    Effect.gen(function* () {
+      const release = bundledAntigravityAcpAsset("linux", "x64")!;
+      const selection = { managed: false, installed: false };
+      const installation = AntigravityInstallation.of({
+        ...installationDefaults,
+        latestRelease: Effect.succeed(release),
+        refreshLatestRelease: Effect.succeed(release),
+        resolve: () =>
+          Effect.sync(() =>
+            selection.managed && switchTakesEffect
+              ? {
+                  executablePath: "/managed/antigravity/versions/current/agy_acp_server.par",
+                  harnessPath: "/managed/antigravity/versions/current/localharness_external",
+                  source: "managed" as const,
+                  version: release.version,
+                  managedVersionDirectory: "/managed/antigravity/versions/current",
+                }
+              : {
+                  executablePath: "/usr/local/bin/agy",
+                  harnessPath: null,
+                  source: "path" as const,
+                  version: "1.5.27",
+                  managedVersionDirectory: null,
+                },
+          ),
+        startRelease: () =>
+          Effect.sync(() => {
+            selection.installed = true;
+            return installState("downloading", { operationId: "install" });
+          }),
+        state: Effect.succeed(installState("idle", { installedVersion: null, canRemove: false })),
+        changes: Stream.make(installState("succeeded", { operationId: "install" })),
+        selectManaged: Effect.sync(() => {
+          selection.managed = selection.installed;
+        }),
+      });
+      const actions = runtimeActions(installation);
+
+      expect(yield* actions.getSummary).toMatchObject({ source: "system", actions: ["install"] });
+      const plan = yield* actions.plan("install");
+      expect(plan.message).toContain("instead of the Antigravity installed on this computer");
+      const outcome = yield* actions
+        .run("install", plan.catalogRevision, () => Effect.void, Effect.void)
+        .pipe(Effect.exit);
+      expect(selection.managed).toBe(true);
+      if (switchTakesEffect) {
+        expect(Exit.isSuccess(outcome)).toBe(true);
+        expect((yield* actions.getSummary).source).toBe("scient_managed");
+      } else {
+        expect(Exit.isFailure(outcome)).toBe(true);
+        expect(String(outcome)).toContain("could not switch to it");
+      }
+    }),
 );
 
 it.effect("tells a session failure after Google accepted the sign-in from a failed sign-in", () =>

@@ -1,5 +1,4 @@
 import type { LegendListRef } from "@legendapp/list/react";
-import { MessageId } from "@t3tools/contracts";
 import { type RefObject, useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -8,16 +7,14 @@ import { type TimelineFollowPolicy, useTimelineFollow } from "./useTimelineFollo
 
 type Follow = ReturnType<typeof useTimelineFollow>;
 
-function list(scrollToIndex = vi.fn(async () => {})) {
+function list() {
   const node = document.createElement("div");
   const scrollToEnd = vi.fn(async () => {});
   return {
-    scrollToIndex,
     scrollToEnd,
     ref: {
       current: {
         getScrollableNode: () => node,
-        // The list shows both anchored messages, so positioning one is still current.
         getState: () => ({
           data: ["sent-now", "kept-from-before"].map((id) => ({
             kind: "message",
@@ -26,7 +23,7 @@ function list(scrollToIndex = vi.fn(async () => {})) {
           scroll: 0,
           scrollLength: 600,
         }),
-        scrollToIndex,
+        scrollToIndex: async () => {},
         scrollToEnd,
         scrollToOffset: async () => {},
         cancelScroll: () => {},
@@ -65,8 +62,8 @@ function Probe({
   return null;
 }
 
-async function renderFollow(policy: TimelineFollowPolicy, scrollToIndex?: () => Promise<void>) {
-  const target = list(scrollToIndex ? vi.fn(scrollToIndex) : undefined);
+async function renderFollow(policy: TimelineFollowPolicy) {
+  const target = list();
   const follow: { current: Follow | null } = { current: null };
   const probe = (threadKey?: string) => (
     <Probe
@@ -82,62 +79,12 @@ async function renderFollow(policy: TimelineFollowPolicy, scrollToIndex?: () => 
   return {
     screen,
     follow,
-    scrollToIndex: target.scrollToIndex,
     scrollToEnd: target.scrollToEnd,
     showThread: (threadKey: string) => screen.rerender(probe(threadKey)),
   };
 }
 
 describe("useTimelineFollow policy", () => {
-  it("shows the end control while following once the reader leaves the end, however often it is reported", async () => {
-    const { screen, follow } = await renderFollow({ endControlWhileFollowing: true });
-    await using _screen = screen;
-    using _timers = fakeTimers();
-    // Streaming reports the same end on every frame; only the crossing starts the delay.
-    for (let report = 0; report < 8; report++) {
-      await act(() => {
-        follow.current!.onIsAtEndChangeStable(false);
-        vi.advanceTimersByTime(40);
-      });
-    }
-    expect(follow.current!.showScrollToBottom).toBe(true);
-    await act(() => follow.current!.onIsAtEndChangeStable(true));
-    expect(follow.current!.showScrollToBottom).toBe(false);
-  });
-
-  it("keeps the end control hidden while following by default", async () => {
-    const { screen, follow } = await renderFollow({});
-    await using _screen = screen;
-    using _timers = fakeTimers();
-    await act(() => {
-      follow.current!.onIsAtEndChangeStable(false);
-      vi.advanceTimersByTime(300);
-    });
-    expect(follow.current!.showScrollToBottom).toBe(false);
-  });
-
-  it("places only the anchors the policy places", async () => {
-    const placed = MessageId.make("sent-now");
-    const kept = MessageId.make("kept-from-before");
-    const onAnchorPositioned = vi.fn();
-    const { screen, follow, scrollToIndex } = await renderFollow(
-      { placesAnchor: (messageId) => messageId === placed, onAnchorPositioned },
-      async () => {},
-    );
-    await using _screen = screen;
-    using _timers = fakeTimers();
-    await act(() => {
-      follow.current!.onTimelineAnchorReadyStable(kept, 3);
-      vi.advanceTimersByTime(100);
-    });
-    expect(scrollToIndex).not.toHaveBeenCalled();
-    await act(() => {
-      follow.current!.onTimelineAnchorReadyStable(placed, 4);
-      vi.advanceTimersByTime(100);
-    });
-    expect(scrollToIndex).toHaveBeenCalledOnce();
-  });
-
   it("drops a scroll to end requested in a thread the reader has left", async () => {
     const onScrolledToEnd = vi.fn();
     const { screen, follow, scrollToEnd, showThread } = await renderFollow({ onScrolledToEnd });

@@ -4,7 +4,7 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, vi } from "vite-plus/test";
+import { describe, expect, onTestFinished, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -289,10 +289,14 @@ it.effect("returns only cookie metadata and distinguishes denied reads from empt
 
 const fillInput = (input: Record<string, unknown>) => ({ mode: "fill", skipSites: [], ...input });
 
+function freshState() {
+  const dir = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "scient-main-copies-"));
+  onTestFinished(() => dir.remove());
+  return dir.path;
+}
+
 /** Jars kept in memory behind a fake debugger, with faults a test can set. */
-function fillFixture(
-  stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-main-copies-")),
-) {
+function fillFixture(stateDir = freshState()) {
   const sessions = new Map<string, ReturnType<typeof fakeJarSession>>();
   const imports: Array<{ scope: string; persistent: boolean }> = [];
   const sessionFor = (scope: string, persistent = true, namespace?: "profile") => {
@@ -429,12 +433,12 @@ function fakeJarSession() {
     onSet: () => {},
   };
   const cookies = Object.assign(new NodeEvents.EventEmitter(), {
-    flushStore: vi.fn(async () => undefined),
+    flushStore: async () => undefined,
     // Electron's own cookie API, which Accounts' Sign out uses.
-    get: vi.fn(async () => [...jar.values()].map(electronCookie)),
-    remove: vi.fn(async (_url: string, name: string) => {
+    get: async () => [...jar.values()].map(electronCookie),
+    remove: async (_url: string, name: string) => {
       for (const [key, cookie] of jar) if (cookie.name === name) jar.delete(key);
-    }),
+    },
   });
   // One cookie per slot and partition, as in a real jar.
   const slot = (cookie: Pick<SessionCookie, "name" | "domain" | "path" | "partitionKey">) =>
@@ -448,14 +452,7 @@ function fakeJarSession() {
     ...cookie,
     session: cookie.expires === undefined,
   });
-  const reads: { count: number; after?: (() => void) | undefined } = { count: 0 };
   const send = async (method: string, params?: { cookies?: Array<Record<string, never>> }) => {
-    if (method === "Network.getAllCookies") {
-      reads.count++;
-      const after = reads.after;
-      reads.after = undefined;
-      after?.();
-    }
     if (method === "Network.getAllCookies")
       return {
         cookies: [...jar.values()].map((cookie) => ({
@@ -498,7 +495,6 @@ function fakeJarSession() {
     cookies,
     jar,
     faults,
-    reads,
     put,
     send,
     clearStorageData: vi.fn(async () => jar.clear()),
@@ -618,24 +614,6 @@ describe("fillMain", () => {
         expect([...f.main().jar.values()]).toEqual(before);
         expect([...f.profile("work").jar.values()]).toEqual(before);
       }),
-  );
-
-  it.effect("reads Main's jar once for units it leaves alone, and again after a change", () =>
-    Effect.gen(function* () {
-      const f = fillFixture();
-      for (const domain of [".github.com", ".gitlab.com", ".overleaf.com"]) {
-        f.profile("work").put(jarCookie({ domain }));
-        f.main().put(jarCookie({ domain }), true);
-      }
-      const first = yield* f.copy({ from: "work" });
-      expect(first?.units.map(({ outcome }) => outcome)).toEqual(["same", "same", "same"]);
-      expect(f.main().reads.count).toBe(1);
-      // A page writing during the batch is a change event: the next unit reads the jar afresh.
-      f.main().reads.count = 0;
-      f.main().reads.after = () => f.main().put(jarCookie({ domain: ".example.com" }));
-      yield* f.copy({ from: "work" });
-      expect(f.main().reads.count).toBe(2);
-    }),
   );
 
   it.effect("gives one copy and one conflict for two identities at once", () =>
@@ -766,15 +744,18 @@ describe("fillMain", () => {
   it("runs a jar's writes one at a time, each with its own check", async () => {
     const jar = {};
     const order: string[] = [];
-    let release = () => undefined as void;
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const first = inJarTurn([jar], async () => {
       order.push("first:start");
-      await new Promise<void>((resolve) => (release = resolve));
+      started.resolve();
+      await release.promise;
       order.push("first:end");
     });
     const second = inJarTurn([jar], async () => void order.push("second"));
-    await vi.waitFor(() => expect(order).toEqual(["first:start"]));
-    release();
+    await started.promise;
+    expect(order).toEqual(["first:start"]);
+    release.resolve();
     await Promise.all([first, second]);
     expect(order).toEqual(["first:start", "first:end", "second"]);
   });

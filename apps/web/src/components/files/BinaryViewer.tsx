@@ -73,7 +73,8 @@ function ArchiveFile(props: { readonly path: string; readonly bytes: Uint8Array<
   const [url, setUrl] = useState<string | null>(null);
   const kind = filePreviewKind({ name: props.path });
   const text = (() => {
-    if (!["text", "markdown", "html", "mermaid", "unsupported"].includes(kind)) return null;
+    if (!["text", "markdown", "html", "mermaid", "ipynb", "rtf", "unsupported"].includes(kind))
+      return null;
     try {
       return decodeFilePreviewText(props.bytes);
     } catch {
@@ -430,6 +431,7 @@ export default function BinaryViewer(props: {
         <div
           ref={archiveListRef}
           tabIndex={-1}
+          aria-keyshortcuts="Space Shift+Space"
           onKeyDown={selectRenderedContentOnSelectAll}
           className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none"
         >
@@ -439,13 +441,13 @@ export default function BinaryViewer(props: {
           >
             <thead className="sticky top-0 bg-background text-muted-foreground">
               <tr>
-                <th scope="col" className="px-3 py-2 text-left font-normal">
+                <th scope="col" className="px-3 py-2 text-start font-normal">
                   <T context="column header, file name">Name</T>
                 </th>
-                <th scope="col" className="px-3 py-2 text-right font-normal">
+                <th scope="col" className="px-3 py-2 text-end font-normal">
                   <T context="column header, file size">Size</T>
                 </th>
-                <th scope="col" className="px-3 py-2 text-right font-normal">
+                <th scope="col" className="px-3 py-2 text-end font-normal">
                   <T context="column header, last modified date">Modified</T>
                 </th>
               </tr>
@@ -459,7 +461,7 @@ export default function BinaryViewer(props: {
                   <td className="max-w-0 border-b border-border/60">
                     <button
                       type="button"
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-start hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       onClick={() => {
                         flushSync(() => {
                           if (item.directory) setFolder(`${item.path}/`);
@@ -483,15 +485,17 @@ export default function BinaryViewer(props: {
                       <span className="truncate">{item.path.slice(folder.length)}</span>
                       {item.link ? (
                         <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
-                          → {item.link}
+                          {/* SCIENT-FORK:START */}
+                          <span data-layout-arrow="">→</span>
+                          {/* SCIENT-FORK:END */} {item.link}
                         </span>
                       ) : null}
                     </button>
                   </td>
-                  <td className="w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                  <td className="w-20 border-b border-border/60 px-3 py-2 text-end whitespace-nowrap text-muted-foreground tabular-nums">
                     {formatAttachmentSize(item.size, messages, locale)}
                   </td>
-                  <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
+                  <td className="w-28 border-b border-border/60 px-3 py-2 text-end whitespace-nowrap text-muted-foreground">
                     {formatArchiveModifiedDate(item.modified, locale)}
                   </td>
                 </tr>
@@ -507,6 +511,7 @@ export default function BinaryViewer(props: {
       ) : rows ? (
         <div
           tabIndex={0}
+          aria-keyshortcuts="Space Shift+Space"
           onKeyDown={selectRenderedContentOnSelectAll}
           className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
         >
@@ -520,7 +525,7 @@ export default function BinaryViewer(props: {
                   <th
                     key={name}
                     scope="col"
-                    className="border-r border-b border-border/60 px-3 py-2 text-left font-medium whitespace-nowrap"
+                    className="border-e border-b border-border/60 px-3 py-2 text-start font-medium whitespace-nowrap"
                   >
                     {name}
                   </th>
@@ -533,7 +538,7 @@ export default function BinaryViewer(props: {
                   {row.map((cell, column) => (
                     <td
                       key={column}
-                      className="max-w-80 min-w-32 border-r border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums"
+                      className="max-w-80 min-w-32 border-e border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums"
                     >
                       {cell}
                     </td>

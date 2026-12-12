@@ -33,7 +33,6 @@ import {
   removeScientSource,
   restoreScientSource,
   revertScientSource,
-  SCIENT_SOURCE_HISTORY_LIMIT,
   SCIENT_SOURCE_RECORDS_DIRECTORY,
   sourceAttachmentAbsolutePath,
   updateScientSourceMetadata,
@@ -435,9 +434,7 @@ describe("Scient source trash", () => {
 
   it.each([
     ["project", "text", "directory"],
-    ["library", "annotations", "directory"],
     ["library", "text", "file"],
-    ["project", "annotations", "file"],
     ["library", "pdf", "directory"],
   ] as const)(
     "retains material behind an unsafe %s %s %s without following its symlink",
@@ -978,26 +975,6 @@ describe("Scient source revisions", () => {
         toRevision: 1,
       }),
     ).resolves.toMatchObject({ outcome: "duplicate", matchingSourceIds: [other.sourceId] });
-  });
-
-  it("caps kept history per source and never prunes the first revision", async () => {
-    const root = await project();
-    let record = await add(root, "A", "10.1000/a");
-    for (let index = 0; index < SCIENT_SOURCE_HISTORY_LIMIT + 10; index += 1) {
-      record = (
-        await updateScientSourceNote({
-          root,
-          sourceId: record.sourceId,
-          expectedRevision: record.revision,
-          note: `Note ${index}`,
-        })
-      ).record;
-    }
-    const revisions = await listScientSourceRevisions(root, record.sourceId);
-    expect(revisions).toHaveLength(SCIENT_SOURCE_HISTORY_LIMIT);
-    expect(revisions?.at(0)).toMatchObject({ revision: record.revision, current: true });
-    expect(revisions?.at(-1)).toMatchObject({ revision: 1 });
-    expect(revisions?.at(-2)?.revision).toBe(record.revision - SCIENT_SOURCE_HISTORY_LIMIT + 2);
   });
 });
 

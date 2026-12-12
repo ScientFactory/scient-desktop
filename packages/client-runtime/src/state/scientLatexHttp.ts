@@ -15,9 +15,7 @@ import type {
 
 import type { PreparedConnection } from "../connection/model.ts";
 
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
+import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 
 /**
  * Ordinary build endpoints answer from server-side state rather than waiting
@@ -37,12 +35,8 @@ export const renderEnvironmentLatexArtwork = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientLatexArtworkRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.artwork(),
     timeoutMs: 180_000,
@@ -64,12 +58,8 @@ export const uploadEnvironmentLatexImage = Effect.fn(
   payload.append("cwd", input.cwd);
   payload.append("documentRelativePath", input.documentRelativePath);
   payload.append("file", input.file, input.fileName);
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.imageUpload(),
     timeoutMs: IMAGE_UPLOAD_TIMEOUT_MS,
@@ -84,12 +74,8 @@ export const getEnvironmentLatexResolution = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientLatexResolveRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.resolve(),
     timeoutMs: REQUEST_TIMEOUT_MS,
@@ -108,12 +94,8 @@ export const getEnvironmentLatexBuild = Effect.fn("clientRuntime.state.getEnviro
     readonly workspaceRoot: ScientLatexBuildRequest["workspaceRoot"];
     readonly relativePath: ScientLatexBuildRequest["relativePath"];
   }) {
-    const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-    const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-    return yield* executeAuthenticatedEnvironmentHttpRequest({
+    return yield* executeScientEnvironmentHttpRequest({
       prepared: input.prepared,
-      signer,
-      remoteAuthorization,
       method: "POST",
       url: (urls) => urls.build(),
       timeoutMs: REQUEST_TIMEOUT_MS,
@@ -136,12 +118,8 @@ export const getEnvironmentLatexStatus = Effect.fn("clientRuntime.state.getEnvir
     readonly workspaceRoot: ScientLatexStatusRequest["workspaceRoot"];
     readonly relativePath: ScientLatexStatusRequest["relativePath"];
   }) {
-    const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-    const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-    return yield* executeAuthenticatedEnvironmentHttpRequest({
+    return yield* executeScientEnvironmentHttpRequest({
       prepared: input.prepared,
-      signer,
-      remoteAuthorization,
       method: "POST",
       url: (urls) => urls.status(),
       timeoutMs: REQUEST_TIMEOUT_MS,
@@ -164,12 +142,8 @@ export const getEnvironmentLatexCancel = Effect.fn("clientRuntime.state.getEnvir
     readonly workspaceRoot: ScientLatexCancelRequest["workspaceRoot"];
     readonly relativePath: ScientLatexCancelRequest["relativePath"];
   }) {
-    const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-    const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-    return yield* executeAuthenticatedEnvironmentHttpRequest({
+    return yield* executeScientEnvironmentHttpRequest({
       prepared: input.prepared,
-      signer,
-      remoteAuthorization,
       method: "POST",
       url: (urls) => urls.cancel(),
       timeoutMs: REQUEST_TIMEOUT_MS,
@@ -192,12 +166,8 @@ export const getEnvironmentLatexForwardSync = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientLatexForwardSyncRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.forwardSync(),
     timeoutMs: REQUEST_TIMEOUT_MS,
@@ -216,12 +186,8 @@ export const getEnvironmentLatexInverseSync = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientLatexInverseSyncRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.inverseSync(),
     timeoutMs: REQUEST_TIMEOUT_MS,
@@ -240,12 +206,8 @@ export const getEnvironmentCurrentDocument = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientCurrentDocumentRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.currentDocument(),
     timeoutMs: REQUEST_TIMEOUT_MS,
@@ -264,12 +226,8 @@ export const getEnvironmentLatexPageAnchors = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly request: ScientLatexPageAnchorsRequest;
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.pageAnchors(),
     // One SyncTeX query per page (four at a time, each bounded by the server);
@@ -288,12 +246,8 @@ export const getEnvironmentLatexPageAnchors = Effect.fn(
 export const getEnvironmentLatexInstallToolchain = Effect.fn(
   "clientRuntime.state.getEnvironmentLatexInstallToolchain",
 )(function* (input: { readonly prepared: PreparedConnection }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.installToolchain(),
     timeoutMs: REQUEST_TIMEOUT_MS,
@@ -311,12 +265,8 @@ export const getEnvironmentLatexToolchain = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly refresh: ScientLatexToolchainRequest["refresh"];
 }) {
-  const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
-  const remoteAuthorization = yield* Effect.serviceOption(RemoteEnvironmentAuthorization);
-  return yield* executeAuthenticatedEnvironmentHttpRequest({
+  return yield* executeScientEnvironmentHttpRequest({
     prepared: input.prepared,
-    signer,
-    remoteAuthorization,
     method: "POST",
     url: (urls) => urls.toolchain(),
     timeoutMs: TOOLCHAIN_TIMEOUT_MS,

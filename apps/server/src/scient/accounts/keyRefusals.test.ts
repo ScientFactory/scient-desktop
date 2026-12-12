@@ -33,17 +33,22 @@ describe("withKeyUse", () => {
   });
 });
 
+const savedKey = Effect.fn("savedKey")(function* () {
+  const { service, operations } = yield* makeHarness();
+  const save = (value: string, id?: AccountId) =>
+    service.save({
+      ...(id ? { accountId: id } : {}),
+      name: "OpenRouter",
+      details: { kind: "api-key", sites: ["openrouter.ai"], auth: { type: "bearer" } },
+      secrets: { token: { type: "scient", value } },
+    });
+  const { accountId: id } = yield* save("first-value");
+  return { service, operations, id, replace: (value: string) => save(value, id) };
+});
+
 it.effect("shows refusals on their uses and marks the key only after a second use refuses", () =>
   Effect.gen(function* () {
-    const { service } = yield* makeHarness();
-    const save = (value: string, id?: AccountId) =>
-      service.save({
-        ...(id ? { accountId: id } : {}),
-        name: "OpenRouter",
-        details: { kind: "api-key", sites: ["openrouter.ai"], auth: { type: "bearer" } },
-        secrets: { token: { type: "scient", value } },
-      });
-    const { accountId: id } = yield* save("first-value");
+    const { service, id, replace } = yield* savedKey();
     const first = typedDigest("first-value");
     yield* service.reportKeyUse!(id, { kind: "connector", id: "con_a" }, "refused", first);
     const once = yield* service.snapshot;
@@ -52,7 +57,7 @@ it.effect("shows refusals on their uses and marks the key only after a second us
     yield* service.reportKeyUse!(id, { kind: "voice", id: "engine-1" }, "refused", first);
     expect((yield* service.snapshot).accounts[0]?.signIn?.state).toBe("failed");
     // A new value starts clean.
-    yield* save("second-value", id);
+    yield* replace("second-value");
     expect((yield* service.snapshot).keyRefusals).toEqual([]);
     // Late answers about the value it replaced count for nothing.
     yield* service.reportKeyUse!(id, { kind: "connector", id: "con_a" }, "refused", first);
@@ -60,5 +65,50 @@ it.effect("shows refusals on their uses and marks the key only after a second us
     const later = yield* service.snapshot;
     expect(later.keyRefusals).toEqual([]);
     expect(later.accounts[0]?.signIn?.state).not.toBe("failed");
+  }),
+);
+
+it.effect(
+  "marks a key working at its value's first success, and writes nothing for later ones",
+  () =>
+    Effect.gen(function* () {
+      const { service, operations, id, replace } = yield* savedKey();
+      const use = { kind: "connector", id: "con_a" } as const;
+      expect((yield* service.snapshot).accounts[0]?.signIn).toBeUndefined();
+      yield* service.reportKeyUse!(id, use, "ok", typedDigest("first-value"));
+      const first = (yield* service.snapshot).accounts[0]?.signIn;
+      expect(first?.state).toBe("signed-in");
+      const writes = operations.length;
+      yield* service.reportKeyUse!(id, use, "ok", typedDigest("first-value"));
+      expect(operations.length).toBe(writes);
+      // A new value is untried again, and an answer about the old one says nothing of it.
+      yield* replace("second-value");
+      yield* service.reportKeyUse!(id, use, "ok", typedDigest("first-value"));
+      expect((yield* service.snapshot).accounts[0]?.signIn).toBeUndefined();
+    }),
+);
+
+it.effect("asks the person once to replace a refused key, until a new value replaces it", () =>
+  Effect.gen(function* () {
+    const { service, id, replace } = yield* savedKey();
+    const refuse = (kind: "connector" | "voice" | "request", value: string) =>
+      service.reportKeyUse!(id, { kind, id: kind + "-1" }, "refused", typedDigest(value));
+    const needs = Effect.map(service.snapshot, (snapshot) => snapshot.needsYou ?? []);
+    yield* refuse("connector", "first-value");
+    expect(yield* needs).toEqual([]);
+    yield* refuse("voice", "first-value");
+    const asked = yield* needs;
+    expect(asked).toMatchObject([
+      { needId: `key:${id}`, name: "OpenRouter", detail: "Key refused", accountId: id },
+    ]);
+    yield* replace("second-value");
+    expect(yield* needs).toEqual([]);
+    // The new value refused too asks again, once: dismissed, a third use refusing it asks nothing.
+    yield* refuse("connector", "second-value");
+    yield* refuse("voice", "second-value");
+    expect(yield* needs).toHaveLength(1);
+    yield* service.clearNeedsYou(asked[0]!.needId);
+    yield* refuse("request", "second-value");
+    expect(yield* needs).toEqual([]);
   }),
 );

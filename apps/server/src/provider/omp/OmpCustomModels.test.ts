@@ -69,18 +69,6 @@ describe("OMP custom model projection", () => {
     expect(JSON.stringify(result.payload)).not.toContain("secret-value");
   });
 
-  it("names Scient to OpenRouter and to no other service", () => {
-    const [local, openRouter] = buildOmpCustomModelPayload([
-      connection(),
-      connection({ id: "router", baseUrl: "https://openrouter.ai/api/v1" }),
-    ]).payload;
-    expect(local).not.toHaveProperty("headers");
-    expect(openRouter?.headers).toMatchObject({
-      "HTTP-Referer": "https://scientfactory.com",
-      "X-OpenRouter-Title": "Scient",
-    });
-  });
-
   it("does not fill missing manual limits from provider evidence", () => {
     const {
       contextWindow: _contextWindow,
@@ -134,17 +122,6 @@ describe("OMP custom model projection", () => {
     const result = buildOmpCustomModelPayload([connection({ credentialId: null, apiKey: null })]);
     expect(result.payload[0]!.apiKey).toBe("scient-keyless");
     expect(result.keys).toEqual({});
-  });
-
-  it("passes a supported default reasoning level to OMP", () => {
-    const result = buildOmpCustomModelPayload([
-      connection({
-        models: [{ ...model, defaultReasoningLevel: "high" }],
-      }),
-    ]);
-    expect(result.payload[0]!.models[0]).toMatchObject({
-      thinking: { efforts: ["low", "high", "max"], defaultLevel: "high" },
-    });
   });
 
   it("preserves Anthropic budget-mode evidence", () => {

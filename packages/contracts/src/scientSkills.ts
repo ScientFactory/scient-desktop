@@ -7,8 +7,7 @@ import { ServerProviders } from "./server.ts";
 export const ScientSkillInvocationPolicy = Schema.Literals(["automatic", "explicit"]);
 export type ScientSkillInvocationPolicy = typeof ScientSkillInvocationPolicy.Type;
 
-export const ScientSkillActivationScope = Schema.Literals(["project", "user"]);
-export const ScientSkillInventoryScope = Schema.Literals(["project", "user"]);
+export const ScientSkillScope = Schema.Literals(["project", "user"]);
 
 /** A personal skill's folder and history, shown on its row. */
 export const PersonalSkillDetails = Schema.Struct({
@@ -32,9 +31,9 @@ export const ScientSkillCatalogItem = Schema.Struct({
   category: TrimmedNonEmptyString,
   categoryDescription: TrimmedNonEmptyString,
   origin: TrimmedNonEmptyString,
-  scope: ScientSkillInventoryScope,
+  scope: ScientSkillScope,
   path: Schema.optional(TrimmedNonEmptyString),
-  supportedScopes: Schema.Array(ScientSkillActivationScope),
+  supportedScopes: Schema.Array(ScientSkillScope),
   defaultInvocationPolicy: ScientSkillInvocationPolicy,
   defaultActive: Schema.Boolean,
   active: Schema.Boolean,

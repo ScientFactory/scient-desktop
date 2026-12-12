@@ -44,12 +44,6 @@ import {
   toPersistenceSqlError,
   type OrchestrationEventStoreError,
 } from "./Errors.ts";
-import type { ScientV1EventAccessShape } from "./ScientV1EventAccess.ts";
-export type {
-  OrchestrationAggregateReplayRange,
-  OrchestrationAggregateReplayStats,
-} from "./ScientV1EventAccess.ts";
-import { makeV1EventAccess } from "./ScientV1EventAccess.ts";
 import {
   stampProjectWorkspaceAuthorityRevision,
   stampThreadWorkspaceAuthorityRevision,
@@ -157,7 +151,7 @@ export class OrchestrationEventStore extends Context.Service<
       readonly project: (event: ApplicationStoredEvent) => A;
       readonly filter?: (event: ApplicationStoredEvent) => boolean;
     }) => Stream.Stream<A, OrchestrationEventStoreError>;
-  } & ScientV1EventAccessShape
+  }
 >()("t3/persistence/OrchestrationEventStore") {}
 
 const encodeProjectIcon = Schema.encodeSync(StoredProjectIcon);
@@ -243,6 +237,7 @@ function metadataForV2Event(event: OrchestrationV2DomainEvent): Record<string, u
       ? {}
       : { providerInstanceId: event.providerInstanceId }),
     ...(event.rawEventId === undefined ? {} : { rawEventId: event.rawEventId }),
+    ...(event.cleanup === undefined ? {} : { cleanup: event.cleanup }),
   };
 }
 
@@ -265,6 +260,7 @@ const rowToV2StoredEvent = Effect.fnUntraced(function* (row: ApplicationEventRow
       ? {}
       : { providerInstanceId: values.providerInstanceId }),
     ...(values.rawEventId === undefined ? {} : { rawEventId: values.rawEventId }),
+    ...(values.cleanup === undefined ? {} : { cleanup: values.cleanup }),
   });
   const { sequence, commandId } = yield* decodeV2StoredEventHeader({
     sequence: row.sequence,
@@ -337,18 +333,8 @@ function toPersistenceSqlOrDecodeError(sqlOperation: string, decodeOperation: st
       : toPersistenceSqlError(sqlOperation)(cause);
 }
 
-// SCIENT-FORK:START — shared with the Scient V1 event access and revision stamps.
-export {
-  ActorKind,
-  decodeJson,
-  decodeProjectEvent,
-  decodeV2EventJson,
-  encodeJson,
-  encodeProjectIcon,
-  READ_PAGE_SIZE,
-  toPersistenceSqlOrDecodeError,
-};
-export type { ApplicationEventRow };
+// SCIENT-FORK:START — shared with the Scient revision stamps.
+export { decodeJson, decodeProjectEvent, decodeV2EventJson, encodeJson };
 // SCIENT-FORK:END
 
 const makeEventStore = Effect.gen(function* () {
@@ -523,7 +509,8 @@ const makeEventStore = Effect.gen(function* () {
               : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
                 ? encoded.payload
                 : undefined;
-          const promptKey = subagent === undefined ? undefined : `${event.type}:${subagent.id}`;
+          const promptKey =
+            subagent === undefined ? undefined : `${event.threadId}:${event.type}:${subagent.id}`;
           const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
           const payloadJson = yield* encodeJson(encoded.payload);
           // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
@@ -532,6 +519,8 @@ const makeEventStore = Effect.gen(function* () {
               ? sql`CASE WHEN EXISTS (
                   SELECT 1 FROM orchestration_events
                   WHERE sequence = ${hint}
+                    AND aggregate_kind = 'thread'
+                    AND stream_id = ${event.threadId}
                     AND json_type(payload_json, '$.promptSequence') IS NULL
                     AND json_extract(payload_json, '$.prompt') = ${subagent.prompt}
                 ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${hint} AS INTEGER))
@@ -841,9 +830,6 @@ const makeEventStore = Effect.gen(function* () {
   ) => streamProjectedApplicationEvents({ ...input, project: (event) => event });
 
   return {
-    // SCIENT-FORK:START — V1 accessors alongside the V2 surface.
-    ...makeV1EventAccess(sql),
-    // SCIENT-FORK:END
     commandPublicationProven: (owner, sequence) =>
       commandPublicationProven(sql, owner, sequence).pipe(
         Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.commandPublicationProven")),

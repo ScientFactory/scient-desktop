@@ -112,38 +112,4 @@ describe("ReplayWorkspacePolicy", () => {
       assert.strictEqual(policy.cwd, policy.profile);
     }),
   );
-
-  it.effect("yields to a scenario's explicit cwd override", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const resolved = yield* policy.resolve({
-        thread: thread(yield* DateTime.now, null),
-        modelSelection,
-      });
-      assert.strictEqual(resolved.cwd, "/override");
-    }).pipe(
-      Effect.provide(
-        RuntimePolicy.layerWithOverride({ cwd: "/override" }).pipe(
-          Layer.provide(ReplayWorkspacePolicy.layer),
-          Layer.provide(
-            Layer.mock(ProjectStore.ProjectStoreV2)({
-              get: () => Effect.succeedSome(project("/project-root")),
-            }),
-          ),
-          Layer.provideMerge(replayProfile),
-        ),
-      ),
-    ),
-  );
-
-  it.effect("reports a project store failure as a policy resolution error", () =>
-    Effect.gen(function* () {
-      const error = yield* resolveWith(
-        () => Effect.fail(new ProjectStore.ProjectStoreV2Error({ operation: "get", cause: "x" })),
-        null,
-      ).pipe(Effect.flip);
-      assert.instanceOf(error, RuntimePolicy.RuntimePolicyResolveError);
-      assert.strictEqual(error.projectId, projectId);
-    }),
-  );
 });

@@ -105,33 +105,6 @@ function setup(sources: Parameters<typeof overview>[0]) {
 }
 
 describe("typing a LaTeX citation", () => {
-  it("offers the project's Library sources and writes the chosen key", async () => {
-    setup([lovelace, turing]);
-    await using _screen = await render(<Field />);
-    await vi.waitFor(() =>
-      expect(mocks.readScientSources).toHaveBeenCalledWith("environment-1", "/project"),
-    );
-
-    const field = page.getByLabelText("LaTeX source");
-    await userEvent.click(field);
-    await userEvent.keyboard("As shown \\cite{{machin");
-    const option = page.getByRole("option", {
-      name: "turing1950computing · Turing 1950 · Computing machinery and intelligence",
-    });
-    await expect.element(option).toBeVisible();
-    await expect.element(page.getByRole("option", { name: /lovelace/u })).not.toBeInTheDocument();
-
-    // The document does not load the managed bibliography yet, and the list says so.
-    await expect
-      .element(page.getByRole("note"))
-      .toHaveTextContent(
-        "Add \\bibliography{references} to this document so LaTeX finds Library sources.",
-      );
-
-    await userEvent.keyboard("{Enter}");
-    await expect.element(field).toHaveValue("As shown \\cite{turing1950computing");
-  });
-
   it("offers the entries of the document's own .bib files first, and no note once it loads the Library's", async () => {
     setup([lovelace]);
     const linked = "\\bibliography{refs,../references}\n";

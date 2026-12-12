@@ -87,7 +87,7 @@ export function useUsageLimitRecoveryBannerItem(
 }
 
 // SCIENT-FORK: exported for Scient's usage-limit recovery banner tests.
-export function usageLimitRecoveryBannerItem(
+function usageLimitRecoveryBannerItem(
   props: RecoveryProps,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {

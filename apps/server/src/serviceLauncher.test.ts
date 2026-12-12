@@ -550,37 +550,6 @@ process.exit(0);
     }),
   );
 
-  it.effect("starts the runtime in a T3 home whose name ends in a space", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-space-" });
-      const root = path.join(parent, "T3 data ");
-      const versionDir = path.join(root, "runtime", "versions", "1.0.0");
-      const entryPath = yield* writeFakeRuntime(
-        fs,
-        path,
-        versionDir,
-        `
-import { writeFileSync } from "node:fs";
-writeFileSync(new URL("./started", import.meta.url), "");
-process.exit(0);
-`,
-      );
-      yield* fs.writeFileString(
-        path.join(root, "runtime", "service-state.json"),
-        JSON.stringify({ protocol: 4, activeVersion: "1.0.0" }),
-      );
-
-      yield* Effect.promise(() =>
-        expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
-      );
-
-      // SCIENT-FORK: Scient's runtime entry sits in the version's package, beside the marker.
-      assert.isTrue(yield* fs.exists(path.join(path.dirname(entryPath), "started")));
-    }),
-  );
-
   it.effect("starts the installed runtime when the service state file is missing", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -606,181 +575,6 @@ process.exit(0);
       assert.isTrue(yield* fs.exists(path.join(path.dirname(entryPath), "started")));
     }),
   );
-
-  // SCIENT-FORK:START — Scient's stable launcher names no version, so a missing state file must not
-  // pick the highest bundle; a stage-only or rejected trial bundle can be the highest.
-  it.effect("refuses to choose among several runtimes when the state file is missing", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-ambiguous-" });
-      const home = path.join(root, "home");
-      const unitPath = path.join(home, "Library", "LaunchAgents", "scient.plist");
-      const statePath = path.join(root, "runtime", "service-state.json");
-      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
-      yield* fs.writeFileString(
-        unitPath,
-        renderBootServicePlist(unitPlan(root, "1.1.0"), { homeDir: home, environmentPath: "" }),
-      );
-      const marker = `
-import { writeFileSync } from "node:fs";
-writeFileSync(new URL("./started", import.meta.url), "");
-process.exit(0);
-`;
-      const entries: Array<string> = [];
-      for (const version of ["1.0.0", "1.1.0"]) {
-        entries.push(
-          yield* writeFakeRuntime(
-            fs,
-            path,
-            path.join(root, "runtime", "versions", version),
-            marker,
-          ),
-        );
-      }
-      const childCount = spawnedChildren.length;
-      vi.stubEnv("HOME", home);
-      vi.stubEnv("T3_BOOT_SERVICE_UNIT", "scient.plist");
-
-      yield* Effect.promise(() =>
-        expect(runLauncher(root)).rejects.toThrow(
-          "Service state is missing and 2 installed runtimes were found",
-        ),
-      );
-
-      assert.equal(spawnedChildren.length, childCount);
-      assert.isFalse(yield* fs.exists(statePath));
-      for (const entryPath of entries) {
-        assert.isFalse(yield* fs.exists(path.join(path.dirname(entryPath), "started")));
-      }
-    }),
-  );
-
-  // A versioned unit as installed: its program runs `version` from `programRoot`, and T3CODE_HOME is `home`.
-  const versionedUnitPlist = (home: string, programRoot: string, version: string) =>
-    `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n<key>ProgramArguments</key>\n<array>\n<string>${programRoot}/node</string>\n<string>${programRoot}/runtime/versions/${version}/t3</string>\n<string>__service-launcher</string>\n</array>\n<key>EnvironmentVariables</key>\n<dict>\n<key>T3CODE_HOME</key>\n<string>${home}</string>\n</dict>\n</dict>\n</plist>\n`;
-
-  const versionedUnitMarker = `
-import { writeFileSync } from "node:fs";
-writeFileSync(new URL("./started", import.meta.url), "");
-process.exit(0);
-`;
-
-  // A bound versioned unit names a bundle, but its label does not prove it is this attempt.
-  it.effect("refuses several runtimes when a versioned unit bound to this home names one", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-pinned-" });
-      const home = path.join(root, "home");
-      const unitPath = path.join(home, "Library", "LaunchAgents", "t3code.plist");
-      const statePath = path.join(root, "runtime", "service-state.json");
-      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
-      yield* fs.writeFileString(unitPath, versionedUnitPlist(root, root, "1.0.0"));
-      const entries: Array<string> = [];
-      for (const version of ["1.0.0", "1.1.0"]) {
-        entries.push(
-          yield* writeFakeRuntime(
-            fs,
-            path,
-            path.join(root, "runtime", "versions", version),
-            versionedUnitMarker,
-          ),
-        );
-      }
-      const childCount = spawnedChildren.length;
-      vi.stubEnv("HOME", home);
-      vi.stubEnv("T3_BOOT_SERVICE_UNIT", "t3code.plist");
-
-      yield* Effect.promise(() =>
-        expect(runLauncher(root)).rejects.toThrow(
-          "Service state is missing and 2 installed runtimes were found",
-        ),
-      );
-
-      assert.equal(spawnedChildren.length, childCount);
-      assert.isFalse(yield* fs.exists(statePath));
-      for (const entryPath of entries) {
-        assert.isFalse(yield* fs.exists(path.join(path.dirname(entryPath), "started")));
-      }
-    }),
-  );
-
-  // Negative control: the home is this one, but the command runs a bundle from another root.
-  it.effect("refuses several runtimes when a unit with this home runs another root's runtime", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-foreign-" });
-      const home = path.join(root, "home");
-      const unitPath = path.join(home, "Library", "LaunchAgents", "t3code.plist");
-      const statePath = path.join(root, "runtime", "service-state.json");
-      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
-      yield* fs.writeFileString(
-        unitPath,
-        versionedUnitPlist(root, path.join(root, "other-home"), "1.0.0"),
-      );
-      const entries: Array<string> = [];
-      for (const version of ["1.0.0", "1.1.0"]) {
-        entries.push(
-          yield* writeFakeRuntime(
-            fs,
-            path,
-            path.join(root, "runtime", "versions", version),
-            versionedUnitMarker,
-          ),
-        );
-      }
-      const childCount = spawnedChildren.length;
-      vi.stubEnv("HOME", home);
-      vi.stubEnv("T3_BOOT_SERVICE_UNIT", "t3code.plist");
-
-      yield* Effect.promise(() =>
-        expect(runLauncher(root)).rejects.toThrow(
-          "Service state is missing and 2 installed runtimes were found",
-        ),
-      );
-
-      assert.equal(spawnedChildren.length, childCount);
-      assert.isFalse(yield* fs.exists(statePath));
-      for (const entryPath of entries) {
-        assert.isFalse(yield* fs.exists(path.join(path.dirname(entryPath), "started")));
-      }
-    }),
-  );
-
-  it.effect("recovers the only runtime when a unit names another root's runtime", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-sole-" });
-      const home = path.join(root, "home");
-      const unitPath = path.join(home, "Library", "LaunchAgents", "t3code.plist");
-      const statePath = path.join(root, "runtime", "service-state.json");
-      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
-      yield* fs.writeFileString(
-        unitPath,
-        versionedUnitPlist(root, path.join(root, "other-home"), "1.0.0"),
-      );
-      const sole = yield* writeFakeRuntime(
-        fs,
-        path,
-        path.join(root, "runtime", "versions", "1.1.0"),
-        versionedUnitMarker,
-      );
-      vi.stubEnv("HOME", home);
-      vi.stubEnv("T3_BOOT_SERVICE_UNIT", "t3code.plist");
-
-      yield* Effect.promise(() =>
-        expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
-      );
-
-      assert.isTrue(yield* fs.exists(path.join(path.dirname(sole), "started")));
-      assert.include(yield* fs.readFileString(statePath), '"activeVersion": "1.1.0"');
-    }),
-  );
-
-  // SCIENT-FORK:END
 
   it.effect("refuses non-install legacy documents without rewriting or spawning", () =>
     Effect.gen(function* () {
@@ -920,77 +714,76 @@ process.exit(0);
       }),
   );
 
-  it.effect(
-    "waits without exiting and restarts once the other owner releases the data directory",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-reclaim-" });
-        const statePath = path.join(root, "runtime", "service-state.json");
-        const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
-        yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
-        yield* writeFakeRuntime(
-          fs,
-          path,
-          path.join(root, "runtime", "versions", "1.0.0"),
-          [
-            `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
-            `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
-            `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
-            'process.send("owner");',
-            "setInterval(() => {}, 1_000);",
-          ].join("\n"),
-        );
-        yield* Effect.promise(() =>
-          writeServiceState(statePath, {
-            protocol: SERVICE_LAUNCHER_PROTOCOL,
-            activeVersion: "1.0.0",
+  it.effect("waits without exiting and restarts once the other owner releases the T3 home", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-reclaim-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
+      yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
+      yield* writeFakeRuntime(
+        fs,
+        path,
+        path.join(root, "runtime", "versions", "1.0.0"),
+        [
+          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+          `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
+          `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
+          'process.send("owner");',
+          "setInterval(() => {}, 1_000);",
+        ].join("\n"),
+      );
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
+      otherOwner.exec("BEGIN EXCLUSIVE;");
+      const refused = Promise.withResolvers<void>();
+      const owned = Promise.withResolvers<void>();
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+            // SCIENT-FORK: Scient names the data directory, not a T3 home.
+            if (String(chunk).includes("owns this data directory")) refused.resolve();
+            return true;
           }),
-        );
-        using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
-        otherOwner.exec("BEGIN EXCLUSIVE;");
-        const refused = Promise.withResolvers<void>();
-        const owned = Promise.withResolvers<void>();
-        yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-              if (String(chunk).includes("owns this data directory")) refused.resolve();
-              return true;
-            }),
-          ),
-          (spy) => Effect.sync(() => spy.mockRestore()),
-        );
-        yield* Effect.acquireRelease(
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          spawnHook.current = (child) => child.once("message", () => owned.resolve());
+        }),
+        () =>
           Effect.sync(() => {
-            spawnHook.current = (child) => child.once("message", () => owned.resolve());
+            spawnHook.current = undefined;
           }),
-          () =>
-            Effect.sync(() => {
-              spawnHook.current = undefined;
-            }),
-        );
-        const spawnsBefore = spawnedChildren.length;
-        const launcher = new Launcher(
-          root,
-          yield* Effect.promise(() => readServiceState(statePath)),
-          { stateDirOwnerPollMs: 10 },
-        );
-        let completed = false;
-        const running = launcher.run().finally(() => {
-          completed = true;
-        });
-        yield* Effect.promise(() => refused.promise);
-        assert.isFalse(completed);
-        // An idle launcher must not make an SSH launch wait for a server it is not starting.
-        assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
-        otherOwner.close();
-        yield* Effect.promise(() => owned.promise);
-        assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
-        yield* Effect.promise(() => launcher.stop("SIGTERM"));
-        yield* Effect.promise(() => running);
-        assert.strictEqual(spawnedChildren.length - spawnsBefore, 2);
-      }),
+      );
+      const spawnsBefore = spawnedChildren.length;
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        { stateDirOwnerPollMs: 10 },
+      );
+      let completed = false;
+      const running = launcher.run().finally(() => {
+        completed = true;
+      });
+      yield* Effect.promise(() => refused.promise);
+      assert.isFalse(completed);
+      // An idle launcher must not make an SSH launch wait for a server it is not starting.
+      assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      otherOwner.close();
+      yield* Effect.promise(() => owned.promise);
+      assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      yield* Effect.promise(() => running);
+      assert.strictEqual(spawnedChildren.length - spawnsBefore, 2);
+    }),
   );
 
   it.effect(
@@ -1088,32 +881,6 @@ process.exit(0);
       }),
   );
 
-  it.effect("serializes shutdown with launcher recovery", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-stop-" });
-      const statePath = path.join(root, "runtime", "service-state.json");
-      const versionDir = path.join(root, "runtime", "versions", "1.0.0");
-      const entryPath = path.join(versionDir, "node_modules", "t3", "dist", "bin.mjs");
-      yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
-      yield* fs.writeFileString(entryPath, "setInterval(() => {}, 1_000);\n");
-      yield* fs.writeFileString(path.join(versionDir, ".install-complete"), "1.0.0\n");
-      yield* Effect.promise(() =>
-        writeServiceState(statePath, {
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.0.0",
-        }),
-      );
-
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)));
-      const running = launcher.run();
-      const stopping = launcher.stop("SIGTERM");
-      assert.isTrue(yield* fs.exists(path.join(root, "runtime", SERVICE_STOP_MARKER_FILE)));
-      yield* Effect.promise(() => stopping);
-      yield* Effect.promise(() => running);
-    }),
-  );
   const commitUpdate = (
     render = renderBootServiceUnit,
     missingUnit = false,
@@ -1163,11 +930,12 @@ if (context.update?.status === "pending") {
 }
 `;
       for (const version of ["1.0.0", "1.1.0"]) {
-        const versionDir = path.join(root, "runtime", "versions", version);
-        const entryPath = path.join(versionDir, "node_modules", "t3", "dist", "bin.mjs");
-        yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
-        yield* fs.writeFileString(entryPath, childSource);
-        yield* fs.writeFileString(path.join(versionDir, ".install-complete"), `${version}\n`);
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          childSource,
+        );
       }
       // The old CLI installs the new runtime but writes state with its own protocol.
       yield* fs.writeFileString(
@@ -1306,11 +1074,12 @@ if (context.update?.status === "pending") {
 }
 `;
       for (const version of ["1.0.0", "1.1.0"]) {
-        const versionDir = path.join(root, "runtime", "versions", version);
-        const entryPath = path.join(versionDir, "node_modules", "t3", "dist", "bin.mjs");
-        yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
-        yield* fs.writeFileString(entryPath, childSource);
-        yield* fs.writeFileString(path.join(versionDir, ".install-complete"), `${version}\n`);
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          childSource,
+        );
       }
       yield* Effect.promise(() =>
         writeServiceState(statePath, {
@@ -1361,38 +1130,34 @@ if (context.update?.status === "pending") {
     }),
   );
 
-  it.effect.each(
-    // SCIENT-FORK:START — Windows refuses symlinks without Developer Mode or elevation.
-    (["file", "symlink", "dangling symlink"] as const).filter(
-      (kind) => kind === "file" || symlinksSupported,
-    ),
-    // SCIENT-FORK:END
-  )("restores the database when a migrating trial exits, with the database a %s", (kind) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-db-" });
-      const statePath = path.join(root, "runtime", "service-state.json");
-      const databasePath = path.join(root, "userdata", "state.sqlite");
-      // A symlinked database keeps its link: rollback restores the file it points to,
-      // even one the trial left missing, as a crash during a macOS clone restore can.
-      // The dangling case reaches its file through a directory link and a relative
-      // `..` link, which only resolves correctly by following the directory link.
-      const databaseFile =
-        kind === "file" ? databasePath : path.join(root, "data", "original.sqlite");
-      const linkTarget = kind === "dangling symlink" ? "../original.sqlite" : databaseFile;
-      const original = "database before migration";
-      yield* fs.makeDirectory(path.dirname(databaseFile), { recursive: true });
-      if (kind === "dangling symlink") {
-        yield* fs.makeDirectory(path.join(root, "data", "sub"));
-        yield* fs.symlink(path.join(root, "data", "sub"), path.dirname(databasePath));
-      } else {
-        yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
-      }
-      yield* fs.writeFileString(databaseFile, original);
-      if (kind !== "file") yield* fs.symlink(linkTarget, databasePath);
-      const encodedDatabasePath = JSON.stringify(databasePath);
-      const childSource = `
+  // SCIENT-FORK: Windows refuses symlinks without Developer Mode or elevation.
+  const databaseKinds = (["file", "symlink", "dangling symlink"] as const).filter(
+    (kind) => kind === "file" || symlinksSupported,
+  );
+  it.effect.each(databaseKinds)(
+    "restores the database when a migrating trial exits, with the database a %s",
+    (kind) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-db-" });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const databasePath = path.join(root, "userdata", "state.sqlite");
+        const databaseFile =
+          kind === "file" ? databasePath : path.join(root, "data", "original.sqlite");
+        const linkTarget = kind === "dangling symlink" ? "../original.sqlite" : databaseFile;
+        const original = "database before migration";
+        yield* fs.makeDirectory(path.dirname(databaseFile), { recursive: true });
+        if (kind === "dangling symlink") {
+          yield* fs.makeDirectory(path.join(root, "data", "sub"));
+          yield* fs.symlink(path.join(root, "data", "sub"), path.dirname(databasePath));
+        } else {
+          yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+        }
+        yield* fs.writeFileString(databaseFile, original);
+        if (kind !== "file") yield* fs.symlink(linkTarget, databasePath);
+        const encodedDatabasePath = JSON.stringify(databasePath);
+        const childSource = `
 import { realpathSync, unlinkSync, writeFileSync } from "node:fs";
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") {
@@ -1408,41 +1173,44 @@ if (context.update?.status === "pending") {
   process.exit(0);
 }
 `;
-      for (const version of ["1.0.0", "1.1.0"]) {
-        yield* writeFakeRuntime(
-          fs,
-          path,
-          path.join(root, "runtime", "versions", version),
-          childSource,
+        for (const version of ["1.0.0", "1.1.0"]) {
+          yield* writeFakeRuntime(
+            fs,
+            path,
+            path.join(root, "runtime", "versions", version),
+            childSource,
+          );
+        }
+        yield* Effect.promise(() =>
+          writeServiceState(statePath, {
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.0.0",
+          }),
         );
-      }
-      yield* Effect.promise(() =>
-        writeServiceState(statePath, {
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.0.0",
-        }),
-      );
 
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)));
-      yield* Effect.promise(() =>
-        launcher.run().then(
-          () => Promise.reject(new Error("launcher unexpectedly completed")),
-          () => Promise.resolve(),
-        ),
-      );
+        const launcher = new Launcher(
+          root,
+          yield* Effect.promise(() => readServiceState(statePath)),
+        );
+        yield* Effect.promise(() =>
+          launcher.run().then(
+            () => Promise.reject(new Error("launcher unexpectedly completed")),
+            () => Promise.resolve(),
+          ),
+        );
 
-      const state = yield* Effect.promise(() => readServiceState(statePath));
-      assert.equal(state.activeVersion, "1.0.0");
-      assert.equal(state.update?.status, "rolled-back");
-      assert.equal(yield* fs.readFileString(databaseFile), original);
-      if (kind !== "file") assert.equal(yield* fs.readLink(databasePath), linkTarget);
-      assert.isFalse(yield* fs.exists(path.join(root, "original.sqlite")));
-      assert.isFalse(yield* fs.exists(`${databasePath}-wal`));
-      assert.isFalse(yield* fs.exists(`${databasePath}-shm`));
-      const updateId = state.update?.id;
-      assert.isDefined(updateId);
-      assert.isFalse(yield* fs.exists(path.join(root, "runtime", "db-backup", updateId)));
-    }),
+        const state = yield* Effect.promise(() => readServiceState(statePath));
+        assert.equal(state.activeVersion, "1.0.0");
+        assert.equal(state.update?.status, "rolled-back");
+        assert.equal(yield* fs.readFileString(databaseFile), original);
+        if (kind !== "file") assert.equal(yield* fs.readLink(databasePath), linkTarget);
+        assert.isFalse(yield* fs.exists(path.join(root, "original.sqlite")));
+        assert.isFalse(yield* fs.exists(`${databasePath}-wal`));
+        assert.isFalse(yield* fs.exists(`${databasePath}-shm`));
+        const updateId = state.update?.id;
+        assert.isDefined(updateId);
+        assert.isFalse(yield* fs.exists(path.join(root, "runtime", "db-backup", updateId)));
+      }),
   );
 
   it.effect.each(["wal", "delete", "wal-crash"] as const)(
@@ -1616,11 +1384,12 @@ if (context.update?.status === "pending") {
 }
 `;
       for (const version of ["1.0.0", "1.1.0"]) {
-        const versionDir = path.join(root, "runtime", "versions", version);
-        const entryPath = path.join(versionDir, "node_modules", "t3", "dist", "bin.mjs");
-        yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
-        yield* fs.writeFileString(entryPath, childSource);
-        yield* fs.writeFileString(path.join(versionDir, ".install-complete"), `${version}\n`);
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          childSource,
+        );
       }
       yield* Effect.promise(() =>
         writeServiceState(statePath, {

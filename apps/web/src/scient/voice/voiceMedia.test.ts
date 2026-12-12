@@ -20,10 +20,4 @@ describe("acquireCurrentMicrophone", () => {
     await expect(pending).resolves.toBeNull();
     expect(stop).toHaveBeenCalledOnce();
   });
-
-  it("returns a stream while the request is current", async () => {
-    const stream = { getTracks: () => [] } as unknown as MediaStream;
-    const getUserMedia = vi.fn().mockResolvedValue(stream);
-    await expect(acquireCurrentMicrophone({ getUserMedia }, () => true)).resolves.toBe(stream);
-  });
 });

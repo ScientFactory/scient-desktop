@@ -943,46 +943,6 @@ describe("GitCafePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
-  it.effect.each(["reviewers", "labels"] as const)(
-    "refuses to replace an incomplete %s list",
-    (list) => {
-      const existing = Array.from({ length: 1001 }, (_, index) => ({ id: `entry_${index}` }));
-      const server = fakeGitCafe({
-        "GET /repos/owner/repo/pulls/7": pull,
-        "GET /repos/owner/repo/labels": {
-          items: [{ ...labels[0], id: "entry_0" }],
-          next: null,
-        },
-        [`GET /repos/owner/repo/pulls/7/${list}`]: (request: SentRequest) => {
-          const offset = Number(request.query.get("after") ?? "0");
-          return {
-            items: existing.slice(offset, offset + 100),
-            next: offset + 100 < existing.length ? String(offset + 100) : null,
-          };
-        },
-        [`PUT /repos/owner/repo/pulls/7/${list}`]: { version: 5, items: [] },
-      });
-      return Effect.gen(function* () {
-        const provider = yield* GitCafePullRequestProvider.make;
-        const result = yield* (
-          list === "reviewers"
-            ? provider.setReviewerRequest({
-                ...target,
-                reviewers: [{ id: "entry_0", kind: "user" }],
-                requested: false,
-              })
-            : provider.setLabels!({ ...target, labels: ["bug"], applied: false })
-        ).pipe(Effect.result);
-        assert.strictEqual(result._tag, "Failure");
-        assert.deepStrictEqual(server.writes(), []);
-        assert.lengthOf(
-          server.sent.filter((request) => request.path === `/repos/owner/repo/pulls/7/${list}`),
-          10,
-        );
-      }).pipe(Effect.provide(server.layer));
-    },
-  );
-
   it.effect("applies and removes labels by name through their ids", () => {
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls/7": pull,

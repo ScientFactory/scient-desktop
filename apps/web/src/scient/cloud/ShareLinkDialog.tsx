@@ -37,7 +37,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { buildShare, fetchShareBlob } from "./serverCloud";
 import { forgetShareKey, readShareKey, rememberShareKey } from "./shareKeys";
 import { cloudShareDialogThreadAtom } from "./shareDialogState";
-import { EXPIRY_CHOICES, expiresAtFor, type ExpiryChoice } from "./shareOptions";
+import { accessLabel, EXPIRY_CHOICES, expiresAtFor, type ExpiryChoice } from "./shareOptions";
 import { publishShare } from "./sharePublish";
 import {
   forgetShareSelection,
@@ -139,19 +139,6 @@ function findShare(
         candidate.source.thread === threadRef.threadId,
     ) ?? null
   );
-}
-
-function accessSummary(access: ShareAccess, resolve: MessageResolver = m): string {
-  switch (access.mode) {
-    case "link":
-      return resolve(msg("Anyone with the link"));
-    case "me":
-      return resolve(msg("Only me"));
-    case "people":
-      return resolve(
-        msg`${plural({ count: access.emails.length }, { one: part`${{ count: access.emails.length }} person`, other: part`${{ count: access.emails.length }} people` })}`,
-      );
-  }
 }
 
 const decodeShareRecord = Schema.decodeUnknownSync(ShareRecord);
@@ -623,7 +610,7 @@ function ShareLinkDialog({
           </p>
         )}
         <p className="flex items-center gap-1 text-xs text-muted-foreground">
-          {accessSummary(existing.access, messages)} · {expiryLabel(existing.expiresAt, messages)}
+          {accessLabel(existing.access, messages)} · {expiryLabel(existing.expiresAt, messages)}
           <Button size="xs" variant="ghost-muted" onClick={() => setEditing(true)}>
             <T>Change</T>
           </Button>
@@ -853,7 +840,7 @@ function RedactionList({
       <ul className="flex flex-col gap-0.5">
         {build.redactions.map((redaction) => (
           <li key={redaction.id} className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">
+            <span className="min-w-0 flex-1 truncate" data-own-direction="ltr">
               {redaction.label}
               {redaction.count > 1 ? ` ×${redaction.count}` : ""}
               <span className="text-muted-foreground"> → {redaction.replacement}</span>

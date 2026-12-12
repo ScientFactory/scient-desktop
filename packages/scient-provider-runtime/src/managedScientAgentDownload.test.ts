@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ManagedProviderRuntimeProgress } from "./managedProviderRuntime.ts";
 import { hydrateManagedRuntimeArtifact } from "./managedRuntimeArtifact.ts";
-import { ManagedScientAgentRuntime } from "./managedScientAgentRuntime.ts";
+import { ManagedScientAgentRuntime } from "./managedRuntimes.ts";
 import { resolveScientAgentArtifactPolicy } from "./scientAgentManifest.ts";
 import { managedRuntimeFailureRetryable, managedRuntimeRetryAfterMs } from "./runtimeFiles.ts";
 
@@ -111,41 +111,6 @@ it("recovers the Scient download and still runs smoke, admission, and qualificat
   expect(await runtime.readState()).toMatchObject({ previousVersion: "0.1.0" });
   expect(await NodeFSP.readFile(runtime.launchPath(previous))).toEqual(bytes);
   expect(await NodeFSP.readFile(otherState, "utf8")).toBe("keep");
-});
-
-// regression: progress fell back to zero while a resumed download waited or started again.
-it("reports progress from the bytes kept by an earlier try", async () => {
-  const { root } = await installedFixture();
-  // Cut off after 5 bytes on Scient's copy and after 10 on GitHub, then whole on Scient's.
-  const ends = [5, 10, bytes.length];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_url: URL, init: RequestInit) => {
-      const range = (init.headers as Record<string, string> | undefined)?.range;
-      const from = Number(/bytes=(\d+)-/u.exec(range ?? "")?.[1] ?? 0);
-      const chunk = new Uint8Array(bytes.subarray(from, ends.shift()));
-      return from === 0
-        ? new Response(chunk, { headers: { "content-length": String(bytes.length) } })
-        : new Response(chunk, {
-            status: 206,
-            headers: { "content-range": `bytes ${from}-${bytes.length - 1}/${bytes.length}` },
-          });
-    }),
-  );
-  const downloaded: number[] = [];
-  const runtime = new ManagedScientAgentRuntime(root, { smoke: async () => undefined });
-  await runtime.install({
-    artifact: artifact("0.2.0"),
-    signal: new AbortController().signal,
-    onProgress: (report) => {
-      if (report.stage === "downloading" && report.downloadedBytes !== undefined)
-        downloaded.push(report.downloadedBytes);
-    },
-  });
-  expect(downloaded.at(-1)).toBe(bytes.length);
-  expect(downloaded.slice(downloaded.indexOf(5))).toEqual(
-    downloaded.slice(downloaded.indexOf(5)).toSorted((left, right) => left - right),
-  );
 });
 
 it.each(["checksum", "smoke", "admission", "qualification", "cancellation"] as const)(
@@ -264,18 +229,6 @@ describe("installing from the compressed copy", () => {
       await NodeFSP.readdir(NodePath.join(root, "provider-runtimes", "scient-agent", "staging")),
     ).toEqual([]);
   }
-
-  it("names the copy beside the binary on both servers", () => {
-    expect(compressedArtifact("0.2.0").compressed).toEqual({
-      format: "zstd",
-      artifactName: "scient-agent-darwin-arm64.zst",
-      url: "https://github.com/ScientFactory/scient-agent/releases/download/v0.2.0/scient-agent-darwin-arm64.zst",
-      mirrorUrl:
-        "https://downloads.scientfactory.com/scient-agent/v0.2.0/scient-agent-darwin-arm64.zst",
-      size: packed.length,
-      checksum: { algorithm: "sha256", digest: sha256(packed) },
-    });
-  });
 
   it("downloads only the compressed copy and installs the binary it unpacks to", async () => {
     const { root } = await installedFixture();

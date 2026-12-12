@@ -1,4 +1,5 @@
 import {
+  MessageId,
   ModelSelection,
   RunId,
   type OrchestrationV2DomainEvent,
@@ -54,5 +55,11 @@ export function scientAgentIdleCompactionWindow(input: {
 export const scientWarmingStopped = (event: OrchestrationV2DomainEvent): boolean =>
   event.type === "provider-thread.updated" && event.payload.promptCacheWarmingStopped != null;
 
-/** Matches no run, so idle compaction takes over the thread's latest completed run. */
-export const LATEST_COMPLETED_RUN = RunId.make("scient:latest-completed-run");
+/**
+ * Matches no run, so idle compaction takes over the thread's latest completed run. Its message
+ * matches no message either, so no scheduled task holds the compaction back.
+ */
+export const LATEST_COMPLETED_RUN = {
+  id: RunId.make("scient:latest-completed-run"),
+  userMessageId: MessageId.make("scient:latest-completed-run"),
+};

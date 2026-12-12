@@ -29,6 +29,7 @@ import {
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import { publicationYear } from "./publicationYear.ts";
 import {
   applyResolvedSourceMetadata,
   resolveSourceIdentifier,
@@ -58,11 +59,6 @@ function textValues(value: unknown): ReadonlyArray<string> {
 
 function text(value: unknown): string | null {
   return textValues(value)[0] ?? null;
-}
-
-function year(value: string | null | undefined): number | null {
-  const match = value?.match(/(?:^|\D)(1[5-9]\d{2}|20\d{2}|21\d{2})(?:\D|$)/u);
-  return match?.[1] ? Number.parseInt(match[1], 10) : null;
 }
 
 function embeddedTitleWordCount(value: string): number {
@@ -287,7 +283,7 @@ function candidateFromEmbeddedPdf(input: {
     title: input.title,
     creators: input.authors,
     issuedRaw: input.issuedRaw,
-    issuedYear: year(input.issuedRaw),
+    issuedYear: publicationYear(input.issuedRaw),
     identifiers: input.identifiers,
     // PDF Subject and Dublin Core description are generic document metadata.
     // They may contain a citation, summary, or arbitrary publisher text, so

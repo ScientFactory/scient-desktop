@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { patchNumberedMathSource, projectMathNumbering } from "./latexMathNumbering";
+import { patchNumberedMathSource } from "./latexMathNumbering";
 import {
   applyLatexVisualDocumentChange,
   latexVisualMathSource,
@@ -77,17 +77,6 @@ describe("numbered equation source preservation", () => {
   it("refuses an edit spanning a command inside a formula", () => {
     expect(
       patchNumberedMathSource("\\begin{equation}a \\label{middle} + b\\end{equation}", "c - d"),
-    ).toBeNull();
-  });
-
-  it("keeps ambiguous or malformed numbering source protected", () => {
-    expect(projectMathNumbering("x \\label{missing")).toBeNull();
-    expect(projectMathNumbering("\\text{\\label{nested}}")).toBeNull();
-    expect(
-      parseLatexVisualMathSource(
-        "\\begin{equation}x % comment\n\\label{eq:x}\\end{equation}",
-        true,
-      ),
     ).toBeNull();
   });
 });

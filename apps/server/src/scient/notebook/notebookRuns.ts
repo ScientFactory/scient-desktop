@@ -145,6 +145,7 @@ export function makeNotebookRuns(deps: {
     | "getSession"
     | "submitCells"
     | "listAllExecutions"
+    | "getExecution"
     | "settledRuns"
     | "settledRunRecorded"
   >;
@@ -354,24 +355,26 @@ export function makeNotebookRuns(deps: {
           ? {}
           : { actor: { _tag: "agent", threadId: request.threadId } }),
       });
-      const { executions } = yield* Effect.gen(function* () {
-        const executions = yield* gateway.listAllExecutions(sessionAddress);
+      // Polls only the last cell; the whole history is read once, after the run ends.
+      yield* Effect.gen(function* () {
+        const last = yield* gateway.getExecution({
+          ...sessionAddress,
+          executionId: lastCell.executionId,
+        });
         const current = yield* gateway.getSession(sessionAddress);
-        return { executions, current };
+        return { last, current };
       }).pipe(
         Effect.repeat({
           schedule: Schedule.spaced("200 millis"),
-          until: ({ executions, current }) =>
-            executions.some(
-              (entry) =>
-                entry.request.executionId === lastCell.executionId &&
-                entry.result !== null &&
-                TERMINAL_COMPUTE_EXECUTION_STATUSES.has(entry.result.status),
-            ) ||
+          until: ({ last, current }) =>
+            (last !== null &&
+              last.result !== null &&
+              TERMINAL_COMPUTE_EXECUTION_STATUSES.has(last.result.status)) ||
             current === null ||
             TERMINAL_COMPUTE_SESSION_STATUSES.has(current.status),
         }),
       );
+      const executions = yield* gateway.listAllExecutions(sessionAddress);
       const byId = new Map(executions.map((entry) => [entry.request.executionId, entry]));
       const ran = cells.flatMap((cell) => {
         const record = byId.get(cell.executionId);

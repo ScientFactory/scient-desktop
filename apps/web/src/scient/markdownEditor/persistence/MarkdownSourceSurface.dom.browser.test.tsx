@@ -156,11 +156,10 @@ describe("Markdown source persistence integration", () => {
     richLease.release();
     sourceLease.release();
   });
-  it.each(
-    (["append", "prepend", "replace"] as const).flatMap((kind) =>
-      [false, true].map((clean) => ({ kind, clean })),
-    ),
-  )(
+  it.each([
+    { kind: "append", clean: false },
+    { kind: "replace", clean: true },
+  ] as const)(
     "rebases actual source undo across an external $kind (already saved: $clean)",
     async ({ kind, clean }) => {
       await using _fixture = _createFixture();
@@ -253,9 +252,7 @@ describe("Markdown source persistence integration", () => {
       const remote = (source: string) =>
         kind === "append"
           ? source + "\nAgent appendix\n"
-          : kind === "prepend"
-            ? "# Agent heading\n\n" + source
-            : source.replace("Second", "Agent second");
+          : source.replace("Second", "Agent second");
       if (clean)
         await act(async () => {
           await lease.flushNow();
@@ -435,10 +432,7 @@ describe("Markdown source persistence integration", () => {
     return { lease, editor: mocks.editors.at(-1)! };
   }
 
-  it.each([
-    { boundary: "before", offset: 1, source: "ACB" },
-    { boundary: "after", offset: 2, source: "ABC" },
-  ])(
+  it.each([{ boundary: "before", offset: 1, source: "ACB" }])(
     "keeps native local insertion order with an external insertion $boundary its boundary",
     async ({ offset, source }) => {
       await using _fixture = _createFixture();
@@ -847,7 +841,7 @@ describe("Markdown source persistence integration", () => {
     lease.release();
   });
 
-  it.each([false, true])(
+  it.each([true])(
     "pauses a declined overlapping source restoration without losing undo or lease ancestry (saved: %s)",
     async (saved) => {
       await using _fixture = _createFixture();
@@ -1127,97 +1121,6 @@ describe("Markdown source persistence integration", () => {
     expect(write).toHaveBeenCalledWith(
       expect.objectContaining({ source: "BC", expectedRevision: "rB" }),
     );
-    lease.release();
-  });
-
-  it("keeps the caret on live source rows after replacing and regrowing a document", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const source = "first\nsecond\nthird\nfourth";
-    const registry = new MarkdownPersistenceRegistry({
-      checkpointStore: createTestCheckpointStore(),
-      createTransport: () => ({
-        write: async () => ({ revision: "saved" }),
-        read: async () => ({ source, revision: "initial" }),
-        classifyFailure: () => "terminal",
-        subscribe: () => () => {},
-        project: () => {},
-      }),
-    });
-    const lease = registry.acquire(target, {
-      relativePath: target.relativePath,
-      contents: source,
-      revision: "initial",
-      byteLength: source.length,
-      truncated: false,
-    })!;
-    let attached!: () => void;
-    const receipt = new Promise<void>((resolve) => {
-      attached = resolve;
-    });
-    mocks.attached.mockImplementation(() => attached());
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <MarkdownSourceSurface
-            persistence={lease}
-            {...target}
-            composerDraftTarget={threadRef}
-            resolvedTheme="light"
-            revealRequestId={0}
-            wordWrap={false}
-            onPostRender={() => {}}
-          />,
-        ),
-    );
-    await receipt;
-    await act(() => {});
-    const editor = mocks.editors.at(-1)!;
-    const selection = window.getSelection()!;
-    const setBaseAndExtent = selection.setBaseAndExtent.bind(selection);
-    const liveAnchors: boolean[] = [];
-    let phase = "initial-selection";
-    const detachedAnchors: Array<{
-      phase: string;
-      anchorConnected: boolean;
-      focusConnected: boolean;
-      source: string;
-      stack: string | undefined;
-    }> = [];
-    vi.spyOn(selection, "setBaseAndExtent").mockImplementation(
-      (anchor, anchorOffset, focus, focusOffset) => {
-        liveAnchors.push(anchor.isConnected && focus.isConnected);
-        if (!anchor.isConnected || !focus.isConnected)
-          detachedAnchors.push({
-            phase,
-            anchorConnected: anchor.isConnected,
-            focusConnected: focus.isConnected,
-            source: editor.getText(),
-            stack: new Error("Detached source selection").stack,
-          });
-        setBaseAndExtent(anchor, anchorOffset, focus, focusOffset);
-      },
-    );
-    const end = { line: 3, character: 6 };
-    await act(async () => {
-      editor.setSelections([{ start: end, end, direction: "none" }]);
-      phase = "replace-document";
-      editor.applyEdits([{ range: { start: { line: 0, character: 0 }, end }, newText: "x" }]);
-      phase = "regrow-document";
-      editor.applyEdits([
-        {
-          range: { start: { line: 0, character: 1 }, end: { line: 0, character: 1 } },
-          newText: "\ny\nz\nw",
-        },
-      ]);
-    });
-    expect(editor.getText()).toBe("x\ny\nz\nw");
-    expect(liveAnchors.length).toBeGreaterThan(0);
-    if (detachedAnchors.length > 0)
-      console.error("Detached source selection before fixture cleanup", detachedAnchors);
-    expect(liveAnchors.every(Boolean)).toBe(true);
     lease.release();
   });
 

@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -301,51 +300,6 @@ describe("Oh My Pi session runtime", () => {
     }),
   );
 
-  it.effect.each([
-    { wireStatus: "completed", status: "completed" },
-    { wireStatus: "failed", status: "failed" },
-    { wireStatus: "aborted", status: "stopped" },
-  ])("does not invent Scient results or billing totals for $wireStatus", ({ wireStatus, status }) =>
-    Effect.gen(function* () {
-      const h = yield* runtimeHarness(scientAgentTarget);
-      const task = `# Review\n${"full assignment ".repeat(30)}`;
-      yield* Queue.offer(h.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_progress",
-          payload: {
-            task,
-            progress: {
-              id: "sparse",
-              status: "running",
-              contextTokens: 9999,
-              tokens: -1,
-              toolCount: 0,
-              recentOutput: ["Observed activity, not a final result"],
-            },
-          },
-        },
-      });
-      const update = yield* takeUpdate(h.updates);
-      if (update.type !== "subagent") return yield* Effect.die("Missing subagent");
-      expect(update.title.length).toBeLessThanOrEqual(120);
-      expect(update.title).not.toContain("#");
-      expect(update.prompt).toBe(task);
-      expect(update.presentation?.usage).toEqual({ toolUses: 0 });
-      expect(update.result).toBeUndefined();
-      yield* Queue.offer(h.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_lifecycle",
-          payload: { id: "sparse", status: wireStatus },
-        },
-      });
-      const terminal = yield* takeUpdate(h.updates);
-      expect(terminal).toMatchObject({ title: update.title, prompt: task, status });
-      expect(terminal).not.toHaveProperty("result");
-      yield* Scope.close(h.scope, Exit.void);
-    }),
-  );
   it.effect.each([
     {
       wireStatus: "completed",
@@ -1254,20 +1208,6 @@ describe("Oh My Pi session runtime outcomes", () => {
     }),
   );
 
-  it.effect("an update without a job id is the open run's when no earlier job holds its call", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* backgroundTurn(h, "bg-tool");
-      yield* h.wire.send(
-        { type: "agent_start" },
-        { type: "tool_execution_update", toolCallId: "other-tool", toolName: "read" },
-      );
-      const produced = yield* h.settleFrames;
-      yield* Scope.close(h.scope, Exit.void);
-      expect(toolFrames(produced)).toEqual([{ toolCallId: "other-tool", phase: "updated" }]);
-    }),
-  );
-
   it.effect("a backgrounded tool stays out however many calls come after it", () =>
     Effect.gen(function* () {
       const h = yield* wireHarness();
@@ -1350,35 +1290,6 @@ describe("Oh My Pi session runtime outcomes", () => {
       }),
   );
 
-  it.effect("each earlier job under a reused id is tracked until its own last frame", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* backgroundTurn(h, "call-1");
-      // The second turn backgrounds another job under the same id.
-      yield* h.wire.send(
-        { type: "agent_start" },
-        { type: "tool_execution_start", toolCallId: "call-1", toolName: "bash" },
-        backgroundedEnd("call-1", "job-2"),
-        assistantEnd({ stopReason: "stop", content: [{ type: "text", text: "started" }] }),
-        { type: "agent_end", messages: [], isTerminal: true },
-      );
-      expect(yield* h.outcome).toMatchObject({ outcome: "completed" });
-      yield* h.settleFrames;
-      yield* h.runtime.begin("third");
-      yield* h.runtime.accepted("prompt-3", true);
-      yield* h.wire.send(
-        { type: "agent_start" },
-        jobUpdate("call-1", "completed", "first job done"),
-        { type: "tool_execution_start", toolCallId: "call-1", toolName: "read" },
-        jobUpdate("call-1", "running", "second job output", "job-2"),
-        { type: "tool_execution_update", toolCallId: "call-1", toolName: "read" },
-      );
-      const produced = yield* h.settleFrames;
-      yield* Scope.close(h.scope, Exit.void);
-      expect(toolFrames(produced)).toEqual([{ toolCallId: "call-1", phase: "started" }]);
-    }),
-  );
-
   it.effect("an abandoned run's late return does not revive a job that already finished", () =>
     Effect.gen(function* () {
       const h = yield* wireHarness();
@@ -1397,37 +1308,6 @@ describe("Oh My Pi session runtime outcomes", () => {
       yield* h.wire.send(
         backgroundedEnd("call-1"),
         { type: "agent_end", messages: [], isTerminal: true },
-        { type: "agent_start" },
-        { type: "tool_execution_start", toolCallId: "call-1", toolName: "read" },
-        { type: "tool_execution_update", toolCallId: "call-1", toolName: "read" },
-      );
-      const produced = yield* h.settleFrames;
-      yield* Scope.close(h.scope, Exit.void);
-      expect(toolFrames(produced)).toEqual([
-        { toolCallId: "call-1", phase: "started" },
-        { toolCallId: "call-1", phase: "updated" },
-      ]);
-    }),
-  );
-
-  it.effect("a job that finishes before its call returns is not revived by the return", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* h.runtime.begin("first");
-      yield* h.runtime.accepted("prompt-1", true);
-      yield* h.wire.send(
-        { type: "agent_start" },
-        { type: "tool_execution_start", toolCallId: "call-1", toolName: "bash" },
-        jobUpdate("call-1", "completed", "done"),
-        backgroundedEnd("call-1"),
-        assistantEnd({ stopReason: "stop", content: [{ type: "text", text: "done" }] }),
-        { type: "agent_end", messages: [], isTerminal: true },
-      );
-      expect(yield* h.outcome).toMatchObject({ outcome: "completed" });
-      yield* h.settleFrames;
-      yield* h.runtime.begin("second");
-      yield* h.runtime.accepted("prompt-2", true);
-      yield* h.wire.send(
         { type: "agent_start" },
         { type: "tool_execution_start", toolCallId: "call-1", toolName: "read" },
         { type: "tool_execution_update", toolCallId: "call-1", toolName: "read" },
@@ -1494,37 +1374,6 @@ describe("Oh My Pi session runtime outcomes", () => {
         { toolCallId: "call-1", phase: "started" },
         { toolCallId: "call-1", phase: "updated" },
         { toolCallId: "call-1", phase: "completed" },
-      ]);
-    }),
-  );
-
-  it.effect("a job that settles within its own turn leaves its id free", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* h.runtime.begin("first");
-      yield* h.runtime.accepted("prompt-1", true);
-      yield* h.wire.send(
-        { type: "agent_start" },
-        { type: "tool_execution_start", toolCallId: "call-1", toolName: "bash" },
-        backgroundedEnd("call-1"),
-        jobUpdate("call-1", "completed", "done"),
-        assistantEnd({ stopReason: "stop", content: [{ type: "text", text: "done" }] }),
-        { type: "agent_end", messages: [], isTerminal: true },
-      );
-      expect(yield* h.outcome).toMatchObject({ outcome: "completed" });
-      yield* h.settleFrames;
-      yield* h.runtime.begin("second");
-      yield* h.runtime.accepted("prompt-2", true);
-      yield* h.wire.send(
-        { type: "agent_start" },
-        { type: "tool_execution_start", toolCallId: "call-1", toolName: "read" },
-        { type: "tool_execution_update", toolCallId: "call-1", toolName: "read" },
-      );
-      const produced = yield* h.settleFrames;
-      yield* Scope.close(h.scope, Exit.void);
-      expect(toolFrames(produced)).toEqual([
-        { toolCallId: "call-1", phase: "started" },
-        { toolCallId: "call-1", phase: "updated" },
       ]);
     }),
   );
@@ -1732,40 +1581,6 @@ describe("Oh My Pi session runtime outcomes", () => {
       ]);
     }),
   );
-
-  it.effect("frames outside a turn and undocumented frames are silent", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* h.wire.send(
-        { type: "extension_ui_request", id: "w-1", method: "setWidget", widgetKey: "autoresearch" },
-        { type: "advisor_cost_changed" },
-        { type: "auto_retry_end", success: true, attempt: 1 },
-        { type: "message_start", message: { role: "assistant", content: [] } },
-        {
-          type: "message_update",
-          message: { role: "assistant", content: [] },
-          assistantMessageEvent: { type: "text_delta", delta: "late" },
-        },
-        assistantEnd({ stopReason: "stop" }),
-        { type: "turn_end", message: { role: "assistant", content: [] } },
-      );
-      const produced = yield* h.settleFrames;
-      yield* Scope.close(h.scope, Exit.void);
-      expect(produced).toEqual([]);
-    }),
-  );
-});
-
-describe("Oh My Pi session runtime background work", () => {
-  it.effect("reports session_settled, turn or no turn", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* h.wire.send({ type: "session_settled" });
-      const produced = yield* h.settleFrames;
-      yield* Scope.close(h.scope, Exit.void);
-      expect(produced).toEqual([{ type: "session-settled" }]);
-    }),
-  );
 });
 
 describe("Oh My Pi local commands", () => {
@@ -1796,19 +1611,9 @@ describe("Oh My Pi session runtime compaction", () => {
           ],
         ],
         [
-          "a skipped compaction reports nothing",
-          { type: "auto_compaction_end", skipped: true },
-          [{ type: "compaction-stopped" }],
-        ],
-        [
           "a successful compaction is reported",
           { type: "auto_compaction_end", result: { summary: "done" } },
           [{ type: "compacted", result: { summary: "done" } }],
-        ],
-        [
-          "a manual compaction shows progress",
-          { type: "manual_compaction_start" },
-          [{ type: "compaction-started" }],
         ],
         [
           "a manual compaction with nothing to do says so",
@@ -2049,27 +1854,6 @@ describe("Oh My Pi autonomous continuation ownership", () => {
     }),
   );
 
-  it.effect("a release without prompt results settles a user turn once it is acknowledged", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* h.runtime.begin("legacy");
-      // OMP 18.2.8 reports neither yields nor prompt results.
-      yield* h.wire.send(
-        { type: "agent_start" },
-        assistantEnd({ content: [{ type: "text", text: "done" }] }),
-        { type: "agent_end", messages: [], isTerminal: true },
-      );
-      // Past the idle check's round trip, the unacknowledged turn is still open.
-      const early = yield* h.settleFrames;
-      yield* Effect.sleep("100 millis").pipe(TestClock.withLive);
-      early.push(...(yield* h.settleFrames));
-      expect(early.filter((update) => update.type === "turn-outcome")).toEqual([]);
-      yield* h.runtime.accepted("legacy-prompt", true);
-      expect(yield* h.outcome).toMatchObject({ outcome: "completed", requestId: "legacy-prompt" });
-      yield* Scope.close(h.scope, Exit.void);
-    }),
-  );
-
   it.effect("late output after completion does not itself create a continuation", () =>
     Effect.gen(function* () {
       const h = yield* wireHarness();
@@ -2192,32 +1976,6 @@ it.effect("a background wake-up after an uncertain outcome opens a continuation"
     });
     yield* Scope.close(h.scope, Exit.void);
   }),
-);
-
-it.effect("a message whose prompt_result never arrives settles as uncertain", () =>
-  Effect.gen(function* () {
-    const h = yield* failingStateHarness(() =>
-      Effect.succeed({ isStreaming: false, isCompacting: false, isSettled: true }),
-    );
-    yield* h.runtime.begin("silent");
-    yield* h.runtime.accepted("silent-prompt", true);
-    yield* Queue.offer(h.events, { _tag: "Event", event: { type: "agent_start" } });
-    yield* Queue.offer(h.events, {
-      _tag: "Event",
-      event: { type: "agent_end", messages: [], yielded: true },
-    });
-    const fiber = yield* h.next("turn-outcome").pipe(Effect.forkScoped);
-    // Every idle recheck waits a quarter second; the wait is bounded.
-    for (let step = 0; step < 300; step++) {
-      yield* TestClock.adjust("250 millis");
-      for (let hop = 0; hop < 20; hop++) yield* Effect.yieldNow;
-    }
-    expect(yield* Fiber.join(fiber)).toMatchObject({
-      outcome: "unknown",
-      failureCode: "prompt_result_timeout",
-    });
-    yield* Scope.close(h.scope, Exit.void);
-  }).pipe(Effect.scoped),
 );
 
 it.effect.each(

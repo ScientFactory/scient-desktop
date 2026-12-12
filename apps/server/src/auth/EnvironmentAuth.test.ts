@@ -329,18 +329,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
               thumbprint,
               Effect.die("Invalid credentials cannot consume a proof."),
             )
-            .pipe(
-              Effect.flip,
-              Effect.map((error) => error._tag),
-            );
-        expect(yield* refused(renewed.access_token, other.thumbprint)).toBe(
-          "ServerAuthInvalidCredentialError",
-        );
+            .pipe(Effect.flip);
+        const wrongKey = yield* refused(renewed.access_token, other.thumbprint);
+        expect(wrongKey._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(wrongKey).not.toHaveProperty("credentialFailureReason");
         // Bearer and T3 Connect sessions keep their fixed lifetimes, so unlinking still cuts off.
         const bearer = yield* pair();
-        expect(yield* refused(bearer.access_token, key.thumbprint)).toBe(
-          "ServerAuthInvalidCredentialError",
-        );
+        const nonRenewableBearer = yield* refused(bearer.access_token, key.thumbprint);
+        expect(nonRenewableBearer._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(nonRenewableBearer).not.toHaveProperty("credentialFailureReason");
         const connect = yield* serverAuth.issueConnectCredential({
           proofKeyThumbprint: key.thumbprint,
           requireApproval: false,
@@ -351,22 +348,76 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           requestMetadata,
           { proofKeyThumbprint: key.thumbprint },
         );
-        expect(yield* refused(connected.access_token, key.thumbprint)).toBe(
-          "ServerAuthInvalidCredentialError",
-        );
+        const nonRenewableConnect = yield* refused(connected.access_token, key.thumbprint);
+        expect(nonRenewableConnect._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(nonRenewableConnect).not.toHaveProperty("credentialFailureReason");
 
         // Inside the renewed window, so only the revocation can refuse it.
         expect(yield* serverAuth.revokeClientSession(admin.sessionId, sessionId)).toBe(true);
-        expect(yield* refused(renewed.access_token, key.thumbprint)).toBe(
-          "ServerAuthInvalidCredentialError",
-        );
+        expect(yield* refused(renewed.access_token, key.thumbprint)).toMatchObject({
+          _tag: "ServerAuthInvalidCredentialError",
+          credentialFailureReason: "session_revoked",
+        });
 
         // Idle past the window, the device pairs again.
         const idle = yield* pair(key.thumbprint);
         yield* TestClock.adjust("31 days");
-        expect(yield* refused(idle.access_token, key.thumbprint)).toBe(
+        expect(yield* refused(idle.access_token, key.thumbprint)).toMatchObject({
+          _tag: "ServerAuthInvalidCredentialError",
+          credentialFailureReason: "session_expired",
+        });
+        expect(
+          yield* serverAuth
+            .authenticateHttpRequest(makeBearerRequest(bearer.access_token))
+            .pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "ServerAuthInvalidCredentialError",
+          credentialFailureReason: "session_expired",
+        });
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("a pairing code bound to a device key pairs only that device, renewably", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const admin = yield* serverAuth.issueSession({ label: "Owner" });
+        const key = makeDpopKey();
+        const other = makeDpopKey();
+        const pairing = yield* serverAuth.issuePairingCredential({}, key.thumbprint);
+        const redeem = (thumbprint?: string) =>
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
+            pairing.credential,
+            undefined,
+            requestMetadata,
+            thumbprint ? { proofKeyThumbprint: thumbprint } : undefined,
+          );
+
+        // A code read off the network is useless without the device's key.
+        expect((yield* Effect.flip(redeem(other.thumbprint)))._tag).toBe(
           "ServerAuthInvalidCredentialError",
         );
+        expect((yield* Effect.flip(redeem()))._tag).toBe("ServerAuthInvalidCredentialError");
+        const paired = yield* redeem(key.thumbprint);
+        const { sessionId } = yield* sessions.verify(paired.access_token);
+        expect(
+          (yield* serverAuth.listClientSessions(admin.sessionId)).some(
+            (session) => session.sessionId === sessionId,
+          ),
+        ).toBe(true);
+        yield* TestClock.adjust("2 hours");
+        const renewed = yield* serverAuth.renewAccessToken(
+          paired.access_token,
+          key.thumbprint,
+          Effect.void,
+        );
+        expect((yield* sessions.verify(renewed.access_token)).sessionId).toBe(sessionId);
+
+        expect(yield* serverAuth.revokeClientSession(admin.sessionId, sessionId)).toBe(true);
+        const refused = yield* serverAuth
+          .renewAccessToken(renewed.access_token, key.thumbprint, Effect.void)
+          .pipe(Effect.flip);
+        expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
@@ -824,8 +875,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           origin: "https://box.tail1234.ts.net",
           "x-forwarded-host": "box.tail1234.ts.net",
         });
+        // SCIENT-FORK:START — Scient's desktop schemes, the dev build's included.
         yield* upgrade({ origin: "scient://app" });
         yield* upgrade({ origin: "scient-next-dev://app" });
+        // SCIENT-FORK:END
         yield* upgrade({ origin: "http://localhost:5733" });
         yield* upgrade({});
 
@@ -833,8 +886,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(otherPort._tag).toBe("ServerAuthInvalidCredentialError");
         const opaque = yield* Effect.flip(upgrade({ origin: "null" }));
         expect(opaque._tag).toBe("ServerAuthInvalidCredentialError");
+        // SCIENT-FORK:START — T3 Code's desktop scheme is another app.
         const otherApp = yield* Effect.flip(upgrade({ origin: "t3code://app" }));
         expect(otherApp._tag).toBe("ServerAuthInvalidCredentialError");
+        // SCIENT-FORK:END
       }).pipe(
         Effect.provide(
           layerEnvironmentAuth({
@@ -869,11 +924,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           headers: { host: "localhost:13773", origin: "http://localhost:13773" },
         } as never);
         expect(own.sessionId).toBe(session.sessionId);
+        // SCIENT-FORK:START — Scient's desktop schemes are its own; T3 Code's is another app.
         yield* post({ origin: "scient://app" });
         yield* post({ origin: "scient-next-dev://app" });
-
         const otherApp = yield* Effect.flip(post({ origin: "t3code://app" }));
         expect(otherApp._tag).toBe("ServerAuthInvalidCredentialError");
+        // SCIENT-FORK:END
 
         const otherPort = yield* Effect.flip(
           post({ origin: "http://localhost:3000", "sec-fetch-site": "same-site" }),

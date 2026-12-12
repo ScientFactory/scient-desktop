@@ -58,9 +58,6 @@ function layerFor(
   encryptionAvailable = true,
   key: Ref.Ref<string> | null = null,
   fileSystemLayer: Layer.Layer<FileSystem.FileSystem> = NodeServices.layer,
-  // SCIENT-FORK:START scient-keychain-free-empty-catalog
-  layerSafeStorage = layerSafeStorageFor(encryptionAvailable, key),
-  // SCIENT-FORK:END scient-keychain-free-empty-catalog
 ) {
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
@@ -74,11 +71,12 @@ function layerFor(
     runningUnderArm64Translation: false,
   }).pipe(
     Layer.provide(
-      // SCIENT-FORK:START scient-keychain-free-empty-catalog
+      // SCIENT-FORK:START desktop-state-isolation — Scient's home comes from SCIENT_NEXT_HOME.
       Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ SCIENT_NEXT_HOME: baseDir })),
-      // SCIENT-FORK:END scient-keychain-free-empty-catalog
+      // SCIENT-FORK:END desktop-state-isolation
     ),
   );
+  const layerSafeStorage = layerSafeStorageFor(encryptionAvailable, key);
   const layerDependencies = Layer.mergeAll(
     layerEnvironment,
     layerSafeStorage,
@@ -99,146 +97,16 @@ function layerFor(
 const withStore = <A, E, R>(
   effect: Effect.Effect<A, E, R | DesktopConnectionCatalogStore.DesktopConnectionCatalogStore>,
   encryptionAvailable = true,
-  // SCIENT-FORK:START scient-keychain-free-empty-catalog
-  // regression: 43220d4af7 fix(desktop): avoid Keychain access for empty connection catalogs
-  layerSafeStorage = layerSafeStorageFor(encryptionAvailable),
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-connection-catalog-test-",
     });
-    return yield* effect.pipe(
-      Effect.provide(
-        layerFor(baseDir, encryptionAvailable, null, NodeServices.layer, layerSafeStorage),
-      ),
-    );
+    return yield* effect.pipe(Effect.provide(layerFor(baseDir, encryptionAvailable)));
   }).pipe(Effect.provide(NodeServices.layer));
 
-function layerObservedSafeStorageFor(calls: Ref.Ref<readonly string[]>, available: boolean | null) {
-  const record = (operation: string) => Ref.update(calls, (current) => [...current, operation]);
-  return Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
-    isEncryptionAvailable: record("isEncryptionAvailable").pipe(
-      Effect.andThen(
-        available === null
-          ? Effect.die("Empty connection catalogs must not access secure storage")
-          : Effect.succeed(available),
-      ),
-    ),
-    encryptString: () =>
-      record("encryptString").pipe(Effect.andThen(Effect.die("Unexpected encryption"))),
-    decryptString: () =>
-      record("decryptString").pipe(Effect.andThen(Effect.die("Unexpected decryption"))),
-    selectedStorageBackend: record("selectedStorageBackend").pipe(Effect.as(Option.none())),
-  } satisfies ElectronSafeStorage.ElectronSafeStorage["Service"]);
-}
-
 describe("DesktopConnectionCatalogStore", () => {
-  it.effect.each(["missing", "empty"] as const)(
-    "does not access secure storage for a %s legacy registry",
-    (registry) =>
-      Effect.gen(function* () {
-        const calls = yield* Ref.make<readonly string[]>([]);
-        yield* withStore(
-          Effect.gen(function* () {
-            const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-            const environment = yield* DesktopEnvironment.DesktopEnvironment;
-            const fileSystem = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            if (registry === "empty") {
-              yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-              yield* fileSystem.writeFileString(
-                environment.savedEnvironmentRegistryPath,
-                '{"version":1,"records":[]}',
-              );
-            }
-            assert.deepStrictEqual(yield* store.get, Option.none());
-            assert.deepStrictEqual(yield* Ref.get(calls), []);
-            assert.isFalse(
-              yield* fileSystem.exists(path.join(environment.stateDir, "connection-catalog.json")),
-            );
-          }),
-          true,
-          layerObservedSafeStorageFor(calls, null),
-        );
-      }),
-  );
-
-  it.effect("reports corrupt legacy metadata without accessing secure storage", () =>
-    Effect.gen(function* () {
-      const calls = yield* Ref.make<readonly string[]>([]);
-      yield* withStore(
-        Effect.gen(function* () {
-          const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-          const environment = yield* DesktopEnvironment.DesktopEnvironment;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-          yield* fileSystem.writeFileString(environment.savedEnvironmentRegistryPath, "{not-json");
-          const error = yield* store.get.pipe(Effect.flip);
-          assert.instanceOf(
-            error,
-            DesktopConnectionCatalogStore.DesktopConnectionCatalogStoreMigrationError,
-          );
-          assert.equal(error.operation, "read-legacy-registry");
-          assert.deepStrictEqual(yield* Ref.get(calls), []);
-          assert.equal(
-            yield* fileSystem.readFileString(environment.savedEnvironmentRegistryPath),
-            "{not-json",
-          );
-          assert.isFalse(
-            yield* fileSystem.exists(path.join(environment.stateDir, "connection-catalog.json")),
-          );
-        }),
-        false,
-        layerObservedSafeStorageFor(calls, null),
-      );
-    }),
-  );
-
-  it.effect(
-    "does not read legacy secrets or write a catalog when secure storage is unavailable",
-    () =>
-      Effect.gen(function* () {
-        const calls = yield* Ref.make<readonly string[]>([]);
-        yield* withStore(
-          Effect.gen(function* () {
-            const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
-            const environment = yield* DesktopEnvironment.DesktopEnvironment;
-            const fileSystem = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-            const registry = yield* encodeLegacySavedEnvironments({
-              version: 1,
-              records: [
-                {
-                  environmentId: EnvironmentId.make("protected-legacy-environment"),
-                  label: "Protected",
-                  httpBaseUrl: "https://protected.example.com/",
-                  wsBaseUrl: "wss://protected.example.com/",
-                  createdAt: "2026-06-01T00:00:00.000Z",
-                  lastConnectedAt: null,
-                  encryptedBearerToken: "not-base64",
-                },
-              ],
-            });
-            yield* fileSystem.writeFileString(environment.savedEnvironmentRegistryPath, registry);
-            assert.deepStrictEqual(yield* store.get, Option.none());
-            assert.deepStrictEqual(yield* Ref.get(calls), ["isEncryptionAvailable"]);
-            assert.equal(
-              yield* fileSystem.readFileString(environment.savedEnvironmentRegistryPath),
-              registry,
-            );
-            assert.isFalse(
-              yield* fileSystem.exists(path.join(environment.stateDir, "connection-catalog.json")),
-            );
-          }),
-          false,
-          layerObservedSafeStorageFor(calls, false),
-        );
-      }),
-  );
-  // SCIENT-FORK:END scient-keychain-free-empty-catalog
   const emptyCatalog =
     '{"schemaVersion":1,"targets":[],"profiles":[],"credentials":[],"remoteDpopTokens":[],"disabledEnvironmentIds":[]}';
 

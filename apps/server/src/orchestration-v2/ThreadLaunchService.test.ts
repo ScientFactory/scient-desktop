@@ -1,4 +1,3 @@
-import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -46,6 +45,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -137,6 +137,9 @@ const claudeAdapter = {
 
 interface HarnessOptions {
   readonly serverConfigLayer?: Layer.Layer<ServerConfig.ServerConfig>;
+  readonly databaseLayer?: NonNullable<
+    Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+  >["databaseLayer"];
   readonly closeTerminal?: TerminalManager.TerminalManager["Service"]["close"];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
   readonly managedFolders?: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>;
@@ -162,7 +165,7 @@ interface HarnessOptions {
 }
 
 function makeHarness(options: HarnessOptions = {}) {
-  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerDatabase = options.databaseLayer ?? SqlitePersistence.layerMemory;
   const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [adapter]);
   const layerServerSettings = ServerSettings.layerTest(options.serverSettings).pipe(Layer.orDie);
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
@@ -224,6 +227,7 @@ function makeHarness(options: HarnessOptions = {}) {
       create: () => Effect.die("unused"),
       bootstrap: () => Effect.die("unused"),
       update: () => Effect.die("unused"),
+      finishClone: () => Effect.die("unused"),
       delete: () => Effect.die("unused"),
       listPage: () => Effect.die("unused"),
       getById: (id) =>
@@ -295,10 +299,10 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerOrchestrator,
         layerExternalServices,
         layerLaunchThreads,
         layerReceipts,
-        layerOrchestrator,
         // SCIENT-FORK: Scient's replay harness also provides a real checkpoint store.
         layerCheckpointStore,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
@@ -337,7 +341,7 @@ function makeHarness(options: HarnessOptions = {}) {
           : Option.none(),
       ),
   });
-  const layerTitleRegeneration = ThreadTitleRegeneration.layer.pipe(
+  const layerTitleRegeneration = Layer.fresh(ThreadTitleRegeneration.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerThreadManagement,
@@ -357,7 +361,7 @@ function makeHarness(options: HarnessOptions = {}) {
       layerOutbox,
       layerDatabase,
       layerExternalServices,
-    ),
+    ).pipe(Layer.provideMerge(NodeCrypto.layer)),
     createWorktree,
     removeWorktree,
     deleteLocalBranch,
@@ -763,145 +767,6 @@ it.effect("provisions independent launches concurrently instead of behind a glob
       yield* Deferred.succeed(allowSetup, undefined);
     }).pipe(Effect.provide(harness.layer));
   }),
-);
-
-it.effect(
-  "holds follow-up messages after preparation failure and checkpoints them in the final workspace on Resume",
-  () =>
-    Effect.gen(function* () {
-      const setupEntered = yield* Deferred.make<void>();
-      const failSetup = yield* Deferred.make<void>();
-      const harness = makeHarness({
-        runSetup: () =>
-          Deferred.succeed(setupEntered, undefined).pipe(
-            Effect.andThen(Deferred.await(failSetup)),
-            Effect.andThen(Effect.fail(new Error("setup failed") as never)),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const launched = yield* launches.launch(
-          launchInput({
-            command: "command:launch:queued-during-preparation",
-            thread: "thread:launch:queued-during-preparation",
-            message: "Prepare the workspace",
-            workspace: { type: "worktree", baseRef: "main" },
-          }),
-        );
-        yield* Deferred.await(setupEntered);
-
-        const followUp = yield* threads.sendToThread({
-          projectId,
-          commandId: CommandId.make("command:launch:queued-follow-up"),
-          threadId: launched.threadId,
-          messageId: MessageId.make("message:launch:queued-follow-up"),
-          text: "Run after preparation",
-          attachments: [],
-          mode: "auto",
-          createdBy: "user",
-          creationSource: "web",
-        });
-        assert.equal(followUp.delivery, "queued");
-        assert.equal(followUp.run.status, "queued");
-        assert.equal(
-          (yield* threads.getThreadRecords(launched.threadId, ["nodes"])).nodes.find(
-            (node) => node.runId === followUp.run.id && node.kind === "root_turn",
-          )?.checkpointScopeId,
-          null,
-        );
-
-        yield* Deferred.succeed(failSetup, undefined);
-        yield* awaitThreadProjection(launched.threadId, (projection) => {
-          const queued = projection.runs.find((run) => run.id === followUp.run.id);
-          return queued?.status === "queued" && queued.queueHeld === true;
-        });
-        const held = yield* threads.getThreadProjection(launched.threadId);
-        assert.isTrue(held.runs.some((run) => run.status === "failed"));
-        assert.equal(held.runs[0]?.status, "failed");
-        assert.equal(
-          held.messages.find((message) => message.id === followUp.run.userMessageId)?.text,
-          "Run after preparation",
-        );
-        assert.equal(
-          held.nodes.find((node) => node.runId === followUp.run.id && node.kind === "root_turn")
-            ?.checkpointScopeId,
-          null,
-        );
-        yield* threads.dispatch({
-          type: "queue.resume",
-          commandId: CommandId.make("command:launch:queued-follow-up:resume"),
-          threadId: launched.threadId,
-        });
-        const resumed = yield* threads.getThreadProjection(launched.threadId);
-        assert.equal(resumed.runs.find((run) => run.id === followUp.run.id)?.status, "starting");
-
-        const projection = yield* threads.getThreadProjection(launched.threadId);
-        const rootNode = projection.nodes.find(
-          (node) => node.runId === followUp.run.id && node.kind === "root_turn",
-        );
-        assert.isNotNull(rootNode?.checkpointScopeId);
-        assert.equal(
-          projection.checkpointScopes.find((scope) => scope.id === rootNode?.checkpointScopeId)
-            ?.cwd,
-          "/repo-worktrees/feature",
-        );
-      }).pipe(Effect.provide(harness.layer));
-    }),
-);
-
-it.effect.each([" /COMPACT ", "/logout"])(
-  "uses the first conversation message for a title after %s",
-  (nativeCommand) =>
-    Effect.gen(function* () {
-      const harness = makeHarness();
-      yield* Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const launched = yield* launches.launch({
-          ...launchInput({
-            command: "compact-title",
-            thread: "compact-title-thread",
-            message: nativeCommand,
-          }),
-          generateTitle: true,
-        });
-        assert.isUndefined(
-          (yield* threads.getThreadProjection(launched.threadId)).thread.titleRegeneration,
-        );
-        assert.isNull((yield* threads.getThreadProjection(launched.threadId)).thread.lastVisitedAt);
-        assert.isFalse(
-          (yield* outbox.listByCommandId(CommandId.make("compact-title"))).some(
-            (effect) => effect.request.type === "thread-title.generate",
-          ),
-        );
-        const commandId = CommandId.make("compact-title-conversation");
-        const messageId = MessageId.make("compact-title-conversation-message");
-        yield* threads.dispatch({
-          type: "message.dispatch",
-          commandId,
-          threadId: launched.threadId,
-          messageId,
-          createdBy: "user",
-          creationSource: "web",
-          text: "Fix the failing parser",
-          attachments: [],
-          dispatchMode: { type: "defer_start" },
-        });
-        assert.equal(
-          (yield* threads.getThreadProjection(launched.threadId)).thread.titleRegeneration
-            ?.requestId,
-          commandId,
-        );
-        assert.deepEqual(
-          (yield* outbox.listByCommandId(commandId))
-            .filter((effect) => effect.request.type === "thread-title.generate")
-            .map((effect) => effect.request),
-          [{ type: "thread-title.generate", kind: { type: "initial", messageId } }],
-        );
-      }).pipe(Effect.provide(harness.layer));
-    }),
 );
 
 it.effect("keeps native maintenance commands out of steering and restart messages", () =>
@@ -1412,32 +1277,7 @@ it.effect.each([false])(
   },
 );
 
-it.effect("names the worktree itself when the client provides no branch", () =>
-  Effect.gen(function* () {
-    const harness = makeHarness();
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const launched = yield* launches.launch(
-        launchInput({
-          command: "command:launch:server-named-branch",
-          thread: "thread:launch:server-named-branch",
-          message: "Build the feature",
-          workspace: { type: "worktree", baseRef: "main" },
-        }),
-      );
-      yield* awaitThreadProjection(
-        launched.threadId,
-        (projection) => projection.thread.branch === "generated-branch",
-      );
-      assert.equal(harness.createWorktree.mock.calls.length, 1);
-      assert.match(
-        harness.createWorktree.mock.calls[0]?.[0]?.newRefName ?? "",
-        /^scient\/[0-9a-f]{8}$/u,
-      );
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
+// SCIENT-FORK:START — Scient names new branches under its own prefix.
 it.effect.each([
   { branch: "scient/abcd1234", blocking: "refs/heads/scient" },
   // Temporary names from before Scient's prefix are blocked by a plain t3 branch.
@@ -1470,6 +1310,7 @@ it.effect.each([
     }).pipe(Effect.provide(harness.layer));
   }),
 );
+// SCIENT-FORK:END
 
 it.effect.each([
   {
@@ -1768,6 +1609,7 @@ it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as c
         const projection = yield* threads.getThreadProjection(launched.threadId);
         assert.equal(projection.runs.at(-1)?.status, "queued");
         assert.equal(projection.thread.worktreePath, null);
+        // SCIENT-FORK:START — Resume and Send-row cannot run in the checkout instead of the worktree.
         const queuedRun = projection.runs.at(-1)!;
         for (const [action, runId] of [
           ["resume", undefined],
@@ -1792,6 +1634,7 @@ it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as c
             "Resume and Send-row cannot replace the promised worktree with the checkout",
           );
         }
+        // SCIENT-FORK:END
 
         const firstRunId = launched.projection.runs[0]!.id;
         if (ending === "is stopped again during retry") {
@@ -2017,6 +1860,108 @@ it.effect("keeps the first message from starting during blocking worktree setup"
     }).pipe(Effect.provide(harness.layer));
   }),
 );
+
+it.effect("finishes an empty worktree launch retried after a server restart", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "empty-worktree-restart-" });
+    const databaseLayer = SqlitePersistence.layerFromPath(
+      path.join(directory, "statev2.sqlite"),
+    ).pipe(Layer.provide(NodeServices.layer));
+    const setupStarted = yield* Deferred.make<void>();
+    const beforeRestart = makeHarness({
+      databaseLayer,
+      runSetup: ({ worktreePath }) =>
+        Effect.succeed({
+          status: "started",
+          scriptId: "prepare",
+          scriptName: "Prepare",
+          scriptCommand: "node setup.cjs",
+          terminalId: "prepare-terminal",
+          cwd: worktreePath,
+          async: false,
+          completion: Deferred.succeed(setupStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        }),
+    });
+    const input = {
+      ...launchInput({
+        command: "command:launch:empty-worktree-restart",
+        thread: "thread:launch:empty-worktree-restart",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/restart" },
+      }),
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+    };
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(input);
+      yield* Deferred.await(setupStarted);
+    }).pipe(Effect.provide(beforeRestart.layer));
+
+    const afterRestart = makeHarness({ databaseLayer });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const retry = yield* launches.launch(input);
+      assert.equal(retry.threadId, input.threadId);
+      yield* tracker.awaitWorkspaceRelease(retry.threadId);
+      const { thread } = yield* threads.getThreadProjection(retry.threadId);
+      assert.equal(thread.worktreePath, "/repo-worktrees/feature");
+    }).pipe(Effect.provide(afterRestart.layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not run a message in the project root after an empty worktree launch fails", () => {
+  const harness = makeHarness({
+    createWorktree: (input) =>
+      Effect.fail(
+        new GitCommandError({
+          operation: "GitVcsDriver.createWorktree",
+          command: "git worktree add",
+          cwd: input.cwd,
+          detail: "fatal: could not create work tree dir",
+          exitCode: 128,
+        }),
+      ),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { threadId } = yield* launches.launch({
+      ...launchInput({
+        command: "command:launch:empty-worktree-failure",
+        thread: "thread:launch:empty-worktree-failure",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/failed" },
+      }),
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    yield* tracker.awaitWorkspaceRelease(threadId);
+    const sent = yield* Effect.exit(
+      threads.sendToThread({
+        commandId: CommandId.make("command:send:empty-worktree-failure"),
+        projectId,
+        threadId,
+        messageId: MessageId.make("message:empty-worktree-failure"),
+        text: "Work on the feature",
+        attachments: [],
+        mode: "queue",
+        createdBy: "agent",
+        creationSource: "mcp",
+      }),
+    );
+    if (Exit.isFailure(sent)) return;
+    const { thread, runs } = yield* threads.getThreadProjection(threadId);
+    // The worktree was never made, so the message must not start in the project's own checkout.
+    assert.isFalse(
+      thread.worktreePath === null && runs.some((run) => run.status === "starting"),
+      "the message starts in the project root although its worktree launch failed",
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect("replays a server-allocated launch", () =>
   Effect.gen(function* () {
@@ -3211,8 +3156,14 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
     const branchNameStarted = yield* Deferred.make<void>();
     const harness = makeHarness({
       // A rate-limited provider retries until the CLI's own timeout, minutes later.
-      generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(Effect.andThen(Effect.never)),
+      generateBranchName: (input) =>
+        Deferred.succeed(branchNameStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          TextGenerationOperations.timeoutResponse({
+            operation: "generateBranchName",
+            responseTimeout: input.responseTimeout,
+          }),
+        ),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -3409,6 +3360,43 @@ it.effect.each([
   }),
 );
 
+it.effect("accepts a base ref only a selected repository inside a Git project folder has", () =>
+  Effect.gen(function* () {
+    const app = "/repo/app";
+    const harness = makeHarness({
+      hasCommit: ({ cwd, refName }) =>
+        Effect.succeed(refName === "HEAD" || (cwd === app && refName === "origin/release")),
+      fetchWorktreeBaseCommit: () => Effect.succeed(null),
+      git: { hasRefNamed: ({ cwd }) => Effect.succeed(cwd === app) },
+      taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+        plan: () =>
+          Effect.succeed({
+            projectId,
+            projectRoot: project.workspaceRoot,
+            projectIsRepository: true,
+            anchor: project.workspaceRoot,
+            repositories: [{ path: app, name: "app" }],
+            trackedRepositories: [app],
+            laysOutFolder: false,
+          }),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.checkWorktreeBase({
+        projectId,
+        workspaceStrategy: {
+          type: "worktree",
+          baseRef: "origin/release",
+          startFromOrigin: true,
+          branch: "fix/example",
+          repositories: [{ path: app }],
+        },
+      });
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("refuses a new worktree whose explicit branch already exists", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -3512,264 +3500,5 @@ it.effect.each([{ requested: "werkstatt/baseline", blocking: "werkstatt" }])(
         );
         yield* check(testCase.requested);
       }).pipe(Effect.provide(harness.layer));
-    }),
-);
-
-it.effect.each(
-  (["codex", "claudeAgent"] as const).flatMap((driver) =>
-    [
-      { failSetup: false, failResolve: false },
-      { failSetup: true, failResolve: false },
-      { failSetup: false, failResolve: true },
-      // Only a parent with its own checkout can hold a commit the project lacks.
-      ...(driver === "codex" ? [] : [{ failSetup: false, failResolve: false, foreignBase: true }]),
-      { failSetup: false, failResolve: false, cancelSetup: true },
-      { failSetup: false, failResolve: false, cancelSetup: true, cancelAsync: true },
-    ].map((failures) => ({
-      driver,
-      cancelSetup: false,
-      cancelAsync: false,
-      foreignBase: false,
-      ...failures,
-    })),
-  ),
-)(
-  "prepares $driver delegated worktrees before execution, setup failure=$failSetup, commit failure=$failResolve, base outside project=$foreignBase, cancellation=$cancelSetup, async=$cancelAsync",
-  ({ driver, failSetup, failResolve, foreignBase, cancelSetup, cancelAsync }) =>
-    Effect.gen(function* () {
-      const setupEntered = yield* Deferred.make<void>();
-      const allowSetup = yield* Deferred.make<void>();
-      const terminalClosed = yield* Deferred.make<void>();
-      const childInstanceId = ProviderInstanceId.make(`child-${driver}`);
-      const parentWorktree = driver === "codex" ? null : "/parent-worktree";
-      const resolveCommit = vi.fn((input: { readonly cwd: string; readonly revision: string }) =>
-        failResolve || (foreignBase && input.cwd === "/repo")
-          ? Effect.fail(
-              new GitCommandError({
-                operation: "resolveCommit",
-                command: "git",
-                cwd: "/private-checkout",
-                detail: "private Git failure details",
-              }),
-            )
-          : // The parent's branch has moved on since, so the child starts from the parent's commit.
-            Effect.succeed({
-              commitSha: input.revision.startsWith("refs/heads/")
-                ? "branch-tip"
-                : "parent-local-commit",
-            }),
-      );
-      const harness = makeHarness({
-        closeTerminal: () => Deferred.succeed(terminalClosed, undefined).pipe(Effect.asVoid),
-        adapters: [
-          adapter,
-          { ...adapter, instanceId: childInstanceId, driver: ProviderDriverKind.make(driver) },
-        ],
-        serverSettings: {
-          providerInstances: {
-            [childInstanceId]: { driver: ProviderDriverKind.make(driver), config: {} },
-          },
-        },
-        hasCommit: () => Effect.succeed(true),
-        providers: [
-          {
-            instanceId: childInstanceId,
-            driver: ProviderDriverKind.make(driver),
-            enabled: true,
-            installed: true,
-            version: "test",
-            checkedAt: "2026-10-13T00:00:00.000Z",
-            slashCommands: [],
-            skills: [],
-            status: "ready",
-            auth: { status: "authenticated" },
-            models: [{ slug: "child-model", name: "Child", isCustom: true, capabilities: null }],
-          },
-        ],
-        runSetup: () =>
-          cancelSetup
-            ? Effect.succeed({
-                status: "started" as const,
-                async: cancelAsync,
-                scriptId: "setup",
-                scriptName: "Setup",
-                scriptCommand: "setup",
-                terminalId: "setup",
-                cwd: "/repo-worktrees/feature",
-                completion: Deferred.succeed(setupEntered, undefined).pipe(
-                  Effect.andThen(Deferred.await(allowSetup)),
-                  Effect.as({ exitCode: 0, durationMs: 0 }),
-                ),
-              })
-            : Deferred.succeed(setupEntered, undefined).pipe(
-                Effect.andThen(Deferred.await(allowSetup)),
-                Effect.andThen(
-                  failSetup
-                    ? Effect.fail(
-                        new ProjectSetupScriptRunner.ProjectSetupScriptOperationError({
-                          threadId: "child",
-                          worktreePath: "/repo-worktrees/feature",
-                          operation: "openTerminal",
-                          cause: "setup failed",
-                        }),
-                      )
-                    : Effect.succeed({ status: "no-script" as const }),
-                ),
-              ),
-      });
-      const layerService = OrchestratorMcpService.layer.pipe(
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(harness.layer),
-        Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({ resolveCommit })),
-        Layer.provide(Layer.mock(ScheduledTasks.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-        // Upstream's service now also offers remote delegation, unused here.
-        Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
-      );
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const parentThreadId = ThreadId.make("thread:delegated-worktree-parent");
-        yield* threads.dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("create-parent"),
-          threadId: parentThreadId,
-          projectId,
-          title: "Parent",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: "parent-feature",
-          worktreePath: parentWorktree,
-          createdBy: "user",
-          creationSource: "web",
-        });
-        yield* threads.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("start-parent"),
-          threadId: parentThreadId,
-          messageId: MessageId.make("parent-message"),
-          text: "Delegate work",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        const scope = {
-          environmentId: EnvironmentId.make("delegated-worktree-test"),
-          requestNamespace: "parent-session",
-          thread: {
-            threadId: parentThreadId,
-            providerSessionId: "parent-session",
-            providerInstanceId: modelSelection.instanceId,
-          },
-          client: undefined,
-          capabilities: new Set(["orchestration"] as const),
-          issuedAt: 1,
-        };
-        const input = {
-          task: "Implement the child task",
-          target: { providerInstanceId: childInstanceId, model: "child-model" },
-          isolation: "worktree" as const,
-          clientRequestId: "isolated-child",
-        };
-        if (failResolve) {
-          const error = yield* service.delegateTask(scope, input).pipe(Effect.flip);
-          assert.equal(error.code, "invalid_request");
-          assert.equal(error.message, "Unable to resolve the parent checkout commit.");
-          assert.isEmpty((yield* threads.getThreadProjection(parentThreadId)).subagents);
-          assert.equal(harness.createWorktree.mock.calls.length, 0);
-          return;
-        }
-        if (foreignBase) {
-          const error = yield* service.delegateTask(scope, input).pipe(Effect.flip);
-          assert.equal(error.code, "invalid_request");
-          assert.include(error.message, 'Isolation "worktree" creates the child checkout');
-          assert.notInclude(error.message, "private Git failure details");
-          assert.isEmpty((yield* threads.getThreadProjection(parentThreadId)).subagents);
-          assert.equal(harness.createWorktree.mock.calls.length, 0);
-          return;
-        }
-        const delegated = yield* service.delegateTask(scope, input);
-        // Local delegation always starts a child thread; only remote delegation may not.
-        if (delegated.childThreadId === null) throw new Error("expected a child thread");
-        const childThreadId = delegated.childThreadId;
-        yield* Deferred.await(setupEntered);
-        // An async setup script runs beside the launch, which releases the run without waiting for it.
-        if (cancelAsync) {
-          yield* threads
-            .streamStoredEventsFrom({ threadId: childThreadId, eventType: "run.updated" })
-            .pipe(
-              Stream.filter(
-                (stored) =>
-                  stored.event.type === "run.updated" && stored.event.payload.status === "starting",
-              ),
-              Stream.runHead,
-            );
-        }
-        const child = yield* threads.getThreadProjection(childThreadId);
-        assert.equal(child.thread.lineage.parentThreadId, parentThreadId);
-        assert.equal(child.thread.worktreePath, "/repo-worktrees/feature");
-        assert.equal(child.runs[0]?.status, cancelAsync ? "starting" : "preparing");
-        assert.equal(child.thread.modelSelection.instanceId, childInstanceId);
-        assert.equal(child.thread.modelSelection.model, "child-model");
-        assert.deepEqual(resolveCommit.mock.calls, [
-          [{ cwd: parentWorktree ?? "/repo", revision: "HEAD" }],
-          ...(parentWorktree === null ? [] : [[{ cwd: "/repo", revision: "parent-local-commit" }]]),
-          [{ cwd: "/repo", revision: "refs/heads/parent-feature" }],
-        ]);
-        assert.equal(harness.createWorktree.mock.calls[0]?.[0].refName, "parent-local-commit");
-        assert.equal((yield* service.delegateTask(scope, input)).taskId, delegated.taskId);
-        assert.equal(harness.createWorktree.mock.calls.length, 1);
-        assert.equal(resolveCommit.mock.calls.length, parentWorktree === null ? 2 : 3);
-        if (!cancelAsync) assert.isEmpty(child.checkpointScopes);
-        const parent = yield* threads.getThreadProjection(parentThreadId);
-        assert.equal(parent.thread.worktreePath, parentWorktree);
-        assert.equal(parent.thread.branch, "parent-feature");
-        if (cancelSetup) {
-          const afterSequence = yield* threads.getThreadEventSequence(childThreadId);
-          yield* service.cancelTask(scope, { taskId: delegated.taskId });
-          yield* Deferred.await(terminalClosed);
-          if (!cancelAsync) {
-            yield* threads.streamStoredEventsFrom({ threadId: childThreadId, afterSequence }).pipe(
-              Stream.filter(
-                (stored) =>
-                  stored.event.type === "thread.metadata-updated" &&
-                  stored.event.payload.worktreePath === null,
-              ),
-              Stream.runHead,
-            );
-          }
-          assert.equal(harness.closeTerminal.mock.calls.length, 1);
-          assert.equal(harness.removeWorktree.mock.calls.length, cancelAsync ? 0 : 1);
-          const cancelled = yield* threads.getThreadProjection(childThreadId);
-          assert.equal(cancelled.runs[0]?.status, "interrupted");
-          if (cancelAsync) {
-            assert.equal(cancelled.thread.worktreePath, "/repo-worktrees/feature");
-            assert.equal(cancelled.checkpointScopes[0]?.cwd, "/repo-worktrees/feature");
-          } else {
-            assert.isNull(cancelled.thread.worktreePath);
-            assert.isEmpty(cancelled.checkpointScopes);
-          }
-          return;
-        }
-        yield* Deferred.succeed(allowSetup, undefined);
-        yield* threads
-          .streamStoredEventsFrom({ threadId: childThreadId, eventType: "run.updated" })
-          .pipe(
-            Stream.filter(
-              (stored) =>
-                stored.event.type === "run.updated" &&
-                stored.event.payload.status === (failSetup ? "failed" : "starting"),
-            ),
-            Stream.runHead,
-          );
-        const prepared = yield* threads.getThreadProjection(childThreadId);
-        if (failSetup) {
-          assert.isEmpty(prepared.checkpointScopes);
-        } else {
-          assert.equal(prepared.checkpointScopes[0]?.cwd, "/repo-worktrees/feature");
-        }
-      }).pipe(Effect.provide(Layer.merge(harness.layer, layerService)));
     }),
 );

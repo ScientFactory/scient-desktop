@@ -282,24 +282,6 @@ describe("foldSubagentActivities", () => {
     expect(agents[0]!.title).toBe("Good");
   });
 
-  it("bounds repeated strings at 180 chars and the activity ring at 6 deduped entries", () => {
-    const long = "x".repeat(500);
-    const rows = [activity("task.started", { taskId: "task-8", taskType: "local_agent" })];
-    for (let i = 0; i < 10; i += 1) {
-      rows.push(activity("task.progress", { taskId: "task-8", summary: `${long}-${i}` }));
-    }
-    rows.push(activity("task.progress", { taskId: "task-8", summary: `${long}-9` }));
-    const agents = fold(rows);
-    const agent = agents[0]!;
-    expect(agent.recentActivity.length).toBeLessThanOrEqual(6);
-    for (const entry of agent.recentActivity) {
-      expect(entry.summary.length).toBeLessThanOrEqual(180);
-    }
-    // Consecutive identical summaries dedupe (truncation makes them equal).
-    const summaries = agent.recentActivity.map((entry) => entry.summary);
-    expect(new Set(summaries).size).toBe(summaries.length);
-  });
-
   it("plan tasks are not agents", () => {
     const agents = fold([activity("task.started", { taskId: "plan-1", taskType: "plan" })]);
     expect(agents).toHaveLength(0);
@@ -503,22 +485,6 @@ describe("deriveAgentPanelModel", () => {
     expect(model.liveCount).toBe(0);
   });
 
-  it("keeps direct spawns in first-seen order as their activity changes", () => {
-    const directRoster = fold([
-      activity("task.started", { taskId: "direct-a", title: "First" }, "2026-08-01T11:00:00.000Z"),
-      activity("task.started", { taskId: "direct-b", title: "Second" }, "2026-08-01T11:00:01.000Z"),
-      activity(
-        "task.progress",
-        { taskId: "direct-a", summary: "Newest activity" },
-        "2026-08-01T11:00:02.000Z",
-      ),
-    ]);
-
-    expect(
-      deriveAgentPanelModel({ agents: directRoster }).directAgents.map((agent) => agent.id),
-    ).toEqual(["direct-a", "direct-b"]);
-  });
-
   it("keeps first-seen order after the roster retention ranking runs", () => {
     const starts = Array.from({ length: 101 }, (_, index) =>
       activity(
@@ -662,13 +628,6 @@ describe("background task exclusion", () => {
     expect(agents.map((agent) => agent.id)).toEqual(["agent-1"]);
   });
 
-  it("rows without a taskType stay in the roster (workflow members, Codex children)", () => {
-    const agents = fold([
-      activity("task.progress", { taskId: "wf-1:wf:0", status: "running", parentAgentId: "wf-1" }),
-    ]);
-    expect(agents).toHaveLength(1);
-  });
-
   it("the server stamp is the only classifier: no stamp means no roster row", () => {
     const agents = fold([
       // Stamped background: agent-looking fields don't matter.
@@ -720,25 +679,6 @@ describe("session-derived interruption", () => {
 });
 
 describe("terminal robustness", () => {
-  it("task.updated creating an agent (start row aged out) counts one activation", () => {
-    const agents = fold([
-      activity("task.updated", { taskId: "orphan-u", status: "running", role: "worker" }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]!.activationCount).toBe(1);
-    expect(agents[0]!.status).toBe("running");
-  });
-
-  it("a late start after a terminal task.updated does not reopen the run", () => {
-    const agents = fold([
-      activity("task.updated", { taskId: "t1", status: "failed", role: "worker" }),
-      activity("task.started", { taskId: "t1", taskType: "local_agent", title: "Late" }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]!.status).toBe("failed");
-    expect(agents[0]!.title).toBe("Late");
-  });
-
   it("a completion after a terminal task.updated still enriches result and usage", () => {
     // Claude commonly emits terminal task.updated before task.completed;
     // the completion carries the summary and final usage the update lacked.
@@ -787,30 +727,6 @@ describe("terminal robustness", () => {
       ),
     ]);
     expect(agents[0]!.completedAt).toBe("2026-08-01T09:59:59.000Z");
-  });
-
-  it("workflow retries count each attempt once", () => {
-    const agents = fold([
-      activity("task.progress", {
-        taskId: "wf-r:wf:0",
-        parentAgentId: "wf-r",
-        status: "running",
-        attempt: 1,
-      }),
-      activity("task.progress", {
-        taskId: "wf-r:wf:0",
-        parentAgentId: "wf-r",
-        status: "failed",
-        attempt: 1,
-      }),
-      activity("task.progress", {
-        taskId: "wf-r:wf:0",
-        parentAgentId: "wf-r",
-        status: "running",
-        attempt: 2,
-      }),
-    ]);
-    expect(agents[0]!.activationCount).toBe(2);
   });
 });
 

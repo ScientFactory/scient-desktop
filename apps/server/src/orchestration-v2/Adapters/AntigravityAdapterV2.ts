@@ -36,6 +36,7 @@ import {
   buildAntigravityPrompt,
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
+  waitForAntigravityProfileMcpWrites, // SCIENT-FORK
 } from "../../provider/acp/AntigravityAcpSupport.ts";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
@@ -45,12 +46,14 @@ import {
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
   readAntigravityPendingReply,
+  readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
+  antigravityApprovalPresentation,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
   antigravityToolMayChangeOutlivingSubagents,
@@ -105,7 +108,13 @@ const AntigravityProviderCapabilitiesV2 = {
 export type AntigravityAdapterV2RuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
-> & { readonly processEnvironment?: NodeJS.ProcessEnv };
+> & {
+  readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly profileMcpLogFile?: string;
+  // SCIENT-FORK:START — the driver reports a paired harness, which writes no language-server log.
+  readonly onPairedHarness?: () => void;
+  // SCIENT-FORK:END
+};
 
 export interface AntigravityAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
@@ -209,8 +218,20 @@ export function makeAntigravityAcpAdapterFlavor(
       );
       // SCIENT-FORK:END
       const platform = yield* HostProcess.Platform;
+      const profileMcpLogFile =
+        profileDirectory === undefined
+          ? undefined
+          : options.path.join(
+              profileDirectory,
+              "antigravity-acp",
+              "log",
+              `acp-server-t3-${yield* options.random.uuidV4()}.log`,
+            );
+      // SCIENT-FORK:START — a paired harness's MCP wait compares tool-cache writes with the spawn.
       const spawnedAt = yield* Clock.currentTimeMillis;
-      let profileMcpChecked = profileDirectory === undefined;
+      let pairedHarness = false;
+      // SCIENT-FORK:END
+      let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
       const runtime = yield* options
         .withProcess(
@@ -231,6 +252,10 @@ export function makeAntigravityAcpAdapterFlavor(
           ),
           options.makeRuntime({
             ...input,
+            ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
+            onPairedHarness: () => {
+              pairedHarness = true;
+            }, // SCIENT-FORK
             clientFileReads: true,
             ownDetachedProcessGroup: true,
             ownDescendantProcessGroups: platform === "linux",
@@ -281,12 +306,17 @@ export function makeAntigravityAcpAdapterFlavor(
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
-          if (!profileMcpChecked && profileDirectory !== undefined) {
+          if (
+            !profileMcpChecked &&
+            profileDirectory !== undefined &&
+            profileMcpLogFile !== undefined
+          ) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
-            const ready = yield* waitForAntigravityProfileMcpServers(
-              profileDirectory,
-              spawnedAt,
+            const ready = yield* (
+              pairedHarness // SCIENT-FORK
+                ? waitForAntigravityProfileMcpWrites(profileDirectory, spawnedAt)
+                : waitForAntigravityProfileMcpServers(profileDirectory, profileMcpLogFile)
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               Effect.provideService(Path.Path, options.path),
@@ -423,12 +453,16 @@ export function makeAntigravityAcpAdapterFlavor(
       ),
     // Loading history replays tool calls; resume avoids replay.
     preferResumeSession: true,
+    // agy auto-resumes interrupted sessions during startup before session/resume attaches T3 MCP;
+    // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
+    cancelResumedSessionBeforeRestartContinuation: true,
     subagentsIdleOnTurnCompletion: true,
     // SCIENT-FORK: Stop ends the whole agent process group, including its commands.
     terminateRuntimeProcessGroupOnInterrupt: true,
     // A finished background command or timer wakes the agent with no prompt open: it streams a
     // reply and asks for permissions, and no prompt response ever ends that reply.
     enablePostSettleContinuation: true,
+    backgroundTasksEndWithProcess: true,
     deferFinalizeForBackgroundWork: true,
     wakeOnDetachedRequest: true,
     replyEndsWithUsageUpdate: true,
@@ -456,6 +490,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // session/cancel ends the agent's running commands, so only Stop sends it once the prompt
     // has ended. A message sent while a command runs leaves the command alone.
     preserveRuntimeOnSettledInterrupt: true,
+    // Recycle agy on explicit Stop so an off-by-one/wedged prompt cannot poison later turns.
+    restartRuntimeAfterInterrupt: true,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
@@ -491,6 +527,7 @@ export function makeAntigravityAcpAdapterFlavor(
         ? antigravityPermissionDisposition(policy, request)
         : acpPermissionDisposition(policy, request),
     approvalOptions: antigravityApprovalOptions,
+    approvalPresentation: antigravityApprovalPresentation,
     extractPermissionQuestion: (request) => {
       const question = extractAntigravityUserInputQuestion(request);
       if (question === undefined) return undefined;
@@ -532,6 +569,8 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
+          // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
+          unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart, delivery) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, delivery),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
@@ -565,6 +604,12 @@ export function makeAntigravityAcpAdapterFlavor(
             readAntigravityPendingReply({
               profileDirectory,
               sessionId,
+            }),
+          readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
+            readAntigravityPromptBackgroundActivity({
+              profileDirectory,
+              rootSessionId: sessionId,
+              agentStartedAt,
             }),
           executedModel: (sessionId: string) =>
             readAntigravityExecutedModel({ profileDirectory, sessionId }),

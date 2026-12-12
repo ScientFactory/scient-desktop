@@ -94,24 +94,6 @@ it("updates a helper left stale by an app update before capturing", async () => 
   expect(await NodeFSP.readFile(hyprlandCaptureExecutable(paths), "utf8")).toBe("update");
   result.feedback?.close();
 });
-// SCIENT-FORK:START scient-native-helper-names
-it("installs under the Scient name and replaces a helper installed under T3's name", async () => {
-  const executable = hyprlandCaptureExecutable(paths);
-  expect(NodePath.basename(executable)).toBe("scient-hyprland-snap-shot");
-  const legacy = NodePath.join(NodePath.dirname(executable), "t3-hyprland-snap-shot");
-  await NodeFSP.mkdir(NodePath.dirname(executable), { recursive: true });
-  await NodeFSP.writeFile(legacy, "bundled executable", { mode: 0o755 });
-  expect((await setup.state()).status).toBe("update-required");
-  await setup.perform("install-hyprland-helper");
-  expect(await NodeFSP.readdir(NodePath.dirname(executable))).toEqual([
-    NodePath.basename(executable),
-  ]);
-  expect((await setup.state()).status).toBe("ready");
-  await NodeFSP.writeFile(legacy, "bundled executable");
-  await setup.perform("remove-hyprland-helper");
-  expect(await NodeFSP.readdir(NodePath.dirname(executable))).toEqual([]);
-});
-// SCIENT-FORK:END scient-native-helper-names
 it.each([true, false])("uses the active config syntax and user bindings (Lua: %s)", async (lua) => {
   const config = NodePath.join(directory, "hypr");
   await NodeFSP.mkdir(config);

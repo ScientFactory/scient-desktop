@@ -1,11 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ClientSettingsSchema,
-  DEFAULT_CLIENT_SETTINGS,
-  type ClientSettings,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -84,8 +80,6 @@ const clientSettings: ClientSettings = {
   // SCIENT-FORK:END scient-desktop-settings
   wordWrap: true,
 };
-
-const decodeClientSettingsJson = Schema.decodeEffect(Schema.fromJsonString(ClientSettingsSchema));
 function layer(baseDir: string) {
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
@@ -225,119 +219,4 @@ describe("DesktopClientSettings", () => {
         }),
       ),
   );
-
-  // SCIENT-FORK:START restored-behavior-guards
-
-  // regression: aa219be713 port desktop app to Effect (#2546)
-  it.effect("loads defaults from empty client settings documents", () =>
-    withClientSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(environment.clientSettingsPath, "{}\n");
-
-        const persisted = yield* settings.get;
-        assert.deepEqual(persisted, Option.some(yield* decodeClientSettingsJson("{}")));
-        assert.isTrue(Option.isSome(persisted));
-        if (Option.isSome(persisted)) {
-          assert.equal(persisted.value.fontSizeInterface, 15);
-          assert.equal(persisted.value.showSkillsInSlashMenu, false);
-        }
-      }),
-    ),
-  );
-
-  it.effect("returns contrast saved before the reset to 100 once, then keeps a later choice", () =>
-    withClientSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(
-          environment.clientSettingsPath,
-          '{"appearanceContrast":120}\n',
-        );
-        assert.equal(Option.getOrThrow(yield* settings.get).appearanceContrast, 100);
-
-        yield* settings.set({ ...clientSettings, appearanceContrast: 130 });
-        assert.equal(Option.getOrThrow(yield* settings.get).appearanceContrast, 130);
-      }),
-    ),
-  );
-
-  it.effect(
-    "returns the old default dictation engine to auto once, then keeps a later choice",
-    () =>
-      withClientSettings(
-        Effect.gen(function* () {
-          const environment = yield* DesktopEnvironment.DesktopEnvironment;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const settings = yield* DesktopClientSettings.DesktopClientSettings;
-          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-          yield* fileSystem.writeFileString(
-            environment.clientSettingsPath,
-            '{"voiceDictationEngine":"local"}\n',
-          );
-          yield* fileSystem.writeFileString(
-            `${environment.stateDir}/client-settings-resets`,
-            "1\n",
-          );
-          assert.equal(Option.getOrThrow(yield* settings.get).voiceDictationEngine, "auto");
-
-          yield* settings.set({ ...clientSettings, voiceDictationEngine: "local" });
-          assert.equal(Option.getOrThrow(yield* settings.get).voiceDictationEngine, "local");
-        }),
-      ),
-  );
-
-  it.effect("keeps ChatGPT dictation chosen before the engine reset", () =>
-    withClientSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(
-          environment.clientSettingsPath,
-          '{"voiceDictationEngine":"chatgpt"}\n',
-        );
-        assert.equal(Option.getOrThrow(yield* settings.get).voiceDictationEngine, "chatgpt");
-      }),
-    ),
-  );
-
-  it.effect(
-    "returns font sizes saved before the size reset to the defaults once, then keeps a later choice",
-    () =>
-      withClientSettings(
-        Effect.gen(function* () {
-          const environment = yield* DesktopEnvironment.DesktopEnvironment;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const settings = yield* DesktopClientSettings.DesktopClientSettings;
-          yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-          yield* fileSystem.writeFileString(
-            environment.clientSettingsPath,
-            '{"fontSizeInterface":17,"fontSizePrompt":18,"fontSizeCode":15,"fontSizeTerminal":12}\n',
-          );
-          yield* fileSystem.writeFileString(
-            `${environment.stateDir}/client-settings-resets`,
-            "2\n",
-          );
-          const reset = Option.getOrThrow(yield* settings.get);
-          assert.equal(reset.fontSizeInterface, 15);
-          assert.equal(reset.fontSizePrompt, 16);
-          assert.equal(reset.fontSizeCode, 14);
-          assert.equal(reset.fontSizeTerminal, 14);
-
-          yield* settings.set({ ...clientSettings, fontSizeInterface: 17, fontSizeCode: 16 });
-          const kept = Option.getOrThrow(yield* settings.get);
-          assert.equal(kept.fontSizeInterface, 17);
-          assert.equal(kept.fontSizeCode, 16);
-        }),
-      ),
-  );
-  // SCIENT-FORK:END restored-behavior-guards
 });

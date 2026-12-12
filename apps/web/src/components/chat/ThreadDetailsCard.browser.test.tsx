@@ -8,6 +8,9 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+// SCIENT-FORK:START — the app styles, so the card is placed as in the app.
+import "~/index.css";
+// SCIENT-FORK:END
 
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
@@ -113,3 +116,19 @@ it("reopens after a normal close", async () => {
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
 });
+
+// SCIENT-FORK:START — a right-to-left interface keeps the chat lane's room for the card on its
+// left, so the card sits there too instead of covering the messages.
+it("sits at the left edge in a right-to-left interface", async () => {
+  using fixture = setup();
+  await using screen = await render(
+    <div dir="rtl" style={{ position: "relative", width: container.width, height: 800 }}>
+      <Card threadRef={threadB} inline fixture={fixture} />
+    </div>,
+  );
+  const card = page.getByRole("region", { name: "Thread details" });
+  await expect.element(card).toBeVisible();
+  const canvas = screen.container.firstElementChild!.getBoundingClientRect();
+  expect(card.element().getBoundingClientRect().left - canvas.left).toBe(placement.right);
+});
+// SCIENT-FORK:END

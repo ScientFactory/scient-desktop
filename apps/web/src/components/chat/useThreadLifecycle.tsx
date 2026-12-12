@@ -101,7 +101,7 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
 
 // SCIENT-FORK:START — a draft's reserved id does not exist yet, and asking the server for it
 // would mark the thread deleted before its first send creates it.
-export function useActiveRunStop(
+function useActiveRunStop(
   ref: ScopedThreadRef | null,
   shell: EnvironmentThreadShell | null,
 ): RunStopPresentation | null {
@@ -350,12 +350,18 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     activeThreadKey !== null && restoringBranchThreadKeys.has(activeThreadKey);
   const [revealedBranchMismatchKey, setRevealedBranchMismatchKey] = useState<string | null>(null);
   const [, setBranchMismatchDismissTick] = useState(0);
-  const composerHasDraftContent = useComposerDraftStore((store) =>
-    composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget)),
-  );
   const activeBranchMismatchKey = branchMismatchKey(
     activeThread?.id ?? null,
     localCheckoutBranchMismatch,
+  );
+  const needsDraftContentForMismatch =
+    localCheckoutBranchMismatch !== null &&
+    !isBranchMismatchDismissedForSession(activeBranchMismatchKey) &&
+    revealedBranchMismatchKey !== activeBranchMismatchKey;
+  const composerHasDraftContent = useComposerDraftStore((store) =>
+    needsDraftContentForMismatch
+      ? composerDraftHasUserContent(store.getComposerDraft(composerDraftTarget))
+      : false,
   );
   const showBranchMismatchBanner = shouldShowBranchMismatchBanner({
     hasMismatch: localCheckoutBranchMismatch !== null,
@@ -535,7 +541,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     // other thread, only in its place.
     if (
       (intent !== undefined || sideThreadKindOf(shell) !== null) &&
-      activeThread?.lineage.parentThreadId !== threadId
+      activeThread?.lineage?.parentThreadId !== threadId
     ) {
       openSideThread({
         threadRef,

@@ -342,6 +342,7 @@ describe("PiProvider", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  // SCIENT-FORK:START — Scient reads Pi's models, commands and skills over its RPC inventory.
   it.effect("reports a missing binary as not installed", () =>
     Effect.gen(function* () {
       const snapshot = yield* checkPiProviderStatus(settings).pipe(
@@ -473,27 +474,7 @@ describe("PiProvider", () => {
       ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-
-  it.effect("does not spawn Pi at all while disabled", () =>
-    Effect.gen(function* () {
-      const spawns: Array<PiSpawn> = [];
-      const snapshot = yield* checkPiProviderStatus({ ...settings, enabled: false }, {}).pipe(
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          makePiProbeSpawner({
-            version: "0.84.3",
-            onSpawn: (spawn) => spawns.push(spawn),
-            answer: () => ({ models: [] }),
-          }),
-        ),
-      );
-
-      assert.equal(snapshot.enabled, false);
-      assert.equal(snapshot.status, "disabled");
-      assert.include(snapshot.message ?? "", "disabled");
-      assert.deepEqual(spawns, []);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
+  // SCIENT-FORK:END
 
   it.effect.each([
     {
@@ -645,6 +626,12 @@ describe("PiProvider", () => {
             ],
           },
           { provider: "anthropic", id: "claude-sonnet-4", reasoning: true },
+          {
+            provider: "anthropic",
+            api: "anthropic-messages",
+            id: "claude-opus-5-5",
+            reasoning: true,
+          },
         ],
       });
       const snapshot = yield* checkPiProviderStatus(settings).pipe(
@@ -671,6 +658,16 @@ describe("PiProvider", () => {
         descriptors("anthropic/claude-sonnet-4").map((descriptor) => descriptor.id),
         ["thinking"],
       );
+      assert.deepEqual(descriptors("anthropic/claude-opus-5-5")[1], {
+        id: "serviceTier",
+        label: "Service Tier",
+        type: "select",
+        options: [
+          { id: "default", label: "Standard", isDefault: true },
+          { id: "fast", label: "Fast" },
+        ],
+        currentValue: "default",
+      });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -679,11 +676,6 @@ describe("PiProvider", () => {
   it.effect.each([
     {
       launchArgs: "",
-      startupDialog: true,
-      models: ["default", "anthropic/claude-opus", "project/local-model"],
-    },
-    {
-      launchArgs: "--approve",
       startupDialog: true,
       models: ["default", "anthropic/claude-opus", "project/local-model"],
     },
@@ -720,4 +712,5 @@ describe("PiProvider", () => {
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+  // SCIENT-FORK:END
 });

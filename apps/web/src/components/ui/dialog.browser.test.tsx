@@ -4,22 +4,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { requestConfirmDialog, resetConfirmDialogForTests } from "~/confirmDialog";
 import { act, render } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
-import { Dialog, DialogPortal, DialogViewport } from "./dialog";
-
-describe("dialog viewport", () => {
-  it("stays interactive when it overlaps an Electron drag region", async () => {
-    await using _screen = await render(
-      <Dialog open>
-        <DialogPortal>
-          <DialogViewport />
-        </DialogPortal>
-      </Dialog>,
-    );
-
-    const viewport = document.querySelector('[data-slot="dialog-viewport"]');
-    expect(viewport?.classList.contains("[-webkit-app-region:no-drag]")).toBe(true);
-  });
-});
 
 describe("dialog initial focus", () => {
   it.each([

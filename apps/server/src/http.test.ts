@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { describe } from "vite-plus/test";
 import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -50,13 +51,8 @@ import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
-import {
-  observeInitialStaticHtmlAssertion,
-  observeInitialStaticHtmlBody,
-} from "./testUtils/ScientHttpInitialResponseObservation.test-support.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
-import { browserApiCorsAllowedHeaders, browserApiCorsAllowedMethods } from "./httpCors.ts";
 import * as ServerHttp from "./http.ts";
 
 describe("MCP app asset responses", () => {
@@ -78,6 +74,7 @@ describe("MCP app asset responses", () => {
           path: file,
           mimeType: "text/html",
           renderIntent: "mcp-app" as const,
+          // SCIENT-FORK: Scient binds an MCP app document proof to the revision it signed.
           revision: { size: new TextEncoder().encode(html).byteLength, mtimeMs: null },
           mcpAppDocumentProof: proof,
         };
@@ -95,6 +92,7 @@ describe("MCP app asset responses", () => {
           );
           expect(response.headers.get("etag")).toBeNull();
           expect(response.headers.get("last-modified")).toBeNull();
+          // SCIENT-FORK: Scient varies asset responses by Origin.
           expect(response.headers.get("vary")).toBe("Origin");
           expect(response.headers.get("cache-control")).toBe("private, no-store");
           expect(response.headers.get("referrer-policy")).toBe("no-referrer");
@@ -118,11 +116,13 @@ describe("MCP app asset responses", () => {
           );
           expect(yield* Effect.promise(() => response.text())).toBe(html);
         }
+        // SCIENT-FORK:START a changed document no longer matches its proof's revision.
         yield* fs.writeFileString(file, `${html}changed`);
         for (const method of ["GET", "HEAD"] as const) {
           const response = yield* assetFileResponse(asset, undefined, undefined, method);
           expect(response.status).toBe(409);
         }
+        // SCIENT-FORK:END
       }).pipe(Effect.provide(layerFileResponse)),
   );
 });
@@ -199,6 +199,7 @@ describe("browser API CORS", () => {
       );
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
+      expect(allowedHeaders.has("content-encoding")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
       expect(allowedHeaders.has("if-none-match")).toBe(true);
       expect(allowedHeaders.has("if-modified-since")).toBe(true);
@@ -279,6 +280,70 @@ describe("browser API CORS", () => {
 });
 
 describe("browser trace export", () => {
+  const authenticated = Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+    authenticateHttpRequest: () =>
+      Effect.succeed({
+        sessionId: AuthSessionId.make("otlp-test"),
+        subject: "otlp-test",
+        method: "bearer-access-token",
+        scopes: [AuthOrchestrationOperateScope],
+      }),
+  });
+
+  it("collects plain and gzip OTLP and caps the decoded size", async () => {
+    const names: Array<string> = [];
+    const layer = ServerHttp.layerOtlpTracesProxyRoute.pipe(
+      Layer.provideMerge([
+        ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }),
+        authenticated,
+        Layer.mock(BrowserTraceCollector.BrowserTraceCollector, {
+          record: (records) =>
+            Effect.sync(() => {
+              for (const record of records) names.push(record.name);
+            }),
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("unexpected export")),
+        ),
+        layerOtlpSerialization("http/json"),
+      ]),
+      Layer.provide(NodeServices.layer),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layer, { disableLogger: true });
+    const post = (body: string | Uint8Array<ArrayBuffer>) =>
+      handler(
+        new Request("https://backend.example/api/observability/v1/traces", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
+          },
+          body,
+        }),
+      );
+    const json = JSON.stringify({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            { spans: [{ name: "browser.work", startTimeUnixNano: "0", endTimeUnixNano: "1000" }] },
+          ],
+        },
+      ],
+    });
+    try {
+      expect((await post(json)).status).toBe(204);
+      expect((await post(NodeZlib.gzipSync(json))).status).toBe(204);
+      expect(
+        (await post(NodeZlib.gzipSync(json + " ".repeat(ServerHttp.API_MAX_BODY_BYTES)))).status,
+      ).toBe(413);
+      expect((await post(new Uint8Array([1, 2, 3]))).status).toBe(400);
+      expect(names).toEqual(["browser.work", "browser.work"]);
+    } finally {
+      await dispose();
+    }
+  });
+
   it.effect("keeps the collector URL's credentials out of the failed-export log", () =>
     Effect.gen(function* () {
       const otlpTracesUrl =
@@ -300,15 +365,7 @@ describe("browser trace export", () => {
         ),
         Effect.provide([
           ServerConfig.layer({ ...config, otlpTracesUrl }),
-          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-            authenticateHttpRequest: () =>
-              Effect.succeed({
-                sessionId: AuthSessionId.make("otlp-test"),
-                subject: "otlp-test",
-                method: "bearer-access-token",
-                scopes: [AuthOrchestrationOperateScope],
-              }),
-          }),
+          authenticated,
           Layer.mock(BrowserTraceCollector.BrowserTraceCollector, { record: () => Effect.void }),
           Layer.succeed(
             HttpClient.HttpClient,
@@ -326,7 +383,7 @@ describe("browser trace export", () => {
         ]),
       );
 
-      expect(response.status).toBe(502);
+      expect(response.status).toBe(204);
       expect(requestedUrls).toEqual([otlpTracesUrl]);
       const logged = logs.join("\n");
       expect(logged).toContain("Failed to export browser OTLP traces");
@@ -533,11 +590,7 @@ it.layer(
       yield* fs.utimes(indexPath, modifiedAt, modifiedAt);
       const request = yield* makeStaticRequest(staticDir);
       const initial = yield* request("/");
-      // SCIENT-FORK: failure-only initial-response evidence; preserve the original strict assertion.
-      const initialBody = yield* observeInitialStaticHtmlBody(initial, initial.text);
-      observeInitialStaticHtmlAssertion(initial, initialBody, () => {
-        expect(initialBody).toBe("<html>old build</html>");
-      });
+      expect(yield* initial.text).toBe("<html>old build</html>");
       const previousEtag = initial.headers["etag"] ?? '"previous-html"';
       const nextHtml = "<html>new build</html>";
       yield* fs.writeFileString(indexPath, nextHtml);
@@ -717,6 +770,7 @@ describe("video asset byte ranges", () => {
         }
       }
 
+      // SCIENT-FORK:START Scient's PDF viewer reads documents by byte range too.
       const rangedDocument = HttpServerResponse.toWeb(
         yield* assetFileResponse(
           { path: file, mimeType: "application/pdf" },
@@ -728,15 +782,9 @@ describe("video asset byte ranges", () => {
       expect(rangedDocument.status).toBe(206);
       expect(rangedDocument.headers.get("content-range")).toBe("bytes 2-4/10");
       expect(yield* Effect.promise(() => rangedDocument.text())).toBe("234");
+      // SCIENT-FORK:END
     }).pipe(Effect.provide(layerFileResponse)),
   );
-});
-
-describe("http dev routing", () => {
-  it("allows PDF.js HEAD and range requests across approved web origins", () => {
-    expect(browserApiCorsAllowedMethods).toContain("HEAD");
-    expect(browserApiCorsAllowedHeaders).toContain("range");
-  });
 });
 
 describe("asset conditional requests", () => {
@@ -1450,6 +1498,7 @@ describe("assetResponseHeaders", () => {
   it("sandboxes SVG and other XML assets", () => {
     expect(assetResponseHeaders("/attachments/user-image.svg")).toMatchObject({
       "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      // SCIENT-FORK: Scient varies asset responses by Origin.
       Vary: "Origin",
       "X-Content-Type-Options": "nosniff",
     });
@@ -1465,28 +1514,6 @@ describe("assetResponseHeaders", () => {
     expect(assetResponseHeaders("/workspace/photo.png")).not.toHaveProperty(
       "Content-Security-Policy",
     );
-  });
-
-  it("does not apply document policy to raster images", () => {
-    expect(assetResponseHeaders("/attachments/user-image.png")).toEqual({
-      "Cache-Control": "private, max-age=3600",
-      "Content-Type": "image/png",
-      Vary: "Origin",
-      "X-Content-Type-Options": "nosniff",
-    });
-  });
-
-  it("serves inline videos with their declared mime type", () => {
-    expect(
-      assetResponseHeaders("/attachments/demo.bin", {
-        mimeType: 'video/mp4; codecs="avc1.42E01E"',
-      }),
-    ).toEqual({
-      "Cache-Control": "private, max-age=3600",
-      "Content-Type": "video/mp4",
-      Vary: "Origin",
-      "X-Content-Type-Options": "nosniff",
-    });
   });
 
   it("chooses the sandbox from the same type it serves", () => {

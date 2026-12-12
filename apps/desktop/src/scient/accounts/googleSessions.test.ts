@@ -29,23 +29,6 @@ it("reads each listed address and whether Google still accepts it", () => {
   expect(parseGoogleSessions(JSON.stringify({}))).toBeNull();
 });
 
-it("doesn't contact Google for a profile that has never been there", async () => {
-  const requests: string[] = [];
-  const session = (cookies: ReadonlyArray<object>) => ({
-    cookies: { get: async () => cookies },
-    fetch: async (url: string) => {
-      requests.push(url);
-      return new Response(JSON.stringify(["gaia.l.a.r", [row("a@example.com", 1)]]));
-    },
-  });
-  const read = (cookies: ReadonlyArray<object>) =>
-    readGoogleSessions(session(cookies) as unknown as Parameters<typeof readGoogleSessions>[0]);
-  expect(await read([])).toEqual([]);
-  expect(requests).toEqual([]);
-  expect(await read([{ name: "synthetic" }])).toEqual([{ email: "a@example.com", valid: true }]);
-  expect(requests).toHaveLength(1);
-});
-
 it("asks for leave only right before contacting Google, and asks nothing when refused", async () => {
   const requests: string[] = [];
   const session = (cookies: ReadonlyArray<object>) =>

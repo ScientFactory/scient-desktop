@@ -6,10 +6,10 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { __setClientSettingsForTests, persistClientSettingsPatch } from "../../hooks/useSettings";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 const diffAtoms = await vi.hoisted(async () => {
@@ -169,7 +169,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     },
   };
 });
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
 
 const detail: PullRequestDetailView = {
@@ -237,35 +237,46 @@ function setup({ paged }: { paged: boolean }) {
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
   mocks.viewedListeners.clear();
+  // The tab remembers folds and scroll per pull request for the session; each test starts fresh.
+  const environmentId = EnvironmentId.make(expect.getState().currentTestName ?? "environment");
+  return { environmentId, tab: tabIn(environmentId) };
 }
 
-const tab = (
-  refreshToken: number,
-  revealRequest: { readonly path: string; readonly nonce: number } | null = null,
-  revealUrl?: string,
-  onRevealSettled?: (url: string) => void,
-) => (
-  <PullRequestCodeTab
-    scrollerRef={() => {}}
-    environmentId={EnvironmentId.make("environment")}
-    reference={detail}
-    detail={{
-      ...detail,
-      changedFiles: mocks.paged ? (mocks.shortPages ? 4 : 41) : mocks.withLeadingSpaceFile ? 2 : 1,
-      capabilities: { ...detail.capabilities, viewedFiles: "host" },
-    }}
-    selectedCommitOid={null}
-    onSelectedCommitChange={() => {}}
-    onRefresh={() => {}}
-    refreshToken={refreshToken}
-    revealRequest={revealRequest}
-    revealUrl={revealUrl}
-    onRevealSettled={onRevealSettled}
-  />
-);
+const tabIn =
+  (environmentId: EnvironmentId) =>
+  (
+    refreshToken: number,
+    revealRequest: { readonly path: string; readonly nonce: number } | null = null,
+    revealUrl?: string,
+    onRevealSettled?: (url: string) => void,
+  ) => (
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={environmentId}
+      reference={detail}
+      detail={{
+        ...detail,
+        changedFiles: mocks.paged
+          ? mocks.shortPages
+            ? 4
+            : 41
+          : mocks.withLeadingSpaceFile
+            ? 2
+            : 1,
+        capabilities: { ...detail.capabilities, viewedFiles: "host" },
+      }}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+      refreshToken={refreshToken}
+      revealRequest={revealRequest}
+      revealUrl={revealUrl}
+      onRevealSettled={onRevealSettled}
+    />
+  );
 
 it("keeps the diff after a refresh that brings back the same page", async () => {
-  setup({ paged: false });
+  const { tab } = setup({ paged: false });
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
   await using screen = await render(tab(0), { container });
@@ -280,7 +291,7 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
 });
 
 it("restores saved Viewed folds, follows cleared marks, and allows explicit expansion", async () => {
-  setup({ paged: false });
+  const { tab } = setup({ paged: false });
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
   using _preferences = {
     [Symbol.dispose]() {
@@ -318,11 +329,12 @@ it("restores saved Viewed folds, follows cleared marks, and allows explicit expa
   await screen.getByRole("button", { name: "Expand all files", exact: true }).click();
   await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
 
+  // A remount, as after a thread switch, keeps the folds the reader left.
   await screen.rerender(<div />);
   await screen.rerender(tab(1));
   await expect
-    .element(screen.getByRole("button", { name: "Expand diff", exact: true }))
-    .toHaveAttribute("aria-expanded", "false");
+    .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
 });
 
 function pagedContainer() {
@@ -348,7 +360,7 @@ async function expectFileHeaderShown(
 }
 
 it("scrolls to a file asked for as the tab opens", async () => {
-  setup({ paged: true });
+  const { tab } = setup({ paged: true });
   const container = pagedContainer();
   await using screen = await render(tab(0, { path: "early-39.ts", nonce: 1 }), { container });
 
@@ -357,7 +369,7 @@ it("scrolls to a file asked for as the tab opens", async () => {
 
 // regression: #42199 an agent's push re-keyed every file and dropped the comment being typed
 it("keeps an unfinished inline comment when a background refresh changes another file", async () => {
-  setup({ paged: false });
+  const { environmentId } = setup({ paged: false });
   mocks.withTestFile = true;
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
   using _preferences = {
@@ -376,7 +388,7 @@ it("keeps an unfinished inline comment when a background refresh changes another
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
       selectedCommitOid={null}
@@ -402,60 +414,9 @@ it("keeps an unfinished inline comment when a background refresh changes another
   await expect.element(input()).toHaveValue("Unsent review note");
 });
 
-it("follows whitespace setting changes until the tab toggle overrides it", async () => {
-  setup({ paged: false });
-  mocks.whitespaceOnly = true;
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    diffFilesCollapsed: false,
-    diffIgnoreWhitespace: true,
-  });
-  using _preferences = {
-    [Symbol.dispose]() {
-      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    },
-  };
-  const setIgnoreWhitespace = (diffIgnoreWhitespace: boolean) =>
-    act(() => persistClientSettingsPatch({ diffIgnoreWhitespace }, async () => {}));
-  const container = document.createElement("div");
-  container.className = "h-[700px] w-[900px]";
-  await using screen = await render(tab(0), { container });
-  const changedLines = () =>
-    container
-      .querySelector("diffs-container")
-      ?.shadowRoot?.querySelectorAll('[data-line][data-line-type="change-addition"]').length ?? 0;
-
-  // SCIENT-FORK: compact diff panes expose the whitespace toggle in Diff options.
-  const options = screen.getByRole("button", { name: "Diff options" });
-  const hideWhitespace = page.getByRole("menuitemcheckbox", { name: "Hide whitespace changes" });
-  const expectHideWhitespace = async (checked: boolean) => {
-    await options.click();
-    await expect.element(hideWhitespace).toHaveAttribute("aria-checked", String(checked));
-    await userEvent.keyboard("{Escape}");
-  };
-
-  await expectHideWhitespace(true);
-  expect(changedLines()).toBe(0);
-
-  await setIgnoreWhitespace(false);
-  await expectHideWhitespace(false);
-  await vi.waitFor(() => expect(changedLines()).toBe(1));
-
-  await options.click();
-  await hideWhitespace.click();
-  await userEvent.keyboard("{Escape}");
-  await expectHideWhitespace(true);
-  await vi.waitFor(() => expect(changedLines()).toBe(0));
-
-  await setIgnoreWhitespace(true);
-  await setIgnoreWhitespace(false);
-  await expectHideWhitespace(true);
-  expect(changedLines()).toBe(0);
-});
-
 // An agent's push re-keys every file, which remounts the conversations drawn on their lines.
 it("keeps an unsent reply to a review conversation when a background refresh changes the diff", async () => {
-  setup({ paged: false });
+  const { environmentId } = setup({ paged: false });
   mocks.withTestFile = true;
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
   using _preferences = {
@@ -493,7 +454,7 @@ it("keeps an unsent reply to a review conversation when a background refresh cha
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
       selectedCommitOid={null}
@@ -525,7 +486,7 @@ it("keeps an unsent reply to a review conversation when a background refresh cha
 });
 
 it("keeps an unsaved edit to a review comment when a background refresh changes the diff", async () => {
-  setup({ paged: false });
+  const { environmentId } = setup({ paged: false });
   mocks.withTestFile = true;
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
   using _preferences = {
@@ -564,7 +525,7 @@ it("keeps an unsaved edit to a review comment when a background refresh changes 
   const reviewTab = (backgroundRefreshToken: number) => (
     <PullRequestCodeTab
       scrollerRef={() => {}}
-      environmentId={EnvironmentId.make("environment")}
+      environmentId={environmentId}
       reference={reviewable}
       detail={reviewable}
       selectedCommitOid={null}
@@ -585,4 +546,41 @@ it("keeps an unsaved edit to a review comment when a background refresh changes 
 
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   await expect.element(input()).toHaveValue("Please rename this to total.");
+});
+
+it("keeps an expanded file expanded when remounted, as after a thread switch", async () => {
+  const { tab } = setup({ paged: false });
+  {
+    const container = document.createElement("div");
+    container.className = "flex h-[700px] w-[900px]";
+    await using screen = await render(tab(0), { container });
+    const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
+    await expect.element(expand).toHaveAttribute("aria-expanded", "false");
+    await expand.click();
+    await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+  }
+
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse diff", exact: true }))
+    .toHaveAttribute("aria-expanded", "true");
+});
+
+it("comes back at the diff scroll position it left when remounted", async () => {
+  const { tab } = setup({ paged: true });
+  const surface = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
+  {
+    await using screen = await render(tab(0), { container: pagedContainer() });
+    await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
+    surface().scrollTop = 600;
+    surface().dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+  }
+
+  await using screen = await render(tab(0), { container: pagedContainer() });
+  await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
+  await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
 });

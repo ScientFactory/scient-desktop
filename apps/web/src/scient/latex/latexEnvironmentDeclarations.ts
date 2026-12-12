@@ -1,5 +1,9 @@
 import { latexPackageInventory } from "./latexPackages";
-import { latexCommands, latexWithoutComments } from "./latexSourceSyntax";
+import {
+  latexCommands,
+  latexSourceArgument as argument,
+  latexWithoutComments,
+} from "./latexSourceSyntax";
 
 export interface LatexEnvironmentDeclaration {
   name: string;
@@ -9,24 +13,6 @@ export interface LatexEnvironmentDeclaration {
   counter: string | null;
   within: "section" | "chapter" | null;
   boldPrefix: boolean;
-}
-
-function argument(source: string, from: number, opening = "{", closing = "}") {
-  let at = from;
-  while (/\s/u.test(source[at] ?? "") && at < source.length) at++;
-  if (source[at] !== opening) return null;
-  const start = ++at;
-  let depth = 1;
-  let braces = 0;
-  for (; at < source.length; at++) {
-    if (source[at] === "\\") at++;
-    else if (opening === "[" && source[at] === "{") braces++;
-    else if (opening === "[" && source[at] === "}") braces--;
-    else if (braces === 0 && source[at] === opening) depth++;
-    else if (braces === 0 && source[at] === closing && --depth === 0)
-      return { value: source.slice(start, at), end: at + 1 };
-  }
-  return null;
 }
 
 function literalText(value: string): boolean {

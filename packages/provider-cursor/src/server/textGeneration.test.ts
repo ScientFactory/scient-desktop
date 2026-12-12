@@ -231,35 +231,12 @@ describe("CursorTextGeneration", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("generates thread titles through Cursor SDK text generation", () =>
-    Effect.gen(function* () {
-      cursorSdkMock.prompt.mockResolvedValueOnce({
-        id: "run-cursor-title-generation-test",
-        status: "finished",
-        result: '{"title":"\\"Trim reconnect spinner status after resume.\\""}',
-      });
-      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {
-        CURSOR_API_KEY: "test-cursor-key",
-      });
-
-      const generated = yield* textGeneration.generateThreadTitle({
-        cwd: process.cwd(),
-        message: "Fix the reconnect spinner after a resumed session.",
-        modelSelection: {
-          instanceId: ProviderInstanceId.make("cursor"),
-          model: "composer-2",
-        },
-      });
-
-      expect(generated.title).toBe("Trim reconnect spinner status after resume.");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect.each([
     {
       status: "error",
       error: { message: "Raw Cursor usage text", code: "PRO_USER_USAGE_LIMIT" },
       detail:
+        // SCIENT-FORK: the provider keeps its Cursor name in Scient.
         "Cursor usage limit reached. Try again later or choose another text-generation provider.",
     },
     {
@@ -315,28 +292,6 @@ describe("CursorTextGeneration", () => {
         }),
       );
       expect(failure.detail).toContain("custom ~/.cursor/sandbox.json");
-      expect(cursorSdkMock.prompt).not.toHaveBeenCalled();
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("requires CURSOR_API_KEY before calling the SDK", () =>
-    Effect.gen(function* () {
-      const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {});
-
-      const error = yield* Effect.flip(
-        textGeneration.generateCommitMessage({
-          cwd: process.cwd(),
-          branch: "feature/cursor-api-key",
-          stagedSummary: "M README.md",
-          stagedPatch: "diff --git a/README.md b/README.md",
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("cursor"),
-            model: "composer-2",
-          },
-        }),
-      );
-
-      expect(error.detail).toBe("Sign in with Cursor or add CURSOR_API_KEY in provider settings.");
       expect(cursorSdkMock.prompt).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),
   );

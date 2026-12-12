@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { isNodeError } from "../workspace/WorkspaceFileErrors.ts";
 import { METADATA_USER_AGENT, requestMetadata, type MetadataRequest } from "./metadataHttp.ts";
 
 /** The project's chosen style and its files; never under `.scient/sources`. */
@@ -73,10 +74,6 @@ class CitationStyleError extends Schema.TaggedError<CitationStyleError>()("Citat
   message: Schema.String,
 }) {}
 const isCitationStyleError = Schema.is(CitationStyleError);
-
-function isNodeError(error: unknown, code: string): boolean {
-  return error instanceof Error && (error as NodeJS.ErrnoException).code === code;
-}
 
 const styleFileName = (id: string) => `${STYLES_DIRECTORY}/${id}.csl`;
 

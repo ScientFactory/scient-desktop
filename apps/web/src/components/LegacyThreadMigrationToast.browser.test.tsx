@@ -44,7 +44,7 @@ vi.mock("~/composerDraftStore", async () => {
 });
 
 import { startLegacyThreadMigrationToast } from "./LegacyThreadMigrationToast";
-import { AppToastProviders, ToastProvider, toastManager } from "./ui/toast";
+import { AppToastProviders, toastManager } from "./ui/toast";
 
 async function _cleanupFixture0(_fixture: _Fixture) {
   await act(() => _fixture.stop?.());
@@ -62,38 +62,6 @@ async function publish(_fixture: _Fixture, migration: ServerLifecycleLegacyThrea
     else state.listener?.(migration);
   });
 }
-
-it("keeps a failed restoration visible and removes it after verified completion", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-  await page.viewport(1000, 650);
-  _fixture.host = document.createElement("div");
-  document.body.append(_fixture.host);
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(<ToastProvider />, { container: _fixture.host, router: false }),
-  );
-  await publish(_fixture, { status: "running", totalThreadCount: 2 });
-  await expect.element(page.getByText("Restoring your threads…")).toBeVisible();
-  await publish(_fixture, { status: "complete", totalThreadCount: 2 });
-  await expect.element(page.getByText("Restoring your threads…")).not.toBeInTheDocument();
-  const directory = import.meta.env.VITE_SCIENT_MIGRATION_SCREENSHOTS;
-  // The old failure path used this complete state, leaving no notice.
-  if (directory) await page.screenshot({ path: `${directory}/before-failure.png` });
-  await publish(_fixture, {
-    status: "running",
-    failed: true,
-    totalThreadCount: 2,
-    pendingThreadCount: 1,
-  });
-  await expect.element(page.getByText("Thread restoration needs attention")).toBeVisible();
-  await expect.element(page.getByText(/1 thread still needs restoration/)).toBeVisible();
-  if (directory) await page.screenshot({ path: `${directory}/after-failure.png` });
-  await publish(_fixture, { status: "complete", totalThreadCount: 2, pendingThreadCount: 0 });
-  await expect
-    .element(page.getByText("Thread restoration needs attention"))
-    .not.toBeInTheDocument();
-});
 
 const recoveryCases: ReadonlyArray<{
   migration: ServerLifecycleLegacyThreadMigrationPayload;

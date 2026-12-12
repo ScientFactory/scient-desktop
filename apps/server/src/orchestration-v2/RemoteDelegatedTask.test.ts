@@ -15,6 +15,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -55,26 +56,27 @@ const layerOffers = Layer.effect(
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "remote-delegated-task" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      continuationRequests: Layer.effect(
+        ProviderContinuationRequests.ProviderContinuationRequests,
+        Offers.pipe(
+          Effect.map((offers) => ({
+            offer: (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
+              Ref.update(offers, (seen) => [...seen, request]),
+            take: Effect.never,
+          })),
+        ),
+      ).pipe(Layer.provide(layerOffers)),
+    },
   ),
-).pipe(
-  Layer.provide(
-    Layer.effect(
-      ProviderContinuationRequests.ProviderContinuationRequests,
-      Offers.pipe(
-        Effect.map((offers) => ({
-          offer: (request: ProviderContinuationRequests.ProviderContinuationRequest) =>
-            Ref.update(offers, (seen) => [...seen, request]),
-          take: Effect.never,
-        })),
-      ),
-    ),
-  ),
-  Layer.provideMerge(layerOffers),
+  // The same memoized offers the queue above records into.
+  layerOffers,
 );
 
 /** A parent thread whose run is live, as when its agent calls delegate_task. */

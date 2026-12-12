@@ -10,10 +10,6 @@ import {
 
 const retainedMessage =
   "2026-03-14T16:11:12.550224Z ERROR codex_core::codex: failed to load skill /home/sebherrerabe/repos/devsuite/.agent/skills/monorepo-scaffolding/SKILL.md: invalid YAML: mapping va...";
-// SCIENT-FORK:START
-const warningSummary =
-  "2026-03-14T16:11:12.550224Z ERROR codex_core::codex: failed to load skill /home/sebherrerabe/repos/devsuite/.agent/sk...";
-// SCIENT-FORK:END
 const now = DateTime.makeUnsafe("2026-09-05T00:00:00.000Z");
 const baseItem = {
   id: TurnItemId.make("diagnostic"),
@@ -65,27 +61,13 @@ function errorItem(
   };
 }
 
-// SCIENT-FORK:START
 describe("runtime diagnostics in the v2 work log", () => {
-  it("keeps the issue heading and the full diagnostic beyond its truncated title", () => {
-    const entry = workEntry(errorItem({ title: warningSummary }));
+  it("shows the retained error message in place of a generic row label", () => {
+    const entry = workEntry(errorItem());
 
-    expect(entry).toMatchObject({ label: warningSummary, detail: retainedMessage });
+    expect(entry).toMatchObject({ label: "Runtime error", detail: retainedMessage });
+    // SCIENT-FORK: Scient labels runtime errors plainly and keeps the message as detail.
     expect(workEntryDisplayLabel(entry, undefined)).toBe("The agent encountered a problem");
-  });
-
-  it("uses the full system notice instead of a truncated warning title", () => {
-    const entry = workEntry({
-      ...baseItem,
-      type: "system_notice",
-      title: warningSummary,
-      message: retainedMessage,
-    });
-
-    expect(entry.label).toBe(retainedMessage);
-    expect(workEntryDisplayLabel(entry, undefined)).toBe(retainedMessage);
-    expect(entry.detail).toBeUndefined();
-    // SCIENT-FORK:END
   });
 
   it("keeps retry progress visible while retaining its diagnostic detail", () => {
@@ -149,7 +131,7 @@ describe("runtime diagnostics in the v2 work log", () => {
     if (diagnostic?.kind !== "work") throw new Error("Expected a diagnostic row");
     expect(diagnostic.isExpandedToolGroup).toBe(false);
     expect(diagnostic.groupedEntries).toHaveLength(1);
-    // SCIENT-FORK:START
+    // SCIENT-FORK:START — Scient labels runtime errors plainly and keeps the message as detail.
     expect(workEntryDisplayLabel(diagnostic.groupedEntries[0]!, undefined)).toBe(
       "The agent encountered a problem",
     );

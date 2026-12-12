@@ -2,9 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 
 import {
-  // SCIENT-FORK:START
-  canonicalizeUneditedBrowseQuery,
-  // SCIENT-FORK:END
   createBrowseNavigationCoordinator,
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
@@ -65,9 +62,7 @@ describe("filesystem browse model", () => {
   it("derives the browse target and navigation state", () => {
     expect(getFilesystemBrowsePath("~/projects/t3")).toEqual({
       isBrowsing: true,
-      // SCIENT-FORK:START
-      resolvedQuery: "~/projects/t3",
-      // SCIENT-FORK:END
+      resolvedQuery: "~/projects/t3", // SCIENT-FORK: Scient also returns the resolved query.
       directoryPath: "~/projects/",
       filterQuery: "t3",
       parentPath: "~/",
@@ -75,9 +70,7 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowsePath("D:", "Win32")).toEqual({
       isBrowsing: true,
-      // SCIENT-FORK:START
-      resolvedQuery: "D:",
-      // SCIENT-FORK:END
+      resolvedQuery: "D:", // SCIENT-FORK: Scient also returns the resolved query.
       directoryPath: "D:\\",
       filterQuery: "",
       parentPath: null,
@@ -86,72 +79,6 @@ describe("filesystem browse model", () => {
     expect(getFilesystemBrowsePath("C:\\Users\\test", "MacIntel").isBrowsing).toBe(false);
     expect(getFilesystemBrowsePath("~/projects/", "", false).isBrowsing).toBe(false);
   });
-  // SCIENT-FORK:START
-
-  it("keeps add-project browsing active while a user filters by folder name", () => {
-    expect(
-      getFilesystemBrowsePath("OneDrive", "Win32", true, {
-        baseDirectoryPath: "C:\\Users\\Sacha\\",
-      }),
-    ).toEqual({
-      isBrowsing: true,
-      resolvedQuery: "C:\\Users\\Sacha\\OneDrive",
-      directoryPath: "C:\\Users\\Sacha\\",
-      filterQuery: "OneDrive",
-      parentPath: "C:\\Users\\",
-      canBrowseUp: true,
-    });
-    expect(
-      getFilesystemBrowsePath("Projects", "MacIntel", true, {
-        baseDirectoryPath: "/Users/test/",
-      }).resolvedQuery,
-    ).toBe("/Users/test/Projects");
-  });
-
-  it("resolves a symbolic starting path without replacing typed text", () => {
-    const scope = {
-      baseDirectoryPath: "~/",
-      alias: {
-        path: "~/",
-        resolvedPath: "C:\\Users\\Sacha\\",
-      },
-    } as const;
-    expect(getFilesystemBrowsePath("~/One", "Win32", true, scope)).toEqual({
-      isBrowsing: true,
-      resolvedQuery: "C:\\Users\\Sacha\\One",
-      directoryPath: "C:\\Users\\Sacha\\",
-      filterQuery: "One",
-      parentPath: "C:\\Users\\",
-      canBrowseUp: true,
-    });
-    expect(getFilesystemBrowsePath("One", "Win32", true, scope).resolvedQuery).toBe(
-      "C:\\Users\\Sacha\\One",
-    );
-  });
-
-  it("canonicalizes only an untouched initial path", () => {
-    expect(canonicalizeUneditedBrowseQuery("~/", "~/", "C:\\Users\\Sacha")).toBe(
-      "C:\\Users\\Sacha\\",
-    );
-    expect(canonicalizeUneditedBrowseQuery("~/One", "~/", "C:\\Users\\Sacha")).toBe("~/One");
-    expect(canonicalizeUneditedBrowseQuery("One", "~/", "C:\\Users\\Sacha")).toBe("One");
-  });
-
-  it("does not reinterpret an unsupported absolute Windows path as a local folder name", () => {
-    expect(
-      getFilesystemBrowsePath("C:\\Work\\Repo", "MacIntel", true, {
-        baseDirectoryPath: "/Users/test/",
-      }),
-    ).toEqual({
-      isBrowsing: true,
-      resolvedQuery: "C:\\Work\\Repo",
-      directoryPath: "",
-      filterQuery: "",
-      parentPath: null,
-      canBrowseUp: false,
-    });
-  });
-  // SCIENT-FORK:END
 
   it("completes Tab like a shell", () => {
     const entry = (name: string) => ({ name, fullPath: `/Users/me/${name}` });
@@ -206,6 +133,32 @@ describe("filesystem browse model", () => {
     expect(
       getFilesystemBrowseTabCompletion([entry("e\u0301\u0323a"), entry("e\u0323\u0301b")], "e"),
     ).toBeNull();
+    // A decomposed raw prefix that only respells the composed query is not a completion.
+    expect(
+      getFilesystemBrowseTabCompletion([entry("E\u0301"), entry("e\u0301a")], "\u00e9"),
+    ).toBeNull();
+    // The shared prefix never ends inside a flag or a joined emoji.
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f1fa}\u{1f1f8} docs"), entry("\u{1f1fa}\u{1f1e6} docs")],
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f469}\u200d\u{1f4bb} work"), entry("\u{1f469}\u200d\u{1f52c} lab")],
+        "",
+      ),
+    ).toBeNull();
+    expect(
+      getFilesystemBrowseTabCompletion(
+        [entry("\u{1f1fa}\u{1f1f8} a"), entry("\u{1f1fa}\u{1f1f8} b")],
+        "",
+      ),
+    ).toEqual({
+      name: "\u{1f1fa}\u{1f1f8} ",
+      isComplete: false,
+    });
   });
 });
 

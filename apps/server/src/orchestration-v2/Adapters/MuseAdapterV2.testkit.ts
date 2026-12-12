@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Connection, type DuplexTransport } from "@muse-code/sdk";
 import {
@@ -435,10 +436,8 @@ export function layer(input: {
     }),
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(
-        TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-        NodeServices.layer,
-        IdAllocator.layer,
+      Layer.mergeAll(TestProviderHost.layer(), IdAllocator.layer).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
   );
@@ -457,7 +456,7 @@ const SCIENT_PULL_REQUEST_LINKING_INSTRUCTIONS =
   )?.[0] ?? "";
 
 /** Adapt only Scient-owned request copy; native records and matcher stay exact. */
-export function materializeScientMuseRequests(
+function materializeScientMuseRequests(
   transcript: ProviderReplayTranscript,
 ): ProviderReplayTranscript {
   return {

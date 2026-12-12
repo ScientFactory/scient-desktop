@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   BROWSER_PROFILE_MAX_COUNT,
   BrowserProfileId,
@@ -11,6 +10,7 @@ import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 import { importProfileName, mergeProfiles } from "./accountsView";
 
 /**
@@ -39,17 +39,9 @@ export async function addBrowserProfile(environmentId: EnvironmentId): Promise<s
     };
   });
   if (!added) return null;
-  await runAtomCommand(
-    appAtomRegistry,
-    accountsState.updateProfile,
-    {
-      environmentId,
-      input: {
-        profileId: BrowserProfileId.make(id),
-        madeInScient: DateTime.formatIso(DateTime.nowUnsafe()),
-      },
-    },
-    { reportFailure: false },
-  ).catch(() => undefined);
+  await runQuietly(appAtomRegistry, accountsState.updateProfile, environmentId, {
+    profileId: BrowserProfileId.make(id),
+    madeInScient: DateTime.formatIso(DateTime.nowUnsafe()),
+  }).catch(() => undefined);
   return id;
 }

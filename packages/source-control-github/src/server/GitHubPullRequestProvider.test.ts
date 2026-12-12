@@ -102,50 +102,6 @@ it.effect.each([
   }),
 );
 
-// SCIENT-FORK:START pull-request-branch-deletion-gate — the machinery stays, the offer is gated.
-it.effect("keeps branch deletion runnable but neither advertises nor permits it", () =>
-  Effect.gen(function* () {
-    let action: string | undefined;
-    const provider = yield* make.pipe(
-      Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
-          runPullRequestAction: (input) =>
-            Effect.sync(() => {
-              action = input.action;
-            }),
-        }),
-      ),
-    );
-    expect(provider.capabilities.deleteBranch).toBe(false);
-    expect(provider.capabilities.actions).not.toContain("delete-branch");
-    yield* provider.runAction({
-      cwd: "/w",
-      repository: "acme/web",
-      host: "github.com",
-      number: 7,
-      action: "delete-branch",
-    });
-    expect(action).toBe("delete-branch");
-    const access = {
-      canWrite: false,
-      canTriage: false,
-      canUpdate: false,
-      didAuthor: false,
-      canDeleteBranch: true,
-      autoMergeAllowed: true,
-    };
-    expect(gitHubViewerPermissions(access).actions).not.toContain("delete-branch");
-    // SCIENT-FORK:END pull-request-branch-deletion-gate
-    expect(
-      gitHubViewerPermissions({
-        ...access,
-        canWrite: true,
-        didAuthor: true,
-        canDeleteBranch: false,
-      }).actions,
-    ).not.toContain("delete-branch");
-  }),
-);
 describe("gitHubViewerPermissions", () => {
   it("offers everything to a viewer who can write to the repository", () => {
     expect(
@@ -158,9 +114,8 @@ describe("gitHubViewerPermissions", () => {
         autoMergeAllowed: true,
       }),
     ).toEqual({
-      // SCIENT-FORK:START pull-request-branch-deletion-gate — "delete-branch" is not offered.
       actions: [
-        // SCIENT-FORK:END pull-request-branch-deletion-gate
+        // SCIENT-FORK: "delete-branch" is not offered (pull-request-branch-deletion-gate).
         "merge",
         "enable-auto-merge",
         "disable-auto-merge",

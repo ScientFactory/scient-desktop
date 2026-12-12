@@ -36,13 +36,4 @@ describe("latexFontState", () => {
   it("treats text without a size next to sized text as mixed", () => {
     expect(latexFontState(editorOver([[size(14)], []])).sizeMixed).toBe(true);
   });
-
-  it("reports no size and no mix for text with no size at all", () => {
-    expect(latexFontState(editorOver([[], []]))).toMatchObject({
-      size: null,
-      family: null,
-      sizeMixed: false,
-      familyMixed: false,
-    });
-  });
 });

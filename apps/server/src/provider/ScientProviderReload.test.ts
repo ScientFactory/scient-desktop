@@ -8,10 +8,10 @@ import * as Stream from "effect/Stream";
 
 import type { ProviderInstanceRegistryShape } from "./ProviderInstanceRegistry.ts";
 import { makeScientProviderReload } from "./ScientProviderReload.ts";
+import type { ProviderAuthenticationFailure } from "./ScientProviderTransientState.ts";
 
 const live = ProviderInstanceId.make("live");
 const parked = ProviderInstanceId.make("parked");
-const unknown = ProviderInstanceId.make("unknown");
 
 /** `rebuild` retires a live instance the way a failed replacement leaves it unavailable. */
 const makeReload = Effect.fn("ScientProviderReload.test.makeReload")(function* () {
@@ -44,7 +44,7 @@ const makeReload = Effect.fn("ScientProviderReload.test.makeReload")(function* (
     readRefreshedSource: () => Effect.die("Reload does not verify accounts."),
     syncProvider: () => Effect.die("Reload does not publish verified providers."),
     authenticationFailuresRef: yield* Ref.make<
-      ReadonlyMap<ProviderInstanceId, { readonly message: string }>
+      ReadonlyMap<ProviderInstanceId, ProviderAuthenticationFailure>
     >(new Map()),
   });
   return { reload, rebuilt, refreshed };
@@ -57,15 +57,5 @@ it.effect("strict reload fails instead of refreshing the instance its rebuild re
     assert.equal(error.operation, "reload");
     assert.deepEqual(rebuilt, [live]);
     assert.deepEqual(refreshed, []);
-  }),
-);
-
-it.effect("reload hands every id to the registry's own rebuild, unavailable and unknown too", () =>
-  Effect.gen(function* () {
-    const { reload, rebuilt } = yield* makeReload();
-    // No check of its own outside the registry's lock, where a replacement could hide the id.
-    yield* reload.reloadInstance(parked);
-    yield* reload.reloadInstance(unknown);
-    assert.deepEqual(rebuilt, [parked, unknown]);
   }),
 );

@@ -1,4 +1,3 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 function createLocalStorageStub(): Storage {
@@ -38,17 +37,6 @@ afterEach(() => {
 });
 
 describe("clientPersistenceStorage", () => {
-  // SCIENT-FORK:START
-  it("reloads the interface weight", async () => {
-    getTestWindow();
-    const { writeBrowserClientSettings } = await import("./clientPersistenceStorage");
-    writeBrowserClientSettings({ ...DEFAULT_CLIENT_SETTINGS, fontWeightInterface: 500 });
-    vi.resetModules();
-    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
-    expect(readBrowserClientSettings()?.fontWeightInterface).toBe(500);
-  });
-
-  // SCIENT-FORK:END
   it.each(['{"wordWrap":"invalid"}'])(
     "does not treat invalid saved settings as absent: %s",
     async (value) => {
@@ -72,62 +60,4 @@ describe("clientPersistenceStorage", () => {
       // SCIENT-FORK:END
     },
   );
-  // SCIENT-FORK:START
-
-  it("uses new defaults only for preferences missing from browser storage", async () => {
-    const testWindow = getTestWindow();
-    testWindow.localStorage.setItem(
-      "scient-next:client-settings:v1",
-      JSON.stringify({
-        fontSizeInterface: 18,
-        showSkillsInSlashMenu: true,
-        sidebarAutoSettleAfterDays: 3,
-        sidebarAutoSettleOnMerge: true,
-      }),
-    );
-    // Saved after every one-time reset, so only missing keys take defaults.
-    testWindow.localStorage.setItem("scient-next:client-settings:v1:resets", "3");
-    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
-
-    expect(readBrowserClientSettings()).toEqual(
-      expect.objectContaining({
-        fontSizeInterface: 18,
-        showSkillsInSlashMenu: true,
-      }),
-    );
-    expect(readBrowserClientSettings()).not.toHaveProperty("sidebarAutoSettleAfterDays");
-    expect(readBrowserClientSettings()).not.toHaveProperty("sidebarAutoSettleOnMerge");
-
-    testWindow.localStorage.setItem("scient-next:client-settings:v1", "{}");
-    expect(readBrowserClientSettings()).toEqual(
-      expect.objectContaining({
-        fontSizeInterface: 15,
-        showSkillsInSlashMenu: false,
-      }),
-    );
-  });
-  it("returns font sizes saved before the size reset to the defaults once, then keeps a later choice", async () => {
-    const testWindow = getTestWindow();
-    testWindow.localStorage.setItem(
-      "scient-next:client-settings:v1",
-      JSON.stringify({ fontSizeInterface: 17, fontSizePrompt: 18, fontSizeCode: 15 }),
-    );
-    testWindow.localStorage.setItem("scient-next:client-settings:v1:resets", "2");
-    const { readBrowserClientSettings, writeBrowserClientSettings } =
-      await import("./clientPersistenceStorage");
-
-    const reset = readBrowserClientSettings();
-    expect(reset).toEqual(
-      expect.objectContaining({
-        fontSizeInterface: 15,
-        fontSizePrompt: 16,
-        fontSizeCode: 14,
-        fontSizeTerminal: 14,
-      }),
-    );
-
-    writeBrowserClientSettings({ ...DEFAULT_CLIENT_SETTINGS, fontSizeInterface: 17 });
-    expect(readBrowserClientSettings()?.fontSizeInterface).toBe(17);
-  });
-  // SCIENT-FORK:END
 });

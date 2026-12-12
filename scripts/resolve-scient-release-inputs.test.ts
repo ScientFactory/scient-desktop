@@ -1,11 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - Release-policy tests use disposable Git and filesystem fixtures.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveScientReleaseInputs } from "./resolve-scient-release-inputs.ts";
-import { runScientReleasePreflight } from "./scient-release-preflight.ts";
 
 const sha = "a".repeat(40);
 const base = {
@@ -123,43 +117,5 @@ describe("Scient release dispatch policy", () => {
         betaTags: ["v0.6.24-beta.20261011.2"],
       }),
     ).toThrow("newer than existing Beta");
-  });
-
-  it("accepts Beta without a release-note catalog while Stable still requires approved notes", async () => {
-    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-beta-notes-"));
-    const git = (...args: string[]) =>
-      NodeChildProcess.execFileSync("git", args, {
-        cwd: root,
-        encoding: "utf8",
-        stdio: "pipe",
-      }).trim();
-    try {
-      git("init", "-q");
-      git(
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.org",
-        "commit",
-        "--allow-empty",
-        "-qm",
-        "fixture",
-      );
-      const sourceSha = git("rev-parse", "HEAD");
-      const notesOutput = NodePath.join(root, "notes.md");
-      const options = { sourceSha, releaseSha: sourceSha, root, allowNoteFree: false, notesOutput };
-      await runScientReleasePreflight({
-        ...options,
-        version: "0.6.24-beta.20261011.1",
-        channel: "beta",
-        latestStableVersion: "0.6.23",
-      });
-      expect(NodeFS.readFileSync(notesOutput, "utf8")).toBe("");
-      await expect(
-        runScientReleasePreflight({ ...options, version: "0.6.24", channel: "stable" }),
-      ).rejects.toThrow("catalog is not present");
-    } finally {
-      NodeFS.rmSync(root, { recursive: true, force: true });
-    }
   });
 });

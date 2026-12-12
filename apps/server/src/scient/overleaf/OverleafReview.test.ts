@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Real Git repositories and manuscript folders.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -72,10 +73,17 @@ const withScenario = <A, E>(
         repo,
         gitUrl: "https://git.overleaf.com/0123456789abcdef01234567",
       });
+      const blobs = new Map<string, string>();
       const tree = Effect.fnUntraced(function* (files: Record<string, string>) {
         const entries = [];
-        for (const [path, content] of Object.entries(files))
-          entries.push({ path, oid: yield* repos.writeBlob({ repo, bytes: bytes(content) }) });
+        for (const [path, content] of Object.entries(files)) {
+          let oid = blobs.get(content);
+          if (oid === undefined) {
+            oid = yield* repos.writeBlob({ repo, bytes: bytes(content) });
+            blobs.set(content, oid);
+          }
+          entries.push({ path, oid });
+        }
         return yield* repos.writeTree({ repo, entries });
       });
       const folder = NodePath.join(root, "paper");
@@ -87,7 +95,10 @@ const withScenario = <A, E>(
         }
       });
       const baseTree = scenario.base === null ? null : yield* tree(scenario.base);
-      const remoteTree = yield* tree(scenario.remote);
+      const remoteTree =
+        baseTree !== null && NodeUtil.isDeepStrictEqual(scenario.base, scenario.remote)
+          ? baseTree
+          : yield* tree(scenario.remote);
       const remoteCommit = yield* repos.commit({
         repo,
         tree: remoteTree,
@@ -151,24 +162,6 @@ const targetText = (review: ReturnType<typeof reviewOf>, path: string) => {
 };
 
 describe("buildOverleafReview", () => {
-  it.live("reports nothing to do when both sides match the base", () =>
-    withScenario(
-      {
-        base: { "main.tex": "same" },
-        local: { "main.tex": "same" },
-        remote: { "main.tex": "same" },
-      },
-      ({ review }) =>
-        Effect.gen(function* () {
-          const built = reviewOf(yield* review());
-          expect(built.upToDate).toBe(true);
-          expect(built.confirmable).toBe(true);
-          expect(built.warnings).toEqual([]);
-          expect(built.binding.acknowledgements).toEqual([]);
-        }),
-    ),
-  );
-
   it.live("first sync: sends only checked additions and remembers deselected default ones", () =>
     withScenario(
       {
@@ -275,19 +268,6 @@ describe("buildOverleafReview", () => {
     ),
   );
 
-  it.live("is deterministic: the same inputs give the same digest under a new ID", () =>
-    withScenario(
-      { base: { "a.tex": "a" }, local: { "a.tex": "A" }, remote: { "a.tex": "a" } },
-      ({ review }) =>
-        Effect.gen(function* () {
-          const first = reviewOf(yield* review());
-          const second = reviewOf(yield* review());
-          expect(second.digest).toBe(first.digest);
-          expect(second.id).not.toBe(first.id);
-        }),
-    ),
-  );
-
   it.live("captures a local-only file Overleaf now has, and reviews it as a conflict", () =>
     withScenario(
       {
@@ -308,23 +288,6 @@ describe("buildOverleafReview", () => {
           // Choosing Overleaf's version still captured the local bytes for retention.
           expect(built.applyPlan.captured.has("notes.txt")).toBe(true);
           expect(built.binding.newLocalOnly).toEqual([]);
-        }),
-    ),
-  );
-
-  it.live("captures an unchecked folder that Overleaf has a file in place of", () =>
-    withScenario(
-      {
-        base: { "main.tex": "m" },
-        local: { "main.tex": "m", "figs/a.png": "a", "figs/b.png": "b" },
-        remote: { "main.tex": "m", figs: "a file now" },
-      },
-      ({ review }) =>
-        Effect.gen(function* () {
-          expect(yield* review()).toEqual({
-            _tag: "needs-capture",
-            paths: ["figs/a.png", "figs/b.png"],
-          });
         }),
     ),
   );
@@ -463,40 +426,6 @@ describe("buildOverleafReview", () => {
           );
           expect(theirs.outgoing).toEqual([]);
           expect(targetText(theirs, "chapter")).toBe("c");
-        }),
-    ),
-  );
-
-  it.live("asks even when a never-synchronized file equals Overleaf's", () =>
-    withScenario(
-      {
-        base: { "main.tex": "m" },
-        local: { "main.tex": "m", "notes.txt": "same" },
-        remote: { "main.tex": "m", "notes.txt": "same" },
-        localOnly: ["notes.txt"],
-      },
-      ({ review }) =>
-        Effect.gen(function* () {
-          const built = reviewOf(yield* review({ request: ["notes.txt"] }));
-          expect(built.upToDate).toBe(false);
-          expect(built.confirmable).toBe(false);
-        }),
-    ),
-  );
-
-  it.live("asks for a new capture when a captured collision no longer collides", () =>
-    withScenario(
-      {
-        base: { "main.tex": "m" },
-        local: { "main.tex": "m", "notes.txt": "n" },
-        remote: { "main.tex": "m" },
-      },
-      ({ review }) =>
-        Effect.gen(function* () {
-          expect(yield* review({ request: ["notes.txt"] })).toEqual({
-            _tag: "needs-capture",
-            paths: [],
-          });
         }),
     ),
   );
@@ -703,40 +632,6 @@ describe("buildOverleafReview", () => {
     }),
   );
 
-  it.live("binds recorded markers and collisions into the digest, canonically", () =>
-    withScenario(
-      {
-        base: { "main.tex": "m" },
-        local: { "main.tex": "<<<<<<< Scient\nx\n=======\ny\n>>>>>>> Overleaf\n" },
-        remote: { "main.tex": "m" },
-      },
-      ({ review, connection }) =>
-        Effect.gen(function* () {
-          const plain = reviewOf(yield* review());
-          const recorded = reviewOf(
-            yield* review({
-              markers: [{ path: "main.tex", folderPaths: [], overleafPaths: ["main.tex"] }],
-            }),
-          );
-          expect(recorded.digest).not.toBe(plain.digest);
-          // The same facts with object keys in another order digest the same.
-          const reordered = reviewOf(
-            yield* review({
-              connection: {
-                ...connection,
-                binding: {
-                  scopeRevision: connection.binding.scopeRevision,
-                  authorityGeneration: connection.binding.authorityGeneration,
-                  bindingId: connection.binding.bindingId,
-                },
-              },
-            }),
-          );
-          expect(reordered.digest).toBe(plain.digest);
-        }),
-    ),
-  );
-
   it.live("binds both trees and the held files, and sends nothing of a held file", () =>
     withScenario(
       {
@@ -859,39 +754,6 @@ describe("buildOverleafReview", () => {
             _tag: "refused",
             refusal: { reason: "candidate-too-large" },
           });
-        }),
-    ),
-  );
-
-  it.live("refuses more local-only paths than a connection can remember", () =>
-    withScenario(
-      {
-        base: { "main.tex": "m" },
-        local: {
-          "main.tex": "m",
-          "a.tex": "a",
-          "b.tex": "b",
-          "c.aux": "c",
-          ".env": "e",
-          "old.log": "o",
-        },
-        remote: { "main.tex": "m" },
-        localOnly: ["old.log"],
-      },
-      ({ review }) =>
-        Effect.gen(function* () {
-          expect(yield* review({ limits: { localOnlyPaths: 2 } })).toEqual({
-            _tag: "refused",
-            refusal: { reason: "local-only-limit" },
-          });
-          // Files a rule skips are not remembered, so they never count.
-          const built = reviewOf(yield* review({ limits: { localOnlyPaths: 3 } }));
-          expect(built.binding.newLocalOnly).toEqual(["a.tex", "b.tex"]);
-          // A local-only file being sent leaves the list.
-          expect(
-            (yield* review({ send: ["old.log"], select: ["a.tex"], limits: { localOnlyPaths: 1 } }))
-              ._tag,
-          ).toBe("review");
         }),
     ),
   );

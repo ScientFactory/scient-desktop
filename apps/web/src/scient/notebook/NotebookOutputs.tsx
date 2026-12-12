@@ -169,7 +169,7 @@ function SavedFigure(props: {
         decoding="async"
         className="max-h-[32rem] max-w-full object-contain"
       />
-      <span className="absolute top-1 right-1 rounded-md bg-background/85 opacity-0 transition-opacity group-focus-within/figure:opacity-100 group-hover/figure:opacity-100 has-[[data-popup-open]]:opacity-100">
+      <span className="absolute top-1 end-1 rounded-md bg-background/85 opacity-0 transition-opacity group-focus-within/figure:opacity-100 group-hover/figure:opacity-100 has-[[data-popup-open]]:opacity-100">
         <ScientImageActionMenu
           actions={actions}
           busy={busy}

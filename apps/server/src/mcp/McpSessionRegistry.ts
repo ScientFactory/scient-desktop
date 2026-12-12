@@ -64,6 +64,10 @@ export interface McpSessionRegistryShape {
     threadId: ThreadId,
     skillScope: McpInvocationContext.McpScientSkillScope,
   ) => Effect.Effect<void>;
+  /** Skill names last published as off to this provider session's credential; none before. */
+  readonly publishedDisabledSkills?: (
+    providerSessionId: string,
+  ) => Effect.Effect<ReadonlySet<string> | undefined>;
   // SCIENT-FORK:END
   readonly revokeProviderSession: (providerSessionId: string) => Effect.Effect<void>;
   readonly revokeThread: (threadId: ThreadId) => Effect.Effect<void>;
@@ -138,6 +142,9 @@ const copySkillScope = (
   // Values are immutable SkillRelease snapshots. Preserve their object
   // identity because verified resource bytes are bound to the exact snapshot.
   ...(skillScope.catalog ? { catalog: { ...skillScope.catalog } } : {}),
+  ...(skillScope.disabledSkillNames
+    ? { disabledSkillNames: new Set(skillScope.disabledSkillNames) }
+    : {}),
   releases: new Map(skillScope.releases),
   skills: skillScope.skills.map((skill) => ({ ...skill })),
 });
@@ -340,6 +347,18 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       return { records: next };
     });
   });
+  const publishedDisabledSkills = Effect.fn("McpSessionRegistry.publishedDisabledSkills")(
+    function* (providerSessionId: string) {
+      const { records } = yield* SynchronizedRef.get(state);
+      for (const { scope } of records.values()) {
+        const disabled = scope.skillScope?.disabledSkillNames;
+        if (scope.thread.providerSessionId === providerSessionId && disabled) {
+          return new Set(disabled);
+        }
+      }
+      return undefined;
+    },
+  );
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — revocation observers cover exact-token, thread and global release.
@@ -366,6 +385,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     touch,
     // SCIENT-FORK:START — Scient skills: credentials carry the turn's exact skill scope.
     replaceSkillScope,
+    publishedDisabledSkills,
     // SCIENT-FORK:END
     revokeProviderSession: Effect.fn("McpSessionRegistry.revokeProviderSession")(
       function* (providerSessionId) {
@@ -421,6 +441,11 @@ export const replaceActiveMcpSkillScope = (
   activeMcpSessionRegistry
     ? activeMcpSessionRegistry.replaceSkillScope(threadId, skillScope)
     : Effect.void;
+
+export const publishedActiveMcpDisabledSkills = (
+  providerSessionId: string,
+): Effect.Effect<ReadonlySet<string> | undefined> =>
+  activeMcpSessionRegistry?.publishedDisabledSkills?.(providerSessionId) ?? Effect.undefined;
 // SCIENT-FORK:END
 
 export const __testing = {

@@ -483,7 +483,7 @@ function FeedbackDialog() {
           {preparation !== null ? (
             <Collapsible>
               <CollapsibleTrigger className="group flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground">
-                <ChevronRightIcon className="size-3.5 transition-transform group-data-[panel-open]:rotate-90" />
+                <ChevronRightIcon className="size-3.5 transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100 rtl:group-data-[panel-open]:scale-x-100" />
                 <T>What's sent</T>
               </CollapsibleTrigger>
               <CollapsiblePanel>

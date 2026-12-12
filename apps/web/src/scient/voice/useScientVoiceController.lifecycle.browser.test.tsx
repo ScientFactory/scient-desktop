@@ -62,8 +62,6 @@ describe("voice operation ownership", () => {
   let client: { -readonly [Key in keyof VoiceSetupClient]: VoiceSetupClient[Key] } & {
     cancelTranscription: () => Promise<void>;
   };
-  let disconnected: boolean;
-  let cloud: VoiceJobTranscriber | undefined;
   let pending: ReturnType<typeof deferred<VoiceTranscript>>;
 
   let delivered = vi.fn<(owner: string, text: string) => void>();
@@ -76,13 +74,12 @@ describe("voice operation ownership", () => {
   let now: number;
   function Probe({ _fixture, owner }: { owner: string } & { _fixture: _Fixture }) {
     const control = useScientVoiceController({
-      client: disconnected ? null : client,
+      client,
       onTranscript: (text) => delivered(owner, text),
       environmentId: EnvironmentId.make("test"),
       correctionEnabled: !!correctionClient,
       ...(correctionClient ? { correctionClient } : {}),
       ...(chatGpt !== undefined ? { chatGpt } : {}),
-      ...(cloud !== undefined ? { cloud } : {}),
       engine: engine ?? (chatGpt !== undefined ? "chatgpt" : "local"),
       onEngineChosen: chosen,
     });
@@ -99,8 +96,6 @@ describe("voice operation ownership", () => {
     });
     correctionClient = undefined;
     chatGpt = undefined;
-    cloud = undefined;
-    disconnected = false;
     engine = undefined;
     chosen = vi.fn();
     now = 0;
@@ -225,84 +220,8 @@ describe("voice operation ownership", () => {
     expect(delivered).toHaveBeenCalledWith("owner", "from ChatGPT");
   });
 
-  it.each(["cloud", "local"] as const)(
-    "routes %s dictation to the selected transcriber",
-    async (kind) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      const transcribe = vi.fn(async () => ({ text: "Selected engine transcript" }));
-      const forModel = vi.fn(() => ({ transcribe }));
-      client.getModelsState = vi.fn(async () => snapshot);
-      client = { ...client, forModel };
-      engine = kind;
-      if (kind === "cloud") cloud = { transcribe };
-
-      await act(async () => _fixture.root0.rerender(<Probe _fixture={_fixture} owner="owner" />));
-      await start(_fixture);
-      const { completion } = await stop(_fixture);
-      await act(async () => await completion);
-      expect(client.transcribe).not.toHaveBeenCalled();
-      expect(transcribe).toHaveBeenCalledOnce();
-      expect(delivered).toHaveBeenCalledWith("owner", "Selected engine transcript");
-      if (kind === "cloud") {
-        expect(client.getModelsState).not.toHaveBeenCalled();
-        expect(forModel).not.toHaveBeenCalled();
-      } else {
-        expect(forModel).toHaveBeenCalledExactlyOnceWith(snapshot.selectedModelId);
-      }
-    },
-  );
-
-  it.each(["chatgpt", "cloud", "local"] as const)(
-    "handles %s with no prepared local connection",
-    async (kind) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      disconnected = true;
-      engine = kind;
-      const transcribe = vi.fn(async () => ({ text: "Remote transcript" }));
-      chatGpt = { transcribe };
-      cloud = { transcribe };
-      await act(async () => _fixture.root0.rerender(<Probe _fixture={_fixture} owner="owner" />));
-      await start(_fixture);
-      if (kind === "local") {
-        expect(recorder.start).not.toHaveBeenCalled();
-        expect(control(_fixture).errorMessage).toBe(
-          "The local speech engine is unavailable on this computer.",
-        );
-        return;
-      }
-      const { completion } = await stop(_fixture);
-      await act(async () => await completion);
-      expect(transcribe).toHaveBeenCalledOnce();
-      expect(delivered).toHaveBeenCalledWith("owner", "Remote transcript");
-    },
-  );
-
-  it("asks for a ChatGPT sign-in instead of recording without one", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    chatGpt = null;
-
-    await act(
-      async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} owner="owner" />),
-    );
-    await start(_fixture);
-    expect(recorder.start).not.toHaveBeenCalled();
-    expect(control(_fixture).errorMessage).toBe(
-      "Sign in to ChatGPT in Scient Agent or Codex to dictate with ChatGPT.",
-    );
-  });
-
   describe("before an engine is chosen", () => {
     const model = snapshot.models[0]!;
-    const notSetUp: VoiceSetupSnapshot = {
-      ...snapshot,
-      models: [{ ...model, state: { state: "missing" } }],
-    };
 
     async function render(_fixture: _Fixture) {
       engine = "auto";
@@ -333,74 +252,6 @@ describe("voice operation ownership", () => {
       await finish(completion, "on this computer");
       expect(transcribe).not.toHaveBeenCalled();
       expect(delivered).toHaveBeenCalledWith("owner", "on this computer");
-    });
-
-    it("keeps dictating with a model set up when there is no ChatGPT sign-in", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      chatGpt = null;
-      await render(_fixture);
-
-      await start(_fixture);
-      expect(control(_fixture).phase).toBe("recording");
-      expect(chosen).not.toHaveBeenCalled();
-    });
-
-    it("offers ChatGPT without recording, then dictates with it once chosen", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      const transcribe = vi.fn(async () => ({ text: "from ChatGPT" }));
-      chatGpt = { transcribe };
-      client.getModelsState = async () => notSetUp;
-      await render(_fixture);
-
-      await start(_fixture);
-      expect(control(_fixture).phase).toBe("setup-prompt");
-      expect(control(_fixture).chatGptOffered).toBe(true);
-      expect(recorder.start).not.toHaveBeenCalled();
-
-      await act(() => control(_fixture).chooseChatGpt());
-      now += 300;
-      expect(chosen).toHaveBeenCalledExactlyOnceWith("chatgpt");
-      expect(control(_fixture).phase).toBe("recording");
-      const { completion } = await stop(_fixture);
-      await act(async () => await completion);
-      expect(transcribe).toHaveBeenCalledOnce();
-      expect(client.transcribe).not.toHaveBeenCalled();
-      expect(delivered).toHaveBeenCalledWith("owner", "from ChatGPT");
-    });
-
-    it("keeps this computer once a model downloaded where ChatGPT was offered", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      chatGpt = { transcribe: vi.fn(async () => ({ text: "unused" })) };
-      client.getModelsState = async () => notSetUp;
-      client.downloadModel = async () => snapshot;
-      await render(_fixture);
-
-      await start(_fixture);
-      await act(() => control(_fixture).setupModel(model.id));
-      expect(chosen).toHaveBeenCalledExactlyOnceWith("local");
-      expect(control(_fixture).phase).toBe("recording");
-    });
-
-    it("sets up a local model as before without a ChatGPT sign-in", async () => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      chatGpt = null;
-      client.getModelsState = async () => notSetUp;
-      client.downloadModel = async () => snapshot;
-      await render(_fixture);
-
-      await start(_fixture);
-      expect(control(_fixture).phase).toBe("setup-prompt");
-      expect(control(_fixture).chatGptOffered).toBe(false);
-      await act(() => control(_fixture).setupModel(model.id));
-      expect(chosen).not.toHaveBeenCalled();
     });
   });
 

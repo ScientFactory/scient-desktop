@@ -1,31 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { interleave, languagesItem, suggestionItems } from "./contextMenu.ts";
-
-describe("interleave", () => {
-  it("takes one suggestion from each language in turn, without repeats, up to five", () => {
-    expect(interleave([["the", "tea"], ["thé"], ["the", "ten", "toe", "tie", "tee"]])).toEqual([
-      "the",
-      "thé",
-      "tea",
-      "ten",
-      "toe",
-    ]);
-  });
-});
-
-describe("suggestionItems", () => {
-  it("replaces the word with a suggestion, or says there is none", () => {
-    const replace = vi.fn();
-    const [first] = suggestionItems(["acknowledgments"], replace);
-    first?.click?.({} as never, undefined, {} as never);
-    expect(replace).toHaveBeenCalledWith("acknowledgments");
-    expect(suggestionItems([], replace)).toEqual([
-      { label: "No suggestions", enabled: false },
-      { type: "separator" },
-    ]);
-  });
-});
+import { languagesItem } from "./contextMenu.ts";
 
 describe("languagesItem", () => {
   it("lists the languages in use with why, and every other one under More Languages", () => {

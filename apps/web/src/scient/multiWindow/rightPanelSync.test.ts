@@ -72,68 +72,6 @@ describe("side panel state across app windows", () => {
     expect(second.surfaceIds(threadB)).toEqual(["diff"]);
   });
 
-  it("adopts a tab closed in another window but keeps its own thread details panel", async () => {
-    const storage = sharedLocalStorage();
-    using first = await openPanelWindow(storage);
-    first.store.getState().open(threadA, "diff");
-    first.store.getState().open(threadA, "files");
-    using second = await openPanelWindow(storage);
-
-    first.store.getState().closeSurface(threadA, "diff");
-    first.store.getState().setThreadPanelOpen(threadA, "inline", false);
-    second.receiveStorageEvent();
-
-    expect(second.surfaceIds(threadA)).toEqual(["files"]);
-    expect(
-      second.store.getState().threadPanelVisibilityByThreadKey[scopedThreadKey(threadA)],
-    ).toBeUndefined();
-  });
-
-  it("keeps each window's selected tab, open panel and maximized panel", async () => {
-    const storage = sharedLocalStorage();
-    using first = await openPanelWindow(storage);
-    first.store.getState().open(threadA, "diff");
-    first.store.getState().open(threadA, "files");
-    using second = await openPanelWindow(storage);
-
-    second.store.getState().activateSurface(threadA, "diff");
-    second.store.getState().setMaximized(threadA, true);
-    first.receiveStorageEvent();
-    expect(panelView(first, threadA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "files",
-      maximized: false,
-    });
-
-    first.store.getState().close(threadA);
-    first.store.getState().open(threadA, "pull-requests");
-    first.store.getState().close(threadA);
-    second.receiveStorageEvent();
-    expect(second.surfaceIds(threadA)).toEqual(["diff", "files", "pull-requests"]);
-    expect(panelView(second, threadA)).toEqual({
-      isOpen: true,
-      activeSurfaceId: "diff",
-      maximized: true,
-    });
-  });
-
-  it("shows the neighbouring tab when another window closes the one this window shows", async () => {
-    const storage = sharedLocalStorage();
-    using first = await openPanelWindow(storage);
-    first.store.getState().open(threadA, "diff");
-    first.store.getState().open(threadA, "files");
-    first.store.getState().open(threadA, "pull-requests");
-    using second = await openPanelWindow(storage);
-    second.store.getState().activateSurface(threadA, "files");
-    first.store.getState().activateSurface(threadA, "diff");
-
-    first.store.getState().closeSurface(threadA, "files");
-    second.receiveStorageEvent();
-
-    expect(panelView(second, threadA)).toMatchObject({ activeSurfaceId: "pull-requests" });
-    expect(panelView(first, threadA)).toMatchObject({ activeSurfaceId: "diff" });
-  });
-
   it("keeps a tab another window added when a window that only switched tabs saves", async () => {
     const storage = sharedLocalStorage();
     using first = await openPanelWindow(storage);

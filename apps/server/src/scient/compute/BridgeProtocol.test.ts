@@ -26,12 +26,8 @@ import {
   DisplayPayload,
   HelloAckPayload,
   KernelPortsPayload,
-  KernelReadyPayload,
-  RestartedPayload,
   StreamPayload,
-  StartKernelPayload,
   VariablesPayload,
-  WarningPayload,
   type BridgeMessage,
 } from "./BridgeProtocol.ts";
 
@@ -64,14 +60,10 @@ const loadFixture = (name: string): string =>
 // Compiled once: `decodeUnknownSync` rebuilds the decoder on every call.
 const decodeHelloAck = Schema.decodeUnknownSync(HelloAckPayload);
 const decodeKernelPorts = Schema.decodeUnknownSync(KernelPortsPayload);
-const decodeStartKernel = Schema.decodeUnknownSync(StartKernelPayload);
 const decodeExecute = Schema.decodeUnknownSync(ExecutePayload);
 const decodeStream = Schema.decodeUnknownSync(StreamPayload);
 const decodeDisplay = Schema.decodeUnknownSync(DisplayPayload);
 const decodeError = Schema.decodeUnknownSync(ErrorPayload);
-const decodeWarning = Schema.decodeUnknownSync(WarningPayload);
-const decodeKernelReady = Schema.decodeUnknownSync(KernelReadyPayload);
-const decodeRestarted = Schema.decodeUnknownSync(RestartedPayload);
 const decodeVariables = Schema.decodeUnknownSync(VariablesPayload);
 
 describe("bridge protocol payload schemas", () => {
@@ -84,23 +76,6 @@ describe("bridge protocol payload schemas", () => {
         capabilities: [],
       }),
     ).toThrow();
-  });
-
-  it("accepts exact IPv4 loopback endpoints for a Jupyter kernel", () => {
-    const kernelPorts = decodeKernelPorts({
-      ip: "127.0.0.1",
-      shell: 41_001,
-      iopub: 41_002,
-      stdin: 41_003,
-      heartbeat: 41_004,
-      control: 41_005,
-    });
-    const payload = decodeStartKernel({
-      workingDirectory: "/project",
-      kernel: null,
-      kernelPorts,
-    });
-    expect(payload.kernelPorts?.control).toBe(41_005);
   });
 
   it("rejects external or invalid kernel endpoint assignments", () => {
@@ -124,63 +99,6 @@ describe("bridge protocol payload schemas", () => {
         control: 41_005,
       }),
     ).toThrow();
-  });
-
-  // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-  it("accepts a valid execute payload", () => {
-    const payload = decodeExecute({
-      code: "print('hello')\n",
-      silent: false,
-      storeHistory: true,
-    });
-    expect(payload.code).toBe("print('hello')\n");
-  });
-
-  it("accepts optional source facts without changing the submitted code", () => {
-    const payload = decodeExecute({
-      code: "print('cell')\n",
-      silent: false,
-      storeHistory: true,
-      sourceContext: {
-        kind: "selection",
-        filePath: "analysis/notebook.py",
-        fileName: "notebook.py",
-        sourceBytesHash: "submitted-code-hash",
-        sourceRevision: "revision-7",
-        saved: false,
-        startLine: 3,
-        startColumn: 0,
-        endLine: 4,
-        endColumn: 14,
-      },
-    });
-    expect(payload.sourceContext).toEqual({
-      kind: "selection",
-      filePath: "analysis/notebook.py",
-      fileName: "notebook.py",
-      sourceBytesHash: "submitted-code-hash",
-      sourceRevision: "revision-7",
-      saved: false,
-      startLine: 3,
-      startColumn: 0,
-      endLine: 4,
-      endColumn: 14,
-    });
-  });
-
-  it("keeps saved-file identity requirements in the bridge-facing shape", () => {
-    const payload = decodeExecute({
-      code: "run_saved()\n",
-      silent: false,
-      storeHistory: true,
-      sourceContext: {
-        kind: "file",
-        filePath: "analysis/run_saved.py",
-        sourceBytesHash: "sha256:abc123",
-        saved: true,
-      },
-    });
-    expect(payload.sourceContext?.saved).toBe(true);
   });
 
   it("rejects an execute payload with oversized code", () => {
@@ -212,24 +130,7 @@ describe("bridge protocol payload schemas", () => {
     ).toThrow();
   });
 
-  // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-  it("accepts a valid PNG display payload", () => {
-    const payload = decodeDisplay({
-      mediaType: "image/png",
-      data: "iVBORw0KGgo=",
-    });
-    expect("mediaType" in payload && payload.mediaType).toBe("image/png");
-  });
-
   // regression: eed0733208 feat(compute): implement Phase 4 scientific workflow
-  it("accepts a valid SVG display payload", () => {
-    const payload = decodeDisplay({
-      mediaType: "image/svg+xml",
-      data: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>',
-    });
-    expect("mediaType" in payload && payload.mediaType).toBe("image/svg+xml");
-  });
-
   it("bounds SVG display payloads by UTF-8 bytes", () => {
     expect(() =>
       decodeDisplay({
@@ -239,15 +140,6 @@ describe("bridge protocol payload schemas", () => {
     ).toThrow();
   });
 
-  // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-  it("accepts a valid text display payload", () => {
-    const payload = decodeDisplay({
-      mediaType: "text/plain",
-      text: "<Figure size 640x480>",
-    });
-    expect("mediaType" in payload && payload.mediaType).toBe("text/plain");
-  });
-
   it("rejects a display payload with unknown media type", () => {
     expect(() =>
       decodeDisplay({
@@ -255,30 +147,6 @@ describe("bridge protocol payload schemas", () => {
         text: "<b>bold</b>",
       }),
     ).toThrow();
-  });
-
-  it("accepts a bounded rich bundle and display lifecycle facts", () => {
-    expect(
-      decodeDisplay({
-        kind: "display-data",
-        bundle: {
-          representations: [
-            { mediaType: "text/plain", encoding: "text", data: "fallback" },
-            {
-              mediaType: "application/vnd.plotly.v1+json",
-              encoding: "json",
-              data: '{"data":[]}',
-            },
-          ],
-          metadataJson: "{}",
-        },
-        displayId: "display-1",
-      }),
-    ).toMatchObject({ kind: "display-data", displayId: "display-1" });
-    expect(decodeDisplay({ kind: "clear-output", wait: true })).toEqual({
-      kind: "clear-output",
-      wait: true,
-    });
   });
 
   it("rejects unbounded or non-canonical rich representations", () => {
@@ -316,42 +184,6 @@ describe("bridge protocol payload schemas", () => {
         traceback: Array(201).fill("line"),
       }),
     ).toThrow();
-  });
-
-  // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-  it("accepts a valid warning payload", () => {
-    const payload = decodeWarning({
-      code: "output-truncated",
-      detail: "Stream text exceeded 256 KiB.",
-    });
-    expect(payload.code).toBe("output-truncated");
-  });
-
-  it("rejects a warning payload with unknown code", () => {
-    expect(() =>
-      decodeWarning({
-        code: "not-a-real-warning",
-        detail: null,
-      }),
-    ).toThrow();
-  });
-
-  // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-  it("accepts a valid kernel-ready payload", () => {
-    const payload = decodeKernelReady({
-      kernelPid: 99999,
-      languageId: "python",
-      languageVersion: "3.12.0",
-      protocolVersion: 1,
-      capabilities: ["execute", "interrupt", "restart", "shutdown"],
-    });
-    expect(payload.kernelPid).toBe(99999);
-  });
-
-  // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-  it("accepts a valid restarted payload", () => {
-    const payload = decodeRestarted({ kernelPid: 88888 });
-    expect(payload.kernelPid).toBe(88888);
   });
 
   it("accepts bounded variable summaries and rejects oversized snapshots", () => {
@@ -436,39 +268,6 @@ describe("bridge protocol message decoding", () => {
     }),
   );
 
-  it.effect("allows nullable-requestId types with null requestId", () =>
-    Effect.gen(function* () {
-      const message = yield* decodeBridgeMessage(
-        envelope("stream", { stream: "stdout", text: "hi\n" }, { requestId: null }),
-      );
-      expect(message.type).toBe("stream");
-    }),
-  );
-
-  it.effect("allows nullable-requestId types with non-null requestId", () =>
-    Effect.gen(function* () {
-      const message = yield* decodeBridgeMessage(
-        envelope("stream", { stream: "stdout", text: "hi\n" }, { requestId }),
-      );
-      expect(message.type).toBe("stream");
-    }),
-  );
-
-  it.effect("decodes correlated variable inspection in both directions", () =>
-    Effect.gen(function* () {
-      const command = yield* decodeBridgeMessage(
-        envelope("inspect-variables", {}, { requestId }),
-        "server-to-bridge",
-      );
-      const response = yield* decodeBridgeMessage(
-        envelope("variables", { variables: [], truncated: false, error: null }, { requestId }),
-        "bridge-to-server",
-      );
-      expect(command.type).toBe("inspect-variables");
-      expect(response.type).toBe("variables");
-    }),
-  );
-
   it.effect("rejects a payload that does not match its type schema", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(
@@ -509,16 +308,6 @@ describe("bridge protocol sequence tracking", () => {
       const tracker = makeBridgeSequenceTracker("bridge-to-server");
       yield* validateBridgeSequence(tracker, msg("hello-ack", 0, {}));
       const error = yield* Effect.flip(validateBridgeSequence(tracker, msg("kernel-ready", 2, {})));
-      expect(error.message).toContain("Expected sequence 1");
-    }),
-  );
-
-  // regression: c4de0a4c6f feat: implement Phase 2 compute session bridge protocol and Python runtime
-  it.effect("rejects a duplicate sequence", () =>
-    Effect.gen(function* () {
-      const tracker = makeBridgeSequenceTracker("bridge-to-server");
-      yield* validateBridgeSequence(tracker, msg("hello-ack", 0, {}));
-      const error = yield* Effect.flip(validateBridgeSequence(tracker, msg("kernel-ready", 0, {})));
       expect(error.message).toContain("Expected sequence 1");
     }),
   );

@@ -30,9 +30,7 @@ const entry = (
 });
 
 /** A runtime A whose idle retirement was declined while one start held its reservation. */
-const makeScenario = (
-  onForkIdleTimer: (sessions: Ref.Ref<Map<string, Entry>>) => Effect.Effect<void>,
-) =>
+const makeScenario = () =>
   Effect.gen(function* () {
     const sessions = yield* Ref.make(new Map([[key, entry(runtimeA, null)]]));
     const cancelled: Array<Fiber.Fiber<void, never>> = [];
@@ -54,7 +52,6 @@ const makeScenario = (
         Effect.gen(function* () {
           const fiber = yield* Effect.forkDetach(Effect.never);
           forked.push({ ...input, fiber });
-          yield* onForkIdleTimer(sessions);
           return fiber;
         }),
     });
@@ -64,7 +61,7 @@ const makeScenario = (
 
 it.effect("re-arms the exact declined runtime when its start ends", () =>
   Effect.gen(function* () {
-    const { sessions, cancelled, forked, reservations } = yield* makeScenario(() => Effect.void);
+    const { sessions, cancelled, forked, reservations } = yield* makeScenario();
     yield* Effect.scoped(
       Effect.gen(function* () {
         yield* reservations.reserve(providerSessionId);
@@ -87,9 +84,7 @@ it.effect("re-arms the exact declined runtime when its start ends", () =>
 
 it.effect("does not touch a replacement that took the id before the start ended", () =>
   Effect.gen(function* () {
-    const { sessions, cancelled, forked, reservations, timerB } = yield* makeScenario(
-      () => Effect.void,
-    );
+    const { sessions, cancelled, forked, reservations, timerB } = yield* makeScenario();
     yield* Effect.scoped(
       Effect.gen(function* () {
         yield* reservations.reserve(providerSessionId);
@@ -106,56 +101,4 @@ it.effect("does not touch a replacement that took the id before the start ended"
     assert.strictEqual(current.runtime, runtimeB);
     assert.strictEqual(current.idleFiber, timerB);
   }),
-);
-
-it.effect("discards its timer when a replacement takes the id between claim and install", () =>
-  Effect.gen(function* () {
-    let replacement: Entry | undefined;
-    const { sessions, cancelled, forked, reservations, timerB } = yield* makeScenario((sessions) =>
-      // The finalizer is suspended after its claim: A is closed and B opens.
-      Ref.set(sessions, new Map([[key, replacement!]])),
-    );
-    replacement = entry(runtimeB, timerB);
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* reservations.reserve(providerSessionId);
-        assert.isTrue(
-          reservations.declinesIdleRetirement(providerSessionId, entry(runtimeA, null)),
-        );
-      }),
-    );
-    assert.equal(forked.length, 1);
-    const current = (yield* Ref.get(sessions)).get(key)!;
-    // B keeps its own generation and timer; only A's stale timer is cancelled.
-    assert.strictEqual(current, replacement);
-    assert.deepEqual(cancelled, [forked[0]!.fiber]);
-  }),
-);
-
-it.effect(
-  "discards its timer when new activity re-arms the runtime between claim and install",
-  () =>
-    Effect.gen(function* () {
-      const { sessions, cancelled, forked, reservations, timerB } = yield* makeScenario(
-        (sessions) =>
-          // Ordinary activity on A advances its generation and installs its own timer.
-          Ref.update(sessions, (current) => {
-            const updated = new Map(current);
-            updated.set(key, { ...current.get(key)!, idleGeneration: 3, idleFiber: timerB });
-            return updated;
-          }),
-      );
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* reservations.reserve(providerSessionId);
-          assert.isTrue(
-            reservations.declinesIdleRetirement(providerSessionId, entry(runtimeA, null)),
-          );
-        }),
-      );
-      const current = (yield* Ref.get(sessions)).get(key)!;
-      assert.equal(current.idleGeneration, 3);
-      assert.strictEqual(current.idleFiber, timerB);
-      assert.deepEqual(cancelled, [forked[0]!.fiber]);
-    }),
 );

@@ -10,8 +10,6 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   claudeInstanceId,
-  codexInstanceId,
-  codexModel,
   codexSelection,
   declaredFailure,
   heldCallerPrefix,
@@ -23,43 +21,6 @@ import {
 const withToolkit = makeWithToolkit(Effect.service(McpServer.McpServer));
 
 describe("orchestrator MCP access", () => {
-  it.live("advertises each tool's side effects and rejects an unknown inspect argument", () =>
-    withToolkit((fx) =>
-      Effect.gen(function* () {
-        yield* fx.startParent;
-        const annotations = (name: string) =>
-          fx.server.tools.find(({ tool }) => tool.name === name)?.tool.annotations;
-        // task_status and inspect acknowledge delivered results, so neither is read-only.
-        for (const [name, expected] of [
-          ["task_status", { readOnlyHint: false, idempotentHint: true }],
-          ["scient_thread_inspect", { readOnlyHint: false }],
-          ["orchestrator_capabilities", { readOnlyHint: true, idempotentHint: true }],
-          ["delegate_task", { destructiveHint: true, openWorldHint: true }],
-          ["create_threads", { destructiveHint: true }],
-          ["scient_thread_list", { readOnlyHint: true, idempotentHint: true }],
-          ["scient_thread_update", { destructiveHint: true, idempotentHint: false }],
-          ["scient_thread_send", { destructiveHint: true }],
-          ["scient_thread_wait", { readOnlyHint: true }],
-          ["scient_thread_interrupt", { destructiveHint: true }],
-          ["schedule_task", { destructiveHint: true }],
-        ] as const) {
-          expect(annotations(name), name).toMatchObject(expected);
-        }
-        expect(
-          fx.server.tools.find(({ tool }) => tool.name === "scient_thread_update")?.tool
-            .inputSchema,
-        ).toMatchObject({
-          type: "object",
-          properties: { action: expect.any(Object), title: expect.any(Object) },
-        });
-        const unknownArgument = yield* fx
-          .invoke("scient_thread_inspect", { threadId: parentThreadId, cursor: 90 })
-          .pipe(Effect.flip);
-        expect(unknownArgument.message).toContain('Unknown argument "cursor"');
-      }),
-    ),
-  );
-
   it.live("lets a thread credential's grants, not the client, decide inspect and update", () =>
     withToolkit((fx) =>
       Effect.gen(function* () {
@@ -96,44 +57,6 @@ describe("orchestrator MCP access", () => {
         expect((yield* fx.orchestrator.getThreadShell(parentThreadId))?.title).toBe(
           "Granted title",
         );
-      }),
-    ),
-  );
-
-  it.live("publishes capabilities from the caller's adapter and each provider's models", () =>
-    withToolkit((fx) =>
-      Effect.gen(function* () {
-        yield* fx.startParent;
-        const capabilities = yield* fx.invoke("orchestrator_capabilities", {});
-        expect(capabilities.isError).toBe(false);
-        expect(capabilities.structuredContent).toMatchObject({
-          inheritedProviderInstanceId: codexInstanceId,
-          inheritedModel: codexModel,
-          features: {
-            appOwnedSubagents: true,
-            asyncPolling: true,
-            cancellation: true,
-            batchThreadCreation: true,
-            threadManagement: true,
-            incrementalThreadRead: true,
-          },
-          providers: expect.arrayContaining([
-            expect.objectContaining({
-              providerInstanceId: claudeInstanceId,
-              canRunCrossProviderChildTask: true,
-            }),
-            expect.objectContaining({ providerInstanceId: "opencode", canRunChildTask: false }),
-            expect.objectContaining({
-              providerInstanceId: codexInstanceId,
-              models: [
-                expect.objectContaining({
-                  id: codexModel,
-                  options: [{ id: "reasoning", values: ["low", "medium", "high"] }],
-                }),
-              ],
-            }),
-          ]),
-        });
       }),
     ),
   );

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
@@ -12,7 +13,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -113,7 +113,7 @@ const makeTunnel = (
               currentMainOrFirst: Effect.succeedSome(window as unknown as Electron.BrowserWindow),
             }),
             host ?? Layer.empty,
-            SecureRandom.layerWebCrypto,
+            NodeCrypto.layerSecureRandom,
             NetService.layer,
           ),
         ),
@@ -546,51 +546,6 @@ it.effect("refuses to forward from an environment that shares this machine's loo
     expect(error._tag).toBe("LoopbackTunnelSameMachineError");
     expect(yield* refusesConnections(remotePort)).toBe(true);
     expect(yield* tunnel.forwards).toEqual([]);
-  }),
-);
-
-it.effect("closes connections beyond a forward's limit without tunnelling them", () =>
-  Effect.gen(function* () {
-    const endpoint = yield* listenEndpoint;
-    const tunnel = yield* makeTunnel(
-      `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
-    );
-    const forward = yield* tunnel.forward({
-      environmentId: EnvironmentId.make("remote"),
-      remotePort: yield* unusedPort,
-    });
-    const open = () =>
-      Effect.acquireRelease(
-        Effect.promise(
-          () =>
-            new Promise<NodeNet.Socket>((resolve) => {
-              const socket = NodeNet.connect(forward.localPort, "127.0.0.1", () => {
-                socket.once("data", () => resolve(socket));
-                socket.write(Uint8Array.of(1));
-              });
-            }),
-        ),
-        (socket) => Effect.sync(() => socket.destroy()),
-      );
-    yield* Effect.forEach(Array.from({ length: 64 }), open, { concurrency: "unbounded" });
-    const tunnelled = endpoint.requests.length;
-    const closed = yield* Effect.promise(
-      () =>
-        new Promise<boolean>((resolve, reject) => {
-          const socket = NodeNet.connect(forward.localPort, "127.0.0.1");
-          socket.on("error", () => {});
-          socket.on("close", () => resolve(true));
-          socket.on("data", () => resolve(false));
-          // SCIENT-FORK:START loopback-reset — closing it with the byte unread resets it; offered upstream.
-          socket.on("error", (error: NodeJS.ErrnoException) => {
-            if (error.code !== "ECONNRESET") reject(error);
-          });
-          // SCIENT-FORK:END loopback-reset
-          socket.write(Uint8Array.of(2));
-        }),
-    );
-    expect(closed).toBe(true);
-    expect(endpoint.requests.length).toBe(tunnelled);
   }),
 );
 

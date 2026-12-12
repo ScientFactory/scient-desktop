@@ -52,30 +52,21 @@ const aliases: readonly [string, string][] = [
 ];
 
 export function defaultMathBindings(mac: boolean): readonly MathBinding[] {
-  const prefix = mac ? "ctrl+m" : "alt+m";
+  // The portable prefix is also available on macOS, where Cmd+M may be reserved by the host.
+  const prefixes = mac ? ["ctrl+m", "alt+m"] : ["alt+m"];
   return [
     { keys: "mod+m", command: "math.inline" },
     { keys: "alt+=", command: "math.inline" },
     { keys: "mod+shift+m", command: "math.display" },
     { keys: "alt+i s", command: "math.palette" },
-    ...MATH_COMMANDS.flatMap((command) =>
-      (command.lyx ?? []).map((sequence) => ({
-        keys: `${prefix} ${sequence}`,
-        command: command.id,
-      })),
-    ),
-    ...aliases.map(([sequence, command]) => ({ keys: `${prefix} ${sequence}`, command })),
-    // The portable prefix is also available on macOS, where Cmd+M may be reserved by the host.
-    ...(mac
-      ? [
-          ...MATH_COMMANDS.flatMap((command) =>
-            (command.lyx ?? []).map((sequence) => ({
-              keys: `alt+m ${sequence}`,
-              command: command.id,
-            })),
-          ),
-          ...aliases.map(([sequence, command]) => ({ keys: `alt+m ${sequence}`, command })),
-        ]
-      : []),
+    ...prefixes.flatMap((prefix) => [
+      ...MATH_COMMANDS.flatMap((command) =>
+        (command.lyx ?? []).map((sequence) => ({
+          keys: `${prefix} ${sequence}`,
+          command: command.id,
+        })),
+      ),
+      ...aliases.map(([sequence, command]) => ({ keys: `${prefix} ${sequence}`, command })),
+    ]),
   ];
 }

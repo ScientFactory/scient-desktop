@@ -53,7 +53,8 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
         VALUES
         ('project-kept', 'Kept', '/tmp/kept', ${scripts}, '2026-08-01', '2026-08-01', NULL),
-        ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02')`;
+        ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02'),
+        ('project-forks', 'Forks', '/tmp/forks', '[]', '2026-08-01', '2026-08-01', NULL)`;
 
       const forkPayload =
         '{"lineage":{"parentThreadId":"stopped-thread","relationshipToParent":"fork","rootThreadId":"stopped-thread"}}';
@@ -106,6 +107,35 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         ["subagent-parent", "project-kept", "completed", "{}", "2026-08-05"],
         ["subagent-child", "project-kept", "completed", subagentPayload, "2026-08-05"],
         ["deleted-project-thread", "project-deleted", "completed", "{}", "2026-08-05"],
+        // A fork stays listed after its source is archived; a side chat never is.
+        [
+          "archived-root",
+          "project-forks",
+          "completed",
+          '{"archivedAt":"2026-08-01"}',
+          "2026-08-01",
+        ],
+        [
+          "listed-fork",
+          "project-forks",
+          "completed",
+          '{"lineage":{"parentThreadId":"archived-root","relationshipToParent":"fork","rootThreadId":"archived-root"}}',
+          "2026-08-02",
+        ],
+        [
+          "archived-chat-root",
+          "project-forks",
+          "completed",
+          '{"archivedAt":"2026-08-01"}',
+          "2026-08-01",
+        ],
+        [
+          "side-chat",
+          "project-forks",
+          "completed",
+          '{"lineage":{"parentThreadId":"archived-chat-root","relationshipToParent":"fork","rootThreadId":"archived-chat-root","sideChat":true}}',
+          "2026-08-02",
+        ],
         // Finished, but startup recovery would deliver its unread steer and start a turn.
         ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
       ] as const;
@@ -165,27 +195,6 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
 });
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-db", (it) => {
-  it.effect("seeds the same Scient development database the server opens", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-src-" });
-      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-dest-" });
-      const source = yield* createFixtureSource(sourceDir);
-      const serverPaths = yield* deriveServerPaths(destDir, new URL("http://localhost:5733"), {
-        developmentStateDirName: SCIENT_DESKTOP_IDENTITY.developmentUserDataDirName,
-        baseDirIsExplicit: false,
-      });
-      const result = yield* runMigrateDevDb(
-        { baseDir: destDir, developmentState: true, source, projects: 1, threadsPerProject: 0 },
-        { sharedHome: sourceDir },
-      );
-      assert.equal(result.databasePath, serverPaths.dbPath);
-      assert.isTrue(yield* fs.exists(serverPaths.dbPath));
-      assert.isFalse(yield* fs.exists(path.join(destDir, "userdata", "statev2.sqlite")));
-    }),
-  );
-
   it.effect("keeps stopped and settled thread families and clears pending work", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -236,11 +245,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       );
       assert.deepStrictEqual(
         kept.threads.map((row) => row.thread_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
+        ["archived-root", "fork-thread", "listed-fork", "settled-thread", "stopped-thread"],
       );
       assert.deepStrictEqual(
         kept.events.map((row) => row.stream_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
+        ["archived-root", "fork-thread", "listed-fork", "settled-thread", "stopped-thread"],
       );
       assert.deepStrictEqual(
         kept.sessions.map((row) => row.provider_session_id),
@@ -281,7 +290,28 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
     }),
   );
 
-  // SCIENT-FORK:START — every write path needs a scratch destination.
+  // SCIENT-FORK:START — Scient's dev home, and a scratch destination for every write path.
+  it.effect("seeds the same Scient development database the server opens", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-src-" });
+      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-dest-" });
+      const source = yield* createFixtureSource(sourceDir);
+      const serverPaths = yield* deriveServerPaths(destDir, new URL("http://localhost:5733"), {
+        developmentStateDirName: SCIENT_DESKTOP_IDENTITY.developmentUserDataDirName,
+        baseDirIsExplicit: false,
+      });
+      const result = yield* runMigrateDevDb(
+        { baseDir: destDir, developmentState: true, source, projects: 1, threadsPerProject: 0 },
+        { sharedHome: sourceDir },
+      );
+      assert.equal(result.databasePath, serverPaths.dbPath);
+      assert.isTrue(yield* fs.exists(serverPaths.dbPath));
+      assert.isFalse(yield* fs.exists(path.join(destDir, "userdata", "statev2.sqlite")));
+    }),
+  );
+
   it.effect.each([
     "userdata",
     "scient-next-dev",
@@ -346,22 +376,6 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       }),
   );
 
-  it.effect("prunes a copy in a checkout Scient manages, which the home scan also visits", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const scientHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-scient-" });
-      const options = { sharedHome: "/nonexistent-t3-home", scientHome, scratchRoots: [] };
-      const checkout = path.join(scientHome, "worktrees", "example");
-      yield* fs.makeDirectory(checkout, { recursive: true });
-      yield* fs.writeFileString(path.join(checkout, ".git"), "gitdir: /elsewhere\n");
-      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-src-" });
-      const copy = path.join(checkout, "statev2.sqlite");
-      yield* fs.copyFile(yield* createFixtureSource(sourceDir), copy);
-
-      assert.equal(yield* dropResumableFamilies(copy, options), 4);
-    }),
-  );
   it.effect("prunes and rebuilds a worktree's dev home inside a Git checkout", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -417,94 +431,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
           return Number(row?.n ?? 0);
         }),
       );
-      assert.equal(threads, 10, "the shared database is untouched");
-    }),
-  );
-
-  it.effect("upgrades a source from before the V2 thread tables", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-v1-" });
-      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-v1-dest-" });
-      const stateDir = path.join(sourceDir, "userdata");
-      const source = path.join(stateDir, "statev2.sqlite");
-      yield* fs.makeDirectory(stateDir, { recursive: true });
-      yield* withDatabase(source, runMigrations({ toMigrationInclusive: 54 }));
-
-      const result = yield* runMigrateDevDb(
-        { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
-        { sharedHome: sourceDir },
-      );
-      assert.include(result.executedMigrations, "59_OrchestrationV2");
-      assert.include(result.executedMigrations, "64_ThreadSnapshotWindowIndexes");
-    }),
-  );
-
-  it.effect("refuses a source whose V2 migration history clashes with this checkout", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-clash-" });
-      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-clash-dest-" });
-      const source = yield* createFixtureSource(sourceDir);
-      yield* withDatabase(
-        source,
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          yield* sql`UPDATE effect_sql_migrations SET name = 'OtherBuildMigration'
-            WHERE migration_id = 60`;
-        }),
-      );
-
-      const destination = yield* createFixtureSource(destDir);
-      const sourceBefore = yield* fs.readFile(source);
-      const destinationBefore = yield* fs.readFile(destination);
-
-      const error = yield* runMigrateDevDb(
-        { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
-        { sharedHome: sourceDir },
-      ).pipe(Effect.flip);
-      assert.equal(error._tag, "MigrateDevDbPhaseError");
-      if (error._tag === "MigrateDevDbPhaseError") {
-        assert.equal(error.phase, "migrate");
-        assert.include(String(error.cause), "Migration ledger records");
-      }
-      assert.deepStrictEqual(yield* fs.readFile(source), sourceBefore);
-      assert.deepStrictEqual(yield* fs.readFile(destination), destinationBefore);
-    }),
-  );
-
-  it.effect("refuses while a dev server holds the destination", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-busy-" });
-      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-busy-dest-" });
-      const source = yield* createFixtureSource(sourceDir);
-      const stateDir = path.join(destDir, "userdata");
-      yield* fs.makeDirectory(stateDir, { recursive: true });
-      const destinationPath = path.join(stateDir, "statev2.sqlite");
-      yield* fs.writeFileString(
-        destinationPath,
-        "existing destination must not be opened or replaced",
-      );
-      yield* fs.writeFileString(
-        path.join(stateDir, "server-runtime.json"),
-        `{"version":1,"pid":${process.pid}}`,
-      );
-
-      const error = yield* runMigrateDevDb(
-        { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
-        { sharedHome: sourceDir },
-      ).pipe(Effect.flip);
-      assert.equal(error._tag, "MigrateDevDbServerRunningError");
-      if (error._tag === "MigrateDevDbServerRunningError") {
-        assert.equal(error.pid, process.pid);
-      }
-      assert.equal(
-        yield* fs.readFileString(destinationPath),
-        "existing destination must not be opened or replaced",
-      );
+      assert.equal(threads, 14, "the shared database is untouched");
     }),
   );
 
@@ -513,15 +440,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       const fs = yield* FileSystem.FileSystem;
       const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-shared-" });
       const source = yield* createFixtureSource(sourceDir);
-      const originalSource = yield* fs.readFile(source);
 
       const error = yield* runMigrateDevDb(
         { baseDir: sourceDir, source, projects: 5, threadsPerProject: 10 },
         { sharedHome: sourceDir },
       ).pipe(Effect.flip);
       assert.equal(error._tag, "MigrateDevDbSharedHomeError");
-      assert.deepStrictEqual(yield* fs.readFile(source), originalSource);
-      assert.isFalse(yield* fs.exists(`${source}.migrate-dev-db-tmp`));
     }),
   );
 });

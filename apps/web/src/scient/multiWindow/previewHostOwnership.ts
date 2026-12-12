@@ -29,7 +29,7 @@ export function consumePreviewTakeover(tabId: string): boolean {
 }
 
 /** How long a window the person is not using leaves a new tab to the window they are using. */
-export const BACKGROUND_FIRST_CLAIM_DELAY_MS = 500;
+const BACKGROUND_FIRST_CLAIM_DELAY_MS = 500;
 
 const hostLockName = (tabId: string) => `scient-preview-tab-host:${tabId}`;
 const shownLockName = (tabId: string) => `scient-preview-tab-shown:${tabId}`;

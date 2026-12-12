@@ -35,7 +35,6 @@ describe("source import continuation", () => {
     const progress: ScientSourceImportOperation[] = [];
     const result = await continueSourceImport({
       environmentId,
-      root: "/project",
       operation: next,
       advance: async () => {
         const pending = next.items.findIndex((item) => item.state === "pending");
@@ -69,13 +68,11 @@ describe("source import continuation", () => {
 
     const first = continueSourceImport({
       environmentId,
-      root: "/project",
       operation: initial,
       advance,
     });
     const second = continueSourceImport({
       environmentId,
-      root: "/project",
       operation: initial,
       advance,
     });
@@ -89,7 +86,6 @@ describe("source import continuation", () => {
     let calls = 0;
     const result = await continueSourceImport({
       environmentId,
-      root: "/project",
       operation: operation("listener", ["pending", "pending"]),
       advance: async () => {
         calls += 1;
@@ -112,7 +108,6 @@ describe("source import continuation", () => {
     const initial = operation("cancel", ["pending", "pending"]);
     const result = await continueSourceImport({
       environmentId,
-      root: "/project",
       operation: initial,
       advance: async () => {
         calls += 1;
@@ -136,7 +131,6 @@ describe("source import continuation", () => {
     await expect(
       continueSourceImport({
         environmentId,
-        root: "/project",
         operation: initial,
         advance: async () => {
           calls += 1;

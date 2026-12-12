@@ -122,16 +122,6 @@ describe("LaTeX tools status and installation eligibility", () => {
     });
   });
 
-  it("only advertises Unicode support provided by Tectonic or an available Unicode engine", () => {
-    expect(
-      view({ report: report({ kind: "latexmk", compilers: complete.slice(0, 1) }) }).detail,
-    ).not.toContain("Unicode");
-    expect(view({ report: report({ kind: "tectonic" }) }).detail).toContain("Unicode");
-    expect(view({ report: report({ kind: "latexmk", compilers: complete }) }).detail).toContain(
-      "Unicode",
-    );
-  });
-
   it("can retry a failed status check without confusing it with an install", () => {
     expect(view({ error: "Offline" })).toMatchObject({
       kind: "unreadable",

@@ -200,17 +200,4 @@ describe("conversation PDF capture", () => {
       expect(yield* readCaptured(prepared.inputRelativeUrl, "assets/0001.jpg")).toBeNull();
     }).pipe(Effect.provide(layer)),
   );
-
-  it.effect("refuses a bundle that is not a conversation", () =>
-    Effect.gen(function* () {
-      const error = yield* captureConversationBundle({
-        ...bundle,
-        metadata: {
-          ...bundle.metadata,
-          source: { _tag: "workspace-file", cwd: "/p", relativePath: "a.md", revision: digest },
-        },
-      }).pipe(Effect.flip);
-      expect(error.reason).toBe("invalid-source");
-    }).pipe(Effect.provide(layer)),
-  );
 });

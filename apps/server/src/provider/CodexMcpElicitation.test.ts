@@ -94,7 +94,9 @@ describe("Codex MCP elicitation approvals", () => {
       threadId: "provider-thread-1",
       turnId: "turn-1",
       elicitationId: "sign-in-1",
-      url: "https://example.com/authorize",
+      // SCIENT-FORK:START — a safe link is accepted; one that is not https or loopback is not.
+      url: "http://example.com/authorize",
+      // SCIENT-FORK:END
     } satisfies EffectCodexSchema.McpServerElicitationRequestParams;
 
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(urlRequest, "accept"), {

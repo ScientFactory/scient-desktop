@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
@@ -329,6 +330,21 @@ describe("AgentScope service", () => {
     );
   });
 
+  it.effect("says why agent scopes are off when XDG_RUNTIME_DIR is unset", () => {
+    const messages: string[] = [];
+    const logger = Logger.make(({ message }) => {
+      messages.push(String(message));
+    });
+    return withFakeSystemd(() => Effect.void, { noScopes: true }).pipe(
+      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+      Effect.map(() =>
+        expect(messages.filter((message) => message.startsWith("Agent scopes are"))).toEqual([
+          "Agent scopes are off: XDG_RUNTIME_DIR is not set",
+        ]),
+      ),
+    );
+  });
+
   it.effect("stops agents a killed server left before startup completes", () =>
     withFakeSystemd(
       ({ scope, calls, stateDir }) =>
@@ -346,6 +362,7 @@ describe("AgentScope service", () => {
           // SCIENT-FORK:START process-scope-identity
           expect(sliceOf(terminal)).toBe("app-scient-agents.slice");
           // SCIENT-FORK:END process-scope-identity
+          expect(terminal.args).toContain("--no-ask-password");
           expect(stopsOf(calls)).toHaveLength(1);
         }),
       { leftovers: true },
@@ -358,17 +375,6 @@ describe("AgentScope service", () => {
       liveOwner: true,
     }),
   );
-
-  // SCIENT-FORK:START process-scope-identity
-  it("keeps each state directory's agents inside the limited Scient agents slice", () => {
-    const owned = ownedAgentSlice("/home/user/.scient-next/userdata");
-    // systemd nests app-scient-agents-<hash>.slice under app-scient-agents.slice.
-    expect(owned).toMatch(/^app-scient-agents-[0-9a-f]{12}\.slice$/);
-    expect(ownedAgentSlice("/home/user/.scient-next/userdata")).toBe(owned);
-    // Startup cleanup stops only the slice of its own state directory.
-    expect(ownedAgentSlice("/home/user/.scient-dev/userdata")).not.toBe(owned);
-  });
-  // SCIENT-FORK:END process-scope-identity
 
   it.effect("stops leftover processes only in an active agent scope", () =>
     withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>

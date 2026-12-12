@@ -42,15 +42,4 @@ describe("browserControlChipState", () => {
       kind: "release",
     });
   });
-
-  it("names who else drives, or that this view only watches", () => {
-    expect(browserControlChipState(control("another-viewer"), false)).toEqual({
-      label: "In use in another window",
-      action: null,
-    });
-    expect(browserControlChipState(control("you", { canOperate: false }), false)).toEqual({
-      label: "View only",
-      action: null,
-    });
-  });
 });

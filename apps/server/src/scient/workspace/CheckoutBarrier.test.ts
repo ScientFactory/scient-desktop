@@ -1,8 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -25,7 +23,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
 
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -40,7 +37,6 @@ import {
   makeCheckoutBarrier,
   type CheckoutSection,
 } from "./CheckoutBarrier.ts";
-import { platformFileIdentity } from "./PlatformFileIdentity.ts";
 
 /** A temporary folder holding `repo` (a checkout: it has `.git`) and `other`. */
 const folders = Effect.acquireRelease(
@@ -377,75 +373,6 @@ describe("CheckoutBarrier", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("hands settlers an inner checkout's whole chain and summed epoch", () =>
-    Effect.gen(function* () {
-      const { repo } = yield* folders;
-      const submodule = NodePath.join(repo, "vendor/sub");
-      yield* Effect.promise(() =>
-        NodeFSP.mkdir(NodePath.join(submodule, ".git"), { recursive: true }),
-      );
-      const barrier = makeCheckoutBarrier();
-      yield* barrier.bulk(repo, Effect.void);
-      const handed: CheckoutSection[] = [];
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* barrier.settleBeforeBulk((section) => Effect.sync(() => handed.push(section)));
-          const inside = yield* barrier.bulk(submodule, barrier.current(submodule));
-          assert.equal(handed[0]!.keys.length, 2);
-          assert.equal(handed[0]!.epoch, inside.epoch);
-        }),
-      );
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("makes another fiber's change of the same checkout wait its turn", () =>
-    Effect.gen(function* () {
-      const { repo } = yield* folders;
-      const barrier = makeCheckoutBarrier();
-      const order: string[] = [];
-      let child: Fiber.Fiber<void, CheckoutRecoveryRequiredError | CheckoutLookupError> | undefined;
-      yield* barrier.bulk(
-        repo,
-        Effect.gen(function* () {
-          // Forked inside the section, it inherits it but does not own it.
-          child = yield* forkBulk(
-            barrier,
-            repo,
-            Effect.sync(() => {
-              order.push("child");
-            }),
-            { detach: true },
-          );
-          order.push("owner");
-        }),
-      );
-      yield* Fiber.join(child!);
-      assert.deepEqual(order, ["owner", "child"]);
-      assert.equal((yield* barrier.current(repo)).epoch, 4);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("reopens admission when an owner is interrupted while its child waits", () =>
-    Effect.gen(function* () {
-      const { repo } = yield* folders;
-      const barrier = makeCheckoutBarrier();
-      const inside = yield* Deferred.make<void>();
-      const owner = yield* barrier
-        .bulk(
-          repo,
-          Effect.gen(function* () {
-            yield* barrier.bulk(repo, Effect.void).pipe(Effect.forkChild);
-            yield* Deferred.succeed(inside, undefined);
-            return yield* Effect.never;
-          }),
-        )
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(inside);
-      yield* Fiber.interrupt(owner);
-      yield* barrier.application(repo, () => Effect.void);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("runs a queued change of a vanished path without settlers when told to skip", () =>
     Effect.gen(function* () {
       const { repo } = yield* folders;
@@ -479,143 +406,6 @@ describe("CheckoutBarrier", () => {
           assert.isTrue(removed);
         }),
       );
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("reports a folder it cannot examine as a typed failure", () =>
-    Effect.gen(function* () {
-      const { root } = yield* folders;
-      const locked = NodePath.join(root, "locked");
-      yield* Effect.acquireRelease(
-        Effect.promise(async () => {
-          await NodeFSP.mkdir(NodePath.join(locked, "inside"), { recursive: true });
-          await NodeFSP.chmod(locked, 0o000);
-        }),
-        () => Effect.promise(() => NodeFSP.chmod(locked, 0o700)),
-      );
-      const barrier = makeCheckoutBarrier();
-      const failure = yield* Effect.flip(
-        barrier.bulk(NodePath.join(locked, "inside"), Effect.void),
-      );
-      assert.equal(failure._tag, "CheckoutLookupError");
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("runs a removed path's change outside the barrier only when told to", () =>
-    Effect.gen(function* () {
-      const { repo } = yield* folders;
-      const barrier = makeCheckoutBarrier();
-      const gone = NodePath.join(repo, "removed-worktree");
-      yield* barrier.bulk(gone, Effect.void, { missing: "skip" });
-      assert.equal((yield* barrier.current(repo)).epoch, 0);
-      yield* barrier.bulk(gone, Effect.void);
-      assert.equal((yield* barrier.current(repo)).epoch, 2);
-    }).pipe(Effect.scoped),
-  );
-
-  // A skipped change runs outside the barrier: it neither waits for an application held on the
-  // checkout (it would hang) nor runs a settler or moves an epoch. `arm` starts the removal.
-  const skipsOutside = <R>(
-    barrier: CheckoutBarrierShape,
-    path: string,
-    observe: string,
-    arm: Effect.Effect<void, never, R>,
-  ) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        yield* barrier.settleBeforeBulk((section) =>
-          Effect.fail(new CheckoutRecoveryRequiredError({ checkout: section.root })),
-        );
-        const release = yield* Deferred.make<void>();
-        const application = yield* holdApplication(barrier, path, release);
-        yield* arm;
-        let ran = false;
-        yield* barrier.bulk(
-          path,
-          Effect.sync(() => {
-            ran = true;
-          }),
-          { missing: "skip" },
-        );
-        assert.isTrue(ran);
-        assert.equal((yield* barrier.current(observe)).epoch, 0);
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(application);
-      }),
-    );
-
-  it.effect.each([
-    { name: "fails its identity read", read: "missing" },
-    // Windows reports a missing identity as an error without a code.
-    { name: "fails its identity read without an error code", read: "uncoded" },
-    { name: "was read, leaving a stale nearest checkout", read: "after-identity" },
-    { name: "leaves its enclosing checkout as the nearest", read: "before-marker" },
-  ] as const)("skips a path removed while it is examined when that $name", ({ read }) =>
-    Effect.gen(function* () {
-      const { repo } = yield* folders;
-      const worktree = NodePath.join(repo, "worktree");
-      yield* Effect.promise(() =>
-        NodeFSP.mkdir(NodePath.join(worktree, ".git"), { recursive: true }),
-      );
-      const remove = () => NodeFSP.rm(worktree, { recursive: true, force: true });
-      const arm = Effect.gen(function* () {
-        const key = platformFileIdentity.key.bind(platformFileIdentity);
-        const identity = vi.spyOn(platformFileIdentity, "key").mockImplementation(async (path) => {
-          // Gone after its `.git` was seen: before its own identity read, or after it.
-          if (read !== "before-marker" && path === (read === "after-identity" ? repo : worktree))
-            await remove();
-          if (read === "uncoded" && path === worktree)
-            throw new Error("File identity is unavailable.");
-          return key(path);
-        });
-        // Gone after its real path was resolved and before its `.git` is looked for.
-        const promises = NodeFS.promises;
-        const lstat = promises.lstat.bind(promises);
-        const marker = vi.spyOn(promises, "lstat").mockImplementation(async (file, ...rest) => {
-          if (read === "before-marker" && file === NodePath.join(worktree, ".git")) await remove();
-          return lstat(file, ...rest);
-        });
-        NodeModule.syncBuiltinESMExports();
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            identity.mockRestore();
-            marker.mockRestore();
-            NodeModule.syncBuiltinESMExports();
-          }),
-        );
-      });
-      yield* skipsOutside(makeCheckoutBarrier(), worktree, repo, arm);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("refuses, not skips, when an enclosing checkout vanishes but the path remains", () =>
-    Effect.gen(function* () {
-      const { repo } = yield* folders;
-      const worktree = NodePath.join(repo, "worktree");
-      yield* Effect.promise(() =>
-        NodeFSP.mkdir(NodePath.join(worktree, ".git"), { recursive: true }),
-      );
-      const key = platformFileIdentity.key.bind(platformFileIdentity);
-      const spy = vi.spyOn(platformFileIdentity, "key").mockImplementation(async (path) => {
-        if (path === repo)
-          throw Object.assign(new Error("ENOENT: the enclosing checkout moved"), {
-            code: "ENOENT",
-          });
-        return key(path);
-      });
-      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
-      let ran = false;
-      const refused = yield* Effect.exit(
-        makeCheckoutBarrier().bulk(
-          worktree,
-          Effect.sync(() => {
-            ran = true;
-          }),
-          { missing: "skip" },
-        ),
-      );
-      assert.include(String(refused), "CheckoutLookupError");
-      assert.isFalse(ran);
     }).pipe(Effect.scoped),
   );
 

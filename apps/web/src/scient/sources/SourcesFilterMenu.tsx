@@ -39,6 +39,7 @@ import {
 } from "../../components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { ScientTooltip } from "../presentation/ScientTooltip";
+import { readingArrowKey } from "../bidi/readingArrowKey";
 import { collectionIndent, orderedCollections } from "./collectionTree";
 import { LIBRARY_LABELS } from "./libraryLabels";
 import { SCIENT_SOURCE_STUDY_DESIGN_LABELS, SCIENT_SOURCE_TYPE_LABELS } from "./sourceLabels";
@@ -278,10 +279,12 @@ export function SourcesFilterMenu(props: {
                         value={collection.collectionId}
                         aria-expanded={hasChildren ? open : undefined}
                         onKeyDown={(event) => {
-                          // Right unfolds and Left folds; a folded row leaves Left to the menu.
-                          const unfolds = event.key === "ArrowRight";
+                          // The reading-forward arrow unfolds and the backward one folds; a folded
+                          // row leaves the backward arrow to the menu.
+                          const key = readingArrowKey(event.key, event.currentTarget);
+                          const unfolds = key === "ArrowRight";
                           if (!hasChildren || unfolds === open) return;
-                          if (!unfolds && event.key !== "ArrowLeft") return;
+                          if (!unfolds && key !== "ArrowLeft") return;
                           event.preventDefault();
                           event.stopPropagation();
                           fold(collection.collectionId, unfolds);

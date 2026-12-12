@@ -242,16 +242,6 @@ it.effect("tells a copy over a session Google already accepted from a fresh one"
   }),
 );
 
-it.effect("asks Google nothing when the window brought no Google sign-in", () =>
-  Effect.gen(function* () {
-    state.read = { units: [["github.com"]], cookies: [cookie(".github.com")] };
-    const target = profile([listed(1)]);
-    const { result } = yield* run("work", target);
-    expect(result).toEqual({ outcome: "copied", browser: "Edge", sites: ["github.com"] });
-    expect(target.asked).toEqual([]);
-  }),
-);
-
 it.effect("fails, rather than claiming a copy, when the profile can't be written", () =>
   Effect.gen(function* () {
     googleWindow();

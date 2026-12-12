@@ -17,7 +17,9 @@ import * as DesktopManagedPolicy from "./DesktopManagedPolicy.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopPrimaryPaste from "./DesktopPrimaryPaste.ts";
+import * as DesktopClockFormat from "./DesktopClockFormat.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
+import * as DesktopCustomFrontend from "./DesktopCustomFrontend.ts";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.ts";
@@ -74,6 +76,9 @@ vi.mock("../scient/conversationImport/openedConversationFiles.ts", () => ({
   captureConversationFileOpens: () => {},
   installConversationFileOpening: Effect.void,
 }));
+
+// One identity, so the recorded protocol registrations compare equal.
+const noCustomFrontend = () => undefined;
 
 const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
   Effect.gen(function* () {
@@ -210,6 +215,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       // SCIENT-FORK:START — the keep-awake IPC handler needs its service.
       Layer.mock(DesktopKeepAwake.DesktopKeepAwake, {}),
       Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
+      Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
       Layer.mock(DesktopBackgroundRunning.DesktopBackgroundRunning, { start: Effect.void }),
       // SCIENT-FORK:END
       Layer.mock(DesktopAppActivation.DesktopAppActivation, { start: Effect.void }),
@@ -217,6 +223,10 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.mock(DesktopWslBackend.DesktopWslBackend, { reconcile: Effect.void }),
       Layer.mock(DesktopShellEnvironment.DesktopShellEnvironment, {
         installIntoProcess: Effect.succeed(true),
+      }),
+      Layer.mock(DesktopCustomFrontend.DesktopCustomFrontend, {
+        current: noCustomFrontend,
+        start: Effect.void,
       }),
       Layer.mock(DesktopLifecycle.DesktopLifecycle, { register: Effect.void }),
       Layer.mock(DesktopClerk.DesktopClerk, {
@@ -297,21 +307,22 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
     };
   });
 
-const assertSuccessfulStartup = (result: Effect.Success<ReturnType<typeof runStartup>>) => {
-  assert.isTrue(Exit.isSuccess(result.exit));
-  assert.deepEqual(result.fatalErrors, []);
-  assert.equal(result.quitCalls, 0);
-  assert.equal(result.backendStarts, 1);
-};
-
 const assertBuiltAssets = (result: Effect.Success<ReturnType<typeof runStartup>>) => {
   assert.deepEqual(result.registrations, [
     {
+      custom: noCustomFrontend,
       scheme: ElectronProtocol.getDesktopScheme(result.environment.isDevelopment),
       assetDirectory: result.environment.clientAssetsDir,
       clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
     },
   ]);
+};
+
+const assertSuccessfulStartup = (result: Effect.Success<ReturnType<typeof runStartup>>) => {
+  assert.isTrue(Exit.isSuccess(result.exit));
+  assert.deepEqual(result.fatalErrors, []);
+  assert.equal(result.quitCalls, 0);
+  assert.equal(result.backendStarts, 1);
 };
 
 describe("DesktopApp bootstrap renderer and backend selection", () => {
@@ -335,17 +346,6 @@ describe("DesktopApp bootstrap renderer and backend selection", () => {
     }),
   );
 
-  it.effect("uses a configured port for an unpackaged built client without scanning", () =>
-    Effect.gen(function* () {
-      const result = yield* runStartup({ T3CODE_PORT: "4949" });
-      assertSuccessfulStartup(result);
-      assertBuiltAssets(result);
-      assert.isTrue(result.environment.isDevelopment);
-      assert.deepEqual(result.probes, []);
-      assert.deepEqual(result.configuredPorts, [4949]);
-    }),
-  );
-
   it.effect("keeps Vite forwarding and its matching explicit backend port", () =>
     Effect.gen(function* () {
       const result = yield* runStartup({
@@ -355,6 +355,7 @@ describe("DesktopApp bootstrap renderer and backend selection", () => {
       assertSuccessfulStartup(result);
       assert.deepEqual(result.registrations, [
         {
+          custom: noCustomFrontend,
           scheme: ElectronProtocol.getDesktopScheme(true),
           targetOrigin: new URL("http://localhost:5173"),
           clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,

@@ -25,7 +25,7 @@ export const UnreadAnswerBadge = Schema.Struct({
 });
 
 /** Shows the count on the macOS Dock, the Windows taskbar button, or a Linux launcher. */
-export function applyUnreadAnswerBadge(
+function applyUnreadAnswerBadge(
   platform: NodeJS.Platform,
   window: Electron.BrowserWindow | null,
   { count, image }: typeof UnreadAnswerBadge.Type,

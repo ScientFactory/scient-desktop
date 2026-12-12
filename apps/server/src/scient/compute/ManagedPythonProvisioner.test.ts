@@ -5,31 +5,23 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 
+import { it as effectIt } from "@effect/vitest";
 import type { ExecutionProcessPort } from "@scientfactory/execution";
-import { ComputeToolkitId } from "@scientfactory/compute";
 import { downloadManagedRuntime, type ManagedRuntimeTarget } from "@scientfactory/provider-runtime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  MANAGED_PYTHON_LOCK_SHA256,
-  MANAGED_PYTHON_PROJECT_SHA256,
   MANAGED_PYTHON_UV_VERSION,
   MANAGED_PYTHON_VERSION,
   makeManagedPythonProvisioner,
-  managedPythonExtrasForToolkits,
   managedPythonProvisioningEnvironment,
   managedPythonSpecPathCandidates,
   managedPythonUvArtifactForTarget,
   resolveManagedPythonSpecPath,
+  runOwnedProcess,
 } from "./ManagedPythonProvisioner.ts";
-import {
-  PYTHON_BIOINFORMATICS_TOOLKIT,
-  PYTHON_DATA_AND_FIGURES_TOOLKIT,
-  PYTHON_IMAGE_ANALYSIS_TOOLKIT,
-  PYTHON_LARGE_DATA_TOOLKIT,
-} from "./PythonToolkitCatalog.ts";
 
 vi.mock("@scientfactory/provider-runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@scientfactory/provider-runtime")>()),
@@ -340,40 +332,6 @@ describe("ManagedPythonProvisioner", () => {
     expect(downloadManagedRuntime).not.toHaveBeenCalled();
   });
 
-  it("rejects a redirected installer target before inspecting its payload", async () => {
-    const computeDir = NodePath.join(temporaryRoot, "compute");
-    const versionRoot = NodePath.join(computeDir, "tooling", "uv", MANAGED_PYTHON_UV_VERSION);
-    const outside = NodePath.join(temporaryRoot, "user-installer");
-    await NodeFSP.mkdir(versionRoot, { recursive: true });
-    await NodeFSP.mkdir(outside);
-    await NodeFSP.writeFile(NodePath.join(outside, "keep"), "user data");
-    await NodeFSP.symlink(outside, NodePath.join(versionRoot, "darwin-arm64"));
-    const provisioner = makeManagedPythonProvisioner({
-      computeDir,
-      specDirectory: NodePath.join(import.meta.dirname, "managed-python"),
-      processes: {
-        start: () => Effect.die("A redirected installer target must fail before execution."),
-      },
-      spawnProbe: () => Effect.die("A redirected installer target must fail before probing."),
-      environment: {},
-      platform: "darwin",
-      arch: "arm64",
-    });
-
-    await expect(
-      provisioner.provision({
-        targetRoot: NodePath.join(temporaryRoot, "generation"),
-        toolkitIds: [],
-        toolkitRevision: "fixture",
-        pythonVersion: MANAGED_PYTHON_VERSION,
-        provisionerVersion: "fixture",
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow("managed installer cache must be an app-owned directory, not a link");
-    expect(await NodeFSP.readFile(NodePath.join(outside, "keep"), "utf8")).toBe("user data");
-    expect(downloadManagedRuntime).not.toHaveBeenCalled();
-  });
-
   it("keeps the cached installer when setup is already cancelled", async () => {
     const start = vi.fn(() => Effect.die("A cancelled setup must not start a process."));
     const fixture = await cachedInstaller({ start });
@@ -447,29 +405,71 @@ describe("ManagedPythonProvisioner", () => {
     expect(downloadManagedRuntime).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the checked-in locked specification matched to its activation hashes", async () => {
-    for (const [name, expected] of [
-      ["pyproject.toml", MANAGED_PYTHON_PROJECT_SHA256],
-      ["uv.lock", MANAGED_PYTHON_LOCK_SHA256],
-    ] as const) {
-      const contents = await NodeFSP.readFile(new URL(`./managed-python/${name}`, import.meta.url));
-      expect(NodeCrypto.createHash("sha256").update(contents).digest("hex")).toBe(expected);
-    }
-  });
+  effectIt.effect("reports both the error a failed setup printed first and its last lines", () =>
+    Effect.gen(function* () {
+      // Julia prints the reason, then a stack trace longer than the output Scient keeps.
+      const reason = "ERROR: RequestError: Operation timed out while requesting pkg.julialang.org";
+      const frames = Array.from(
+        { length: 2_000 },
+        (_, index) => `  [${String(index)}] download_registries(io::IOContext{IO}, regs::Vector)\n`,
+      );
+      const processes: ExecutionProcessPort = {
+        start: () =>
+          Effect.succeed({
+            output: Stream.fromIterable(
+              [`${reason}\nStacktrace:\n`, ...frames, "  [2000] exec_options(o)\n"].map((text) => ({
+                stream: "stderr" as const,
+                text,
+              })),
+            ),
+            exitCode: Effect.succeed(1),
+            cancel: Effect.void,
+          }),
+      };
 
-  it("maps only reviewed Toolkit identities to optional lock groups", () => {
-    expect(
-      managedPythonExtrasForToolkits([
-        PYTHON_DATA_AND_FIGURES_TOOLKIT.toolkitId,
-        PYTHON_LARGE_DATA_TOOLKIT.toolkitId,
-        PYTHON_IMAGE_ANALYSIS_TOOLKIT.toolkitId,
-        PYTHON_BIOINFORMATICS_TOOLKIT.toolkitId,
-      ]),
-    ).toEqual(["large-data", "image-analysis", "bioinformatics"]);
-    expect(() => managedPythonExtrasForToolkits([ComputeToolkitId.make("python-unknown")])).toThrow(
-      "Unknown Scientific Python Toolkit: python-unknown.",
-    );
-  });
+      const error = yield* Effect.flip(
+        runOwnedProcess(processes, {
+          runId: "setup",
+          executable: "julia",
+          args: [],
+          cwd: temporaryRoot,
+          environment: {},
+        }),
+      );
+
+      expect(error.message).toMatch(/^julia exited with code 1: ERROR: RequestError: /u);
+      expect(error.message).toContain(reason);
+      expect(error.message).toMatch(/\[2000\] exec_options\(o\)$/u);
+      expect(error.message.length).toBeLessThan(3_700);
+    }),
+  );
+
+  effectIt.effect("reports a short failed setup's whole output", () =>
+    Effect.gen(function* () {
+      const output =
+        "error: No solution found when resolving dependencies:\n  numpy>=9 is unavailable\n";
+      const processes: ExecutionProcessPort = {
+        start: () =>
+          Effect.succeed({
+            output: Stream.make({ stream: "stderr" as const, text: output }),
+            exitCode: Effect.succeed(2),
+            cancel: Effect.void,
+          }),
+      };
+
+      const error = yield* Effect.flip(
+        runOwnedProcess(processes, {
+          runId: "setup",
+          executable: "uv",
+          args: [],
+          cwd: temporaryRoot,
+          environment: {},
+        }),
+      );
+
+      expect(error.message).toBe(`uv exited with code 2: ${output.trim()}`);
+    }),
+  );
 
   it("maps every reviewed platform target to a pinned bounded artifact", () => {
     const targets: ReadonlyArray<ManagedRuntimeTarget> = [

@@ -28,12 +28,16 @@ import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
-const isScientThreadQueueOperationError = Schema.is(ScientThreadQueueOperationError);
-const isScientConversationExportError = Schema.is(ScientConversationExportError);
-const isScientConversationImportError = Schema.is(ScientConversationImportError);
-const isScientWordExportError = Schema.is(ScientWordExportError);
-// SCIENT-FORK:START
-const isScientOverleafOperationError = Schema.is(ScientOverleafOperationError);
+// SCIENT-FORK:START — Scient endpoints' typed refusals reach the app as themselves
+const isScientHttpOperationError = Schema.is(
+  Schema.Union([
+    ScientThreadQueueOperationError,
+    ScientConversationExportError,
+    ScientConversationImportError,
+    ScientWordExportError,
+    ScientOverleafOperationError,
+  ]),
+);
 // SCIENT-FORK:END
 
 export class RemoteEnvironmentAuthFetchError extends Schema.TaggedError<RemoteEnvironmentAuthFetchError>()(
@@ -188,16 +192,7 @@ const failRemoteRequest = (
   if (isRemoteEnvironmentAuthTimeoutError(cause)) {
     return Effect.fail(cause);
   }
-  if (
-    isEnvironmentHttpCommonError(cause) ||
-    isScientThreadQueueOperationError(cause) ||
-    isScientConversationExportError(cause) ||
-    isScientConversationImportError(cause) ||
-    // SCIENT-FORK:START
-    isScientOverleafOperationError(cause) ||
-    // SCIENT-FORK:END
-    isScientWordExportError(cause)
-  ) {
+  if (isEnvironmentHttpCommonError(cause) || isScientHttpOperationError(cause)) {
     return Effect.fail(cause);
   }
   if (Schema.isSchemaError(cause)) {

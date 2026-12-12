@@ -152,19 +152,6 @@ function runtimeSuccessMessage(action: ProviderManagedRuntimeAction): string {
   }
 }
 
-const makeError = (input: {
-  readonly provider: ProviderDriverKind;
-  readonly instanceId: ProviderInstanceId;
-  readonly reason: ProviderConnectionError["reason"];
-  readonly message: string;
-}) =>
-  new ProviderConnectionError({
-    provider: input.provider,
-    instanceId: input.instanceId,
-    reason: input.reason,
-    message: input.message,
-  });
-
 function operation(input: {
   readonly operationId: string;
   readonly action: ProviderManagedRuntimeAction;
@@ -297,7 +284,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     const snapshot = providers.find((provider) => provider.instanceId === instanceId);
     const provider = snapshot?.driver ?? ProviderDriverKind.make("unknown");
     if (!actions || !snapshot) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider,
         instanceId,
         reason: "runtime_unsupported",
@@ -329,7 +316,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
   });
 
   const persistenceActionError = (target: RuntimeTarget, message: string) =>
-    makeError({
+    new ProviderConnectionError({
       provider: target.provider,
       instanceId: target.snapshot.instanceId,
       reason: "runtime_operation_failed",
@@ -477,13 +464,14 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     function* (input) {
       const target = yield* readTarget(input.instanceId);
       const planned = yield* target.actions.plan(input.action).pipe(
-        Effect.mapError((failure) =>
-          makeError({
-            provider: target.provider,
-            instanceId: input.instanceId,
-            reason: "invalid_runtime_action",
-            message: failure.message,
-          }),
+        Effect.mapError(
+          (failure) =>
+            new ProviderConnectionError({
+              provider: target.provider,
+              instanceId: input.instanceId,
+              reason: "invalid_runtime_action",
+              message: failure.message,
+            }),
         ),
       );
       return { ...planned, instanceId: input.instanceId };
@@ -597,7 +585,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     );
     const planned = yield* plan({ instanceId: input.instanceId, action: input.action });
     if (planned.catalogRevision !== input.catalogRevision) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "runtime_plan_stale",
@@ -618,7 +606,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         sameRuntime(request, { instanceId: input.instanceId, driver: target.provider }),
       )
     ) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "runtime_busy",
@@ -640,7 +628,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         eligible.action !== input.action ||
         eligible.version !== planned.version
       ) {
-        return yield* makeError({
+        return yield* new ProviderConnectionError({
           provider: target.provider,
           instanceId: input.instanceId,
           reason: "runtime_plan_stale",
@@ -654,7 +642,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
       reservation: { operationId, kind: "runtime" },
     });
     if (!reserved) {
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "runtime_busy",
@@ -684,13 +672,14 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
             }),
           ),
       }),
-      Effect.mapError((failure) =>
-        makeError({
-          provider: target.provider,
-          instanceId: input.instanceId,
-          reason: "runtime_operation_failed",
-          message: failure.message,
-        }),
+      Effect.mapError(
+        (failure) =>
+          new ProviderConnectionError({
+            provider: target.provider,
+            instanceId: input.instanceId,
+            reason: "runtime_operation_failed",
+            message: failure.message,
+          }),
       ),
       Effect.onExit((exit) =>
         Exit.isSuccess(exit)
@@ -752,7 +741,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     );
     if (!runtimeReserved) {
       yield* lifecycleCoordinator.release({ operationId });
-      return yield* makeError({
+      return yield* new ProviderConnectionError({
         provider: target.provider,
         instanceId: input.instanceId,
         reason: "runtime_busy",
@@ -1114,7 +1103,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     const fiber = yield* startupAdmission.withPermits(1)(
       Effect.gen(function* () {
         if ([...(yield* Ref.get(startupsRef)).values()].some((starting) => !starting.background)) {
-          return yield* makeError({
+          return yield* new ProviderConnectionError({
             provider: ProviderDriverKind.make("unknown"),
             instanceId: input.instanceId,
             reason: "runtime_busy",
@@ -1181,7 +1170,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         matchesActive = true;
       }
       if (!candidate || !matchesActive) {
-        return yield* makeError({
+        return yield* new ProviderConnectionError({
           provider: target.provider,
           instanceId: input.instanceId,
           reason: "runtime_operation_not_found",
@@ -1202,7 +1191,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         }),
       );
       if (claim === "committed") {
-        return yield* makeError({
+        return yield* new ProviderConnectionError({
           provider: target.provider,
           instanceId: input.instanceId,
           reason: "runtime_operation_not_found",
@@ -1210,7 +1199,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         });
       }
       if (!claim) {
-        return yield* makeError({
+        return yield* new ProviderConnectionError({
           provider: target.provider,
           instanceId: input.instanceId,
           reason: "runtime_operation_not_found",

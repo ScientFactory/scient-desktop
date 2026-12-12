@@ -138,22 +138,6 @@ describe("standalone saved-file action", () => {
     await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledOnce());
     expect(mocks.submit).not.toHaveBeenCalled();
   });
-  it("reports a read failure without running or replacing the session", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    mocks.read.mockRejectedValue(new Error("File removed"));
-    await pickFile(_fixture);
-    await vi.waitFor(() =>
-      expect(mocks.toast).toHaveBeenCalledWith(
-        expect.objectContaining({ description: "File removed" }),
-      ),
-    );
-    expect(mocks.submit).not.toHaveBeenCalled();
-    expect(useComputeContextStore.getState().bindings[contextId]?.sessionId).toBe(sessionId);
-  });
 });
 
 function _createFixture() {

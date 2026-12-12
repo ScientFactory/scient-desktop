@@ -1,6 +1,8 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   classifyComposerAttachmentFile,
+  fileAttachmentCapabilityBlockReason,
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
 } from "./composerAttachmentFiles";
@@ -21,7 +23,7 @@ describe("composer attachment files", () => {
     expect(classifyComposerAttachmentFile({ name: "picture.bmp", type: "image/bmp" })).toBe("file");
     expect(
       classifyComposerAttachmentFile({ name: "layers.psd", type: "image/vnd.adobe.photoshop" }),
-    ).toBe("file");
+    ).toBe("file"); // SCIENT-FORK: formats without a native vision path attach as files.
   });
 
   it("keeps ordinary images on their existing paths", () => {
@@ -41,10 +43,8 @@ describe("composer attachment files", () => {
       "image",
       "image",
       "image",
-      // SCIENT-FORK:START — formats without a native vision path attach as files.
       "file",
-      "file",
-      // SCIENT-FORK:END
+      "file", // SCIENT-FORK: formats without a native vision path attach as files.
     ]);
   });
 
@@ -86,14 +86,28 @@ describe("composer attachment files", () => {
     expect(imagesToAttachBesidePastedText({ ...message, htmlHasImageAndText: false })).toEqual([]);
     expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
   });
-  it("claims previewable image files copied with their file name, not beside other text", () => {
-    const image = new File(["tiff"], "photo.tiff", { type: "image/tiff" });
-    expect(shouldHandleComposerAttachmentPaste({ files: [image], plainText: "photo.tiff" })).toBe(
-      true,
+
+  it("lets a file already stored on this environment pass a smaller route limit", () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const stored = {
+      name: "big.zip",
+      sizeBytes: 60,
+      uploadedAttachmentId: "attachment-1",
+      uploadEnvironmentId: environmentId,
+    };
+    const reason = (file: typeof stored | { name: string; sizeBytes: number }) =>
+      fileAttachmentCapabilityBlockReason({
+        files: [file],
+        environmentId,
+        attachmentUploadsCapabilityKnown: true,
+        supportsAttachmentUploads: true,
+        maxFileAttachmentBytes: 50,
+      });
+
+    expect(reason(stored)).toBeNull();
+    expect(reason({ name: "big.zip", sizeBytes: 60 })).toContain("big.zip");
+    expect(reason({ ...stored, uploadEnvironmentId: EnvironmentId.make("env-2") })).toContain(
+      "big.zip",
     );
-    // Rich text sources (Word, Pages) often add a TIFF picture of the copied text.
-    expect(
-      shouldHandleComposerAttachmentPaste({ files: [image], plainText: "Image caption" }),
-    ).toBe(false);
   });
 });

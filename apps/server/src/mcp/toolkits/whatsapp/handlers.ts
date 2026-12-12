@@ -81,14 +81,18 @@ const requireWhatsApp = McpInvocationContext.requireMcpCapability("whatsapp").pi
   Effect.andThen(WhatsAppService),
 );
 
+// A call for a linked machine's WhatsApp needs the grant here too; the link's own grant is checked there.
+const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  McpToolAccess.requiringGrantHere("whatsapp", McpToolAccess.reads(handle));
+
 export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
-  whatsapp_status: McpToolAccess.reads(() =>
+  whatsapp_status: reads(() =>
     requireWhatsApp.pipe(
       Effect.flatMap((whatsapp) => whatsapp.status),
       Effect.map(summarizeStatus),
     ),
   ),
-  whatsapp_chats: McpToolAccess.reads(({ query, unreadOnly, limit }) =>
+  whatsapp_chats: reads(({ query, unreadOnly, limit }) =>
     requireWhatsApp.pipe(
       Effect.flatMap((whatsapp) =>
         whatsapp
@@ -98,7 +102,7 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((chats) => ({ chats })),
     ),
   ),
-  whatsapp_messages: McpToolAccess.reads(({ limit, ...input }) =>
+  whatsapp_messages: reads(({ limit, ...input }) =>
     requireWhatsApp.pipe(
       Effect.flatMap((whatsapp) =>
         whatsapp
@@ -108,7 +112,7 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((messages) => ({ messages })),
     ),
   ),
-  whatsapp_search: McpToolAccess.reads(({ limit, ...input }) =>
+  whatsapp_search: reads(({ limit, ...input }) =>
     requireWhatsApp.pipe(
       Effect.flatMap((whatsapp) =>
         whatsapp
@@ -118,7 +122,7 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((messages) => ({ messages })),
     ),
   ),
-  whatsapp_contacts: McpToolAccess.reads(({ query, limit }) =>
+  whatsapp_contacts: reads(({ query, limit }) =>
     requireWhatsApp.pipe(
       Effect.flatMap((whatsapp) =>
         whatsapp
@@ -128,9 +132,12 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((contacts) => ({ contacts })),
     ),
   ),
-  whatsapp_send: McpToolAccess.writesWithCapability((input) =>
-    requireWhatsApp.pipe(
-      Effect.flatMap((whatsapp) => whatsapp.sendText(input).pipe(Effect.mapError(withCode))),
+  whatsapp_send: McpToolAccess.requiringGrantHere(
+    "whatsapp",
+    McpToolAccess.writesWithCapability((input) =>
+      requireWhatsApp.pipe(
+        Effect.flatMap((whatsapp) => whatsapp.sendText(input).pipe(Effect.mapError(withCode))),
+      ),
     ),
   ),
 });

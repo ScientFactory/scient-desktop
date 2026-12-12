@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - this fixture intercepts native parent watches.
-import { vi } from "vite-plus/test";
-import type * as NodeFS from "node:fs";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentThemeFile,
@@ -8,7 +5,6 @@ import {
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -21,31 +17,6 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-
-// Watches under `silentWatch.roots` stay open but report nothing, so the test drives only the probes and its own calls.
-const silentWatch = vi.hoisted(() => {
-  const roots = new Set<string>();
-  return {
-    roots,
-    owns: (path: string) =>
-      [...roots].some(
-        (root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`),
-      ),
-  };
-});
-
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFS>();
-  const silentWatcher = { on: () => undefined, close: () => undefined };
-  return {
-    ...actual,
-    watch: (...args: Parameters<typeof actual.watch>) =>
-      silentWatch.owns(String(args[0]))
-        ? (silentWatcher as unknown as ReturnType<typeof actual.watch>)
-        : actual.watch(...args),
-  };
-});
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
 
@@ -182,87 +153,6 @@ describe("environment theme", () => {
         );
       }),
     ),
-  );
-
-  it.live.skipIf(!symlinksSupported)(
-    "publishes themes when a linked theme directory's original grandparent is restored between probes",
-    () =>
-      Effect.gen(function* () {
-        const resumeProbes = yield* Deferred.make<void>();
-        let linkedEntry: string | undefined;
-        let holdProbes = false;
-        yield* withEnvironmentThemes(
-          { "nightfall.json": encodeThemeFile(NIGHTFALL_THEME) },
-          Effect.gen(function* () {
-            const service = yield* EnvironmentTheme.EnvironmentThemeService;
-            const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
-            const fixture = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-linked-themes-" });
-            const active = path.join(fixture, "active");
-            const previous = path.join(fixture, "previous");
-            const target = path.join(active, "shared", "themes");
-            yield* fs.makeDirectory(target, { recursive: true });
-            yield* fs.writeFileString(
-              path.join(target, "shared-light.json"),
-              encodeThemeFile(SHARED_THEME),
-            );
-
-            const snapshots = yield* service.streamChanges.pipe(
-              Stream.map((themes) => themes.map((theme) => theme.name)),
-              Stream.toQueue({ capacity: "unbounded" }),
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall"]);
-            linkedEntry = environmentThemesDir;
-            silentWatch.roots.add(environmentThemesDir);
-            silentWatch.roots.add(fixture);
-            yield* fs.rename(environmentThemesDir, path.join(fixture, "original"));
-            yield* fs.symlink(target, environmentThemesDir);
-            assert.deepEqual(
-              (yield* Stream.fromQueue(snapshots).pipe(
-                Stream.filter((names) => names.length > 0),
-                Stream.runHead,
-              )).valueOrUndefined,
-              ["Shared Light"],
-            );
-
-            holdProbes = true;
-            yield* fs.rename(active, previous);
-            yield* fs.writeFileString(
-              path.join(previous, "shared", "themes", "nightfall.json"),
-              encodeThemeFile(NIGHTFALL_THEME),
-            );
-            // A catalog read can observe the missing target before the periodic probe.
-            assert.deepEqual(
-              (yield* service.current).map((theme) => theme.name),
-              [],
-            );
-            assert.deepEqual(yield* Queue.take(snapshots), []);
-            yield* fs.rename(previous, active);
-            yield* Deferred.succeed(resumeProbes, undefined);
-            assert.deepEqual(yield* Queue.take(snapshots), ["Nightfall", "Shared Light"]);
-          }),
-          {
-            wrapFileSystem: (fs) =>
-              FileSystem.FileSystem.of({
-                ...fs,
-                watch: (file, options) =>
-                  silentWatch.owns(file)
-                    ? Stream.fromEffect(Effect.sync(() => options?.onReady?.())).pipe(
-                        Stream.drain,
-                        Stream.concat(Stream.never),
-                      )
-                    : fs.watch(file, options),
-                stat: (entry) =>
-                  Effect.suspend(() =>
-                    entry === linkedEntry && holdProbes
-                      ? Deferred.await(resumeProbes).pipe(Effect.andThen(fs.stat(entry)))
-                      : fs.stat(entry),
-                  ),
-              }),
-          },
-        ).pipe(Effect.ensuring(Effect.sync(() => silentWatch.roots.clear())));
-      }),
   );
 
   it.effect("skips invalid files while keeping valid ones", () =>

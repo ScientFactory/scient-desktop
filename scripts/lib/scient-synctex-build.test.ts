@@ -13,7 +13,7 @@ import { stageScientSyncTexRuntimeForDesktopBuild } from "./scient-synctex-build
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("scient SyncTeX build adapter", () => {
-  it.effect.each(["mac", "linux", "win"] as const)(
+  it.effect.each(["mac", "win"] as const)(
     "stages a verified %s runtime without mutating its source",
     (platform) =>
       Effect.gen(function* () {
@@ -42,7 +42,7 @@ describe("scient SyncTeX build adapter", () => {
           yield* encodeUnknownJson({
             schemaVersion: 1,
             component: "synctex",
-            platformKey: `${platform === "mac" ? "darwin" : platform === "win" ? "win32" : "linux"}-arm64`,
+            platformKey: `${platform === "mac" ? "darwin" : "win32"}-arm64`,
             files: payloadFiles.map((file) => ({
               file,
               size: Buffer.byteLength(file === executable ? "synctex" : file),

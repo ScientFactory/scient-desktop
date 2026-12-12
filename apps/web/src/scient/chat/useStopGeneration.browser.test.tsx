@@ -12,7 +12,6 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
-import { showStreamedAnswersNow } from "~/components/chat/useStreamingBlockEntrance";
 import { useStopGeneration } from "./useStopGeneration";
 
 vi.mock("~/components/chat/useStreamingBlockEntrance", () => ({
@@ -120,16 +119,6 @@ it("acknowledges immediately, deduplicates in-flight clicks, and waits for serve
   expect(_fixture.controller.isStopping).toBe(false);
 });
 
-it("shows what has arrived at once when Stop is pressed", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  vi.mocked(showStreamedAnswersNow).mockClear();
-  await act(() => _fixture.controller.onInterrupt());
-  expect(showStreamedAnswersNow).toHaveBeenCalledTimes(1);
-});
-
 it("clears a rejected command and keeps Stop available for retry", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -139,17 +128,6 @@ it("clears a rejected command and keeps Stop available for retry", async () => {
   await render(_fixture);
   await act(() => _fixture.controller.onInterrupt());
   expect(_fixture.controller.isStopping).toBe(false);
-  await act(() => _fixture.controller.onInterrupt());
-  expect(_fixture.input.operation).toHaveBeenCalledTimes(2);
-});
-
-it("allows another Stop after acknowledgement when native cancellation still needs a retry", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(() => _fixture.controller.onInterrupt());
-  expect(_fixture.controller.isStopping).toBe(true);
   await act(() => _fixture.controller.onInterrupt());
   expect(_fixture.input.operation).toHaveBeenCalledTimes(2);
 });

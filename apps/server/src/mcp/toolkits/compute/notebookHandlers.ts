@@ -24,10 +24,13 @@ import {
   notebookParameters,
   parseNotebookOverride,
 } from "@t3tools/shared/notebookParameters";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { notebookSourceDigest } from "../../../scient/notebook/notebookRevisionSource.ts";
 import { agentScope, ownedSession, toolError, type AgentScope } from "./agentComputeScope.ts";
@@ -35,6 +38,8 @@ import type { ComputeToolImage, ComputeToolNotebookCell } from "./tools.ts";
 
 const DEFAULT_WAIT_SECONDS = 120;
 const POLL_INTERVAL = Duration.millis(400);
+/** While waiting on run events, history is still re-read this often in case one was dropped. */
+const RECHECK_MILLIS = 1000;
 /** A session lists at most this many recent runs. */
 const RUN_HISTORY_LIMIT = 200;
 const MAXIMUM_CELL_OUTPUT_CHARACTERS = 4000;
@@ -419,6 +424,35 @@ export const stopScientNotebook = Effect.fn("ScientComputeToolkit.notebookStop")
   };
 });
 
+/**
+ * Completes once the session stream has reported every run finished, or the stream ends.
+ * `null` when the stream is unavailable. Events only wake the wait: history still decides.
+ */
+const watchRunsFinished = Effect.fn("ScientComputeToolkit.watchNotebookRuns")(
+  function* (scope: AgentScope, sessionId: ComputeSessionId, executionIds: ReadonlyArray<string>) {
+    const events = yield* scope.gateway.subscribeSessions({ cwd: scope.cwd });
+    const remaining = new Set(executionIds);
+    const finished = yield* Deferred.make<void>();
+    yield* events.pipe(
+      Stream.takeUntil((event) => {
+        if (
+          event._tag === "execution-updated" &&
+          event.sessionId === sessionId &&
+          event.execution.result !== null &&
+          TERMINAL_COMPUTE_EXECUTION_STATUSES.has(event.execution.result.status)
+        )
+          remaining.delete(event.execution.request.executionId);
+        return remaining.size === 0;
+      }),
+      Stream.runDrain,
+      Effect.andThen(Deferred.succeed(finished, undefined)),
+      Effect.forkScoped,
+    );
+    return finished;
+  },
+  Effect.orElseSucceed(() => null),
+);
+
 export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(function* (input: {
   readonly path: string;
   readonly cells?: ReadonlyArray<string> | undefined;
@@ -510,33 +544,8 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
     executionId: ComputeExecutionId.make(NodeCrypto.randomUUID()),
     code: cell.source,
   }));
-  yield* scope.gateway
-    .submitCells({
-      cwd: scope.cwd,
-      sessionId: session.sessionId,
-      expectedGeneration: session.generation,
-      path: input.path,
-      ...(requested === null ? { runAll: true } : {}),
-      actor: { _tag: "agent", threadId: scope.threadId },
-      cells: runs,
-    })
-    .pipe(Effect.mapError(notebookFailed));
-  yield* scope.gateway
-    .editNotebook({
-      cwd: scope.cwd,
-      path: input.path,
-      edits: runs.map((run) => ({
-        _tag: "expect-run" as const,
-        cellId: run.cellId,
-        execution: run.executionId,
-      })),
-    })
-    .pipe(Effect.mapError(notebookFailed));
-
   const cellByRun = new Map(runs.map((run) => [run.executionId as string, run.cellId]));
-  const polls = Math.ceil(
-    ((input.waitSeconds ?? DEFAULT_WAIT_SECONDS) * 1000) / Duration.toMillis(POLL_INTERVAL),
-  );
+  const waitMillis = (input.waitSeconds ?? DEFAULT_WAIT_SECONDS) * 1000;
   const unsettled = (executions: ReadonlyArray<ComputeExecutionRecord>) =>
     executions.some(
       (execution) =>
@@ -547,11 +556,52 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
   const history = scope.gateway
     .listExecutions({ cwd: scope.cwd, sessionId: session.sessionId, limit: RUN_HISTORY_LIMIT })
     .pipe(Effect.mapError(notebookFailed));
-  let executions = yield* history;
-  for (let poll = 0; poll < polls && unsettled(executions); poll += 1) {
-    yield* Effect.sleep(POLL_INTERVAL);
-    executions = yield* history;
-  }
+  const executions = yield* Effect.scoped(
+    Effect.gen(function* () {
+      // Subscribe before submitting so a fast run cannot finish unobserved.
+      const finished = yield* watchRunsFinished(scope, session.sessionId, [...cellByRun.keys()]);
+      yield* scope.gateway
+        .submitCells({
+          cwd: scope.cwd,
+          sessionId: session.sessionId,
+          expectedGeneration: session.generation,
+          path: input.path,
+          ...(requested === null ? { runAll: true } : {}),
+          actor: { _tag: "agent", threadId: scope.threadId },
+          cells: runs,
+        })
+        .pipe(Effect.mapError(notebookFailed));
+      yield* scope.gateway
+        .editNotebook({
+          cwd: scope.cwd,
+          path: input.path,
+          edits: runs.map((run) => ({
+            _tag: "expect-run" as const,
+            cellId: run.cellId,
+            execution: run.executionId,
+          })),
+        })
+        .pipe(Effect.mapError(notebookFailed));
+
+      // Each history read loads the session's whole run log, so wait on run events and
+      // re-read on a slow timer; once events are done or unavailable, poll as before.
+      let current = yield* history;
+      let waited = 0;
+      while (waited < waitMillis && unsettled(current)) {
+        const started = yield* Clock.currentTimeMillis;
+        if (finished === null || (yield* Deferred.isDone(finished))) {
+          yield* Effect.sleep(POLL_INTERVAL);
+        } else {
+          yield* Deferred.await(finished).pipe(
+            Effect.timeoutOption(Duration.millis(Math.min(RECHECK_MILLIS, waitMillis - waited))),
+          );
+        }
+        waited += (yield* Clock.currentTimeMillis) - started;
+        current = yield* history;
+      }
+      return current;
+    }),
+  );
   const settled = executions
     .filter((execution) => cellByRun.has(execution.request.executionId))
     .filter(

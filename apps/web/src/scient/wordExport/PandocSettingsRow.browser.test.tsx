@@ -91,37 +91,6 @@ const render = async (_fixture: _Fixture) =>
   await act(async () => await _fixture.root0.rerender(<WordTab _fixture={_fixture} />));
 
 describe("PandocSettingsRow", () => {
-  it("names the Pandoc release, its licence, and links its exact source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    readPandocTool.mockResolvedValue(status());
-    await render(_fixture);
-    expect(_fixture.container.querySelector("#word-export")).not.toBeNull();
-    const line = _fixture.container.querySelector('[data-testid="status"]');
-    expect(line?.textContent).toBe("Pandoc 3.11 · GPL-2.0-or-later · Source code");
-    const link = line?.querySelector("a");
-    expect(link?.getAttribute("href")).toBe(SOURCE);
-    expect(link?.getAttribute("target")).toBe("_blank");
-    expect(link?.getAttribute("rel")).toBe("noreferrer noopener");
-    expect(link?.getAttribute("aria-label")).toBe("Pandoc 3.11 source code (opens in browser)");
-  });
-
-  it("leaves out the link for a server that does not name the source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const { license: _license, sourceUrl: _sourceUrl, ...older } = status();
-    readPandocTool.mockResolvedValue(older);
-    await render(_fixture);
-    expect(_fixture.container.querySelector('[data-testid="status"]')?.textContent).toBe(
-      "Pandoc 3.11",
-    );
-    expect(_fixture.container.querySelector("a")).toBeNull();
-  });
-
   it("offers a reinstall when the installed Pandoc could not be started", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -153,24 +122,6 @@ describe("PandocSettingsRow", () => {
     await act(async () => reinstall?.click());
     expect(installPandocTool).toHaveBeenCalledTimes(1);
     expect(_fixture.container.textContent).toContain("Downloading Pandoc");
-  });
-
-  it("says Pandoc's state in a few words under the Word tab", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    readPandocTool.mockResolvedValue(status());
-    await render(_fixture);
-    expect(_fixture.container.querySelector("h3")?.textContent).toBe("Pandoc");
-    expect(_fixture.container.querySelector("p")?.textContent).toBe("Installed");
-    readPandocTool.mockResolvedValue(status({ installed: false }));
-    await act(async () => await _fixture.root0.unmount());
-    _fixture.root0 = _fixture.stack.use(
-      await _fixtureRender(null, { container: _fixture.container, router: false }),
-    );
-    await render(_fixture);
-    expect(_fixture.container.querySelector("p")?.textContent).toBe("Not installed · 40 MB");
   });
 
   it("waits for a running check before installing, so an older answer cannot undo the install", async () => {

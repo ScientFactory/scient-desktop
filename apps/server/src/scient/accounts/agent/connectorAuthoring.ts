@@ -61,7 +61,7 @@ const FAILURE_CLASS = {
   "provider-rejected": "provider_rejected",
 } as const satisfies Record<ExtensionsError["reason"], ConnectorToolFailureClass>;
 
-export const toAccountsError = (error: ExtensionsError) =>
+const toAccountsError = (error: ExtensionsError) =>
   new AccountsError({
     reason:
       error.reason === "invalid-input" || error.reason === "not-found"

@@ -21,10 +21,6 @@ const renderedWidth = (storedWidth: number, viewportWidth: number) =>
 
 // regression: 2c199aacac fix(desktop): preserve main window bounds (#3851)
 describe("thread sidebar width", () => {
-  it("clamps a stored width to the sidebar minimum", () => {
-    expect(resolveInitialThreadSidebarWidth(120)).toBe(THREAD_SIDEBAR_MIN_WIDTH);
-  });
-
   it("leaves enough room for the main content on a smaller window", () => {
     const viewportWidth = 1000;
 

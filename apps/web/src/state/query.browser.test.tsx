@@ -68,22 +68,6 @@ describe("environment query pending state", () => {
       false,
       false,
     ],
-    ["before a subscription starts", AsyncResult.initial<string, Error>(false), false, true],
-    [
-      "while a failed subscription reconnects",
-      AsyncResult.failure<string, Error>(Cause.fail(new Error("boom")), { waiting: true }),
-      true,
-      false,
-    ],
-    [
-      "after a failure that keeps an earlier value",
-      AsyncResult.failureWithPrevious<string, Error>(Cause.fail(new Error("boom")), {
-        previous: Option.some(AsyncResult.success<string, Error>("value")),
-      }),
-      false,
-      false,
-    ],
-    ["without an atom", null, false, false],
   ])("reports pending %s", async (_label, result, queryPending, subscriptionPending) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

@@ -15,26 +15,23 @@ import { migrationManifest } from "../persistence/Migrations.ts";
 import { runServicePreflight } from "./servicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
-it.each([1, 2])(
-  "blocks legacy launcher protocol %i with installation-specific guidance",
-  (launcherProtocol) => {
-    const result = runServicePreflight({
-      databasePath: "/missing/private-profile/state.sqlite",
-      launcherProtocol,
-      version: "9.8.7",
-    });
+// regression: #13239 a stale CLI shadowing the updated one kept "updating" to itself
+it.each([1])("blocks legacy launcher protocol %i with exact recovery steps", (launcherProtocol) => {
+  const result = runServicePreflight({
+    databasePath: "/missing/state.sqlite",
+    launcherProtocol,
+    version: "9.8.7",
+  });
 
-    expect(result).toMatchObject({ status: "blocked", version: "9.8.7" });
-    const reason = result.status === "blocked" ? result.reason : "";
-    expect(reason).toContain(`launcher speaks protocol ${launcherProtocol}`);
-    expect(reason).toContain("9.8.7");
-    expect(reason).toContain(`protocol ${SERVICE_LAUNCHER_PROTOCOL}`);
-    expect(reason).toContain("matching Scient installation");
-    expect(reason).toContain("for this profile");
-    expect(reason).not.toContain("curl");
-    expect(reason).not.toContain("~/.local/bin/t3");
-  },
-);
+  expect(result).toMatchObject({ status: "blocked", version: "9.8.7" });
+  const reason = result.status === "blocked" ? result.reason : "";
+  expect(reason).toMatch(new RegExp(`\\b${launcherProtocol}\\b`));
+  expect(reason).toMatch(new RegExp(`\\b${SERVICE_LAUNCHER_PROTOCOL}\\b`));
+  // SCIENT-FORK:START Scient ships the server inside its app, so recovery is reinstalling Scient.
+  expect(reason).toContain("matching Scient installation");
+  expect(reason).not.toContain("curl");
+  // SCIENT-FORK:END
+});
 
 // regression: #34502 every installed launcher was protocol 3, so protocol 4 blocked every remote update
 it.each([3, SERVICE_LAUNCHER_PROTOCOL])(

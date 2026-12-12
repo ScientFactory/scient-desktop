@@ -199,6 +199,8 @@ export const manageAccount = Effect.fn("AccountsAgent.manage")(function* <E, R>(
         at: entry.at,
         action: entry.action,
         ...(entry.outcome ? { outcome: entry.outcome } : {}),
+        // A sign-in's closed outcome; what its last page said (`lastPage`) stays off this list.
+        ...(entry.signInOutcome ? { signInOutcome: entry.signInOutcome } : {}),
         ...(entry.detail ? { detail: entry.detail } : {}),
         ...(entry.threadId ? { byChat: entry.threadId } : {}),
       })),

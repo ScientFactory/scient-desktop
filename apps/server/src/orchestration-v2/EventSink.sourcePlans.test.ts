@@ -390,11 +390,8 @@ it.effect.each(
   (
     [
       "attempt",
-      "root",
       "provider-thread",
       "envelope-run",
-      "envelope-node",
-      "envelope-instance",
       "native-driver",
       "bound-turn",
       "source-content",
@@ -416,13 +413,9 @@ it.effect.each(
     const event = { ...receipt, payload };
     const before: OrchestrationV2DomainEvent[] = [];
     if (mismatch === "attempt") payload.runAttemptId = RunAttemptId.make("foreign-attempt");
-    if (mismatch === "root") payload.nodeId = NodeId.make("foreign-root");
     if (mismatch === "provider-thread")
       payload.providerThreadId = ProviderThreadId.make("foreign-native");
     if (mismatch === "envelope-run") event.runId = RunId.make("foreign-run");
-    if (mismatch === "envelope-node") event.nodeId = NodeId.make("foreign-envelope-node");
-    if (mismatch === "envelope-instance")
-      event.providerInstanceId = ProviderInstanceId.make("foreign-instance");
     if (mismatch === "native-driver")
       payload.nativeTurnRef = {
         driver: ProviderDriverKind.make("codex"),

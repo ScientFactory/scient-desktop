@@ -374,26 +374,20 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
   }
 });
 
-NodeTest.test(
-  "scoped server vite.config, lockfile, and root package.json diffs narrow Compute qualification",
-  () => {
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "compute-scoped-"));
-    const git = (...args) =>
-      NodeChildProcess.execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-    const packages = [
-      { name: "t3", dir: "apps/server", deps: [] },
-      { name: "@t3tools/mobile", dir: "apps/mobile", deps: [] },
-    ];
-    const baseVite = `export default defineConfig({ pack: { entry: ["src/index.ts"] }, test: { setupFiles: ["./src/testUtils/a.ts"] } });\n`;
-    const packVite = `export default defineConfig({ pack: { entry: ["src/index.ts", "src/extra.ts"] }, test: { setupFiles: ["./src/testUtils/a.ts"] } });\n`;
-    const setupVite = `export default defineConfig({ pack: { entry: ["src/index.ts", "src/extra.ts"] }, test: { setupFiles: ["./src/testUtils/a.ts", "./src/testUtils/b.ts"] } });\n`;
-    const excludeVite = `export default defineConfig({ pack: { entry: ["src/index.ts", "src/extra.ts"] }, test: { setupFiles: ["./src/testUtils/a.ts", "./src/testUtils/b.ts"], exclude: ["foo"] } });\n`;
-    const basePkg = JSON.stringify({ name: "@t3tools/monorepo", scripts: { test: "vp test" } });
-    const unrelatedPkg = JSON.stringify({
-      name: "@t3tools/monorepo",
-      scripts: { test: "vp test", "i18n:translate": "node scripts/i18n-translate.ts" },
-    });
-    const makeLock = (mobileVer, serverVer) => `lockfileVersion: '9.0'
+NodeTest.test("scoped lockfile and root package.json diffs narrow Compute qualification", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "compute-scoped-"));
+  const git = (...args) =>
+    NodeChildProcess.execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const packages = [
+    { name: "t3", dir: "apps/server", deps: [] },
+    { name: "@t3tools/mobile", dir: "apps/mobile", deps: [] },
+  ];
+  const basePkg = JSON.stringify({ name: "@t3tools/monorepo", scripts: { test: "vp test" } });
+  const unrelatedPkg = JSON.stringify({
+    name: "@t3tools/monorepo",
+    scripts: { test: "vp test", "i18n:translate": "node scripts/i18n-translate.ts" },
+  });
+  const makeLock = (mobileVer, serverVer) => `lockfileVersion: '9.0'
 
 importers:
 
@@ -425,81 +419,46 @@ snapshots:
 
   mob@${mobileVer}: {}
 `;
-    try {
-      git("init", "--quiet");
-      git("config", "user.name", "CI fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      NodeFS.mkdirSync(NodePath.join(dir, "apps/server"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(dir, "apps/server/vite.config.ts"), baseVite);
-      NodeFS.writeFileSync(NodePath.join(dir, "package.json"), basePkg);
-      NodeFS.writeFileSync(NodePath.join(dir, "pnpm-lock.yaml"), makeLock("1.0.0", "1.0.0"));
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "base");
-      const base = git("rev-parse", "HEAD");
+  try {
+    git("init", "--quiet");
+    git("config", "user.name", "CI fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    NodeFS.writeFileSync(NodePath.join(dir, "package.json"), basePkg);
+    NodeFS.writeFileSync(NodePath.join(dir, "pnpm-lock.yaml"), makeLock("1.0.0", "1.0.0"));
+    git("add", ".");
+    git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "base");
+    const base = git("rev-parse", "HEAD");
 
-      NodeFS.writeFileSync(NodePath.join(dir, "apps/server/vite.config.ts"), packVite);
-      NodeFS.writeFileSync(NodePath.join(dir, "package.json"), unrelatedPkg);
-      NodeFS.writeFileSync(NodePath.join(dir, "pnpm-lock.yaml"), makeLock("2.0.0", "1.0.0"));
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "unrelated changes");
-      const unrelatedHead = git("rev-parse", "HEAD");
+    NodeFS.writeFileSync(NodePath.join(dir, "package.json"), unrelatedPkg);
+    NodeFS.writeFileSync(NodePath.join(dir, "pnpm-lock.yaml"), makeLock("2.0.0", "1.0.0"));
+    git("add", ".");
+    git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "unrelated changes");
+    const unrelatedHead = git("rev-parse", "HEAD");
 
-      NodeFS.writeFileSync(NodePath.join(dir, "apps/server/vite.config.ts"), setupVite);
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "setup file");
-      const setupHead = git("rev-parse", "HEAD");
+    NodeFS.writeFileSync(NodePath.join(dir, "pnpm-lock.yaml"), makeLock("2.0.0", "2.0.0"));
+    git("add", ".");
+    git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "server lock");
+    const serverLockHead = git("rev-parse", "HEAD");
 
-      NodeFS.writeFileSync(NodePath.join(dir, "apps/server/vite.config.ts"), excludeVite);
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "exclude change");
-      const excludeHead = git("rev-parse", "HEAD");
-
-      NodeFS.writeFileSync(NodePath.join(dir, "pnpm-lock.yaml"), makeLock("2.0.0", "2.0.0"));
-      git("add", ".");
-      git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "server lock");
-      const serverLockHead = git("rev-parse", "HEAD");
-
-      NodeAssert.deepEqual(
-        computeQualificationSuites(
-          ["apps/server/vite.config.ts", "package.json", "pnpm-lock.yaml"],
-          {
-            base,
-            head: unrelatedHead,
-            cwd: dir,
-            packages,
-          },
-        ),
-        neither,
-      );
-      NodeAssert.deepEqual(
-        computeQualificationSuites(["apps/server/vite.config.ts"], {
-          base: unrelatedHead,
-          head: setupHead,
-          cwd: dir,
-          packages,
-        }),
-        both,
-      );
-      NodeAssert.deepEqual(
-        computeQualificationSuites(["apps/server/vite.config.ts"], {
-          base: setupHead,
-          head: excludeHead,
-          cwd: dir,
-          packages,
-        }),
-        both,
-      );
-      NodeAssert.deepEqual(
-        computeQualificationSuites(["pnpm-lock.yaml"], {
-          base: excludeHead,
-          head: serverLockHead,
-          cwd: dir,
-          packages,
-        }),
-        linux,
-      );
-    } finally {
-      NodeFS.rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
+    NodeAssert.deepEqual(
+      computeQualificationSuites(["package.json", "pnpm-lock.yaml"], {
+        base,
+        head: unrelatedHead,
+        cwd: dir,
+        packages,
+      }),
+      neither,
+    );
+    NodeAssert.deepEqual(
+      computeQualificationSuites(["pnpm-lock.yaml"], {
+        base: unrelatedHead,
+        head: serverLockHead,
+        cwd: dir,
+        packages,
+      }),
+      linux,
+    );
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});

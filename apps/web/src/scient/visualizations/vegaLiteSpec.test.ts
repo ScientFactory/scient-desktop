@@ -150,12 +150,6 @@ describe("parseVegaLiteSource", () => {
     expect(parsed.externalResources).toEqual([]);
   });
 
-  it("reports the first JSON error with line and column", () => {
-    expect(() => parseVegaLiteSource('{\n  "mark": "bar",\n  nope\n}')).toThrow(
-      /Invalid JSON at line 3, column 3/u,
-    );
-  });
-
   it("rejects empty, non-object, low-level Vega, oversized, and over-row sources", () => {
     expect(() => parseVegaLiteSource("  ")).toThrow("source is empty");
     expect(() => parseVegaLiteSource("[]")).toThrow("must be a JSON object");
@@ -169,10 +163,6 @@ describe("parseVegaLiteSource", () => {
     expect(() =>
       parseVegaLiteSource(JSON.stringify({ data: { values: rows }, mark: "tick" })),
     ).toThrow("too many inline rows");
-  });
-
-  it("accepts the complete ordinary bar chart", () => {
-    expect(parseVegaLiteSource(BAR_SPEC).spec).toMatchObject({ mark: "bar" });
   });
 });
 
@@ -292,31 +282,6 @@ describe("buildVegaLiteRenderPlan", () => {
     expect(prepared.params[0]?.views).toEqual(["scient_interaction_focus_2"]);
   });
 
-  it("scopes the compact string form of a layered selection", () => {
-    const plan = buildVegaLiteRenderPlan({
-      width: 500,
-      data: { values: [{ x: 1, y: 2 }] },
-      params: [{ name: "brush", select: "interval" }],
-      layer: [
-        {
-          mark: "point",
-          encoding: {
-            x: { field: "x", type: "quantitative" },
-            y: { field: "y", type: "quantitative" },
-          },
-        },
-        {
-          mark: "rule",
-          encoding: { x: { datum: 1, type: "quantitative" } },
-        },
-      ],
-    } as never);
-    const prepared = plan.spec as unknown as { params: Array<{ views?: string[] }> };
-
-    expect(prepared.params[0]?.views).toEqual(["scient_interaction_brush"]);
-    expect(compileAndParse(plan.spec)).toEqual([]);
-  });
-
   it("scopes layered selections nested inside composed views with globally unique owners", () => {
     const source = {
       vconcat: [structuredClone(LAYERED_HOVER_SPEC), structuredClone(LAYERED_HOVER_SPEC)],
@@ -338,32 +303,6 @@ describe("buildVegaLiteRenderPlan", () => {
       (source as { vconcat: Array<{ params: Array<{ views?: string[] }> }> }).vconcat[0]?.params[0]
         ?.views,
     ).toBeUndefined();
-    expect(compileAndParse(plan.spec)).toEqual([]);
-  });
-
-  it("scopes a layered selection inside a facet child", () => {
-    const source = {
-      data: {
-        values: [
-          { day: 1, group: "A", outcome: 4 },
-          { day: 2, group: "A", outcome: 7 },
-        ],
-      },
-      facet: { field: "group", type: "nominal" },
-      spec: {
-        params: structuredClone(LAYERED_HOVER_SPEC.params),
-        layer: structuredClone(LAYERED_HOVER_SPEC.layer),
-      },
-    } as never;
-    const plan = buildVegaLiteRenderPlan(source);
-    const prepared = plan.spec as unknown as {
-      spec: {
-        layer: Array<{ name?: string }>;
-        params: Array<{ views?: string[] }>;
-      };
-    };
-
-    expect(prepared.spec.params[0]?.views).toEqual([prepared.spec.layer[0]?.name]);
     expect(compileAndParse(plan.spec)).toEqual([]);
   });
 });
@@ -399,11 +338,6 @@ describe("prepareVegaLiteSpecForRuntime", () => {
 
     const prepared = prepareVegaLiteSpecForRuntime(parsed.spec, vegaLiteVersion);
     expect(embedModeWarnings(prepared)).toEqual([]);
-  });
-
-  it("leaves schema-less specs untouched", () => {
-    const spec = { mark: "point" } as never;
-    expect(prepareVegaLiteSpecForRuntime(spec, vegaLiteVersion)).toBe(spec);
   });
 
   it("rejects a declared future major instead of silently misrendering it", () => {

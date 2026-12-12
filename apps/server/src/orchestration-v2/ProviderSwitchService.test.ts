@@ -1,3 +1,4 @@
+// SCIENT-FORK: Scient compares canonical workspaces on the real file system.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -10,14 +11,13 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as PlatformError from "effect/PlatformError";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import * as ProviderSwitch from "./ProviderSwitchService.ts";
+// SCIENT-FORK: Scient compares canonical workspaces under its replay workspace policy.
 import * as ReplayWorkspacePolicy from "./scient-fork/ReplayWorkspacePolicy.testkit.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -73,7 +73,6 @@ function layerTest(
   metadata: Readonly<Record<string, { continuationKey: string }>>,
   planSelectionTransition: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"] = () =>
     Effect.succeed({ type: "restart_session" }),
-  realPath?: FileSystem.FileSystem["realPath"],
 ) {
   const adapter = (
     instanceId: ProviderInstanceId,
@@ -108,11 +107,9 @@ function layerTest(
   });
   return ProviderSwitch.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(
-        layerRegistry,
-        ReplayWorkspacePolicy.layerThreadWorktree,
-        realPath === undefined ? NodeServices.layer : FileSystem.layerNoop({ realPath }),
-      ),
+      // SCIENT-FORK:START — Scient compares canonical workspaces under its replay workspace policy.
+      Layer.mergeAll(layerRegistry, ReplayWorkspacePolicy.layerThreadWorktree, NodeServices.layer),
+      // SCIENT-FORK:END
     ),
   );
 }
@@ -139,29 +136,6 @@ it.effect("releases the newest live session, not the newest record overall", () 
     });
     assert.equal(result.transition.type, "restart_and_resume");
     assert.deepEqual(result.releaseProviderSessionIds, [newerLiveSessionId]);
-  }).pipe(
-    Effect.provide(
-      layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }),
-    ),
-  ),
-);
-
-it.effect("creates a fresh session with handoff when every recorded session is dead", () =>
-  Effect.gen(function* () {
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const thread = projection();
-    const result = yield* service.plan({
-      projection: {
-        ...thread,
-        providerSessions: [
-          deadSessionRecord("dead_session_older", "stopped"),
-          deadSessionRecord("dead_session_newer", "error", DateTime.add(now, { seconds: 2 })),
-        ],
-      },
-      targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
-    });
-    assert.equal(result.transition.type, "create_with_handoff");
-    assert.deepEqual(result.releaseProviderSessionIds, []);
   }).pipe(
     Effect.provide(
       layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }),
@@ -207,60 +181,6 @@ function deadNativeThreadProjection(
   } as OrchestrationV2ThreadProjection;
 }
 
-it.effect("falls back to the native provider thread when every recorded session is dead", () =>
-  Effect.gen(function* () {
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const result = yield* service.plan({
-      projection: deadNativeThreadProjection("stopped"),
-      targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
-    });
-    assert.equal(result.transition.type, "restart_and_resume");
-    assert.deepEqual(result.releaseProviderSessionIds, []);
-  }).pipe(
-    Effect.provide(
-      layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }),
-    ),
-  ),
-);
-
-it.effect.each(["stopped"] as const)(
-  "applies a model change on next turn when a %s session negotiated model switching",
-  (deadStatus) =>
-    Effect.gen(function* () {
-      const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-      const result = yield* service.plan({
-        projection: deadNativeThreadProjection(deadStatus, CodexProviderCapabilitiesV2),
-        targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
-      });
-      assert.equal(result.transition.type, "switch_model_in_session");
-      assert.deepEqual(result.releaseProviderSessionIds, []);
-    }).pipe(
-      Effect.provide(
-        layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }, (input) =>
-          Effect.succeed(acpSelectionTransition(input)),
-        ),
-      ),
-    ),
-);
-
-it.effect("applies a model change on next turn after a settled thread's session detached", () =>
-  Effect.gen(function* () {
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const result = yield* service.plan({
-      projection: { ...deadNativeThreadProjection("stopped"), providerSessions: [] },
-      targetModelSelection: { instanceId: currentInstanceId, model: "gpt-5.2-codex" },
-    });
-    assert.equal(result.transition.type, "switch_model_in_session");
-    assert.deepEqual(result.releaseProviderSessionIds, []);
-  }).pipe(
-    Effect.provide(
-      layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }, (input) =>
-        Effect.succeed(acpSelectionTransition(input)),
-      ),
-    ),
-  ),
-);
-
 it.effect("rejects a model change the dead record never negotiated support for", () =>
   Effect.gen(function* () {
     const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
@@ -278,132 +198,6 @@ it.effect("rejects a model change the dead record never negotiated support for",
       ),
     ),
   ),
-);
-
-it.effect("distinguishes compatible and incompatible instances of the same driver", () =>
-  Effect.gen(function* () {
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const compatibleId = ProviderInstanceId.make("codex_compatible");
-    const incompatibleId = ProviderInstanceId.make("codex_incompatible");
-    const compatible = yield* service.plan({
-      projection: projection(),
-      targetModelSelection: { instanceId: compatibleId, model: "gpt-5.1-codex" },
-    });
-    const incompatible = yield* service.plan({
-      projection: projection(),
-      targetModelSelection: { instanceId: incompatibleId, model: "gpt-5.1-codex" },
-    });
-    assert.equal(compatible.transition.type, "restart_and_resume");
-    assert.equal(incompatible.transition.type, "create_with_handoff");
-  }).pipe(
-    Effect.provide(
-      layerTest({
-        [currentInstanceId]: { continuationKey: "codex:account:primary" },
-        codex_compatible: { continuationKey: "codex:account:primary" },
-        codex_incompatible: { continuationKey: "codex:account:other" },
-      }),
-    ),
-  ),
-);
-
-it.effect("keeps the live native owner when the target is a symlink to the same workspace", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "provider-switch-alias-" });
-    const workspace = `${directory}/workspace`;
-    const alias = `${directory}/workspace-alias`;
-    yield* fs.makeDirectory(workspace);
-    yield* fs.symlink(workspace, alias);
-    const canonical = yield* fs.realPath(workspace);
-    const current = projection();
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const result = yield* service.plan({
-      projection: {
-        ...current,
-        thread: { ...current.thread, worktreePath: alias },
-        providerSessions: [{ ...current.providerSessions[0]!, cwd: canonical }],
-      },
-      targetModelSelection: current.thread.modelSelection,
-    });
-    assert.equal(result.transition.type, "reuse");
-    assert.deepEqual(result.releaseProviderSessionIds, []);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }),
-        NodeServices.layer,
-      ),
-    ),
-  ),
-);
-
-it.effect("restarts the live owner for genuinely different canonical workspaces", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "provider-switch-distinct-" });
-    const workspace = `${directory}/current`;
-    const target = `${directory}/target`;
-    yield* fs.makeDirectory(workspace);
-    yield* fs.makeDirectory(target);
-    const current = projection();
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const result = yield* service.plan({
-      projection: {
-        ...current,
-        thread: { ...current.thread, worktreePath: target },
-        providerSessions: [{ ...current.providerSessions[0]!, cwd: yield* fs.realPath(workspace) }],
-      },
-      targetModelSelection: current.thread.modelSelection,
-    });
-    assert.equal(result.transition.type, "restart_and_resume");
-    assert.deepEqual(result.releaseProviderSessionIds, [currentSessionId]);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        layerTest({ [currentInstanceId]: { continuationKey: "codex:account:primary" } }),
-        NodeServices.layer,
-      ),
-    ),
-  ),
-);
-
-it.effect.each(["current", "target"] as const)(
-  "does not grant workspace equivalence when the %s realpath lookup fails",
-  (failedPath) =>
-    Effect.gen(function* () {
-      const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-      const current = projection();
-      const result = yield* service.plan({
-        projection: {
-          ...current,
-          thread: { ...current.thread, worktreePath: "/alias" },
-          providerSessions: [{ ...current.providerSessions[0]!, cwd: "/canonical" }],
-        },
-        targetModelSelection: current.thread.modelSelection,
-      });
-      assert.equal(result.transition.type, "restart_and_resume");
-      assert.deepEqual(result.releaseProviderSessionIds, [currentSessionId]);
-    }).pipe(
-      Effect.provide(
-        layerTest(
-          { [currentInstanceId]: { continuationKey: "codex:account:primary" } },
-          undefined,
-          (path) =>
-            path === (failedPath === "current" ? "/canonical" : "/alias")
-              ? Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "PermissionDenied",
-                    module: "FileSystem",
-                    method: "realPath",
-                    pathOrDescriptor: path,
-                  }),
-                )
-              : Effect.succeed("/canonical"),
-        ),
-      ),
-    ),
 );
 
 it.effect(

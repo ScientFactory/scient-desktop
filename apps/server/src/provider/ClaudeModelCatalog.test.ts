@@ -207,7 +207,7 @@ describe("Claude model catalog", () => {
     );
   });
 
-  it("does not list a configured gateway alias that resolves to a catalog model", () => {
+  it("counts a configured gateway alias as reported even when it resolves to a catalog model", () => {
     const catalog = catalogFromManifest(manifest());
     const reported = [
       {
@@ -218,8 +218,33 @@ describe("Claude model catalog", () => {
       },
     ];
 
+    // SCIENT-FORK: Scient's claudeReportedModels returns only the models to add; Claude's
+    // catalog is authoritative, so nothing tracks non-catalog inventory.
     assert.deepStrictEqual(claudeReportedModels(catalog, ["GATEWAY/current"], reported), []);
     assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), []);
+  });
+
+  it("lists a modelPicker model that the family aliases resolve to", () => {
+    // Claude Code 2.1.337 folds the picker row into opus/sonnet/haiku when ANTHROPIC_DEFAULT_*_MODEL names it.
+    const reported = [
+      { value: "default", resolvedModel: "codex-2/gpt-6.1-sol[1m]", displayName: "Default" },
+      { value: "opus", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "sonnet", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "haiku", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      {
+        value: "codex-2/gpt-6-astra",
+        resolvedModel: "codex-2/gpt-6-astra",
+        displayName: "codex-2/gpt-6-astra",
+      },
+    ].map((model) => ({ ...model, description: "" }));
+
+    // SCIENT-FORK: Scient's claudeReportedModels returns the models directly (see above).
+    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).map(
+      (model) => model.slug,
+    );
+
+    assert.include(slugs, "codex-2/gpt-6-astra");
+    assert.include(slugs, "codex-2/gpt-6.1-sol");
   });
 
   it.each([
@@ -227,13 +252,19 @@ describe("Claude model catalog", () => {
     ["synthetic", "gateway/current", [], false],
     ["sonnet", "gateway/current", ["sonnet"], false],
   ])(
-    "dedupes reported %s resolving to %s against catalog and custom models %j",
-    (value, resolvedModel, customModels) => {
+    "checks gateway inventory for %s resolving to %s with custom models %j",
+    (value, resolvedModel, customModels, hasNonCatalogModels) => {
       const catalog =
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
-      assert.deepStrictEqual(claudeReportedModels(catalog, customModels, reported), []);
+      // SCIENT-FORK: Scient returns only the models to add (see above); a family alias that
+      // resolves to a gateway model adds that model's row.
+      void hasNonCatalogModels;
+      assert.deepStrictEqual(
+        claudeReportedModels(catalog, customModels, reported).map((model) => model.slug),
+        value === "sonnet" ? [resolvedModel] : [],
+      );
     },
   );
 

@@ -1,4 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { GOOGLE_SITE, type EnvironmentId } from "@t3tools/contracts";
+import { accountSite } from "@t3tools/shared/scientBrowserSite";
 
 import { recordScientAnalyticsInContext, scientAnalyticsProductContext } from "./client";
 
@@ -33,14 +34,55 @@ export const chromiumBrowserName = (name: string | undefined): ChromiumBrowserNa
 
 export type GoogleCopySource = "browser_window" | "browser_import" | "main_copy";
 
-/** Each event's fields: fixed codes and coarse buckets, never names, sites, URLs or addresses. */
+/** The site Google's own sign-ins are reported under. */
+export const GOOGLE_ACCOUNT_SITE = accountSite(GOOGLE_SITE);
+
+/** Where a person was asked to repair a sign-in. */
+export type CredentialRepairSurface =
+  | "composer"
+  | "accounts"
+  | "needs_you"
+  | "notification"
+  | "connector_card"
+  | "provider_settings"
+  | "browser";
+
+/**
+ * What the person did with the prompt: `opened` only took them where the repair happens, which
+ * records its own answer.
+ */
+export type CredentialRepairAction = "reconnect" | "opened" | "dismissed";
+
+export type CredentialRepairOutcome = "ok" | "error" | "cancelled";
+
+/** A prompt to repair a sign-in, as the surface showing it knows it. */
+export interface CredentialRepairPrompt {
+  readonly surface: CredentialRepairSurface;
+  readonly credentialKind: "website" | "university" | "connector" | "provider";
+  /** A connector's registry or catalog name, or a provider's driver kind: never a chosen name. */
+  readonly credentialOwner?: string | undefined;
+  /** The site it signs in to, as an address or a host; only the host is sent. */
+  readonly site?: string | undefined;
+  /** When it was seen broken (ISO time), if the surface knows. */
+  readonly brokenSince?: string | undefined;
+}
+
+/**
+ * Each event's fields: fixed codes, coarse buckets and a site's host (`accountSite`), never names,
+ * addresses or paths. `credential.*` events are sent under their own name, the rest as
+ * `feature.used`.
+ */
 export type AccountBrowserEvents = {
-  /** Scient's browser stopped a Google sign-in page before it ran. */
+  /**
+   * Scient's browser stopped a Google sign-in page before it ran. `site`: the tab's page, so
+   * Google's own for a tab, the site offering Google sign-in for a popup or frame.
+   */
   readonly "accounts.google_signin.blocked": {
     readonly variant: "credentials" | "transit" | "rejected";
     readonly context: "tab" | "popup" | "frame";
+    readonly site?: string;
   };
-  /** One run of the sign-in window in the person's own browser. */
+  /** One run of the sign-in window in the person's own browser, for the site it opened. */
   readonly "accounts.browser_window": {
     readonly variant:
       | "copied"
@@ -53,6 +95,7 @@ export type AccountBrowserEvents = {
     readonly browser: ChromiumBrowserName;
     readonly purpose: "google" | "site";
     readonly google: "accepted" | "rejected" | "unknown" | "none";
+    readonly site?: string;
   };
   /** One import or refresh of sign-ins from a browser on this computer. */
   readonly "accounts.browser_import": {
@@ -67,20 +110,32 @@ export type AccountBrowserEvents = {
   readonly "accounts.google_copy.checked": {
     readonly variant: GoogleCopySource;
     readonly outcome: "valid" | "invalid";
+    readonly site?: string;
   };
   /** Google stopped accepting a copied sign-in it had been sent. */
   readonly "accounts.google_copy.ended": {
     readonly variant: GoogleCopySource;
     readonly ageBucket: string;
     readonly lastValidBucket: string;
+    readonly site?: string;
+  };
+  /** A person answered a prompt to repair a sign-in. */
+  readonly "credential.repair": {
+    readonly surface: CredentialRepairSurface;
+    readonly action: CredentialRepairAction;
+    readonly credentialKind: CredentialRepairPrompt["credentialKind"];
+    readonly credentialOwner?: string;
+    readonly site?: string;
+    readonly outcome?: CredentialRepairOutcome;
+    readonly sinceBrokeMs?: number;
   };
 };
 
-export type AccountBrowserFeature = keyof AccountBrowserEvents;
+export type AccountBrowserEventName = keyof AccountBrowserEvents;
 
 /** Records one of these events. Analytics never affects the action it observes. */
-export type RecordAccountBrowserEvent = <F extends AccountBrowserFeature>(
-  feature: F,
+export type RecordAccountBrowserEvent = <F extends AccountBrowserEventName>(
+  name: F,
   fields: AccountBrowserEvents[F],
 ) => void;
 
@@ -95,17 +150,35 @@ export interface AccountBrowserObservation {
   readonly record: RecordAccountBrowserEvent;
 }
 
-export function recordInAccountBrowserContext<F extends AccountBrowserFeature>(
+/** The event as sent: absent fields left out. */
+export function accountBrowserUiEvent<F extends AccountBrowserEventName>(
+  name: F,
+  fields: AccountBrowserEvents[F],
+  platform: BrowserPlatform,
+): { readonly name: string; readonly properties: Record<string, string | number | boolean> } {
+  const properties: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(fields))
+    if (value !== undefined) properties[key] = value as string | number | boolean;
+  return name.startsWith("credential.")
+    ? { name, properties }
+    : {
+        name: "feature.used",
+        properties: { ...properties, feature: name, browserPlatform: platform },
+      };
+}
+
+export function recordInAccountBrowserContext<F extends AccountBrowserEventName>(
   environmentId: EnvironmentId,
   context: string,
-  feature: F,
+  name: F,
   fields: AccountBrowserEvents[F],
 ): void {
   try {
-    recordScientAnalyticsInContext(environmentId, context, {
-      name: "feature.used",
-      properties: { ...fields, feature, browserPlatform: browserPlatform() },
-    });
+    recordScientAnalyticsInContext(
+      environmentId,
+      context,
+      accountBrowserUiEvent(name, fields, browserPlatform()),
+    );
   } catch {
     // Nothing to do: the observation is lost, the action is not.
   }
@@ -117,20 +190,92 @@ export function beginAccountBrowserObservation(
   const context = scientAnalyticsProductContext(environmentId);
   return {
     context,
-    record: (feature, fields) => {
+    record: (name, fields) => {
       if (context !== undefined)
-        recordInAccountBrowserContext(environmentId, context, feature, fields);
+        recordInAccountBrowserContext(environmentId, context, name, fields);
     },
   };
 }
 
 /** Records something that just happened. */
-export function recordAccountBrowserEvent<F extends AccountBrowserFeature>(
+export function recordAccountBrowserEvent<F extends AccountBrowserEventName>(
   environmentId: EnvironmentId,
-  feature: F,
+  name: F,
   fields: AccountBrowserEvents[F],
 ): void {
-  beginAccountBrowserObservation(environmentId).record(feature, fields);
+  beginAccountBrowserObservation(environmentId).record(name, fields);
+}
+
+/** One answer to a repair prompt; the time since it broke is measured when the action began. */
+export function credentialRepairEvent(
+  prompt: CredentialRepairPrompt,
+  action: CredentialRepairAction,
+  outcome: CredentialRepairOutcome | undefined,
+  now: number,
+): AccountBrowserEvents["credential.repair"] {
+  const brokenAt = prompt.brokenSince === undefined ? Number.NaN : Date.parse(prompt.brokenSince);
+  const site = accountSite(prompt.site);
+  return {
+    surface: prompt.surface,
+    action,
+    credentialKind: prompt.credentialKind,
+    ...(prompt.credentialOwner === undefined ? {} : { credentialOwner: prompt.credentialOwner }),
+    ...(site === undefined ? {} : { site }),
+    ...(outcome === undefined ? {} : { outcome }),
+    ...(Number.isFinite(brokenAt) ? { sinceBrokeMs: Math.max(0, now - brokenAt) } : {}),
+  };
+}
+
+/** An answer that is complete as it happens: a dismissal, or a press that only opens a place. */
+export function recordCredentialRepair(
+  environmentId: EnvironmentId,
+  prompt: CredentialRepairPrompt,
+  action: CredentialRepairAction,
+  outcome?: CredentialRepairOutcome,
+): void {
+  try {
+    recordAccountBrowserEvent(
+      environmentId,
+      "credential.repair",
+      credentialRepairEvent(prompt, action, outcome, Date.now()),
+    );
+  } catch {
+    // The observation is lost; the action is not.
+  }
+}
+
+/**
+ * Runs the person's answer to a repair prompt and records it exactly once, when it settles, under
+ * the consent in force when it began. A rejection is recorded as `error` and passed on unchanged.
+ */
+export async function observeCredentialRepair<A>(
+  environmentId: EnvironmentId,
+  prompt: CredentialRepairPrompt,
+  action: CredentialRepairAction,
+  run: () => Promise<A>,
+  outcomeOf: (result: A) => CredentialRepairOutcome | undefined,
+): Promise<A> {
+  const observation = beginAccountBrowserObservation(environmentId);
+  const startedAt = Date.now();
+  const record = (outcome: () => CredentialRepairOutcome | undefined) => {
+    try {
+      observation.record(
+        "credential.repair",
+        credentialRepairEvent(prompt, action, outcome(), startedAt),
+      );
+    } catch {
+      // The observation is lost; the action is not.
+    }
+  };
+  let result: A;
+  try {
+    result = await run();
+  } catch (error) {
+    record(() => "error");
+    throw error;
+  }
+  record(() => outcomeOf(result));
+  return result;
 }
 
 const AGE_BUCKETS: ReadonlyArray<readonly [number, string]> = [

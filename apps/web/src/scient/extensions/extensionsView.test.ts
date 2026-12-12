@@ -9,7 +9,6 @@ import {
   audienceLabel,
   audienceReaches,
   connectorActions,
-  connectorFacts,
   providerServerDisplayName,
   audienceSupport,
   collectProviderExtensionGroups,
@@ -77,7 +76,7 @@ describe("extension audiences", () => {
     expect(audienceReaches(providerExtensionAudience(claude, plugin, []), codex)).toBe(false);
   });
 
-  it("lets a Scient Agent that loads Codex's plugins reach them, except OpenAI's host-coupled ones", () => {
+  it("lets a Scient Agent that loads Codex's plugins reach them, except host-coupled ones", () => {
     const loads = { ...scient, usesCodexPlugins: true };
     const installed = { ...plugin, id: "linear@openai-curated", marketplace: "OpenAI Curated" };
     const bundled = { ...plugin, id: "browser@openai-bundled", marketplace: "OpenAI Bundled" };
@@ -95,11 +94,14 @@ describe("extension audiences", () => {
       reason: "Uses Codex’s plugin format",
     });
 
-    // OpenAI's bundled plugins, and every plugin while no Scient Agent loads Codex's, stay Codex's.
+    // OpenAI's bundled plugins, those from Codex's online catalogs (kept out of its config.toml)
+    // for a build that does not read Scient's list of them, and every plugin while no Scient
+    // Agent loads Codex's, stay Codex's.
     for (const audience of [
       providerExtensionAudience(codex, bundled, [codex, loads]),
       providerExtensionAudience(codex, installed, [codex, scient]),
       providerStoreAudience(codex, "codex", [codex, loads], "messages@openai-bundled"),
+      providerStoreAudience(codex, "codex", [codex, loads], "capture@openai-curated-remote"),
       providerStoreAudience(codex, "codex", [codex, scient], "linear@openai-curated"),
     ]) {
       expect(audienceLabel(audience)).toBe("Codex only");
@@ -108,6 +110,35 @@ describe("extension audiences", () => {
     expect(providerStoreAudience(codex, "codex", [codex, loads], "linear@openai-curated")).toEqual(
       reached,
     );
+
+    // A build that reads Scient's list reaches the online-catalog ones too, and only it does.
+    const loadsRemote = {
+      ...loads,
+      instanceId: ProviderInstanceId.make("scient-remote"),
+      usesCodexRemotePlugins: true,
+    };
+    const remote = providerStoreAudience(
+      codex,
+      "codex",
+      [codex, loads, loadsRemote],
+      "capture@openai-curated-remote",
+    );
+    expect(remote).toEqual({
+      layer: "codex",
+      ownerInstanceId: codex.instanceId,
+      remoteCatalog: true,
+    });
+    expect(audienceLabel(remote)).toBe("Works with Codex and Scient Agent");
+    expect([codex, loads, loadsRemote].map((agent) => audienceReaches(remote, agent))).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(
+      audienceLabel(
+        providerStoreAudience(codex, "codex", [codex, loadsRemote], "messages@openai-bundled"),
+      ),
+    ).toBe("Codex only");
   });
 });
 
@@ -148,51 +179,16 @@ it("offers sign-in only when the grant is needed and keeps account connector ide
   expect(providerServerDisplayName({ ...server, scope: "user" })).toBe(server.name);
 });
 
-it("drops the catalog's access words from a connector once its sign-in works", () => {
-  const entry = {
-    name: "io.github.github/github-mcp-server",
-    version: "2.0.2",
-    hosting: "Official",
-    accountRequired: true,
-    remotes: [],
-    installable: true,
-    categories: [],
-  } satisfies Parameters<typeof connectorFacts>[0];
-  const borrowed = { type: "source-control", host: "github.com", account: "octo" } as const;
-  const url = "https://api.githubcopilot.com/mcp/";
-  expect(connectorFacts(entry, { status: "connected", auth: borrowed, url })).toEqual([
-    ["Host", "api.githubcopilot.com"],
-    ["Hosting", "Official"],
-    ["Access", "Signed in as octo"],
-  ]);
-  expect(
-    connectorFacts(entry, {
-      status: "connected",
-      auth: { type: "oauth", usesOwnClient: false },
-      url,
-    }),
-  ).toEqual([
-    ["Host", "api.githubcopilot.com"],
-    ["Hosting", "Official"],
-  ]);
-  // A connector that runs here has no host to name.
-  expect(
-    connectorFacts(entry, { status: "needs-credential", auth: borrowed, url, local: {} }),
-  ).toEqual([
-    ["Hosting", "Official"],
-    ["Access", "Account needed"],
-  ]);
-});
-
 it("validates typed server URLs and HTTP header names", () => {
   expect(validateConnectorUrl("")).toBe("Enter the server URL.");
   expect(validateConnectorUrl("mcp.example.com")).toBe(
     "Enter a full URL, for example https://mcp.example.com/mcp.",
   );
-  expect(validateConnectorUrl("http://mcp.example.com/mcp")).toBe(
-    "Use an https:// URL. Plain http:// is allowed only for this computer.",
+  // The environment server decides which hosts may use plain http.
+  expect(validateConnectorUrl("http://192.168.1.20:8080/mcp")).toBeNull();
+  expect(validateConnectorUrl("ftp://mcp.example.com/mcp")).toBe(
+    "Use an https:// URL, or http:// for a server on this computer or network.",
   );
-  expect(validateConnectorUrl("http://127.0.0.1:8080/mcp")).toBeNull();
   expect(validateHeaderName("")).toBe("Enter the header name.");
   expect(validateHeaderName("X API Key")).toBe("Header names use letters, digits and dashes.");
   expect(validateHeaderName("X-API-Key")).toBeNull();

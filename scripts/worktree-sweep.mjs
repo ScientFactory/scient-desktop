@@ -134,18 +134,22 @@ function mergedReason(checkout, branch, head) {
   }
   const repo = githubRepo(checkout);
   if (!repo || !branch) return null;
-  const pulls = run("gh", [
-    "pr",
-    "list",
-    "--repo",
-    repo,
-    "--head",
-    branch,
-    "--state",
-    "merged",
-    "--json",
-    "number,headRefOid,baseRefName",
-  ]);
+  const pulls = run(
+    "gh",
+    [
+      "pr",
+      "list",
+      "--repo",
+      repo,
+      "--head",
+      branch,
+      "--state",
+      "merged",
+      "--json",
+      "number,headRefOid,baseRefName",
+    ],
+    { timeout: 120_000 },
+  );
   if (!pulls.ok) return null;
   const merged = JSON.parse(pulls.stdout).find(
     (pull) => pull.headRefOid === head && pull.baseRefName === base.branch,
@@ -203,7 +207,8 @@ export function threadCounts(stateDb, roots) {
 // A failed scan means "unknown", which must never read as "unused".
 function processPaths() {
   const listed = run("ps", ["-Ao", "command="]);
-  const opened = run("lsof", ["-a", "-d", "cwd", "-Fn"]);
+  // A generous bound: a stuck scan reports the failure below instead of hanging the sweep.
+  const opened = run("lsof", ["-a", "-d", "cwd", "-Fn"], { timeout: 120_000 });
   if (!listed.ok || !opened.ok) throw new Error("Could not list processes with ps and lsof.");
   const cwds = opened.stdout
     .split("\n")

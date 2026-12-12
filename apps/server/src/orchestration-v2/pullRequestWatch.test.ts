@@ -39,17 +39,6 @@ const check = (name: string, status: PullRequestCheck["status"]): PullRequestChe
   description: null,
   url: `https://ci.example/${name}`,
 });
-// SCIENT-FORK:START — a Forgejo "warning" status as the Forgejo reader maps it: pending on the
-// wire for released clients, with the outcome current readers settle on. The mapping itself is
-// tested beside the reader in @t3tools/source-control-forgejo (forgejoPullRequestJson.test.ts).
-const forgejoWarningCheck = (context: string): PullRequestCheck => ({
-  name: context,
-  status: "pending",
-  outcome: "warning",
-  description: "finished with warnings",
-  url: null,
-});
-// SCIENT-FORK:END
 
 type Detail = Parameters<typeof evaluatePullRequestWatch>[1];
 
@@ -63,9 +52,6 @@ const capabilities = (checksAlwaysReport: boolean): Detail["capabilities"] => ({
   reviewers: { request: false, listCandidates: false },
   checksAlwaysReport,
 });
-
-// SCIENT-FORK: Forgejo declares no `checksAlwaysReport`; its watch tests read it by capabilities.
-const forgejoCapabilities = capabilities(false);
 
 const detail = (overrides: Partial<Detail> = {}): Detail => ({
   capabilities: capabilities(true),
@@ -503,85 +489,6 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
 
-  it.each(["pending", "neutral"] as const)(
-    "does not report a Forgejo warning as passed with a %s wire status",
-    (status) => {
-      const requiredWarning = { ...forgejoWarningCheck("lint"), status, required: true };
-      const result = evaluatePullRequestWatch(
-        watch(),
-        detail({
-          capabilities: forgejoCapabilities,
-          checks: [requiredWarning],
-        }),
-        noRemarks,
-      );
-
-      assert.deepEqual(result.changes, []);
-      assert.isFalse(result.next.passed);
-    },
-  );
-
-  it("settles an owed advisory warning without reporting the checks passed", () => {
-    const required = { ...check("required", "success"), required: true };
-    const early = evaluatePullRequestWatch(
-      watch(),
-      detail({ capabilities: forgejoCapabilities, checks: [required, check("lint", "pending")] }),
-      noRemarks,
-    );
-    assert.deepEqual(early.changes, [{ kind: "checks-passed", count: 1, required: true }]);
-    assert.deepEqual(early.next.owedChecks, ["lint"]);
-
-    const warning = evaluatePullRequestWatch(
-      early.next,
-      detail({
-        capabilities: forgejoCapabilities,
-        checks: [required, forgejoWarningCheck("lint")],
-      }),
-      noRemarks,
-    );
-    assert.deepEqual(warning.changes, []);
-    assert.deepEqual(warning.next.owedChecks, []);
-    assert.isTrue(warning.next.passed);
-    assert.deepEqual(
-      evaluatePullRequestWatch(
-        warning.next,
-        detail({
-          capabilities: forgejoCapabilities,
-          checks: [required, forgejoWarningCheck("lint")],
-        }),
-        noRemarks,
-      ).changes,
-      [],
-    );
-  });
-
-  it("settles a warning outcome even when its status appears pending", () => {
-    const required = { ...check("required", "success"), required: true };
-    const early = evaluatePullRequestWatch(
-      watch(),
-      detail({ capabilities: forgejoCapabilities, checks: [required, check("lint", "pending")] }),
-      noRemarks,
-    );
-    const warning = { ...check("lint", "pending"), outcome: "warning" as const };
-    const settled = evaluatePullRequestWatch(
-      early.next,
-      detail({ capabilities: forgejoCapabilities, checks: [required, warning] }),
-      noRemarks,
-    );
-
-    assert.deepEqual(settled.changes, []);
-    assert.deepEqual(settled.next.owedChecks, []);
-    assert.isTrue(settled.next.passed);
-  });
-
-  it("continues to treat neutral and skipped checks as passed", () => {
-    const result = evaluatePullRequestWatch(
-      watch(),
-      detail({ checks: [check("neutral", "neutral"), check("skipped", "skipped")] }),
-      noRemarks,
-    );
-    assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 2, required: false }]);
-  });
   // regression: #32276 a pending read on the same head forgot the pass already told
   it.each([false, true])(
     "checks passing again after a pending read is not news (required: %s)",
@@ -938,45 +845,6 @@ describe("evaluatePullRequestWatch", () => {
     assert.equal(read.next.mergeQueueRemovalId, "landed");
   });
 
-  it("explains GitHub's removal reasons in the wake", () => {
-    const watching = evaluatePullRequestWatch(watch(), detail(), noRemarks).next;
-    const wakeLine = (reason: string | null) => {
-      const report = evaluatePullRequestWatch(
-        watching,
-        detail({
-          mergeQueueRemoval: { id: "dropped", removedAt: "2026-10-02T12:10:00Z", reason },
-        }),
-        noRemarks,
-      );
-      return pullRequestWatchMessage({
-        number: 1,
-        url: "https://github.com/o/r/pull/1",
-        baseBranch: "main",
-        headSha: report.next.headSha,
-        report,
-      })
-        .text.split("\n")
-        .find((line) => line.startsWith("- "));
-    };
-    assert.equal(
-      wakeLine("failed_checks"),
-      "- The merge queue removed it because its checks failed. They ran on the queue's own commit, not on this head, so look for the failures in the queue's runs.",
-    );
-    assert.equal(
-      wakeLine("checks_timed_out"),
-      "- The merge queue removed it because its checks did not finish in time. They ran on the queue's own commit, not on this head, so look in the queue's runs for the check that did not finish.",
-    );
-    assert.equal(
-      wakeLine("merge_conflict"),
-      "- The merge queue removed it because it conflicts with the queue's base.",
-    );
-    assert.equal(wakeLine("manual"), "- It was taken out of the merge queue by hand.");
-    assert.equal(
-      wakeLine("some_new_reason"),
-      "- It was removed from the merge queue without merging: some_new_reason.",
-    );
-    assert.equal(wakeLine(null), "- It was removed from the merge queue without merging.");
-  });
   it("stops after the wake limit unless the head moves", () => {
     const comments = [remark("reviewer", "2026-10-02T12:10:00Z")];
     const tired = watch({ headSha: "aaaaaaaaaa", wakes: PULL_REQUEST_WATCH_WAKE_LIMIT - 1 });

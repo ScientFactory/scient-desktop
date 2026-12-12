@@ -199,6 +199,11 @@
       "purpose": "Offer result package verification in the active Compute environment."
     },
     {
+      "path": "apps/web/src/components/ChatMarkdown.tsx",
+      "anchor": "requestActiveSurfaceDeparture(",
+      "purpose": "Settle pending file saves before a chat link opens its turn in the changes panel."
+    },
+    {
       "path": "apps/web/src/components/ChatView.tsx",
       "anchor": "ScientRightPanelContent",
       "purpose": "Mount Scient artifacts and compute in the inherited right panel; useScientBrowserPresentation consumes fresh browser reveal intents and suppresses only the matching browser surface."
@@ -272,6 +277,11 @@
       "path": "apps/web/src/components/preview/ThreadPreviewMiniPlayer.tsx",
       "anchor": "content.kind === \"static-artifact\"",
       "purpose": "Reuse the inherited mini-player chrome for tagged browser and static-image content."
+    },
+    {
+      "path": "apps/web/src/components/preview/threadPreviewMiniPlayerState.ts",
+      "anchor": "Extract<PreviewMiniPlayerContent, { kind: \"browser\" }>",
+      "purpose": "Key the inherited mini-player's stream state by tagged content instead of T3's source."
     },
     {
       "path": "apps/web/src/components/preview/previewMiniPlayerLayout.ts",

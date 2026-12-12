@@ -1063,20 +1063,15 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const media = sourceControlDefinitions.mediaUrl(input.resource.url);
       // SCIENT-FORK:START — documents, exports and Library previews issue URLs through this
       // function without source control; only this resource needs its drivers.
-      const drivers = Option.getOrElse(
-        yield* Effect.serviceOption(BuiltInDrivers.SourceControlDrivers),
-        () => [],
-      );
+      const drivers = yield* Effect.serviceOption(BuiltInDrivers.SourceControlDrivers);
       // SCIENT-FORK:END
       // A host whose driver is off cannot serve the signed URL; failing here lets clients load
       // the original URL directly.
-      if (
-        media === null ||
-        !drivers.some(
-          ({ driver, instance }) =>
-            driver.kind === media.definition.kind && instance.fetchMedia !== undefined,
-        )
-      ) {
+      const driver =
+        media === null || Option.isNone(drivers)
+          ? null
+          : yield* drivers.value.get(media.definition.kind);
+      if (media === null || driver?.fetchMedia === undefined) {
         return yield* new AssetSourceControlMediaUrlValidationError({});
       }
       const { _tag, ...resource } = input.resource;

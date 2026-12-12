@@ -1,5 +1,5 @@
 import type { ManagedRuntimeArtifact } from "./managedRuntimeArtifact.ts";
-import type { ManagedRuntimeTarget } from "./target.ts";
+import { glibcArtifactKey, type ManagedRuntimeTarget } from "./target.ts";
 
 const VERSION = "0.85.1";
 const RELEASE_BASE = `https://github.com/earendil-works/pi/releases/download/v${VERSION}`;
@@ -60,18 +60,12 @@ const ARTIFACTS = {
   },
 } as const satisfies Readonly<Record<string, ArtifactRecord>>;
 
-function artifactKey(target: ManagedRuntimeTarget): keyof typeof ARTIFACTS | undefined {
-  // Pi publishes standard Linux builds but no separately qualified musl artifacts.
-  if (target.platform === "linux" && target.libc === "musl") return undefined;
-  const key = `${target.platform}-${target.arch}`;
-  return key in ARTIFACTS ? (key as keyof typeof ARTIFACTS) : undefined;
-}
-
 /** Resolve only official Pi targets that passed Scient's native qualification matrix. */
 export function resolveReviewedPiArtifact(
   target: ManagedRuntimeTarget,
 ): ManagedRuntimeArtifact | undefined {
-  const key = artifactKey(target);
+  // Pi publishes standard Linux builds but no separately qualified musl artifacts.
+  const key = glibcArtifactKey(ARTIFACTS, target);
   if (!key) return undefined;
   const artifact = ARTIFACTS[key];
   return {

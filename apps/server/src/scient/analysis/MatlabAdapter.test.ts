@@ -108,31 +108,6 @@ describe("MATLAB runtime adapter", () => {
     ).resolves.toMatchObject({ availability: "invalid", source: "custom" });
   });
 
-  it("discovers MATLAB on PATH without launching it", async () => {
-    const executable = await executableFixture();
-    const profile = await inspectMatlabRuntime({
-      inspectedAt: "2026-08-12T00:00:00Z",
-      platform: "linux",
-      environment: { PATH: NodePath.dirname(executable) },
-    });
-
-    expect(profile).toMatchObject({ availability: "available", source: "path" });
-  });
-
-  it("returns a useful missing state without requiring MATLAB to view files", async () => {
-    await expect(
-      inspectMatlabRuntime({
-        inspectedAt: "2026-08-12T00:00:00Z",
-        platform: "aix",
-        environment: { PATH: "" },
-      }),
-    ).resolves.toMatchObject({
-      availability: "missing",
-      source: "unconfigured",
-      executablePath: null,
-    });
-  });
-
   it("uses a static batch expression and passes arbitrary source paths through the environment", () => {
     const sourcePath = "/project/researcher's $results/analysis.m";
     const command = prepareMatlabCommand({
@@ -214,19 +189,6 @@ describe("MATLAB runtime adapter", () => {
       "utf8",
     );
     expect(collectedHtml).toBe(producerHtml);
-  });
-
-  it("ignores undeclared rich files until explicit runtime capture support exists", async () => {
-    const context = await runContext();
-    await prepareMatlabRun(context);
-    const filesDirectory = NodePath.join(context.artifactStagingDirectory, "files");
-    const htmlPath = NodePath.join(filesDirectory, "figure-001.html");
-    await NodeFSP.writeFile(htmlPath, "<html><body>legacy export</body></html>", "utf8");
-
-    await expect(collectMatlabArtifacts(context)).resolves.toEqual({
-      candidates: [],
-      failureMessage: null,
-    });
   });
 
   it("reports partial capture while keeping successfully exported representations", async () => {

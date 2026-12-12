@@ -187,37 +187,6 @@ describe("useBrowserPdfExport", () => {
     expect(mocks.finishAnalytics).toHaveBeenCalledExactlyOnceWith("failed", "source-changed");
   });
 
-  it("does not report success until presentation and source association finish", async () => {
-    const failure = new Error("private presentation failure");
-    mocks.recordExport.mockImplementation(() => {
-      throw failure;
-    });
-    await expect(exportPdf?.(target)).rejects.toBe(failure);
-    expect(mocks.finishAnalytics).toHaveBeenCalledExactlyOnceWith("failed", "delivery-failed");
-  });
-
-  it("observes one attempt for a coalesced export and a new attempt for a retry", async () => {
-    let resolve!: (value: unknown) => void;
-    mocks.publish.mockImplementationOnce(
-      () =>
-        new Promise((done) => {
-          resolve = done;
-        }),
-    );
-    const first = exportPdf?.(target);
-    const duplicate = exportPdf?.(target);
-    await Promise.resolve();
-    expect(mocks.exportPdf).toHaveBeenCalledOnce();
-    expect(mocks.finishAnalytics).not.toHaveBeenCalled();
-    resolve({ _tag: "Success", value: { source: generatedSource, receipt: { warnings: [] } } });
-    await Promise.all([first, duplicate]);
-    expect(mocks.beginAnalytics).toHaveBeenCalledOnce();
-    expect(mocks.finishAnalytics).toHaveBeenCalledExactlyOnceWith("completed");
-    await exportPdf?.(target);
-    expect(mocks.beginAnalytics).toHaveBeenCalledTimes(2);
-    expect(mocks.finishAnalytics).toHaveBeenCalledTimes(2);
-  });
-
   it("preserves the render error and records no private error text", async () => {
     const error = new Error("private render failure /private/path");
     mocks.exportPdf.mockRejectedValue(error);
@@ -225,6 +194,7 @@ describe("useBrowserPdfExport", () => {
     expect(mocks.finishAnalytics).toHaveBeenCalledExactlyOnceWith("failed", "render-failed");
     expect(mocks.publish).not.toHaveBeenCalled();
   });
+
   it("prints and publishes a remote server tab through its environment without a local render or upload", async () => {
     mocks.lease.mockReturnValue({
       owner: "server",

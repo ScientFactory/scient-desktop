@@ -109,7 +109,7 @@ function ScientStageArt({
       style={SCIENT_STAGE_STYLES[variant]}
     >
       {compact ? null : (
-        <ScientSymbol className="scient-stage-watermark absolute -right-2 -top-6 size-28" />
+        <ScientSymbol className="scient-stage-watermark absolute -end-2 -top-6 size-28" />
       )}
     </div>
   );

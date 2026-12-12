@@ -75,6 +75,7 @@ import {
   antigravitySessionMode,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
+  readAntigravityProfileMcpNames,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -587,10 +588,12 @@ export const AntigravityDriver: ScientProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
+      profileMcpLogFile?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
+        readonly profileMcpNames: ReadonlyArray<string>;
       },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
@@ -635,14 +638,31 @@ export const AntigravityDriver: ScientProviderDriver<
             : cause,
         ),
       );
+      // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
+      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      );
+      const logFile =
+        profileMcpLogFile === undefined || profileMcpNames.length === 0
+          ? undefined
+          : yield* fileSystem
+              .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
+              .pipe(
+                Effect.as(profileMcpLogFile),
+                Effect.orElseSucceed(() => undefined),
+              );
       return {
         executable,
+        profileMcpNames,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
           cwd,
           baseEnv,
           auth,
+          logFile,
         }),
       };
     });
@@ -700,13 +720,20 @@ export const AntigravityDriver: ScientProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
-      const { executable, spawn } = yield* prepareSpawn(
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        onPairedHarness, // SCIENT-FORK
+        ...runtimeInput
+      } = input;
+      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
+        profileMcpLogFile,
       );
+      if (executable.harnessPath !== null) onPairedHarness?.(); // SCIENT-FORK
       // A custom or PATH executable has no version until it answers initialize.
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -714,6 +741,7 @@ export const AntigravityDriver: ScientProviderDriver<
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
         spawn,
+        profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
@@ -767,11 +795,12 @@ export const AntigravityDriver: ScientProviderDriver<
         .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
         .pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new ProviderSetupError({
                 instanceId,
                 operation: "start",
                 detail: "Could not create an Antigravity setup workspace.",
+                cause,
               }),
           ),
         );
@@ -820,11 +849,12 @@ export const AntigravityDriver: ScientProviderDriver<
         .makeTempDirectoryScoped({ prefix: "t3-antigravity-login-" })
         .pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new ProviderSetupError({
                 instanceId,
                 operation: "start",
                 detail: "Could not create an Antigravity setup workspace.",
+                cause,
               }),
           ),
         );
@@ -1100,6 +1130,7 @@ export const AntigravityDriver: ScientProviderDriver<
       probeUsage: usage.probe,
       usageAccess,
       clearUsage: usage.clear,
+      readAccountEmail: usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       discoverGlobalSkills: discoverAntigravitySkills({ userHome, profileDirectory }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

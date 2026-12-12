@@ -26,7 +26,7 @@ export function preloadScientRichFenceRuntime(kind: ScientRichFenceKind): void {
   );
 }
 
-interface ScientRichFenceProps {
+export interface ScientRichFenceProps {
   readonly authoringActions?: ScientRichFenceAuthoringActions | undefined;
   readonly sourceEditor?: ScientRichFenceSourceEditor | undefined;
   readonly fenceMeta?: string | undefined;

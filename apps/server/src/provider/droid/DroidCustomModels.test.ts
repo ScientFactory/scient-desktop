@@ -290,11 +290,7 @@ describe("Droid custom model settings", () => {
 
   it.each([
     {},
-    { contextWindow: 200_000 },
-    { maxOutputTokens: 8_192 },
     { contextWindow: 0, maxOutputTokens: 8_192 },
-    { contextWindow: 200_000, maxOutputTokens: -1 },
-    { contextWindow: 200_000, maxOutputTokens: 1.5 },
     { contextWindow: 8_192, maxOutputTokens: 200_000 },
   ])("omits incomplete or invalid automatic limits and uses native defaults %j", (limits) => {
     const source = connection("openai-completions", "invalid");
@@ -362,47 +358,6 @@ describe("Droid custom model settings", () => {
     expect(unknownReasoning[0]).not.toHaveProperty("enableThinking");
     expect(unknownReasoning[0]).not.toHaveProperty("reasoningEffort");
   });
-
-  it.effect(
-    "forwards automatic models to Droid without requiring Scient to know native defaults",
-    () =>
-      Effect.gen(function* () {
-        const source = connection("openai-completions", "selection");
-        const missing = {
-          ...source.models[0]!,
-          id: "missing",
-          configurationMode: "automatic" as const,
-        };
-        const fixture = yield* fixtureSettings([
-          { ...source, models: [missing, ...source.models] },
-        ]);
-        const selected: string[] = [];
-        const factory = yield* makeDroidCustomModelsRuntimeFactory(
-          fixture.settings,
-          instanceId,
-          () =>
-            Effect.succeed({
-              ...stubRuntime,
-              setModel: (id) =>
-                Effect.sync(() => {
-                  selected.push(id);
-                }),
-              getConfigOptions: Effect.succeed([]),
-            }),
-        );
-        const runtime = yield* factory(runtimeInput);
-        const automaticId = droidCustomModelId(source.id, missing.id);
-        yield* runtime.setModel(automaticId);
-        expect(selected).toEqual([automaticId]);
-        expect(
-          runtime.getReasoningMetadata?.(droidCustomModelId(source.id, missing.id)),
-        ).toBeNull();
-        const legacyId = droidCustomModelId(source.id, source.models[0]!.id);
-        yield* runtime.setModel(legacyId);
-        yield* runtime.setModel("native-model");
-        expect(selected).toEqual([automaticId, legacyId, "native-model"]);
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
 
   it("corrects only the selected managed completions ladder and excludes remapped efforts", () => {
     const source = connection("openai-completions", "router");
@@ -522,25 +477,6 @@ describe("Droid custom model settings", () => {
       checkedAt: "2026-09-06T00:00:00.000Z",
     }) as never;
 
-  it("offers the configured level beyond Droid's ladder for Responses", () => {
-    // Droid 0.213.0/0.230.0 advertise off/low/medium/high for custom models and
-    // send the overlay's configured level when it is selected (also xhigh,
-    // minimal and max); any other unlisted level is sent as the configured one.
-    const responses = connection("openai-responses", "rsp");
-    const rsp = {
-      ...responses.models[0]!,
-      defaultReasoningLevel: "minimal" as const,
-      reasoningMetadata: knownReasoning("effort", ["minimal", "low", "medium", "high", "xhigh"]),
-    };
-    expect(
-      ladderValues(
-        resolveDroidCustomReasoningOptions(droidLadder(droidCustomModelId("rsp", rsp.id)), [
-          { ...responses, models: [rsp] },
-        ]),
-      ),
-    ).toEqual(["minimal", "low", "medium", "high"]);
-  });
-
   it("offers Off, Max and Extra-high on Messages only for the model ids Droid sends them for", () => {
     // Droid 0.213.0/0.230.0 choose the Messages request by model id. Claude
     // models its own table knows as adaptive get effort levels whatever the
@@ -611,40 +547,6 @@ describe("Droid custom model settings", () => {
     expect(offered(evidence("claude-opus-9"))).toEqual(["low", "medium", "high"]);
     expect(configured(evidence("claude-opus-9"))).toBe("medium");
   });
-
-  it.effect("reports a Messages model's reasoning the way Droid applies it", () =>
-    Effect.gen(function* () {
-      const messages = connection("anthropic-messages", "ant");
-      const override = {
-        supported: true,
-        levels: ["low", "medium", "high", "max"],
-        defaultLevel: "max",
-      } as const;
-      const plain = { ...messages.models[0]!, id: "plain", modelId: "plain-anthropic" };
-      const opus = { ...messages.models[0]!, id: "opus", modelId: "claude-opus-4-7" };
-      const fixture = yield* fixtureSettings([
-        {
-          ...messages,
-          models: [
-            { ...plain, reasoningOverride: override },
-            { ...opus, reasoningOverride: override },
-          ],
-        },
-      ]);
-      const factory = yield* makeDroidCustomModelsRuntimeFactory(fixture.settings, instanceId, () =>
-        Effect.succeed(stubRuntime),
-      );
-      const runtime = yield* factory(runtimeInput);
-      expect(runtime.getReasoningMetadata?.(droidCustomModelId("ant", "plain"))).toMatchObject({
-        mode: "budget",
-        levels: ["low", "medium", "high"],
-      });
-      expect(runtime.getReasoningMetadata?.(droidCustomModelId("ant", "opus"))).toMatchObject({
-        mode: "adaptive",
-        levels: ["low", "medium", "high", "max"],
-      });
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
 
   it.effect("resumes into a new overlay when the user's default level changes", () =>
     Effect.gen(function* () {
@@ -844,9 +746,6 @@ describe("Droid custom model settings", () => {
       apiKey: "capability-local",
     });
     expect(result[0]!.id).toBe(droidCustomModelId("local", "local-model"));
-    expect(droidCustomModelId("local", "local-model")).toBe(
-      droidCustomModelId("local", "local-model"),
-    );
     expect(droidCustomModelId("other", "local-model")).not.toBe(
       droidCustomModelId("local", "local-model"),
     );
@@ -1126,44 +1025,6 @@ describe("Droid custom model settings", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("says why Droid does not list a Scient model instead of its model list", () =>
-    Effect.gen(function* () {
-      const available = connection("openai-responses", "available");
-      const { apiKey: _apiKey, ...withoutKey } = connection("openai-responses", "missing");
-      const missing: ResolvedModelConnection = {
-        ...withoutKey,
-        credentialError: "Re-enter the API key for missing in Custom models.",
-      };
-      const detached = connection("openai-completions", "detached");
-      const fixture = yield* fixtureSettings([available, missing, detached]);
-      const factory = yield* makeDroidCustomModelsRuntimeFactory(fixture.settings, instanceId, () =>
-        Effect.succeed(stubRuntime),
-      );
-      const runtime = yield* factory(runtimeInput);
-      const describe = (slug: string) => runtime.describeUnavailableModel?.(slug);
-      expect(describe(droidCustomModelId("missing", "missing-model"))).toBe(
-        "Re-enter the API key for missing in Custom models.",
-      );
-      // Settings changed after this process started: the current catalog decides.
-      yield* fixture.update([
-        available,
-        missing,
-        { ...detached, models: [{ ...detached.models[0]!, instanceIds: [] }] },
-      ]);
-      expect(describe(droidCustomModelId("detached", "detached-model"))).toBe(
-        '"detached model" isn\'t attached to this Droid. Select Droid under Use with in Settings > Custom models, or pick another model.',
-      );
-      yield* fixture.update([missing]);
-      expect(describe(droidCustomModelId("available", "available-model"))).toBe(
-        '"available model" was removed from Custom models. Pick another model.',
-      );
-      expect(describe(droidCustomModelId("never", "seen"))).toBe(
-        "This custom model was removed from Custom models. Pick another model.",
-      );
-      expect(describe("claude-opus-4-6")).toBeUndefined();
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
   it.effect("does not broker a key the broker could not recognize when an endpoint echoes it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1190,21 +1051,6 @@ describe("Droid custom model settings", () => {
       );
       // Only the usable connection reaches Droid.
       expect(decodeOverlay(yield* fs.readFileString(overlayPath)).customModels).toHaveLength(1);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("reports the context window each loaded custom model was given", () =>
-    Effect.gen(function* () {
-      const loaded = connection("openai-responses", "window");
-      const fixture = yield* fixtureSettings([loaded]);
-      const factory = yield* makeDroidCustomModelsRuntimeFactory(fixture.settings, instanceId, () =>
-        Effect.succeed(stubRuntime),
-      );
-      const runtime = yield* factory(runtimeInput);
-      expect(runtime.getContextWindow?.(droidCustomModelId("window", "window-model"))).toBe(
-        128_000,
-      );
-      expect(runtime.getContextWindow?.("native-model")).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

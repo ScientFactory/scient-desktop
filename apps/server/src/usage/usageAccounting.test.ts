@@ -18,6 +18,51 @@ const UnknownJson = Schema.fromJsonString(Schema.Unknown);
 const decodeUnknownJson = Schema.decodeUnknownSync(UnknownJson);
 const encodeUnknownJson = Schema.encodeSync(UnknownJson);
 
+const sourceId = UsageAccountingSourceId.make("openrouter-primary");
+const openRouterSources = (label?: string) => ({
+  [sourceId]: {
+    kind: "openrouter" as const,
+    ...(label === undefined ? {} : { label }),
+    managementKey: "must-not-reach-cache",
+    enabled: true,
+  },
+});
+
+const cachedLedger = (keyId: string, model: string) =>
+  encodeUnknownJson({
+    version: 1,
+    sources: {
+      "openrouter-primary": {
+        lastSyncedAt: "2026-09-20T00:00:00.000Z",
+        totalCreditsUsd: 10,
+        totalUsageUsd: 2,
+        keys: [],
+        rows: [
+          {
+            day: "2026-09-20",
+            keyId,
+            model,
+            metrics: {
+              requests: 2,
+              totalTokens: 200,
+              promptTokens: 150,
+              completionTokens: 50,
+              reasoningTokens: 0,
+              cachedTokens: 0,
+              totalCostUsd: 0.02,
+              creditsCostUsd: 0.02,
+              byokCostUsd: 0,
+              upstreamCostUsd: 0,
+              cacheCostUsd: 0,
+              dataCostUsd: 0,
+              webCostUsd: 0,
+            },
+          },
+        ],
+      },
+    },
+  });
+
 describe("usage accounting cache", () => {
   it.effect("keeps the last successful ledger when OpenRouter later fails", () =>
     Effect.gen(function* () {
@@ -89,15 +134,7 @@ describe("usage accounting cache", () => {
       const service = yield* makeUsageAccounting.pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
-      const sourceId = UsageAccountingSourceId.make("openrouter-primary");
-      const sources = {
-        [sourceId]: {
-          kind: "openrouter" as const,
-          label: "OpenRouter",
-          managementKey: "must-not-reach-cache",
-          enabled: true,
-        },
-      };
+      const sources = openRouterSources("OpenRouter");
 
       const fresh = yield* service.read({ cachePath, query: QUERY, sources });
       expect(fresh[0]).toMatchObject({
@@ -129,42 +166,7 @@ describe("usage accounting cache", () => {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "scient-accounting-partial-" });
       const cachePath = `${directory}/usage-accounting-cache.json`;
-      yield* fs.writeFileString(
-        cachePath,
-        encodeUnknownJson({
-          version: 1,
-          sources: {
-            "openrouter-primary": {
-              lastSyncedAt: "2026-09-20T00:00:00.000Z",
-              totalCreditsUsd: 10,
-              totalUsageUsd: 2,
-              keys: [],
-              rows: [
-                {
-                  day: "2026-09-20",
-                  keyId: "key-b",
-                  model: "cached/model",
-                  metrics: {
-                    requests: 2,
-                    totalTokens: 200,
-                    promptTokens: 150,
-                    completionTokens: 50,
-                    reasoningTokens: 0,
-                    cachedTokens: 0,
-                    totalCostUsd: 0.02,
-                    creditsCostUsd: 0.02,
-                    byokCostUsd: 0,
-                    upstreamCostUsd: 0,
-                    cacheCostUsd: 0,
-                    dataCostUsd: 0,
-                    webCostUsd: 0,
-                  },
-                },
-              ],
-            },
-          },
-        }),
-      );
+      yield* fs.writeFileString(cachePath, cachedLedger("key-b", "cached/model"));
       const http = HttpClient.make((request) =>
         Effect.sync(() => {
           const url = new URL(request.url);
@@ -233,17 +235,10 @@ describe("usage accounting cache", () => {
       const service = yield* makeUsageAccounting.pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
-      const sourceId = UsageAccountingSourceId.make("openrouter-primary");
       const summaries = yield* service.read({
         cachePath,
         query: QUERY,
-        sources: {
-          [sourceId]: {
-            kind: "openrouter",
-            managementKey: "must-not-reach-cache",
-            enabled: true,
-          },
-        },
+        sources: openRouterSources(),
       });
 
       expect(summaries[0]).toMatchObject({
@@ -265,42 +260,7 @@ describe("usage accounting cache", () => {
         prefix: "scient-accounting-removed-key-",
       });
       const cachePath = `${directory}/usage-accounting-cache.json`;
-      yield* fs.writeFileString(
-        cachePath,
-        encodeUnknownJson({
-          version: 1,
-          sources: {
-            "openrouter-primary": {
-              lastSyncedAt: "2026-09-20T00:00:00.000Z",
-              totalCreditsUsd: 10,
-              totalUsageUsd: 2,
-              keys: [],
-              rows: [
-                {
-                  day: "2026-09-20",
-                  keyId: "removed-key",
-                  model: "historical/model",
-                  metrics: {
-                    requests: 2,
-                    totalTokens: 200,
-                    promptTokens: 150,
-                    completionTokens: 50,
-                    reasoningTokens: 0,
-                    cachedTokens: 0,
-                    totalCostUsd: 0.02,
-                    creditsCostUsd: 0.02,
-                    byokCostUsd: 0,
-                    upstreamCostUsd: 0,
-                    cacheCostUsd: 0,
-                    dataCostUsd: 0,
-                    webCostUsd: 0,
-                  },
-                },
-              ],
-            },
-          },
-        }),
-      );
+      yield* fs.writeFileString(cachePath, cachedLedger("removed-key", "historical/model"));
       const http = HttpClient.make((request) =>
         Effect.sync(() => {
           const url = new URL(request.url);
@@ -331,17 +291,10 @@ describe("usage accounting cache", () => {
       const service = yield* makeUsageAccounting.pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
-      const sourceId = UsageAccountingSourceId.make("openrouter-primary");
       const [summary] = yield* service.read({
         cachePath,
         query: QUERY,
-        sources: {
-          [sourceId]: {
-            kind: "openrouter",
-            managementKey: "must-not-reach-cache",
-            enabled: true,
-          },
-        },
+        sources: openRouterSources(),
       });
 
       expect(summary?.status).toBe("ok");
@@ -413,17 +366,10 @@ describe("usage accounting cache", () => {
       const service = yield* makeUsageAccounting.pipe(
         Effect.provideService(HttpClient.HttpClient, http),
       );
-      const sourceId = UsageAccountingSourceId.make("openrouter-primary");
       const [summary] = yield* service.read({
         cachePath: `${directory}/usage-accounting-cache.json`,
         query: QUERY,
-        sources: {
-          [sourceId]: {
-            kind: "openrouter",
-            managementKey: "must-not-reach-cache",
-            enabled: true,
-          },
-        },
+        sources: openRouterSources(),
       });
 
       expect(summary?.status).toBe("partial");

@@ -67,7 +67,7 @@ export function DeviceDuoControls(props: {
         />
       }
       label={label}
-      side="left"
+      side="inline-start"
     >
       {glyph}
     </SharedTooltipTrigger>
@@ -122,7 +122,7 @@ export function DeviceDuoControls(props: {
             </span>
           }
           label={props.state.error}
-          side="left"
+          side="inline-start"
         />
       ) : null}
     </div>

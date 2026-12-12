@@ -19,7 +19,7 @@ export type FilePathCopyFormat = "relative" | "full";
 const isClipboardApiUnavailableError = Schema.is(ClipboardApiUnavailableError);
 const isClipboardWriteError = Schema.is(ClipboardWriteError);
 
-export function filePathCopyTitle(format: FilePathCopyFormat): "Relative path" | "Full path" {
+function filePathCopyTitle(format: FilePathCopyFormat): "Relative path" | "Full path" {
   return format === "relative" ? "Relative path" : "Full path";
 }
 

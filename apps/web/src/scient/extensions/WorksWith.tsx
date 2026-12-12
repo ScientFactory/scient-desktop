@@ -43,7 +43,7 @@ function AgentTileContent({
 const AGENT_TILE_CLASS = "flex w-[4.5rem] flex-col items-center gap-1.5 py-1 text-center";
 
 /** How long the pointer rests on "Works with" before its card opens. */
-export const WORKS_WITH_OPEN_DELAY_MS = 200;
+const WORKS_WITH_OPEN_DELAY_MS = 200;
 
 /**
  * A press pins the reason even if hover/focus just opened it; otherwise a tap following focus would

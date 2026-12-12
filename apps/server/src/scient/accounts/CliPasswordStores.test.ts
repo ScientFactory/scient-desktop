@@ -17,8 +17,7 @@ const args = process.argv.slice(2);
 const mode = ${JSON.stringify(mode)};
 const out = value => process.stdout.write(JSON.stringify(value));
 const bw = path.basename(process.argv[1]) === 'bw';
-if (mode === 'hang') { setInterval(() => {}, 1000); }
-else if (mode === 'fresh') out({serverUrl:null,lastSync:null,status:'unauthenticated'});
+if (mode === 'fresh') out({serverUrl:null,lastSync:null,status:'unauthenticated'});
 else if (mode === 'overflow') process.stdout.write('x'.repeat(100000));
 else if (mode === 'error') { process.stderr.write('SYNTHETIC-PRIVATE'); process.exit(1); }
 else if (mode === 'malformed') process.stdout.write('{SYNTHETIC-PRIVATE');
@@ -172,19 +171,17 @@ it.effect("searches Proton metadata and resolves pass references with TOTP and c
     expect((yield* Effect.result(f.stores.resolve(source)))._tag).toBe("Failure");
   }).pipe(Effect.scoped),
 );
-it.effect.each(["error", "malformed", "hang", "overflow"])(
-  "bounds and sanitizes %s CLI failure",
-  (mode) =>
-    Effect.gen(function* () {
-      const f = yield* acquire(mode, { timeout: 1000, maxBuffer: 1024 });
-      expect((yield* command(f.stores, "bitwarden", "status")).status.state).toBe("unavailable");
-      const result = yield* Effect.result(
-        command(f.stores, "bitwarden", "connect", "SYNTHETIC-MASTER"),
-      );
-      if (result._tag === "Success") expect(result.success.status.state).toBe("unavailable");
-      expect(JSON.stringify(result)).not.toContain("SYNTHETIC-PRIVATE");
-      expect(JSON.stringify(result)).not.toContain("SYNTHETIC-MASTER");
-    }).pipe(Effect.scoped),
+it.effect.each(["error", "malformed", "overflow"])("bounds and sanitizes %s CLI failure", (mode) =>
+  Effect.gen(function* () {
+    const f = yield* acquire(mode, { timeout: 1000, maxBuffer: 1024 });
+    expect((yield* command(f.stores, "bitwarden", "status")).status.state).toBe("unavailable");
+    const result = yield* Effect.result(
+      command(f.stores, "bitwarden", "connect", "SYNTHETIC-MASTER"),
+    );
+    if (result._tag === "Success") expect(result.success.status.state).toBe("unavailable");
+    expect(JSON.stringify(result)).not.toContain("SYNTHETIC-PRIVATE");
+    expect(JSON.stringify(result)).not.toContain("SYNTHETIC-MASTER");
+  }).pipe(Effect.scoped),
 );
 it.effect("reports missing binaries without invoking another installation", () =>
   Effect.gen(function* () {

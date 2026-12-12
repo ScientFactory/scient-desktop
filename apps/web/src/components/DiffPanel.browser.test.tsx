@@ -154,14 +154,17 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
         : (resource._tag === "workspace-file" || resource._tag === "media-file") &&
           state.thread !== null &&
           resource.threadId === state.thread.id &&
+          // SCIENT-FORK:START — a Scient workspace file may lack a path; every state can refresh.
           resource.path?.startsWith(`${cwd}/`));
     if (!valid) {
       return { _tag: "Failure" as const, refresh: () => {} };
     }
+    // SCIENT-FORK:END
     return {
       _tag: "Success" as const,
       url: `data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==#${revision ?? ""}`,
       expiresAt: Number.MAX_SAFE_INTEGER,
+      // SCIENT-FORK: every Scient asset URL state can refresh.
       refresh: () => {},
     };
   },
@@ -672,6 +675,10 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
   expect(statusReads).toBeGreaterThan(0);
   expect(localRefReads).toBe(0);
   expect(remoteRefReads).toBe(0);
+  expect(commitReads).toBe(0);
+
+  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
+  await vi.waitFor(() => expect(commitReads).toBeGreaterThan(0));
 });
 
 it("defers listRefs queries until the base-ref picker is opened", async () => {

@@ -12,7 +12,6 @@ import {
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
 
 const SIGN_IN_FAILURE =
   "Provider 'kimi-code' requires interactive prompts which are not supported in RPC mode. Use the terminal UI to log in.";
@@ -85,9 +84,6 @@ const failedOperation: ProviderConnectionOperation = {
   account: "kimi-code",
 };
 
-const screenshots = import.meta.env.VITE_SCIENT_AGENT_ACCOUNTS_SCREENSHOTS as string | undefined;
-const theme = import.meta.env.VITE_SCIENT_AGENT_ACCOUNTS_THEME === "dark" ? "dark" : "light";
-
 const ui = (
   operation: ProviderConnectionOperation | null,
   listed: ReadonlyArray<ProviderConnectionAccount> = accounts,
@@ -101,21 +97,6 @@ const ui = (
 );
 
 describe("ScientAgentAccounts in a browser", () => {
-  it("says once why a sign-in failed", async () => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    await page.viewport(520, 640);
-    await using screen = await render(ui(null), { router: false });
-    // The click's own failure, then the failed operation the server records for it.
-    await screen.getByRole("button", { name: "Sign in" }).nth(3).click();
-    await expect.element(screen.getByRole("alert")).toBeVisible();
-    await screen.rerender(ui(failedOperation));
-    await expect
-      .element(screen.getByRole("alert"))
-      .toHaveTextContent(`Kimi Code: ${SIGN_IN_FAILURE}`);
-    if (screenshots) await page.screenshot({ path: `${screenshots}/failure-${theme}.png` });
-    expect(screen.container.textContent?.split(SIGN_IN_FAILURE).length).toBe(2);
-  });
-
   it("does not take another account's failure for the failed sign-in", async () => {
     const signedIn = [
       {
@@ -133,28 +114,5 @@ describe("ScientAgentAccounts in a browser", () => {
     await expect
       .element(screen.getByRole("status"))
       .toHaveTextContent(`Kimi Code: ${SIGN_IN_FAILURE}`);
-  });
-
-  it("keeps a heading opaque over the rows scrolled under it", async () => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    await page.viewport(520, 640);
-    await using screen = await render(ui(null), { router: false });
-    const heading = screen.getByText("Sign in with an account").element() as HTMLElement;
-    const list = heading.closest(".overflow-y-auto") as HTMLElement;
-    // Half of Kimi Code's row is under the heading.
-    list.scrollTop =
-      (screen.getByText("Kimi Code").element() as HTMLElement).closest("li")!.offsetTop -
-      heading.offsetHeight / 2;
-    await expect.poll(() => list.scrollTop).toBeGreaterThan(0);
-    if (screenshots) await page.screenshot({ path: `${screenshots}/scrolled-${theme}.png` });
-    // The heading's color, painted alone, must cover what is under it.
-    const color = getComputedStyle(heading).backgroundColor;
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 1;
-    const context = canvas.getContext("2d")!;
-    context.fillStyle = color;
-    context.fillRect(0, 0, 1, 1);
-    const opaque = context.getImageData(0, 0, 1, 1).data[3] === 255;
-    expect(opaque, color).toBe(true);
   });
 });

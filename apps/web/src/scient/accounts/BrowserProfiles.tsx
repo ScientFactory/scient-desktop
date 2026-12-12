@@ -866,7 +866,7 @@ export function BrowserImportDialog({
                           }
                           description={null}
                           action={
-                            <ChevronRightIcon className="size-4 text-muted-foreground in-data-panel-open:rotate-90" />
+                            <ChevronRightIcon className="size-4 text-muted-foreground in-data-panel-open:rotate-90 rtl:-scale-x-100 rtl:in-data-panel-open:scale-x-100" />
                           }
                         />
                       }
@@ -956,7 +956,7 @@ export const GOOGLE_SIGNED_OUT = msg("Signed out of Google.");
  * sign-ins again (Copy from another profile, or Import, where it has no browser). Without one,
  * the button takes the remaining way at once.
  */
-export function googleRecovery(
+function googleRecovery(
   source: BrowserProfileRecord["source"],
   actions: {
     readonly refresh: () => void;
@@ -985,7 +985,7 @@ export function googleRecovery(
 }
 
 /** The line under a profile's name: its address and, when Google signed it out, Sign in again. */
-export function ProfileDetail({
+function ProfileDetail({
   email,
   signedOut,
   recover,
@@ -1517,7 +1517,7 @@ export function BrowserProfiles({
                   }}
                 />
               ) : (
-                <span className="grid min-w-0 gap-1 text-left">
+                <span className="grid min-w-0 gap-1 text-start">
                   <span className="flex items-center gap-2">
                     <span className="truncate text-sm text-foreground">{profile.name}</span>
                     <RenamedSource name={profile.name} source={profile.record.source} />

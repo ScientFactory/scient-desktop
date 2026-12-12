@@ -7,11 +7,7 @@ export {
   makeGrokAdapterV2,
   type GrokAdapterV2Options,
 } from "./server/adapter.ts";
-export {
-  GROK_ACP_CANCEL_META,
-  GROK_ACP_INITIALIZE_META,
-  makeGrokAcpRuntime,
-} from "./server/acpSupport.ts";
+export { GROK_ACP_INITIALIZE_META, makeGrokAcpRuntime } from "./server/acpSupport.ts";
 export {
   buildGrokModelCapabilities,
   buildInitialGrokProviderSnapshot,
@@ -22,7 +18,6 @@ export {
 export { makeGrokTextGeneration } from "./server/textGeneration.ts";
 export { grokUsageResponseToLimits, readGrokAccount } from "./server/usageLimits.ts";
 export {
-  extractXAiAcpSubagentUpdate,
   makeXAiPromptCompletionRuntime,
   normalizeXAiAcpToolCallState,
   registerXAiBackgroundTaskTracking,

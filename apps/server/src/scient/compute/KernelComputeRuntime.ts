@@ -29,7 +29,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import { sanitizeComputeEnvironment } from "./ComputeEnvironmentPolicy.ts";
+import { sanitizeHostEnvironment } from "./ComputeEnvironmentPolicy.ts";
 import type { ComputeRuntimeBinding } from "./ComputeSessionService.ts";
 import { kernelPrograms, privateKernelDirectory } from "./KernelSpecs.ts";
 import { runOwnedProcess } from "./ManagedPythonProvisioner.ts";
@@ -253,13 +253,7 @@ export const makeKernelRuntimeBinding = Effect.fn("KernelComputeRuntime.makeBind
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const hostEnvironment = yield* HostProcess.Environment;
-  const { environment } = sanitizeComputeEnvironment(
-    Object.fromEntries(
-      Object.entries(hostEnvironment).filter(
-        (entry): entry is [string, string] => entry[1] !== undefined,
-      ),
-    ),
-  );
+  const { environment } = sanitizeHostEnvironment(hostEnvironment);
   const probes = makeRuntimeProbeCache<KernelInstallationProbe>({ concurrency: 2 });
   /** Why a discovered installation cannot run, for the verification of its unusable profile. */
   const problems = new Map<string, string>();

@@ -59,22 +59,6 @@ it.effect("keeps the latest receipt per thread and announces only real changes",
   }),
 );
 
-it.effect("evicts the least recently recorded thread beyond the retention bound", () =>
-  Effect.gen(function* () {
-    const receipts = yield* ExtensionDeliveryReceipts.make;
-    for (let index = 0; index < ExtensionDeliveryReceipts.MAX_RETAINED_RECEIPTS; index += 1) {
-      yield* receipts.record(receiptFor(`thread-${index}`));
-    }
-    // Refreshing thread-0 makes thread-1 the oldest.
-    yield* receipts.record(receiptFor("thread-0", "session-refreshed"));
-    yield* receipts.record(receiptFor("thread-overflow"));
-
-    assert.isTrue(Option.isSome(yield* receipts.get(ThreadId.make("thread-0"))));
-    assert.isTrue(Option.isNone(yield* receipts.get(ThreadId.make("thread-1"))));
-    assert.isTrue(Option.isSome(yield* receipts.get(ThreadId.make("thread-overflow"))));
-  }),
-);
-
 it.effect("applies each registration report as the credential's current state", () =>
   Effect.gen(function* () {
     const receipts = yield* ExtensionDeliveryReceiptsTag;

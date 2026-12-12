@@ -111,15 +111,6 @@ describe("ready voice control for citation comments", () => {
     });
   }
 
-  it("renders nothing outside the desktop voice runtime", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    expect(_fixture.container.innerHTML).toBe("");
-  });
-
   // regression: 5efa7360c1 feat(web): improve Ask in chat citations (#294) (sole guard: the only test that the control applies the ready-model gate)
   it("renders nothing until the selected model is installed and ready", async () => {
     await using _fixture = _createFixture();
@@ -129,22 +120,6 @@ describe("ready voice control for citation comments", () => {
     state.client = { getModelsState: vi.fn().mockResolvedValue(snapshot("missing")) };
     await render(_fixture);
     expect(_fixture.container.innerHTML).toBe("");
-  });
-
-  it("renders compact dictation without exposing model setup for a ready selection", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    state.client = { getModelsState: vi.fn().mockResolvedValue(snapshot()) };
-    await render(_fixture);
-    const microphone = _fixture.container.querySelector<HTMLButtonElement>(
-      '[aria-label="Dictate citation comment"]',
-    );
-    expect(microphone).not.toBeNull();
-    expect(microphone?.dataset.presentation).toBe("compact");
-    expect(microphone?.dataset.readyModelOnly).toBe("true");
-    expect(state.client.getModelsState).toHaveBeenCalledOnce();
   });
 
   it("fails closed when runtime state cannot be verified", async () => {

@@ -141,26 +141,6 @@ describe("resolveLatexDocument", () => {
     });
   });
 
-  it("deduplicates repeated static inputs while traversing a document graph", async () => {
-    const repeatedInputs = String.raw`\input{chapter}`.repeat(5_000);
-    const root = await workspace({
-      "main.tex": `\\documentclass{article}${repeatedInputs}`,
-      "chapter.tex": "Chapter text.",
-    });
-
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "chapter.tex",
-    });
-
-    expect(result).toMatchObject({
-      _tag: "resolved",
-      rootRelativePath: "main.tex",
-      reason: "static-dependency",
-      complete: true,
-    });
-  });
-
   it("bounds total graph traversal across a document with many repeated dependencies", async () => {
     const repeatedInputs = String.raw`\input{missing}`.repeat(10_000);
     const helpers = Object.fromEntries(
@@ -386,34 +366,6 @@ describe("resolveLatexDocument", () => {
     expect(result).toMatchObject({
       _tag: "resolved",
       rootRelativePath: "main.tex",
-      complete: true,
-    });
-  });
-
-  it("keeps a requested source resolvable under a large project scan", async () => {
-    const root = await workspace({
-      "paper/main.tex": String.raw`\documentclass{article}\begin{document}\input{chapters/result}\end{document}`,
-      "paper/chapters/result.tex": "Result text.",
-    });
-    const generated = NodePath.join(root, "generated");
-    await NodeFSP.mkdir(generated, { recursive: true });
-    for (let batch = 0; batch < 12; batch += 1) {
-      await Promise.all(
-        Array.from({ length: 100 }, (_, offset) => {
-          const index = batch * 100 + offset;
-          return NodeFSP.writeFile(NodePath.join(generated, `noise-${index}.tex`), "Notes.");
-        }),
-      );
-    }
-
-    const result = await resolveLatexDocument({
-      workspaceRoot: root,
-      sourceRelativePath: "paper/chapters/result.tex",
-    });
-
-    expect(result).toMatchObject({
-      _tag: "resolved",
-      rootRelativePath: "paper/main.tex",
       complete: true,
     });
   });

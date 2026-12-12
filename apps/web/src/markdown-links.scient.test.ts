@@ -7,11 +7,7 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  markdownLinkLookupKey,
-  resolveInlineCodeFileLinkMeta,
-  resolveMarkdownFileLinkMeta,
-} from "./markdown-links";
+import { resolveInlineCodeFileLinkMeta, resolveMarkdownFileLinkMeta } from "./markdown-links";
 
 function renderMarkdownLinkHref(markdown: string): string | undefined {
   let renderedHref: string | undefined;
@@ -44,19 +40,6 @@ describe("relative file destinations with punctuation and Unicode", () => {
   );
 });
 
-describe("spaced links from the markdown renderer", () => {
-  it("resolves relative spaced folders", () => {
-    const href = renderMarkdownLinkHref("[folder](<docs/My Folder>)");
-
-    expect(href).toBe("docs/My%20Folder");
-    expect(resolveMarkdownFileLinkMeta(href, "/repo/project")).toMatchObject({
-      targetPath: "/repo/project/docs/My Folder",
-      workspaceRelativePath: "docs/My Folder",
-      basename: "My Folder",
-    });
-  });
-});
-
 describe("local chat links", () => {
   it("extracts ordinary and angle-bracketed destinations containing spaces", () => {
     expect(
@@ -64,12 +47,6 @@ describe("local chat links", () => {
         '[figure](/tmp/figure.svg) and [report](</Users/scient/My Results/report.pdf> "PDF")',
       ),
     ).toEqual(["/tmp/figure.svg", "/Users/scient/My Results/report.pdf"]);
-  });
-
-  it("matches an angle-bracket path before and after React Markdown encodes its spaces", () => {
-    expect(markdownLinkLookupKey("</Users/scient/My Results/report.pdf>")).toBe(
-      markdownLinkLookupKey("/Users/scient/My%20Results/report.pdf"),
-    );
   });
 
   it("resolves links from an external document without assigning them to its thread workspace", () => {

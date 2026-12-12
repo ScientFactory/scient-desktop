@@ -1,13 +1,14 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { act, render, stubGlobal } from "../../test/render";
+import { act, render } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
+// SCIENT-FORK: the draft store backs the resubmitted-folder case below.
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
@@ -62,10 +63,12 @@ vi.mock("@effect/atom-react", async (original) => ({
   useAtomValue: (atom: unknown) =>
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
+// SCIENT-FORK:START — Scient's analytics view hook.
 vi.mock("../scient/analytics/client", async (original) => ({
   ...(await original<typeof import("../scient/analytics/client")>()),
   useScientAnalyticsView: () => {},
 }));
+// SCIENT-FORK:END
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
@@ -77,6 +80,7 @@ vi.mock("../hooks/useSettings", async (original) => ({
   useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
+// SCIENT-FORK:START — Scient prepares a project before opening it.
 vi.mock("../hooks/useScientProjectInitialization", () => ({
   useScientProjectInitialization: () => ({
     initializeWithFeedback: () => {},
@@ -87,6 +91,7 @@ vi.mock("../hooks/useScientProjectInitialization", () => ({
 }));
 vi.mock("../lib/preloadProjectChat", () => ({ preloadProjectChat: async () => {} }));
 vi.mock("../lib/projectProjection", () => ({ waitForProjectProjection: async () => true }));
+// SCIENT-FORK:END
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchEnvironmentId: () => null }),
 }));
@@ -202,39 +207,6 @@ vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [],
 }));
 
-// The real palette and Base UI input must agree that confirming composition is typing.
-describe.each(["repository", "folder", "destination"] as const)("add-project %s", (step) => {
-  it.each([
-    { isComposing: true, keyCode: 13 },
-    { isComposing: false, keyCode: 229 },
-  ])("keeps Enter in the input during composition: %j", async (composition) => {
-    setup();
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-    await act(() => openCommandPalette({ open: "add-project" }));
-    await page.getByText(step === "folder" ? "Local folder" : "Git URL", { exact: true }).click();
-    const input = () => page.getByRole("combobox");
-    if (step === "destination") {
-      await input().fill("https://example.com/team/project.git");
-      await userEvent.keyboard("{Enter}");
-    }
-    const value = step === "repository" ? "https://example.com/team/計画.git" : "/workspace/計画";
-    await input().fill(value);
-    const event = new KeyboardEvent("keydown", {
-      key: "Enter",
-      bubbles: true,
-      cancelable: true,
-      ...composition,
-    });
-    await act(() => input().element().dispatchEvent(event));
-    expect(event.defaultPrevented).toBe(false);
-    await expect.element(input()).toHaveValue(value);
-    if (step === "repository") {
-      await userEvent.keyboard("{Enter}");
-      await expect.element(input()).toHaveValue("/workspace/計画");
-    }
-  });
-});
-
 async function submitProjectAdd(source: string, input: string, draftId?: DraftId) {
   await act(() => openCommandPalette({ open: "add-project", ...(draftId && { draftId }) }));
   await page.getByText(source, { exact: true }).click();
@@ -243,29 +215,7 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 }
 
 const environmentId = EnvironmentId.make("local");
-async function startLateProjectAdd(source: string, input: string, draftId?: DraftId) {
-  const finished = Promise.withResolvers<void>();
-  const created = Promise.withResolvers<typeof createdProject>();
-  scopes.createNewProject.mockReturnValue(created.promise);
-  scopes.openDraft.mockReturnValue(finished.promise);
-  scopes.addProject.mockImplementation(async () => {
-    await finished.promise;
-    return { _tag: "Success", value: project("added") };
-  });
-  await submitProjectAdd(source, input, draftId);
-  if (source === "Local folder") {
-    await expect.poll(() => scopes.addProject.mock.calls.length).toBe(1);
-  }
-  return async () => {
-    await act(async () => {
-      created.resolve(createdProject);
-      finished.resolve();
-      await finished.promise;
-    });
-    expect(source === "New project" ? scopes.openDraft : scopes.addProject).toHaveBeenCalledOnce();
-  };
-}
-
+// SCIENT-FORK:START — projects for the resubmitted-folder case below.
 const project = (name: string): EnvironmentProject => ({
   id: ProjectId.make(name),
   environmentId,
@@ -277,6 +227,7 @@ const project = (name: string): EnvironmentProject => ({
   updatedAt: "2026-03-01T00:00:00.000Z",
   scripts: [],
 });
+// SCIENT-FORK:END
 
 it.each([
   {
@@ -368,51 +319,4 @@ it.each([
     store.clearDraftThread(draftId);
   }
 });
-
-it("keeps the view the user went back to when a folder add finishes late", async () => {
-  setup();
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  const finish = await startLateProjectAdd("Local folder", "/workspace/existing");
-  await page.getByRole("combobox").fill("");
-  await userEvent.keyboard("{Backspace}");
-  await expect.element(page.getByText("Git URL", { exact: true })).toBeVisible();
-
-  await finish();
-  expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
-  expect(page.getByText("Git URL", { exact: true }).element()).toBeVisible();
-});
-
 // SCIENT-FORK:END
-
-it("keeps a reopened palette open after a late folder pick", async () => {
-  setup();
-  const picked = Promise.withResolvers<string>();
-  const pickFolder = vi.fn(() => picked.promise);
-  using _bridge = stubGlobal("desktopBridge", {
-    getWslState: async () => null,
-    pickFolder,
-  });
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("Local folder", { exact: true }).click();
-  const search = page.getByRole("combobox");
-  page
-    .getByRole("button", { name: /^Open in / })
-    .element()
-    .focus();
-  await userEvent.keyboard("{Enter}");
-  expect(pickFolder).toHaveBeenCalledOnce();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).not.toBeInTheDocument();
-  await act(() => openCommandPalette());
-  await search.fill("another search");
-
-  await act(async () => {
-    picked.resolve("/workspace/picked");
-    await picked.promise;
-  });
-  expect(scopes.addProject).not.toHaveBeenCalled();
-  expect(scopes.openDraft).not.toHaveBeenCalled();
-  expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
-  expect(search.element()).toHaveValue("another search");
-});

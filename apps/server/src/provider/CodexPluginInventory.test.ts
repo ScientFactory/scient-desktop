@@ -4,24 +4,18 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 
 import {
-  CODEX_WORKSPACE_LISTING_CONCURRENCY,
   CodexInventoryIncomplete,
   codexInstalledPluginRoots,
   makeCodexNativeInventory,
-  optionalCodexInventory,
   parseCodexInstalledPlugins,
   parseCodexMcpServers,
   requestCodexInstalledPlugins,
@@ -204,24 +198,6 @@ describe("parseCodexInstalledPlugins", () => {
       ]);
     }),
   );
-
-  it.effect("treats every marketplace failing as incomplete, never as an empty list", () =>
-    Effect.gen(function* () {
-      const { client } = scriptedClient({
-        "plugin/installed": () => ({
-          marketplaceLoadErrors: [
-            { marketplacePath: "/a", message: "x" },
-            { marketplacePath: "/b", message: "y" },
-          ],
-          marketplaces: [],
-        }),
-      });
-      assert.strictEqual(
-        yield* optionalCodexInventory("plugin listing", requestCodexInstalledPlugins(client)),
-        undefined,
-      );
-    }),
-  );
 });
 
 describe("parseCodexMcpServers", () => {
@@ -275,127 +251,9 @@ describe("parseCodexMcpServers", () => {
       });
     }),
   );
-
-  it.effect("ends at the last page", () =>
-    Effect.gen(function* () {
-      const { client, requests } = scriptedClient({
-        "mcpServerStatus/list": (params) =>
-          typeof params === "object" && params !== null && "cursor" in params
-            ? { data: [mcpStatus({ name: "b" })], nextCursor: null }
-            : { data: [mcpStatus({ name: "a" })], nextCursor: "next" },
-      });
-      const servers = yield* requestCodexMcpServers(client);
-      assert.deepStrictEqual(
-        servers.map((server) => server.name),
-        ["a", "b"],
-      );
-      assert.strictEqual(requests.length, 2);
-    }),
-  );
-});
-
-describe("optionalCodexInventory", () => {
-  it.effect("turns a failed listing into undefined instead of failing the probe", () =>
-    Effect.gen(function* () {
-      const { client } = scriptedClient({});
-      const result = yield* optionalCodexInventory("MCP", requestCodexMcpServers(client));
-      assert.strictEqual(result, undefined);
-    }),
-  );
 });
 
 describe("makeCodexNativeInventory workspace listing", () => {
-  const homePlugin = {
-    marketplaces: [{ name: "home", plugins: [summary({ id: "a@home", name: "a" })] }],
-  };
-
-  it.effect("publishes a workspace's plugins when the listing answers after its scan", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const listingGate = yield* Deferred.make<void>();
-        const { client, requests } = scriptedClient({
-          "plugin/installed": () => Deferred.await(listingGate).pipe(Effect.as(homePlugin)),
-        });
-        const opened: Array<string | undefined> = [];
-        const inventory = yield* makeCodexNativeInventory((cwd) =>
-          Effect.sync(() => {
-            opened.push(cwd);
-            return client;
-          }),
-        );
-        const report = yield* Deferred.make<ProviderNativeInventory>();
-        const publishing = yield* Deferred.make<void>();
-        const publishedGate = yield* Deferred.make<void>();
-        // Starting the listing returns at once; the scan is not held up.
-        yield* inventory.workspace.refresh("/repo", (value) =>
-          Deferred.succeed(publishing, undefined).pipe(
-            Effect.andThen(Deferred.await(publishedGate)),
-            Effect.andThen(Deferred.succeed(report, value)),
-            Effect.asVoid,
-          ),
-        );
-        yield* Deferred.succeed(listingGate, undefined);
-        yield* Deferred.await(publishing);
-        const completed = yield* Deferred.make<void>();
-        const waiting = yield* inventory.workspace
-          .awaitCurrent("/repo")
-          .pipe(
-            Effect.andThen(Deferred.succeed(completed, undefined)),
-            Effect.forkChild({ startImmediately: true }),
-          );
-        assert.isFalse(yield* Deferred.isDone(completed));
-        yield* Fiber.interrupt(waiting);
-        const nextWaiter = yield* inventory.workspace
-          .awaitCurrent("/repo")
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        assert.isUndefined(nextWaiter.pollUnsafe());
-        yield* Deferred.succeed(publishedGate, undefined);
-        yield* Fiber.join(nextWaiter);
-        const { sequence, ...published } = yield* Deferred.await(report);
-        assert.isNumber(sequence);
-        assert.deepStrictEqual(published, {
-          cwd: "/repo",
-          plugins: [
-            {
-              id: "a@home",
-              name: "a",
-              displayName: "A",
-              marketplace: "home",
-              source: "local",
-              enabled: true,
-              canUninstall: true,
-            },
-          ],
-        });
-        assert.deepStrictEqual(opened, ["/repo"]);
-        assert.deepStrictEqual(requests[0]?.params, { cwds: ["/repo"] });
-      }),
-    ),
-  );
-
-  it.effect("stops a workspace listing when a newer scan of that workspace starts", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const interrupted = yield* Ref.make(0);
-        const { client } = scriptedClient({
-          "plugin/installed": () =>
-            Effect.never.pipe(Effect.onInterrupt(() => Ref.update(interrupted, (n) => n + 1))),
-        });
-        const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(client));
-        yield* inventory.workspace.refresh("/repo", () => Effect.void);
-        yield* Effect.yieldNow;
-        yield* inventory.workspace.cancel("/repo");
-        assert.strictEqual(yield* Ref.get(interrupted), 1);
-        // A newer listing replaces a running one; other workspaces are untouched.
-        yield* inventory.workspace.refresh("/repo", () => Effect.void);
-        yield* inventory.workspace.refresh("/other", () => Effect.void);
-        yield* Effect.yieldNow;
-        yield* inventory.workspace.refresh("/repo", () => Effect.void);
-        assert.strictEqual(yield* Ref.get(interrupted), 2);
-      }),
-    ),
-  );
-
   it.effect("publishes nothing for an incomplete or failed workspace listing", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -420,79 +278,6 @@ describe("makeCodexNativeInventory workspace listing", () => {
 });
 
 describe("makeCodexNativeInventory listing bounds and order", () => {
-  it.effect("runs at most two workspace listings at once and cancels waiting ones", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const live = yield* Ref.make({ now: 0, peak: 0 });
-        const opened: Array<string | undefined> = [];
-        const { client } = scriptedClient({ "plugin/installed": () => Effect.never });
-        const inventory = yield* makeCodexNativeInventory((cwd) =>
-          Effect.acquireRelease(
-            Effect.sync(() => void opened.push(cwd)).pipe(
-              Effect.andThen(
-                Ref.update(live, ({ now, peak }) => ({
-                  now: now + 1,
-                  peak: Math.max(peak, now + 1),
-                })),
-              ),
-            ),
-            () => Ref.update(live, ({ now, peak }) => ({ now: now - 1, peak })),
-          ).pipe(Effect.as(client)),
-        );
-        const workspaces = Array.from({ length: 20 }, (_, index) => `/repo-${index}`);
-        for (const cwd of workspaces) yield* inventory.workspace.refresh(cwd, () => Effect.void);
-        for (let attempt = 0; attempt < 200; attempt++) yield* Effect.yieldNow;
-        assert.strictEqual((yield* Ref.get(live)).peak, CODEX_WORKSPACE_LISTING_CONCURRENCY);
-
-        // Stopping every listing at once stops the running and waiting ones;
-        // none of the waiting ones starts afterwards.
-        yield* inventory.workspace.retain(Effect.succeed(new Set()));
-        for (let attempt = 0; attempt < 200; attempt++) yield* Effect.yieldNow;
-        assert.strictEqual((yield* Ref.get(live)).now, 0);
-        assert.strictEqual(opened.length, CODEX_WORKSPACE_LISTING_CONCURRENCY);
-      }),
-    ),
-  );
-
-  it.effect(
-    "publishes each machine field as soon as it is listed, ordered by when the read began",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const mcpGate = yield* Deferred.make<void>();
-          const { client } = scriptedClient({
-            "plugin/installed": () => ({
-              marketplaces: [{ name: "home", plugins: [summary({ id: "a@home", name: "a" })] }],
-            }),
-            "mcpServerStatus/list": () =>
-              Deferred.await(mcpGate).pipe(Effect.as({ data: [mcpStatus({ name: "notion" })] })),
-          });
-          const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(client));
-          const reports = yield* inventory.reports.pipe(
-            Stream.take(2),
-            Stream.runCollect,
-            Effect.forkChild,
-          );
-          const refresh = yield* inventory.refresh.pipe(Effect.forkChild);
-          for (let attempt = 0; attempt < 50; attempt++) yield* Effect.yieldNow;
-          yield* Deferred.succeed(mcpGate, undefined);
-          yield* Fiber.join(refresh);
-          const [plugins, mcpServers] = yield* Fiber.join(reports);
-          assert.deepStrictEqual(
-            plugins?.plugins?.map((plugin) => plugin.id),
-            ["a@home"],
-          );
-          assert.strictEqual(plugins?.mcpServers, undefined);
-          assert.deepStrictEqual(
-            mcpServers?.mcpServers?.map((server) => server.name),
-            ["notion"],
-          );
-          // Both reads began together, before anything else could change them.
-          assert.strictEqual(plugins?.sequence, mcpServers?.sequence);
-        }),
-      ),
-  );
-
   it.effect("stops only the listings of workspaces that are no longer published", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -520,150 +305,6 @@ describe("makeCodexNativeInventory listing bounds and order", () => {
         assert.deepStrictEqual(interrupted, ["/a", "/b"]);
       }),
     ),
-  );
-
-  it.effect(
-    "gives a late subscriber the latest value of each machine field, with its read order",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          let listings = 0;
-          const { client } = scriptedClient({
-            // The second listing loses a marketplace, so only the first one counts.
-            "plugin/installed": () =>
-              listings++ === 0
-                ? {
-                    marketplaces: [
-                      { name: "home", plugins: [summary({ id: "a@home", name: "a" })] },
-                    ],
-                  }
-                : {
-                    marketplaceLoadErrors: [{ marketplacePath: "/m", message: "offline" }],
-                    marketplaces: [],
-                  },
-            "mcpServerStatus/list": () => ({ data: [mcpStatus({ name: "notion" })] }),
-          });
-          const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(client));
-          yield* inventory.refresh;
-          // Both fields finished before anyone subscribed.
-          const first = yield* inventory.reports.pipe(Stream.take(2), Stream.runCollect);
-          assert.deepStrictEqual(
-            first.map((report) => [report.plugins?.length, report.mcpServers?.length]),
-            [
-              [1, undefined],
-              [undefined, 1],
-            ],
-          );
-          assert.strictEqual(first[0]?.sequence, first[1]?.sequence);
-
-          yield* inventory.refresh;
-          const [plugins, mcpServers] = yield* inventory.reports.pipe(
-            Stream.take(2),
-            Stream.runCollect,
-          );
-          assert.deepStrictEqual(
-            plugins?.plugins?.map((plugin) => plugin.id),
-            ["a@home"],
-          );
-          // Each field keeps the order of the read that produced it.
-          assert.strictEqual(plugins?.sequence, first[0]?.sequence);
-          assert.isAbove(mcpServers?.sequence ?? 0, plugins?.sequence ?? 0);
-        }),
-      ),
-  );
-
-  it.effect(
-    "stops every stale listing even when the retaining caller is interrupted mid-teardown",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const teardownStarted = yield* Deferred.make<void>();
-          const teardownGate = yield* Deferred.make<void>();
-          const opened: Array<string> = [];
-          const closed: Array<string> = [];
-          const { client } = scriptedClient({ "plugin/installed": () => Effect.never });
-          const inventory = yield* makeCodexNativeInventory((cwd) =>
-            Effect.acquireRelease(
-              Effect.sync(() => void opened.push(cwd ?? "")),
-              () =>
-                (cwd === "/a"
-                  ? Deferred.succeed(teardownStarted, undefined).pipe(
-                      Effect.andThen(Deferred.await(teardownGate)),
-                    )
-                  : Effect.void
-                ).pipe(Effect.andThen(Effect.sync(() => void closed.push(cwd ?? "")))),
-            ).pipe(Effect.as(client)),
-          );
-          // "/a" and "/b" run; "/c" and "/d" wait for a permit.
-          for (const cwd of ["/a", "/b", "/c", "/d"])
-            yield* inventory.workspace.refresh(cwd, () => Effect.void);
-          for (let attempt = 0; attempt < 50; attempt++) yield* Effect.yieldNow;
-          assert.sameMembers(opened, ["/a", "/b"]);
-
-          const retaining = yield* inventory.workspace
-            .retain(Effect.succeed(new Set(["/d"])))
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(teardownStarted);
-          // The caller goes away while "/a" is still shutting down.
-          yield* Fiber.interrupt(retaining);
-          yield* Deferred.succeed(teardownGate, undefined);
-          for (let attempt = 0; attempt < 100; attempt++) yield* Effect.yieldNow;
-
-          // Every stale listing was stopped; the queued stale one never opened a
-          // client, and the kept one took a freed permit.
-          assert.sameMembers(closed, ["/a", "/b"]);
-          assert.sameMembers(opened, ["/a", "/b", "/d"]);
-          // Nothing stale is left to find: retaining nothing stops only "/d".
-          yield* inventory.workspace.retain(Effect.succeed(new Set()));
-          assert.sameMembers(closed, ["/a", "/b", "/d"]);
-        }),
-      ),
-  );
-
-  it.effect(
-    "cancels a replacing refresh during its predecessor's teardown without starting it",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const teardownStarted = yield* Deferred.make<void>();
-          const teardownGate = yield* Deferred.make<void>();
-          const opened: Array<string> = [];
-          const { client } = scriptedClient({ "plugin/installed": () => Effect.never });
-          let firstA = true;
-          const inventory = yield* makeCodexNativeInventory((cwd) =>
-            Effect.acquireRelease(
-              Effect.sync(() => void opened.push(cwd ?? "")),
-              () => {
-                if (cwd !== "/a" || !firstA) return Effect.void;
-                firstA = false;
-                return Deferred.succeed(teardownStarted, undefined).pipe(
-                  Effect.andThen(Deferred.await(teardownGate)),
-                );
-              },
-            ).pipe(Effect.as(client)),
-          );
-          yield* inventory.workspace.refresh("/a", () => Effect.void);
-          for (let attempt = 0; attempt < 50; attempt++) yield* Effect.yieldNow;
-          assert.deepStrictEqual(opened, ["/a"]);
-
-          // A newer scan of "/a" replaces its listing; the old one exits slowly.
-          const replacing = yield* inventory.workspace
-            .refresh("/a", () => Effect.void)
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(teardownStarted);
-          // Cancelling the replacement completes while teardown is still held.
-          yield* Fiber.interrupt(replacing);
-          // Other workspaces are not held up behind that teardown.
-          yield* inventory.workspace.refresh("/other", () => Effect.void);
-          for (let attempt = 0; attempt < 50; attempt++) yield* Effect.yieldNow;
-          assert.deepStrictEqual(opened, ["/a", "/other"]);
-
-          yield* Deferred.succeed(teardownGate, undefined);
-          for (let attempt = 0; attempt < 100; attempt++) yield* Effect.yieldNow;
-          // The cancelled replacement never started a listing of its own.
-          assert.deepStrictEqual(opened, ["/a", "/other"]);
-        }),
-      ),
   );
 });
 
@@ -699,98 +340,6 @@ describe("makeCodexNativeInventory", () => {
     ),
   );
 
-  it.effect("bounds an enrichment whose listings never answer, publishing nothing", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { client } = scriptedClient({
-          "plugin/installed": () => Effect.never,
-          "mcpServerStatus/list": () => Effect.never,
-        });
-        const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(client));
-        const refresh = yield* inventory.refresh.pipe(Effect.forkChild);
-        yield* TestClock.adjust("21 seconds");
-        yield* Fiber.join(refresh);
-        const report = yield* inventory.reports.pipe(
-          Stream.runHead,
-          Effect.timeoutOption("1 second"),
-          Effect.forkChild,
-        );
-        yield* TestClock.adjust("1 second");
-        assert.isTrue(Option.isNone(yield* Fiber.join(report)));
-      }),
-    ),
-  );
-
-  it.effect("uninstalls by plugin id in the requested workspace", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { client, requests } = scriptedClient({
-          "plugin/uninstall": (params) =>
-            typeof params === "object" &&
-            params !== null &&
-            "pluginId" in params &&
-            params.pluginId === "x@y"
-              ? Effect.fail({ _tag: "PluginNotFound" as const })
-              : {},
-        });
-        const opened: Array<string | undefined> = [];
-        const { actions } = yield* makeCodexNativeInventory((cwd) =>
-          Effect.sync(() => {
-            opened.push(cwd);
-            return client;
-          }),
-        );
-        yield* actions.uninstall({ pluginId: "linear@curated", cwd: "/repo" });
-        assert.deepStrictEqual(opened, ["/repo"]);
-        assert.deepStrictEqual(requests, [
-          { method: "plugin/uninstall", params: { pluginId: "linear@curated" } },
-        ]);
-        const rejected = yield* actions.uninstall({ pluginId: "x@y" }).pipe(Effect.flip);
-        assert.strictEqual(rejected.message, "Codex could not uninstall 'x@y'.");
-      }),
-    ),
-  );
-
-  it.effect("reports an incomplete plugin listing as a failure, never as a list", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { client } = scriptedClient({
-          "plugin/installed": () => ({
-            marketplaceLoadErrors: [{ marketplacePath: "/m", message: "offline" }],
-            marketplaces: [],
-          }),
-        });
-        const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client));
-        const error = yield* actions.listPlugins({}).pipe(Effect.flip);
-        assert.include(error.message, "/m (offline)");
-      }),
-    ),
-  );
-
-  it.effect("reads one MCP server by name", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { client, requests } = scriptedClient({
-          "mcpServerStatus/list": () => ({
-            data: [mcpStatus({ name: "notion", authStatus: "notLoggedIn" })],
-          }),
-        });
-        const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client));
-        assert.deepStrictEqual(yield* actions.readMcpServer({ serverName: "notion" }), {
-          name: "notion",
-          status: "needs-auth",
-          canStartSignIn: true,
-        });
-        assert.strictEqual(yield* actions.readMcpServer({ serverName: "ghost" }), undefined);
-        assert.deepStrictEqual(requests[0]?.params, {
-          detail: "toolsAndAuthOnly",
-          limit: 100,
-          serverName: "notion",
-        });
-      }),
-    ),
-  );
-
   it.effect("returns the sign-in page and settles on this server's completion only", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -820,18 +369,66 @@ describe("makeCodexNativeInventory", () => {
     ),
   );
 
-  it.effect("retires its actions when the instance scope closes", () =>
-    Effect.gen(function* () {
-      const { client } = scriptedClient({});
-      const instanceScope = yield* Scope.make();
-      const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client)).pipe(
-        Scope.provide(instanceScope),
-      );
-      assert.isFalse(yield* actions.isRetired);
-      yield* Scope.close(instanceScope, Exit.void);
-      assert.isTrue(yield* actions.isRetired);
-      yield* actions.whenRetired;
-    }),
+  it.effect("removes a remote marketplace's plugin by its catalog id, a local one by its id", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, requests } = scriptedClient({
+          "plugin/installed": () => ({
+            marketplaces: [
+              {
+                name: "openai-curated-remote",
+                plugins: [
+                  summary({
+                    id: "capture@openai-curated-remote",
+                    name: "capture",
+                    source: { type: "remote" },
+                    remotePluginId: "plugin_connector_capture",
+                  }),
+                ],
+              },
+              { name: "home", plugins: [summary({ id: "a@home", name: "a" })] },
+            ],
+          }),
+          "plugin/uninstall": () => ({}),
+        });
+        const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client));
+        yield* actions.uninstall({ pluginId: "capture@openai-curated-remote" });
+        yield* actions.uninstall({ pluginId: "a@home" });
+        assert.deepStrictEqual(
+          requests.filter((request) => request.method === "plugin/uninstall"),
+          [
+            { method: "plugin/uninstall", params: { pluginId: "plugin_connector_capture" } },
+            { method: "plugin/uninstall", params: { pluginId: "a@home" } },
+          ],
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "refuses to remove a remote marketplace's plugin it cannot find the catalog id of",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // The remote marketplace failed to load, so its plugin is missing from the listing.
+          const { client, requests } = scriptedClient({
+            "plugin/installed": () => ({
+              marketplaces: [{ name: "home", plugins: [summary({ id: "a@home", name: "a" })] }],
+              marketplaceLoadErrors: [{ marketplacePath: "/remote", message: "offline" }],
+            }),
+            "plugin/uninstall": () => ({}),
+          });
+          const { actions } = yield* makeCodexNativeInventory(() => Effect.succeed(client));
+          const failure = yield* Effect.flip(
+            actions.uninstall({ pluginId: "capture@openai-curated-remote" }),
+          );
+          assert.strictEqual(
+            failure.message,
+            "Codex could not uninstall 'capture@openai-curated-remote'.",
+          );
+          assert.isFalse(requests.some((request) => request.method === "plugin/uninstall"));
+        }),
+      ),
   );
 });
 

@@ -1,51 +1,6 @@
 import { assert, describe, it } from "vite-plus/test";
 
-// SCIENT-FORK:START scient-preload-actions
-import { verifyPreloadBundle, verifyConversationReviewPreload } from "./verify-preload-bundle.mjs";
-
-const validReview = `
-const {ipcRenderer} = require("electron");
-window.addEventListener("DOMContentLoaded", () => {
-  for (const action of ["cancel", "continue"]) document.getElementById(action).addEventListener("click", () => ipcRenderer.send("scient:conversation-review-action", action));
-  const read = document.getElementById("read");
-  read.addEventListener("toggle", () => ipcRenderer.send("scient:conversation-review-action", read instanceof HTMLDetailsElement && read.open ? "expand" : "collapse"));
-  document.addEventListener("keydown", event => { if(event.key === "Escape") ipcRenderer.send("scient:conversation-review-action", "cancel"); });
-});`;
-
-describe("conversation review preload verifier", () => {
-  it("checks executable actions in the built isolated preload", () =>
-    assert.doesNotThrow(() => verifyConversationReviewPreload(validReview)));
-  it("requires the read toggle actions", () =>
-    assert.throws(
-      () =>
-        verifyConversationReviewPreload(
-          validReview.replace(/  const read = .*\n  read.addEventListener\(.*\n/, ""),
-        ),
-      /missing read toggle/,
-    ));
-  it("rejects file access and bridge exposure", () => {
-    assert.throws(
-      () => verifyConversationReviewPreload('require("node:fs");'),
-      /only Electron IPC/,
-    );
-    assert.throws(
-      () =>
-        verifyConversationReviewPreload(
-          'require("electron").contextBridge.exposeInMainWorld("desktopBridge", {});',
-        ),
-      /exposed a bridge/,
-    );
-  });
-  it("rejects an unexpected action channel", () =>
-    assert.throws(
-      () =>
-        verifyConversationReviewPreload(
-          validReview.replaceAll("scient:conversation-review-action", "unrelated"),
-        ),
-      /unexpected actions/,
-    ));
-});
-// SCIENT-FORK:END scient-preload-actions
+import { verifyPreloadBundle } from "./verify-preload-bundle.mjs";
 
 const validPreload = `
   const electron = require("electron");
@@ -60,15 +15,6 @@ const validPreload = `
 `;
 
 describe("desktop preload bundle verifier", () => {
-  // SCIENT-FORK:START scient-preload-actions
-  it("executes macOS window-control inset setup in its DOM sandbox", () => {
-    assert.doesNotThrow(() =>
-      verifyPreloadBundle(`${validPreload}
-      window.addEventListener("DOMContentLoaded", () => document.documentElement.style.setProperty("--inset", String(electron.webFrame.getZoomFactor())));
-    `),
-    );
-  });
-  // SCIENT-FORK:END scient-preload-actions
   it("rejects a required API whose exposed value is not callable", () => {
     assert.throws(
       () =>

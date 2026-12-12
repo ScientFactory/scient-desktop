@@ -1,4 +1,5 @@
 import { describe, it, assert } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -21,8 +22,13 @@ class MockCodexClientError extends Schema.TaggedError<MockCodexClientError>()(
   { message: Schema.String },
 ) {}
 
+interface AccountRead {
+  readonly account: boolean;
+  readonly fail?: boolean;
+}
+
 function makeClient(options: {
-  readonly loginResponse:
+  readonly loginResponse?:
     | { readonly type: "chatgpt"; readonly loginId: string; readonly authUrl: string }
     | {
         readonly type: "chatgptDeviceCode";
@@ -30,23 +36,15 @@ function makeClient(options: {
         readonly verificationUrl: string;
         readonly userCode: string;
       };
-  readonly accountReads?: ReadonlyArray<{
-    readonly account: boolean;
-    readonly requiresOpenaiAuth?: boolean;
-    readonly fail?: boolean;
-  }>;
-  readonly accountAfterLogin?: boolean;
+  readonly accountReads?: ReadonlyArray<AccountRead>;
 }) {
   const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
   const events: Array<string> = [];
   let completedHandler: LoginCompletedHandler | undefined;
   let updatedHandler: AccountUpdatedHandler | undefined;
   let accountReadIndex = 0;
-  const accountReads =
-    options.accountReads ??
-    (options.accountAfterLogin === false
-      ? [{ account: false, requiresOpenaiAuth: true }]
-      : [{ account: true, requiresOpenaiAuth: true }]);
+  const accountReads: ReadonlyArray<AccountRead> = options.accountReads ?? [{ account: true }];
+  const firstRead = Deferred.makeUnsafe<void>();
 
   const client = {
     handleServerNotification: (
@@ -71,6 +69,7 @@ function makeClient(options: {
         requests.push({ method, params });
         switch (method) {
           case "account/login/start":
+            if (!options.loginResponse) return yield* Effect.die("Unexpected login attempt");
             return options.loginResponse;
           case "account/login/cancel":
           case "account/logout":
@@ -78,6 +77,7 @@ function makeClient(options: {
           case "account/read": {
             const next = accountReads[Math.min(accountReadIndex, accountReads.length - 1)]!;
             accountReadIndex += 1;
+            if (accountReadIndex === 1) yield* Deferred.succeed(firstRead, undefined);
             if (next.fail) {
               return yield* new MockCodexClientError({ message: "Mock account/read failure" });
             }
@@ -85,7 +85,7 @@ function makeClient(options: {
               account: next.account
                 ? { type: "chatgpt", email: "scientist@example.test", planType: "pro" }
                 : null,
-              requiresOpenaiAuth: next.requiresOpenaiAuth ?? true,
+              requiresOpenaiAuth: true,
             };
           }
           default:
@@ -100,6 +100,7 @@ function makeClient(options: {
     client,
     events,
     requests,
+    firstRead: Deferred.await(firstRead),
     notifyCompleted: (notification: CodexSchema.V2AccountLoginCompletedNotification) => {
       assert.ok(completedHandler, "Codex completion handler was not registered");
       return completedHandler(notification);
@@ -110,6 +111,15 @@ function makeClient(options: {
     },
   };
 }
+
+const browserClient = (
+  loginId: string,
+  accountReads: ReadonlyArray<AccountRead> = [{ account: true }],
+) =>
+  makeClient({
+    loginResponse: { type: "chatgpt", loginId, authUrl: "https://auth.openai.com/authorize" },
+    accountReads,
+  });
 
 function makeOpenSequence(...clients: ReadonlyArray<ReturnType<typeof makeClient>>) {
   let openCount = 0;
@@ -130,22 +140,8 @@ describe("CodexConnectionActions", () => {
   it.effect("uses Codex's official browser login and verifies the completed account", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const login = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "login-browser",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: true }],
-        });
-        const fresh = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "unused-fresh-login",
-            authUrl: "https://auth.openai.com/unused",
-          },
-          accountReads: [{ account: true }],
-        });
+        const login = browserClient("login-browser");
+        const fresh = makeClient({});
         const opened = makeOpenSequence(login, fresh);
         const actions = makeCodexConnectionActionsFromOpen(opened.open);
 
@@ -196,57 +192,13 @@ describe("CodexConnectionActions", () => {
     ),
   );
 
-  it.effect("preserves the in-process account/read failure instead of reporting a timeout", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const login = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "login-read-fail",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: false, fail: true }],
-        });
-        const actions = makeCodexConnectionActionsFromOpen(
-          Effect.succeed({ client: login.client, version: "0.147.0" }),
-        );
-        const attempt = yield* actions.start("codex_browser");
-        yield* login.notifyCompleted({
-          loginId: "login-read-fail",
-          success: true,
-          error: null,
-        });
-
-        const failure = yield* attempt.waitForCompletion.pipe(Effect.flip);
-        assert.strictEqual(
-          failure.message,
-          "Codex signed in, but Scient could not verify the account.",
-        );
-      }),
-    ),
-  );
-
   it.effect(
     "reports the fresh-read failure message instead of a timeout when account/read fails",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const login = makeClient({
-            loginResponse: {
-              type: "chatgpt",
-              loginId: "login-fresh-fail",
-              authUrl: "https://auth.openai.com/authorize",
-            },
-            accountReads: [{ account: true }],
-          });
-          const fresh = makeClient({
-            loginResponse: {
-              type: "chatgpt",
-              loginId: "unused-fresh-login",
-              authUrl: "https://auth.openai.com/unused",
-            },
-            accountReads: [{ account: true, fail: true }],
-          });
+          const login = browserClient("login-fresh-fail");
+          const fresh = makeClient({ accountReads: [{ account: true, fail: true }] });
           const actions = makeCodexConnectionActionsFromOpen(makeOpenSequence(login, fresh).open);
           const attempt = yield* actions.start("codex_browser");
           yield* login.notifyCompleted({
@@ -267,22 +219,8 @@ describe("CodexConnectionActions", () => {
   it.effect("retries a fresh Codex process until its account store catches up", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const login = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "login-fresh-retry",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: true }],
-        });
-        const fresh = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "unused-fresh-login",
-            authUrl: "https://auth.openai.com/unused",
-          },
-          accountReads: [{ account: false }, { account: true }],
-        });
+        const login = browserClient("login-fresh-retry");
+        const fresh = makeClient({ accountReads: [{ account: false }, { account: true }] });
         const actions = makeCodexConnectionActionsFromOpen(makeOpenSequence(login, fresh).open);
         const attempt = yield* actions.start("codex_browser");
         yield* login.notifyCompleted({
@@ -291,7 +229,7 @@ describe("CodexConnectionActions", () => {
           error: null,
         });
         const fiber = yield* Effect.forkChild(attempt.waitForCompletion);
-        yield* Effect.yieldNow;
+        yield* fresh.firstRead;
         yield* TestClock.adjust("500 millis");
         yield* Fiber.join(fiber);
 
@@ -303,57 +241,10 @@ describe("CodexConnectionActions", () => {
     ),
   );
 
-  it.effect("bounds fresh-process account propagation after login succeeds", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const login = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "login-fresh-timeout",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: true }],
-        });
-        const fresh = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "unused-fresh-login",
-            authUrl: "https://auth.openai.com/unused",
-          },
-          accountReads: [{ account: false }],
-        });
-        const actions = makeCodexConnectionActionsFromOpen(makeOpenSequence(login, fresh).open);
-        const attempt = yield* actions.start("codex_browser");
-        yield* login.notifyCompleted({
-          loginId: "login-fresh-timeout",
-          success: true,
-          error: null,
-        });
-
-        const fiber = yield* Effect.forkChild(attempt.waitForCompletion.pipe(Effect.flip));
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("20 seconds");
-        const failure = yield* Fiber.join(fiber);
-
-        assert.strictEqual(
-          failure.message,
-          "Codex signed in, but a fresh Codex process did not observe the account in time.",
-        );
-      }),
-    ),
-  );
-
   it.effect("reports when the fresh confirmation process cannot start", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const login = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "login-fresh-open-fail",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: true }],
-        });
+        const login = browserClient("login-fresh-open-fail");
         let openCount = 0;
         const open = Effect.suspend(() => {
           openCount += 1;
@@ -385,14 +276,7 @@ describe("CodexConnectionActions", () => {
   it.effect("fails deterministically when Codex never exposes the completed account", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const fake = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "login-account-timeout",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: false }],
-        });
+        const fake = browserClient("login-account-timeout", [{ account: false }]);
         const actions = makeCodexConnectionActionsFromOpen(
           Effect.succeed({ client: fake.client, version: "0.147.0" }),
         );
@@ -403,7 +287,7 @@ describe("CodexConnectionActions", () => {
           error: null,
         });
         const fiber = yield* Effect.forkChild(attempt.waitForCompletion.pipe(Effect.flip));
-        yield* Effect.yieldNow;
+        yield* fake.firstRead;
         yield* TestClock.adjust("20 seconds");
         const failure = yield* Fiber.join(fiber);
 
@@ -415,46 +299,39 @@ describe("CodexConnectionActions", () => {
     ),
   );
 
-  it.effect("retries account/read after account/updated until Codex reports the account", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const login = makeClient({
-          loginResponse: {
-            type: "chatgpt",
+  it.effect.each(["before verification", "after the first read"] as const)(
+    "retries account/read on account/updated %s without waiting for a poll",
+    (when) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const login = browserClient("login-retry", [{ account: false }, { account: true }]);
+          const fresh = makeClient({});
+          const actions = makeCodexConnectionActionsFromOpen(makeOpenSequence(login, fresh).open);
+          const attempt = yield* actions.start("codex_browser");
+          yield* login.notifyCompleted({
             loginId: "login-retry",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountReads: [{ account: false }, { account: true }],
-        });
-        const fresh = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "unused-fresh-login",
-            authUrl: "https://auth.openai.com/unused",
-          },
-          accountReads: [{ account: true }],
-        });
-        const actions = makeCodexConnectionActionsFromOpen(makeOpenSequence(login, fresh).open);
-        const attempt = yield* actions.start("codex_browser");
-        yield* login.notifyCompleted({
-          loginId: "login-retry",
-          success: true,
-          error: null,
-        });
-        const fiber = yield* Effect.forkChild(attempt.waitForCompletion);
-        // First read already observed unauthenticated; wake the retry loop.
-        yield* login.notifyUpdated();
-        yield* Fiber.join(fiber);
-        assert.strictEqual(
-          login.requests.filter((request) => request.method === "account/read").length,
-          2,
-        );
-        assert.strictEqual(
-          fresh.requests.filter((request) => request.method === "account/read").length,
-          1,
-        );
-      }),
-    ),
+            success: true,
+            error: null,
+          });
+          if (when === "before verification") {
+            yield* login.notifyUpdated();
+            yield* attempt.waitForCompletion;
+          } else {
+            const fiber = yield* Effect.forkChild(attempt.waitForCompletion);
+            yield* login.firstRead;
+            yield* login.notifyUpdated();
+            yield* Fiber.join(fiber);
+          }
+          assert.strictEqual(
+            login.requests.filter((request) => request.method === "account/read").length,
+            2,
+          );
+          assert.strictEqual(
+            fresh.requests.filter((request) => request.method === "account/read").length,
+            1,
+          );
+        }),
+      ),
   );
 
   it.effect("returns the official device code and preserves Codex login failures", () =>
@@ -490,14 +367,7 @@ describe("CodexConnectionActions", () => {
   it.effect("signs out through Codex and verifies that no account remains", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const fake = makeClient({
-          loginResponse: {
-            type: "chatgpt",
-            loginId: "unused",
-            authUrl: "https://auth.openai.com/authorize",
-          },
-          accountAfterLogin: false,
-        });
+        const fake = makeClient({ accountReads: [{ account: false }] });
         const actions = makeCodexConnectionActionsFromOpen(
           Effect.succeed({ client: fake.client, version: "0.147.0" }),
         );

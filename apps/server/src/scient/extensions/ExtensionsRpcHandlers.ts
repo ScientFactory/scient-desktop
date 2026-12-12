@@ -13,8 +13,10 @@ import {
   WS_METHODS,
   WsExtensionsRpcGroup,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -48,10 +50,11 @@ import {
 
 /**
  * Use one revision across extension owners and compatibility-changing provider updates.
- * Health/status refreshes alone must not invalidate the inventory.
+ * Health/status refreshes alone must not invalidate the inventory. `providerStoreRevision`
+ * advances only for the changes provider stores and native inventory can show.
  */
 export interface ExtensionsChangeFeedShape {
-  readonly notify: Effect.Effect<void>;
+  readonly notifyProviderStores: Effect.Effect<void>;
   readonly current: Effect.Effect<number>;
   readonly changes: Stream.Stream<ExtensionsChangedEvent>;
 }
@@ -106,44 +109,45 @@ export const changeFeedLayer = Layer.effect(
     const receipts = yield* ExtensionDeliveryReceipts;
     const providers = yield* ProviderRegistry;
     const instances = yield* ProviderInstanceRegistry;
-    const revision = yield* Ref.make(0);
+    const revision = yield* Ref.make({ revision: 0, providerStoreRevision: 0 });
     const events = yield* PubSub.unbounded<ExtensionsChangedEvent>();
-    const supportChanges = Stream.map(
-      providerSupportChanges(yield* providers.getProviders, providers.streamChanges),
-      () => undefined,
+    const supportChanges = providerSupportChanges(
+      yield* providers.getProviders,
+      providers.streamChanges,
     );
-    const notify = Ref.updateAndGet(revision, (value) => value + 1).pipe(
-      Effect.flatMap((next) => PubSub.publish(events, { revision: next })),
-      Effect.asVoid,
-    );
+    const notify = (providerStores: boolean) =>
+      Ref.updateAndGet(revision, (current) => ({
+        revision: current.revision + 1,
+        providerStoreRevision: current.providerStoreRevision + (providerStores ? 1 : 0),
+      })).pipe(
+        Effect.flatMap((next) => PubSub.publish(events, next)),
+        Effect.asVoid,
+      );
     yield* Stream.mergeAll(
       [
-        Stream.map(connectors.changes, () => undefined),
-        plugins.changes,
-        ...(Option.isSome(keyBindings) ? [keyBindings.value.changes] : []),
+        Stream.as(connectors.changes, false),
+        Stream.as(plugins.changes, false),
+        ...(Option.isSome(keyBindings) ? [Stream.as(keyBindings.value.changes, false)] : []),
         ...(Option.isSome(accounts)
           ? [
               accounts.value.changes.pipe(
                 Stream.map(pluginKeyAccountsEligibilityKey),
                 Stream.changes,
-                Stream.map(() => undefined),
+                Stream.as(false),
               ),
             ]
           : []),
-        Stream.map(receipts.changes, () => undefined),
-        supportChanges,
+        Stream.as(receipts.changes, false),
+        Stream.as(supportChanges, true),
         // A replaced instance can answer differently (a new runtime, a changed path) while its
         // snapshot reads the same.
-        instances.streamChanges,
+        Stream.as(instances.streamChanges, true),
       ],
       { concurrency: "unbounded" },
-    ).pipe(
-      Stream.runForEach(() => notify),
-      Effect.forkScoped,
-    );
+    ).pipe(Stream.runForEach(notify), Effect.forkScoped);
     return ExtensionsChangeFeed.of({
-      notify,
-      current: Ref.get(revision),
+      notifyProviderStores: notify(true),
+      current: Ref.get(revision).pipe(Effect.map((current) => current.revision)),
       changes: Stream.fromPubSub(events),
     });
   }),
@@ -168,9 +172,23 @@ export const validateConnectorAgents = Effect.fn("ExtensionsRpc.validateConnecto
   },
 );
 
+/** A generation's inventory read this recently is not read again when Extensions reopens. */
+const INVENTORY_READ_FRESH_MS = 60_000;
+
+/**
+ * Per generation: when its last read by a subscription succeeded, and whether one is running.
+ * Weak, so a retired generation is released; process-wide, so concurrent clients share reads.
+ */
+const inventoryReads = new WeakMap<
+  ProviderPluginActions,
+  { readonly readAt: number | undefined; readonly reading: boolean }
+>();
+
 /**
  * Announces each provider store's own changes for as long as the caller's scope is open, following
- * every instance replacement to its new store, and reads each new store's inventory once.
+ * every instance replacement to its new store. Opening it reads each generation's inventory unless
+ * a read is running or succeeded within INVENTORY_READ_FRESH_MS, so changes made outside Scient
+ * (which announce nothing) show on a later visit without every visit re-reading.
  */
 export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProviderStoreChanges")(
   function* (input: {
@@ -184,8 +202,6 @@ export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProvide
     const scope = yield* Effect.scope;
     // Subscribed before forking, so a replacement made meanwhile is not missed.
     const generations = yield* input.generations.subscribeChanges;
-    // Weak, so a retired generation's store is released while the subscription stays open.
-    const read = new WeakSet<ProviderPluginActions>();
     const attach = Effect.gen(function* () {
       const stores: Array<Stream.Stream<void>> = [];
       for (const provider of yield* input.providerRegistry.getProviders) {
@@ -195,11 +211,29 @@ export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProvide
         );
         if (!actions) continue;
         if (actions.store?.changes) stores.push(actions.store.changes);
-        if (actions.refreshInventory && !read.has(actions)) {
-          read.add(actions);
-          yield* actions
-            .refreshInventory({ force: false })
-            .pipe(Effect.ignore, Effect.forkIn(scope));
+        const last = inventoryReads.get(actions);
+        const now = yield* Clock.currentTimeMillis;
+        if (
+          actions.refreshInventory &&
+          !last?.reading &&
+          (last?.readAt === undefined || now - last.readAt >= INVENTORY_READ_FRESH_MS)
+        ) {
+          inventoryReads.set(actions, { readAt: last?.readAt, reading: true });
+          yield* actions.refreshInventory({ force: false }).pipe(
+            // A read that failed or was cut short keeps the last success time.
+            Effect.onExit((exit) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.map((at) =>
+                  inventoryReads.set(actions, {
+                    readAt: Exit.isSuccess(exit) ? at : last?.readAt,
+                    reading: false,
+                  }),
+                ),
+              ),
+            ),
+            Effect.ignore,
+            Effect.forkIn(scope),
+          );
         }
       }
       return Stream.mergeAll(stores, { concurrency: "unbounded" });
@@ -247,6 +281,8 @@ export const makeExtensionsRpcHandlers = ({
   readonly pluginKeys?: PluginKeyBindings["Service"] | undefined;
 }) => {
   const traceAttributes = { "rpc.aggregate": "extensions" } as const;
+  const observe = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
+    observeRpcEffect(method, effect, traceAttributes);
   const inventory = Effect.fn("ExtensionsRpc.inventory")(function* () {
     const [connectors, plugins, providers, revision] = yield* Effect.all([
       connectorRuntime.list(),
@@ -264,6 +300,7 @@ export const makeExtensionsRpcHandlers = ({
         const iconUrl = icons.get(connector.url);
         return iconUrl === undefined ? connector : { ...connector, iconUrl };
       }),
+      ...(connectors.removed === undefined ? {} : { removed: connectors.removed }),
       providerSupport: connectorProviderSupport(providers),
       plugins: plugins.plugins,
       diagnostics: [...connectors.diagnostics, ...plugins.diagnostics],
@@ -325,13 +362,13 @@ export const makeExtensionsRpcHandlers = ({
   });
   return WsExtensionsRpcGroup.of({
     [WS_METHODS.extensionsPluginKeys]: (input) =>
-      observeRpcEffect(WS_METHODS.extensionsPluginKeys, keyStatus(input), traceAttributes),
+      observe(WS_METHODS.extensionsPluginKeys, keyStatus(input)),
     [WS_METHODS.extensionsPluginKeyBind]: (input) =>
-      observeRpcEffect(WS_METHODS.extensionsPluginKeyBind, keyMutation(input), traceAttributes),
+      observe(WS_METHODS.extensionsPluginKeyBind, keyMutation(input)),
     [WS_METHODS.extensionsPluginKeyUnbind]: (input) =>
-      observeRpcEffect(WS_METHODS.extensionsPluginKeyUnbind, keyMutation(input), traceAttributes),
+      observe(WS_METHODS.extensionsPluginKeyUnbind, keyMutation(input)),
     [WS_METHODS.extensionsBrandIcon]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsBrandIcon,
         Effect.sync(() => ({
           icons: Object.fromEntries(
@@ -341,18 +378,12 @@ export const makeExtensionsRpcHandlers = ({
             }),
           ),
         })),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsPluginContents]: (input) =>
-      observeRpcEffect(WS_METHODS.extensionsPluginContents, contents.read(input), traceAttributes),
+      observe(WS_METHODS.extensionsPluginContents, contents.read(input)),
     [WS_METHODS.extensionsSkillDocument]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.extensionsSkillDocument,
-        contents.document(input),
-        traceAttributes,
-      ),
-    [WS_METHODS.extensionsList]: () =>
-      observeRpcEffect(WS_METHODS.extensionsList, inventory(), traceAttributes),
+      observe(WS_METHODS.extensionsSkillDocument, contents.document(input)),
+    [WS_METHODS.extensionsList]: () => observe(WS_METHODS.extensionsList, inventory()),
     [WS_METHODS.extensionsSubscribeChanges]: () =>
       observeRpcStream(
         WS_METHODS.extensionsSubscribeChanges,
@@ -360,92 +391,66 @@ export const makeExtensionsRpcHandlers = ({
           followProviderStoreChanges({
             providerRegistry,
             generations: providerInstances,
-            notify: changeFeed.notify,
+            notify: changeFeed.notifyProviderStores,
           }).pipe(Effect.as(changeFeed.changes)),
         ),
         traceAttributes,
       ),
     [WS_METHODS.extensionsConnectorAdd]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsConnectorAdd,
         validateConnectorAgents(input, providerRegistry.getProviders).pipe(
           Effect.flatMap((validated) => connectorRuntime.add(validated)),
         ),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsConnectorStartSignIn]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.extensionsConnectorStartSignIn,
-        connectorRuntime.startSignIn(input),
-        traceAttributes,
-      ),
+      observe(WS_METHODS.extensionsConnectorStartSignIn, connectorRuntime.startSignIn(input)),
     [WS_METHODS.extensionsConnectorUpdate]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsConnectorUpdate,
         validateConnectorAgents(input, providerRegistry.getProviders).pipe(
           Effect.flatMap((validated) => connectorRuntime.update(validated)),
           Effect.andThen(inventory()),
         ),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsConnectorRemove]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsConnectorRemove,
         connectorRuntime.remove(input).pipe(Effect.andThen(inventory())),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsConnectorUndo]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsConnectorUndo,
         connectorRuntime.undo(input).pipe(Effect.andThen(inventory())),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsConnectorExport]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.extensionsConnectorExport,
-        connectorRuntime.exportLocal(input),
-        traceAttributes,
-      ),
+      observe(WS_METHODS.extensionsConnectorExport, connectorRuntime.exportLocal(input)),
     [WS_METHODS.extensionsConnectorTest]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.extensionsConnectorTest,
-        connectorRuntime.test(input),
-        traceAttributes,
-      ),
+      observe(WS_METHODS.extensionsConnectorTest, connectorRuntime.test(input)),
     [WS_METHODS.extensionsConnectorInspectLocal]: (input) =>
-      observeRpcEffect(
-        WS_METHODS.extensionsConnectorInspectLocal,
-        connectorRuntime.inspectLocal(input),
-        traceAttributes,
-      ),
+      observe(WS_METHODS.extensionsConnectorInspectLocal, connectorRuntime.inspectLocal(input)),
     [WS_METHODS.extensionsConnectorImportable]: () =>
-      observeRpcEffect(
-        WS_METHODS.extensionsConnectorImportable,
-        connectorRuntime.importables(),
-        traceAttributes,
-      ),
+      observe(WS_METHODS.extensionsConnectorImportable, connectorRuntime.importables()),
     [WS_METHODS.extensionsDiscoverSearch]: (input) => {
       const knownCategories = requestKnownCategories(input.knownCategories);
-      return observeRpcEffect(
+      return observe(
         WS_METHODS.extensionsDiscoverSearch,
         discover
           .search({ ...input, knownCategories })
           .pipe(Effect.map(forClientCategories(knownCategories).page)),
-        traceAttributes,
       );
     },
     [WS_METHODS.extensionsDiscoverCatalog]: (input) => {
       const knownCategories = requestKnownCategories(input.knownCategories);
-      return observeRpcEffect(
+      return observe(
         WS_METHODS.extensionsDiscoverCatalog,
         discover
           .catalog({ knownCategories })
           .pipe(Effect.map(forClientCategories(knownCategories).catalog)),
-        traceAttributes,
       );
     },
     [WS_METHODS.extensionsProviderStoreSearch]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsProviderStoreSearch,
         Effect.gen(function* () {
           const actions = yield* providerRegistry.getProviderPluginActionsForInstance(
@@ -468,10 +473,9 @@ export const makeExtensionsRpcHandlers = ({
               ),
             );
         }),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsProviderStoreEntry]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsProviderStoreEntry,
         Effect.gen(function* () {
           const actions = yield* providerRegistry.getProviderPluginActionsForInstance(
@@ -486,47 +490,41 @@ export const makeExtensionsRpcHandlers = ({
             .entry(input.entryId)
             .pipe(Effect.mapError(providerStoreEntryError));
         }),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsDiscoverEntry]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsDiscoverEntry,
         discover
           .entry(input)
           .pipe(
             Effect.map(forClientCategories(requestKnownCategories(input.knownCategories)).entry),
           ),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsPluginInstall]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsPluginInstall,
         pluginRegistry.install(input).pipe(Effect.andThen(inventory())),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsPluginRemove]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsPluginRemove,
         pluginRegistry.remove(input).pipe(Effect.andThen(inventory())),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsPluginSetEnabled]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsPluginSetEnabled,
         pluginRegistry.setEnabled(input).pipe(Effect.andThen(inventory())),
-        traceAttributes,
       ),
     [WS_METHODS.extensionsDeliveryReceipt]: (input) =>
-      observeRpcEffect(
+      observe(
         WS_METHODS.extensionsDeliveryReceipt,
         receipts
           .get(input.threadId)
           .pipe(
             Effect.map((receipt) => (Option.isSome(receipt) ? { receipt: receipt.value } : {})),
           ),
-        traceAttributes,
       ),
     [WS_METHODS.providerPluginsAct]: (input) =>
-      observeRpcEffect(WS_METHODS.providerPluginsAct, providerPlugins.act(input), traceAttributes),
+      observe(WS_METHODS.providerPluginsAct, providerPlugins.act(input)),
   });
 };

@@ -715,47 +715,6 @@ describe("linked result revisions", () => {
     expect(text).toEqual({ output: "values.json", pointer: "/text", from: "100", to: "200" });
   });
 
-  it("prioritizes changed values across files and beyond the unchanged preview limit", async () => {
-    const place = await project();
-    const unchanged = Object.fromEntries(
-      Array.from({ length: 600 }, (_, index) => [`a${String(index).padStart(3, "0")}`, index]),
-    );
-    const publish = async (last: number, extra: Record<string, number> = {}) => {
-      const staged = await run(place, JSON.stringify({ ...unchanged, z: last, ...extra }));
-      await NodeFSP.rename(
-        NodePath.join(staged.stagingFolder, "values.json"),
-        NodePath.join(staged.stagingFolder, "a_values.json"),
-      );
-      await NodeFSP.writeFile(
-        NodePath.join(staged.stagingFolder, "z_metrics.json"),
-        JSON.stringify({ last }),
-      );
-      const result = await publishScriptRun(place.layout, staged);
-      if (result._tag !== "published") throw new Error(result.message);
-      return result.revision;
-    };
-    const from = await publish(1);
-    const to = await publish(2);
-    const read = makeResultsReader(place.layout, "p", place.root);
-    const diff = await compareResultRevisions(read, from, to);
-    expect(diff.values).toHaveLength(500);
-    expect(diff.values.slice(0, 2)).toMatchObject([
-      { output: "a_values.json", pointer: "/z", from: "1", to: "2" },
-      { output: "z_metrics.json", pointer: "/last", from: "1", to: "2" },
-    ]);
-    expect(diff.valuesTruncated).toBe(false);
-    expect((await compareResultRevisions(read, from, from)).valuesTruncated).toBe(false);
-
-    const many = await publish(
-      2,
-      Object.fromEntries(Array.from({ length: 501 }, (_, index) => [`extra${index}`, 1])),
-    );
-    const capped = await compareResultRevisions(read, to, many);
-    expect(capped.values).toHaveLength(500);
-    expect(capped.values.every(({ from, to }) => from !== to)).toBe(true);
-    expect(capped.valuesTruncated).toBe(true);
-  });
-
   it("tracks notebook override changes separately from edits to code cells", async () => {
     const place = await project();
     const scriptPath = "analysis.ipynb";

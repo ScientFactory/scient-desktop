@@ -6,13 +6,8 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  cancelAntigravitySignIn,
-  hasManagedAntigravityUpdate,
-  startAntigravitySignIn,
-  startReviewedAntigravityRuntimeAction,
-  updateAntigravityRuntime,
-} from "./antigravityLifecycleActions";
+import { startAntigravitySignIn, updateAntigravityRuntime } from "./antigravityLifecycleActions";
+import { hasManagedProviderUpdate } from "./providerLifecycleActions";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 
 const INSTANCE_ID = ProviderInstanceId.make("antigravity");
@@ -55,12 +50,6 @@ function controller(overrides: Partial<ProviderLifecycleController> = {}) {
 }
 
 describe("Antigravity lifecycle actions", () => {
-  it("starts sign-in using the antigravity_google method", async () => {
-    const lifecycle = controller();
-    await startAntigravitySignIn(lifecycle);
-    expect(lifecycle.startConnection).toHaveBeenCalledWith("antigravity_google");
-  });
-
   it("starts the advertised credential method", async () => {
     const current = provider({
       connection: { methods: ["antigravity_credentials"], canDisconnect: false, operation: null },
@@ -68,33 +57,6 @@ describe("Antigravity lifecycle actions", () => {
     const lifecycle = controller({ startConnection: vi.fn(async () => current) });
     await startAntigravitySignIn(lifecycle, current);
     expect(lifecycle.startConnection).toHaveBeenCalledWith("antigravity_credentials");
-  });
-
-  it("cancels in-flight sign in", async () => {
-    const lifecycle = controller();
-    await cancelAntigravitySignIn(lifecycle, "op-123");
-    expect(lifecycle.cancelConnection).toHaveBeenCalledWith("op-123");
-  });
-
-  it("plans and starts a reviewed managed installation", async () => {
-    const plan: ProviderRuntimePlan = {
-      instanceId: INSTANCE_ID,
-      action: "install" as const,
-      target: "darwin-arm64",
-      version: "1.1.17",
-      downloadBytes: 49_401_949,
-      sourceLabel: "Official Google Antigravity CLI release",
-      catalogRevision: "google-antigravity-cli:1.1.17:test",
-      message: "Install reviewed release.",
-    };
-    const lifecycle = controller({
-      planRuntime: vi.fn(async () => plan),
-      startRuntime: vi.fn(async () => provider()),
-    });
-
-    await startReviewedAntigravityRuntimeAction(lifecycle, "install");
-    expect(lifecycle.planRuntime).toHaveBeenCalledWith("install");
-    expect(lifecycle.startRuntime).toHaveBeenCalledWith(plan);
   });
 
   it("prefers a reviewed managed update over an external update", async () => {
@@ -130,7 +92,7 @@ describe("Antigravity lifecycle actions", () => {
       startRuntime: vi.fn(async () => provider()),
     });
 
-    expect(hasManagedAntigravityUpdate(current)).toBe(true);
+    expect(hasManagedProviderUpdate(current)).toBe(true);
     await updateAntigravityRuntime(lifecycle, current);
     expect(lifecycle.startRuntime).toHaveBeenCalledWith(plan);
     expect(lifecycle.updateExternalRuntime).not.toHaveBeenCalled();

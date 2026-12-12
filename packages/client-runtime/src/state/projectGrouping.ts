@@ -13,6 +13,9 @@ import { normalizeProjectPathForComparison, preferredPathSeparator } from "./pro
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+/** The English title the server gives a new scratch project; shown translated. */
+export const SCRATCH_PROJECT_TITLE = "No project";
+
 const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 
 export interface ProjectGroupingSettings {
@@ -468,6 +471,16 @@ function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   };
 }
 
+/** A project's title for display: the scratch project's stored English title follows the interface language. */
+export function projectDisplayTitle(
+  project: Pick<EnvironmentProject, "title" | "isScratch" | "hasCustomTitle">,
+  resolve: M = mFallback,
+): string {
+  return project.isScratch && project.hasCustomTitle !== true
+    ? resolve(msg("No project"))
+    : project.title;
+}
+
 export function buildProjectGroups<TProject extends EnvironmentProject>(
   input: {
     readonly projects: ReadonlyArray<TProject>;
@@ -533,7 +546,10 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     return {
       key,
       label:
-        input.groupScratchProjects && representative.isScratch
+        representative.isScratch &&
+        (input.groupScratchProjects ||
+          representative.hasCustomTitle !== true ||
+          representative.title === SCRATCH_PROJECT_TITLE)
           ? resolve(msg("No project"))
           : members.length > 1
             ? deriveProjectGroupLabel({
@@ -541,7 +557,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
                 representative,
                 members: entries.map(memberWithResolvedIdentity),
               })
-            : representative.title,
+            : projectDisplayTitle(representative, resolve),
       representative,
       members,
       memberProjectRefs: projectRefsByLogicalKey.get(key) ?? [],

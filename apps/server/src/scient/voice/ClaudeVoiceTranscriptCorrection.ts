@@ -55,12 +55,12 @@ export function buildClaudeVoiceTranscriptCorrectionArgs(input: {
   ];
 }
 
-const makeClaudeVoiceTranscriptCorrectionEffect = Effect.fn(
+export const makeClaudeVoiceTranscriptCorrection = Effect.fn(
   "ClaudeVoiceTranscriptCorrection.makeClaudeVoiceTranscriptCorrection",
 )(function* (
   settings: ClaudeSettings,
-  environment: NodeJS.ProcessEnv,
-  modelCatalog: Effect.Effect<ClaudeModelCatalog>,
+  environment: NodeJS.ProcessEnv = process.env,
+  modelCatalog: Effect.Effect<ClaudeModelCatalog> = Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG),
 ): Effect.fn.Return<
   ProviderVoiceTranscriptCorrection,
   never,
@@ -136,15 +136,3 @@ const makeClaudeVoiceTranscriptCorrectionEffect = Effect.fn(
 
   return { correct };
 });
-
-export function makeClaudeVoiceTranscriptCorrection(
-  settings: ClaudeSettings,
-  environment: NodeJS.ProcessEnv = process.env,
-  modelCatalog: Effect.Effect<ClaudeModelCatalog> = Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG),
-): Effect.Effect<
-  ProviderVoiceTranscriptCorrection,
-  never,
-  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-> {
-  return makeClaudeVoiceTranscriptCorrectionEffect(settings, environment, modelCatalog);
-}

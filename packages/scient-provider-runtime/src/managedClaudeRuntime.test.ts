@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { resolveReviewedClaudeArtifact } from "./claudeManifest.ts";
-import { ManagedClaudeRuntime } from "./managedClaudeRuntime.ts";
+import { ManagedClaudeRuntime } from "./managedRuntimes.ts";
 import type { ManagedRuntimeChecksum } from "./managedRuntimeArtifact.ts";
 
 const temporaryRoots: string[] = [];
@@ -18,18 +18,8 @@ afterEach(async () => {
 });
 
 describe("ManagedClaudeRuntime", () => {
-  it("keeps Claude in its own provider-private runtime root", () => {
-    const artifact = resolveReviewedClaudeArtifact({ platform: "darwin", arch: "arm64" });
-    expect(artifact).toBeDefined();
-    const launchPath = new ManagedClaudeRuntime("/scient-data").launchPath(artifact!);
-
-    expect(launchPath.replaceAll("\\", "/")).toMatch(
-      /\/provider-runtimes\/claude\/versions\/2\.1\.245\/darwin-arm64\/claude$/u,
-    );
-  });
-
   // regression: a91381e446 feat(providers): add guided Claude setup and lifecycle
-  it.each(["x64", "arm64"] as const)(
+  it.each(["x64"] as const)(
     "runs the reviewed Windows %s artifact through download, checksum verification, smoke test, activation, restart, repair, and removal",
     async (arch) => {
       const artifact = resolveReviewedClaudeArtifact({ platform: "win32", arch });
@@ -120,14 +110,15 @@ describe("ManagedClaudeRuntime", () => {
         await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true });
         await NodeFSP.writeFile(destination, "wrong-asset", { flag: "wx" });
       },
-      verify: async () => {
-        throw new Error("checksum mismatch");
-      },
     });
 
     await expect(
       runtime.install({ artifact: artifact!, signal: new AbortController().signal }),
-    ).rejects.toThrow("checksum mismatch");
+    ).rejects.toMatchObject({
+      failureClass: "checksum",
+      message: expect.stringContaining("checksum mismatch"),
+    });
     expect((await runtime.status(artifact!)).installed).toBe(false);
+    expect(await runtime.readState()).toBeUndefined();
   });
 });

@@ -47,7 +47,7 @@ function DesktopUpdateAvailableIcon() {
       <DownloadIcon className="size-[13px]" strokeWidth={2.25} />
       <span
         aria-hidden="true"
-        className="absolute -top-0.5 -right-0.5 size-[4.5px] rounded-full bg-current ring-2 ring-sidebar-control-surface"
+        className="absolute -top-0.5 -end-0.5 size-[4.5px] rounded-full bg-current ring-2 ring-sidebar-control-surface"
       />
     </span>
   );
@@ -100,7 +100,7 @@ function DesktopUpdateDownloadedIcon() {
         className="size-[13px] [&>path:first-child]:[stroke-dasharray:100] [&>path:first-child]:[stroke-dashoffset:-15]"
         strokeWidth={2.25}
       />
-      <span className="absolute -right-1 -bottom-1 grid size-[7px] place-items-center rounded-full bg-foreground text-background">
+      <span className="absolute -end-1 -bottom-1 grid size-[7px] place-items-center rounded-full bg-foreground text-background">
         <CheckIcon className="size-[5px]" strokeWidth={3} />
       </span>
     </span>

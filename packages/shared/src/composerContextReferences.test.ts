@@ -16,6 +16,7 @@ import {
   parseComposerContextHref,
   projectComposerContextForProvider,
   restoreAttachmentOnlyBootstrapPrompt,
+  sanitizeComposerContextLabel,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
   threadContextsOutsideEnvironment,
@@ -63,6 +64,18 @@ describe("labels and reference links", () => {
     expect(isImageReferencesOnly(file)).toBe(false);
     expect(isImageReferencesOnly(`${image} ${file}`)).toBe(false);
     expect(isImageReferencesOnly("  ")).toBe(false);
+  });
+});
+
+describe("sanitizeComposerContextLabel", () => {
+  it.each([
+    ["a flag", "\u{1F1FA}\u{1F1F8}"],
+    ["a joined emoji", "\u{1F469}\u200d\u{1F4BB}"],
+    ["an emoji modifier", "\u{1F44D}\u{1F3FD}"],
+    ["combining marks", "e\u0301\u0302"],
+  ])("drops %s that would cross the length limit whole", (_name, cluster) => {
+    const prefix = "a".repeat(198);
+    expect(sanitizeComposerContextLabel(`${prefix}${cluster}tail`, "file")).toBe(prefix);
   });
 });
 
@@ -344,8 +357,10 @@ describe("provider projection", () => {
     expect(projected).toContain('<context kind="environment" id="env_vps">');
     expect(projected).toContain("label: vps");
     expect(projected).toContain("environmentId: environment-vps");
+    // SCIENT-FORK:START — Scient's tool names.
     expect(projected).toContain("pass this environmentId to scient_thread_handoff");
     expect(projected).toContain("link it if needed with scient_environment_link");
+    // SCIENT-FORK:END
     expect(projected).not.toMatch(/https?:/);
   });
 
@@ -502,9 +517,11 @@ describe("threadLinkContextReferences", () => {
   it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
     const pasted = threadLinkContextReferences(
       [
+        // SCIENT-FORK:START — Scient's hosted app origin.
         "https://app.scientfactory.com/threads/env-1/t1",
         "<t3-thread://v2/env-1/t2>",
         "[Written](https://app.scientfactory.com/threads/env-2/t3)",
+        // SCIENT-FORK:END
       ].join(" "),
       [],
       ({ threadId }) => (threadId === "t3" ? undefined : `Title ${threadId}`),

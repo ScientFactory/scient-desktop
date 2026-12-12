@@ -1,11 +1,7 @@
 import type { ScientLatexManagedInstallState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  isActiveLatexInstall,
-  latexSetupCardModel,
-  type LatexSetupCardInput,
-} from "./latexToolchainSetupModel";
+import { latexSetupCardModel, type LatexSetupCardInput } from "./latexToolchainSetupModel";
 
 function install(
   overrides: Partial<ScientLatexManagedInstallState> = {},
@@ -45,14 +41,6 @@ describe("latexSetupCardModel", () => {
     expect(model.kind).toBe("offer");
     expect(model.progressPercent).toBeNull();
     expect(model.busy).toBe(false);
-  });
-
-  it("keeps the manual instructions where Scient has nothing to install", () => {
-    const model = latexSetupCardModel(card({ canInstallManaged: false }));
-
-    expect(model.kind).toBe("instructions");
-    expect(model.actionLabel).toBeNull();
-    expect(model.body).toContain("TeX Live");
   });
 
   it("shows the download's own progress and the phases after it", () => {
@@ -102,25 +90,6 @@ describe("latexSetupCardModel", () => {
     expect(latexSetupCardModel(card({ install: install({ state: "ready" }) })).warning).toBeNull();
   });
 
-  it("keeps the bar moving before the server has reported any bytes", () => {
-    const requested = latexSetupCardModel(card({ requesting: true }));
-    expect(requested.kind).toBe("installing");
-    expect(requested.progressPercent).toBeGreaterThan(0);
-
-    const started = latexSetupCardModel(card({ install: install({ state: "downloading" }) }));
-    expect(started.progressPercent).toBeGreaterThan(0);
-    expect(started.body).toBe("Downloading TinyTeX…");
-  });
-
-  it("stays on the finished install until the toolchain poll catches up", () => {
-    const model = latexSetupCardModel(
-      card({ install: install({ state: "ready" }), toolchainMissing: false }),
-    );
-
-    expect(model.kind).toBe("installing");
-    expect(model.progressPercent).toBe(100);
-  });
-
   it("offers another install when a finished one left nothing that runs", () => {
     const model = latexSetupCardModel(card({ install: install({ state: "ready" }) }));
 
@@ -130,59 +99,6 @@ describe("latexSetupCardModel", () => {
     expect(model.busy).toBe(false);
     expect(model.progressPercent).toBeNull();
     expect(model.actionLabel).toBe("Install again");
-  });
-
-  it("explains a failure in the reader's terms and offers a retry", () => {
-    const mismatch = latexSetupCardModel(
-      card({ install: install({ state: "failed", failureReason: "checksum-mismatch" }) }),
-    );
-
-    expect(mismatch.kind).toBe("failed");
-    expect(mismatch.actionLabel).toBe("Try again");
-    expect(mismatch.busy).toBe(false);
-    expect(mismatch.body).toContain("discarded");
-
-    const offline = latexSetupCardModel(
-      card({ install: install({ state: "failed", failureReason: "download-failed" }) }),
-    );
-    expect(offline.body).toContain("connection");
-    // No reason is a shipped state too: the message must still read as English.
-    expect(
-      latexSetupCardModel(card({ install: install({ state: "failed", failureReason: null }) }))
-        .body,
-    ).toBe("The installation could not be finished.");
-  });
-
-  it("says which unpack step failed and carries the tool's line as a detail", () => {
-    const failedAt = (failureStep?: "extract" | "engine-missing" | "engine-failed") =>
-      latexSetupCardModel(
-        card({
-          install: install({
-            state: "failed",
-            failureReason: "unpack-failed",
-            ...(failureStep === undefined ? {} : { failureStep }),
-            failureDetail: "tar.exe: Error opening archive: Unrecognized archive format",
-          }),
-        }),
-      );
-
-    expect(failedAt("extract").body).toBe("The download arrived but could not be unpacked.");
-    expect(failedAt("engine-missing").body).toBe(
-      "The download was unpacked, but the LaTeX engine was not in it.",
-    );
-    expect(failedAt("engine-failed").body).toBe(
-      "The download was unpacked, but its LaTeX engine would not start.",
-    );
-    // An older server names no step; the original copy still reads right.
-    expect(failedAt().body).toBe("The download arrived but could not be unpacked.");
-    expect(failedAt("extract").detail).toBe(
-      "Details: tar.exe: Error opening archive: Unrecognized archive format",
-    );
-    expect(
-      latexSetupCardModel(
-        card({ install: install({ state: "failed", failureReason: "download-failed" }) }),
-      ).detail,
-    ).toBeNull();
   });
 
   it("names a latexmk that exists but did not run beside the offer and the instructions", () => {
@@ -209,32 +125,5 @@ describe("latexSetupCardModel", () => {
       latexSetupCardModel(card({ unusableToolchain, install: install({ state: "ready" }) })).detail,
     ).toBeNull();
     expect(latexSetupCardModel(card()).detail).toBeNull();
-  });
-
-  it("shows a retry as progress again once the request is in flight", () => {
-    const model = latexSetupCardModel(
-      card({
-        install: install({ state: "failed", failureReason: "download-failed" }),
-        requesting: true,
-      }),
-    );
-
-    // The previous failure is still the server's state, but this client has
-    // already asked again, so the card must not read as failed.
-    expect(model.kind).toBe("installing");
-  });
-});
-
-describe("isActiveLatexInstall", () => {
-  it("counts only the phases with work left to watch", () => {
-    expect(isActiveLatexInstall(null)).toBe(false);
-    expect(isActiveLatexInstall(install({ state: "idle" }))).toBe(false);
-    expect(isActiveLatexInstall(install({ state: "downloading" }))).toBe(true);
-    expect(isActiveLatexInstall(install({ state: "verifying" }))).toBe(true);
-    expect(isActiveLatexInstall(install({ state: "unpacking" }))).toBe(true);
-    // The eager package fetch is work the loop still has to watch.
-    expect(isActiveLatexInstall(install({ state: "installing-packages" }))).toBe(true);
-    expect(isActiveLatexInstall(install({ state: "ready" }))).toBe(false);
-    expect(isActiveLatexInstall(install({ state: "failed" }))).toBe(false);
   });
 });

@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
@@ -51,6 +52,14 @@ const pluginVersionKey = (item: CachedPlugin) =>
     item.plugin.remotePluginId,
     item.plugin.source,
   ]);
+/** Where `plugin/read` and `plugin/install` find a plugin: a remote one by its catalog id. */
+const pluginLocation = (item: CachedPlugin) =>
+  item.marketplacePath
+    ? { pluginName: item.plugin.name, marketplacePath: item.marketplacePath }
+    : {
+        pluginName: item.plugin.remotePluginId ?? item.plugin.name,
+        remoteMarketplaceName: item.marketplace,
+      };
 const fail = (message: string) => Effect.fail({ message });
 const answeredWithError = (cause: Cause.Cause<unknown>) =>
   !Cause.hasDies(cause) &&
@@ -89,6 +98,15 @@ export function codexAppInstallUrl(value: string | null | undefined): string | u
     return undefined;
   }
 }
+const toStoreApp = (app: App): ProviderStoreApp => {
+  const installUrl = codexAppInstallUrl(app.installUrl);
+  return {
+    name: app.name,
+    connected: app.isAccessible === true,
+    enabled: app.isEnabled !== false,
+    ...(installUrl ? { installUrl } : {}),
+  };
+};
 
 export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(function* <E>(
   open: (cwd: string | undefined) => Effect.Effect<Client, E, Scope.Scope>,
@@ -98,7 +116,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   const lifetime = yield* Effect.scope;
   const lock = yield* Semaphore.make(1);
   const stateLock = yield* Semaphore.make(1);
-  const detailLocks = new Map<string, Semaphore.Semaphore>();
+  const detailLocks = yield* KeyedLock.make<string>();
   const changes = yield* Effect.acquireRelease(PubSub.unbounded<void>(), PubSub.shutdown);
   const connection = yield* Ref.make<
     { readonly client: Client; readonly scope: Scope.Closeable } | undefined
@@ -286,6 +304,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     client: Client,
     refresh = false,
     localOnly = false,
+    /** A `plugin/installed` answer the caller just read, used instead of reading it again. */
+    given?: CodexSchema.V2PluginInstalledResponse,
   ) {
     return yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
@@ -331,8 +351,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             complete: !localOnly,
           };
         }
-        if (now - store.installedAt >= 30_000) {
-          const installed = yield* client.request("plugin/installed", {});
+        if (given || now - store.installedAt >= 30_000) {
+          const installed = given ?? (yield* client.request("plugin/installed", {}));
           if (installed.marketplaceLoadErrors?.length)
             return yield* fail("Codex did not list all installed plugins.");
           const installedIds = new Set(
@@ -372,21 +392,12 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       item.plugin.enabled,
       item.plugin.installed,
     ]);
-    let detailLock = detailLocks.get(versionKey);
-    if (!detailLock) {
-      detailLock = Semaphore.makeUnsafe(1);
-      detailLocks.set(versionKey, detailLock);
-    }
-    return yield* detailLock.withPermits(1)(
+    return yield* detailLocks.withLock(
+      versionKey,
       Effect.gen(function* () {
         const cached = generation.get(versionKey);
         if (cached) return cached;
-        const detail = (yield* client.request("plugin/read", {
-          pluginName: item.plugin.name,
-          ...(item.marketplacePath
-            ? { marketplacePath: item.marketplacePath }
-            : { remoteMarketplaceName: item.marketplace }),
-        })).plugin;
+        const detail = (yield* client.request("plugin/read", pluginLocation(item))).plugin;
         if (generation.size >= 256) generation.delete(generation.keys().next().value!);
         generation.set(versionKey, detail);
         return detail;
@@ -435,14 +446,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       ...(info?.category ? { category: info.category } : {}),
       installed,
       includes: [],
-      apps: entryApps.map((app): ProviderStoreApp => ({
-        name: app.name,
-        connected: app.isAccessible === true,
-        enabled: app.isEnabled !== false,
-        ...(codexAppInstallUrl(app.installUrl)
-          ? { installUrl: codexAppInstallUrl(app.installUrl) }
-          : {}),
-      })),
+      apps: entryApps.map(toStoreApp),
       authPolicy: plugin.authPolicy,
       ...(plugin.version ? { version: plugin.version } : {}),
       ...(info?.developerName ? { publisher: info.developerName } : {}),
@@ -562,12 +566,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         if (!current || !item) return yield* fail("This Codex plugin is no longer available.");
         const reason = codexStoreDisabledReason(item.plugin, current.plan);
         if (reason) return yield* fail(reason);
-        const response = yield* client.request("plugin/install", {
-          pluginName: item.plugin.name,
-          ...(item.marketplacePath
-            ? { marketplacePath: item.marketplacePath }
-            : { remoteMarketplaceName: item.marketplace }),
-        });
+        const response = yield* client.request("plugin/install", pluginLocation(item));
         yield* Ref.set(cache, undefined);
         pendingAuth.set(id, { key: current.store.key, apps: response.appsNeedingAuth });
         yield* PubSub.publish(changes, undefined);
@@ -713,12 +712,16 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         return { instructions };
       }),
     );
-  const enrichInstalled = (plugins: ReadonlyArray<ServerProviderPlugin>, refresh = false) =>
+  const enrichInstalled = (
+    plugins: ReadonlyArray<ServerProviderPlugin>,
+    refresh = false,
+    installed?: CodexSchema.V2PluginInstalledResponse,
+  ) =>
     withClient(
       Effect.fn("CodexProviderStore.enrichInstalled")(function* (client: Client) {
         const cached = yield* Ref.get(cache);
-        if (cached) yield* Ref.set(cache, { ...cached, installedAt: -Infinity });
-        const current = yield* state(client, false, true);
+        if (cached && !installed) yield* Ref.set(cache, { ...cached, installedAt: -Infinity });
+        const current = yield* state(client, false, true, installed);
         if (!current) return plugins;
         const references = yield* Effect.forEach(
           plugins,
@@ -737,16 +740,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           ...plugin,
           apps: apps
             .filter((app) => references[index]?.some((reference) => reference.id === app.id))
-            .map((app): ProviderStoreApp => {
-              const url = codexAppInstallUrl(app.installUrl);
-              return {
-                id: app.id,
-                name: app.name,
-                connected: app.isAccessible === true,
-                enabled: app.isEnabled !== false,
-                ...(url ? { installUrl: url } : {}),
-              };
-            }),
+            .map((app): ProviderStoreApp => ({ id: app.id, ...toStoreApp(app) })),
         }));
       }),
     );

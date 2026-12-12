@@ -19,6 +19,7 @@ import {
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -197,6 +198,8 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
   ScheduledTaskService.ScheduledTaskService,
   ScheduledTaskService.ScheduledTaskService.of({
     list: () => Effect.succeed({ tasks: [] }),
+    find: () => Effect.succeed(null),
+    findSettled: () => Effect.succeed(null),
     subscribeList: () => Stream.succeed({ tasks: [] }),
     upsert: () => Effect.die("ScheduledTaskService.upsert is unused in this test"),
     setEnabled: () => Effect.die("ScheduledTaskService.setEnabled is unused in this test"),
@@ -204,6 +207,7 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
     deleteForThread: () => Effect.die("unused in this test"),
     moveThreadTasks: () => Effect.die("unused in this test"),
     runNow: () => Effect.die("ScheduledTaskService.runNow is unused in this test"),
+    replay: () => Effect.die("unused in this test"),
     rotateWebhookToken: () => Effect.die("unused in this test"),
     listWebhookDeliveries: () => Effect.die("unused in this test"),
     getWebhookDelivery: () => Effect.die("unused in this test"),
@@ -224,9 +228,7 @@ describe("orchestrator MCP toolkit", () => {
       );
       // SCIENT-FORK:START — the replay issues a real MCP credential and expects the derived child.
       let replayChildThreadId: ThreadId | undefined;
-      const replayExpectedLabels: Array<string> = [];
       const replayHarness = withIssuedCodexMcpReplayExpectations((label) => {
-        replayExpectedLabels.push(label);
         const threadId = label.startsWith("parent.")
           ? parentThreadId
           : label.startsWith("child.")
@@ -258,6 +260,8 @@ describe("orchestrator MCP toolkit", () => {
         // SCIENT-FORK:START — the replay issues a real MCP credential and expects the derived child.
         replayHarness,
         {
+          // Exercise task_status acknowledgement before the worker can steer the parent.
+          runContinuationWorker: false,
           configureMcp: true,
           mcpSessionRegistryLayer: credentialRegistryLayer,
         },
@@ -378,14 +382,6 @@ describe("orchestrator MCP toolkit", () => {
                 stored.event.payload.status === "running",
             ),
             Stream.runHead,
-            // SCIENT-FORK:START — name the replay labels a stalled receipt was waiting for.
-            Effect.timeout("15 seconds"),
-            Effect.catch(() =>
-              Effect.die(
-                `Native MCP replay did not reach its required receipt. Expected labels: ${replayExpectedLabels.join(", ")}`,
-              ),
-            ),
-            // SCIENT-FORK:END
             Effect.flatMap(
               Option.match({
                 onNone: () => Effect.die("Parent provider turn did not start."),
@@ -462,14 +458,6 @@ describe("orchestrator MCP toolkit", () => {
                 stored.event.payload.sourcePoint.runId === delegatedStart.childRunId,
             ),
             Stream.runHead,
-            // SCIENT-FORK:START — name the replay labels a stalled receipt was waiting for.
-            Effect.timeout("15 seconds"),
-            Effect.catch(() =>
-              Effect.die(
-                `Native MCP replay did not reach its required receipt. Expected labels: ${replayExpectedLabels.join(", ")}`,
-              ),
-            ),
-            // SCIENT-FORK:END
             Effect.flatMap(
               Option.match({
                 onNone: () => Effect.die("Delegated result transfer was not created."),
@@ -523,14 +511,6 @@ describe("orchestrator MCP toolkit", () => {
                 stored.event.payload.status === "running",
             ),
             Stream.runHead,
-            // SCIENT-FORK:START — name the replay labels a stalled receipt was waiting for.
-            Effect.timeout("15 seconds"),
-            Effect.catch(() =>
-              Effect.die(
-                `Native MCP replay did not reach its required receipt. Expected labels: ${replayExpectedLabels.join(", ")}`,
-              ),
-            ),
-            // SCIENT-FORK:END
             Effect.flatMap(
               Option.match({
                 onNone: () => Effect.die("Follow-up provider turn did not start."),
@@ -696,14 +676,6 @@ describe("orchestrator MCP toolkit", () => {
                 stored.event.payload.status === "completed",
             ),
             Stream.runHead,
-            // SCIENT-FORK:START — name the replay labels a stalled receipt was waiting for.
-            Effect.timeout("15 seconds"),
-            Effect.catch(() =>
-              Effect.die(
-                `Native MCP replay did not reach its required receipt. Expected labels: ${replayExpectedLabels.join(", ")}`,
-              ),
-            ),
-            // SCIENT-FORK:END
             Effect.flatMap(
               Option.match({
                 onNone: () => Effect.die("Queued follow-up did not complete."),
@@ -871,10 +843,10 @@ describe("orchestrator MCP toolkit", () => {
         expect(
           messageReads.filter((query) => query.includes("$.notification.source.kind")),
         ).toHaveLength(1);
-        // The orchestrator's restart-continuation guard still reads its own records.
+        // The earlier delegated run is not this run's work, so no thread-wide pending read runs.
         expect(
           messageReads.filter((query) => !query.includes("$.notification.source.kind")),
-        ).toHaveLength(1);
+        ).toHaveLength(0);
         const parentlessRead = yield* invoke(
           "scient_thread_inspect",
           {

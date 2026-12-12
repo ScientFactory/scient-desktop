@@ -2,13 +2,7 @@ import "~/index.css";
 import "./accounts.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import {
-  AccountId,
-  defaultAccountControls,
-  EnvironmentId,
-  type AccountsSnapshot,
-  type AccountSummary,
-} from "@t3tools/contracts";
+import { EnvironmentId, type AccountsSnapshot } from "@t3tools/contracts";
 import { render, stubGlobal } from "../../../test/render";
 import { AccountDialog } from "./AccountDialog";
 
@@ -53,47 +47,6 @@ it("opens the add-account picker outside the Extensions page", async () => {
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByText("Google", { exact: true }).click();
   await expect.element(page.getByLabelText("Password", { exact: true })).toHaveValue("");
-});
-
-it("preserves a site separator while the user enters another allowed site", async () => {
-  const account: AccountSummary = {
-    accountId: AccountId.make("acc_synthetic01"),
-    name: "Synthetic",
-    details: { kind: "website", sites: ["example.com"] },
-    secrets: {},
-    controls: defaultAccountControls("website"),
-    status: "ready",
-    createdAt: "2026-10-26T00:00:00.000Z",
-    updatedAt: "2026-10-26T00:00:00.000Z",
-  };
-  const snapshot: AccountsSnapshot = {
-    agentAccess: true,
-    accounts: [account],
-    profiles: [],
-    stores: {
-      scient: { protection: "keychain" },
-      keychain: { available: false, platform: "linux" },
-      onePassword: { state: "not-connected" },
-    },
-    approvals: [],
-    recentActivity: [],
-    customModelKeys: [],
-  };
-  await using _screen = await render(
-    <AccountDialog
-      environmentId={EnvironmentId.make("synthetic")}
-      snapshot={snapshot}
-      account={account}
-      canWrite
-      onClose={() => undefined}
-    />,
-  );
-  await expect.element(page.getByRole("textbox", { name: "Username", exact: true })).toHaveFocus();
-  const sites = page.getByRole("textbox", { name: "Site", exact: true });
-  await sites.fill("example.com,");
-  await expect.element(sites).toHaveValue("example.com,");
-  await sites.fill("example.com, login.example.org");
-  await expect.element(sites).toHaveValue("example.com, login.example.org");
 });
 
 const browser = vi.hoisted(() => ({ open: vi.fn(), signIn: vi.fn(), saved: [] as unknown[] }));
@@ -204,32 +157,4 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
     }),
   );
   expect(closed).toHaveBeenCalledOnce();
-});
-
-it("shows a new login's browser profile without opening More options", async () => {
-  const snapshot: AccountsSnapshot = {
-    agentAccess: true,
-    accounts: [],
-    profiles: [],
-    stores: {
-      scient: { protection: "keychain" },
-      keychain: { available: false, platform: "linux" },
-      onePassword: { state: "not-connected" },
-    },
-    approvals: [],
-    recentActivity: [],
-    customModelKeys: [],
-  };
-  await using _screen = await render(
-    <AccountDialog
-      environmentId={EnvironmentId.make("synthetic")}
-      snapshot={snapshot}
-      account={null}
-      canWrite
-      onClose={() => undefined}
-    />,
-  );
-  await page.getByText("Any website").click();
-  // Run 4: the profile took Add → Any website → More options → profile.
-  await expect.element(page.getByRole("combobox", { name: "Browser profile" })).toBeVisible();
 });

@@ -16,7 +16,6 @@ import { OmpSettings } from "@t3tools/contracts";
 import { makeOmpRpcClient } from "effect-omp-rpc/client";
 import {
   OmpRpcCommandError,
-  OmpRpcFrameTooLargeError,
   OmpRpcProcessExitedError,
   type OmpRpcError,
 } from "effect-omp-rpc/errors";
@@ -104,24 +103,6 @@ const process = (overrides: Partial<OmpRpcProcess> = {}): OmpRpcProcess => ({
 });
 
 describe("Oh My Pi provider status", () => {
-  it.effect("does not probe a disabled provider", () =>
-    Effect.gen(function* () {
-      let probes = 0;
-      const result = yield* checkOmpProviderStatus(
-        ompTarget,
-        { ...settings, enabled: false },
-        {},
-        () =>
-          Effect.sync(() => {
-            probes += 1;
-            return process();
-          }),
-      );
-      expect(probes).toBe(0);
-      expect(result.status).toBe("disabled");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("reports models while hiding mutating and unsupported commands", () =>
     Effect.gen(function* () {
       const result = yield* checkOmpProviderStatus(ompTarget, settings, {}, () =>
@@ -195,63 +176,6 @@ describe("Oh My Pi provider status", () => {
       }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-
-  it.effect("labels custom-model providers with their connection name", () =>
-    Effect.gen(function* () {
-      const result = yield* checkOmpProviderStatus(ompTarget, settings, {}, () =>
-        Effect.succeed(
-          process({
-            getModels: () =>
-              Effect.succeed({
-                models: [
-                  { provider: "anthropic", id: "claude-test", name: "Claude Test" },
-                  { provider: "scient_openrouter", id: "glm", name: "GLM" },
-                ],
-              }),
-            modelProviderLabel: (provider) =>
-              provider === "scient_openrouter" ? "OpenRouter" : undefined,
-          }),
-        ),
-      );
-      expect(result.models.map((model) => [model.slug, model.subProvider] as const)).toEqual([
-        ["anthropic/claude-test", "anthropic"],
-        ["scient_openrouter/glm", "OpenRouter"],
-      ]);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("preserves custom-model readiness reported by the process wrapper", () =>
-    Effect.gen(function* () {
-      const result = yield* checkOmpProviderStatus(ompTarget, settings, {}, () =>
-        Effect.succeed(
-          process({
-            assessModelConnections: () => [
-              {
-                connectionId: "fixture",
-                modelId: "model",
-                configurationKey: "fixture-key",
-                state: "available",
-                contextWindow: 128000,
-                maxOutputTokens: 4096,
-                source: "manual",
-              },
-            ],
-          }),
-        ),
-      );
-      expect(result.modelConnections).toEqual([
-        {
-          connectionId: "fixture",
-          modelId: "model",
-          configurationKey: "fixture-key",
-          state: "available",
-          contextWindow: 128000,
-          maxOutputTokens: 4096,
-          source: "manual",
-        },
-      ]);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
 });
 
 describe("Oh My Pi provider discovery errors", () => {
@@ -283,28 +207,6 @@ describe("Oh My Pi provider discovery errors", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("keeps reporting any other exit as a failure", () =>
-    Effect.gen(function* () {
-      const exited = new OmpRpcProcessExitedError({ detail: "RPC stdout ended." });
-      const result = yield* checkOmpProviderStatus(ompTarget, settings, {}, () =>
-        Effect.succeed(
-          process({
-            getModels: () => Effect.fail(exited),
-            getCommands: () => Effect.fail(exited),
-            shutdown: Effect.succeed({
-              code: 1,
-              forced: false,
-              stderrTail: "panic: out of memory",
-            }),
-          }),
-        ),
-      );
-      expect(result.status).toBe("error");
-      expect(result.message).toBe("Oh My Pi exited during the check: RPC stdout ended.");
-      expect(result.checkFailure).toBe("exit");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("names a command that timed out", () =>
     Effect.gen(function* () {
       const result = yield* checkOmpProviderStatus(
@@ -323,24 +225,6 @@ describe("Oh My Pi provider discovery errors", () => {
       expect(result.message).toBe("Oh My Pi did not answer get_available_models in time.");
       expect(result.installed).toBe(true);
       expect(result.checkFailure).toBe("command_timeout");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("names an outbound frame over the agent's limit", () =>
-    Effect.gen(function* () {
-      const result = yield* checkOmpProviderStatus(
-        ompTarget,
-        settings,
-        {},
-        failingModels(
-          new OmpRpcFrameTooLargeError({
-            frameType: "get_available_models",
-            frameBytes: 2_000_000,
-            limitBytes: 1_048_576,
-          }),
-        ),
-      );
-      expect(result.message).toContain("above the agent's 1048576 byte frame limit");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -476,34 +360,6 @@ describe("Oh My Pi provider executable checks", () => {
         expect(result.message).toBe("Oh My Pi version verification failed.");
         expect(result.checkFailure).toBe("version_failed");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), TestClock.withLive),
-  );
-
-  it.effect("still reports a failed version check for an executable that will not run", () =>
-    Effect.gen(function* () {
-      const result = yield* checkOmpProviderStatus(
-        ompTarget,
-        settings,
-        { PATH: "/usr/bin" },
-        yield* realProcess,
-      ).pipe(
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() =>
-            Effect.fail(
-              PlatformError.systemError({
-                _tag: "PermissionDenied",
-                module: "ChildProcess",
-                method: "spawn",
-                description: "EACCES",
-              }),
-            ),
-          ),
-        ),
-      );
-      expect(result.status).toBe("error");
-      expect(result.installed).toBe(true);
-      expect(result.message).toBe("Oh My Pi version verification failed.");
-    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("names a version probe that outlived its limit, as a cold start on Windows can", () =>

@@ -55,10 +55,9 @@ describe("environment maintenance access", () => {
 
 describe("environment release checks", () => {
   const signal = new AbortController().signal;
-  // SCIENT-FORK:START — Scient release discovery reads its own repository, so these
-  // upstream cases expect ScientFactory URLs instead of pingdotgg/t3code.
   const feed = (...tags: ReadonlyArray<string>) =>
     new Response(
+      // SCIENT-FORK: Scient's release discovery reads its own repository.
       `<feed><id>tag:github.com,2008:https://github.com/ScientFactory/scient-desktop/releases</id>${tags
         .map((tag) => `<entry><id>tag:github.com,2008:Repository/1/${tag}</id></entry>`)
         .join("")}</feed>`,
@@ -68,6 +67,7 @@ describe("environment release checks", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) =>
+        // SCIENT-FORK: Scient's release discovery reads its own repository.
         url === "https://github.com/ScientFactory/scient-desktop/releases.atom"
           ? feed(
               "desktop-preview",

@@ -12,15 +12,6 @@ const document = (body: string, setup = preamble) =>
   `${setup}\\begin{document}\n${body}\n\\end{document}`;
 
 describe("Visual declaration setup", () => {
-  it("reuses unchanged declarations when the body or imported fragment changes", () => {
-    const first = projectLatexVisualDocument(document("First paragraph."));
-    const next = projectLatexVisualDocument(document("Edited paragraph."));
-    const imported = projectLatexVisualDocument("Imported paragraph.", 0, document("Root body."));
-    expect(next.setup).toBe(first.setup);
-    expect(imported.setup).toBe(first.setup);
-    expect(next.content).not.toEqual(first.content);
-  });
-
   it("refreshes macros, colors, and environment titles after a preamble edit", () => {
     const first = projectLatexVisualDocument(document("Paragraph."));
     const changed = preamble
@@ -37,18 +28,6 @@ describe("Visual declaration setup", () => {
     expect(first.setup?.colors.setupAccent).toBe("#245A81");
     expect(next.setup?.math.packages.loaded.has("amsmath")).toBe(false);
     expect(first.setup?.math.packages.loaded.has("amsmath")).toBe(true);
-  });
-
-  it("keeps declaration-only fragments isolated without a document boundary", () => {
-    const first = projectLatexVisualDocument(
-      "First.",
-      0,
-      String.raw`\newcommand{\fragmentMacro}{a}`,
-    );
-    const next = projectLatexVisualDocument("Next.", 0, String.raw`\newcommand{\fragmentMacro}{b}`);
-    expect(next.setup?.math.macros.fragmentMacro?.def).toBe("b");
-    expect(first.setup?.math.macros.fragmentMacro?.def).toBe("a");
-    expect(next.setup).not.toBe(first.setup);
   });
 
   it("does not stop colors at a document marker in a comment or macro body", () => {

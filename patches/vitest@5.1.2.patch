@@ -1,0 +1,12 @@
+diff --git a/dist/chunks/index.D5jWOaqm.js b/dist/chunks/index.D5jWOaqm.js
+index 46a610e..92098e4 100644
+--- a/dist/chunks/index.D5jWOaqm.js
++++ b/dist/chunks/index.D5jWOaqm.js
+@@ -5030,6 +5030,7 @@ function requireFakeTimersSrc () {
+ 	            const timer = getTimer(clock, id);
+ 	            if (
+ 	                timer.type === ttype ||
++	                (ttype === "IdleCallback" && timer.requestIdleCallback) ||
+ 	                (timer.type === "Timeout" && ttype === "Interval") ||
+ 	                (timer.type === "Interval" && ttype === "Timeout")
+ 	            ) {

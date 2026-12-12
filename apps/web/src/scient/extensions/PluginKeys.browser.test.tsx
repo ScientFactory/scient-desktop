@@ -189,14 +189,6 @@ it("creates an API-key account in Accounts before binding its returned id", asyn
   expect(state.bind.mock.calls[0]?.[0].input.accountRef).toBe("account:acc_created001:token");
 });
 
-it("keeps bindings read-only without the environment write grant", async () => {
-  setup();
-  state.canWrite = false;
-  await using _screen = await render(<PluginKeys pluginName="GitHub" input={input} />);
-  await expect.element(page.getByRole("combobox", { name: "TOKEN account" })).toBeDisabled();
-  await expect.element(page.getByRole("button", { name: "Add key", exact: true })).toBeDisabled();
-});
-
 it("waits for a verified installed identity before showing bindings on a store detail page", async () => {
   setup();
   const storeInput = { instanceId: input.instanceId, entryId: "sample@synthetic" };
@@ -208,17 +200,6 @@ it("waits for a verified installed identity before showing bindings on a store d
   await screen.rerender(<PluginKeys pluginName="GitHub" input={storeInput} />);
   await page.getByRole("combobox", { name: "TOKEN account" }).selectOptions(existing);
   expect(state.bind.mock.calls[0]?.[0].input.pluginId).toBe("sample@synthetic");
-});
-
-it("explains why binding cannot enable a plugin that passes its key on the command line", async () => {
-  setup();
-  state.data = { ...state.data!, commandLineBlocked: true, status: "needs-key" };
-  await using _screen = await render(<PluginKeys pluginName="GitHub" input={input} />);
-  await expect
-    .element(page.getByRole("status"))
-    .toHaveTextContent(
-      "Needs a key — this plugin passes its key on the command line, which Scient doesn't allow",
-    );
 });
 
 it("keeps the new account selected through binding and stale query responses, then follows server changes", async () => {

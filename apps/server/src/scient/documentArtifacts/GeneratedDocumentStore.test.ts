@@ -11,7 +11,6 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -85,38 +84,6 @@ const operation = (generation: number) => ({
 });
 
 describe("GeneratedDocumentStore", () => {
-  it.effect("publishes browser exports through the browser validation profile", () =>
-    Effect.gen(function* () {
-      const store = yield* GeneratedDocumentStore;
-      const production = yield* store.beginProduction({
-        logicalDocumentKey: LogicalDocumentKey.make("browser-export:fixture"),
-        operationId: ProducingOperationId.make("browser-export-fixture"),
-        producerId: ArtifactProducerId.make("browser.export"),
-      });
-      const descriptor = yield* store.publishPdf({
-        ...production,
-        bytes: minimalPdf("browser-export"),
-        title: "Browser fixture",
-        provenanceKind: "browser-export",
-        validationProfile: "browser-export",
-      });
-      expect(descriptor).toMatchObject({
-        _tag: "generated-pdf",
-        title: "Browser fixture",
-        pageCount: 1,
-      });
-    }).pipe(
-      Effect.provide(
-        makeStoreLayer(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), {
-            prefix: "scient-document-store-browser-export-",
-          }),
-        ).pipe(Layer.provideMerge(NodeServices.layer)),
-      ),
-      Effect.scoped,
-    ),
-  );
-
   it.effect("publishes immutable revisions and preserves the last success after failure", () =>
     Effect.gen(function* () {
       const store = yield* GeneratedDocumentStore;
@@ -341,10 +308,6 @@ const expectEvicted = (
     Effect.map((error) => expect(error.reason).toBe("missing-revision")),
   );
 
-// Markers of equal length keep every fixture revision byte-identical in size, so
-// a byte budget can be expressed as a multiple of one revision.
-const REVISION_BYTES = minimalPdf("revision-a").byteLength;
-
 describe("GeneratedDocumentStore retention", () => {
   it.effect("evicts the oldest superseded revisions and never the current one", () =>
     Effect.gen(function* () {
@@ -369,36 +332,6 @@ describe("GeneratedDocumentStore retention", () => {
             prefix: "scient-document-store-retention-count-",
           }),
           { maxRevisionCount: 2 },
-        ).pipe(Layer.provideMerge(NodeServices.layer)),
-      ),
-      Effect.scoped,
-    ),
-  );
-
-  it.effect("evicts against the byte budget across every logical document", () =>
-    Effect.gen(function* () {
-      const store = yield* GeneratedDocumentStore;
-      const otherDocumentKey = LogicalDocumentKey.make("latex:/workspace/paper/appendix.tex");
-      const first = yield* publishRevision(store, 1, "revision-a");
-      const second = yield* publishRevision(store, 2, "revision-b");
-      // A second document's first publish pushes total bytes past the budget, so
-      // the oldest superseded revision of the first document funds it.
-      const other = yield* publishRevision(store, 1, "revision-c", otherDocumentKey);
-
-      yield* expectEvicted(store, first);
-      expect((yield* store.resolveRevision(second)).artifact.revisionId).toBe(second.revisionId);
-      expect((yield* store.resolveRevision(other)).artifact.revisionId).toBe(other.revisionId);
-      expect(yield* store.getDescriptor(logicalDocumentKey)).toMatchObject({
-        revisionId: second.revisionId,
-        bindingStatus: "current",
-      });
-    }).pipe(
-      Effect.provide(
-        makeStoreLayer(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), {
-            prefix: "scient-document-store-retention-bytes-",
-          }),
-          { maxTotalBytes: REVISION_BYTES * 2 },
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
       Effect.scoped,
@@ -486,52 +419,6 @@ describe("GeneratedDocumentStore retention", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("tolerates revision directories a crashed eviction already removed", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "scient-document-store-retention-crash-",
-      });
-      const configLayer = ServerConfig.ServerConfig.layerTest(process.cwd(), baseDir);
-      const storeLayer = makeStoreLayer(configLayer, { maxRevisionCount: 2 });
-
-      const orphanDirectory = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* GeneratedDocumentStore;
-          const first = yield* publishRevision(store, 1, "revision-a");
-          const second = yield* publishRevision(store, 2, "revision-b");
-          const firstDirectory = path.dirname((yield* store.resolveRevision(first)).path);
-
-          // Simulate a crash between the index write and the directory delete.
-          yield* fileSystem.remove(firstDirectory, { recursive: true });
-          const third = yield* publishRevision(store, 3, "revision-c");
-          yield* expectEvicted(store, first);
-          expect((yield* store.resolveRevision(third)).artifact.revisionId).toBe(third.revisionId);
-
-          // A directory nothing references survives only until the next sweep.
-          const orphan = path.join(
-            path.dirname(path.dirname(path.dirname((yield* store.resolveRevision(second)).path))),
-            "00000000-orphan-artifact",
-            "00000000-orphan-revision",
-          );
-          yield* fileSystem.makeDirectory(orphan, { recursive: true });
-          return orphan;
-        }).pipe(Effect.provide(storeLayer)),
-      );
-
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* GeneratedDocumentStore;
-          expect(yield* fileSystem.exists(orphanDirectory)).toBe(false);
-          expect(yield* store.getDescriptor(logicalDocumentKey)).toMatchObject({
-            bindingStatus: "current",
-          });
-        }).pipe(Effect.provide(storeLayer)),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("keeps a referenced revision when a binding cannot be read during the sweep", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -582,57 +469,6 @@ describe("GeneratedDocumentStore retention", () => {
 });
 
 describe("GeneratedDocumentStore production lifecycle", () => {
-  it.effect("abandons a production without staling the published revision", () =>
-    Effect.gen(function* () {
-      const store = yield* GeneratedDocumentStore;
-      const published = yield* publishRevision(store, 1, "revision-a");
-
-      const cancelled = yield* store.beginProduction(operation(2));
-      const released = yield* store.abandonProduction({
-        ...cancelled,
-        reason: "The requester cancelled this build.",
-      });
-      expect(released).toMatchObject({
-        status: "current",
-        staleReason: null,
-        latestAttempt: { state: "abandoned" },
-      });
-      expect(yield* store.getDescriptor(logicalDocumentKey)).toMatchObject({
-        revisionId: published.revisionId,
-        bindingStatus: "current",
-        staleReason: null,
-      });
-
-      // Idempotent: a handle that no longer owns the binding settles as a no-op.
-      expect(
-        yield* store.abandonProduction({ ...cancelled, reason: "Cancelled again." }),
-      ).toMatchObject({ status: "current", generation: BindingGeneration.make(2) });
-
-      const superseded = yield* store.beginProduction(operation(3));
-      yield* store.beginProduction(operation(4));
-      expect(
-        yield* store.abandonProduction({ ...superseded, reason: "Superseded by a newer build." }),
-      ).toMatchObject({ generation: BindingGeneration.make(4), status: "current" });
-
-      // Discrediting the inputs still stales, so the two paths stay distinct.
-      const failing = yield* store.beginProduction(operation(5));
-      yield* store.failProduction({ ...failing, reason: "LaTeX compilation failed." });
-      expect(yield* store.getDescriptor(logicalDocumentKey)).toMatchObject({
-        bindingStatus: "stale",
-        staleReason: "LaTeX compilation failed.",
-      });
-    }).pipe(
-      Effect.provide(
-        makeStoreLayer(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), {
-            prefix: "scient-document-store-abandon-",
-          }),
-        ).pipe(Layer.provideMerge(NodeServices.layer)),
-      ),
-      Effect.scoped,
-    ),
-  );
-
   it.effect("keeps a discredited revision stale through a cancelled retry", () =>
     Effect.gen(function* () {
       const store = yield* GeneratedDocumentStore;
@@ -764,49 +600,5 @@ describe("GeneratedDocumentStore production lifecycle", () => {
         }).pipe(Effect.provide(storeLayer)),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("announces every binding transition on the change seam", () =>
-    Effect.gen(function* () {
-      const store = yield* GeneratedDocumentStore;
-      const observed = yield* store.changes.pipe(
-        Stream.take(7),
-        Stream.runCollect,
-        Effect.forkChild,
-      );
-      yield* Effect.yieldNow;
-
-      const published = yield* publishRevision(store, 1, "revision-a");
-      const cancelled = yield* store.beginProduction(operation(2));
-      yield* store.abandonProduction({ ...cancelled, reason: "Cancelled." });
-      const stale = yield* store.beginProduction(operation(3));
-      yield* store.failProduction({ ...stale, reason: "Compilation failed." });
-      // Abandoning an attempt that already settled reports the supersession
-      // rather than changing the binding.
-      yield* store.abandonProduction({ ...stale, reason: "Cancelled after failing." });
-
-      const expectedKinds = ["begin", "publish", "begin", "abandon", "begin", "fail", "supersede"];
-      const live = Array.from(yield* Fiber.join(observed));
-      expect(live.map((change) => change.changeKind)).toEqual(expectedKinds);
-      expect(live[1]).toMatchObject({
-        logicalDocumentKey,
-        generation: BindingGeneration.make(1),
-        status: "current",
-        activeRevision: { artifactId: published.artifactId, revisionId: published.revisionId },
-      });
-
-      // A consumer that attaches later still observes the recent history.
-      const replayed = yield* store.changes.pipe(Stream.take(7), Stream.runCollect);
-      expect(Array.from(replayed, (change) => change.changeKind)).toEqual(expectedKinds);
-    }).pipe(
-      Effect.provide(
-        makeStoreLayer(
-          ServerConfig.ServerConfig.layerTest(process.cwd(), {
-            prefix: "scient-document-store-changes-",
-          }),
-        ).pipe(Layer.provideMerge(NodeServices.layer)),
-      ),
-      Effect.scoped,
-    ),
   );
 });

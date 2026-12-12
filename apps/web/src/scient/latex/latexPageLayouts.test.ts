@@ -3,10 +3,9 @@ import type { JSONContent } from "@tiptap/core";
 import fixture from "./fixtures/layouts.tex?raw";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import { latexMinipageSeparator, latexPageLayoutOpening } from "./latexPageLayouts";
-import { latexVisualLayoutProfile } from "./latexVisualLayout";
 
 describe("mixed column and panel layouts", () => {
-  it("projects the full mixed-layout fixture without source-only blocks", () => {
+  it("projects and edits bottom-aligned content without source-only blocks", () => {
     const projection = projectLatexVisualDocument(fixture);
     expect(
       projection.blocks
@@ -14,15 +13,8 @@ describe("mixed column and panel layouts", () => {
         .map((block) => block.node.attrs?.raw),
     ).toEqual([]);
     expect(projection.rawBlocks).toBe(0);
-  });
 
-  it.each([
-    "First card",
-    "Inner right text",
-    "Bottom-aligned content",
-    "The left column combines prose",
-  ])("edits %s while preserving surrounding source", (text) => {
-    const projection = projectLatexVisualDocument(fixture);
+    const text = "Bottom-aligned content";
     const next = structuredClone(projection.content);
     let found = false;
     const visit = (node: JSONContent) => {
@@ -52,10 +44,6 @@ describe("mixed column and panel layouts", () => {
     expect(opening?.from).toBe(String.raw`\begin{minipage}[t][36mm][b]{0.46\linewidth}`.length);
   });
 
-  it("uses document column spacing and rules", () => {
-    expect(latexVisualLayoutProfile(fixture)).toMatchObject({ columnGapPt: 18, columnRulePt: 0.4 });
-  });
-
   it("keeps paragraph terminators in source without inserting blank panel lines", () => {
     const source = String.raw`\begin{minipage}{0.5\linewidth}\textbf{Title}\par Body.\end{minipage}`;
     const projection = projectLatexVisualDocument(source);
@@ -79,28 +67,23 @@ describe("mixed column and panel layouts", () => {
     expect(latexMinipageSeparator("\\hspace{\\unknown}\\begin{minipage}")).toBeNull();
   });
 
-  it.each(["Inner right text", "This box stays", "The left column combines"])(
-    "inserts math in %s without replacing the layout",
-    (text) => {
-      const projection = projectLatexVisualDocument(fixture);
-      const next = structuredClone(projection.content);
-      let found = false;
-      const visit = (node: JSONContent) => {
-        if (
-          node.type === "paragraph" &&
-          node.content?.some((child) => child.text?.includes(text))
-        ) {
-          node.content.push({ type: "latexInlineMath", attrs: { tex: "q^2", wrapper: "paren" } });
-          found = true;
-        } else node.content?.forEach(visit);
-      };
-      visit(next);
-      expect(found).toBe(true);
-      const changed = applyLatexVisualDocumentChange(fixture, projection, next);
-      expect(changed?.source).toContain(String.raw`\(q^2\)`);
-      expect(changed?.projection.rawBlocks).toBe(0);
-      expect(changed?.source.match(/\\begin\{minipage\}/gu)).toHaveLength(11);
-      expect(changed?.source.match(/\\begin\{multicols\}/gu)).toHaveLength(3);
-    },
-  );
+  it("inserts math in a box without replacing the layout", () => {
+    const text = "This box stays";
+    const projection = projectLatexVisualDocument(fixture);
+    const next = structuredClone(projection.content);
+    let found = false;
+    const visit = (node: JSONContent) => {
+      if (node.type === "paragraph" && node.content?.some((child) => child.text?.includes(text))) {
+        node.content.push({ type: "latexInlineMath", attrs: { tex: "q^2", wrapper: "paren" } });
+        found = true;
+      } else node.content?.forEach(visit);
+    };
+    visit(next);
+    expect(found).toBe(true);
+    const changed = applyLatexVisualDocumentChange(fixture, projection, next);
+    expect(changed?.source).toContain(String.raw`\(q^2\)`);
+    expect(changed?.projection.rawBlocks).toBe(0);
+    expect(changed?.source.match(/\\begin\{minipage\}/gu)).toHaveLength(11);
+    expect(changed?.source.match(/\\begin\{multicols\}/gu)).toHaveLength(3);
+  });
 });

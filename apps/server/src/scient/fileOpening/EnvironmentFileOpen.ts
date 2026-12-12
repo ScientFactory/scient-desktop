@@ -10,6 +10,7 @@ import {
   type EnvironmentFilePresentation,
   type EnvironmentFileTextEncoding,
 } from "@t3tools/contracts";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -65,12 +66,8 @@ function ascii(bytes: Uint8Array, start: number, end: number): string {
 }
 
 function imageMediaTypeFromMagic(bytes: Uint8Array): string | null {
-  if (startsWithBytes(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
-    return "image/png";
-  }
-  if (startsWithBytes(bytes, [0xff, 0xd8, 0xff])) return "image/jpeg";
-  if (ascii(bytes, 0, 6) === "GIF87a" || ascii(bytes, 0, 6) === "GIF89a") return "image/gif";
-  if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WEBP") return "image/webp";
+  const common = imageMimeTypeFromBytes(bytes);
+  if (common !== null) return common;
   if (startsWithBytes(bytes, [0x42, 0x4d])) return "image/bmp";
   if (startsWithBytes(bytes, [0x00, 0x00, 0x01, 0x00])) return "image/x-icon";
   if (ascii(bytes, 4, 12) === "ftypavif" || ascii(bytes, 4, 12) === "ftypavis") {

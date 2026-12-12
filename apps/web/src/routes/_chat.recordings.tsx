@@ -41,7 +41,8 @@ export const Route = createFileRoute("/_chat/recordings")({
 function RecordingsRoute() {
   const { project, source, fromThread, context, part, time } = Route.useSearch();
   return (
-    <SidebarInset className="h-dvh min-w-0">
+    // The page has no header band, so its first row keeps clear of window buttons at the end edge.
+    <SidebarInset className="h-dvh min-w-0 window-controls-end:me-(--workspace-native-controls-inset)">
       {project && context ? (
         <SessionCitation
           key={JSON.stringify([project, context, part, time])}

@@ -214,6 +214,7 @@ const makeWakeHarnessWithOptions = (options?: {
   // SCIENT-FORK:START Scient Extensions native inventory
   readonly onNativeInventory?: ClaudeAdapterV2.ClaudeAdapterV2Options["onNativeInventory"];
   readonly mcpServerStatus?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpServerStatus"];
+  readonly registeredMcpServerNames?: ReadonlySet<string>;
   // SCIENT-FORK:END
 }) =>
   Effect.gen(function* () {
@@ -247,6 +248,7 @@ const makeWakeHarnessWithOptions = (options?: {
     const systemNoticeReceipts =
       yield* Queue.unbounded<Extract<ProviderAdapterV2Event, { type: "turn_item.updated" }>>();
     let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
+    const openInputs: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: options?.settings ?? DEFAULT_CLAUDE_SETTINGS,
@@ -272,6 +274,7 @@ const makeWakeHarnessWithOptions = (options?: {
         open: (input) =>
           Effect.gen(function* () {
             openedOptions = input.options;
+            openInputs.push(input);
             if (options?.freshQueueOnReopen === true && processQueues.length > 0) {
               const processMessages = yield* Queue.unbounded<SDKMessage>();
               processQueues.push(processMessages);
@@ -338,6 +341,9 @@ const makeWakeHarnessWithOptions = (options?: {
               close: options?.close?.(sdkMessages) ?? Effect.void,
               // SCIENT-FORK:START Scient Extensions native inventory
               mcpServerStatus: options?.mcpServerStatus ?? Effect.succeed([]),
+              ...(options?.registeredMcpServerNames === undefined
+                ? {}
+                : { registeredMcpServerNames: options.registeredMcpServerNames }),
               // SCIENT-FORK:END
               readMcpResource: () => Effect.die("unexpected MCP resource read in wake fixture"),
               mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -391,6 +397,7 @@ const makeWakeHarnessWithOptions = (options?: {
           event.type === "turn.terminal",
       );
     return {
+      adapter,
       runtime,
       providerThread,
       threadId,
@@ -411,6 +418,7 @@ const makeWakeHarnessWithOptions = (options?: {
       subagentReceipts,
       systemNoticeReceipts,
       getOpenedOptions: () => openedOptions,
+      openInputs,
       terminalEvents,
       hasPendingBackgroundWork,
     };

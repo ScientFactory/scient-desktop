@@ -21,24 +21,6 @@ function publicationPath(app: string): string {
   return NodePath.resolve(app, "Contents/Resources/file-exchange/scient-file-publication");
 }
 
-export function filePublicationSignOptions(options: SignOptions): SignOptions {
-  const helper = publicationPath(options.app);
-  if (!NodeFS.existsSync(helper)) {
-    if (process.env.SCIENT_FILE_PUBLICATION_EXPECTED === "1")
-      throw new Error("Missing required file publication helper in packaged app.");
-    return options;
-  }
-  const prior = options.optionsForFile;
-  return {
-    ...options,
-    binaries: [...new Set([...(options.binaries ?? []), helper])],
-    optionsForFile: (file, context) =>
-      NodePath.resolve(file) === helper
-        ? { entitlements: publicationEntitlements, hardenedRuntime: true }
-        : (prior?.(file, context) ?? {}),
-  };
-}
-
 export function verifySignedFilePublication(app: string): void {
   const helper = publicationPath(app);
   if (!NodeFS.existsSync(helper)) {
@@ -218,15 +200,12 @@ export default async function sign(options: SignOptions): Promise<void> {
       }) + "\n",
     );
   }
-  const configured = filePublicationSignOptions(conversationPreviewSignOptions(options));
+  const configured = conversationPreviewSignOptions(options);
+  if (!NodeFS.existsSync(helper) && process.env.SCIENT_FILE_PUBLICATION_EXPECTED === "1")
+    throw new Error("Missing required file publication helper in packaged app.");
   const priorIgnore = configured.ignore;
   await signApplication({
     ...configured,
-    ...(NodeFS.existsSync(helper)
-      ? {
-          binaries: (configured.binaries ?? []).filter((file) => NodePath.resolve(file) !== helper),
-        }
-      : {}),
     // Seal the final receipt without signing the helper a second time.
     ...(NodeFS.existsSync(helper)
       ? {

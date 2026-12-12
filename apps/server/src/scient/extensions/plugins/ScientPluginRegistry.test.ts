@@ -134,7 +134,7 @@ const makeConnectorRuntime = () => {
     Effect.fail(new ExtensionsError({ reason: "unreachable", message }));
   const unused = Effect.die("not used by the plugin registry");
   const shape = {
-    list: () =>
+    listStored: () =>
       Effect.sync(() =>
         faults.unreadableStore
           ? {

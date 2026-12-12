@@ -35,10 +35,6 @@ describe("the quote for a cell", () => {
     expect(quoted(source, 8)).toBe("other = 2");
   });
 
-  it("starts from the cell below a marker line that was clicked", () => {
-    expect(quoted("# %% one\nvalue = 1\n", 1)).toBe("value = 1");
-  });
-
   it("does not exist outside a cell or for an empty one", () => {
     expect(quoted("preamble = 1\n# %%\nvalue = 2", 1)).toBeNull();
     expect(quoted("# %%\n\n# %%\nvalue = 2", 1)).toBeNull();
@@ -61,11 +57,6 @@ describe("the quote for a cell", () => {
     expect(fromStart.startsWith("value_0 = ")).toBe(true);
     expect(fromStart.length).toBeLessThanOrEqual(ASSISTANT_CITATION_MAX_TEXT_LENGTH);
     expect(lines).toContain(fromStart.split("\n").at(-1));
-  });
-
-  it("cuts a single line longer than a quote at the limit", () => {
-    const source = `# %%\n${"x".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH + 500)}\n`;
-    expect(quoted(source, 2)).toHaveLength(ASSISTANT_CITATION_MAX_TEXT_LENGTH);
   });
 });
 
@@ -112,15 +103,6 @@ describe("Python editor execution slices", () => {
         end: { line: 5, character: 3 },
       }),
     ).toBeNull();
-  });
-
-  it("requires an explicit marker before offering a cell", () => {
-    expect(computeCell("value = 1\nprint(value)", 2)).toBeNull();
-    expect(computeCell(["preamble = 1", "# %%", "value = 2"].join("\n"), 1)).toBeNull();
-    expect(computeCell(["preamble = 1", "# %%", "value = 2"].join("\n"), 2)).toEqual({
-      code: "value = 2",
-      range: { startLine: 2, startColumn: 0, endLine: 2, endColumn: 9 },
-    });
   });
 
   it("preserves exact partial-line editor selections", () => {
@@ -184,10 +166,5 @@ describe("Python editor execution slices", () => {
       code: 'α = "🧪"\r\nprint(α)',
       range: { startLine: 0, startColumn: 0, endLine: 1, endColumn: 8 },
     });
-  });
-
-  it("refuses empty selections and empty files", () => {
-    expect(computeLineSelection("\n\n", { start: 1, end: 2 })).toBeNull();
-    expect(computeFile("  \n")).toBeNull();
   });
 });

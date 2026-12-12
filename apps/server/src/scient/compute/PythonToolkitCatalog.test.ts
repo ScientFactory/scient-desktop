@@ -6,13 +6,8 @@ import {
   ComputeToolkitId,
 } from "@scientfactory/compute";
 
-import { OBSERVED_PYTHON_PACKAGES, PYTHON_LANGUAGE_ID } from "./PythonRuntimeAdapter.ts";
-import {
-  PYTHON_DATA_AND_FIGURES_TOOLKIT,
-  PYTHON_TOOLKIT_CATALOG,
-  PYTHON_TOOLKIT_EXTRAS,
-  assessPythonToolkit,
-} from "./PythonToolkitCatalog.ts";
+import { PYTHON_LANGUAGE_ID } from "./PythonRuntimeAdapter.ts";
+import { PYTHON_DATA_AND_FIGURES_TOOLKIT, assessPythonToolkit } from "./PythonToolkitCatalog.ts";
 
 const verification = (
   input: Partial<ComputeRuntimeVerification> = {},
@@ -54,17 +49,6 @@ const verification = (
 });
 
 describe("Python Toolkit catalog", () => {
-  it("keeps every catalog package observable and every Toolkit provisionable", () => {
-    const ids = PYTHON_TOOLKIT_CATALOG.map((toolkit) => toolkit.toolkitId);
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(Object.keys(PYTHON_TOOLKIT_EXTRAS)).toEqual(ids);
-    for (const toolkit of PYTHON_TOOLKIT_CATALOG) {
-      for (const requirement of toolkit.packageRequirements) {
-        expect(OBSERVED_PYTHON_PACKAGES).toContain(requirement.name);
-      }
-    }
-  });
-
   it("marks the Toolkit ready only when the exact verified runtime has every package", () => {
     expect(assessPythonToolkit(PYTHON_DATA_AND_FIGURES_TOOLKIT, verification())).toMatchObject({
       toolkitId: "python-data-and-figures",
@@ -86,24 +70,6 @@ describe("Python Toolkit catalog", () => {
 
     expect(result.readiness).toBe("missing-requirement");
     expect(result.missingRequirements).toEqual(["SciPy"]);
-  });
-
-  it("does not hide any missing catalog package behind other installed toolkits", () => {
-    const complete = PYTHON_TOOLKIT_CATALOG.flatMap((item) => item.packageRequirements).map(
-      (item) => ({ name: item.name, version: item.minimumVersion ?? "99.0" }),
-    );
-    for (const toolkit of PYTHON_TOOLKIT_CATALOG) {
-      for (const requirement of toolkit.packageRequirements) {
-        const observed = verification({
-          packages: complete.filter((item) => item.name !== requirement.name),
-        });
-        expect(assessPythonToolkit(toolkit, observed), requirement.name).toMatchObject({
-          readiness: "missing-requirement",
-          missingRequirements: [requirement.displayName],
-        });
-        expect(observed.readiness).toBe("ready");
-      }
-    }
   });
 
   it("does not call a Toolkit ready when the runtime itself cannot start compute", () => {

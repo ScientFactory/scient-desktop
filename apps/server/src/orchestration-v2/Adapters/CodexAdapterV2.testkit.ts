@@ -160,11 +160,9 @@ export function layer(input: {
       Layer.mergeAll(
         layerReplayClientFactory,
         layerServerConfig,
-        NodeServices.layer,
-        NodeCrypto.layer,
         IdAllocator.layer,
         PortScanner.layerTest,
-      ),
+      ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
   );
 
@@ -353,6 +351,7 @@ export function withIssuedCodexMcpReplayExpectations(
                 const params = frame.params;
                 if (frame.method !== "turn/start") {
                   const native = CodexAdapterV2.codexThreadRuntimeParams({
+                    backgroundCompaction: false,
                     threadId: scope.threadId,
                     mcpSession: issued,
                     modelSelection: scope.modelSelection,

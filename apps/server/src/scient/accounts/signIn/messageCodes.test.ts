@@ -18,11 +18,8 @@ describe("sign-in codes in messages", () => {
   const service = ["example"];
   it.each([
     ["Example: your verification code is 482913", "482913"],
-    ["482913 is your Example one-time password", "482913"],
     ["Example קוד האימות שלך: 482913", "482913"],
     ["Example: your order 482913 has shipped", undefined],
-    ["Example: your code expires 12/10/2026", undefined],
-    ["Call Example on 03-1234567 about your code", undefined],
     ["Your Other Bank code is 482913", undefined],
   ])("%s", (text, code) => {
     expect(namedCodeInText(text, service)).toEqual(

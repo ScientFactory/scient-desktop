@@ -402,6 +402,14 @@ export function buildConversationSnapshot(input: {
   };
 }
 
+/** Every attachment a snapshot names: on messages and on submitted answers. */
+export const snapshotAttachments = (
+  snapshot: Pick<ConversationSnapshotV1, "messages" | "questionAnswers">,
+): ReadonlyArray<ConversationAttachment> => [
+  ...snapshot.messages.flatMap((message) => message.attachments),
+  ...snapshot.questionAnswers.flatMap((answer) => answer.items.flatMap((item) => item.attachments)),
+];
+
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value instanceof Uint8Array) return Array.from(value);

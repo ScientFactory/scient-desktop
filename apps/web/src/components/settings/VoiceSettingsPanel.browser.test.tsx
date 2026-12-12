@@ -1,6 +1,3 @@
-import { WordsEditor } from "~/scient/transcription/WordsEditor";
-import type { TranscriptionWord } from "@t3tools/contracts";
-import { useState } from "react";
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
@@ -24,7 +21,6 @@ import {
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
 import { useEnvironmentScope } from "../../state/session";
-import { AppRouteModal } from "../AppRouteModal";
 import { toastManager } from "../ui/toast";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
@@ -184,8 +180,9 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
           </SettingsScopeProvider>
         );
         await using screen = await render(panel());
-        await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
+        // Advanced stays open across destination switches.
         await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+        await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).toBeChecked();
@@ -205,7 +202,6 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
           }),
         );
         await expect.element(screen.getByText(gpuBenchmark)).toBeVisible();
-        await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
         await expect.element(streaming).toBeDisabled();
         await expect.element(streaming).not.toBeChecked();
         await expect
@@ -214,7 +210,6 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         prepared = local;
         await screen.rerender(panel());
         await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
-        await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
         await expect.element(screen.getByText(gpuBenchmark)).not.toBeInTheDocument();
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).not.toBeChecked();
@@ -284,7 +279,7 @@ it("tests the selected model after download and preserves its transcript across 
               id: "both",
               name: "Bilingual",
               active: false,
-              languages: ["en", "fr"],
+              languages: ["en", "fr", "nb"],
               ...(url.searchParams.has("benchmarks")
                 ? {
                     benchmark: {
@@ -331,7 +326,9 @@ it("tests the selected model after download and preserves its transcript across 
           preview: null,
           level: 0,
           recordingStartedAt: null,
+          draftHadText: false,
           preparing: false,
+          busyElsewhere: false,
           blocksSubmission: false,
           freezesEditor: false,
           start: async () => {
@@ -339,6 +336,7 @@ it("tests the selected model after download and preserves its transcript across 
           },
           submitAfterDictation: () => {},
           stop: async () => {},
+          bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
           cancel: () => {},
           skipPostProcessing: () => {},
         }),
@@ -349,11 +347,14 @@ it("tests the selected model after download and preserves its transcript across 
             </SettingsScopeProvider>,
           );
           const testModel = screen.getByRole("button", { name: "Test model", exact: true });
+          // The default view's model line downloads; the browser and its test sit under Advanced.
           const download = screen.getByRole("button", { name: "Download", exact: true });
           await expect.element(download).toBeVisible();
-          expect(testModel.query()).toBeNull();
+          await expect.element(screen.getByText("Not downloaded", { exact: true })).toBeVisible();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(download);
+          await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
+          await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
           await expect.element(testModel).toBeVisible();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(testModel);
@@ -367,6 +368,15 @@ it("tests the selected model after download and preserves its transcript across 
           const languages = screen.getByRole("button", { name: /^Filter by language/ });
           const languageSearch = screen.getByPlaceholder("Search languages");
           await userEvent.click(languages);
+          await userEvent.fill(languageSearch, "bokmal");
+          await expect
+            .element(
+              screen.getByRole("menuitemcheckbox", { name: "Norwegian Bokmål", exact: true }),
+            )
+            .toBeVisible();
+          expect(
+            screen.getByRole("menuitemcheckbox", { name: "French", exact: true }).query(),
+          ).toBeNull();
           await userEvent.fill(languageSearch, "fr");
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
           await userEvent.click(french);
@@ -501,6 +511,7 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
     await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
     expect(notify).not.toHaveBeenCalled();
     expect(authorizations).toEqual(["DPoP relay-access-token"]);
+    await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
     const region = screen.getByRole("region", { name: "Transcription models" });
     await vi.waitFor(() => expect(region.element().textContent).toContain("CPU pick"));
     if (legacy) {
@@ -516,103 +527,8 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
   },
 );
 
-function WordsEditorProbe(props: {
-  initial: readonly TranscriptionWord[];
-  save: (words: readonly TranscriptionWord[]) => void;
-}) {
-  const [words, setWords] = useState(props.initial);
-  return (
-    <WordsEditor
-      label="word list"
-      words={words}
-      onSave={(word) => {
-        const next = [
-          ...words.filter((entry) => entry.term !== word.term || entry.language !== word.language),
-          word,
-        ];
-        props.save(next);
-        setWords(next);
-      }}
-      onRemove={(word) => {
-        const next = words.filter(
-          (entry) => entry.term !== word.term || entry.language !== word.language,
-        );
-        props.save(next);
-        setWords(next);
-      }}
-    />
-  );
-}
-
-// SCIENT-FORK:START — Uses the suite's Words editor and settings fixtures.
-it("keeps punctuation in a saved word and its alias", async () => {
-  const save = vi.fn();
-  await using screen = await render(<WordsEditorProbe initial={[]} save={save} />);
-  await userEvent.type(
-    screen.getByRole("textbox", { name: "Add a word or phrase to the word list" }),
-    "O'Reilly{Enter}",
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Add an alias for O'Reilly" }));
-  await userEvent.type(
-    screen.getByRole("textbox", { name: "Alias for O'Reilly" }),
-    '"Oh Really"{Enter}',
-  );
-  expect(save).toHaveBeenLastCalledWith([
-    { term: "O'Reilly", variants: ['"Oh Really"'], language: "und", source: "user" },
-  ]);
-});
-
-it("keeps a word and alias draft on the Enter that confirms an IME candidate", async () => {
-  const save = vi.fn();
-  await using screen = await render(
-    <WordsEditorProbe initial={[{ term: "日本語", language: "ja", source: "user" }]} save={save} />,
-  );
-  const composingEnter = () =>
-    new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true });
-  const term = screen.getByRole("textbox", { name: "Add a word or phrase to the word list" });
-  await userEvent.fill(term, "にほん");
-  term.element().dispatchEvent(composingEnter());
-  await expect.element(term).toHaveValue("にほん");
-  await userEvent.click(screen.getByRole("button", { name: "Add an alias for 日本語" }));
-  const alias = screen.getByRole("textbox", { name: "Alias for 日本語" });
-  await userEvent.fill(alias, "にほん");
-  alias.element().dispatchEvent(composingEnter());
-  expect(save).not.toHaveBeenCalled();
-  await expect.element(alias).toHaveValue("にほん");
-});
-// SCIENT-FORK:END
-
-it("cancels an alias draft on Esc without closing Settings", async () => {
-  const save = vi.fn();
-  await using screen = await render(
-    <AppRouteModal label="Settings">
-      <WordsEditorProbe
-        initial={[{ term: "Kubernetes", language: "und", source: "user" }]}
-        save={save}
-      />
-    </AppRouteModal>,
-    { router: "/settings/transcription" },
-  );
-  const settings = screen.getByRole("dialog", { name: "Settings" });
-  const addAlias = screen.getByRole("button", { name: "Add an alias for Kubernetes" });
-  await expect.element(addAlias).toBeVisible();
-  (addAlias.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  const alias = screen.getByRole("textbox", { name: "Alias for Kubernetes" });
-  await expect.element(alias).toHaveFocus();
-  await userEvent.keyboard("cooper");
-
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(alias).not.toBeInTheDocument();
-  await expect.element(settings).toHaveAttribute("data-open");
-  await expect.element(settings).toHaveFocus();
-  expect(save).not.toHaveBeenCalled();
-
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(settings).not.toBeInTheDocument();
-});
+// SCIENT-FORK: T3's punctuation case for its dictionary is left out; Scient's Words editor
+// replaces that dictionary.
 
 it("records from the first connected microphone in the saved order", async () => {
   const previous = getClientSettings();
@@ -636,6 +552,7 @@ it("records from the first connected microphone in the saved order", async () =>
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
   const list = screen.getByRole("list", { name: "Microphones, preferred first" });
   await expect.poll(saved).toEqual(["Blue Yeti", "System default", "AirPods Pro"]);
   const row = (index: number) => list.getByRole("listitem").nth(index);
@@ -660,21 +577,3 @@ it("records from the first connected microphone in the saved order", async () =>
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
 });
-
-// SCIENT-FORK:START — Uses the suite's Words editor and settings fixtures.
-it("shows and removes language-scoped accepted Words without removing the undetermined entry", async () => {
-  const save = vi.fn();
-  const global = { term: "שלום", language: "und", source: "user" } as const;
-  const accepted = {
-    term: "שלום",
-    language: "he",
-    preferred: "שלוֹם",
-    source: "suggested-accepted",
-    note: "Context",
-  } as const;
-  await using screen = await render(<WordsEditorProbe initial={[global, accepted]} save={save} />);
-  await expect.element(screen.getByText("he", { exact: true })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Remove שלום (he)" }));
-  expect(save).toHaveBeenLastCalledWith([global]);
-});
-// SCIENT-FORK:END

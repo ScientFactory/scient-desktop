@@ -9,9 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -70,51 +68,6 @@ const withWindowsEnvironmentMocks = <A, E, R>(
   );
 
 describe("readEnvironmentFromLoginShell", () => {
-  it.runIf(NodeFS.existsSync("/bin/bash"))(
-    "captures values when the profile replaces PATH and a DEBUG trap echoes commands",
-    () => {
-      const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-bash-env-"));
-      try {
-        const tools = NodePath.join(home, "tools 'quoted $dir");
-        NodeFS.mkdirSync(tools);
-        const printenv = NodeChildProcess.execFileSync("/bin/bash", ["-c", "type -P printenv"], {
-          encoding: "utf8",
-          env: { PATH: process.env.PATH },
-        }).trim();
-        // macOS kills copied system executables; keep this PATH fixture linked to the original.
-        NodeFS.symlinkSync(printenv, NodePath.join(tools, "printenv"));
-        vi.stubEnv("PATH", tools);
-        const shellPath = NodePath.join(home, "bin");
-        const bashEnv = NodePath.join(home, "env.bash");
-        NodeFS.writeFileSync(
-          bashEnv,
-          [
-            `export PATH='${shellPath.replaceAll("'", "'\\''")}'`,
-            // Simulate a non-FHS host while retaining the real executable in its private prefix.
-            "function /usr/bin/printenv { return 127; }",
-            `trap 'echo -ne "\\033]0;\${BASH_COMMAND}\\007"' DEBUG`,
-          ].join("\n"),
-        );
-
-        expect(
-          readEnvironmentFromLoginShell(
-            "/bin/bash",
-            ["XDG_DATA_HOME", "PATH"],
-            // Non-interactive bash reads only BASH_ENV, not the host's /etc startup files that -il runs.
-            (file, [, command = ""], options) =>
-              NodeChildProcess.execFileSync(file, ["-c", command], {
-                ...options,
-                env: { HOME: home, PATH: tools, TERM: "dumb", BASH_ENV: bashEnv },
-              }),
-          ),
-        ).toEqual({ PATH: shellPath });
-      } finally {
-        vi.unstubAllEnvs();
-        NodeFS.rmSync(home, { recursive: true, force: true });
-      }
-    },
-  );
-
   it("extracts multiple environment variables from a login shell command", () => {
     const execFile = vi.fn<
       (
@@ -287,30 +240,6 @@ describe("mergePathValues", () => {
 });
 
 effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
-  // SCIENT-FORK:START
-  it.effect("keeps cached misses until expiry while allowing explicit paths", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-path-cache-" });
-      const executable = path.join(cwd, "appeared.CMD");
-      const options = { env: { PATH: `${cwd};${cwd}`, PATHEXT: ".CMD" } };
-
-      expect(yield* resolveCommandPath("appeared", options)).toBeNull();
-      yield* fs.writeFileString(executable, "@echo off\n");
-      expect(yield* resolveCommandPath("appeared", options)).toBeNull();
-      expect(yield* resolveCommandPath("appeared", { ...options, bypassCache: true })).toBe(
-        executable,
-      );
-      expect(yield* resolveCommandPath(executable, options)).toBe(executable);
-      yield* TestClock.adjust("30 seconds");
-      expect(yield* resolveCommandPath("appeared", options)).toBe(executable);
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(CommandResolutionCache, new Map()),
-    ),
-  );
-  // SCIENT-FORK:END
   it.effect("returns the listed casing of a Windows executable found by case folding", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

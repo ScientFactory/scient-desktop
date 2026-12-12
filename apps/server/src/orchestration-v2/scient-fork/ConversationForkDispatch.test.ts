@@ -95,7 +95,6 @@ const forkFromRun = (input: {
   readonly target: ThreadId;
   readonly runId: RunId;
   readonly title?: string;
-  readonly sideChat?: boolean;
 }) =>
   Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
     orchestrator.dispatch({
@@ -103,11 +102,10 @@ const forkFromRun = (input: {
       commandId: CommandId.make(`${input.target}:fork`),
       sourceThreadId: input.source,
       targetThreadId: input.target,
-      sourcePoint: input.sideChat ? { type: "latest_stable" } : { type: "run", runId: input.runId },
+      sourcePoint: { type: "run", runId: input.runId },
       createdBy: "user",
       creationSource: "mobile",
       ...(input.title === undefined ? {} : { title: input.title }),
-      ...(input.sideChat ? { sideChat: true } : {}),
     }),
   );
 
@@ -142,25 +140,6 @@ it.effect("a mobile or MCP fork freezes its history and takes a collision-safe t
       (yield* store.getThread(ThreadId.make("dispatch:mobile-titled"))).title,
       "Chosen title",
     );
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("a side chat of a fork keeps T3's live view, without its parent's fork state", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStoreV2;
-    const source = ThreadId.make("dispatch:side-source");
-    const fork = ThreadId.make("dispatch:side-fork");
-    const sideChat = ThreadId.make("dispatch:side-chat");
-    const runId = yield* seedSource(source, "Side source");
-    yield* forkFromRun({ source, target: fork, runId });
-
-    yield* forkFromRun({ source: fork, target: sideChat, runId, sideChat: true });
-
-    const side = yield* store.getThread(sideChat);
-    assert.isTrue(side.lineage.sideChat);
-    assert.equal(side.historyOrigin, "native");
-    assert.isNull(side.forkLineage);
-    assert.isNull(yield* conversationForkOf(side.id));
   }).pipe(Effect.provide(layer)),
 );
 

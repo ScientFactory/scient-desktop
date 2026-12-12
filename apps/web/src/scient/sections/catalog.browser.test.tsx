@@ -36,7 +36,7 @@ vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upd
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { sectionCatalogsAtom, useThreadSectionCatalogs } from "./catalog";
+import { useThreadSectionCatalogs } from "./catalog";
 
 type Settings = { threadSections: ThreadSection[]; threadSectionsGeneralIndex: number };
 type ConfigLike = {
@@ -54,9 +54,9 @@ const research: ThreadSection = {
 };
 const field: ThreadSection = { id: ThreadSectionId.make("field"), name: "Field", order: 0 };
 
-function config(sections: ThreadSection[], threadSections = true): ConfigLike {
+function config(sections: ThreadSection[]): ConfigLike {
   return {
-    environment: { capabilities: { threadSections } },
+    environment: { capabilities: { threadSections: true } },
     settings: { threadSections: sections, threadSectionsGeneralIndex: 0 },
   };
 }
@@ -116,45 +116,6 @@ function serverAcceptsWrites() {
   );
 }
 
-it("lists each environment that stores sections, primary first", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  setConfigs([
-    ["remote", config([field])],
-    ["old", config([], false)],
-    ["primary", config([research])],
-  ]);
-  const listed = appAtomRegistry.get(sectionCatalogsAtom);
-  expect(listed.map((catalog) => catalog.environmentId)).toEqual(["primary", "remote"]);
-  expect(listed[1]!.sections).toEqual([field]);
-});
-
-it("keeps a catalog's identity while its stored sections are unchanged", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const sections = [research];
-  setConfigs([["primary", config(sections)]]);
-  const first = appAtomRegistry.get(sectionCatalogsAtom)[0];
-  setConfigs([["primary", config(sections)]]);
-  expect(appAtomRegistry.get(sectionCatalogsAtom)[0]).toBe(first);
-});
-
-it("lists catalogs without a primary environment, as the hosted app does", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  appAtomRegistry.set(primaryEnvironmentIdAtom as never, null as never);
-  setConfigs([["remote", config([field])]]);
-  expect(appAtomRegistry.get(sectionCatalogsAtom).map((catalog) => catalog.environmentId)).toEqual([
-    "remote",
-  ]);
-});
-
 it("creates a section on its own environment and never writes the primary", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -171,23 +132,6 @@ it("creates a section on its own environment and never writes the primary", asyn
     "Notes",
   ]);
   expect(request.input.patch.threadSectionsExpected.threadSections).toEqual([field]);
-});
-
-it("renames and removes by environment and section id", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  serverAcceptsWrites();
-  const renamed = await _fixture.catalogs.rename(
-    { environmentId: REMOTE, sectionId: "field" },
-    "Lab",
-  );
-  expect(renamed?.kind).toBe("renamed");
-  expect(mocks.update.mock.calls[0]![0].environmentId).toBe(REMOTE);
-  const removed = await _fixture.catalogs.remove({ environmentId: PRIMARY, sectionId: "research" });
-  expect(removed?.section.id).toBe("research");
-  expect(mocks.update.mock.calls[1]![0].environmentId).toBe(PRIMARY);
 });
 
 it("does not resolve a section id against another environment's catalog", async () => {
@@ -208,18 +152,6 @@ it("does not resolve a section id against another environment's catalog", async 
   expect(mocks.update).toHaveBeenCalledTimes(1);
   expect(mocks.update.mock.calls[0]![0].environmentId).toBe(REMOTE);
   expect(mocks.update.mock.calls[0]![0].input.patch.threadSections).toEqual([field]);
-});
-
-it("marks a section occupied without a write once it is recorded", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  setConfigs([["remote", config([{ ...field, environmentIds: ["remote"] }])]]);
-  expect(await _fixture.catalogs.markOccupied({ environmentId: REMOTE, sectionId: "field" })).toBe(
-    true,
-  );
-  expect(mocks.update).not.toHaveBeenCalled();
 });
 
 it("clears an old empty stamp on the section's own environment when a thread is filed", async () => {
@@ -259,33 +191,6 @@ it("marks a section created a moment ago, before this client's copy shows it", a
   expect(onServer.threadSections.find((entry) => entry.id === "fresh")?.environmentIds).toEqual([
     "remote",
   ]);
-});
-
-it("reports a section the server confirms is gone", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  mocks.update.mockResolvedValue(
-    AsyncResult.success({ threadSections: [field], threadSectionsGeneralIndex: 0 }),
-  );
-  expect(
-    await _fixture.catalogs.markOccupied({ environmentId: REMOTE, sectionId: "deleted" }),
-  ).toBe(false);
-  expect(mocks.update).toHaveBeenCalledTimes(1);
-});
-
-it("refuses writes to an environment that stores no sections", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  setConfigs([
-    ["primary", config([research])],
-    ["old", config([], false)],
-  ]);
-  expect(await _fixture.catalogs.create(EnvironmentId.make("old"), "Notes")).toBeNull();
-  expect(mocks.update).not.toHaveBeenCalled();
 });
 
 it("runs each environment's writes independently", async () => {

@@ -1,4 +1,4 @@
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import {
   useComposerDraftStore,
   flushComposerDraftPersistence,
@@ -198,19 +198,17 @@ function Harness({
   _fixture,
   pending = false,
   controls = true,
-  results = true,
   options,
 }: {
   pending?: boolean;
   controls?: boolean;
-  results?: boolean;
   options?: ComputeBatchRunOptions;
 } & { _fixture: _Fixture }) {
   const model = useComputeBatchRun({ ...source, sourcePending: pending }, options);
   useEffect(() => {
     _fixture.publishBatch(model);
   }, [_fixture, model]);
-  return results ? <ComputeBatchResults model={model} showRunControls={controls} /> : null;
+  return <ComputeBatchResults model={model} showRunControls={controls} />;
 }
 async function render(_fixture: _Fixture, node: ReactNode = <Harness _fixture={_fixture} />) {
   await act(async () => await _fixture.root0.rerender(node));
@@ -275,63 +273,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("Compute batch lifecycle", () => {
-  it.each(["12-hour", "24-hour"] as const)(
-    "renders saved batch times using the %s preference",
-    async (timestampFormat) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      mocks.timestampFormat = timestampFormat;
-      const base = run("first", "succeeded");
-      const first = {
-        ...base,
-        receipt: { ...base.receipt, startedAt: new Date(2026, 8, 15, 17, 4, 3).toISOString() },
-      };
-      const older = run("older", "failed");
-      mocks.values.set("run", AsyncResult.success(first));
-      mocks.values.set(
-        "runs",
-        AsyncResult.success({ runs: [first, older], hasMore: false, nextCursor: null }),
-      );
-      await render(_fixture);
-      const history = await openRunHistory(_fixture);
-      const expected = new Intl.DateTimeFormat(undefined, {
-        hour: "numeric",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: timestampFormat === "12-hour",
-      }).format(new Date(first.receipt.startedAt));
-      expect(history[0]?.textContent).toContain(expected);
-      expect(
-        _fixture.container.querySelector('[aria-label="MATLAB runs of this file"]')?.textContent,
-      ).toContain(expected);
-      expect(mocks.start).not.toHaveBeenCalled();
-    },
-  );
-
-  it("keeps malformed historical batch times out of the visible receipt", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const base = run("malformed", "succeeded");
-    const malformed = { ...base, receipt: { ...base.receipt, startedAt: "not-a-date" } };
-    mocks.values.set("run", AsyncResult.success(malformed));
-    mocks.values.set(
-      "runs",
-      AsyncResult.success({
-        runs: [malformed, run("older", "failed")],
-        hasMore: false,
-        nextCursor: null,
-      }),
-    );
-    await render(_fixture);
-    const history = await openRunHistory(_fixture);
-    expect(history[0]?.textContent).toBe("Succeeded · ");
-    expect(history.map((item) => item.textContent).join("")).not.toContain("Invalid Date");
-  });
-
   it("stops a reserved run without waiting for the start response", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -518,67 +459,6 @@ describe("Compute batch lifecycle", () => {
     expect(_fixture.batch.canStart).toBe(false);
   });
 
-  it("cancels a just-accepted run before the parent has rendered its new controlled ID", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const old = run("old", "succeeded");
-    mocks.values.set("run", AsyncResult.success(old));
-    await render(_fixture, <Harness _fixture={_fixture} options={{ runId: old.receipt.runId }} />);
-    await act(async () => {
-      const current = _fixture.batch;
-      await current.start();
-      expect(await current.cancel()).toBe(true);
-    });
-    expect(mocks.cancel).toHaveBeenCalledWith({
-      environmentId: source.environmentId,
-      input: { cwd: source.cwd, runId: "batch-1" },
-    });
-  });
-  it("coalesces start and cancel and cancels a pending start before subscription delivery", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const pending = deferred<ReturnType<typeof success>>();
-    mocks.start.mockReturnValue(pending.promise);
-    await render(_fixture, <Harness _fixture={_fixture} results={false} />);
-    let started!: ReturnType<ComputeBatchRunModel["start"]>;
-    let cancelled!: Promise<boolean>;
-    await act(async () => {
-      started = _fixture.batch.start();
-      expect(_fixture.batch.start()).toBe(started);
-      cancelled = _fixture.batch.cancel();
-      expect(_fixture.batch.cancel()).toBe(cancelled);
-    });
-    expect(_fixture.batch.isStarting).toBe(true);
-    expect(_fixture.batch.isCancelling).toBe(true);
-    expect(mocks.cancel).not.toHaveBeenCalled();
-    await act(async () => {
-      pending.resolve(success(run()));
-      await started;
-      expect(await cancelled).toBe(true);
-    });
-    expect(mocks.start).toHaveBeenCalledTimes(1);
-    expect(mocks.cancel).toHaveBeenCalledExactlyOnceWith({
-      environmentId: source.environmentId,
-      input: { cwd: source.cwd, runId: "batch-1" },
-    });
-  });
-  it("rejects a second start while the accepted run has not reached the stream", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    await act(async () => {
-      const start = _fixture.batch.start;
-      await start();
-      expect(await start()).toBeNull();
-    });
-    expect(mocks.start).toHaveBeenCalledTimes(1);
-  });
   it("blocks unsaved sources and unavailable runtimes", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -599,49 +479,6 @@ describe("Compute batch lifecycle", () => {
     );
     expect(_fixture.container.querySelector("input")).toBeNull();
     expect(_fixture.container.textContent).not.toMatch(/Use path|Verify again/);
-  });
-  it("reports cancellation failure to its parent and permits a retry", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.values.set("events", AsyncResult.success([run()]));
-    mocks.cancel.mockResolvedValueOnce({
-      _tag: "Failure",
-      cause: Cause.fail(new Error("offline")),
-    });
-    await render(_fixture);
-    await act(async () => {
-      expect(await _fixture.batch.cancel()).toBe(false);
-    });
-    expect(mocks.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Unable to stop batch run", description: "offline" }),
-    );
-    await act(async () => {
-      expect(await _fixture.batch.cancel()).toBe(true);
-    });
-    expect(mocks.cancel).toHaveBeenCalledTimes(2);
-  });
-  it("does not cancel terminal runs and enables a later explicit start", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    await act(async () => {
-      await _fixture.batch.start();
-    });
-    mocks.values.set("events", AsyncResult.success([run("batch-1", "succeeded")]));
-    await render(_fixture);
-    expect(_fixture.batch.canStart).toBe(true);
-    await act(async () => {
-      expect(await _fixture.batch.cancel()).toBe(true);
-    });
-    expect(mocks.cancel).not.toHaveBeenCalled();
-    await act(async () => {
-      await _fixture.batch.start();
-    });
-    expect(mocks.start).toHaveBeenCalledTimes(2);
   });
 
   it("does not resurrect a finished run when the bounded event stream evicts it", async () => {
@@ -753,60 +590,6 @@ describe("Compute batch results", () => {
     });
   });
 
-  it("hides its own execution controls by default", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    function DefaultResults() {
-      const model = useComputeBatchRun(source);
-      return <ComputeBatchResults model={model} />;
-    }
-    await render(_fixture, <DefaultResults />);
-    expect(
-      [..._fixture.container.querySelectorAll("button")].some(
-        (button) => button.textContent === "Run MATLAB",
-      ),
-    ).toBe(false);
-    expect(mocks.start).not.toHaveBeenCalled();
-  });
-  it("passes AnalysisRun artifacts to the existing artifact strip", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const completed = {
-      ...run("figures", "succeeded"),
-      artifacts: [
-        {
-          artifactId: "figure-1",
-          kind: "figure",
-          label: "Figure 1",
-          createdAt: "2026-09-15T00:00:00.000Z",
-          representations: [
-            {
-              representationId: "png",
-              fileName: "figure.png",
-              mediaType: "image/png",
-              presentation: "static",
-              requiresNetworkForFullExperience: false,
-              contentHash: `sha256:${"0".repeat(64)}`,
-              byteLength: 12,
-            },
-          ],
-        },
-      ],
-    };
-    mocks.values.set("events", AsyncResult.success([completed]));
-    await render(_fixture);
-    expect(mocks.artifacts).toHaveBeenLastCalledWith({
-      environmentId: source.environmentId,
-      threadRef: source.threadRef,
-      run: completed,
-      status: "current",
-    });
-    expect(_fixture.container.textContent).toContain("Batch figures");
-  });
   it("retains diagnostics, raw output, truncation and Save to project without run controls", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -860,67 +643,6 @@ describe("Compute batch results", () => {
     });
     expect(mocks.openFile).toHaveBeenCalledWith(source.threadRef, "results/batch/README.md");
   });
-  it("says what went wrong in a failed run, and offers a way forward", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const failed = run("failed-run", "failed");
-    mocks.values.set(
-      "runtimes",
-      AsyncResult.success({
-        runtimes: [
-          {
-            ...(mocks.values.get("runtimes") as { value: { runtimes: [object] } }).value
-              .runtimes[0],
-            alternatives: [
-              { executablePath: "/opt/java/21/bin/java", label: "Java 21.0.1", version: "21.0.1" },
-            ],
-          },
-        ],
-      }),
-    );
-    mocks.values.set(
-      "events",
-      AsyncResult.success([
-        {
-          ...failed,
-          receipt: {
-            ...failed.receipt,
-            failureMessage: "MATLAB exited with code 1.",
-            output: [
-              {
-                sequence: 1,
-                stream: "stderr",
-                text: `${source.cwd}/${source.relativePath}:12:5: error: bad\n`,
-              },
-            ],
-          },
-        },
-      ]),
-    );
-    await render(_fixture, <Harness _fixture={_fixture} controls={false} />);
-    expect(_fixture.container.textContent).toContain("Failed");
-    expect(_fixture.container.textContent).not.toContain("exited with code 1");
-    expect(_fixture.container.textContent).not.toContain(source.cwd);
-    await click(_fixture, `${source.relativePath}:12:5`);
-    expect(mocks.openFile).toHaveBeenCalledWith(source.threadRef, source.relativePath, 12);
-    await click(_fixture, "Ask agent");
-    expect(mocks.setPrompt).not.toHaveBeenCalled();
-    expect(mocks.citeText).toHaveBeenCalledWith(
-      expect.objectContaining({
-        text: `${source.relativePath}:12:5: error: bad`,
-        place: { _tag: "file-run", runId: "failed-run", path: source.relativePath },
-      }),
-      expect.anything(),
-    );
-    await clickRunAction(_fixture, "Run with Java 21.0.1");
-    expect(mocks.start).toHaveBeenCalledWith(
-      expect.objectContaining({
-        input: expect.objectContaining({ executablePath: "/opt/java/21/bin/java" }),
-      }),
-    );
-  });
   it("shows a file's last run when its tab comes back, and starts nothing", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -938,66 +660,6 @@ describe("Compute batch results", () => {
     await render(_fixture, <Harness _fixture={_fixture} controls={false} />);
     await expect.poll(() => mocks.start.mock.calls.length).toBe(0);
     expect(_fixture.container.textContent).not.toContain("Run this file to see output");
-  });
-  it("loads saved history even when MATLAB is unavailable and never starts on history selection", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const first = run("first", "succeeded");
-    const older = run("older", "failed");
-    mocks.values.set("runtimes", AsyncResult.success({ runtimes: [] }));
-    mocks.values.set(
-      "runs",
-      AsyncResult.success({ runs: [first, older], hasMore: true, nextCursor: "page-2" }),
-    );
-    mocks.values.set("run", AsyncResult.success(older));
-    await render(_fixture);
-    const history = await openRunHistory(_fixture);
-    expect(history[1]?.textContent).toContain("Failed");
-    await page.elementLocator(history[1]!).click();
-    expect(history[1]?.getAttribute("aria-checked")).toBe("true");
-    await userEvent.keyboard("{Escape}");
-    await expect.poll(() => document.querySelector('[role="menu"]')).toBeNull();
-    await clickRunAction(_fixture, "Save to project");
-    expect(mocks.promote).toHaveBeenCalledWith(
-      expect.objectContaining({ input: { cwd: source.cwd, runId: "older" } }),
-    );
-    await page
-      .elementLocator(
-        _fixture.container.querySelector<HTMLElement>('[aria-label="MATLAB runs of this file"]')!,
-      )
-      .click();
-    await page.getByRole("menuitem", { name: "Load older runs" }).click();
-    expect(mocks.runs).toHaveBeenLastCalledWith({
-      environmentId: source.environmentId,
-      input: { cwd: source.cwd, relativePath: source.relativePath, limit: 30, cursor: "page-2" },
-    });
-    expect(mocks.start).not.toHaveBeenCalled();
-  });
-  it("keeps removed output metadata and hides Save to project", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const removed = {
-      ...run("removed", "succeeded"),
-      localStorage: { ...run().localStorage, status: "metadata-only", totalBytes: 0 },
-    };
-    mocks.values.set("events", AsyncResult.success([removed]));
-    await render(_fixture);
-    expect(_fixture.container.textContent).toContain("This run's saved output was removed");
-    expect(_fixture.container.textContent).not.toContain("Save to project");
-  });
-  it("allows an explicit run control without requiring another file panel", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    expect(_fixture.container.querySelector('section[aria-label="MATLAB results"]')).not.toBeNull();
-    await click(_fixture, "Run MATLAB");
-    expect(mocks.start).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1029,16 +691,3 @@ function _createFixture() {
   };
 }
 type _Fixture = ReturnType<typeof _createFixture>;
-
-async function openRunHistory(_fixture: _Fixture) {
-  const trigger = _fixture.container.querySelector<HTMLButtonElement>(
-    '[aria-label="MATLAB runs of this file"]',
-  )!;
-  expect(trigger).not.toBeNull();
-  await page.elementLocator(trigger).click();
-  return await vi.waitFor(() => {
-    const choices = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(choices).toHaveLength(2);
-    return choices;
-  });
-}

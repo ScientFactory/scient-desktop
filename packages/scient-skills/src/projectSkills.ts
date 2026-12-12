@@ -9,7 +9,7 @@ import {
   SCIENT_TRANSACTION_FILE,
 } from "@scientfactory/project-init";
 
-import type { SkillRelease } from "./model.ts";
+import { compareStrings, type SkillRelease } from "./model.ts";
 import { loadProjectSkillRelease } from "./release.ts";
 
 const SCIENT_PROJECT_SKILLS_DIRECTORY = ".scient/skills";
@@ -33,9 +33,6 @@ export interface ProjectSkillCatalog {
   readonly releases: ReadonlyArray<SkillRelease>;
   readonly diagnostics: ReadonlyArray<ProjectSkillDiagnostic>;
 }
-
-const compareStrings = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
 
 function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error && error.code === code;

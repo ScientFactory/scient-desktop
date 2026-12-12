@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   type AccountsSnapshot,
@@ -9,6 +8,7 @@ import {
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { persistClientSettingsUpdate } from "~/hooks/useSettings";
 import { accountsState } from "./accountsState";
+import { runQuietly } from "./quietCommands";
 import { refreshFromLink } from "./profileRefresh";
 
 const PURGED_KEY = "scient.accounts.purged-profile-data";
@@ -92,12 +92,11 @@ export function watchProfileData(
   let deadlinesPushed = "";
   const claim = (operationId: string, phase: "do" | "undo") => {
     const computer = thisComputer();
-    return runAtomCommand(
-      registry,
-      accountsState.claimProfile,
-      { environmentId, input: { operationId, phase, ...(computer ? { computer } : {}) } },
-      { reportFailure: false },
-    )
+    return runQuietly(registry, accountsState.claimProfile, environmentId, {
+      operationId,
+      phase,
+      ...(computer ? { computer } : {}),
+    })
       .then((result) => result._tag === "Success" && result.value.ok)
       .catch(() => false);
   };
@@ -107,12 +106,12 @@ export function watchProfileData(
     outcome: ProfileStoreOutcome,
     computer?: string,
   ) =>
-    runAtomCommand(
-      registry,
-      accountsState.profileStoreDone,
-      { environmentId, input: { operationId, phase, outcome, ...(computer ? { computer } : {}) } },
-      { reportFailure: false },
-    )
+    runQuietly(registry, accountsState.profileStoreDone, environmentId, {
+      operationId,
+      phase,
+      outcome,
+      ...(computer ? { computer } : {}),
+    })
       .then(() => window.dispatchEvent(new Event("scient-accounts-session-changed")))
       .catch(() => undefined);
   const follow = (snapshot: AccountsSnapshot) => {

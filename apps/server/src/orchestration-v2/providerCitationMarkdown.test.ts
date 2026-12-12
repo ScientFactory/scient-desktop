@@ -5,7 +5,7 @@ import {
   extractCodexProseCitations,
   presentProviderCitationText,
   renderProviderCitationMarkdown,
-} from "./providerCitationMarkdown.ts";
+} from "@scientfactory/conversation/provider-citation-markdown";
 
 describe("provider citation Markdown", () => {
   const sources = [
@@ -114,25 +114,6 @@ describe("raw citation presentation", () => {
     expect(present(text)).toBe(
       `${literal}\n\nProse [1](<https://example.test/evidence> "Evidence")`,
     );
-  });
-  it("keeps exact ordered ranges across long formatted prose and excluded literal spans", () => {
-    let text = "😀 **unrelated** _prose_ ".repeat(1_500);
-    let expectedDisplay = text;
-    const ranges: Array<{ start: number; end: number; sourceIds: string[] }> = [];
-    const link = '[1](<https://example.test/evidence> "Evidence")';
-    for (let section = 0; section < 24; section += 1) {
-      const chunk = `**${marker}** \`${marker}\` [label](<https://example.test/${marker}>) _${marker}_ \uE200cite\uE202kn**own\uE201**\n\n`;
-      const firstStart = text.length + 2;
-      const secondStart = text.length + chunk.indexOf(`_${marker}_`) + 1;
-      ranges.push(
-        { start: firstStart, end: firstStart + marker.length, sourceIds: ["known"] },
-        { start: secondStart, end: secondStart + marker.length, sourceIds: ["known"] },
-      );
-      text += chunk;
-      expectedDisplay += `**${link}** \`${marker}\` [label](<https://example.test/${marker}>) _${link}_ \uE200cite\uE202kn**own\uE201**\n\n`;
-    }
-    expect(extractCodexProseCitations(text)).toEqual(ranges);
-    expect(present(text)).toBe(expectedDisplay);
   });
   it("leaves absent provenance, streaming and malformed marker text unchanged", () => {
     for (const text of [

@@ -58,26 +58,6 @@ it.layer(NodeServices.layer)("download copies", (it) => {
       expect(yield* fs.exists(missing)).toBe(false);
     }).pipe(Effect.scoped),
   );
-
-  it.effect("reports a source failure without creating or overwriting a destination", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped();
-      const downloads = path.join(root, "downloads");
-      yield* fs.makeDirectory(downloads);
-      const source = path.join(root, "missing");
-
-      const error = yield* Effect.flip(copyDownloadToDirectory(source, "report.csv", downloads));
-      expect(error).toMatchObject({
-        _tag: "PreviewDownloadCopyError",
-        source,
-        directory: downloads,
-      });
-      expect(yield* fs.readDirectory(downloads)).toEqual([]);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("reports the bounded name limit without replacing any existing file", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

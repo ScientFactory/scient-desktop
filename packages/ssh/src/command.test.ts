@@ -10,12 +10,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import {
-  parseSshResolveOutput,
-  resolveRemoteT3CliPackageSpec,
-  remoteStateKey,
-  runSshCommand,
-} from "./command.ts";
+import { parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.ts";
 import { SshCommandError } from "./errors.ts";
 
 const encoder = new TextEncoder();
@@ -57,29 +52,6 @@ describe("ssh command", () => {
     }),
   );
 
-  // SCIENT-FORK:START remote packages follow the Scient desktop release.
-  it.effect("pins the remote server to this desktop's own Scient release", () =>
-    Effect.sync(() => {
-      assert.equal(
-        resolveRemoteT3CliPackageSpec({ appVersion: "0.0.17" }),
-        "https://github.com/ScientFactory/scient-desktop/releases/download/v0.0.17/scient-server-0.0.17.tgz",
-      );
-      assert.equal(
-        resolveRemoteT3CliPackageSpec({ appVersion: "0.0.17-nightly.20260415.44" }),
-        "https://github.com/ScientFactory/scient-desktop/releases/download/v0.0.17-nightly.20260415.44/scient-server-0.0.17-nightly.20260415.44.tgz",
-      );
-    }),
-  );
-
-  it.effect("offers no remote package for development or unpublished builds", () =>
-    Effect.sync(() => {
-      assert.isUndefined(
-        resolveRemoteT3CliPackageSpec({ appVersion: "0.0.17", isDevelopment: true }),
-      );
-      assert.isUndefined(resolveRemoteT3CliPackageSpec({ appVersion: "local build" }));
-    }),
-  );
-  // SCIENT-FORK:END
   it.effect("passes an option-shaped alias to ssh as the destination", () => {
     const spawned: Array<ReadonlyArray<string>> = [];
     const spawner = ChildProcessSpawner.make((command) => {

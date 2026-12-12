@@ -3,7 +3,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   inSignOutTarget,
   reachesFromParent,
-  siteHost,
   siteOf,
   sitesNest,
   siteUnder,
@@ -15,11 +14,6 @@ describe("site grouping", () => {
     expect(siteOf("WWW.GitHub.com")).toBe("github.com");
     expect(siteOf("person.github.io")).toBe("person.github.io");
     expect(siteOf("localhost")).toBe("localhost");
-  });
-
-  it("reads a bare site or an https origin as a host", () => {
-    expect(siteHost("https://idp.example.ac.il")).toBe("idp.example.ac.il");
-    expect(siteHost(".Example.com")).toBe("example.com");
   });
 
   it("nests a site under its own host only, in either direction for lists", () => {

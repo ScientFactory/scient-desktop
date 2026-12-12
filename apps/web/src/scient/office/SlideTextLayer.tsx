@@ -32,6 +32,7 @@ export function SlideTextLayer(props: {
         <Fragment key={at}>
           <span
             dir={span.dir}
+            // oxlint-disable-next-line t3code/no-physical-direction-classes -- a picture of a document page, placed from its top left
             className="absolute origin-top-left cursor-text"
             style={{
               left: `${span.left * 100}%`,

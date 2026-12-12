@@ -154,19 +154,6 @@ it.layer(layer)("ScientForkCheckpointBaseline", (it) => {
     ),
   );
 
-  it.effect("returns false without writing a target when the source is missing", () =>
-    withRepository((cwd) =>
-      Effect.gen(function* () {
-        const baseline = yield* ScientForkCheckpointBaseline;
-        const copied = yield* baseline.copy({
-          cwd,
-          fromCheckpointRef: CheckpointRef.make("refs/t3/checkpoints/missing/turn/2"),
-          toCheckpointRef: CheckpointRef.make("refs/t3/checkpoints/fork/turn/0"),
-        });
-        assert.isFalse(copied);
-      }),
-    ),
-  );
   it.effect("keeps the same frozen commit when the source advances before a retry", () =>
     withRepository((cwd) =>
       Effect.gen(function* () {

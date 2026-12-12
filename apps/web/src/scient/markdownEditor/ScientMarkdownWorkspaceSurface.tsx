@@ -16,7 +16,7 @@ import { editorCompositions } from "../editorFlush/editorComposition";
 import { Button } from "~/components/ui/button";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { attachShortcutHost } from "../keyboard/host";
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation, LocalApi } from "@t3tools/contracts";
 import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import type { MarkdownCitationSource, MarkdownCiteHandler } from "./markdownCitation";
 import { MarkdownResults, type MarkdownResultsHandle } from "../results/MarkdownResults";
@@ -58,6 +58,16 @@ import type { LibraryCitationCandidate } from "../sources/libraryCitations";
 import type { ScientMarkdownCitationOpenRequest } from "./prosemirror/citationOpenRequest";
 
 const EMPTY_LIBRARY_CITATIONS: ReadonlyArray<LibraryCitationCandidate> = [];
+
+/** Opens one of the editor's menus as a native menu; null without the desktop bridge. */
+async function showNativeMenu<A, R>(
+  show: (arg: A, open: LocalApi["contextMenu"]["show"]) => Promise<R>,
+  arg: A,
+): Promise<R | null> {
+  const api = readLocalApi();
+  if (!api) return null;
+  return show(arg, (items, position) => api.contextMenu.show(items, position));
+}
 
 const CHROME_BLOCK_SHORTCUTS = [
   ["moveBlockUp", "move-up"],
@@ -261,34 +271,14 @@ function ScientMarkdownWorkspaceSurfaceOwner(props: ScientMarkdownWorkspaceSurfa
               selectResult,
             }
           : {}),
-        showLinkContextMenu: async (request) => {
-          const api = readLocalApi();
-          if (!api) return null;
-          return showScientMarkdownLinkContextMenu(request, (items, position) =>
-            api.contextMenu.show(items, position),
-          );
-        },
-        showFootnoteContextMenu: async (request) => {
-          const api = readLocalApi();
-          if (!api) return null;
-          return showScientMarkdownFootnoteContextMenu(request, (items, position) =>
-            api.contextMenu.show(items, position),
-          );
-        },
-        showRichFenceContextMenu: async (position) => {
-          const api = readLocalApi();
-          if (!api) return null;
-          return showScientRichFenceContextMenu(position, (items, menuPosition) =>
-            api.contextMenu.show(items, menuPosition),
-          );
-        },
-        showTableContextMenu: async (position) => {
-          const api = readLocalApi();
-          if (!api) return null;
-          return showScientMarkdownTableContextMenu(position, (items, menuPosition) =>
-            api.contextMenu.show(items, menuPosition),
-          );
-        },
+        showLinkContextMenu: (request) =>
+          showNativeMenu(showScientMarkdownLinkContextMenu, request),
+        showFootnoteContextMenu: (request) =>
+          showNativeMenu(showScientMarkdownFootnoteContextMenu, request),
+        showRichFenceContextMenu: (position) =>
+          showNativeMenu(showScientRichFenceContextMenu, position),
+        showTableContextMenu: (position) =>
+          showNativeMenu(showScientMarkdownTableContextMenu, position),
         onUserSourceChange: onUserSourceChange,
       }),
   );

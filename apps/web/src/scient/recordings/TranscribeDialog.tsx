@@ -752,7 +752,7 @@ export function TranscribeDialog({
             {subtitleMode !== "subtitles" && (
               <fieldset className="space-y-1 border-t pt-3">
                 <div className="flex items-center justify-between gap-2">
-                  <legend className="float-left text-sm font-medium">{gt`Correction`}</legend>
+                  <legend className="float-start text-sm font-medium">{gt`Correction`}</legend>
                   <ToggleGroup
                     variant="segmented"
                     value={[correction]}

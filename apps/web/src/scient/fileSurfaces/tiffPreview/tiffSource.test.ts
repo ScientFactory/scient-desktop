@@ -57,18 +57,6 @@ describe("openTiffSource", () => {
     expect(readWhole).toHaveBeenCalledOnce();
   });
 
-  it("keeps the size limit message when the fallback read is too large", async () => {
-    using _fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(serve(new ArrayBuffer(8), "whole").fetch);
-    const readWhole = vi.fn(async () => {
-      throw new Error("Preview limited to files under 50 MB.");
-    });
-    const opening = openTiffSource("https://environment.test/big.tif", readWhole);
-    await expect(opening).rejects.toThrow("Preview limited to files under 50 MB.");
-    await expect(opening).rejects.toMatchObject({ kind: "format" });
-  });
-
   it("reports an expired file URL as a load failure so the viewer can renew it", async () => {
     using _fetch = vi
       .spyOn(globalThis, "fetch")

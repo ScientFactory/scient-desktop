@@ -34,7 +34,6 @@
     "apps/server/src/scient/providerLifecycle/ScientAgentConnectionActions.ts",
     "apps/server/src/scient/providerLifecycle/ScientAgentManagedRuntimeActions.ts",
     "apps/server/src/textGeneration/OmpTextGeneration.ts",
-    "apps/web/src/scient/modelPicker/modelSourceSections.browser.test.tsx",
     "apps/web/src/scient/modelPicker/modelSourceSections.test.ts",
     "apps/web/src/scient/modelPicker/modelSourceSections.ts",
     "apps/web/src/scient/modelPicker/useScientModelPickerGroups.ts",
@@ -406,6 +405,11 @@
       "path": "apps/server/src/transcription/TranscriptionJobs.ts",
       "anchor": "[\"omp\", \"droid\", \"antigravity\"].some((driver) => provider?.driver === driver)",
       "purpose": "Correction passes treat Scient Agent (Oh My Pi), Droid and Antigravity alike when choosing a text model."
+    },
+    {
+      "path": "packages/shared/src/settingsServerDelivery.ts",
+      "anchor": "const EXTENSION_CLIENT_DRIVERS: ReadonlySet<string>",
+      "purpose": "Name Oh My Pi and Scient Agent among the agents whose Scient extension reaches settings MCP servers itself, for delivery and Installed's Works with filter."
     }
   ]
 }

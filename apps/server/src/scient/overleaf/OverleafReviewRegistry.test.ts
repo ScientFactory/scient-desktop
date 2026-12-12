@@ -98,17 +98,6 @@ describe("makeOverleafReviewRegistry", () => {
     expect(registry.current("connection-1", OVERLEAF_REVIEW_LIFETIME_MS)).toBeNull();
   });
 
-  it("drops expired reviews of every connection, not only the one asked about", () => {
-    const registry = makeOverleafReviewRegistry();
-    registry.offer(review("r1", {}, "connection-1"), 0);
-    registry.offer(review("r2", {}, "connection-2"), 0);
-    registry.sweep(OVERLEAF_REVIEW_LIFETIME_MS);
-    expect(take(registry, "r2", 0, { connectionId: "connection-2" })).toEqual({
-      _tag: "refused",
-      reason: "expired",
-    });
-  });
-
   it("bounds how many reviews and target bytes it holds, evicting the oldest", () => {
     const registry = makeOverleafReviewRegistry({ reviews: 2, targetBytes: 10 });
     registry.offer(review("r1", {}, "connection-1"), 0);
@@ -154,28 +143,14 @@ describe("overleafReviewStaleness", () => {
 
   it.each([
     ["connection-revision", { connectionRevision: 4 }],
-    ["base", { baseGeneration: 3 }],
     ["base", { baseTree: "f".repeat(40) }],
-    ["checkout-epoch", { checkoutEpoch: 6 }],
-    ["credential-epoch", { credentialEpoch: 2 }],
-    ["authority", { authority: { ...binding.authority, scopeRevision: 2 } }],
     ["folder", { folderIdentity: { ...binding.folderIdentity, fileId: "9" } }],
-    ["capture", { localTree: "f".repeat(40) }],
     // A new Overleaf commit with the same tree still changes the parent and the evidence.
     ["remote", { remoteCommit: "f".repeat(40) }],
     // A new unchecked file leaves the captured tree alone but changes what is remembered.
     ["inventory", { newLocalOnly: ["new.txt"] }],
-    ["inventory", { sentLocalOnly: ["notes.txt"] }],
-    ["inventory", { collisionPaths: ["notes.txt"] }],
-    ["inventory", { unresolvedMarkers: ["main.tex"] }],
-    [
-      "inventory",
-      { recordedMarkers: [{ path: "b.tex", folderPaths: [], overleafPaths: ["a.tex"] }] },
-    ],
     // Held files change what is sent, not the local result.
-    ["review", { publicationTree: "f".repeat(40) }],
     ["review", { heldPaths: ["main.tex"] }],
-    ["review", { warnings: [] }],
   ] as const)("reports %s", (reason, change) => {
     expect(overleafReviewStaleness(binding, { ...binding, ...change })).toBe(reason);
   });

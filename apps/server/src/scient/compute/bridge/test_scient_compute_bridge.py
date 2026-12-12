@@ -2160,15 +2160,22 @@ class TestRunLoop(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_stop_request_ends_the_loop(self):
         # Nothing will ever arrive on this stream, so only the stop can end it.
-        stdin = os.pipe()
-        reader = os.fdopen(stdin[0], "rb")
-        writer = os.fdopen(stdin[1], "wb")
-        b = bridge.ScientBridge(reader, io.BytesIO(), io.StringIO())
-        running = asyncio.ensure_future(b.run())
-        await asyncio.sleep(0.05)
-        b._request_stop()
-        self.assertEqual(await asyncio.wait_for(running, timeout=5), 0)
-        writer.close()
+        loop = asyncio.get_running_loop()
+        reading = asyncio.Event()
+
+        class SignallingPipe(io.BufferedReader):
+            def read(self, size=-1):
+                loop.call_soon_threadsafe(reading.set)
+                return super().read(size)
+
+        read_fd, write_fd = os.pipe()
+        with SignallingPipe(io.FileIO(read_fd, "rb")) as reader, os.fdopen(write_fd, "wb"):
+            b = bridge.ScientBridge(reader, io.BytesIO(), io.StringIO())
+            running = asyncio.create_task(b.run())
+            await asyncio.wait_for(reading.wait(), timeout=5)
+            self.assertFalse(running.done())
+            b._request_stop()
+            self.assertEqual(await asyncio.wait_for(running, timeout=5), 0)
 
 
 class TestProcessExit(unittest.TestCase):

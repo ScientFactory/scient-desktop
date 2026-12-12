@@ -1,4 +1,7 @@
 import type { ProviderApprovalDecision, ProviderApprovalOption } from "@t3tools/contracts";
+// SCIENT-FORK:START — URL-mode elicitations are answered only for a link that is safe to open.
+import { parseMcpElicitationUrl } from "@t3tools/shared/mcpElicitationUrl";
+// SCIENT-FORK:END
 import * as Schema from "effect/Schema";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 
@@ -81,6 +84,9 @@ function mcpElicitationPersistenceDecision(
 type McpElicitationResponseInput = {
   readonly mode: string;
   readonly requestedSchema?: unknown;
+  // SCIENT-FORK:START — URL-mode elicitations are answered only for a link that is safe to open.
+  readonly url?: string | undefined;
+  // SCIENT-FORK:END
 };
 
 function mcpElicitationFormFields(payload: McpElicitationResponseInput) {
@@ -185,11 +191,14 @@ export function toMcpElicitationResponse(
     return { action: decision };
   }
 
-  // T3 cannot answer these itself. `decline` reads as the user's refusal, and Codex's browser
-  // plugin saves it as a thread-wide site denial; `cancel` leaves no saved decision.
+  // SCIENT-FORK:START — the person accepts a safe link once; a link grant is never remembered,
+  // so a persisting answer cancels and leaves no saved decision.
   if (payload.mode === "url") {
-    return { action: "cancel" };
+    return decision === "accept" && parseMcpElicitationUrl(payload.url) !== undefined
+      ? { action: "accept" }
+      : { action: "cancel" };
   }
+  // SCIENT-FORK:END
 
   const persist =
     decision === "acceptForSession"

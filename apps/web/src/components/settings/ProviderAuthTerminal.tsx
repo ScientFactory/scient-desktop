@@ -70,6 +70,9 @@ export default function ProviderAuthTerminal({
       <div
         ref={mountSurface}
         aria-label={gt`Provider sign-in terminal`}
+        // SCIENT-FORK:START — terminal output is left to right in every interface language.
+        dir="ltr"
+        // SCIENT-FORK:END
         className="relative h-64 overflow-hidden rounded-md border border-border"
       />
       {error ? (

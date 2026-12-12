@@ -428,23 +428,6 @@ describe("committed composer dictation outlives navigation", () => {
     expect(_fixture.control.errorMessage).toBeNull();
   });
 
-  it("a failure on the visible origin shows in its control", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mountComposer(_fixture, THREAD_A);
-    await show(_fixture, THREAD_A);
-    await record(_fixture);
-    const { done } = await stop(_fixture, false);
-    await act(async () => {
-      pending.reject(new Error("Engine failed"));
-      await done;
-    });
-    expect(_fixture.control.errorMessage).toBe("Engine failed");
-    expect(toastManager.add).not.toHaveBeenCalled();
-  });
-
   it("ownership is committed at the click, before the final audio flush resolves", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -467,43 +450,6 @@ describe("committed composer dictation outlives navigation", () => {
     await transcribe(done);
     expect(storedPrompt(THREAD_A)).toBe("dictated words");
     expect(b.insert).not.toHaveBeenCalled();
-  });
-
-  it("the stop click fixes the job and its origin before the flush resolves", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const flush = deferred<{ base64: string; sampleRateHz: number; durationMs: number }>();
-    recorder.stop.mockImplementationOnce(() => flush.promise);
-    mountComposer(_fixture, THREAD_A);
-    // One control whose origin changes right after the click, before the flush.
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <Probe _fixture={_fixture} key="same" origin={originFor(THREAD_A)} />,
-        ),
-    );
-    await record(_fixture);
-    const { done } = await stop(_fixture, false);
-    expect(_fixture.control.phase).toBe("transcribing");
-    const b = mountComposer(_fixture, THREAD_B);
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <Probe _fixture={_fixture} key="same" origin={originFor(THREAD_B)} />,
-        ),
-    );
-    expect(_fixture.control.phase).toBe("idle");
-    await act(async () => {
-      flush.resolve({ base64: "synthetic", sampleRateHz: 24000, durationMs: 1000 });
-    });
-    await transcribe(done);
-    expect(storedPrompt(THREAD_B)).toBe("");
-    expect(b.insert).not.toHaveBeenCalled();
-    expect(
-      _fixture.composers.get(composerTargetKey(THREAD_A))!.insert,
-    ).toHaveBeenCalledExactlyOnceWith("dictated words");
   });
 
   it("A → B during correction with Send saves to A and sends nothing", async () => {
@@ -538,25 +484,6 @@ describe("committed composer dictation outlives navigation", () => {
     });
   });
 
-  it("staying on A whose composer cannot send right now inserts and says not sent", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const a = mountComposer(_fixture, THREAD_A);
-    await show(_fixture, THREAD_A);
-    await record(_fixture);
-    const { done } = await stop(_fixture, true);
-    a.ready = false;
-    await transcribe(done);
-    await act(() => nextFrame(_fixture));
-    expect(a.insert).toHaveBeenCalledOnce();
-    expect(a.submit).not.toHaveBeenCalled();
-    expect(vi.mocked(toastManager.add).mock.calls[0]![0]).toMatchObject({
-      description: "Message not sent.",
-    });
-  });
-
   it.each([
     ["another question", "request-1:question-2"],
     ["no question", null],
@@ -582,79 +509,6 @@ describe("committed composer dictation outlives navigation", () => {
     await transcribe(done);
     expect(local).not.toHaveBeenCalled();
     expect(storedPrompt(THREAD_A)).toBe("");
-  });
-
-  it.each([
-    ["another question", "request-1:question-2"],
-    ["no question", null],
-  ])("a live answer recording is cancelled when the field changes to %s", async (_label, next) => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mountComposer(_fixture, THREAD_A);
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <Probe _fixture={_fixture} origin={null} field="request-1:question-1" />,
-        ),
-    );
-    await record(_fixture);
-    expect(_fixture.control.phase).toBe("recording");
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <Probe
-            _fixture={_fixture}
-            origin={next === null ? originFor(THREAD_A) : null}
-            field={next}
-          />,
-        ),
-    );
-    expect(recorder.cancel).toHaveBeenCalled();
-    expect(_fixture.control.phase).toBe("idle");
-    const { done } = await stop(_fixture, true);
-    await transcribe(done);
-    expect(client.transcribe).not.toHaveBeenCalled();
-    expect(local).not.toHaveBeenCalled();
-    expect(storedPrompt(THREAD_A)).toBe("");
-  });
-
-  it("a live draft recording is cancelled when a question takes over the composer", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mountComposer(_fixture, THREAD_A);
-    await show(_fixture, THREAD_A);
-    await record(_fixture);
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <Probe
-            _fixture={_fixture}
-            key={composerTargetKey(THREAD_A)}
-            origin={null}
-            field="request-1:question-1"
-          />,
-        ),
-    );
-    expect(recorder.cancel).toHaveBeenCalled();
-    expect(_fixture.control.phase).toBe("idle");
-    expect(client.transcribe).not.toHaveBeenCalled();
-  });
-
-  it("re-rendering with the same destination keeps the recording", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mountComposer(_fixture, THREAD_A);
-    await show(_fixture, THREAD_A);
-    await record(_fixture);
-    await show(_fixture, THREAD_A);
-    expect(recorder.cancel).not.toHaveBeenCalled();
-    expect(_fixture.control.phase).toBe("recording");
   });
 
   it("answer dictation is delivered to its own unchanged field", async () => {

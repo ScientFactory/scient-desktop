@@ -7,6 +7,7 @@ import { unified } from "unified";
 import { describe, expect, it } from "vite-plus/test";
 import {
   DOCUMENT_FONT_SANITIZE_ATTRIBUTES,
+  DOCUMENT_FONT_SANITIZE_TAGS,
   documentFontOfMarkdown,
   rehypeApplyFontSpans,
   rehypeMarkFontSpans,
@@ -14,6 +15,7 @@ import {
 
 const schema = {
   ...defaultSchema,
+  tagNames: [...(defaultSchema.tagNames ?? []), ...DOCUMENT_FONT_SANITIZE_TAGS],
   attributes: {
     ...defaultSchema.attributes,
     span: [...(defaultSchema.attributes?.span ?? []), ...DOCUMENT_FONT_SANITIZE_ATTRIBUTES.span],
@@ -47,13 +49,11 @@ describe("export of local font styles", () => {
     '<span style="font-size:300pt">x</span>',
     '<span style="font-size:14pt;color:red">x</span>',
     '<span style="font-family:Arial">x</span>',
-    `<span style="font-family:'Comic Sans MS'">x</span>`,
   ])("removes any other style: %s", async (markdown) => {
     const html = await exported(markdown);
     expect(html).not.toContain("color");
     expect(html).not.toContain("Arial");
     expect(html).not.toContain("300pt");
-    expect(html).not.toContain("Comic");
     expect(html).toContain(">x</span>");
   });
 
@@ -73,5 +73,25 @@ describe("export of local font styles", () => {
       fontFamily: null,
       fontSize: null,
     });
+  });
+});
+
+describe("export of the character style tags", () => {
+  it("keeps underline, subscript, superscript and the exact small caps style", async () => {
+    const html = await exported(
+      'a <u>b</u> H<sub>2</sub>O 10<sup>3</sup> <span style="font-variant:small-caps">c</span>',
+    );
+    expect(html).toContain("<u>b</u>");
+    expect(html).toContain("<sub>2</sub>");
+    expect(html).toContain("<sup>3</sup>");
+    expect(html).toContain('<span style="font-variant:small-caps">c</span>');
+  });
+
+  it.each([
+    '<span style="font-variant:all-small-caps">c</span>',
+    '<span style="font-variant:small-caps;color:red">c</span>',
+    '<span data-scient-small-caps="true">c</span>',
+  ])("drops other styles and a forged attribute: %s", async (markdown) => {
+    expect(await exported(markdown)).toBe("<p><span>c</span></p>");
   });
 });

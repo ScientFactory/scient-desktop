@@ -16,12 +16,6 @@ describe("browser PDF export page identity", () => {
     );
   });
 
-  it("does not collapse ordinary web asset paths", () => {
-    expect(
-      browserExportLogicalDocumentKey("https://example.test/assets/report-a/index.html"),
-    ).not.toBe(browserExportLogicalDocumentKey("https://example.test/assets/report-b/index.html"));
-  });
-
   it("uses tracked source identity instead of a renewable local URL", () => {
     const first = {
       _tag: "environment-html" as const,

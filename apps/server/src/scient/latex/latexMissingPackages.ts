@@ -4,6 +4,8 @@
  * installation itself.
  */
 
+import { PACKAGE_NAME_PATTERN } from "./latexPreamble.ts";
+
 /**
  * A preamble that goes wrong early can report failures for the rest of the
  * document, and an install round is a subprocess per run, so the list a caller
@@ -33,8 +35,6 @@ const MISSING_INPUT_PATTERNS: ReadonlyArray<RegExp> = [
 
 /** Files a repository can supply. Everything else belongs to the author. */
 const PACKAGE_EXTENSIONS: ReadonlySet<string> = new Set([".sty", ".cls"]);
-/** What a CTAN package may be called; anything else is not asked for. */
-const PACKAGE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 function normalizeMissingInput(raw: string): string | null {
   const name = raw.trim().replaceAll("\\", "/").replace(/^\.\//u, "");

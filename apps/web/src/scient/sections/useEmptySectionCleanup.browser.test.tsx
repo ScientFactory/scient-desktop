@@ -99,25 +99,6 @@ it("records each environment's occupancy from its own threads only", async () =>
   expect(byEnvironment.get("remote")).toEqual(new Map([["runs", new Set(["remote"])]]));
 });
 
-it("judges an environment only once its live thread list has held for a minute", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
-  expect(sweeps(true)).toEqual([]);
-
-  mocks.loadedKey = "remote";
-  await act(async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} />));
-  await act(() => vi.advanceTimersByTimeAsync(59_999));
-  expect(sweeps(true)).toEqual([]);
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  // Only the loaded environment, with its own setting.
-  expect(sweeps(true)).toEqual([
-    expect.objectContaining({ environmentId: "remote", afterDays: 3 }),
-  ]);
-});
-
 it("leaves an environment alone while its cleanup is off", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

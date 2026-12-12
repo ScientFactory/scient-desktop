@@ -18,11 +18,7 @@ import { useSettingsServerActions } from "./extensionActions";
 import { ActionFeedback, hasFeedback, ItemMenu } from "./ExtensionItems";
 import { ActionError } from "./ExtensionsFeedback";
 import { ExtensionRow } from "./ExtensionRow";
-import {
-  canEditSettingsServer,
-  editedServerTransport,
-  serverTransportText,
-} from "./extensionsView";
+import { editedServerTransport, serverTransportText } from "./extensionsView";
 
 /** An MCP server from this environment's settings, which agents receive without a connector. */
 export function SettingsServerItem({
@@ -33,7 +29,7 @@ export function SettingsServerItem({
 }: {
   readonly name: string;
   readonly server: McpServerConfig;
-  /** Its form is open, and shows its errors. */
+  /** Its one-line form is open, and shows its errors. */
   readonly editing: boolean;
   readonly onEdit: () => void;
 }) {
@@ -66,11 +62,9 @@ export function SettingsServerItem({
             >
               {server.enabled ? gt`Turn off` : gt`Turn on`}
             </MenuItem>
-            {canEditSettingsServer(server) ? (
-              <MenuItem disabled={actions.locked} onClick={onEdit}>
-                <T>Edit</T>
-              </MenuItem>
-            ) : null}
+            <MenuItem disabled={actions.locked} onClick={onEdit}>
+              <T>Edit</T>
+            </MenuItem>
             <MenuSeparator />
             <MenuItem
               variant="destructive"

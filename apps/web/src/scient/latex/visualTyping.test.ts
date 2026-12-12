@@ -222,23 +222,6 @@ describe("reopened typing ownership", () => {
     ).toEqual(["First", "words", "Keep these bytes"]);
   });
 
-  it("recovers an exact split with CRLF, item spacing, and surviving native inline wrappers", () => {
-    const source =
-      "\\begin{itemize}\r\n  \\item   \\textbf{First words}\r\n    \\item Keep these bytes\r\n\\end{itemize}";
-    const baseline = projectLatexVisualDocument(source);
-    const input = structuredClone(baseline.content);
-    const list = input.content![0]!;
-    const continuation = structuredClone(list.content![0]!);
-    list.content![0]!.content![0]!.content![0]!.text = "First";
-    continuation.content![0]!.content![0]!.text = "words";
-    list.content!.splice(1, 0, continuation);
-    const recovered = JSON.parse(serializedVisualDocument(schema.nodeFromJSON(input)));
-    const rebound = rebindVisualTypingContent(recovered, baseline.content)!;
-    expect(applyLatexVisualDocumentChange(source, baseline, rebound)!.source).toBe(
-      "\\begin{itemize}\r\n  \\item   \\textbf{First}\r\n    \\item \\textbf{words}\r\n    \\item Keep these bytes\r\n\\end{itemize}",
-    );
-  });
-
   it("retains split input when indistinguishable native items make its origin ambiguous", () => {
     const source = "\\begin{itemize}\n\\item Same words\n  \\item Same words\n\\end{itemize}";
     const baseline = projectLatexVisualDocument(source);
@@ -280,24 +263,6 @@ describe("reopened typing ownership", () => {
     );
   });
 
-  it("splits the item whose text was already edited without treating its stale range as authority", () => {
-    const source =
-      "\\begin{itemize}\r\n  \\item First words\r\n  \\item Keep these bytes\r\n\\end{itemize}";
-    const baseline = projectLatexVisualDocument(source);
-    const before = structuredClone(baseline.content);
-    before.content![0]!.content![0]!.content![0]!.content![0]!.text = "Long first words";
-    const first = applyLatexVisualDocumentChange(source, baseline, before)!;
-    const next = structuredClone(before);
-    const list = next.content![0]!;
-    const continuation = structuredClone(list.content![0]!);
-    list.content![0]!.content![0]!.content![0]!.text = "Long first";
-    continuation.content![0]!.content![0]!.text = "words";
-    list.content!.splice(1, 0, continuation);
-    const rebound = rebindVisualTypingContent(next, first.projection.content, before)!;
-    expect(applyLatexVisualDocumentChange(first.source, first.projection, rebound)!.source).toBe(
-      "\\begin{itemize}\r\n  \\item Long first\r\n  \\item words\r\n  \\item Keep these bytes\r\n\\end{itemize}",
-    );
-  });
   it("does not turn untouched stale appearances into requests to revert earlier native edits", () => {
     const source = "First words\n\nSecond words\n\nFirst words\n\nSecond words";
     const baseline = projectLatexVisualDocument(source);

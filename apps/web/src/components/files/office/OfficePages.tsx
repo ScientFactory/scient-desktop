@@ -72,7 +72,9 @@ export function OfficePages(props: {
     if (!root || !row || !anchor.current) return;
     root.scrollTop =
       row.offsetTop + anchor.current.fraction * row.offsetHeight - root.clientHeight / 2;
-    root.scrollLeft = (root.scrollWidth - root.clientWidth) / 2;
+    // Right to left, scrollLeft starts at 0 on the right and goes negative.
+    const middle = (root.scrollWidth - root.clientWidth) / 2;
+    root.scrollLeft = root.matches(":dir(rtl)") ? -middle : middle;
   }, [zoom]);
   // And reports where the reader is, which a file reopens at.
   const reportPlace = () => {
@@ -176,10 +178,11 @@ export function OfficePages(props: {
   return (
     <div
       ref={scroller}
-      className="relative min-h-0 flex-1 overflow-auto bg-muted/60 outline-none"
+      tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
+      className="relative min-h-0 flex-1 overflow-auto bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       data-office-pages
       // SCIENT-FORK:START — the reader moving cancels a jump still waiting for its pages.
-      tabIndex={-1}
       onPointerDown={stopPending}
       onWheel={stopPending}
       onKeyDown={(event) => {

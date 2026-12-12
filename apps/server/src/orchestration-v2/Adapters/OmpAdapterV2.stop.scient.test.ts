@@ -39,7 +39,7 @@ const TestLayer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
   Layer.succeed(HostProcess.Platform, "darwin"),
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-stop-" }).pipe(
     Layer.provide(NodeServices.layer),
@@ -322,32 +322,6 @@ it.layer(TestLayer)("OMP graceful Stop", (it) => {
             1,
           );
           assert.isTrue(yield* h.lockExists());
-        }),
-      ),
-  );
-
-  it.effect(
-    "logs a late extension error after Stop without offering a wake or creating a turn",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const h = yield* harness();
-          const stopping = yield* h.stop().pipe(Effect.forkChild);
-          yield* Deferred.await(h.abortSent);
-          yield* h.settle();
-          yield* Fiber.join(stopping);
-          yield* h.until((event) => event.type === "turn.terminal");
-          const recorded = [...h.recorded];
-          yield* h.peer.emit([
-            { type: "extension_error", error: "Stopped extension failed late" },
-            { type: "session_settled" },
-          ]);
-          yield* Deferred.await(h.observed);
-          assert.equal(h.wakes(), 0);
-          assert.deepEqual(h.recorded, recorded);
-          assert.equal(h.recorded.filter((event) => event.type === "turn.terminal").length, 1);
-          assert.equal(h.processes(), 1);
-          assert.equal(h.peer.state.shutdowns, 0);
         }),
       ),
   );

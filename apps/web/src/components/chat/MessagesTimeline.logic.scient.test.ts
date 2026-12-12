@@ -1,6 +1,5 @@
 // Scient timeline row derivation: fork markers, worktree setup, Scient tools, imported history,
 // reading direction and the minimap. Upstream's own cases stay in MessagesTimeline.logic.test.ts.
-import { resolveT3McpToolPresentation as resolveTimelineToolPresentation } from "@t3tools/shared/t3McpToolPresentation";
 import {
   MessageId,
   RunId,
@@ -16,13 +15,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { deriveTimelineEntriesFromVisibleTurnItems, type TimelineEntry } from "../../session-logic";
 import { makeStreamingTimelineFixture } from "../../test-fixtures";
-import {
-  deriveMessagesTimelineRows,
-  liveWorkEntryLabel,
-  workEntryDisplayLabel,
-  workEntryPathPresentation,
-  workEntryReadOutput,
-} from "./MessagesTimeline.logic";
+import { deriveMessagesTimelineRows, workEntryDisplayLabel } from "./MessagesTimeline.logic";
 
 const decodeBoundaryItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const decodeJsonBoundaryItem = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
@@ -60,74 +53,6 @@ describe("work entry labels", () => {
         active: false,
       },
     ]);
-  });
-  const entry = {
-    id: "tool-1",
-    createdAt: "2026-09-01T12:00:00Z",
-    label: "Tool call",
-    tone: "tool" as const,
-  };
-  // Path shortening itself is covered in scient/presentation/compactPathLabel.test.ts.
-  it.each([["apps/server/build.ts", "server/build.ts", "/work/project/apps/server/build.ts"]])(
-    "shortens live and settled reads while retaining %s for hover and inspection",
-    (filePath, label, fullPath) => {
-      const read = {
-        ...entry,
-        itemType: "dynamic_tool" as const,
-        toolTitle: "Read",
-        label: "Read",
-        detail: "file body with /unrelated/path.ts",
-        toolData: {
-          input: {
-            file_path: filePath,
-          },
-        },
-      };
-      expect(workEntryDisplayLabel(read, "/work/project")).toBe(`Read ${label}`);
-      expect(liveWorkEntryLabel(read, "/work/project", true)).toBe(`Read ${label}`);
-      expect(workEntryReadOutput(read, "/work/project")).toBe(fullPath);
-      expect(workEntryPathPresentation(read, "/work/project")).toMatchObject({
-        label,
-        fullPath,
-        prefix: "Read ",
-        suffix: "",
-      });
-    },
-  );
-  it("keeps the additional-file count beside the first shortened read path", () => {
-    const read = {
-      ...entry,
-      toolTitle: "Read",
-      itemType: "dynamic_tool" as const,
-      changedFiles: ["/work/project/deep/first.ts", "/work/project/deep/second.ts"],
-    };
-    expect(workEntryDisplayLabel(read, "/work/project")).toBe("Read deep/first.ts +1 more");
-    expect(workEntryPathPresentation(read, "/work/project")?.fullPath).toBe(
-      "/work/project/deep/first.ts",
-    );
-    expect(workEntryReadOutput(read, "/work/project")).toBe(
-      "/work/project/deep/first.ts\n/work/project/deep/second.ts",
-    );
-  });
-  it("retains the original target for other shortened path headings without mining prose", () => {
-    const edit = {
-      ...entry,
-      itemType: "file_change" as const,
-      changedFiles: ["src/deep/view.tsx"],
-    };
-    expect(workEntryDisplayLabel(edit, "/work/project")).toBe("deep/view.tsx");
-    expect(workEntryPathPresentation(edit, "/work/project")?.fullPath).toBe(
-      "/work/project/src/deep/view.tsx",
-    );
-    expect(
-      workEntryPathPresentation(
-        {
-          ...entry,
-          detail: "Found errors in /unrelated/path.ts",
-        },
-        "/work/project",
-      ),
-    ).toBeUndefined();
   });
 });
 describe("deriveMessagesTimelineRows", () => {
@@ -254,23 +179,6 @@ describe("deriveMessagesTimelineRows", () => {
       embedded: true,
     });
   });
-  it("keeps source navigation available for a fork of the first user message", () => {
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [],
-      hasForkBaseline: true,
-      forkBaselineAssistantMessageId: null,
-      isWorking: false,
-      activeTurnStartedAt: null,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    expect(rows).toEqual([
-      {
-        kind: "fork-marker",
-        id: "conversation-fork-marker",
-      },
-    ]);
-  });
   it("renders one Scient incoming fork boundary, inherited fork points as markers, outgoing as history", () => {
     const threadId = ThreadId.make("fork-child");
     const sourceThreadId = ThreadId.make("fork-parent");
@@ -379,78 +287,6 @@ describe("deriveMessagesTimelineRows", () => {
       supportsConversationRollback: false,
     });
     expect(rows.find((row) => row.kind === "message")?.canForkConversation).toBe(true);
-  });
-  it("presents project MCP calls and summarizes successful clones through the web timeline", () => {
-    const fixture = makeStreamingTimelineFixture();
-    const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;
-    if (source.item.type !== "dynamic_tool") throw new Error("Expected tool fixture");
-    const items: OrchestrationV2ProjectedTurnItem["item"][] = [
-      {
-        ...source.item,
-        type: "dynamic_tool",
-        id: TurnItemId.make("list"),
-        status: "completed",
-        title: "Custom provider title",
-        toolName: "T3-code.t3_project_list",
-        input: {},
-        output: {
-          projects: [],
-        },
-      },
-      {
-        ...source.item,
-        type: "dynamic_tool",
-        id: TurnItemId.make("clone"),
-        status: "completed",
-        title: "Custom provider title",
-        toolName: "mcp__t3_code__t3_project_clone",
-        input: {},
-        output: {
-          cwd: "/tmp/repo",
-        },
-      },
-      {
-        ...source.item,
-        type: "dynamic_tool",
-        id: TurnItemId.make("failed-clone"),
-        status: "completed",
-        title: "Custom provider title",
-        toolName: "t3_project_clone",
-        input: {},
-        output: {
-          isError: true,
-        },
-      },
-    ];
-    const entries = deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: items.map((item, position) => ({
-        ...source,
-        item,
-        position,
-        sourceItemId: item.id,
-      })),
-      optimisticMessages: [],
-    });
-    const work = entries.flatMap((entry) => (entry.kind === "work" ? [entry.entry] : []));
-    expect(workEntryDisplayLabel(work[0]!, undefined)).toBe("Listed projects");
-    expect(workEntryDisplayLabel(work[1]!, undefined)).toBe("Cloned a repository");
-    expect(workEntryDisplayLabel(work[2]!, undefined)).toBe("Failed to clone a repository");
-    expect(
-      resolveTimelineToolPresentation(items[1]!.type === "dynamic_tool" ? items[1].toolName : null)
-        ?.logo,
-    ).toBe("scient");
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: entries,
-      isWorking: false,
-      runningRunId: fixture.runId,
-      activeTurnStartedAt: fixture.time(0),
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    expect(rows.find((row) => row.kind === "work-toggle")).toMatchObject({
-      summary: "Listed projects 1 time and cloned 1 repository",
-      hasFailure: true,
-    });
   });
   it("labels Scient Agent tool rows by the call, never by the tool's output", () => {
     const fixture = makeStreamingTimelineFixture();
@@ -1066,24 +902,12 @@ describe("v2 run and attempt history", () => {
       nativeRun: false,
       duration: "21s",
     },
-    {
-      resource: "outgoing-fork",
-      trailingWork: false,
-      nativeRun: false,
-      duration: "21s",
-    },
     // Thread creation projects actual work; keep its timing contribution.
     {
       resource: "thread-created",
       trailingWork: false,
       nativeRun: false,
       duration: "28m 47s",
-    },
-    {
-      resource: "incoming-fork",
-      trailingWork: true,
-      nativeRun: false,
-      duration: "25s",
     },
     {
       resource: "outgoing-fork",

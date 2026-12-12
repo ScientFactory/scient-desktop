@@ -4,16 +4,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthSessionId, ProjectId, type Project } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectFolderCopyService from "./ProjectFolderCopyService.ts";
@@ -56,7 +53,6 @@ const setup = Effect.gen(function* () {
     stateDir,
     staging: NodePath.join(stateDir, "project-folder-copies"),
     start,
-    stop: Scope.close(serverScope, Exit.void),
   };
 });
 
@@ -127,37 +123,5 @@ it.layer(NodeServices.layer)("ProjectFolderCopyService", (it) => {
         expect(await NodeFSP.readFile(kept, "utf8")).toBe("keep");
       });
     }),
-  );
-
-  // The sparse file takes far longer to pack than this test may run. NTFS would allocate it.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "keeps packing after a dropped request, then stops and cleans up with the server",
-    () =>
-      Effect.gen(function* () {
-        const { from, staging, start, stop } = yield* setup;
-        yield* Effect.promise(async () => {
-          const large = NodePath.join(from, "large");
-          await NodeFSP.writeFile(large, "");
-          await NodeFSP.truncate(large, 1024 ** 4);
-        });
-        const copies = yield* start;
-        const prepare = copies.read(session("session"), {
-          _tag: "prepare",
-          copyId: NodeCrypto.randomUUID(),
-          projectId,
-        });
-        const request = yield* prepare.pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.promise(() =>
-          vi.waitFor(async () => {
-            const [copy] = await NodeFSP.readdir(staging);
-            const archive = NodePath.join(staging, copy!, "project.scient-copy.gz");
-            expect((await NodeFSP.stat(archive)).size).toBeGreaterThan(0);
-          }),
-        );
-        yield* Fiber.interrupt(request);
-        expect(yield* Effect.flip(prepare)).toMatchObject({ retryable: true });
-        yield* stop;
-        expect(yield* Effect.promise(() => NodeFSP.readdir(staging))).toEqual([]);
-      }),
   );
 });

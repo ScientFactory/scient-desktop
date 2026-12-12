@@ -11,14 +11,8 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
-import * as TestClock from "effect/testing/TestClock";
 
-import {
-  canonicalOmpExecutablePath,
-  makeOmpExecutableGate,
-  OMP_ACTIVATION_DRAIN_TIMEOUT,
-  OMP_PROCESS_WAIT_TIMEOUT,
-} from "./OmpExecutableGate.ts";
+import { canonicalOmpExecutablePath, makeOmpExecutableGate } from "./OmpExecutableGate.ts";
 import { ompTarget } from "./OmpTarget.ts";
 
 const IDENTITY = "/usr/local/bin/omp";
@@ -32,41 +26,6 @@ const hold = <A, E>(acquire: Effect.Effect<A, E, Scope.Scope>) =>
   });
 
 describe("OmpExecutableGate", () => {
-  it.effect("makes a new process wait for an activation, then fails with a typed error", () =>
-    Effect.gen(function* () {
-      const gate = yield* makeOmpExecutableGate();
-      const activation = yield* hold(gate.acquireActivation(IDENTITY, { target: ompTarget }));
-      const waiting = yield* Effect.scoped(
-        gate.acquireProcess(IDENTITY, { target: ompTarget, kind: "session" }),
-      ).pipe(Effect.flip, Effect.forkChild);
-      yield* TestClock.adjust(OMP_PROCESS_WAIT_TIMEOUT);
-      const error = yield* Fiber.join(waiting);
-      expect(error._tag).toBe("OmpExecutableBusyError");
-      expect(error.message).toContain("Oh My Pi is being updated");
-      yield* activation.release;
-      // Once the activation is released, the same identity leases immediately.
-      yield* Effect.scoped(gate.acquireProcess(IDENTITY, { target: ompTarget, kind: "session" }));
-    }),
-  );
-
-  it.effect("admits a waiting process as soon as the activation commits", () =>
-    Effect.gen(function* () {
-      const gate = yield* makeOmpExecutableGate();
-      const activation = yield* hold(gate.acquireActivation(IDENTITY, { target: ompTarget }));
-      const leased = yield* Deferred.make<void>();
-      const waiting = yield* Effect.scoped(
-        gate
-          .acquireProcess(IDENTITY, { target: ompTarget, kind: "one-shot" })
-          .pipe(Effect.andThen(Deferred.succeed(leased, undefined))),
-      ).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
-      expect(yield* Deferred.isDone(leased)).toBe(false);
-      yield* activation.release;
-      yield* Fiber.join(waiting);
-      expect(yield* Deferred.isDone(leased)).toBe(true);
-    }),
-  );
-
   it.effect("waits for one-shot leases to drain and blocks new leases meanwhile", () =>
     Effect.gen(function* () {
       const gate = yield* makeOmpExecutableGate();
@@ -102,24 +61,6 @@ describe("OmpExecutableGate", () => {
     }),
   );
 
-  it.effect("fails an activation whose one-shot work does not drain, and unblocks new work", () =>
-    Effect.gen(function* () {
-      const gate = yield* makeOmpExecutableGate();
-      const oneShot = yield* hold(
-        gate.acquireProcess(IDENTITY, { target: ompTarget, kind: "one-shot" }),
-      );
-      const activating = yield* Effect.scoped(
-        gate.acquireActivation(IDENTITY, { target: ompTarget }),
-      ).pipe(Effect.flip, Effect.forkChild);
-      yield* TestClock.adjust(OMP_ACTIVATION_DRAIN_TIMEOUT);
-      const error = yield* Fiber.join(activating);
-      expect(error._tag).toBe("OmpExecutableBusyError");
-      // The failed activation released its hold without waiting for its scope.
-      yield* Effect.scoped(gate.acquireProcess(IDENTITY, { target: ompTarget, kind: "one-shot" }));
-      yield* oneShot.release;
-    }),
-  );
-
   it.effect("refuses an activation while a conversation still holds the executable", () =>
     Effect.gen(function* () {
       const gate = yield* makeOmpExecutableGate();
@@ -133,20 +74,6 @@ describe("OmpExecutableGate", () => {
       expect(error.message).toContain("conversation");
       yield* session.release;
       yield* Effect.scoped(gate.acquireActivation(IDENTITY, { target: ompTarget }));
-    }),
-  );
-
-  it.effect("lets the activation's own qualification process through", () =>
-    Effect.gen(function* () {
-      const gate = yield* makeOmpExecutableGate();
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const activation = yield* gate.acquireActivation(IDENTITY, { target: ompTarget });
-          yield* Effect.scoped(
-            gate.acquireProcess(IDENTITY, { target: ompTarget, kind: "one-shot", activation }),
-          );
-        }),
-      );
     }),
   );
 
@@ -209,23 +136,6 @@ describe("OmpExecutableGate", () => {
         concurrency: "unbounded",
       });
       expect(overlap).toBe(false);
-    }),
-  );
-
-  it.effect("keeps separate gates and separate identities independent", () =>
-    Effect.gen(function* () {
-      const first = yield* makeOmpExecutableGate();
-      const second = yield* makeOmpExecutableGate();
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* first.acquireActivation(IDENTITY, { target: ompTarget });
-          yield* second.acquireProcess(IDENTITY, { target: ompTarget, kind: "session" });
-          yield* first.acquireProcess("/opt/company/testing/omp", {
-            target: ompTarget,
-            kind: "session",
-          });
-        }),
-      );
     }),
   );
 

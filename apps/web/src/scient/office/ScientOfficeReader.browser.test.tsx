@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   ThreadId,
@@ -10,7 +11,8 @@ import { expect, it, vi } from "vite-plus/test";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { ComposerHandleContext } from "~/composerHandleContext";
-import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { act, fakeTimers, render } from "../../../test/render";
 import { OfficeFileContext, openOfficeCitation } from "./officeQuote";
 import { ScientOfficeReader, type OfficeReaderDocument } from "./ScientOfficeReader";
 import "~/index.css";
@@ -30,97 +32,6 @@ function fakeDocument(): OfficeReaderDocument {
       }),
   };
 }
-
-it("finds across pages, marks each match and moves to the next page that has one", async () => {
-  let releaseWidth: (() => void) | undefined;
-  let measured = false;
-  using _resize = stubGlobal(
-    "ResizeObserver",
-    class extends ResizeObserver {
-      constructor(callback: ResizeObserverCallback) {
-        super((entries, observer) => {
-          const held = entries.filter((entry) => entry.target.hasAttribute("data-office-pages"));
-          if (measured || held.length === 0) callback(entries, observer);
-          else {
-            releaseWidth = () => {
-              measured = true;
-              callback(held, observer);
-            };
-            callback(
-              entries.filter((entry) => !held.includes(entry)),
-              observer,
-            );
-          }
-        });
-      }
-    },
-  );
-  const scrollRef = createRef<(index: number, y?: number) => void>();
-  await using _screen = await render(
-    <div style={{ display: "flex", height: 600, width: 700 }}>
-      <ScientOfficeReader
-        document={fakeDocument()}
-        scrollRef={scrollRef}
-        overlay={(index) => (
-          <div className="absolute inset-0 text-[20px]">
-            {/* A header Word's find does not count: marked, but never the match find stands on. */}
-            <span data-office-aside>Study header</span>
-            <br />
-            <span>{texts[index]}</span>
-          </div>
-        )}
-        onError={(error) => {
-          throw error;
-        }}
-      />
-    </div>,
-    { router: false },
-  );
-  await page.getByRole("textbox", { name: "Search document" }).fill("study");
-  await expect.element(page.getByText("1/3")).toBeVisible();
-  await vi.waitFor(() => expect(releaseWidth).toBeDefined());
-  await act(() => releaseWidth!());
-  // Page 2's two body matches and its header's are marked; find stands on the first body one.
-  await vi.waitFor(() => {
-    const marks = document.querySelectorAll('[aria-label="Page 2"] [aria-hidden] > div');
-    expect([...marks].map((mark) => mark.hasAttribute("data-active"))).toEqual([
-      false,
-      true,
-      false,
-    ]);
-  });
-  await expect.element(page.getByLabelText("Page number")).toHaveValue("2");
-  await page.getByRole("button", { name: "Next result" }).click();
-  await page.getByRole("button", { name: "Next result" }).click();
-  await expect.element(page.getByText("3/3")).toBeVisible();
-  await expect.element(page.getByLabelText("Page number")).toHaveValue("3");
-});
-
-it("zooms by steps, fits the width and shows a sidebar of pages", async () => {
-  await using _screen = await render(
-    <div style={{ display: "flex", height: 600, width: 700 }}>
-      <ScientOfficeReader
-        document={fakeDocument()}
-        scrollRef={createRef()}
-        onError={(error) => {
-          throw error;
-        }}
-      />
-    </div>,
-    { router: false },
-  );
-  // A page narrower than the view shows at its own size until the reader zooms.
-  await expect.element(page.getByRole("button", { name: /^Fit width, zoom 100%/ })).toBeVisible();
-  await page.getByRole("button", { name: /^Zoom in/ }).click();
-  await expect.element(page.getByRole("button", { name: /^Fit width, zoom 105%/ })).toBeVisible();
-  // Fit width fills the 700px view less its margins (and a scrollbar, where one takes room).
-  await page.getByRole("button", { name: /^Fit width/ }).click();
-  await expect
-    .element(page.getByRole("button", { name: /^Fit width, zoom 1[56]\d%/ }))
-    .toBeVisible();
-  await page.getByRole("button", { name: "Show document sidebar" }).click();
-  await expect.element(page.getByRole("button", { name: "Go to page 3" })).toBeVisible();
-});
 
 it("quotes selected text with its page, and shows a quote opened from the chat on its page", async () => {
   const citeText = vi.fn<(citation: ComposerCitation) => boolean>(() => true);
@@ -184,6 +95,95 @@ it("quotes selected text with its page, and shows a quote opened from the chat o
     expect(document.querySelectorAll('[data-office-page="3"] [data-active]')).toHaveLength(1),
   );
   await expect.element(page.getByLabelText("Page number")).toHaveValue("3");
+});
+
+it("quotes a Hebrew passage across lines of a chat attachment and reopens the attachment at it", async () => {
+  const lines = [
+    ["מכתב נלווה", "לכבוד ועדת ההיגוי"],
+    ["השפעת השינה על הזיכרון", "נבדקה בקרב סטודנטים בשנה הראשונה"],
+    ["תוצאות המחקר", "השינה שיפרה את הזכירה"],
+  ];
+  const citeText = vi.fn<(citation: ComposerCitation) => boolean>(() => true);
+  const composerRef = { current: { citeText } as unknown as ChatComposerHandle };
+  const thread = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread") };
+  const attachment = {
+    id: "hebrew-attachment",
+    name: "סיכום מחקר.docx",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    sizeBytes: 4096,
+  };
+  await using _screen = await render(
+    <ComposerHandleContext value={composerRef as RefObject<ChatComposerHandle | null>}>
+      <OfficeFileContext value={{ citeThread: thread, attachment }}>
+        <div style={{ display: "flex", height: 600, width: 700 }}>
+          <ScientOfficeReader
+            document={{
+              ...fakeDocument(),
+              find: async (query) =>
+                lines.flatMap((page, index) => {
+                  const count = page.join("\n").split(query).length - 1;
+                  return count ? [{ index, count }] : [];
+                }),
+            }}
+            scrollRef={createRef()}
+            // As Word's text layer: each line a right-to-left span, broken by a line break.
+            overlay={(index) => (
+              <div className="absolute inset-0 select-text whitespace-pre text-[20px]">
+                <span dir="rtl">{lines[index]![0]}</span>
+                <br />
+                <span dir="rtl">{lines[index]![1]}</span>
+              </div>
+            )}
+            onError={(error) => {
+              throw error;
+            }}
+          />
+        </div>
+      </OfficeFileContext>
+    </ComposerHandleContext>,
+    { router: false },
+  );
+  const [first, second] = await vi.waitFor(() => {
+    const spans = [...document.querySelectorAll('[data-office-page="2"] span[dir="rtl"]')];
+    expect(spans).toHaveLength(2);
+    return spans;
+  });
+  // From "השינה" in the title to "בקרב" on the next line.
+  const range = document.createRange();
+  range.setStart(first!.firstChild!, 6);
+  range.setEnd(second!.firstChild!, 10);
+  const box = range.getBoundingClientRect();
+  const at = { clientX: box.left + 2, clientY: box.bottom - 2, button: 0, isPrimary: true };
+  await act(async () => {
+    first!.dispatchEvent(new PointerEvent("pointerdown", { ...at, bubbles: true }));
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    window.dispatchEvent(new PointerEvent("pointerup", at));
+    window.dispatchEvent(new MouseEvent("mouseup", { ...at, detail: 1 }));
+  });
+  await page.getByRole("button", { name: "Ask in chat", exact: true }).click();
+  expect(citeText).toHaveBeenCalledOnce();
+  const quote = citeText.mock.calls[0]![0] as OfficeCitation;
+  expect(quote).toEqual({
+    kind: "office",
+    version: 1,
+    environmentId: thread.environmentId,
+    threadId: thread.threadId,
+    attachment,
+    unit: "page",
+    page: 2,
+    text: "השינה על הזיכרון\nנבדקה בקרב",
+    prefix: expect.any(String),
+    suffix: expect.any(String),
+  });
+
+  await act(() => openOfficeCitation(quote, "/project", (_surface, run) => run()));
+  const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(thread)];
+  expect(panel?.activeSurfaceId).toBe("attachment:hebrew-attachment");
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll('[data-office-page="2"] [data-active]')).toHaveLength(1),
+  );
+  await expect.element(page.getByLabelText("Page number")).toHaveValue("2");
 });
 
 // regression: leaving a Word file and coming back opened it at its first page, at the default zoom.

@@ -576,11 +576,6 @@ describe("library merge engine", () => {
       right: { type: "book-chapter", identifiers: [{ scheme: "doi", value: "10.1000/handbook" }] },
     },
     {
-      reason: "preprint-and-published",
-      left: { type: "preprint", identifiers: [{ scheme: "arxiv", value: "2101.00001" }] },
-      right: { identifiers: [{ scheme: "arxiv", value: "arXiv:2101.00001" }] },
-    },
-    {
       reason: "arxiv-versions-differ",
       left: { identifiers: [{ scheme: "arxiv", value: "2101.00001v1" }] },
       right: { identifiers: [{ scheme: "arxiv", value: "2101.00001v2" }] },

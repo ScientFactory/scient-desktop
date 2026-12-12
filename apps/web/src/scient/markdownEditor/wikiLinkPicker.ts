@@ -6,7 +6,7 @@ import {
 } from "@t3tools/shared/searchRanking";
 import * as Schema from "effect/Schema";
 
-import { isScientMarkdownDocumentPath } from "./markdownDocumentPaths";
+import { canonicalRelativePath, isScientMarkdownDocumentPath } from "./markdownDocumentPaths";
 
 export const WIKI_LINK_RECENT_LIMIT = 6;
 const WIKI_LINK_PICKER_RESULT_LIMIT = 50;
@@ -31,18 +31,9 @@ export function wikiLinkRecentsStorageKey(environmentId: string, cwd: string): s
 }
 
 function normalizeProjectMarkdownPath(path: string): string | null {
-  const normalized = path.replaceAll("\\", "/").replace(/^\.\//u, "");
-  const segments = normalized.split("/");
-  if (
-    normalized.length === 0 ||
-    normalized.length > 512 ||
-    normalized.startsWith("/") ||
-    segments.some((segment) => segment.length === 0 || segment === "." || segment === "..") ||
-    !isScientMarkdownDocumentPath(normalized)
-  ) {
-    return null;
-  }
-  return normalized;
+  const normalized = canonicalRelativePath(path);
+  if (normalized === null || normalized.length > 512) return null;
+  return isScientMarkdownDocumentPath(normalized) ? normalized : null;
 }
 
 /** Promote one successfully linked project file into a bounded MRU list. */

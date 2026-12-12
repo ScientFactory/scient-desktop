@@ -17,18 +17,9 @@ import {
   undoEnvironmentOverleafSend,
   listEnvironmentOverleafUndoableSends,
 } from "@t3tools/client-runtime/state/scient-overleaf";
-import type {
-  EnvironmentId,
-  ScientOverleafConnectionRequest,
-  ScientOverleafConnectRequest,
-  ScientOverleafDisconnectRequest,
-  ScientOverleafDiffRequest,
-  ScientOverleafPreviewRequest,
-  ScientOverleafRestoreRequest,
-  ScientOverleafSyncRequest,
-  ScientOverleafSetAsideRequest,
-  ScientOverleafUndoRequest,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
+import type * as Effect from "effect/Effect";
+import type * as ManagedRuntime from "effect/ManagedRuntime";
 
 import { runtime } from "../../lib/runtime";
 import { randomUUID } from "../../lib/utils";
@@ -77,122 +68,33 @@ export async function listOverleafConnections(environmentId: EnvironmentId, work
   );
 }
 
-export async function setAsideUnreadableOverleafRecord(
-  environmentId: EnvironmentId,
-  request: ScientOverleafSetAsideRequest,
-) {
-  return runtime.runPromise(
-    setAsideEnvironmentOverleafUnreadable({ prepared: prepared(environmentId), request }),
-  );
-}
+/** One server operation that takes a request, run on the web runtime. */
+const withRequest =
+  <Q, A, E>(
+    operation: (input: {
+      readonly prepared: ReturnType<typeof prepared>;
+      readonly request: Q;
+    }) => Effect.Effect<A, E, ManagedRuntime.ManagedRuntime.Services<typeof runtime>>,
+  ) =>
+  async (environmentId: EnvironmentId, request: Q): Promise<A> =>
+    runtime.runPromise(operation({ prepared: prepared(environmentId), request }));
 
-export async function connectOverleaf(
-  environmentId: EnvironmentId,
-  request: ScientOverleafConnectRequest,
-) {
-  return runtime.runPromise(
-    connectEnvironmentOverleaf({ prepared: prepared(environmentId), request }),
-  );
-}
-
-export async function readOverleafStatus(
-  environmentId: EnvironmentId,
-  request: ScientOverleafConnectionRequest,
-) {
-  return runtime.runPromise(
-    getEnvironmentOverleafStatus({ prepared: prepared(environmentId), request }),
-  );
-}
-
-export async function readOverleafRemoteState(
-  environmentId: EnvironmentId,
-  request: ScientOverleafConnectionRequest,
-) {
-  return runtime.runPromise(
-    getEnvironmentOverleafRemoteState({ prepared: prepared(environmentId), request }),
-  );
-}
-
-export async function previewOverleaf(
-  environmentId: EnvironmentId,
-  request: ScientOverleafPreviewRequest,
-) {
-  return runtime.runPromise(
-    previewEnvironmentOverleaf({ prepared: prepared(environmentId), request }),
-  );
-}
-
-export async function syncOverleaf(
-  environmentId: EnvironmentId,
-  request: ScientOverleafSyncRequest,
-) {
-  return runtime.runPromise(
-    syncEnvironmentOverleaf({ prepared: prepared(environmentId), request }),
-  );
-}
-
-export async function listOverleafKeptCopies(
-  environmentId: EnvironmentId,
-  request: ScientOverleafConnectionRequest,
-) {
-  return runtime.runPromise(
-    listEnvironmentOverleafKeptCopies({ prepared: prepared(environmentId), request }),
-  );
-}
-
-export async function restoreOverleafKeptCopy(
-  environmentId: EnvironmentId,
-  request: ScientOverleafRestoreRequest,
-) {
-  return runtime.runPromise(
-    restoreEnvironmentOverleafKeptCopy({ prepared: prepared(environmentId), request }),
-  );
-}
+export const setAsideUnreadableOverleafRecord = withRequest(setAsideEnvironmentOverleafUnreadable);
+export const connectOverleaf = withRequest(connectEnvironmentOverleaf);
+export const readOverleafStatus = withRequest(getEnvironmentOverleafStatus);
+export const readOverleafRemoteState = withRequest(getEnvironmentOverleafRemoteState);
+export const previewOverleaf = withRequest(previewEnvironmentOverleaf);
+export const syncOverleaf = withRequest(syncEnvironmentOverleaf);
+export const listOverleafKeptCopies = withRequest(listEnvironmentOverleafKeptCopies);
+export const restoreOverleafKeptCopy = withRequest(restoreEnvironmentOverleafKeptCopy);
 
 /** The sends Undo can put back, newest first, with what each changed on Overleaf. */
-export async function listOverleafUndoableSends(
-  environmentId: EnvironmentId,
-  request: ScientOverleafConnectionRequest,
-) {
-  return runtime.runPromise(
-    listEnvironmentOverleafUndoableSends({ prepared: prepared(environmentId), request }),
-  );
-}
+export const listOverleafUndoableSends = withRequest(listEnvironmentOverleafUndoableSends);
 
 /** Puts back what Overleaf had before one send, then syncs. */
-export async function undoOverleafSend(
-  environmentId: EnvironmentId,
-  request: ScientOverleafUndoRequest,
-) {
-  return runtime.runPromise(
-    undoEnvironmentOverleafSend({ prepared: prepared(environmentId), request }),
-  );
-}
-
-export async function disconnectOverleaf(
-  environmentId: EnvironmentId,
-  request: ScientOverleafDisconnectRequest,
-) {
-  return runtime.runPromise(
-    disconnectEnvironmentOverleaf({ prepared: prepared(environmentId), request }),
-  );
-}
+export const undoOverleafSend = withRequest(undoEnvironmentOverleafSend);
+export const disconnectOverleaf = withRequest(disconnectEnvironmentOverleaf);
 
 /** Asks a running sync to stop at its next stage boundary; never inside an apply or a send. */
-export async function cancelOverleafSync(
-  environmentId: EnvironmentId,
-  request: ScientOverleafConnectionRequest,
-) {
-  return runtime.runPromise(
-    cancelEnvironmentOverleafSync({ prepared: prepared(environmentId), request }),
-  );
-}
-
-export async function readOverleafDiff(
-  environmentId: EnvironmentId,
-  request: ScientOverleafDiffRequest,
-) {
-  return runtime.runPromise(
-    getEnvironmentOverleafDiff({ prepared: prepared(environmentId), request }),
-  );
-}
+export const cancelOverleafSync = withRequest(cancelEnvironmentOverleafSync);
+export const readOverleafDiff = withRequest(getEnvironmentOverleafDiff);

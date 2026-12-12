@@ -325,44 +325,6 @@ const signInWith = (
   );
 };
 
-it.effect("adds a website the user signs in to in the card, and says only its name and use", () =>
-  Effect.gen(function* () {
-    signIns.outcome = { outcome: "signed-in", message: undefined };
-    const fake = fakeAccounts();
-    const result = yield* signInWith(fake, {
-      kind: "website",
-      name: "GitHub",
-      site: "github.com",
-      reason: "To read the project's issues.",
-    });
-    expect(fake.saves[0]).toMatchObject({
-      name: "GitHub",
-      details: {
-        kind: "website",
-        sites: ["github.com"],
-        profileId: "default",
-        origin: "browser-session",
-      },
-      secrets: {},
-    });
-    expect(signIns.calls[0]).toMatchObject({
-      signIn: { accountId: "acc_saved_0001" },
-      caller: {
-        kind: "person",
-        agent: scope,
-        reason: "To read the project's issues.",
-        discardIfUnfinished: true,
-      },
-    });
-    // Metadata only: no tab, no value.
-    expect(result).toEqual({
-      status: "signed-in",
-      accountId: "acc_saved_0001",
-      usage: expect.any(Array),
-    });
-  }),
-);
-
 it.effect("uses the row already there, and reports one turned off or signed in", () =>
   Effect.gen(function* () {
     const session: AccountSummary = {

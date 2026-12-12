@@ -31,6 +31,7 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 export function VoiceInputSetup(props: {
   environmentId: EnvironmentId | null;
@@ -144,10 +145,10 @@ export function VoiceInputSetup(props: {
                         aria-valuemin={0}
                         aria-valuemax={100}
                         aria-valuenow={progress ?? undefined}
-                        className="h-1 overflow-hidden rounded-full bg-muted"
+                        className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
                       >
                         <div
-                          className="h-full bg-primary transition-[width] duration-200"
+                          className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
                           style={{ width: `${progress ?? 0}%` }}
                         />
                       </div>
@@ -217,7 +218,7 @@ export function VoiceInputSetup(props: {
                     ) : null}
                     {microphones.map((device) => (
                       <SelectItem key={device.deviceId} value={`device:${device.deviceId}`}>
-                        {device.label}
+                        <span {...ownDirectionProps(device.label)}>{device.label}</span>
                       </SelectItem>
                     ))}
                   </SelectPopup>

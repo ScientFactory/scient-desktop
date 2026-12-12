@@ -142,60 +142,58 @@ it("remaps only retained attachments, including the active preview", () => {
   expect(shared.surfaces).toEqual([source.surfaces[0]]);
 });
 
-it.each(["/origin", "/new-worktree"])(
-  "freezes and independently restores a fork PDF in %s",
-  (destinationRoot) => {
-    const environmentId = EnvironmentId.make(`continuity-${destinationRoot.slice(1)}`);
-    const originRef = scopeThreadRef(environmentId, ThreadId.make("origin"));
-    const forkId = ThreadId.make("fork");
-    const source = (root: string) =>
-      workspacePdfSource({
-        environmentId,
-        workspaceRoot: root,
+it("freezes and independently restores a fork PDF in a new worktree", () => {
+  const destinationRoot = "/new-worktree";
+  const environmentId = EnvironmentId.make("continuity-new-worktree");
+  const originRef = scopeThreadRef(environmentId, ThreadId.make("origin"));
+  const forkId = ThreadId.make("fork");
+  const source = (root: string) =>
+    workspacePdfSource({
+      environmentId,
+      workspaceRoot: root,
+      relativePath: "paper.pdf",
+      fileName: "paper.pdf",
+    });
+  const originKey = pdfReaderSessionDocumentKey(source("/origin"), originRef.threadId);
+  const forkKey = pdfReaderSessionDocumentKey(source(destinationRoot), forkId);
+  const viewport = { page: 3, left: 12, top: 45, scaleValue: "1.25", rotation: 90 as const };
+  vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+  useRightPanelStore.getState().restoreThreadState(originRef, {
+    isOpen: true,
+    activeSurfaceId: "file:paper.pdf",
+    surfaces: [
+      {
+        id: "file:paper.pdf",
+        kind: "file",
         relativePath: "paper.pdf",
-        fileName: "paper.pdf",
-      });
-    const originKey = pdfReaderSessionDocumentKey(source("/origin"), originRef.threadId);
-    const forkKey = pdfReaderSessionDocumentKey(source(destinationRoot), forkId);
-    const viewport = { page: 3, left: 12, top: 45, scaleValue: "1.25", rotation: 90 as const };
-    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
-    useRightPanelStore.getState().restoreThreadState(originRef, {
-      isOpen: true,
-      activeSurfaceId: "file:paper.pdf",
-      surfaces: [
-        {
-          id: "file:paper.pdf",
-          kind: "file",
-          relativePath: "paper.pdf",
-          revealLine: null,
-          revealRequestId: 1,
-        },
-      ],
-    });
-    pdfReaderSessionStore.updateViewport(originKey, viewport);
-    pdfReaderSessionStore.updateSidebar(originKey, "outline");
-    stageForkViewContinuity({
-      originRef,
-      destinationThreadId: forkId,
-      originWorkspaceRoot: "/origin",
-    });
-    pdfReaderSessionStore.updateViewport(originKey, { ...viewport, page: 9 });
-    restoreForkPdfContinuity({
-      environmentId,
-      threadId: forkId,
-      destinationWorkspaceRoot: destinationRoot,
-    });
-    expect(pdfReaderSessionStore.get(forkKey)).toMatchObject({ viewport, sidebar: "outline" });
-    pdfReaderSessionStore.updateViewport(forkKey, { ...viewport, page: 20 });
-    expect(pdfReaderSessionStore.get(originKey).viewport?.page).toBe(9);
-    restoreForkPdfContinuity({
-      environmentId,
-      threadId: forkId,
-      destinationWorkspaceRoot: destinationRoot,
-    });
-    expect(pdfReaderSessionStore.get(forkKey).viewport?.page).toBe(20);
-  },
-);
+        revealLine: null,
+        revealRequestId: 1,
+      },
+    ],
+  });
+  pdfReaderSessionStore.updateViewport(originKey, viewport);
+  pdfReaderSessionStore.updateSidebar(originKey, "outline");
+  stageForkViewContinuity({
+    originRef,
+    destinationThreadId: forkId,
+    originWorkspaceRoot: "/origin",
+  });
+  pdfReaderSessionStore.updateViewport(originKey, { ...viewport, page: 9 });
+  restoreForkPdfContinuity({
+    environmentId,
+    threadId: forkId,
+    destinationWorkspaceRoot: destinationRoot,
+  });
+  expect(pdfReaderSessionStore.get(forkKey)).toMatchObject({ viewport, sidebar: "outline" });
+  pdfReaderSessionStore.updateViewport(forkKey, { ...viewport, page: 20 });
+  expect(pdfReaderSessionStore.get(originKey).viewport?.page).toBe(9);
+  restoreForkPdfContinuity({
+    environmentId,
+    threadId: forkId,
+    destinationWorkspaceRoot: destinationRoot,
+  });
+  expect(pdfReaderSessionStore.get(forkKey).viewport?.page).toBe(20);
+});
 
 it("keeps a fork's PDF positions pending until its folder is known, then only once", () => {
   const environmentId = EnvironmentId.make("continuity-pending");

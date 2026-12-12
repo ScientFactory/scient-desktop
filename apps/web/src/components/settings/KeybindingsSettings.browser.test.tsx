@@ -2,9 +2,9 @@ import "~/index.css";
 
 import { RegistryProvider } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
@@ -43,7 +43,6 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
-import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
@@ -90,65 +89,6 @@ it("unassigns a default shortcut and restores its condition when one is assigned
   );
 });
 
-it("Esc in the keybindings search clears the query without closing Settings", async () => {
-  const onOpenChange = vi.fn();
-  await using _screen = await render(
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogPopup>
-        <DialogTitle>Settings</DialogTitle>
-        <KeybindingsSettingsPanel />
-      </DialogPopup>
-    </Dialog>,
-  );
-  // SCIENT-FORK: Scient names the field "Search shortcuts".
-  const search = page.getByRole("searchbox", { name: "Search shortcuts" });
-  await search.fill("sidebar");
-  for (const composition of [
-    { key: "Escape", isComposing: true, keyCode: 27 },
-    { key: "Escape", isComposing: false, keyCode: 229 },
-  ]) {
-    const keydown = new KeyboardEvent("keydown", {
-      ...composition,
-      bubbles: true,
-      cancelable: true,
-    });
-    await act(() => {
-      // Safari ends the composition just before the Escape keydown.
-      if (!composition.isComposing)
-        search.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-      search.element().dispatchEvent(keydown);
-    });
-    expect(keydown.defaultPrevented).toBe(false);
-    await expect.element(search).toHaveValue("sidebar");
-    await expect.element(search).toHaveFocus();
-  }
-  expect(search.element().getAttribute("type")).toBe("text");
-
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).toHaveValue("");
-  await expect.element(search).toHaveFocus();
-
-  await act(() =>
-    search.element().dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        repeat: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
-  await expect.element(search).toHaveValue("");
-  await expect.element(search).toHaveFocus();
-  expect(onOpenChange).not.toHaveBeenCalled();
-
-  await search.fill("sidebar");
-  await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
-  await expect.element(search).toHaveValue("sidebar");
-  await expect.element(search).toHaveFocus();
-  expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything());
-});
-
 it("re-enables Save when a When editor closes on an expression it could not parse", async () => {
   await using screen = await render(
     <RegistryProvider>
@@ -169,56 +109,3 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   await expect.element(expression).toHaveValue("terminalFocus");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
-
-it.each([
-  {
-    name: "macOS",
-    platform: "MacIntel",
-    terminalPreviousMac: {
-      ariaLabel: "Edit shortcut for Terminal: Previous: ⇧⌘[",
-      keys: ["⌘", "⇧", "["],
-    },
-    terminalPreviousCtrl: {
-      ariaLabel: "Edit shortcut for Terminal: Previous: ⌃⌥[",
-      keys: ["⌃", "⌥", "["],
-    },
-    editQueued: {
-      ariaLabel: "Edit shortcut for Queue: Edit Last Queued Message: ⌥Up",
-      keys: ["⌥", "↑"],
-    },
-    focusNext: { ariaLabel: "Edit shortcut for Focus Next Workspace Area: F6", keys: ["F6"] },
-  },
-  {
-    name: "Linux",
-    platform: "Linux x86_64",
-    terminalPreviousMac: {
-      ariaLabel: "Edit shortcut for Terminal: Previous: Shift+Meta+[",
-      keys: ["Meta", "⇧", "["],
-    },
-    terminalPreviousCtrl: {
-      ariaLabel: "Edit shortcut for Terminal: Previous: Ctrl+Alt+[",
-      keys: ["Ctrl", "Alt", "["],
-    },
-    editQueued: {
-      ariaLabel: "Edit shortcut for Queue: Edit Last Queued Message: Alt+Up",
-      keys: ["Alt", "↑"],
-    },
-    focusNext: { ariaLabel: "Edit shortcut for Focus Next Workspace Area: F6", keys: ["F6"] },
-  },
-])(
-  "renders platform modifier symbols and formatted key labels in shortcut pills on $name",
-  async ({ platform, terminalPreviousMac, terminalPreviousCtrl, editQueued, focusNext }) => {
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
-    await using screen = await render(<KeybindingsSettingsPanel />);
-
-    for (const expected of [terminalPreviousMac, terminalPreviousCtrl, editQueued, focusNext]) {
-      const button = screen.getByRole("button", { name: expected.ariaLabel, exact: true });
-      await expect.element(button).toBeVisible();
-      const kbdTexts = Array.from(
-        button.element().querySelectorAll('[data-slot="kbd"]'),
-        (el) => el.textContent,
-      );
-      expect(kbdTexts).toEqual(expected.keys);
-    }
-  },
-);

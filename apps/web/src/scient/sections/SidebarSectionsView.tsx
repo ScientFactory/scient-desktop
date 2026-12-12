@@ -869,7 +869,7 @@ function SectionHeaderRow(props: {
             }
             // Wraps so the rule can drop to a clipped second line: it shows
             // only while at least 24px are left beside the name, never as a stub.
-            className="flex h-full min-w-0 flex-1 cursor-pointer flex-wrap content-start gap-x-2 overflow-hidden text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="flex h-full min-w-0 flex-1 cursor-pointer flex-wrap content-start gap-x-2 overflow-hidden text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             {...listeners}
           >
             {/* One unit that shrinks as a whole: long names fade out while the
@@ -884,7 +884,7 @@ function SectionHeaderRow(props: {
                       <span
                         role="img"
                         aria-label={props.machine.label}
-                        className="-ml-1 inline-flex shrink-0 opacity-70"
+                        className="-ms-1 inline-flex shrink-0 opacity-70"
                       />
                     }
                   >
@@ -898,14 +898,14 @@ function SectionHeaderRow(props: {
                 </Tooltip>
               ) : null}
               {props.collapsed ? (
-                <span className="-ml-1 shrink-0 tabular-nums">({group.threads.length})</span>
+                <span className="-ms-1 shrink-0 tabular-nums">({group.threads.length})</span>
               ) : null}
               {/* Points where the section is: right when collapsed, down when
                   open. Shown on hover while open, always while collapsed. */}
               <ChevronRightIcon
                 aria-hidden
                 className={cn(
-                  "-ml-1 size-3 shrink-0 transition-[rotate,opacity]",
+                  "-ms-1 size-3 shrink-0 transition-[rotate,opacity]",
                   !props.collapsed &&
                     "rotate-90 opacity-0 group-focus-within/section-header:opacity-100 group-hover/section-header:opacity-100",
                 )}
@@ -1068,7 +1068,7 @@ function AddSectionRow(props: { onClick: (anchor: SectionCreateAnchor) => void }
         type="button"
         onClick={(event) => props.onClick(event.currentTarget)}
         data-testid="sidebar-add-section"
-        className="flex h-full w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-sidebar-muted-foreground/60 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
+        className="flex h-full w-full cursor-pointer items-center gap-2 rounded-md px-2 text-start text-xs font-medium text-sidebar-muted-foreground/60 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
       >
         <PlusIcon aria-hidden className="size-3 shrink-0" />
         <T>New section</T>

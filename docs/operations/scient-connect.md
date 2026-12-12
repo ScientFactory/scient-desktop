@@ -54,7 +54,7 @@ repository-root `.env`.
 
 ## Limits
 
-Each account can hold `RELAY_DEFAULT_TUNNEL_LIMIT` computers at once (3 today). Change the
+Each account can hold `RELAY_DEFAULT_TUNNEL_LIMIT` computers at once (10 today). Change the
 variable in the `scient-connect` environment and rerun the relay deploy; apps show the new cap
 without an app release. For one account, add a row to `relay_managed_tunnel_limits`
 (`user_id` is the Clerk user id, `max_tunnels` replaces the default) in the PlanetScale console.

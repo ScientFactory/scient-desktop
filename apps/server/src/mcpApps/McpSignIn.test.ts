@@ -608,3 +608,35 @@ it.effect("signs out a grant a project's server at the same address can't use", 
     assert.strictEqual(listed?.signIn, "signed-out");
   }),
 );
+
+// SCIENT-FORK:START — an edit form read before a newer edit never revokes that edit's sign-in.
+it.effect("signs out from an edit form only while the server is as the form read it", () =>
+  Effect.gen(function* () {
+    const notes = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://notes.example/mcp", headers: [] },
+    };
+    const service = yield* toolsHarness(true, { extraServers: { notes } }).signIn;
+    const server = McpServerName.make("notes");
+    yield* service.gatewaySignInStart({ server });
+    yield* service.gatewaySignInComplete({ server, callbackUrl });
+    const signIn = Effect.map(
+      service.gatewayServers,
+      ({ servers }) => servers.find((s) => s.name === "notes")?.signIn,
+    );
+    assert.strictEqual(yield* signIn, "signed-in");
+
+    // The form opened before the address moved to where this sign-in belongs.
+    const stale = {
+      ...notes,
+      transport: { ...notes.transport, url: "https://notes.example/old" },
+    };
+    const refused = yield* Effect.flip(service.gatewaySignOut({ server, expected: stale }));
+    assert.include(refused.detail, "changed elsewhere");
+    assert.strictEqual(yield* signIn, "signed-in");
+
+    yield* service.gatewaySignOut({ server, expected: notes });
+    assert.strictEqual(yield* signIn, "signed-out");
+  }),
+);
+// SCIENT-FORK:END

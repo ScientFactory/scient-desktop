@@ -159,6 +159,9 @@ export function makeAcpRegistryOwnership(catalog: AcpRegistryOwnershipInput) {
       }> = [];
       if (!(yield* fileSystem.exists(packageReceiptsDirectory))) return receipts;
       for (const name of yield* fileSystem.readDirectory(packageReceiptsDirectory)) {
+        // Receipts are named `${agentId}-<digest>.json` (packageReceiptPath), and
+        // any other name fails the receiptPath check below, so skip reading it.
+        if (!name.startsWith(`${agentId}-`)) continue;
         const receiptPath = path.join(packageReceiptsDirectory, name);
         const decoded = decodePackageInstallReceipt(yield* fileSystem.readFileString(receiptPath));
         if (Option.isNone(decoded) || decoded.value.agentId !== agentId) continue;

@@ -1618,7 +1618,7 @@ export const updateScientSourceForInvocation = Effect.fn("ScientSourcesToolkit.u
  * Library mode: metadata as in project mode, and the person's reading state. Reading state
  * alone changes no revision, so it is not checked against `expectedRevision`.
  */
-export const updateLibrarySourceForInvocation = Effect.fn("ScientSourcesToolkit.updateInLibrary")(
+const updateLibrarySourceForInvocation = Effect.fn("ScientSourcesToolkit.updateInLibrary")(
   function* (input: {
     readonly sourceId: string;
     readonly expectedRevision: number;
@@ -2101,51 +2101,52 @@ const EDITORIAL_WORDS = {
   corrected: "corrected",
 } as const;
 
-export const checkScientSourceForInvocation = Effect.fn("ScientSourcesToolkit.check")(
-  function* (input: { readonly sourceId: string; readonly refresh?: boolean }) {
-    const store = yield* resolveScientSourcesStore("write");
-    const root = store.store;
-    const sourceId = yield* sourceIdIn(store, input.sourceId);
-    const current = yield* attempt(() => readScientSourceRecord(root, sourceId));
-    if (!current) return yield* toolError("not-found", "The source was not found in this project.");
-    const resolveIdentifier = yield* keyedIdentifierLookup();
-    if (input.refresh) {
-      const { refresh, registry } = yield* attempt(() =>
-        refreshAndCheckSourceMetadata({
-          root,
-          sourceId,
-          expectedRevision: current.revision,
-          actor: "agent",
-          resolveIdentifier,
-        }),
-      );
-      if (refresh.outcome === "refreshed") yield* afterLibraryChange(store, [sourceId]);
-      return {
-        outcome: refresh.outcome,
-        sourceId: refresh.record.sourceId,
-        revision: refresh.record.revision,
-        ...(registry ? { registry } : {}),
-        ...(refresh.record.verification ? { verification: refresh.record.verification } : {}),
-        ...(refresh.record.editorialStatus
-          ? { editorialStatus: refresh.record.editorialStatus }
-          : {}),
-        changedFields: refresh.changedFields,
-        ...(refresh.message ? { message: refresh.message } : {}),
-      };
-    }
-    const result = yield* attempt(() =>
-      checkSourceIdentifier({ root, sourceId, actor: "agent", resolveIdentifier }),
+const checkScientSourceForInvocation = Effect.fn("ScientSourcesToolkit.check")(function* (input: {
+  readonly sourceId: string;
+  readonly refresh?: boolean;
+}) {
+  const store = yield* resolveScientSourcesStore("write");
+  const root = store.store;
+  const sourceId = yield* sourceIdIn(store, input.sourceId);
+  const current = yield* attempt(() => readScientSourceRecord(root, sourceId));
+  if (!current) return yield* toolError("not-found", "The source was not found in this project.");
+  const resolveIdentifier = yield* keyedIdentifierLookup();
+  if (input.refresh) {
+    const { refresh, registry } = yield* attempt(() =>
+      refreshAndCheckSourceMetadata({
+        root,
+        sourceId,
+        expectedRevision: current.revision,
+        actor: "agent",
+        resolveIdentifier,
+      }),
     );
+    if (refresh.outcome === "refreshed") yield* afterLibraryChange(store, [sourceId]);
     return {
-      outcome: result.outcome,
-      sourceId: result.record.sourceId,
-      revision: result.record.revision,
-      registry: result.registry,
-      ...(result.record.verification ? { verification: result.record.verification } : {}),
-      ...(result.record.editorialStatus ? { editorialStatus: result.record.editorialStatus } : {}),
+      outcome: refresh.outcome,
+      sourceId: refresh.record.sourceId,
+      revision: refresh.record.revision,
+      ...(registry ? { registry } : {}),
+      ...(refresh.record.verification ? { verification: refresh.record.verification } : {}),
+      ...(refresh.record.editorialStatus
+        ? { editorialStatus: refresh.record.editorialStatus }
+        : {}),
+      changedFields: refresh.changedFields,
+      ...(refresh.message ? { message: refresh.message } : {}),
     };
-  },
-);
+  }
+  const result = yield* attempt(() =>
+    checkSourceIdentifier({ root, sourceId, actor: "agent", resolveIdentifier }),
+  );
+  return {
+    outcome: result.outcome,
+    sourceId: result.record.sourceId,
+    revision: result.record.revision,
+    registry: result.registry,
+    ...(result.record.verification ? { verification: result.record.verification } : {}),
+    ...(result.record.editorialStatus ? { editorialStatus: result.record.editorialStatus } : {}),
+  };
+});
 
 export const attachScientSourcePdfForInvocation = Effect.fn("ScientSourcesToolkit.attachPdf")(
   function* (input: {
@@ -2256,7 +2257,7 @@ const projectSourceIds = (store: ScientSourcesStore, scope: "project" | "library
     ? attempt(() => projectPinsByLibraryId(store)).pipe(Effect.map((pins) => [...pins.keys()]))
     : Effect.succeed(null);
 
-export const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.search")(
+const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.search")(
   function* (input: {
     readonly query: string;
     readonly sourceIds?: ReadonlyArray<string>;
@@ -2310,7 +2311,7 @@ export const searchScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.
   },
 );
 
-export const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit.readText")(
+const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit.readText")(
   function* (input: {
     readonly sourceId: string;
     readonly attachmentId?: string;
@@ -2334,7 +2335,7 @@ export const readScientSourceTextForInvocation = Effect.fn("ScientSourcesToolkit
   },
 );
 
-export const checkScientSourceQuotesForInvocation = Effect.fn("ScientSourcesToolkit.checkQuotes")(
+const checkScientSourceQuotesForInvocation = Effect.fn("ScientSourcesToolkit.checkQuotes")(
   function* (input: {
     readonly quotes: ReadonlyArray<{ readonly quote: string; readonly sourceId?: string }>;
     readonly scope?: "project" | "library";
@@ -2550,37 +2551,35 @@ export const exportScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.
   },
 );
 
-export const citeScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.cite")(
-  function* (input: {
-    readonly sources: ReadonlyArray<string>;
-    readonly format?: "markdown" | "latex";
-  }) {
-    const store = yield* resolveScientSourcesStore("write");
-    const resolveIdentifiers = yield* keyedBatchLookup(yield* ReferenceIdentifierLookup);
-    if (store.kind === "library") {
-      return yield* attempt(() =>
-        citePinnedSources(
-          {
-            root: store.root,
-            library: store.library,
-            sources: input.sources,
-            format: input.format ?? "markdown",
-            actor: "agent",
-            resolveLibraryId: (wanted) => resolveLibrarySourceId(store, wanted),
-          },
-          { resolveIdentifiers },
-        ),
-      );
-    }
-    const { root } = store;
+const citeScientSourcesForInvocation = Effect.fn("ScientSourcesToolkit.cite")(function* (input: {
+  readonly sources: ReadonlyArray<string>;
+  readonly format?: "markdown" | "latex";
+}) {
+  const store = yield* resolveScientSourcesStore("write");
+  const resolveIdentifiers = yield* keyedBatchLookup(yield* ReferenceIdentifierLookup);
+  if (store.kind === "library") {
     return yield* attempt(() =>
-      citeLibrarySources(
-        { root, sources: input.sources, format: input.format ?? "markdown" },
+      citePinnedSources(
+        {
+          root: store.root,
+          library: store.library,
+          sources: input.sources,
+          format: input.format ?? "markdown",
+          actor: "agent",
+          resolveLibraryId: (wanted) => resolveLibrarySourceId(store, wanted),
+        },
         { resolveIdentifiers },
       ),
     );
-  },
-);
+  }
+  const { root } = store;
+  return yield* attempt(() =>
+    citeLibrarySources(
+      { root, sources: input.sources, format: input.format ?? "markdown" },
+      { resolveIdentifiers },
+    ),
+  );
+});
 
 const handlers = {
   scient_sources_list: listScientSourcesForInvocation,

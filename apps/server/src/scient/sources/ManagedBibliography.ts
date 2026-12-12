@@ -32,6 +32,9 @@ import {
 } from "@scientfactory/scient-sources/project-pins";
 import * as Schema from "effect/Schema";
 
+import { isNodeError } from "../workspace/WorkspaceFileErrors.ts";
+import { makeKeyedLane } from "./keyedLanes.ts";
+
 export const MANAGED_BIBLIOGRAPHY_FILES = ["references.bib", "references.json"] as const;
 export type ManagedBibliographyFileName = (typeof MANAGED_BIBLIOGRAPHY_FILES)[number];
 
@@ -86,10 +89,6 @@ async function keptCopies(root: string): Promise<ReadonlyMap<string, ReadonlyArr
     if (name) kept.set(name, [...(kept.get(name) ?? []), entry.name].toSorted());
   }
   return kept;
-}
-
-function isNodeError(error: unknown, code: string): boolean {
-  return error instanceof Error && (error as NodeJS.ErrnoException).code === code;
 }
 
 async function readProjectFile(filePath: string): Promise<FileRead> {
@@ -154,20 +153,8 @@ async function libraryExists(root: string): Promise<boolean> {
   }
 }
 
-const lanes = new Map<string, Promise<unknown>>();
+const inLane = makeKeyedLane();
 const backfilling = new Set<string>();
-
-function inLane<A>(root: string, run: () => Promise<A>): Promise<A> {
-  const previous = lanes.get(root) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(run);
-  lanes.set(root, next);
-  void next
-    .finally(() => {
-      if (lanes.get(root) === next) lanes.delete(root);
-    })
-    .catch(() => undefined);
-  return next;
-}
 
 async function syncFile(input: {
   readonly root: string;

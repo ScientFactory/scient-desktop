@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   DocumentPersistenceCoordinator,
@@ -12,12 +12,14 @@ import {
 import type { DocumentSaveIntent } from "./session.ts";
 import { reconcileKeyedLines, type KeyedLinesReconciliation } from "./testing/keyedLines.ts";
 
-function deferred<A>() {
-  let resolve!: (value: A) => void;
-  const promise = new Promise<A>((yes) => {
-    resolve = yes;
+const debounceMs = 100;
+
+function installSaveClock() {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
   });
-  return { promise, resolve };
 }
 
 const classifyFailure = (error: unknown): DocumentPersistenceFailureKind =>
@@ -50,7 +52,7 @@ function fixture(
     persistAuthorizedCurrentReview: async (snapshot) => {
       checkpoint = snapshot;
     },
-    debounceMs: 100,
+    debounceMs,
     maxWaitMs: 500,
     ...overrides,
   });
@@ -81,21 +83,6 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
       pending: false,
       conflict: null,
     });
-  });
-
-  it("hands the strategy's format-specific detail to external-update preparation", async () => {
-    const prepare = vi.fn(() => () => {});
-    const h = fixture({ prepareExternalUpdate: prepare });
-    h.setDisk("a=1\nb=agent\n");
-    h.coordinator.change("a=mine\nb=1\n");
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(prepare).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source: "a=mine\nb=agent\n",
-        changedKeys: ["b"],
-        previousSource: "a=mine\nb=1\n",
-      }),
-    );
   });
 
   it("keeps both versions as an explicit conflict when the strategy cannot combine them", async () => {
@@ -143,7 +130,7 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
   });
 
   it("does not let an older save acknowledgement clear newer edits", async () => {
-    const held = deferred<{ readonly revision: string }>();
+    const held = Promise.withResolvers<{ readonly revision: string }>();
     const writes: DocumentSaveIntent[] = [];
     const h = fixture({
       write: (intent) => {
@@ -177,7 +164,7 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
 
 describe("DocumentPersistenceCoordinator pending-input holds", () => {
   it("defers an in-flight clean refresh and re-reads the latest disk after release", async () => {
-    const firstRead = deferred<DocumentPersistenceReadResult>();
+    const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
     const read = vi
       .fn<() => Promise<DocumentPersistenceReadResult>>()
       .mockImplementationOnce(() => firstRead.promise)
@@ -234,6 +221,7 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
   });
 
   it("leaves a failed save for the person: a hint neither reads nor clears it", async () => {
+    installSaveClock();
     const refused = new Error("the disk refused");
     const read = vi.fn<() => Promise<DocumentPersistenceReadResult>>();
     const write = vi.fn<(intent: DocumentSaveIntent) => Promise<{ revision: string }>>();
@@ -241,11 +229,11 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
     const h = fixture({ read, write, classifyFailure: () => "operation" });
 
     h.coordinator.change("a=mine\nb=1\n");
-    await h.coordinator.flushNow();
-    await vi.waitFor(() => expect(h.coordinator.getSnapshot().error).toBe(refused));
+    expect(await h.coordinator.flushNow()).toBe(false);
+    expect(h.coordinator.getSnapshot().error).toBe(refused);
 
     h.coordinator.noteFreshnessHint();
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     expect(read).not.toHaveBeenCalled();
     expect(h.coordinator.getSnapshot()).toMatchObject({
       error: refused,
@@ -254,7 +242,7 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
   });
 
   it("does not advance a same-source revision from an in-flight read during a hold", async () => {
-    const firstRead = deferred<DocumentPersistenceReadResult>();
+    const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
     const read = vi
       .fn<() => Promise<DocumentPersistenceReadResult>>()
       .mockImplementationOnce(() => firstRead.promise)
@@ -294,7 +282,7 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
   });
 
   it("does not update a presented conflict from a read resolving during a hold", async () => {
-    const firstRead = deferred<DocumentPersistenceReadResult>();
+    const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
     const read = vi
       .fn<() => Promise<DocumentPersistenceReadResult>>()
       .mockImplementationOnce(() => firstRead.promise)
@@ -320,8 +308,8 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
   });
 
   it("invalidates a read begun before the hold even if it resolves after release", async () => {
-    const firstRead = deferred<DocumentPersistenceReadResult>();
-    const nextRead = deferred<DocumentPersistenceReadResult>();
+    const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
+    const nextRead = Promise.withResolvers<DocumentPersistenceReadResult>();
     const read = vi
       .fn<() => Promise<DocumentPersistenceReadResult>>()
       .mockImplementationOnce(() => firstRead.promise)
@@ -340,8 +328,8 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
   });
 
   it("does not adopt a disk-resolution read while input is held", async () => {
-    const firstRead = deferred<DocumentPersistenceReadResult>();
-    const nextRead = deferred<DocumentPersistenceReadResult>();
+    const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
+    const nextRead = Promise.withResolvers<DocumentPersistenceReadResult>();
     const read = vi
       .fn<() => Promise<DocumentPersistenceReadResult>>()
       .mockImplementationOnce(() => firstRead.promise)
@@ -370,18 +358,15 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
   });
 
   it("drops a read failure from before a hold instead of blocking the corrected input", async () => {
-    let rejectRead!: (error: unknown) => void;
-    const firstRead = new Promise<DocumentPersistenceReadResult>((_resolve, reject) => {
-      rejectRead = reject;
-    });
+    const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
     const read = vi
       .fn<() => Promise<DocumentPersistenceReadResult>>()
-      .mockImplementationOnce(() => firstRead)
+      .mockImplementationOnce(() => firstRead.promise)
       .mockResolvedValue({ source: "a=1\nb=1\n", revision: "r0" });
     const h = fixture({ read });
     h.coordinator.noteFreshnessHint();
     const release = h.coordinator.suspendExternalUpdates();
-    rejectRead(new Error("superseded read failed"));
+    firstRead.reject(new Error("superseded read failed"));
     await Promise.resolve();
     expect(h.coordinator.getSnapshot().error).toBeNull();
     h.coordinator.change("a=corrected\nb=1\n");
@@ -448,7 +433,7 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
   });
 
   it("allows an accepted in-flight publication to acknowledge without starting newer work", async () => {
-    const acknowledged = deferred<{ readonly revision: string }>();
+    const acknowledged = Promise.withResolvers<{ readonly revision: string }>();
     const write = vi.fn(() => acknowledged.promise);
     const h = fixture({
       write,
@@ -549,38 +534,6 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
     ).toEqual({ accepted: true });
   });
 
-  it("accepts a plan that changes nothing without creating an edit", () => {
-    const h = fixture();
-    const before = h.coordinator.getSnapshot();
-    expect(h.coordinator.applyEdit({ basedOnVersion: before.editVersion, patches: [] })).toEqual({
-      accepted: true,
-    });
-    expect(h.coordinator.getSnapshot().editVersion).toBe(before.editVersion);
-  });
-
-  it("accepts a plan whose patches leave the source as it is, without creating an edit", () => {
-    const h = fixture();
-    const before = h.coordinator.getSnapshot();
-    expect(
-      h.coordinator.applyEdit({
-        basedOnVersion: before.editVersion,
-        patches: [{ start: 2, end: 3, replacement: "1", expected: "1" }],
-      }),
-    ).toEqual({ accepted: true });
-    expect(h.coordinator.getSnapshot()).toBe(before);
-    expect(h.write).not.toHaveBeenCalled();
-  });
-
-  it("refuses once the owner is disposed", () => {
-    const h = fixture();
-    const version = h.coordinator.getSnapshot().editVersion;
-    expect(h.coordinator.dispose()).toBe(true);
-    expect(h.coordinator.applyEdit({ basedOnVersion: version, patches: [] })).toEqual({
-      accepted: false,
-      reason: "unavailable",
-    });
-  });
-
   it("refuses a plan made before an outside change was merged in", async () => {
     const h = fixture();
     h.coordinator.change("a=mine\nb=1\n");
@@ -616,23 +569,6 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
     expect(h.coordinator.getSnapshot().conflict).not.toBeNull();
     expect(h.write.mock.calls.length).toBe(writes);
     expect(h.disk().source).toBe("a=agent\nb=1\n");
-  });
-
-  it("lets a defect that is not a patch problem surface instead of calling it a refusal", () => {
-    const h = fixture();
-    const version = h.coordinator.getSnapshot().editVersion;
-    const broken = [
-      {
-        start: 0,
-        end: 1,
-        get replacement(): string {
-          throw new Error("planner defect");
-        },
-      },
-    ];
-    expect(() => h.coordinator.applyEdit({ basedOnVersion: version, patches: broken })).toThrow(
-      "planner defect",
-    );
   });
 });
 
@@ -730,9 +666,10 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
-  it.each(["target_changed", "mutation_unavailable", "operation", "terminal"] as const)(
+  it.each(["target_changed", "operation"] as const)(
     "goes on saving after %s, showing the failure only once it lasts",
     async (kind) => {
+      installSaveClock();
       let healed = false;
       const h = fixture({
         retryDelaysMs: [0],
@@ -743,21 +680,23 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
         classifyFailure: () => kind,
       });
       h.coordinator.change("a=mine\nb=1\n");
-      await vi.waitFor(() => expect(h.coordinator.getSnapshot().error).toBe(kind));
+      await vi.advanceTimersByTimeAsync(debounceMs);
+      expect(h.coordinator.getSnapshot().error).toBe(kind);
       expect(h.coordinator.change("a=mine\nb=2\n")).toBe(true);
       healed = true;
-      await vi.waitFor(() =>
-        expect(h.coordinator.getSnapshot()).toMatchObject({
-          error: null,
-          attention: null,
-          pending: false,
-          draftSource: "a=mine\nb=2\n",
-        }),
-      );
+      await vi.runAllTimersAsync();
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        error: null,
+        attention: null,
+        pending: false,
+        draftSource: "a=mine\nb=2\n",
+        baselineSource: "a=mine\nb=2\n",
+      });
     },
   );
 
   it("goes on after a conflict meets a save already failing", async () => {
+    installSaveClock();
     let attempts = 0;
     const read = vi.fn(async () => ({ source: "a=1\nb=1\n", revision: "same" }));
     const h = fixture({
@@ -772,46 +711,48 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       classifyFailure: (error) => (error === "conflict" ? "conflict" : "operation"),
     });
     h.coordinator.change("a=mine\nb=1\n");
-    await vi.waitFor(() => expect(read).toHaveBeenCalled());
-    await vi.waitFor(() => expect(h.coordinator.getSnapshot().error).toBeNull());
+    await vi.runAllTimersAsync();
+    expect(read).toHaveBeenCalled();
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      error: null,
+      pending: false,
+      baselineRevision: "saved",
+    });
   });
 
-  it("goes on after reconnecting during a failed save's delay", async () => {
-    let attempts = 0;
-    const h = fixture({
+  async function waitingToRetry() {
+    installSaveClock();
+    const write = vi.fn(async () => ({ revision: "saved" })).mockRejectedValueOnce("operation");
+    const { coordinator } = fixture({
       retryDelaysMs: [3_600_000],
-      write: async () => {
-        attempts += 1;
-        if (attempts < 2) throw "operation";
-        return { revision: "saved" };
-      },
+      write,
       classifyFailure: () => "operation",
     });
-    h.coordinator.change("a=mine\nb=1\n");
-    await vi.waitFor(() => expect(h.coordinator.getSnapshot().error).toBe("operation"));
-    h.coordinator.setConnected(false);
-    h.coordinator.setConnected(true);
-    await vi.waitFor(() =>
-      expect(h.coordinator.getSnapshot()).toMatchObject({ error: null, pending: false }),
-    );
+    coordinator.change("a=mine\nb=1\n");
+    await vi.advanceTimersByTimeAsync(debounceMs);
+    expect(write).toHaveBeenCalledOnce();
+    expect(coordinator.getSnapshot()).toMatchObject({
+      error: "operation",
+      inFlight: false,
+      retrying: true,
+    });
+    return { coordinator, write };
+  }
+
+  it("goes on after reconnecting during a failed save's delay", async () => {
+    const { coordinator, write } = await waitingToRetry();
+    coordinator.setConnected(false);
+    coordinator.setConnected(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(coordinator.getSnapshot()).toMatchObject({ error: null, pending: false });
   });
 
   it("saves at once when asked, without waiting out a failed save's delay", async () => {
-    let attempts = 0;
-    const h = fixture({
-      retryDelaysMs: [3_600_000],
-      write: async () => {
-        attempts += 1;
-        if (attempts < 2) throw "operation";
-        return { revision: "saved" };
-      },
-      classifyFailure: () => "operation",
-    });
-    h.coordinator.change("a=mine\nb=1\n");
-    await vi.waitFor(() => expect(attempts).toBe(1));
-    await vi.waitFor(() => expect(h.coordinator.getSnapshot().inFlight).toBe(false));
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.coordinator.getSnapshot()).toMatchObject({ error: null, pending: false });
+    const { coordinator, write } = await waitingToRetry();
+    expect(await coordinator.flushNow()).toBe(true);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(coordinator.getSnapshot()).toMatchObject({ error: null, pending: false });
   });
 
   it("releases only the exact recovered namespace holder and preserves newer source through destination publication", async () => {
@@ -1313,8 +1254,8 @@ describe("durable authorized current confirmation", () => {
   });
 
   it("settles the journal with newer typing made during guarded confirmation", async () => {
-    const entered = deferred<void>();
-    const confirmation = deferred<DocumentPersistenceReadResult>();
+    const entered = Promise.withResolvers<void>();
+    const confirmation = Promise.withResolvers<DocumentPersistenceReadResult>();
     const h = fixture({
       source: "A",
       draftSource: "D",

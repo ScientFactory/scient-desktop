@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 // SCIENT-FORK:START — Scient Accounts: migrate and encrypt connector envelopes through the shared vault.
 import * as AccountsConnectorCredentials from "../accounts/AccountsConnectorCredentials.ts";
 import { AccountVaultLive } from "../accounts/AccountsLayers.ts";
+import * as MailboxCodeSource from "../accounts/mailboxCodeSource.ts";
 // SCIENT-FORK:END
 import * as ConnectorRuntime from "./connectors/ConnectorRuntime.ts";
 import * as GitHubSourceControlCredential from "./connectors/GitHubSourceControlCredential.ts";
@@ -37,7 +38,8 @@ const ExtensionOwnersLive = Layer.mergeAll(
   ProviderPluginManagement.layer,
 ).pipe(Layer.provideMerge(ConnectorCoreLive));
 
-export const ScientExtensionsLayerLive = Layer.merge(
+export const ScientExtensionsLayerLive = Layer.mergeAll(
   changeFeedLayer,
   ScientThreadMcpStatusBridge.layer,
+  MailboxCodeSource.layer,
 ).pipe(Layer.provideMerge(ExtensionOwnersLive));

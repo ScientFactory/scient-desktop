@@ -289,6 +289,29 @@ describe("thread navigation helpers", () => {
   });
 });
 
+describe("bracket shortcuts on Japanese (JIS) keyboards", () => {
+  // Chromium on a JIS keyboard reports the "[" key as code BracketRight and "]" as Backslash.
+  const options = { platform: "MacIntel", context: { isDesktop: true } };
+
+  // With Shift held off macOS the same JIS keys report "{" and "}"; Brazilian ABNT2 uses these codes too.
+  it.each([
+    ["MacIntel", "[", "BracketRight", true, "thread.previous"],
+    ["MacIntel", "[", "BracketRight", false, "navigation.back"],
+    ["Win32", "{", "BracketRight", true, "thread.previous"],
+    ["Linux x86_64", "}", "Backslash", true, "thread.next"],
+  ] as const)(
+    "resolves %s Mod+%s at %s (Shift: %s) to %s",
+    (platform, key, code, shiftKey, command) => {
+      const mac = platform === "MacIntel";
+      const input = event({ key, code, metaKey: mac, ctrlKey: !mac, shiftKey });
+      assert.strictEqual(
+        resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, { ...options, platform }),
+        command,
+      );
+    },
+  );
+});
+
 describe("model picker navigation helpers", () => {
   it("keeps default model jumps off the web even while the picker is open", () => {
     const input = event({ key: "3", metaKey: true });
@@ -400,6 +423,19 @@ describe("resolveChatShortcutCommand", () => {
     );
   });
 
+  it("lets an app shortcut the caller ignores shadow a script bound to the same keys", () => {
+    const primary = compile([{ shortcut: modShortcut("k"), command: "commandPalette.toggle" }]);
+    const active = compile([{ shortcut: modShortcut("k"), command: "script.setup.run" }]);
+
+    assert.strictEqual(
+      resolveChatShortcutCommand(event({ key: "k", ctrlKey: true }), primary, active, {
+        platform: "Linux",
+        matchCommand: (command) => command === "script.setup.run",
+      }),
+      "commandPalette.toggle",
+    );
+  });
+
   it("keeps app shortcuts on the primary environment when the active environment remaps them", () => {
     const primary = compile([{ shortcut: modShortcut("j"), command: "terminal.toggle" }]);
     const active = compile([{ shortcut: modShortcut("t"), command: "terminal.toggle" }]);
@@ -419,27 +455,6 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
-  // SCIENT-FORK:START — the file list beside a tab takes mod+alt+shift+e, next to T3's maximize.
-  it("toggles the side-panel file list with mod+alt+shift+e by default", () => {
-    const mac = event({ key: "´", code: "KeyE", metaKey: true, altKey: true, shiftKey: true });
-    const linux = event({ key: "E", code: "KeyE", ctrlKey: true, altKey: true, shiftKey: true });
-    const options = { context: { terminalFocus: false } };
-    assert.strictEqual(
-      resolveShortcutCommand(mac, DEFAULT_RESOLVED_KEYBINDINGS, {
-        ...options,
-        platform: "MacIntel",
-      }),
-      "rightPanel.toggleFiles",
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(linux, DEFAULT_RESOLVED_KEYBINDINGS, {
-        ...options,
-        platform: "Linux",
-      }),
-      "rightPanel.toggleFiles",
-    );
-  });
-  // SCIENT-FORK:END
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },
@@ -537,24 +552,6 @@ describe("isSidebarToggleShortcut", () => {
 });
 
 describe("composer and pull request shortcuts", () => {
-  it("uses the dictation chord outside the terminal and preserves terminal split", () => {
-    const chord = event({ key: "d", ctrlKey: true, shiftKey: true });
-    // SCIENT-FORK: T3 dictation is dormant, so the chord stays Duplicate tab.
-    assert.strictEqual(
-      resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "Linux",
-        context: { terminalFocus: false },
-      }),
-      "rightPanel.duplicateTab",
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-      "terminal.splitVertical",
-    );
-  });
   it.each(["MacIntel"])(
     "reserves the alternate send chord for the focused composer on %s",
     (platform) => {

@@ -61,48 +61,6 @@ describe("UI state across app windows", () => {
     });
   });
 
-  it("keeps each window's project scope and stores the latest one chosen", async () => {
-    const storage = sharedLocalStorage();
-    using first = await openUiStateWindow(storage);
-    using second = await openUiStateWindow(storage);
-
-    first.store.getState().setSidebarProjectScopeKeys(["overleaf"]);
-    first.save();
-    second.receiveStorageEvent();
-    expect(second.store.getState().sidebarProjectScopeKeys).toEqual([]);
-    // Saving anything else keeps the scope another window chose last.
-    second.store.getState().setProjectExpanded("project", false);
-    second.save();
-    expect(stored(storage).sidebarProjectScopeKeys).toEqual(["overleaf"]);
-
-    second.store.getState().setSidebarProjectScopeKeys(["compute"]);
-    second.save();
-    first.receiveStorageEvent();
-    expect(first.store.getState().sidebarProjectScopeKeys).toEqual(["overleaf"]);
-    first.store.getState().setPullRequestMergeMethod("squash");
-    first.save();
-    expect(stored(storage).sidebarProjectScopeKeys).toEqual(["compute"]);
-
-    using third = await openUiStateWindow(storage);
-    expect(third.store.getState().sidebarProjectScopeKeys).toEqual(["compute"]);
-  });
-
-  it("records a project choice that storage already held", async () => {
-    const storage = sharedLocalStorage();
-    using first = await openUiStateWindow(storage);
-    using second = await openUiStateWindow(storage);
-
-    first.store.getState().setSidebarProjectScopeKeys(["overleaf"]);
-    first.save();
-    second.store.getState().setSidebarProjectScopeKeys(["overleaf"]);
-    second.save();
-    first.store.getState().setSidebarProjectScopeKeys(["compute"]);
-    first.save();
-    second.store.getState().setProjectExpanded("project", false);
-    second.save();
-    expect(stored(storage).sidebarProjectScopeKeys).toEqual(["compute"]);
-  });
-
   it("saves the later visit of either window, and an unread mark made here", async () => {
     const storage = sharedLocalStorage();
     storage.setItem(

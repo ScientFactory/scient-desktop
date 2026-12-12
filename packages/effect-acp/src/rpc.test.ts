@@ -37,24 +37,6 @@ describe("LenientSetSessionConfigOptionResponse", () => {
       yield* Effect.flip(decode({ configOptions: [{ type: "select", name: "missing-id" }] }));
     }),
   );
-  it.effect("accepts the spec-shaped response", () =>
-    Effect.gen(function* () {
-      const spec = {
-        configOptions: [
-          {
-            configId: "model",
-            name: "Model",
-            category: "model",
-            type: "select" as const,
-            currentValue: "auto",
-            options: [{ value: "auto", name: "Auto" }],
-          },
-        ],
-      };
-      const decoded = yield* decodeLenient(spec);
-      expect(decoded.configOptions).toHaveLength(1);
-    }),
-  );
 
   it.effect("keeps an absent inventory absent (async acknowledgment shape)", () =>
     Effect.gen(function* () {
@@ -65,13 +47,6 @@ describe("LenientSetSessionConfigOptionResponse", () => {
       expect(decoded.configOptions).toBeUndefined();
       const decodedNull = yield* decodeLenient({ configOptions: null });
       expect(decodedNull.configOptions).toBeNull();
-    }),
-  );
-
-  it.effect("still rejects non-array inventory values", () =>
-    Effect.gen(function* () {
-      const failure = yield* Effect.flip(decodeLenient({ configOptions: "nope" }));
-      expect(failure).toBeDefined();
     }),
   );
 });

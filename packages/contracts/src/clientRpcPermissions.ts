@@ -134,6 +134,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.accountsProfileRetire]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionsSeen]: AuthSettingsWriteScope,
   [WS_METHODS.accountsKeepTyped]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsTabCode]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionsQualify]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionsReceive]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSessionsApplied]: AuthSettingsWriteScope,

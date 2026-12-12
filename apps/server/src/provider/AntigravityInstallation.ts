@@ -1,3 +1,4 @@
+import * as Exit from "effect/Exit";
 /**
  * SCIENT-FORK: retain T3's native paired installer and service identity.
  * Scient adds qualified release receipts/selection, Windows filesystem handling,
@@ -24,7 +25,6 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -183,6 +183,10 @@ interface AntigravityInstallationService {
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
   ) => Effect.Effect<void, AntigravityInstallationError>;
+  // SCIENT-FORK:START — the user's explicit choice of the installed managed runtime, which
+  // `resolve` then prefers over a compatible agy on PATH. Removing the runtime clears it.
+  readonly selectManaged: Effect.Effect<void, AntigravityInstallationError>;
+  // SCIENT-FORK:END
 }
 
 export class AntigravityInstallation extends Context.Service<
@@ -263,7 +267,14 @@ function parseAntigravityCliVersion(output: string): string | null {
 
 /** Hashes `env`, or only the keys that differ from `base`; null when nothing differs. */
 function hashProbeEnvironment(env: NodeJS.ProcessEnv, base?: NodeJS.ProcessEnv): string | null {
-  const keys = base === undefined ? Object.keys(env) : Object.keys({ ...base, ...env });
+  if (env === base) return null;
+  // Spreading process.env reads every value; list its keys alone and read values once below.
+  const keys =
+    base === undefined
+      ? Object.keys(env)
+      : [...new Set([...Reflect.ownKeys(base), ...Reflect.ownKeys(env)])].filter(
+          (key): key is string => typeof key === "string",
+        );
   const entries = keys
     .filter((key) => (base === undefined ? env[key] !== undefined : env[key] !== base[key]))
     .toSorted()
@@ -318,6 +329,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
   const versionsDirectory = path.join(managedDirectory, "versions");
   const activePath = path.join(managedDirectory, "active.json");
+  // SCIENT-FORK:START — see selectManaged. The record lives in the managed directory, so
+  // removing the runtime also removes the choice.
+  const managedSelectionPath = path.join(managedDirectory, "scient-selection.json");
+  const managedSelected = fs.exists(managedSelectionPath).pipe(Effect.orElseSucceed(() => false));
+  // SCIENT-FORK:END
   // SCIENT-FORK: installerFs retries the renames and removals Windows briefly blocks after
   // taskkill or an antivirus scan, so T3's retryWhileWindowsHoldsHandles is not needed here.
   const manifestVersion = yield* SubscriptionRef.make<string | null>(releaseAsset?.version ?? null);
@@ -823,6 +839,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.orElseSucceed(() => ({ output: null, retryable: true })),
   );
 
+  // Hashing reads every process.env value, each a scan of the environment. Launcher results
+  // expire after their TTL and rerun with the live env, so an env object's hash can be reused.
+  const launcherEnvironmentHashes = new WeakMap<NodeJS.ProcessEnv, string | null>();
+  const launcherEnvironmentHash = (processEnvironment: NodeJS.ProcessEnv) => {
+    const cached = launcherEnvironmentHashes.get(processEnvironment);
+    if (cached !== undefined) return cached;
+    const hash = hashProbeEnvironment(processEnvironment);
+    launcherEnvironmentHashes.set(processEnvironment, hash);
+    return hash;
+  };
+
   const probeExternalVersion = Effect.fn("AntigravityInstallation.probeExternalVersion")(
     function* (
       executablePath: string,
@@ -834,7 +861,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       // Instances share this cache, so scope results to what can change them: the whole env for
       // launchers, and an instance's env overrides (such as LD_LIBRARY_PATH) for native binaries.
       const envHash = launcher
-        ? hashProbeEnvironment(processEnvironment)
+        ? launcherEnvironmentHash(processEnvironment)
         : hashProbeEnvironment(processEnvironment, environment);
       const fingerprint = localBinaryFingerprint({ realExecutablePath, info, extra: envHash });
       const probed = yield* localProbeCache.probe({
@@ -912,14 +939,23 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const resolved = yield* commandPath(command, processEnvironment);
       return resolved === null ? [] : [resolved];
     }
-    const pathValue =
-      platform === "win32"
-        ? Object.entries(processEnvironment).findLast(([key]) => key.toUpperCase() === "PATH")?.[1]
-        : processEnvironment.PATH;
+    // Copy only what the PATH search reads: copying process.env scans the environment per key.
+    const searchEnvironment: NodeJS.ProcessEnv = {};
+    let pathValue: string | undefined;
+    if (platform === "win32") {
+      const keys = Object.keys(processEnvironment);
+      const pathKey = keys.findLast((key) => key.toUpperCase() === "PATH");
+      pathValue = pathKey === undefined ? undefined : processEnvironment[pathKey];
+      for (const key of keys) {
+        if (key.toUpperCase() === "PATHEXT") searchEnvironment[key] = processEnvironment[key];
+      }
+    } else {
+      pathValue = processEnvironment.PATH;
+    }
     const candidates: string[] = [];
     for (const entry of (pathValue ?? "").split(platform === "win32" ? ";" : ":")) {
       if (entry.length === 0) continue;
-      const resolved = yield* commandPath(command, { ...processEnvironment, PATH: entry });
+      const resolved = yield* commandPath(command, { ...searchEnvironment, PATH: entry });
       if (resolved !== null) candidates.push(resolved);
     }
     return candidates;
@@ -1048,6 +1084,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (override) {
         return yield* resolveOverride(override, processEnvironment);
       }
+      // SCIENT-FORK:START — a managed runtime the user chose outranks the agy on PATH.
+      if (yield* managedSelected) {
+        const chosen = yield* resolveManaged();
+        if (chosen !== null) return chosen;
+      }
+      // SCIENT-FORK:END
       const fromPath = yield* resolvePath(processEnvironment);
       if (fromPath?._tag === "compatible") return fromPath.executable;
       const managed = yield* resolveManaged();
@@ -1067,6 +1109,33 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       ),
     ),
   );
+
+  // SCIENT-FORK:START — see managedSelectionPath.
+  const selectManaged = withManagedLock(
+    "activate",
+    Effect.gen(function* () {
+      yield* ensureRealManagedRoot("activate");
+      if (!(yield* fs.exists(activePath))) {
+        return yield* installationError(
+          "activate",
+          "Install Scient's Antigravity runtime before choosing it.",
+        );
+      }
+      yield* writeFileStringAtomically({
+        filePath: managedSelectionPath,
+        contents: '{"selection":"managed"}\n',
+        mode: 0o600,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+    }),
+  ).pipe(
+    Effect.mapError(
+      wrapFailure("activate", "Scient could not switch Antigravity to its own runtime."),
+    ),
+  );
+  // SCIENT-FORK:END
 
   const resolveCompatiblePath: AntigravityInstallationService["resolveCompatiblePath"] = Effect.fn(
     "AntigravityInstallation.resolveCompatiblePath",
@@ -1936,39 +2005,35 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.mapError(
             wrapFailure("verify", "Could not verify the installed Antigravity runtime."),
           ),
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit)
-              ? SubscriptionRef.updateEffect(state, (value) =>
-                  Effect.gen(function* () {
-                    if (value.operationId !== operationId || value.phase === "succeeded")
-                      return value;
-                    const error = Cause.findErrorOption(exit.cause);
-                    const cancelled = Cause.hasInterruptsOnly(exit.cause);
-                    // A release withdrawn mid-install cannot be retried; offer what is still eligible.
-                    const offerWithdrawn =
-                      value.version !== null && (yield* isWithdrawn(value.version));
-                    const keepInstalled =
-                      value.installedVersion !== null &&
-                      !(yield* isWithdrawn(value.installedVersion));
-                    return {
-                      ...value,
-                      ...(offerWithdrawn
-                        ? {
-                            version:
-                              (yield* currentEligibleReleaseVersion) ??
-                              (keepInstalled ? value.installedVersion : null),
-                          }
-                        : {}),
-                      phase: cancelled ? "cancelled" : "failed",
-                      message: cancelled
-                        ? "Installation cancelled. The previous runtime is unchanged."
-                        : Option.isSome(error)
-                          ? error.value.detail
-                          : "Could not finish the Antigravity installation. Check disk space and directory access.",
-                    } satisfies ProviderInstallState;
-                  }),
-                )
-              : Effect.void,
+          Effect.onError((cause) =>
+            SubscriptionRef.updateEffect(state, (value) =>
+              Effect.gen(function* () {
+                if (value.operationId !== operationId || value.phase === "succeeded") return value;
+                const error = Cause.findErrorOption(cause);
+                const cancelled = Cause.hasInterruptsOnly(cause);
+                // A release withdrawn mid-install cannot be retried; offer what is still eligible.
+                const offerWithdrawn =
+                  value.version !== null && (yield* isWithdrawn(value.version));
+                const keepInstalled =
+                  value.installedVersion !== null && !(yield* isWithdrawn(value.installedVersion));
+                return {
+                  ...value,
+                  ...(offerWithdrawn
+                    ? {
+                        version:
+                          (yield* currentEligibleReleaseVersion) ??
+                          (keepInstalled ? value.installedVersion : null),
+                      }
+                    : {}),
+                  phase: cancelled ? "cancelled" : "failed",
+                  message: cancelled
+                    ? "Installation cancelled. The previous runtime is unchanged."
+                    : Option.isSome(error)
+                      ? error.value.detail
+                      : "Could not finish the Antigravity installation. Check disk space and directory access.",
+                } satisfies ProviderInstallState;
+              }),
+            ),
           ),
           Effect.ignoreCause,
           Effect.ensuring(
@@ -2276,5 +2341,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       localProbeCache.clear();
     }),
     remove,
+    // SCIENT-FORK:START — see selectManaged.
+    selectManaged,
+    // SCIENT-FORK:END
   });
 });

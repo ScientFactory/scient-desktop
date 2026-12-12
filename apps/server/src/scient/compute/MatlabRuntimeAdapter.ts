@@ -7,8 +7,9 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import {
   ComputeLanguageId,
-  ComputeRuntimeError,
   ComputeTransportKind,
+  computeRuntimeError,
+  type ComputeRuntimeError,
   type ComputeDiagnostic,
   type ComputeEnvironmentFingerprint,
   type ComputeLanguageAdapter,
@@ -47,18 +48,6 @@ interface MatlabCandidate {
   readonly source: ComputeRuntimeSource;
 }
 
-function runtimeError(
-  operation: ComputeRuntimeError["operation"],
-  message: string,
-  cause?: unknown,
-): ComputeRuntimeError {
-  return new ComputeRuntimeError({
-    operation,
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
-}
-
 function isExecutable(path: string, platform: NodeJS.Platform): boolean {
   try {
     const stat = NodeFS.statSync(path);
@@ -79,7 +68,7 @@ function directoryNames(path: string): ReadonlyArray<string> {
   }
 }
 
-export function matlabReleaseFromExecutablePath(executable: string): string | null {
+function matlabReleaseFromExecutablePath(executable: string): string | null {
   const match = /(?:^|[^a-z0-9])(R\d{4}[ab])(?:[^a-z0-9]|$)/iu.exec(executable);
   return match?.[1] ?? null;
 }
@@ -122,7 +111,7 @@ export const readMatlabInstallation = Effect.fn("readMatlabInstallation")(functi
       };
     },
     catch: (cause) =>
-      runtimeError(
+      computeRuntimeError(
         "discover",
         `Could not read the selected MATLAB installation. ${cause instanceof Error ? cause.message : "Check its executable path."}`.slice(
           0,
@@ -483,7 +472,7 @@ export function makeMatlabRuntimeAdapter(
       ),
     prepareLaunch: Effect.fn("MatlabRuntimeAdapter.prepareLaunch")(function* (request) {
       if (bridgePath === undefined) {
-        return yield* runtimeError("prepare", "The MATLAB bridge is unavailable.");
+        return yield* computeRuntimeError("prepare", "The MATLAB bridge is unavailable.");
       }
       const probe = yield* readProbe(request.profile.executable, true);
       return {
@@ -517,7 +506,7 @@ export function makeMatlabRuntimeAdapter(
     fingerprintEnvironment: (profile) =>
       readProbe(profile.executable).pipe(
         Effect.map((probe) => computeMatlabFingerprint(profile, probe)),
-        Effect.mapError((cause) => runtimeError("fingerprint", cause.message, cause)),
+        Effect.mapError((cause) => computeRuntimeError("fingerprint", cause.message, cause)),
       ),
   };
 

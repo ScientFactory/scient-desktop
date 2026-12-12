@@ -1,5 +1,5 @@
 import type { ManagedRuntimeArtifact } from "./managedRuntimeArtifact.ts";
-import type { ManagedRuntimeTarget } from "./target.ts";
+import { glibcArtifactKey, type ManagedRuntimeTarget } from "./target.ts";
 
 export const DROID_LATEST_VERSION_URL = "https://downloads.factory.ai/factory-cli/LATEST";
 
@@ -71,17 +71,11 @@ const ARTIFACTS = {
   },
 } as const satisfies Readonly<Record<string, ArtifactRecord>>;
 
-function artifactKey(target: ManagedRuntimeTarget): keyof typeof ARTIFACTS | undefined {
-  // Factory does not publish or qualify a distinct musl build.
-  if (target.platform === "linux" && target.libc === "musl") return undefined;
-  const key = `${target.platform}-${target.arch}`;
-  return key in ARTIFACTS ? (key as keyof typeof ARTIFACTS) : undefined;
-}
-
 export function resolveReviewedDroidArtifact(
   target: ManagedRuntimeTarget,
 ): ManagedRuntimeArtifact | undefined {
-  const key = artifactKey(target);
+  // Factory does not publish or qualify a distinct musl build.
+  const key = glibcArtifactKey(ARTIFACTS, target);
   if (!key) return undefined;
   const artifact = ARTIFACTS[key];
   return {

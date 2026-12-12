@@ -18,8 +18,7 @@ work. The full product suite also runs for documentation-only changes so every p
 is present and the repository cannot merge around its own branch policy.
 
 Release-note changes run the full lanes like any other change. The Web suite validates the
-shipped catalog (`releaseNotes/model.test.ts`) and renders it in Chromium
-(`ScientReleaseNotes.browser.test.tsx`).
+shipped catalog (`releaseNotes/model.test.ts`).
 
 For every pull request, merge-queue candidate (`merge_group`), and push to `main`, [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs these quality
 gates (a queue candidate or main push may reuse an exact earlier qualification, described below):
@@ -107,9 +106,9 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   required Overleaf Windows) only when the diff can reach what they test:
   `.github/scripts/overleaf-windows-ci-gate.mjs` (Overleaf, workspace, file-publication, Accounts,
   browser, Sources, Electron smokes, native helpers, contracts/shared, and scoped lockfile /
-  `package.json` / `apps/server/vite.config.ts`) and `.github/scripts/overleaf-macos-ci-gate.mjs`
+  `package.json`, `apps/server/vite.config.ts`) and `.github/scripts/overleaf-macos-ci-gate.mjs`
   (macOS Overleaf, workspace, file-publication, native helper, Electron smokes including
-  `password-reveal-smoke.mjs`, `apps/desktop/src/window/`, and scoped lockfile / `package.json` /
+  `password-reveal-smoke.mjs`, `apps/desktop/src/window/`, and scoped lockfile / `package.json`,
   `apps/server/vite.config.ts`). For Overleaf macOS, its steps cannot fail Changes: unless a passing
   gate says `false`, the job runs. For Overleaf Windows, `Check` enforces that a skipped job has an
   explicit `windows_overleaf=false` from a successful Changes job or an exact queue reuse pass.
@@ -249,13 +248,10 @@ The required `Check` gate includes applicable native Compute suites, selected by
   is shared too: the existing-Python runtime imports it even when not provisioning an environment.
 - Broad inputs (package manifests, workspace and root Vite configuration, server
   configuration and settings, `ci.yml`, workspace code and test infrastructure) run both suites on
-  Linux only; the nightly run covers all four computers. `apps/server/vite.config.ts` diffs are
-  classified by `.github/scripts/vite-config-impact.mjs`: only comment-only edits and pure
-  static-literal changes inside `pack` or `run` skip Compute; any `test` or `setupFiles` edit, any
-  executable expression, or any unparseable edit fails closed to all platforms. `pnpm-lock.yaml`
-  and root `package.json` diffs are scoped to the `t3` (plus root `.`) dependency closure and
-  `test*`/`compute*` scripts (including `pre`/`post` hooks) via
-  `.github/scripts/lockfile-impact.mjs`.
+  Linux only; the nightly run covers all four computers. Any `apps/server/vite.config.ts` edit
+  runs both suites on all platforms. `pnpm-lock.yaml` and root `package.json` diffs are scoped to
+  the `t3` (plus root `.`) dependency closure and `test*`/`compute*` scripts (including `pre`/`post`
+  hooks) via `.github/scripts/lockfile-impact.mjs`.
 - Unit tests, which run in the ordinary lanes, and the server's RPC fixture
   `ComputeRpcServerTests.ts` run neither, as do unrelated UI and docs changes. Mixed changes take
   the union; uncertain diffs run everything.

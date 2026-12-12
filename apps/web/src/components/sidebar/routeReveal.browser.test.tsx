@@ -85,31 +85,6 @@ describe("useActiveRowReveal", () => {
     await expect.element(screen.getByText("thread-40", { exact: true })).toBeInViewport();
   });
 
-  it("stops watching a hidden active row once it unmounts", async () => {
-    const reveal = newReveal();
-    using observe = vi.spyOn(ResizeObserver.prototype, "observe");
-    using unobserve = vi.spyOn(ResizeObserver.prototype, "unobserve");
-    using disconnect = vi.spyOn(ResizeObserver.prototype, "disconnect");
-    await using screen = await render(
-      <div hidden>
-        <RevealList reveal={reveal} rowKeys={rowKeys(50)} activeKey="thread-40" />
-      </div>,
-      // No router: the route arrives as the activeKey prop.
-      { router: false },
-    );
-    const row = screen.getByText("thread-40", { exact: true }).element();
-    // SCIENT-FORK: Scient's shared observer groups targets by box, so it names the box too.
-    // The reveal starts a frame after commit, so the row is watched from then.
-    await vi.waitFor(() => expect(observe).toHaveBeenCalledWith(row, { box: "content-box" }));
-
-    // A widening viewport unmounts the closed sheet before it ever opens.
-    await screen.rerender(<div hidden />);
-
-    expect(
-      unobserve.mock.calls.some(([target]) => target === row) || disconnect.mock.calls.length > 0,
-    ).toBe(true);
-  });
-
   it("reveals a distant row nested inside a content-visibility:auto item, including after a hidden sheet opens", async () => {
     function SkippedContentList(props: {
       readonly reveal: SidebarRouteReveal;

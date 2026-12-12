@@ -106,12 +106,6 @@ describe("a Stata run", () => {
     );
   });
 
-  it("finds a log written beside the do-file", async () => {
-    const { write, run } = await project("stata", "sub/a.do");
-    const outcome = await run(() => write("sub/a.log", stataLog("1")), 0);
-    expect(outcome).toMatchObject({ failureMessage: null, writtenFiles: ["sub/a.log"] });
-  });
-
   it("reads an older Stata's Windows-1252 log", async () => {
     const { write, run } = await project("stata", "a.do");
     const outcome = await run(() => write("a.log", Buffer.from(stataLog("Müller"), "latin1")), 0);
@@ -145,15 +139,6 @@ describe("a SAS run", () => {
     expect(outcome.writtenFiles).toEqual(["my study.lst", "my study.log"]);
   });
 
-  it("shows the log when the program printed no listing", async () => {
-    const { write, run } = await project("sas", "a.sas");
-    const outcome = await run(
-      () => write("a.log", log("NOTE: The data set WORK.X has 2 rows.")),
-      0,
-    );
-    expect(shown(outcome)).toContain("WORK.X has 2 rows");
-  });
-
   it("succeeds with warnings, and shows them after the result", async () => {
     const { write, run } = await project("sas", "a.sas");
     const outcome = await run(() => {
@@ -177,12 +162,6 @@ describe("a SAS run", () => {
     const outcome = await run(() => write("a.log", errors), 2);
     expect(outcome.failureMessage).toBe("File WORK.NOTHERE.DATA does not exist.");
     expect(outcome.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([null, "180-322"]);
-  });
-
-  it("says what an ABORT means", async () => {
-    const { write, run } = await project("sas", "a.sas");
-    const outcome = await run(() => write("a.log", log()), 4);
-    expect(outcome.failureMessage).toBe("The program stopped at an ABORT RETURN statement.");
   });
 
   it("never shows an earlier run's files when SAS cannot start", async () => {

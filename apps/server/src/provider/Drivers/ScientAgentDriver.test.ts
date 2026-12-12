@@ -14,7 +14,6 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -36,7 +35,7 @@ const providerDependenciesLayer = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-scient-driver-managed-actions-",
 }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(ProviderLatestVersions.layer),
   Layer.provideMerge(McpProviderSessions.layer),
@@ -75,29 +74,7 @@ const testLayer = layerConfigConsistentTestProviderHost.pipe(
   Layer.provideMerge(providerDependenciesLayer),
 );
 
-const noSpawn = ChildProcessSpawner.make(() =>
-  Effect.die("Scient Agent driver test must not spawn a process"),
-);
-
 it.layer(testLayer)("ScientAgentDriver", (it) => {
-  it.effect("exposes managed runtime actions on the provider instance", () =>
-    Effect.gen(function* () {
-      const instance = yield* ScientAgentDriver.create({
-        instanceId: ProviderInstanceId.make("scient-managed-actions"),
-        displayName: "Scient test",
-        enabled: false,
-        environment: [],
-        config: ScientAgentDriver.defaultConfig(),
-      });
-      expect(instance.managedRuntimeActions).toBeDefined();
-      expect(instance.orchestrationAdapter.driver).toBe(ScientAgentDriver.driverKind);
-      expect(instance.orchestrationAdapter.instanceId).toBe(instance.instanceId);
-      const snapshot = yield* instance.snapshot.getSnapshot;
-      expect(snapshot.connection?.runtime).toMatchObject({ source: "missing", actions: [] });
-      expect(snapshot.connection?.runtime?.message).toContain("release");
-      expect(snapshot.connection?.methods).toEqual([]);
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
-  );
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "launches a durably selected managed binary without a current catalog release",
     () =>

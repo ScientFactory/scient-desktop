@@ -89,29 +89,6 @@ it("resumes queued formulas immediately when the active formula loses its last s
   cancelSecond();
 });
 
-it("keeps shared active work when one subscriber or an unrelated queued view is canceled", async () => {
-  const { mathReadingPreview } = await import("./mathReadingPreview");
-  const discarded = vi.fn();
-  const retained = vi.fn();
-  const queued = vi.fn();
-  const macros = {};
-  const cancelFirst = mathReadingPreview("shared", false, macros, undefined, discarded);
-  const worker = PreviewWorker.instances[0]!;
-  worker.receive({ ready: true });
-  const request = worker.messages[0]!;
-  const cancelShared = mathReadingPreview("shared", false, macros, undefined, retained);
-  const cancelQueued = mathReadingPreview("queued", false, macros, undefined, queued);
-  cancelFirst();
-  cancelQueued();
-  expect(worker.terminated).toBe(false);
-  expect(PreviewWorker.instances).toHaveLength(1);
-  worker.receive({ id: request.id, markup: "shared result" });
-  expect(retained).toHaveBeenCalledExactlyOnceWith("shared result");
-  expect(discarded).not.toHaveBeenCalled();
-  expect(queued).not.toHaveBeenCalled();
-  cancelShared();
-});
-
 it("does not remove a newer retry when a failed conversion's remaining view is canceled", async () => {
   const { mathReadingPreview } = await import("./mathReadingPreview");
   const firstRetry = vi.fn();
@@ -139,57 +116,4 @@ it("does not remove a newer retry when a failed conversion's remaining view is c
   cancelInitial();
   cancelFirstRetry();
   cancelSecondRetry();
-});
-
-it("keeps recently read markup when background scanning exceeds the cache budget", async () => {
-  const { mathReadingPreview, retainMathReadingPreview } = await import("./mathReadingPreview");
-  const macros = {};
-  const complete = vi.fn();
-  mathReadingPreview("reading", false, macros, undefined, complete, () => 0);
-  const worker = PreviewWorker.instances[0]!;
-  worker.receive({ ready: true });
-  worker.receive({ id: worker.messages.at(-1)!.id, markup: "ready reading" });
-  // Visit an already-rendered background result without reconstructing its view.
-  retainMathReadingPreview("reading", false, macros, undefined, "ready reading");
-  for (let i = 0; i < 520; i++) {
-    mathReadingPreview(
-      `background-${i}`,
-      false,
-      macros,
-      undefined,
-      () => {},
-      () => 0,
-    );
-    worker.receive({ id: worker.messages.at(-1)!.id, markup: `ready background-${i}` });
-  }
-  const before = worker.messages.length;
-  mathReadingPreview("reading", false, macros, undefined, complete, () => 2);
-  expect(complete).toHaveBeenLastCalledWith("ready reading", true);
-  expect(worker.messages).toHaveLength(before);
-  const early = vi.fn();
-  mathReadingPreview("background-0", false, macros, undefined, early);
-  expect(early).toHaveBeenCalledExactlyOnceWith("ready background-0", true);
-  // Idle byte pressure preserves previously prepared work and declines later admission.
-  for (let i = 0; i < 100; i++) {
-    mathReadingPreview(
-      `large-${i}`,
-      false,
-      macros,
-      undefined,
-      () => {},
-      () => 0,
-    );
-    worker.receive({ id: worker.messages.at(-1)!.id, markup: "x".repeat(150_000) });
-  }
-  const pressureBefore = worker.messages.length;
-  mathReadingPreview("reading", false, macros, undefined, complete, () => 2);
-  expect(complete).toHaveBeenLastCalledWith("ready reading", true);
-  const evicted = vi.fn();
-  mathReadingPreview("background-0", false, macros, undefined, evicted);
-  expect(evicted).toHaveBeenCalledExactlyOnceWith("ready background-0", true);
-  const later = vi.fn();
-  const cancel = mathReadingPreview("large-99", false, macros, undefined, later);
-  expect(later).not.toHaveBeenCalled();
-  expect(worker.messages).toHaveLength(pressureBefore + 1);
-  cancel();
 });

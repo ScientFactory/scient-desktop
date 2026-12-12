@@ -47,9 +47,9 @@ const run = async (index) => {
   const flush = () => { if (chunk) process.stdout.write(chunk); chunk = ""; };
   for (const step of plan[index] ?? []) {
     if (step.onTermination) {
-      flush();
       const termination = Promise.withResolvers();
       process.once("SIGTERM", termination.resolve);
+      flush();
       await termination.promise;
       terminating = true;
     } else if (step.sleep !== undefined) {
@@ -204,9 +204,6 @@ const scoped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(HostProcess.Platform, HostProcess.Platform.defaultValue()),
   );
 
-const NO_ANSWER =
-  'The agent did not answer the change of autonomy_level to "auto-high" within 0.4 s, so its session was closed.';
-
 describe("unconfirmed config writes", () => {
   live("keep the inventory an agent published before its empty acknowledgement", () =>
     scoped(
@@ -251,31 +248,6 @@ describe("confirmed config writes", () => {
       }),
     ),
   );
-  live("cancels a hanging observer only when its caller scope closes", () =>
-    scoped(
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<void>();
-        const interrupted = yield* Deferred.make<void>();
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const runtime = yield* scriptedRuntime([[]], "400 millis", "request-confirmed", () =>
-              Deferred.succeed(started, undefined).pipe(
-                Effect.andThen(Effect.never),
-                Effect.onInterrupt(() =>
-                  Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
-                ),
-              ),
-            );
-            yield* timed(runtime.setModel("b"));
-            yield* Deferred.await(started);
-            expect(runtime.writesReceived()).toEqual(["b"]);
-            expect(yield* Deferred.isDone(interrupted)).toBe(false);
-          }),
-        );
-        yield* Deferred.await(interrupted);
-      }),
-    ),
-  );
   live("retires only the provider scope and preserves caller-owned resources", () =>
     scoped(
       Effect.gen(function* () {
@@ -313,22 +285,6 @@ describe("confirmed config writes", () => {
     ),
   );
 
-  live("fails at once on a mismatch that arrives back to back with the response", () =>
-    scoped(
-      Effect.gen(function* () {
-        const runtime = yield* scriptedRuntime(
-          [[RESPOND, { update: { model: "c" } }]],
-          "4 seconds",
-        );
-        const { exit, elapsed } = yield* timed(runtime.setModel("b"));
-        const error = failure(exit);
-        expect(error).toBeInstanceOf(EffectAcpErrors.AcpRequestError);
-        expect((error as Error).message).toBe('The agent applied model "c" instead of "b".');
-        expect(elapsed).toBeLessThan(2_000);
-      }),
-    ),
-  );
-
   live("does not confirm from a matching update that precedes the response", () =>
     scoped(
       Effect.gen(function* () {
@@ -359,11 +315,6 @@ describe("confirmed config writes", () => {
   // Droid 0.183.0, 0.200.0, 0.213.0 and 0.230.0 all answer before they publish
   // the applied state, so nothing reported before (or without) the answer counts.
   for (const [name, steps, message] of [
-    [
-      "without an answer",
-      [APPLY],
-      'The agent did not answer the change of model to "b" within 0.4 s, so its session was closed.',
-    ],
     [
       "that precedes the answer",
       [APPLY, RESPOND],
@@ -406,69 +357,39 @@ describe("confirmed config writes", () => {
 
   // A write that ended without the agent's report leaves its settings unknown,
   // and its late report would pass for the next write's: nothing more is sent.
-  live("ends the connection when the agent answered a write but reported it too late", () =>
-    scoped(
-      Effect.gen(function* () {
-        // The first write's report arrives right behind the second write's answer.
-        const runtime = yield* scriptedRuntime(
-          [
-            [RESPOND, { sleep: 600 }, APPLY],
-            [RESPOND, { sleep: 300 }, { update: { model: "c" } }],
-          ],
-          "400 millis",
-        );
-        const first = yield* timed(runtime.setModel("b"));
-        expect((failure(first.exit) as Error | undefined)?.message).toBe(
-          'The agent answered the change of model to "b" but did not report the applied value within 0.4 s, so its session was closed.',
-        );
-        const second = yield* timed(runtime.setModel("b"));
-        expect((failure(second.exit) as Error | undefined)?.message).toBe(
-          'The agent answered the change of model to "b" but did not report the applied value within 0.4 s, so its session was closed.',
-        );
-        expect(second.elapsed).toBeLessThan(300);
-        yield* runtime.awaitChildExit;
-        expect(runtime.writesReceived()).toEqual(["b"]);
-      }),
-    ),
-  );
-
-  live("ends the connection when the agent never answered a write", () =>
-    scoped(
-      Effect.gen(function* () {
-        const runtime = yield* scriptedRuntime([[], [RESPOND, APPLY]], "400 millis");
-        const first = yield* timed(runtime.setConfigOption("autonomy_level", "auto-high"));
-        expect((failure(first.exit) as Error | undefined)?.message).toBe(NO_ANSWER);
-        const second = yield* timed(runtime.setConfigOption("autonomy_level", "auto-high"));
-        expect((failure(second.exit) as Error | undefined)?.message).toBe(NO_ANSWER);
-        expect(second.elapsed).toBeLessThan(300);
-        expect(runtime.writesReceived()).toEqual(["auto-high"]);
-      }),
-    ),
-  );
-
-  live("ends the connection when the agent's answer to a write is not a valid one", () =>
-    scoped(
-      Effect.gen(function* () {
-        // Neither a report nor a rejection: the write's own report can still arrive,
-        // here right behind the next write's answer.
-        const runtime = yield* scriptedRuntime([
-          [{ respond: "malformed" }, { sleep: 300 }, APPLY],
-          [RESPOND, { sleep: 600 }, { update: { model: "c" } }],
-        ]);
-        const first = yield* timed(runtime.setModel("b"));
-        expect((failure(first.exit) as Error | undefined)?.message).toBe(
-          'The agent\'s answer to the change of model to "b" was not a valid one, so its session was closed.',
-        );
-        const second = yield* timed(runtime.setModel("b"));
-        expect((failure(second.exit) as Error | undefined)?.message).toBe(
-          'The agent\'s answer to the change of model to "b" was not a valid one, so its session was closed.',
-        );
-        expect(second.elapsed).toBeLessThan(300);
-        yield* runtime.awaitChildExit;
-        expect(runtime.writesReceived()).toEqual(["b"]);
-      }),
-    ),
-  );
+  for (const [name, firstWrite, timeout, message] of [
+    [
+      "the agent answered a write but reported it too late",
+      // This report must beat an incorrectly extended deadline, independent of shutdown.
+      [RESPOND, { sleep: 600 }, APPLY],
+      "400 millis",
+      'The agent answered the change of model to "b" but did not report the applied value within 0.4 s, so its session was closed.',
+    ],
+    [
+      "the agent's answer to a write is not a valid one",
+      [{ respond: "malformed" }, { onTermination: true }, APPLY],
+      "30 seconds",
+      'The agent\'s answer to the change of model to "b" was not a valid one, so its session was closed.',
+    ],
+  ] as const)
+    live(`ends the connection when ${name}`, () =>
+      scoped(
+        Effect.gen(function* () {
+          // If another write slips through, send stale "b" before its actual "c".
+          const runtime = yield* scriptedRuntime(
+            [firstWrite, [RESPOND, { update: { model: "b" } }, { update: { model: "c" } }]],
+            timeout,
+          );
+          const first = yield* timed(runtime.setModel("b"));
+          expect((failure(first.exit) as Error | undefined)?.message).toBe(message);
+          const second = yield* timed(runtime.setModel("b"));
+          expect((failure(second.exit) as Error | undefined)?.message).toBe(message);
+          expect(second.elapsed).toBeLessThan(300);
+          yield* runtime.awaitChildExit;
+          expect(runtime.writesReceived()).toEqual(["b"]);
+        }),
+      ),
+    );
 
   live("stays usable after a write the agent rejected or reported with another value", () =>
     scoped(

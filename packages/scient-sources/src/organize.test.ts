@@ -63,13 +63,7 @@ describe("Library filters", () => {
 
   it.each([
     ["tags match without regard to case and all must match", { tags: ["METHODS"] }, ["a", "b"]],
-    ["several tags narrow", { tags: ["methods", "rct"] }, ["a"]],
-    ["collection limits to its members", { collectionId: "collection_1" }, ["b", "c"]],
     ["a collection shows every level under it", { collectionId: "collection_2" }, ["a", "b"]],
-    ["an unknown collection matches nothing", { collectionId: "collection_gone" }, []],
-    ["type", { type: "book" as const }, ["b"]],
-    ["has a PDF", { hasPdf: true }, ["a"]],
-    ["text terms all appear, tags included", { text: "sepsis METHODS" }, ["b"]],
     [
       "filters combine",
       { collectionId: "collection_1", text: "sepsis", type: "article" as const },

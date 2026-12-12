@@ -80,6 +80,19 @@ function slotFor(key: string): CallSlot {
   return slot;
 }
 
+/** Forgets a slot nothing uses anymore: no composer, call, failure to show or listener. */
+function releaseSlot(key: string, slot: CallSlot): void {
+  if (
+    slot.owners === 0 &&
+    slot.call === null &&
+    slot.state === IDLE &&
+    slot.listeners.size === 0 &&
+    slots.get(key) === slot
+  ) {
+    slots.delete(key);
+  }
+}
+
 function setSlotState(slot: CallSlot, update: SetStateAction<LiveVoiceCallState>): void {
   const next = typeof update === "function" ? update(slot.state) : update;
   if (next === slot.state) return;
@@ -210,7 +223,9 @@ export function useScientLiveVoiceCall(input: {
       slot.owners -= 1;
       if (slot.owners > 0) return;
       slot.hangUpTimer = setTimeout(() => {
-        if (slot.owners === 0) slot.call?.abort.abort();
+        if (slot.owners > 0) return;
+        slot.call?.abort.abort();
+        releaseSlot(key, slot);
       }, LEAVE_GRACE_MS);
     };
   }, [key]);
@@ -261,6 +276,7 @@ export function useScientLiveVoiceCall(input: {
       slot,
       failure !== null && !userHungUp ? { status: "failed", message: failure } : IDLE,
     );
+    releaseSlot(key, slot);
   };
 
   const hangUp = () => {

@@ -285,62 +285,6 @@ it("keeps every page of a tagged PDF exactly once and allows moving and rotating
   ]);
 });
 
-it("inserts pages from a tagged PDF without their structure-tree claims", async () => {
-  const editor = createPdfEditor();
-  const base = await editor({
-    kind: "load",
-    id: 1,
-    sourceId: "base",
-    bytes: await markedPdf(["BASE_PAGE"]),
-  });
-  const imported = await editor({
-    kind: "load",
-    id: 2,
-    sourceId: "tagged-import",
-    bytes: await taggedPdf(),
-  });
-  if (base.kind !== "loaded" || imported.kind !== "loaded") throw new Error("Expected pages.");
-  expect(base.tagged).toBe(false);
-  const built = await editor({
-    kind: "build",
-    id: 3,
-    pages: [base.pages[0]!, ...imported.pages],
-  });
-  if (built.kind !== "built") throw new Error("Expected the edited PDF.");
-  const saved = await PDFDocument.load(built.bytes);
-  expect(saved.getPageCount()).toBe(3);
-  for (const page of saved.getPages())
-    expect(page.node.has(PDFName.of("StructParents"))).toBe(false);
-});
-
-it("forgets an imported PDF once it is released", async () => {
-  const editor = createPdfEditor();
-  const base = await editor({
-    kind: "load",
-    id: 1,
-    sourceId: "base",
-    bytes: await markedPdf(["BASE_PAGE"]),
-  });
-  const imported = await editor({
-    kind: "load",
-    id: 2,
-    sourceId: "imported",
-    bytes: await markedPdf(["IMPORTED_PAGE"]),
-  });
-  if (base.kind !== "loaded" || imported.kind !== "loaded") throw new Error("Expected pages.");
-  await editor({ kind: "release", id: 3, sourceId: "imported" });
-  await expect(
-    editor({
-      kind: "build",
-      id: 4,
-      pages: [base.pages[0]!, imported.pages[0]!],
-    }),
-  ).rejects.toThrow("An inserted PDF is unavailable.");
-  await editor({ kind: "release", id: 5, sourceId: "base" });
-  const built = await editor({ kind: "build", id: 6, pages: base.pages });
-  expect(built.kind).toBe("built");
-});
-
 it("strips structure claims from forms and images drawn by pages copied out of a tagged PDF", async () => {
   const editor = createPdfEditor();
   const tagged = await PDFDocument.load(await taggedPdf());

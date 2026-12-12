@@ -12,13 +12,16 @@ export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElemen
   null,
 );
 
-/** Chromium has no AIFF demuxer, so a known audio extension does not make a file playable. */
+/**
+ * Chromium has no AIFF demuxer, so a known audio extension does not make a file playable.
+ * A declared alias the browser does not recognize (`audio/wave`) falls back to the extension.
+ */
 export function browserCanPlayAudio(file: { readonly name: string; readonly mimeType?: string }) {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
-  const type = mime?.startsWith("audio/")
-    ? mime
-    : audioMimeTypeFromExtension(file.name.slice(file.name.lastIndexOf(".")));
-  return type == null || document.createElement("audio").canPlayType(type) !== "";
+  const audio = document.createElement("audio");
+  if (mime?.startsWith("audio/") && audio.canPlayType(mime) !== "") return true;
+  const type = audioMimeTypeFromExtension(file.name.slice(file.name.lastIndexOf(".")));
+  return type === null ? !mime?.startsWith("audio/") : audio.canPlayType(type) !== "";
 }
 
 type AudioPreviewProps = {
@@ -131,11 +134,11 @@ function AudioChip(props: AudioPreviewProps) {
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 left-0 -z-10 bg-(--context-chip-accent)/17"
+        className="pointer-events-none absolute inset-y-0 start-0 -z-10 bg-(--context-chip-accent)/17"
         style={{ width: `${duration > 0 ? Math.min(100, (elapsed / duration) * 100) : 0}%` }}
       />
       <ContextChipAction
-        className="ml-0 [&_svg]:size-[1em]"
+        className="ms-0 [&_svg]:size-[1em]"
         aria-label={actionLabel}
         disabled={loading}
         onClick={() => {
@@ -159,7 +162,7 @@ function AudioChip(props: AudioPreviewProps) {
         {open ? (
           <button
             type="button"
-            className="block max-w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-foreground"
+            className="block max-w-full cursor-pointer truncate rounded-sm text-start focus-visible:outline-2 focus-visible:outline-foreground"
             onClick={open}
             aria-label={
               props.failed && !props.onOpen

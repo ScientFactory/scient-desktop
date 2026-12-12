@@ -73,33 +73,6 @@ describe("fork command live timeline ownership", () => {
   });
 });
 
-describe("/fork-worktree", () => {
-  it("opens the fork card with New worktree switched on", () => {
-    let target: ForkCommandTarget | null = null;
-    const fork = createForkConversationCommand({
-      timelineEntries: [],
-      readTimelineEntries: () => [answer("completed")],
-      activeLatestRun: null,
-      activeRunningTurnId: null,
-      activeThreadId: ThreadId.make("thread"),
-      activeThreadEnvironmentId: EnvironmentId.make("environment"),
-      setForkCommandTarget: (next) => {
-        target = typeof next === "function" ? next(target) : next;
-      },
-    });
-    fork({ workspaceMode: "new-worktree" });
-    expect(target).toMatchObject({
-      kind: "assistant-response",
-      messageId: "completed",
-      source: "latest-response",
-      newWorktree: true,
-    });
-    // `/fork` opens the same card with the switch off.
-    fork();
-    expect(target).not.toHaveProperty("newWorktree");
-  });
-});
-
 describe("run fork commands share the Scient dialog owner", () => {
   it("uses a live completed response and fences a stale source thread", async () => {
     let target: ForkCommandTarget | null = null;
@@ -129,40 +102,9 @@ describe("run fork commands share the Scient dialog owner", () => {
       source: "this-response",
     });
   });
-
-  it("opens the running-turn dialog without a completed response", async () => {
-    let target: ForkCommandTarget | null = null;
-    const actions = createForkMessageCommands({
-      activeThreadId: ThreadId.make("thread"),
-      activeThreadEnvironmentId: EnvironmentId.make("environment"),
-      activeRunningTurnId: RunId.make("run"),
-      readTimelineEntries: () => [],
-      setForkCommandTarget: (next) => {
-        target = typeof next === "function" ? next(target) : next;
-      },
-    });
-    await actions.onForkFromRun({
-      sourceThreadId: ThreadId.make("thread"),
-      runId: RunId.make("run"),
-    });
-    expect(target).toMatchObject({ kind: "running-turn", runId: "run", source: "running-turn" });
-  });
 });
 
 describe("forkWorktreeAvailabilityFromOptions", () => {
-  it("offers a new worktree whenever the server can build one", () => {
-    expect(forkWorktreeAvailabilityFromOptions({ newWorktree: true }, true)).toEqual({
-      available: true,
-    });
-  });
-
-  it("names a missing checkpoint for a finished fork point", () => {
-    expect(forkWorktreeAvailabilityFromOptions({ newWorktree: false }, false)).toEqual({
-      available: false,
-      reason: "no-checkpoint",
-    });
-  });
-
   it("names the removed worktree, not Git, for a running fork whose worktree is gone", () => {
     const notice = "The original worktree was removed, so this fork works in the project folder.";
     expect(

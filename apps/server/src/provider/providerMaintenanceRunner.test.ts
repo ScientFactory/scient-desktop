@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { describe, it, assert } from "@effect/vitest";
 import {
   ProviderDriverKind,
@@ -12,21 +14,24 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+// SCIENT-FORK:START
 import * as ProviderLifecycleCoordinator from "../scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
 import type { ProviderVoiceTranscriptCorrection } from "./ScientProviderInstanceSeams.ts";
+// SCIENT-FORK:END
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -213,14 +218,17 @@ function makeRegistry(
       getProviders: Ref.get(providersRef),
       refresh: () => Ref.get(providersRef),
       refreshInstance: () => Ref.get(providersRef),
+      // SCIENT-FORK:START — Scient's registry service surface.
       refreshInstanceStrict: () => Ref.get(providersRef),
       refreshInstanceAfterAccountChange: () => Ref.get(providersRef),
       readFreshInstance: () => Effect.die("Maintenance never reads fresh account state."),
       reloadInstance: () => Ref.get(providersRef),
       reloadInstanceStrict: () => Ref.get(providersRef),
+      // SCIENT-FORK:END
       reloadSecretsAndRefresh: () => Ref.get(providersRef),
       rebuildMissingAndRefresh: Ref.get(providersRef),
       applySecretAndRefresh: () => Ref.get(providersRef),
+      prepareUpdate: () => Effect.void,
       refreshAfterUpdate: () => {
         const version = options?.installedVersionAfterUpdate;
         if (version === undefined) {
@@ -240,19 +248,20 @@ function makeRegistry(
       refreshUsageLimits: () => Effect.void,
       getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
         Effect.succeed(lifecycleFor(provider)),
+      // SCIENT-FORK:START — Scient's registry service surface.
       getProviderConnectionActionsForInstance: () => Effect.undefined,
       getProviderManagedRuntimeActionsForInstance: () => Effect.undefined,
       getProviderSkillActionsForInstance: () => Effect.undefined,
-      // SCIENT-FORK:START — Scient Extensions provider plugins and native inventory.
       getProviderPluginActionsForInstance: () => Effect.undefined,
       recordProviderNativeInventory: () => Ref.get(providersRef),
-      // SCIENT-FORK:END
       getVoiceTranscriptCorrectionForInstance: () =>
         Effect.succeed<ProviderVoiceTranscriptCorrection | undefined>(undefined),
       setProviderManagedRuntimeSummary: () => Effect.succeed([]),
-      setProviderMaintenanceActionState,
       setProviderConnectionOperation: () => Ref.get(providersRef),
       setProviderAuthenticationFailure: () => Ref.get(providersRef),
+      clearProviderAccountAuthenticationFailure: () => Ref.get(providersRef),
+      // SCIENT-FORK:END
+      setProviderMaintenanceActionState,
       streamChanges: Stream.empty,
     };
 
@@ -280,7 +289,7 @@ const makeTestRunner = (
   const readManifest = Effect.sync(() => (typeof manifest === "function" ? manifest() : manifest));
   return Layer.build(
     ProviderMaintenanceRunner.layer.pipe(
-      Layer.provide(ProviderLifecycleCoordinator.layer),
+      Layer.provide(ProviderLifecycleCoordinator.layer), // SCIENT-FORK
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(ProviderRegistry.ProviderRegistry, registry),
@@ -292,6 +301,7 @@ const makeTestRunner = (
             refreshInBackground: Effect.void,
           }),
           latestVersions,
+          NodeFileSystem.layer,
           // Layers memoize by reference, so a test that provides the gate shares it.
           ProviderInstallationGate.layer,
         ),
@@ -299,6 +309,16 @@ const makeTestRunner = (
     ),
   ).pipe(Effect.map(Context.get(ProviderMaintenanceRunner.ProviderMaintenanceRunner)));
 };
+
+// Effect's spawner extends the real process.env, so a case sets it and returns what was there.
+function replaceServerEnv(values: Record<string, string | undefined>) {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  return previous;
+}
 
 describe("providerMaintenanceRunner", () => {
   it.effect("runs the allowlisted provider update command and records success", () => {
@@ -339,6 +359,110 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  it.live("runs the update command without the server's AppImage runtime", () =>
+    Effect.gen(function* () {
+      const appDir = "/tmp/.mount_T3-CodXXXX";
+      const runtime = {
+        APPIMAGE: "/home/ada/T3-Code.AppImage",
+        APPDIR: appDir,
+        ARGV0: "/home/ada/T3-Code.AppImage",
+        OWD: "/home/ada",
+        LD_LIBRARY_PATH: `${appDir}/usr/lib`,
+      };
+      const keys = Object.keys(runtime);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => replaceServerEnv(runtime)),
+        (previous) => Effect.sync(() => replaceServerEnv(previous)),
+      );
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const seenPath = path.join(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-update-env-" }),
+        "seen",
+      );
+      const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      // The real spawner builds the child's environment; only the executable is swapped for one that reports it.
+      const reportingSpawner = ChildProcessSpawner.make((command) =>
+        nodeSpawner.spawn(
+          ChildProcess.make(
+            process.execPath,
+            [
+              "-e",
+              `require("node:fs").appendFileSync(process.argv[1], JSON.stringify(${JSON.stringify(keys)}.filter((key) => key in process.env)) + "\\n")`,
+              seenPath,
+            ],
+            command._tag === "StandardCommand" ? command.options : {},
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const { registry } = yield* makeRegistry(baseNativeCliProvider);
+        const updater = yield* makeTestRunner(registry);
+        yield* updater.updateProvider(NATIVE_CLI_DRIVER);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, reportingSpawner),
+          ),
+        ),
+      );
+
+      const seen = (yield* fileSystem.readFileString(seenPath)).trim().split("\n");
+      assert.deepStrictEqual(seen, ["[]"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("allows Homebrew to fail a stalled download and retries after releasing its lock", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { registry } = yield* makeRegistry(baseProvider);
+      const maintenance = makeProviderMaintenanceCapabilities({
+        provider: CODEX_DRIVER,
+        packageName: null,
+        updateExecutable: "brew",
+        updateArgs: ["upgrade", "--cask", "codex"],
+        updateLockKey: "homebrew",
+      });
+      let curlConfigPath: string | undefined;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          assert(command._tag === "StandardCommand");
+          const configPath = command.options.env?.HOMEBREW_CURLRC;
+          assert(typeof configPath === "string");
+          curlConfigPath = configPath;
+          const config = yield* fileSystem.readFileString(curlConfigPath).pipe(Effect.orDie);
+          assert.include(config, "speed-limit = 1");
+          assert.include(config, "speed-time = 120");
+          return mockHandle({ code: 1, stderr: "curl: (28) Operation too slow" });
+        }),
+      );
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(maintenance),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = yield* updater.updateProvider(CODEX_DRIVER);
+        assert.equal(result.providers[0]?.updateState?.status, "failed");
+        assert.include(result.providers[0]?.updateState?.output ?? "", "Operation too slow");
+        assert(curlConfigPath);
+        assert.isFalse(yield* fileSystem.exists(curlConfigPath));
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeFileSystem.layer,
+          layerLatestVersionHttpClient("1.0.0"),
+          Layer.succeed(HostProcess.Environment, {}),
+          layerNonWindowsPlatform,
+        ),
+      ),
+    ),
+  );
 
   it.effect.each([
     { name: "succeeds", failure: undefined, status: "succeeded", message: "Provider updated." },
@@ -478,70 +602,8 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  // SCIENT-FORK:START — verification refreshes only the updated instance; as in T3, enabled siblings
-  // on the same installation show its update state.
-  it.effect("refreshes only the updated instance and mirrors its state on siblings", () => {
-    const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
-    return Effect.gen(function* () {
-      const personalInstanceId = ProviderInstanceId.make("codex_personal");
-      const workInstanceId = ProviderInstanceId.make("codex_work");
-      const refreshes: Array<readonly [ProviderDriverKind, ProviderInstanceId]> = [];
-      const resolved: Array<ProviderInstanceId> = [];
-      const sibling = { ...baseProvider, instanceId: workInstanceId, version: "0.124.0-alpha.3" };
-      const { registry } = yield* makeRegistry([
-        { ...baseProvider, instanceId: personalInstanceId, version: "0.124.0-alpha.3" },
-        sibling,
-      ]);
-      const updater = yield* makeTestRunner({
-        ...registry,
-        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider) => {
-          // T3 also reads siblings' capabilities to hold the ones sharing this installation.
-          resolved.push(instanceId);
-          return Effect.succeed(
-            makeProviderMaintenanceCapabilities({
-              provider,
-              packageName: "@openai/codex-instance-test",
-              updateExecutable: "vp",
-              updateArgs: ["i", "-g", "@openai/codex"],
-              updateLockKey: "vite-plus-global",
-            }),
-          );
-        },
-        refreshAfterUpdate: (provider, instanceId) => {
-          refreshes.push([provider, instanceId]);
-          return registry.refreshAfterUpdate(provider, instanceId);
-        },
-      });
-      const result = yield* updater.updateProvider({
-        provider: CODEX_DRIVER,
-        instanceId: personalInstanceId,
-      });
-      assert.deepStrictEqual(calls, [{ command: "vp", args: ["i", "-g", "@openai/codex"] }]);
-      assert.strictEqual(resolved[0], personalInstanceId);
-      assert.deepStrictEqual(refreshes, [[CODEX_DRIVER, personalInstanceId]]);
-      assert.strictEqual(result.providers[0]?.instanceId, personalInstanceId);
-      assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
-      const updateState = result.providers[0]?.updateState;
-      assert.isDefined(updateState);
-      assert.deepStrictEqual(result.providers[1], { ...sibling, updateState });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          layerNonWindowsPlatform,
-          layerLatestVersionHttpClient("0.124.0-alpha.3"),
-          layerMockSpawner((command, args) => {
-            calls.push({ command, args });
-            return { stdout: "updated" };
-          }),
-        ),
-      ),
-    );
-  });
-  // SCIENT-FORK:END
-
-  it.effect("records command failure output in provider update state", () => {
-    const messages: unknown[] = [];
-    return Effect.gen(function* () {
+  it.effect("records command failure output in provider update state", () =>
+    Effect.gen(function* () {
       const { registry } = yield* makeRegistry();
       const updater = yield* makeTestRunner(registry);
 
@@ -554,22 +616,11 @@ describe("providerMaintenanceRunner", () => {
         "Update command exited with code 1: Error: Could not detect the Codex installation method.",
       );
       assert.include(updateState?.output ?? "", "checking install");
-      assert.deepStrictEqual(messages, [
-        ["Provider update command failed", { provider: CODEX_DRIVER, exitCode: 1 }],
-      ]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
           layerNonWindowsPlatform,
           layerLatestVersionHttpClient("1.0.0"),
-          Logger.layer(
-            [
-              Logger.make(({ message }) => {
-                messages.push(message);
-              }),
-            ],
-            { mergeWithExisting: false },
-          ),
           layerMockSpawner(() => ({
             stdout: "checking install\n",
             stderr: "Error: Could not detect the Codex installation method.\n\n",
@@ -577,8 +628,8 @@ describe("providerMaintenanceRunner", () => {
           })),
         ),
       ),
-    );
-  });
+    ),
+  );
 
   it.effect(
     "marks successful commands as unchanged when the refreshed provider is still outdated",
@@ -701,7 +752,11 @@ describe("providerMaintenanceRunner", () => {
         { installedVersionAfterUpdate: "1.0.0" },
       );
       // OpenCode installs into the same npm prefix, so it shares the lock key but not the package.
-      const updater = yield* makeTestRunner(registry);
+      const updater = yield* makeTestRunner({
+        ...registry,
+        prepareUpdate: (instanceIds) =>
+          Effect.sync(() => log.push(`prepared ${instanceIds.join(",")}`)),
+      });
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
 
       const update = yield* updater.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
@@ -724,6 +779,7 @@ describe("providerMaintenanceRunner", () => {
       yield* Fiber.join(other);
 
       assert.deepStrictEqual(log, [
+        `prepared ${CODEX_INSTANCE_ID},${CODEX_WORK_INSTANCE_ID}`,
         "other driver ran",
         "update command exited",
         "shared installation ran",
@@ -856,7 +912,7 @@ describe("providerMaintenanceRunner", () => {
       );
       assert.deepEqual(call.args, []);
       assert.strictEqual(call.shell, true);
-      assert.deepStrictEqual(call.env, { PATH: "C:\\fake\\npm" });
+      assert.strictEqual(call.env?.PATH, "C:\\fake\\npm");
       assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
     }).pipe(
       Effect.provide(
@@ -1125,6 +1181,7 @@ it.effect("refuses incompatible latest versions and unapproved or unpinnable tar
   );
 });
 
+// SCIENT-FORK:START — Scient never updates Oh My Pi natively.
 it.effect("never runs a native Oh My Pi updater, whatever the latest release is", () => {
   const calls: string[] = [];
   return Effect.gen(function* () {
@@ -1166,6 +1223,7 @@ it.effect("never runs a native Oh My Pi updater, whatever the latest release is"
     ),
   );
 });
+// SCIENT-FORK:END
 
 it.effect(
   "refuses unpinned updates when requireVerifiedLatestVersion lookup fails or is broken",

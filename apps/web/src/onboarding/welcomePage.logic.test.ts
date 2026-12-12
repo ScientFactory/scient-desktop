@@ -1,15 +1,7 @@
-import {
-  type ManagedPolicySummary,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import { describe, expect, it, onTestFinished } from "vite-plus/test";
-// SCIENT-FORK:START — the phone-app switch.
-import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
-// SCIENT-FORK:END
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
 
-import { groupWelcomeAgents, welcomeOffersPhone } from "./welcomePage.logic";
+import { groupWelcomeAgents } from "./welcomePage.logic";
 
 function provider(name: string, overrides: Partial<ServerProvider> = {}): ServerProvider {
   return {
@@ -83,39 +75,5 @@ describe("groupWelcomeAgents", () => {
     expect(names(groups.firstClass)).toEqual(["Claude", "Codex", "Antigravity"]);
     expect(names(groups.found)).toEqual(["Codex_Work", "Pi"]);
     expect(groups.readyCount).toBe(3);
-  });
-});
-
-describe("welcomeOffersPhone", () => {
-  it("offers the phone only through T3 Connect on the primary computer, and only when allowed", () => {
-    const policy = (limits: ManagedPolicySummary["limits"]): ManagedPolicySummary => ({
-      organization: "Acme",
-      lockedSettings: [],
-      ...(limits === undefined ? {} : { limits }),
-    });
-    const offers = (input: Partial<Parameters<typeof welcomeOffersPhone>[0]>) =>
-      welcomeOffersPhone({
-        isPrimary: true,
-        cloud: true,
-        canShare: true,
-        policy: undefined,
-        ...input,
-      });
-
-    // SCIENT-FORK:START — no phone offer until Scient's phone app ships.
-    expect(offers({})).toBe(false);
-    const identity = SCIENT_DESKTOP_IDENTITY as { mobileAppEnabled: boolean };
-    identity.mobileAppEnabled = true;
-    onTestFinished(() => {
-      identity.mobileAppEnabled = false;
-    });
-    // SCIENT-FORK:END
-    expect(offers({})).toBe(true);
-    // There is no pairing-code fallback; without T3 Connect the page leaves the phone out.
-    expect(offers({ cloud: false })).toBe(false);
-    expect(offers({ canShare: false })).toBe(false);
-    expect(offers({ policy: policy({ connect: false }) })).toBe(false);
-    expect(offers({ policy: policy({ clients: ["desktop"] }) })).toBe(false);
-    expect(offers({ isPrimary: false })).toBe(false);
   });
 });

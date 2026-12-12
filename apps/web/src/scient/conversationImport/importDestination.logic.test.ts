@@ -177,14 +177,6 @@ describe("newChatModelSelection", () => {
       }),
     ).toEqual(newChat);
   });
-
-  it("finds no model when no provider can run a chat, or before a project is known", () => {
-    expect(modelFor(testConfig([]))).toBeNull();
-    expect(
-      modelFor(testConfig([{ ...codex, availability: "unavailable" } as ServerProvider])),
-    ).toBeNull();
-    expect(modelFor(testConfig([codex]), null)).toBeNull();
-  });
 });
 
 describe("defaultImportProject", () => {

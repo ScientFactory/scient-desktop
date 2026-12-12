@@ -68,6 +68,8 @@ export interface TimelineRowSharedState {
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;
+  /** Bare commands on this host run in cmd or PowerShell. */
+  windowsHost?: boolean;
   skills: ReadonlyArray<ServerProviderSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   activeThreadEnvironmentId: EnvironmentId;
@@ -119,7 +121,7 @@ export interface TimelineRowSharedState {
   onToggleSpawnRow: (entryId: string, expanded: boolean, runId?: RunId) => void;
   agentPanelModel: AgentPanelModel;
   expandedSpawnEntryIds: ReadonlySet<string>;
-  onOpenAgents: () => void;
+  onOpenSubagents: (() => void) | undefined;
   // SCIENT-FORK:END
   workGroupViewState: WorkGroupViewState;
 }

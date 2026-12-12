@@ -1,5 +1,4 @@
-import type { Cookie } from "playwright-core";
-import type { BrowserContext } from "playwright-core";
+import type { BrowserContext, Cookie } from "playwright-core";
 import { expect, it, vi } from "vite-plus/test";
 import { keepServerSessionCookies, keptCookies } from "./keepServerSessionCookies.ts";
 

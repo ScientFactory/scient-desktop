@@ -28,7 +28,7 @@ import {
   Table2Icon,
 } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, use, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -48,6 +48,7 @@ import { mediaFailureCopy, UNSUPPORTED_PREVIEW_TITLE } from "~/scient/fileSurfac
 // SCIENT-FORK:START — attachment PDFs open in Scient's reader
 import { AttachmentPdfPreview } from "~/scient/pdf/AttachmentPdfPreview";
 import { attachmentPdfMount } from "~/scient/pdf/attachmentPdfMount";
+import { OfficeFileContext, type OfficeFile } from "~/scient/office/officeQuote";
 // SCIENT-FORK:END
 import { useShelfHidden } from "~/scient/documentShelf/ScientDocumentShelf"; // SCIENT-FORK
 
@@ -67,6 +68,7 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -147,6 +149,7 @@ export function AttachmentFilePreview(props: {
   // SCIENT-FORK: Scient's `embedded` also drops the header, without a place for the actions.
   const embedded = props.actionsTarget !== undefined || props.embedded === true;
   const shelfHidden = useShelfHidden(); // SCIENT-FORK
+  const hostOfficeFile = use(OfficeFileContext); // SCIENT-FORK
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
@@ -382,6 +385,20 @@ export function AttachmentFilePreview(props: {
           ...(props.draftPdf ? { draftPdf: props.draftPdf } : {}),
         })
       : null;
+  // A sent attachment's Word or PowerPoint reader quotes it into the thread it was sent to; a
+  // draft travels with the message being written, as a draft PDF does.
+  const officeFile: OfficeFile | null =
+    officeKind && attachmentId && props.threadRef && !props.draftPdf
+      ? {
+          citeThread: props.threadRef,
+          attachment: {
+            id: attachmentId,
+            name: props.name,
+            mimeType: props.mimeType,
+            ...(props.sizeBytes >= 1 ? { sizeBytes: props.sizeBytes } : {}),
+          },
+        }
+      : hostOfficeFile;
   // SCIENT-FORK:END
   const body = scientPdf ? (
     <AttachmentPdfPreview
@@ -434,13 +451,17 @@ export function AttachmentFilePreview(props: {
         <MermaidFilePreview text={content.text} />
       </Suspense>
     ) : kind === "markdown" && rendered ? (
-      <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-        <ChatMarkdown
-          text={maskMarkdownFrontmatter(content.text)}
-          cwd={undefined}
-          className="mx-auto max-w-4xl px-6 py-5"
-        />
-      </ScrollArea>
+      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
+        <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+          <div data-markdown-find-row={0}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(content.text)}
+              cwd={undefined}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </div>
+        </ScrollArea>
+      </RenderedMarkdownFind>
     ) : (
       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
     )
@@ -459,13 +480,16 @@ export function AttachmentFilePreview(props: {
     </Suspense>
   ) : officeKind ? (
     <Suspense fallback={<FileSurfaceLoading />}>
-      <OfficeFilePreview
-        src={url}
-        name={props.name}
-        kind={officeKind}
-        sizeBytes={props.sizeBytes}
-        isLocalFile={isLocalFile}
-      />
+      {/* SCIENT-FORK: the file the Office reader's quotes name. */}
+      <OfficeFileContext value={officeFile}>
+        <OfficeFilePreview
+          src={url}
+          name={props.name}
+          kind={officeKind}
+          sizeBytes={props.sizeBytes}
+          isLocalFile={isLocalFile}
+        />
+      </OfficeFileContext>
     </Suspense>
   ) : kind === "html" ? (
     <BrowserDocumentFrame
@@ -521,7 +545,7 @@ export function AttachmentFilePreview(props: {
         {props.name}
       </span>
       {props.sizeBytes > 0 ? (
-        <span className="ml-2 shrink-0 text-muted-foreground">
+        <span className="ms-2 shrink-0 text-muted-foreground">
           {formatAttachmentSize(props.sizeBytes, messages, locale)}
         </span>
       ) : null}

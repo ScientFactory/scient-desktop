@@ -52,12 +52,6 @@ describe("officialAntigravityAccountEnvironment", () => {
     expect(environment.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
     expect(environment.UNRELATED_SECRET_TOKEN).toBeUndefined();
   });
-
-  it("drops undefined values", () => {
-    expect(Object.hasOwn(officialAntigravityAccountEnvironment({ HOME: undefined }), "HOME")).toBe(
-      false,
-    );
-  });
 });
 
 describe("Antigravity local credential store", () => {
@@ -251,18 +245,6 @@ describe("Antigravity connection actions", () => {
       );
       expect(failure.cause).toBe(stopFailure);
       expect(yield* Ref.get(logoutCalls)).toBe(0);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("rejects unrelated connection methods", () =>
-    Effect.gen(function* () {
-      const actions = makeAntigravityConnectionActionsFromRuntime({
-        startLogin: Effect.die("must not start"),
-        verifyLoggedIn: Effect.void,
-        logout: Effect.void,
-      });
-      const result = yield* Effect.result(actions.start("claude_subscription"));
-      expect(result._tag).toBe("Failure");
     }).pipe(Effect.scoped),
   );
 

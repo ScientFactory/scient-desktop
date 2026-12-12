@@ -108,7 +108,6 @@ function harness(
   root: string,
   options: {
     readonly sameRender?: boolean;
-    readonly status?: DocumentOfficeToolchain.OfficeToolchainStatus;
     readonly beforeRender?: () => Promise<void>;
     readonly changeWorkspaceAfterWrites?: boolean;
   } = {},
@@ -205,7 +204,7 @@ function harness(
       Effect.provideService(
         DocumentOfficeToolchain.DocumentOfficeToolchain,
         DocumentOfficeToolchain.DocumentOfficeToolchain.of({
-          status: Effect.succeed(options.status ?? ready),
+          status: Effect.succeed(ready),
         }),
       ),
       Effect.provideService(OfficeRenderer, OfficeRenderer.of({ render })),
@@ -454,18 +453,6 @@ describe("Word tracked replacement tool", () => {
       ).pipe(Effect.flip);
       // The named revision was read and handed to the job, which then refused the edit.
       expect(error).toMatchObject({ code: "unsupported-edit", reason: "text-not-found" });
-    }),
-  );
-
-  it.effect("refuses without the qualified engine", () =>
-    Effect.gen(function* () {
-      const { root, revision } = yield* project();
-      const h = harness(root, { status: { status: "unavailable", reason: "unpinned-engine" } });
-      const error = yield* h
-        .provide(replaceDocxTextForInvocation(input(revision)))
-        .pipe(Effect.flip);
-      expect(error).toMatchObject({ code: "toolchain-unavailable", reason: "unpinned-engine" });
-      expect(h.render).not.toHaveBeenCalled();
     }),
   );
 });

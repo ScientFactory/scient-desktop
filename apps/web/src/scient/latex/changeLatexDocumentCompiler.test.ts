@@ -278,30 +278,6 @@ describe("compiler transaction boundaries", () => {
     h.lease.release();
   });
 
-  it("immediately refuses an already active rename hold without starting preparation", async () => {
-    const h = await setup();
-    const unlock = h.lease.holdForRename();
-    expect(unlock).not.toBeNull();
-    expect(h.lease.getSnapshot().editingBlocked).toBe(true);
-    const prepare = vi.fn(async () => {
-      throw new Error("Preparing a held document would wait for its rename to finish");
-    });
-    try {
-      expect((await h.run({ prepare })).ok).toBe(false);
-      expect(prepare).not.toHaveBeenCalled();
-      expect(h.lease.target).toEqual(target);
-      expect(h.lease.getSnapshot()).toMatchObject({
-        draftSource: source,
-        editingBlocked: true,
-      });
-      expect(h.disk.source).toBe(source);
-      expect(h.writes).toEqual([]);
-    } finally {
-      unlock!();
-      h.lease.release();
-    }
-  });
-
   it("does not change source while an in-place rename has blocked editing", async () => {
     const h = await setup();
     const held = { unlock: null as (() => void) | null };

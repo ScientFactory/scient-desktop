@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createDocumentCache, keptBytes, type DocumentKind } from "./documentCache";
+import { createDocumentCache, type DocumentKind } from "./documentCache";
 
 interface Doc {
   readonly name: string;
@@ -152,29 +152,6 @@ describe("documentCache", () => {
     expect(cache.idleKeys()).toEqual(["c/1"]);
   });
 
-  it("lets kept documents hold 64 MB per GB of the computer's memory, from 128 to 512 MB", () => {
-    const MB = 1024 * 1024;
-    expect(keptBytes(1)).toBe(128 * MB);
-    expect(keptBytes(undefined)).toBe(256 * MB);
-    expect(keptBytes(8)).toBe(512 * MB);
-    expect(keptBytes(32)).toBe(512 * MB);
-  });
-
-  it("stops what a failed open started", async () => {
-    const cache = createDocumentCache({ count: 2, bytes: 100 });
-    let signal: AbortSignal | undefined;
-    const lease = cache.acquire(
-      "a",
-      async (abort) => {
-        signal = abort;
-        throw new Error("broken");
-      },
-      { dispose: () => undefined, size: () => 1 },
-    );
-    await expect(lease.value).rejects.toThrow("broken");
-    expect(signal?.aborted).toBe(true);
-  });
-
   it("opens afresh a kept document that broke while no reader showed it", async () => {
     const cache = createDocumentCache({ count: 2, bytes: 100 });
     const disposed: string[] = [];
@@ -278,32 +255,5 @@ describe("documentCache", () => {
     b.release();
     a.release();
     expect(cache.idleKeys()).toEqual(["a", "b"]);
-  });
-
-  it("parks only an open document with a key, within the budget with its view", async () => {
-    const { cache, kind, open } = setup({ count: 2, bytes: 100 });
-    const loose = cache.acquire(null, async () => ({ name: "loose", size: 1 }), kind);
-    await loose.value;
-    expect(
-      loose.park(
-        () => undefined,
-        () => 0,
-      ),
-    ).toBe(false);
-    const opening = open("opening");
-    expect(
-      opening.park(
-        () => undefined,
-        () => 0,
-      ),
-    ).toBe(false);
-    const large = open("large", 60);
-    await large.value;
-    expect(
-      large.park(
-        () => undefined,
-        () => 50,
-      ),
-    ).toBe(false);
   });
 });

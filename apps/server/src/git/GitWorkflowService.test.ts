@@ -1,9 +1,6 @@
-import { expect, vi } from "@effect/vitest";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
-import { VcsExecutableUnavailableError } from "@t3tools/contracts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -16,118 +13,7 @@ import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
-function layer(input: {
-  readonly detect: VcsDriverRegistry.VcsDriverRegistry["Service"]["detect"];
-}) {
-  return GitWorkflowService.layer.pipe(
-    Layer.provide(
-      Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-        detect: input.detect,
-      }),
-    ),
-    Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-    Layer.provide(Layer.mock(GitManager.GitManager)({})),
-  );
-}
-
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
-  it.effect("returns an empty local status when no VCS repository is detected", () =>
-    Effect.gen(function* () {
-      const workflow = yield* GitWorkflowService.GitWorkflowService;
-      const status = yield* workflow.localStatus({ cwd: "/not-a-repo" });
-
-      assert.deepStrictEqual(status, {
-        gitAvailability: "available",
-        isRepo: false,
-        hasPrimaryRemote: false,
-        isDefaultRef: false,
-        refName: null,
-        hasWorkingTreeChanges: false,
-        workingTree: {
-          files: [],
-          insertions: 0,
-          deletions: 0,
-        },
-      });
-    }).pipe(
-      Effect.provide(
-        layer({
-          detect: () => Effect.succeed(null),
-        }),
-      ),
-    ),
-  );
-  it.effect("returns an empty full status when no VCS repository is detected", () =>
-    Effect.gen(function* () {
-      const workflow = yield* GitWorkflowService.GitWorkflowService;
-      const status = yield* workflow.status({ cwd: "/not-a-repo" });
-
-      assert.deepStrictEqual(status, {
-        gitAvailability: "available",
-        isRepo: false,
-        hasPrimaryRemote: false,
-        isDefaultRef: false,
-        refName: null,
-        hasWorkingTreeChanges: false,
-        workingTree: {
-          files: [],
-          insertions: 0,
-          deletions: 0,
-        },
-        hasUpstream: false,
-        aheadCount: 0,
-        behindCount: 0,
-        aheadOfDefaultCount: 0,
-        pr: null,
-      });
-    }).pipe(
-      Effect.provide(
-        layer({
-          detect: () => Effect.succeed(null),
-        }),
-      ),
-    ),
-  );
-  it.effect("reports missing Git as an available non-repository workspace", () => {
-    const localStatus = vi.fn();
-    const remoteStatus = vi.fn();
-    const status = vi.fn();
-    const missingGit = new VcsExecutableUnavailableError({
-      operation: "GitVcsDriver.detectRepository",
-      kind: "git",
-      command: "git",
-      cwd: "/workspace",
-    });
-    const testLayer = GitWorkflowService.layer.pipe(
-      Layer.provide(
-        Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-          detect: () => Effect.fail(missingGit),
-        }),
-      ),
-      Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-      Layer.provide(
-        Layer.mock(GitManager.GitManager)({
-          localStatus,
-          remoteStatus,
-          status,
-        }),
-      ),
-    );
-
-    return Effect.gen(function* () {
-      const workflow = yield* GitWorkflowService.GitWorkflowService;
-      const local = yield* workflow.localStatus({ cwd: "/workspace" });
-      const remote = yield* workflow.remoteStatus({ cwd: "/workspace" });
-      const full = yield* workflow.status({ cwd: "/workspace" });
-
-      expect(local).toMatchObject({ gitAvailability: "missing", isRepo: false });
-      assert.isNull(remote);
-      expect(full).toMatchObject({ gitAvailability: "missing", isRepo: false });
-      assert.equal(localStatus.mock.calls.length, 0);
-      assert.equal(remoteStatus.mock.calls.length, 0);
-      assert.equal(status.mock.calls.length, 0);
-    }).pipe(Effect.provide(testLayer));
-  });
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

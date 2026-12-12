@@ -72,6 +72,7 @@ it.layer(NodeServices.layer)("checkpointWorkspace", (it) => {
       assert.deepStrictEqual(yield* repositoryState(repo, worktree, worktreeIndex), before);
       assert.strictEqual(
         yield* git(workspace, ["log", "--format=%s%x00%an", "-1"]),
+        // SCIENT-FORK: Scient's replay workspace commits as "Scient Test".
         "initial\u0000Scient Test\n",
       );
       assert.strictEqual(

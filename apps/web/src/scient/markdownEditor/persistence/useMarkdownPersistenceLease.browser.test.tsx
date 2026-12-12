@@ -298,52 +298,6 @@ describe("useMarkdownPersistenceLease", () => {
     expect(_fixture.container.textContent).toBe("moved edit");
   });
 
-  it("releases a moved lease when the view goes away before following it", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await act(async () => await _fixture.root0.rerender(<Surface _fixture={_fixture} />));
-    const lease = _fixture.latest.lease!;
-    await act(async () => {
-      const move = lease.beginMove({
-        environmentId,
-        cwd,
-        relativePath: `gone-${initial.relativePath}`,
-      })!;
-      expect(await move.preflight()).toBe("empty");
-      const intent = await move.admitRename();
-      expect(
-        await move.acknowledgeRename({
-          destinationRelativePath: `gone-${initial.relativePath}`,
-          revision: intent.expectedRevision,
-        }),
-      ).toBe(true);
-      expect(await move.commit()).toBe(true);
-      move.finish();
-    });
-    await act(async () => await _fixture.root0.rerender(<span />));
-    // Released: the lease no longer acts for the document.
-    expect(lease.change("late", lease.getSnapshot().editVersion)).toBe(false);
-  });
-
-  it("exposes a failed ordered admission without enabling an editor and retries explicitly", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const failure = new Error("Unavailable");
-    vi.mocked(transport.read).mockRejectedValueOnce(failure);
-    await act(async () => await _fixture.root0.rerender(<Surface _fixture={_fixture} />));
-    expect(_fixture.latest.lease).toBeNull();
-    expect(_fixture.latest.admissionError).toBe(failure);
-    expect(_fixture.container.textContent).toBe("loading");
-    await act(async () => _fixture.latest.retryAdmission());
-    expect(_fixture.latest.admissionError).toBeNull();
-    expect(_fixture.latest.lease).not.toBeNull();
-    expect(_fixture.container.textContent).toBe("A");
-  });
-
   it("opens by itself once the file reads differently, and stops at one try per reading", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

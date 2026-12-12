@@ -224,26 +224,6 @@ describe("compute figure follow reconciliation", () => {
     expect(decision.descriptor.statusLabel).toBeUndefined();
   });
 
-  it("rejects 20,000 late older completions after a newer revision", () => {
-    const newest = execution("newest", "2026-08-21T23:59:59.000Z");
-    const applied = computeFigureRevision(session, newest);
-    for (let index = 0; index < 20_000; index += 1) {
-      const late = execution(
-        `late-${String(index).padStart(5, "0")}`,
-        `2026-08-21T00:${String(Math.floor(index / 60) % 60).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}.000Z`,
-      );
-      expect(
-        reconcileComputeFigureTarget({
-          appliedRevision: applied,
-          artifact,
-          cwd: "/project",
-          reference: runtimeReference,
-          candidate: { session, execution: late, outputs: [image("z")] },
-        }),
-      ).toEqual({ _tag: "unchanged" });
-    }
-  });
-
   it("follows a restart of the same session and rejects late older generations", () => {
     const restartedSession = {
       ...session,

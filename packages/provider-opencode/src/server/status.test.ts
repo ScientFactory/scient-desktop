@@ -26,8 +26,6 @@ import {
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
   type OpenCode2Model,
-  openCodeSkillsToServerProviderSkills,
-  resolveOpenCodeSkillScope,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { probeOpenCodeRuntime } from "./versionProbe.ts";
@@ -354,114 +352,7 @@ beforeEach(() => {
   runtimeMock.reset();
 });
 
-it("classifies OpenCode skill roots without treating the user's home as a project", () => {
-  const environment = { HOME: "/Users/test" };
-  NodeAssert.equal(
-    resolveOpenCodeSkillScope({
-      cwd: "/Users/test",
-      environment,
-      path: "/Users/test/.agents/skills/personal/SKILL.md",
-    }),
-    "user",
-  );
-  NodeAssert.equal(
-    resolveOpenCodeSkillScope({
-      cwd: "/Users/test/workspace",
-      environment,
-      path: "/Users/test/workspace/.agents/skills/project/SKILL.md",
-    }),
-    "project",
-  );
-  NodeAssert.equal(
-    resolveOpenCodeSkillScope({
-      cwd: "/Users/test/workspace",
-      environment,
-      path: "<built-in>",
-    }),
-    "app",
-  );
-});
-
-it("supports XDG, relative, and Windows OpenCode skill locations", () => {
-  NodeAssert.equal(
-    resolveOpenCodeSkillScope({
-      cwd: "/work/project",
-      environment: { HOME: "/home/test", XDG_CONFIG_HOME: "/data/config" },
-      path: "/data/config/opencode/skills/global/SKILL.md",
-    }),
-    "user",
-  );
-  NodeAssert.equal(
-    resolveOpenCodeSkillScope({
-      cwd: "/work/project",
-      environment: { HOME: "/home/test" },
-      path: ".opencode/skills/local/SKILL.md",
-    }),
-    "project",
-  );
-  NodeAssert.equal(
-    resolveOpenCodeSkillScope({
-      cwd: "/work/project",
-      environment: { HOME: "/home/test" },
-      path: "provider:bundled-skill",
-    }),
-    "app",
-  );
-  NodeAssert.equal(
-    resolveOpenCodeSkillScope({
-      cwd: "C:\\Users\\Test\\project",
-      environment: { USERPROFILE: "C:\\Users\\Test" },
-      path: "c:\\users\\test\\.agents\\skills\\personal\\SKILL.md",
-    }),
-    "user",
-  );
-  NodeAssert.equal(
-    resolveOpenCodeSkillScope({
-      cwd: "C:\\Users\\Test\\project",
-      environment: { USERPROFILE: "C:\\Users\\Test" },
-      path: "C:\\USERS\\TEST\\PROJECT\\.OPENCODE\\SKILLS\\LOCAL\\SKILL.MD",
-    }),
-    "project",
-  );
-});
-
-it("keeps OpenCode skill conversion stable while applying authoritative scope roots", () => {
-  const skills = openCodeSkillsToServerProviderSkills(
-    [
-      { name: "z-project", description: "Project", location: ".agents/skills/z/SKILL.md" },
-      { name: "builtin", description: "Built in", location: "<built-in>" },
-      {
-        name: "a-personal",
-        description: "Personal",
-        location: "/Users/test/.claude/skills/a/SKILL.md",
-      },
-      { name: "missing-location", description: "Skip", location: "" },
-    ],
-    "/Users/test",
-    { HOME: "/Users/test" },
-  );
-
-  NodeAssert.deepEqual(
-    skills.map(({ name, path, scope, enabled }) => ({ name, path, scope, enabled })),
-    [
-      {
-        name: "a-personal",
-        path: "/Users/test/.claude/skills/a/SKILL.md",
-        scope: "user",
-        enabled: true,
-      },
-      { name: "builtin", path: "<built-in>", scope: "app", enabled: true },
-      {
-        name: "z-project",
-        path: ".agents/skills/z/SKILL.md",
-        scope: "project",
-        enabled: true,
-      },
-    ],
-  );
-});
-
-const testLayer = Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, OpenCodeRuntimeTestDouble).pipe(
+const layerTest = Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, OpenCodeRuntimeTestDouble).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
@@ -513,7 +404,7 @@ const checkProvider = Effect.fn("checkProvider")(function* (
   );
 });
 
-it.layer(testLayer)("checkOpenCodeProviderStatus", (it) => {
+it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
   it.effect("keeps an empty legacy catalog retryable until connected providers list models", () =>
     Effect.gen(function* () {
       const upstream = { id: "openai", name: "OpenAI", models: {} };
@@ -637,11 +528,6 @@ it.layer(testLayer)("checkOpenCodeProviderStatus", (it) => {
             description: "This incomplete SDK row should be skipped.",
             location: "",
           },
-          {
-            name: "project-review",
-            description: "Review this workspace.",
-            location: `${process.cwd()}/.agents/skills/project-review/SKILL.md`,
-          },
         ],
       };
 
@@ -652,7 +538,6 @@ it.layer(testLayer)("checkOpenCodeProviderStatus", (it) => {
           name: skill.name,
           path: skill.path,
           enabled: skill.enabled,
-          scope: skill.scope,
           shortDescription: skill.shortDescription,
         })),
         [
@@ -660,22 +545,13 @@ it.layer(testLayer)("checkOpenCodeProviderStatus", (it) => {
             name: "openclaw-review",
             path: "/Users/test/.agents/skills/openclaw-review/SKILL.md",
             enabled: true,
-            scope: "user",
             shortDescription: "Review OpenClaw workflow changes.",
           },
           {
             name: "openclaw-triage",
             path: "/Users/test/.agents/skills/openclaw-triage/SKILL.md",
             enabled: true,
-            scope: "user",
             shortDescription: "Triage OpenClaw routing issues.",
-          },
-          {
-            name: "project-review",
-            path: `${process.cwd()}/.agents/skills/project-review/SKILL.md`,
-            enabled: true,
-            scope: "project",
-            shortDescription: "Review this workspace.",
           },
         ],
       );
@@ -839,7 +715,7 @@ it.layer(testLayer)("checkOpenCodeProviderStatus", (it) => {
   );
 });
 
-it.layer(testLayer)("checkOpenCodeProviderStatus with configured server URL", (it) => {
+it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (it) => {
   it.effect.each(["401 Unauthorized", "status=403 body={}"])(
     "keeps explicit authentication rejection actionable: %s",
     (detail) =>

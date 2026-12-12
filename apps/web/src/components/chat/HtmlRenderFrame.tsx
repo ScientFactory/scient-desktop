@@ -131,7 +131,7 @@ export function HtmlRenderFrame(props: {
                   />
                 }
                 label={<T>Open in panel</T>}
-                side="left"
+                side="inline-start"
               >
                 <PanelRightIcon className="size-3.5" />
               </SharedTooltipTrigger>
@@ -166,7 +166,7 @@ export function HtmlRenderFrame(props: {
                   <T>Open full screen</T>
                 </>
               }
-              side="left"
+              side="inline-start"
             >
               <Maximize2Icon className="size-3.5" />
             </SharedTooltipTrigger>

@@ -67,6 +67,7 @@ function makeInstance(input: {
     get orchestrationAdapter(): never {
       throw new Error("Auth routing must not start an adapter session.");
     },
+    // SCIENT-FORK: Scient instances still expose the legacy adapter.
     get adapter(): never {
       throw new Error("Auth routing must not start a legacy adapter session.");
     },
@@ -277,7 +278,7 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
             }),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          closeInstance: () => Effect.void,
+          closeInstance: () => Effect.void, // SCIENT-FORK
           release: ({ providerSessionId, reason }) =>
             Effect.gen(function* () {
               assert.isTrue(gateClosed);

@@ -1,4 +1,4 @@
-import { presentProviderCitationText } from "./providerCitationMarkdown.ts";
+import { presentProviderCitationText } from "@scientfactory/conversation/provider-citation-markdown";
 import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
 import type {
   CheckpointId,
@@ -38,6 +38,8 @@ const COMPACT_REASONING_THRESHOLD_CHARS = 240;
 const COMPACT_REASONING_PREVIEW_CHARS = 200;
 const COMPACT_SUBAGENT_PROMPT_PREVIEW_CHARS = 280;
 const COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS = 320;
+// Same link shape clients strip from subagent card text.
+const MARKDOWN_LINK = /!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 import * as Option from "effect/Option";
@@ -97,10 +99,23 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
   );
 }
 
+const previewGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function cutPreviewGraphemes(text: string, limit: number): string {
+  const boundaries = [0];
+  for (const { index, segment } of previewGraphemes.segment(text)) {
+    if (index + segment.length > limit) break;
+    boundaries.push(index + segment.length);
+  }
+  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+  let end = boundaries.pop() ?? 0;
+  while (end > 0 && /^\p{M}/u.test(text.slice(end, end + 2))) end = boundaries.pop() ?? 0;
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
 function compactSingleLinePreview(value: string, maxChars: number): string {
   let out = "";
   let pendingSpace = false;
-  let truncated = false;
   for (let index = 0; index < value.length; index += 1) {
     const ch = value[index]!;
     if (/\s/u.test(ch)) {
@@ -108,28 +123,13 @@ function compactSingleLinePreview(value: string, maxChars: number): string {
       continue;
     }
     if (pendingSpace) {
-      if (out.length >= maxChars) {
-        truncated = true;
-        break;
-      }
       out += " ";
       pendingSpace = false;
     }
-    if (out.length >= maxChars) {
-      truncated = true;
-      break;
-    }
     out += ch;
+    if (out.length > maxChars) break;
   }
-  if (!truncated) return out;
-  let end = Math.min(out.length, Math.max(0, maxChars - 1));
-  if (end > 0) {
-    const prev = out.charCodeAt(end - 1);
-    if (prev >= 0xd800 && prev <= 0xdbff) {
-      end -= 1;
-    }
-  }
-  return `${out.slice(0, end).trimEnd()}…`;
+  return out.length <= maxChars ? out : cutPreviewGraphemes(out, Math.max(0, maxChars - 1));
 }
 
 // Preserve a leading `**Heading**\n` boundary so `liveThoughtLine` still extracts the heading.
@@ -194,7 +194,11 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
     value.result !== null &&
     value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS
   ) {
-    nextResult = compactSingleLinePreview(value.result, COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS);
+    // A long link destination would otherwise fill the preview and cut the text after it.
+    nextResult = compactSingleLinePreview(
+      value.result.replace(MARKDOWN_LINK, "$1"),
+      COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS,
+    );
     nextResultOmitted = true;
   }
 
@@ -423,13 +427,7 @@ function projectHistoricalTaskInput(
   const text = (value: string) => {
     if (Buffer.byteLength(value, "utf8") <= MAX_HISTORICAL_TASK_TEXT_BYTES) return value;
     // Include the marker in this limit so projecting an already shortened record is stable.
-    return (
-      truncateDetail(
-        value,
-        MAX_HISTORICAL_TASK_TEXT_BYTES -
-          Buffer.byteLength("\n… output truncated for transport", "utf8"),
-      ) ?? ""
-    );
+    return truncateDetail(value, MAX_HISTORICAL_TASK_TEXT_BYTES - TRUNCATION_MARKER_BYTES) ?? "";
   };
   const payload = Object.fromEntries(
     Object.entries(record.payload).map(([key, value]) => {

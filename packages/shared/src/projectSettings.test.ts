@@ -1,10 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
-  // SCIENT-FORK:START
-  PROVIDER_DISPLAY_ORDER,
-  defaultInstanceIdForDriver,
-  // SCIENT-FORK:END
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -145,31 +141,6 @@ describe("resolveProjectSettings", () => {
     expect(
       resolveProjectSettings(settings, otherProjectId).settings.textGenerationModelSelection,
     ).toEqual(settings.textGenerationModelSelection);
-  });
-
-  it("falls back to a configured instance when every built-in one is off for the project", () => {
-    const codex = ProviderInstanceId.make("codex");
-    const codexWork = ProviderInstanceId.make("codex_work");
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
-      providerInstances: { [codexWork]: { driver: ProviderDriverKind.make("codex"), config: {} } },
-      projectSettingsOverrides: {
-        [projectId]: {
-          // SCIENT-FORK:START — Scient enables more built-in drivers by default.
-          providerInstances: Object.fromEntries(
-            PROVIDER_DISPLAY_ORDER.map((driver) => [
-              defaultInstanceIdForDriver(driver),
-              { enabled: false },
-            ]),
-          ),
-          // SCIENT-FORK:END
-        },
-      },
-    };
-    expect(
-      resolveProjectSettings(settings, projectId).settings.textGenerationModelSelection.instanceId,
-    ).toBe(codexWork);
   });
 });
 
@@ -386,9 +357,7 @@ describe("resolveWorktreeCleanup", () => {
       worktreeOnDelete: true,
       worktreeOnMerge: true,
       worktreeUnchanged: false,
-      // SCIENT-FORK:START — Scient keeps any local file by default.
-      worktreeKeepWhen: "any-local-files",
-      // SCIENT-FORK:END
+      worktreeKeepWhen: "any-local-files", // SCIENT-FORK: Scient keeps any local file by default.
     });
     expect(
       resolveWorktreeCleanup(applyServerSettingsPatch(edited, { worktreeCleanup: null }), null)

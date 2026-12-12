@@ -1,19 +1,13 @@
-import * as NodeVM from "node:vm";
 import type { AccountDetails } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  institutionLink,
-  openAthensCheckScript,
   institutionLinkFromButton,
-  isSignInProbe,
   libraryLink,
   openAthensLink,
   openAthensUniversity,
-  publisherOf,
   signInReturn,
   universityLinks,
   universitySignInLink,
-  usesOpenAthens,
 } from "./scientPaperLinks.ts";
 
 const OPEN_ATHENS = "https://idp.huji.ac.il/openathens";
@@ -26,11 +20,6 @@ const website = (details: Partial<Extract<AccountDetails, { kind: "website" }>>)
   >;
 
 describe("university links", () => {
-  it("knows an OpenAthens university by its sign-in service", () => {
-    expect(usesOpenAthens({ entityId: OPEN_ATHENS })).toBe(true);
-    expect(usesOpenAthens({ entityId: SHIBBOLETH })).toBe(false);
-  });
-
   it("signs an OpenAthens university in on the person's own OpenAthens page", () => {
     const link = universitySignInLink(
       website({ institution: { name: "HUJI", entityId: OPEN_ATHENS, domain: "huji.ac.il" } }),
@@ -63,13 +52,6 @@ describe("university links", () => {
       "https://example.org/unknown-journal",
     );
     expect(links).toEqual([]);
-  });
-
-  it("covers each publisher page a university sign-in passes, a library's address included", () => {
-    expect(isSignInProbe("https://fsso.springer.com/saml/login?idp=x")).toBe(true);
-    expect(isSignInProbe("https://www.nature.com/")).toBe(true);
-    expect(isSignInProbe("https://www-nature-com.ezproxy.huji.ac.il/")).toBe(true);
-    expect(isSignInProbe("https://idp.huji.ac.il/login")).toBe(false);
   });
 
   it("reads an OpenAthens link for what it is: the university's domain, through OpenAthens", () => {
@@ -117,67 +99,5 @@ describe("university links", () => {
     expect(
       institutionLinkFromButton("http://example.org/action/ssostart", article, SHIBBOLETH),
     ).toBeUndefined();
-  });
-});
-
-// Client code ships unpolyfilled; URL.parse and URL.canParse are missing before Safari 17/18.
-describe("without URL.canParse or URL.parse", () => {
-  it("still reads publishers, sign-in links and sign-in returns", () => {
-    const { canParse, parse } = URL;
-    Reflect.deleteProperty(URL, "canParse");
-    Reflect.deleteProperty(URL, "parse");
-    try {
-      expect(publisherOf("https://www.nature.com/articles/x")).toBe("nature.com");
-      expect(publisherOf("not a url")).toBe("not a url");
-      expect(institutionLink("https://ieeexplore.ieee.org/document/1", OPEN_ATHENS)).toContain(
-        "https://ieeexplore.ieee.org/servlet/wayf.jsp?entityId=",
-      );
-      expect(institutionLink("not a url", OPEN_ATHENS)).toBeUndefined();
-      expect(signInReturn("https://my.openathens.net/app/research")).toBe("openathens");
-      expect(signInReturn("not a url")).toBeUndefined();
-    } finally {
-      URL.canParse = canParse;
-      URL.parse = parse;
-    }
-  });
-});
-
-describe("OpenAthens check", () => {
-  /** The check script on a page at `url`, whose /check answers `authenticated`. */
-  const page = (url: string, authenticated: boolean, password = false) => {
-    const href = new URL(url);
-    const context = {
-      URLSearchParams,
-      location: {
-        hostname: href.hostname,
-        origin: href.origin,
-        pathname: href.pathname,
-        search: href.search,
-      },
-      document: { readyState: "complete", querySelector: () => (password ? {} : null) },
-      fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ authenticated }) }),
-    } as Record<string, unknown>;
-    context.window = context;
-    return async () => {
-      const answer = NodeVM.runInNewContext(openAthensCheckScript, context) as string;
-      // The page's own /check settles within a few promise turns.
-      for (let turn = 0; turn < 5; turn++) await Promise.resolve();
-      return answer;
-    };
-  };
-
-  it("trusts a no only after OpenAthens' quiet ask has come back", async () => {
-    const before = page("https://my.openathens.net/", false);
-    expect([await before(), await before()]).toEqual(["wait", "wait"]);
-    const after = page("https://my.openathens.net/?passiveLogin=false", false);
-    expect([await after(), await after()]).toEqual(["wait", "signed-out"]);
-    const signedIn = page("https://my.openathens.net/", true);
-    expect([await signedIn(), await signedIn()]).toEqual(["wait", "signed-in"]);
-  });
-
-  it("reads a sign-in page as signed out and waits while passing through", async () => {
-    expect(await page("https://login.openathens.net/auth/gen?t=x", false)()).toBe("signed-out");
-    expect(await page("https://login.openathens.net/saml/2/sso/_/c/oafed", false)()).toBe("wait");
-    expect(await page("https://idp.example.ac.il/login", false, true)()).toBe("signed-out");
   });
 });

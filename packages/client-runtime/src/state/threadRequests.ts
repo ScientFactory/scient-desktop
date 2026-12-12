@@ -62,6 +62,9 @@ export interface ThreadPendingApproval {
   readonly appName?: string;
   /** Set when T3 Code itself asks to run a repository's push hooks; `detail` is the same in one sentence. */
   readonly pushHooks?: ProviderApprovalPushHooks;
+  // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+  readonly url?: string;
+  // SCIENT-FORK:END
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
@@ -537,6 +540,9 @@ export function derivePendingThreadRequests(
         : {}),
       ...(item?.type === "approval_request" && item.appName ? { appName: item.appName } : {}),
       ...(item?.type === "approval_request" && item.pushHooks ? { pushHooks: item.pushHooks } : {}),
+      // SCIENT-FORK:START — the link a URL-mode MCP elicitation asks the person to open.
+      ...(item?.type === "approval_request" && item.url ? { url: item.url } : {}),
+      // SCIENT-FORK:END
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
         : {}),

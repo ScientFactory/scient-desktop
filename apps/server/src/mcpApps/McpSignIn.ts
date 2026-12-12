@@ -1,6 +1,7 @@
 import {
   type ProviderInstanceId,
   type McpGatewayServerInput,
+  type McpGatewaySignOutInput, // SCIENT-FORK
   type McpGatewayServers,
   type McpServerIcons as McpServerIconsResult,
   type McpGatewaySignInCompleteInput,
@@ -50,6 +51,8 @@ import * as ThreadMcpStatusRegistry from "./ThreadMcpStatusRegistry.ts";
 // SCIENT-FORK:START — a chat sign-in refreshes the instance's Extensions inventory.
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK
+import { mcpServerUnchanged } from "../scient/extensions/mcpServersPrecondition.ts";
 
 /**
  * Signs an agent's MCP server in through the session that reported it needs
@@ -78,7 +81,7 @@ export class McpSignIn extends Context.Service<
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
     /** Forgets T3's sign-in; agents routed to the server are asked to sign in again. */
     readonly gatewaySignOut: (
-      input: McpGatewayServerInput,
+      input: McpGatewaySignOutInput, // SCIENT-FORK
     ) => Effect.Effect<void, ProviderMcpSignInError>;
     /**
      * After an agent saves one of the environment's servers: a grant for an address it no longer
@@ -160,6 +163,22 @@ const make = Effect.gen(function* () {
   });
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const notices = yield* McpSignInNotices.McpSignInNotices;
+  /** A sign-in turns the server's notice back on, so a later lapse in it is announced again. */
+  const restoreNotice = (server: string) =>
+    Option.isNone(settings)
+      ? Effect.void
+      : settings.value.getSettings.pipe(
+          Effect.flatMap((current) =>
+            current.dismissedMcpSignIns.includes(server)
+              ? settings.value.updateSettings({
+                  dismissedMcpSignIns: current.dismissedMcpSignIns.filter(
+                    (name) => name !== server,
+                  ),
+                })
+              : Effect.void,
+          ),
+          Effect.ignoreCause({ log: true }),
+        );
   const gatewayEnabled = Option.isNone(settings)
     ? Effect.succeed(false)
     : settings.value.getSettings.pipe(
@@ -348,6 +367,7 @@ const make = Effect.gen(function* () {
       });
       if (authorizationUrl === null) {
         yield* markSignedIn(input);
+        yield* restoreNotice(input.server);
         // SCIENT-FORK: see refreshInventory.
         yield* refreshInventory(providerThread);
       }
@@ -430,6 +450,7 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
+        yield* restoreNotice(input.server);
         yield* connectSignedIn(input);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }
@@ -440,6 +461,7 @@ const make = Effect.gen(function* () {
         callbackUrl: input.callbackUrl,
       });
       yield* markSignedIn(input);
+      yield* restoreNotice(input.server);
       // SCIENT-FORK: see refreshInventory.
       yield* refreshInventory(providerThread);
       return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
@@ -622,6 +644,7 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    yield* restoreNotice(input.server);
     // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
     // best effort: one that can't still picks the sign-in up when it next opens.
     if (Option.isSome(gateway)) {
@@ -663,8 +686,18 @@ const make = Effect.gen(function* () {
 
   // Labs off doesn't block it: every sign-in needs a way out.
   const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
-    input: McpGatewayServerInput,
+    input: McpGatewaySignOutInput, // SCIENT-FORK
   ) {
+    // SCIENT-FORK:START — a form read before a newer edit never revokes that edit's sign-in.
+    if (input.expected !== undefined && Option.isSome(settings)) {
+      const current = yield* settings.value.getSettings.pipe(
+        Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
+      );
+      if (!mcpServerUnchanged(current, input.server, input.expected)) {
+        return yield* fail(input.server, "This server changed elsewhere, so nothing was saved.");
+      }
+    }
+    // SCIENT-FORK:END
     const { servers } = yield* serversFor(input.server);
     const server = servers.find((candidate) => candidate.name === input.server);
     if (server === undefined || Option.isNone(oauth)) {

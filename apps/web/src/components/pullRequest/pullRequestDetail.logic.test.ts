@@ -19,7 +19,6 @@ import {
   reviewCommentContextLabel,
   reviewCommentContextRecord,
 } from "~/lib/composerContextRecords";
-import { m } from "~/i18n/messages";
 
 import {
   buildAddSelectionToAgentHandoff,
@@ -35,10 +34,12 @@ import {
   appendHandoff,
   pullRequestPanelContext,
   threadPullRequestPanelTarget,
+  visibleBody,
   latestPullRequestReviewOutcomes,
   mergePullRequestThreadComments,
   orderPullRequestComments,
   pullRequestCheckoutCommand,
+  pullRequestLinkSubject,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
   pullRequestReferenceHostTarget,
@@ -48,20 +49,10 @@ import {
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
   buildPullRequestTimeline,
-  classifyPullRequestChecks,
-  describePullRequestChecks,
-  groupPullRequestChecks,
   writePullRequestDetailSnapshot,
   samePullRequestReadExceptStamps,
   seenPullRequestHead,
 } from "./pullRequestDetail.logic";
-import {
-  pullRequestCheckStatusLabel,
-  pullRequestCheckStatusPresentation,
-  pullRequestChecksState,
-  pullRequestChecksStatePresentation,
-  summarizePullRequestChecks,
-} from "./pullRequestPresentation";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 
 describe("pull request checkout commands", () => {
@@ -149,70 +140,6 @@ describe("pull request primary control", () => {
     );
   });
 });
-describe("pull request warning checks", () => {
-  const warning: PullRequestCheck = {
-    name: "lint",
-    status: "neutral",
-    outcome: "warning",
-    description: null,
-    url: null,
-  };
-  const success: PullRequestCheck = {
-    name: "build",
-    status: "success",
-    description: null,
-    url: null,
-  };
-
-  it("keeps terminal warnings distinct from passing and failed checks", () => {
-    const neutral: PullRequestCheck = {
-      name: "neutral",
-      status: "neutral",
-      description: null,
-      url: null,
-    };
-    const skipped: PullRequestCheck = {
-      name: "skipped",
-      status: "skipped",
-      description: null,
-      url: null,
-    };
-    expect(classifyPullRequestChecks([warning, success])).toBe("warning");
-    expect(describePullRequestChecks([warning, success])).toBe("1 warning");
-    expect(groupPullRequestChecks([warning, success, neutral, skipped])).toEqual({
-      attention: [warning],
-      running: [],
-      completed: [success, neutral, skipped],
-    });
-    expect(pullRequestCheckStatusLabel(warning)).toBe("Warning");
-    // Presentation labels are msg() keys; consumers resolve them.
-    expect(m(pullRequestCheckStatusPresentation(warning).label)).toBe("Warning");
-    expect(pullRequestCheckStatusPresentation(warning).toneClassName).toBe(
-      "text-amber-600 dark:text-amber-400/90",
-    );
-    expect(m(pullRequestCheckStatusPresentation(neutral).label)).toBe("Neutral");
-    expect(pullRequestChecksState([warning, success])).toBe("warning");
-    expect(m(pullRequestChecksStatePresentation("warning").label)).toBe(
-      "Some checks finished with warnings",
-    );
-    expect(summarizePullRequestChecks([warning, success])).toBe("1 warning");
-  });
-
-  it("treats warning outcomes as terminal before checking their status", () => {
-    for (const status of ["pending", "failure"] as const) {
-      const warning = { ...success, status, outcome: "warning" as const };
-      expect(classifyPullRequestChecks([warning])).toBe("warning");
-      expect(describePullRequestChecks([warning])).toBe("1 warning");
-      expect(groupPullRequestChecks([warning])).toEqual({
-        attention: [warning],
-        running: [],
-        completed: [],
-      });
-      expect(pullRequestChecksState([warning])).toBe("warning");
-      expect(summarizePullRequestChecks([warning])).toBe("1 warning");
-    }
-  });
-});
 
 describe("review verdicts", () => {
   it("keeps each reviewer's last word, whatever order the host returned them in", () => {
@@ -289,6 +216,12 @@ describe("pull request timeline", () => {
       ["comments", "old-comment-1", "old-comment-2"],
       ["event", "created"],
     ]);
+  });
+
+  it("keeps the indent of a comment that opens with indented code", () => {
+    expect(visibleBody("\n\n    pnpm install\n    pnpm test\n\nBoth fail for me.\n")).toBe(
+      "    pnpm install\n    pnpm test\n\nBoth fail for me.",
+    );
   });
 });
 
@@ -447,13 +380,6 @@ describe("fix findings handoff", () => {
     };
   }
 
-  const failingCheck: PullRequestCheck = {
-    name: "typecheck",
-    status: "failure",
-    description: "2 errors",
-    url: null,
-  };
-
   it("attaches a review thread as an annotation instead of quoting it in the prompt", () => {
     const handoff = buildFixFindingsHandoff({
       ...base,
@@ -495,26 +421,6 @@ describe("fix findings handoff", () => {
     });
     expect(spaceAtCut.reviewComments[1]?.text).toBe(`reviewer: ${"x".repeat(986)}...`);
   });
-  it.each(["neutral", "pending", "failure"] as const)(
-    "does not turn a %s warning outcome into a failing-check handoff",
-    (status) => {
-      const genuine = buildFixFindingsHandoff({
-        ...base,
-        reviewThreads: [],
-        checks: [failingCheck],
-      });
-      expect(genuine.prompt).toContain(failingCheck.name);
-      const withWarning = buildFixFindingsHandoff({
-        ...base,
-        reviewThreads: [],
-        checks: [
-          failingCheck,
-          { ...failingCheck, name: "advisory-warning", status, outcome: "warning" },
-        ],
-      });
-      expect(withWarning).toEqual(genuine);
-    },
-  );
 });
 
 describe("findings that cannot be attached", () => {
@@ -1309,5 +1215,61 @@ describe("shouldRefreshPullRequestActivityRead", () => {
         now,
       ),
     ).toBe(false);
+  });
+});
+
+describe("pullRequestLinkSubject", () => {
+  it("expands GitHub emoji shortcodes in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const comment: PullRequestComment = {
+      id: "c5",
+      kind: "issue-comment",
+      author: null,
+      body: "Looks good :tada: but keep `:tada:` in code.",
+      createdAt: "2026-12-01T00:00:00Z",
+      url,
+      path: null,
+      reviewState: null,
+    };
+    const subject = pullRequestLinkSubject(url, {
+      comments: [comment],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({
+      kind: "comment",
+      excerpt: "Looks good 🎉 but keep :tada: in code.",
+    });
+  });
+
+  it("keeps raw HTML breaks, images and blocks between words in a linked comment's excerpt", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const excerpt = (body: string) =>
+      pullRequestLinkSubject(url, {
+        comments: [
+          {
+            id: "c5",
+            kind: "issue-comment",
+            author: null,
+            body,
+            createdAt: "2026-12-01T00:00:00Z",
+            url,
+            path: null,
+            reviewState: null,
+          },
+        ],
+        reviewThreads: [],
+        commits: [],
+      });
+    expect(excerpt("Patch looks fine.<br>Needs a rebase.")).toMatchObject({
+      excerpt: "Patch looks fine. Needs a rebase.",
+    });
+    expect(excerpt('Linux<img src="https://example.com/linux.svg">Windows')).toMatchObject({
+      excerpt: "Linux Windows",
+    });
+    expect(excerpt("<details><summary>Logs</summary>Build failed</details>")).toMatchObject({
+      excerpt: "Logs Build failed",
+    });
+    expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
   });
 });

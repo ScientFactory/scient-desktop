@@ -397,13 +397,24 @@ const make = Effect.gen(function* () {
     operation: string,
     line: string,
   ) {
-    yield* fs
-      .makeDirectory(path.dirname(filePath), { recursive: true })
-      .pipe(mapStoreError(`${operation}-directory`, filePath));
-    yield* Effect.tryPromise({
+    const append = Effect.tryPromise({
       try: () => NodeFSP.appendFile(filePath, `${line}\n`, "utf8"),
       catch: (cause) => storeError(operation, filePath, cause),
     });
+    // The folder almost always exists, so it is created only when the append cannot open the file.
+    // Both codes fail at open, before any byte is written, so the retry cannot duplicate a line.
+    yield* append.pipe(
+      Effect.catchIf(
+        ({ cause }) => {
+          const code = (cause as NodeJS.ErrnoException).code;
+          return code === "ENOENT" || code === "ENOTDIR";
+        },
+        () =>
+          fs
+            .makeDirectory(path.dirname(filePath), { recursive: true })
+            .pipe(mapStoreError(`${operation}-directory`, filePath), Effect.andThen(append)),
+      ),
+    );
   });
 
   const readLines = Effect.fn("LocalComputeStore.readLines")(function* (

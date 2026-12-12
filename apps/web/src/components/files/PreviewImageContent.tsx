@@ -103,7 +103,8 @@ export default function PreviewImageContent(props: {
           {tiff?.info ? (
             <TiffPreviewSummary info={tiff.info} preview={tiff} />
           ) : /* SCIENT-FORK:END */ natural.width ? (
-            `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
+            // SCIENT-FORK: a size reads width first, left to right, in every interface direction.
+            <span dir="ltr">{`${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`}</span>
           ) : (
             gt`Loading image…`
           )}

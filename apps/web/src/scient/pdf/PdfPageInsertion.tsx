@@ -68,7 +68,7 @@ export function PdfPageInsertion(props: {
         >
           <CirclePlus aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="right" align="start">
+        <DropdownMenuContent side="inline-end" align="start">
           <DropdownMenuItem
             disabled={props.disabled}
             onClick={() => {
@@ -117,7 +117,13 @@ export function PdfPageInsertion(props: {
           if (!open) cancel();
         }}
       >
-        <PopoverPopup anchor={anchor} side="right" align="start" width="sm" padding="comfortable">
+        <PopoverPopup
+          anchor={anchor}
+          side="inline-end"
+          align="start"
+          width="sm"
+          padding="comfortable"
+        >
           {file ? (
             <form
               className="scient-pdf-insert-form"

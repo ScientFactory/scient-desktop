@@ -103,37 +103,6 @@ it.effect("sets and clears native sections without changing activity or lifecycl
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("reads native sections in archived shells and detail projections", () =>
-  Effect.gen(function* () {
-    yield* createThread;
-    const orchestrator = yield* OrchestratorV2;
-    const store = yield* ProjectionStoreV2;
-    const sectionId = ThreadSectionId.make("archive-research");
-    yield* orchestrator.dispatch({
-      type: "thread.section.set",
-      commandId: CommandId.make("sections:before-archive"),
-      threadId,
-      sectionId,
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.archive",
-      commandId: CommandId.make("sections:archive"),
-      threadId,
-    });
-    assert.equal((yield* store.getThreadShell(threadId))?.sectionId, sectionId);
-    assert.equal((yield* store.getThreadProjection(threadId)).thread.sectionId, sectionId);
-    assert.equal(
-      (yield* store.getShellSnapshot({ location: "archive" })).archivedThreads.find(
-        (thread) => thread.id === threadId,
-      )?.sectionId,
-      sectionId,
-    );
-    assert.isFalse(
-      (yield* store.getShellSnapshot()).threads.some((thread) => thread.id === threadId),
-    );
-  }).pipe(Effect.provide(layer)),
-);
-
 it.effect.each(
   (["archived", "deleted", "missing"] as const).map((state) => ({
     caseTitle: `rejects filing a native ${state} thread without changing its projection`,

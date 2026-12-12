@@ -4,7 +4,6 @@ import { PluginContents } from "./PluginContents";
 import {
   AccountId,
   type ConnectorSummary,
-  type ConnectorTestResult,
   type DiscoverCatalog,
   type DiscoverEntry,
   type ExtensionComponent,
@@ -58,6 +57,7 @@ import {
   connectorProblem,
   LocalConnectorMenuItems,
   mcpServerSummary,
+  SaveAddressButton,
 } from "./ExtensionItems";
 import {
   fixConnectorPrompt,
@@ -106,6 +106,7 @@ import {
 import { useInstalledEntries } from "./installedEntries";
 import { providerInventoryMessage } from "./providerInventoryCopy";
 import { ConnectorAccountKey } from "./ConnectorAccountKey";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 const isExtensionsError = Schema.is(ExtensionsError);
 
@@ -193,7 +194,9 @@ export function DetailHeader({
         <h1 className="truncate text-2xl font-medium tracking-[-0.02em] text-foreground">{name}</h1>
         {developer || tagline ? (
           <p className="text-sm text-muted-foreground">
-            {[developer ? gt`By ${{ developer }}` : undefined, tagline].filter(Boolean).join(" • ")}
+            {developer ? gt`By ${{ developer }}` : null}
+            {developer && tagline ? " • " : null}
+            {tagline ? <span {...ownDirectionProps(tagline)}>{tagline}</span> : null}
           </p>
         ) : null}
       </div>
@@ -274,7 +277,7 @@ export function DetailSection({
           </>
         ) : null}
         {status ? (
-          <span role="status" className="ml-3 font-normal text-muted-foreground">
+          <span role="status" className="ms-3 font-normal text-muted-foreground">
             {status}
           </span>
         ) : null}
@@ -293,7 +296,7 @@ export function CardRow({ children }: { readonly children: ReactNode }) {
 /** A row inside a card that belongs to the row above it. */
 function NestedRow({ children }: { readonly children: ReactNode }) {
   return (
-    <div className="flex min-h-11 items-center justify-between gap-3 py-2 pr-4 pl-8 text-sm">
+    <div className="flex min-h-11 items-center justify-between gap-3 py-2 pe-4 ps-8 text-sm">
       {children}
     </div>
   );
@@ -339,7 +342,7 @@ export function RelatedExtension({ name }: { readonly name: string }) {
       <span className="transition-colors group-hover:text-foreground/75">{name}</span>
       <ArrowRightIcon
         aria-hidden
-        className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1"
+        className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1 rtl:group-hover:-translate-x-1"
       />
     </>
   );
@@ -395,13 +398,13 @@ interface DetailGroup {
 function DetailGroupRow({ group }: { readonly group: DetailGroup }) {
   return (
     <Collapsible>
-      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm transition-colors hover:bg-foreground/[0.035]">
+      <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-start text-sm transition-colors hover:bg-foreground/[0.035]">
         <span className="font-medium text-foreground">{group.label}</span>
         <span className="flex items-center gap-1.5 text-muted-foreground tabular-nums">
           {group.rows.length}
           <ChevronRightIcon
             aria-hidden
-            className="size-4 transition-transform group-data-[panel-open]:rotate-90"
+            className="size-4 transition-transform group-data-[panel-open]:rotate-90 rtl:-scale-x-100 rtl:group-data-[panel-open]:scale-x-100"
           />
         </span>
       </CollapsibleTrigger>
@@ -454,19 +457,14 @@ const TOOLS_AFTER_SIGN_IN = msg("Tools appear after you add and sign in.");
 /**
  * "See tools" runs one test before displaying the connector's tools.
  */
-function ToolsSection({
+export function ConnectorToolsSection({
   canTest,
-  locked,
-  testing,
-  testResult,
-  onTest,
+  actions,
 }: {
   readonly canTest: boolean;
-  readonly locked: boolean;
-  readonly testing: boolean;
-  readonly testResult: ConnectorTestResult | null;
-  readonly onTest: () => void;
+  readonly actions: ConnectorActionsState;
 }) {
+  const { locked, testResult } = actions;
   const gt = useGT();
   const messages = useMessages();
   const { environmentId } = useExtensionsEnvironment();
@@ -486,20 +484,35 @@ function ToolsSection({
         <button
           type="button"
           disabled={locked}
-          onClick={onTest}
-          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm transition-colors not-disabled:hover:bg-foreground/[0.035] disabled:cursor-default"
+          onClick={() => void actions.test()}
+          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-start text-sm transition-colors not-disabled:hover:bg-foreground/[0.035] disabled:cursor-default"
         >
           <span className="font-medium text-foreground">
-            {testing ? gt`Listing tools…` : testResult ? gt`Try again` : gt`See tools`}
+            {actions.busy === "test"
+              ? gt`Listing tools…`
+              : testResult
+                ? gt`Try again`
+                : gt`See tools`}
           </span>
           <ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" />
         </button>
         {testResult ? (
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            {testResult.message
-              ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
-              : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
-          </p>
+          <div className="grid gap-2 px-4 py-3">
+            <p className="text-sm break-words text-muted-foreground">
+              {testResult.movedTo !== undefined
+                ? gt`Moved to ${{ url: testResult.movedTo }}.`
+                : testResult.message
+                  ? gt`${{ outcome: messages(TEST_OUTCOME_LABELS[testResult.outcome]) }} · ${{ message: testResult.message }}`
+                  : messages(TEST_OUTCOME_LABELS[testResult.outcome])}
+            </p>
+            {testResult.movedTo !== undefined ? (
+              <SaveAddressButton
+                url={testResult.movedTo}
+                locked={locked}
+                onSaveAddress={(url) => void actions.saveAddress(url)}
+              />
+            ) : null}
+          </div>
         ) : null}
       </div>
     </DetailSection>
@@ -944,13 +957,7 @@ function ConnectorDetail({
         </div>
       </DetailSection>
       <OwnWhatsAppLink entryName={entry?.name} />
-      <ToolsSection
-        canTest={allowed.canTest}
-        locked={actions.locked}
-        testing={actions.busy === "test"}
-        testResult={actions.testResult}
-        onTest={() => void actions.test()}
-      />
+      <ConnectorToolsSection canTest={allowed.canTest} actions={actions} />
       <AboutCard
         rows={[
           fact(gt`Added on`, formatDate(connector.createdAt)),

@@ -1,4 +1,3 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   ACCOUNTS_PROTOCOL_1,
   GOOGLE_SITE,
@@ -11,6 +10,7 @@ import { isIdentityPage } from "@t3tools/shared/scientSignInPage";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 import { accountsState } from "./accountsState";
+import { readSnapshotQuietly, runQuietly } from "./quietCommands";
 import { accountCatalogue, isSavedPassword } from "./accountsView";
 import { fillMainFromProfile } from "./mainFill";
 import type { CookieMetadata } from "./sessionDetection";
@@ -95,25 +95,12 @@ async function recordRows(environmentId: EnvironmentId, profileId: string, from:
     ?.cookieMetadata?.(profileId, environmentId)
     .catch(() => null);
   if (!cookies) return;
-  const read = await runAtomCommand(
-    appAtomRegistry,
-    accountsState.readSnapshot,
-    { environmentId, input: { omitExternalIdentities: true } },
-    { reportFailure: false },
-  ).catch(() => null);
+  const read = await readSnapshotQuietly(appAtomRegistry, environmentId).catch(() => null);
   if (read?._tag !== "Success" || (read.value.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_1) return;
   const sites = importedSessionSites(cookies, read.value.accounts, Date.now());
   if (sites.length === 0) return;
-  await runAtomCommand(
-    appAtomRegistry,
-    accountsState.sessionsSeen,
-    {
-      environmentId,
-      input: {
-        profileId,
-        sessions: sites.map((site) => ({ site, how: "imported" as const, from })),
-      },
-    },
-    { reportFailure: false },
-  );
+  await runQuietly(appAtomRegistry, accountsState.sessionsSeen, environmentId, {
+    profileId,
+    sessions: sites.map((site) => ({ site, how: "imported" as const, from })),
+  });
 }

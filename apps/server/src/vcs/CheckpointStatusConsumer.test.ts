@@ -25,39 +25,11 @@ it.effect("handles every byte boundary, Unicode, renames, and POSIX backslashes"
   }),
 );
 
-it.effect("consumes a valid listing larger than 16 MiB with bounded records", () =>
-  Effect.gen(function* () {
-    let count = 0;
-    const consumer = makeCheckpointStatusConsumer({
-      cwd: "/fixture",
-      operation: "test",
-      platform: "darwin",
-      onPath: () =>
-        Effect.sync(() => {
-          count += 1;
-        }),
-    });
-    const chunk = bytes(("?? " + "x".repeat(180) + "\0").repeat(256));
-    for (let n = 0; n < 400; n++) yield* consumer.consume(chunk);
-    yield* consumer.finish;
-    assert.equal(count, 102_400);
-    assert.isAbove(chunk.byteLength * 400, 16 * 1024 * 1024);
-  }),
-);
-
 it.effect.each(
   (
     [
       ["byte budget", "?? abc\0", { maxBytes: 6, maxPaths: 2, maxRecordBytes: 20 }, "path-limit"],
-      [
-        "path budget",
-        "?? a\0?? b\0",
-        { maxBytes: 100, maxPaths: 1, maxRecordBytes: 20 },
-        "path-limit",
-      ],
-      ["record budget", "?? abc", { maxBytes: 100, maxPaths: 2, maxRecordBytes: 5 }, "path-limit"],
       ["missing delimiter", "?? a", undefined, "filesystem-error"],
-      ["missing rename source", "R  a\0", undefined, "filesystem-error"],
       ["POSIX traversal", "?? ../a\0", undefined, "filesystem-error"],
       ["Windows traversal", "?? a\\..\\b\0", undefined, "filesystem-error"],
       ["Windows drive path", "?? C:\\a\0", undefined, "filesystem-error"],

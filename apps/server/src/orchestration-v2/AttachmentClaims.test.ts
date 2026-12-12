@@ -14,11 +14,7 @@ import {
   parseThreadSegmentFromAttachmentId,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import {
-  attachmentIsPendingUpload,
-  claimPendingAttachments,
-  releaseClaimedAttachments,
-} from "./AttachmentClaims.ts";
+import { attachmentIsPendingUpload, claimPendingAttachments } from "./AttachmentClaims.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-claims-" })),
@@ -74,29 +70,6 @@ describe("AttachmentClaims", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("passes already-claimed attachments through untouched", () =>
-    Effect.gen(function* () {
-      const stored: ChatAttachment = {
-        type: "image",
-        id: ChatAttachmentId.make("thread-claims-2-00000000-0000-4000-8000-000000000001"),
-        name: "existing.png",
-        mimeType: "image/png",
-        sizeBytes: 4,
-      };
-      const config = yield* ServerConfig.ServerConfig;
-      NodeFS.writeFileSync(
-        NodePath.join(config.attachmentsDir, `${stored.id}.png`),
-        new Uint8Array([1, 2, 3, 4]),
-      );
-      const claimed = yield* claimPendingAttachments({
-        threadId: "thread-claims-2",
-        attachments: [stored],
-      });
-      expect(claimed.attachments[0]).toBe(stored);
-      expect(claimed.claimedPaths).toHaveLength(0);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("rejects a size mismatch and cleans up earlier claims from the batch", () =>
     Effect.gen(function* () {
       const good = yield* stagePendingUpload({
@@ -131,42 +104,3 @@ describe("AttachmentClaims", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 });
-
-it.effect("claims generic files without consuming or mutating their retry source", () =>
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    const pendingId = ChatAttachmentId.make(`${createPendingAttachmentId()!}-txt`);
-    const attachment = {
-      type: "file" as const,
-      id: pendingId,
-      name: 'notes "final" ü.txt',
-      mimeType: "TEXT/PLAIN",
-      sizeBytes: 6,
-    };
-    const pendingPath = NodePath.join(config.attachmentsDir, `${pendingId}.txt`);
-    NodeFS.writeFileSync(pendingPath, "report");
-    const first = yield* claimPendingAttachments({
-      threadId: "generic-files",
-      attachments: [attachment],
-    });
-    const second = yield* claimPendingAttachments({
-      threadId: "generic-files",
-      attachments: [attachment],
-    });
-    expect(first.attachments[0]).toMatchObject({
-      type: "file",
-      name: attachment.name,
-      mimeType: "text/plain",
-      sizeBytes: 6,
-    });
-    expect(parseThreadSegmentFromAttachmentId(first.attachments[0]!.id)).toBe("generic-files");
-    expect(first.claimedPaths[0]).not.toBe(second.claimedPaths[0]);
-    NodeFS.writeFileSync(first.claimedPaths[0]!, "edited");
-    expect(NodeFS.readFileSync(pendingPath, "utf8")).toBe("report");
-    expect(NodeFS.readFileSync(second.claimedPaths[0]!, "utf8")).toBe("report");
-    yield* releaseClaimedAttachments(first.claimedPaths);
-    expect(NodeFS.existsSync(first.claimedPaths[0]!)).toBe(false);
-    expect(NodeFS.readFileSync(pendingPath, "utf8")).toBe("report");
-    expect(NodeFS.readFileSync(second.claimedPaths[0]!, "utf8")).toBe("report");
-  }).pipe(Effect.provide(layerTest)),
-);

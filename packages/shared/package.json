@@ -19,6 +19,10 @@
       "types": "./src/scientOwnedProcessTree.ts",
       "import": "./src/scientOwnedProcessTree.ts"
     },
+    "./localeDirection": {
+      "types": "./src/localeDirection.ts",
+      "import": "./src/localeDirection.ts"
+    },
     "./scientAccountLinks": {
       "types": "./src/scientAccountLinks.ts",
       "import": "./src/scientAccountLinks.ts"
@@ -63,6 +67,10 @@
       "types": "./src/scientSiteMatch.ts",
       "import": "./src/scientSiteMatch.ts"
     },
+    "./scientBrowserSite": {
+      "types": "./src/scientBrowserSite.ts",
+      "import": "./src/scientBrowserSite.ts"
+    },
     "./scientConnectorKeys": {
       "types": "./src/scientConnectorKeys.ts",
       "import": "./src/scientConnectorKeys.ts"
@@ -87,6 +95,10 @@
       "types": "./src/scientSignInPage.ts",
       "import": "./src/scientSignInPage.ts"
     },
+    "./scientSignInCode": {
+      "types": "./src/scientSignInCode.ts",
+      "import": "./src/scientSignInCode.ts"
+    },
     "./scientGoogleSignIn": {
       "types": "./src/scientGoogleSignIn.ts",
       "import": "./src/scientGoogleSignIn.ts"
@@ -110,6 +122,10 @@
     "./scientSessionDelivery": {
       "types": "./src/scientSessionDelivery.ts",
       "import": "./src/scientSessionDelivery.ts"
+    },
+    "./scientNativeSkills": {
+      "types": "./src/scientNativeSkills.ts",
+      "import": "./src/scientNativeSkills.ts"
     },
     "./scientPublicationArtifact": {
       "types": "./src/scientPublicationArtifact.ts",
@@ -236,6 +252,10 @@
       "types": "./src/releaseResource.ts",
       "import": "./src/releaseResource.ts"
     },
+    "./routineSpan": {
+      "types": "./src/routineSpan.ts",
+      "import": "./src/routineSpan.ts"
+    },
     "./observability": {
       "types": "./src/observability.ts",
       "import": "./src/observability.ts"
@@ -288,6 +308,10 @@
       "types": "./src/KeyedLock.ts",
       "import": "./src/KeyedLock.ts"
     },
+    "./Quiescence": {
+      "types": "./src/Quiescence.ts",
+      "import": "./src/Quiescence.ts"
+    },
     "./schemaJson": {
       "types": "./src/schemaJson.ts",
       "import": "./src/schemaJson.ts"
@@ -339,6 +363,10 @@
     "./agentTools": {
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"
+    },
+    "./settingsServerDelivery": {
+      "types": "./src/settingsServerDelivery.ts",
+      "import": "./src/settingsServerDelivery.ts"
     },
     "./backgroundActivitySettings": {
       "types": "./src/backgroundActivitySettings.ts",
@@ -711,6 +739,10 @@
     "./hostClassification": {
       "types": "./src/hostClassification.ts",
       "import": "./src/hostClassification.ts"
+    },
+    "./mcpElicitationUrl": {
+      "types": "./src/mcpElicitationUrl.ts",
+      "import": "./src/mcpElicitationUrl.ts"
     },
     "./cliRelease": {
       "types": "./src/cliRelease.ts",

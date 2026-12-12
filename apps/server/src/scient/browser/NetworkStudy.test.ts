@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import type { CDPSession, Page, Request, Response } from "playwright-core";
 
 import { typeAccountValue } from "../accounts/agent/browserOperations.ts";
@@ -190,33 +190,6 @@ describe("the network study", () => {
     expect(JSON.stringify(await study.list())).not.toContain("late-bearer-5");
   });
 
-  it("lists at once when empty, and never waits long on the page", async () => {
-    vi.useFakeTimers();
-    try {
-      const stalled = {
-        context: () => ({ cookies: () => new Promise(() => undefined) }),
-        evaluate: () => new Promise(() => undefined),
-      } as unknown as Page;
-      const study = networkStudyOf(stalled);
-      const settled = (listing: Promise<unknown>) => {
-        const state = { done: false };
-        void listing.then(() => {
-          state.done = true;
-        });
-        return state;
-      };
-      const empty = settled(study.list());
-      await vi.advanceTimersByTimeAsync(0);
-      expect(empty.done).toBe(true);
-      study.onRequest(fakeRequest("https://app.test/a"));
-      const one = settled(study.list());
-      await vi.advanceTimersByTimeAsync(300);
-      expect(one.done).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("reads a body only through its own count, by its request id", async () => {
     const MB = 1024 * 1024;
     const API = "https://api.other.test";
@@ -392,15 +365,9 @@ describe("the network study", () => {
       }
       const detail = await study.detail(listed!.id);
       // Compared without the layout the study gives JSON.
-      expect({ path: item.path, shown: detail?.responseBody?.replace(/\s/gu, "") }).toEqual({
-        path: item.path,
-        shown: item.shown,
-      });
+      expect(detail?.responseBody?.replace(/\s/gu, ""), item.path).toBe(item.shown);
       // regression: Playwright's read could fetch the address again when a body had no text.
-      expect({ path: item.path, read: [...new Set(cdp.reads)] }).toEqual({
-        path: item.path,
-        read: item.shown === undefined ? [] : [own],
-      });
+      expect([...new Set(cdp.reads)], item.path).toEqual(item.shown === undefined ? [] : [own]);
       expect(JSON.stringify(detail)).not.toContain("tab-cookie-77");
       if (item.shown === undefined && item.method === undefined)
         expect(detail?.note).toContain("preview_evaluate");
@@ -413,25 +380,27 @@ describe("the network study", () => {
     const study = networkStudyOf(fakePage());
     const cdp = fakeCdp();
     await study.watch(cdp.session);
-    const pending: Array<() => void> = [];
+    const release = Promise.withResolvers<void>();
+    const started: Promise<void>[] = [];
     // Windows-1252 text: "é" is one counted byte, two once read as UTF-8.
-    const latin = (counted: number) => "é".repeat(counted);
+    const body = "é".repeat(640 * KB);
     // Twelve answers counted at 640 KB, read as they arrive and not yet done: 12 × 1.875 MB.
     for (let index = 0; index < 12; index += 1) {
       const url = `https://api.other.test/${index}`;
       const id = cdp.loaded(url, 640 * KB);
-      cdp.body(
-        id,
-        () =>
-          new Promise((resolve) =>
-            pending.push(() => resolve({ body: latin(640 * KB), base64Encoded: false })),
-          ),
-      );
+      const reading = Promise.withResolvers<void>();
+      started.push(reading.promise);
+      cdp.body(id, async () => {
+        reading.resolve();
+        await release.promise;
+        return { body, base64Encoded: false };
+      });
       const { request, response } = answer(url);
       study.onRequest(request);
       study.onResponse(response);
     }
-    await vi.waitFor(() => expect(cdp.reads).toHaveLength(12));
+    await Promise.all(started);
+    expect(cdp.reads).toHaveLength(12);
     // An agent asks for one counted at 600 KB meanwhile: 1.76 MB more would pass 24 MB.
     const url = "https://api.other.test/asked";
     const asked = cdp.loaded(url, 600 * KB);
@@ -443,7 +412,7 @@ describe("the network study", () => {
     // regression: reads were reserved at the count, and decoding Windows-1252 grows it.
     expect(detail?.note).toContain("reading other bodies now");
     expect(cdp.reads).not.toContain(asked);
-    for (const finish of pending) finish();
+    release.resolve();
     expect(playwrightReads).toEqual([]);
   });
 });

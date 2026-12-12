@@ -99,13 +99,17 @@ type ThreadUpdater = (current: ThreadRightPanelState) => ThreadRightPanelState;
  * the store's own update helpers, so user choices and automatic updates are
  * counted exactly as for the inherited actions.
  */
-export function scientRightPanelActions<State>(
+export function scientRightPanelActions<
+  State extends { readonly byThreadKey: Readonly<Record<string, ThreadRightPanelState>> },
+>(
   set: (update: (state: State) => Partial<State>) => void,
   {
+    get,
     updateThread,
     upsertSurface,
     userAction,
   }: {
+    readonly get: () => State;
     readonly updateThread: (
       state: State,
       threadKey: string,
@@ -122,6 +126,29 @@ export function scientRightPanelActions<State>(
     ) => Partial<State>;
   },
 ) {
+  /** Drops a file surface's presentation request once the opener has applied it. */
+  const consumePresentationRequest =
+    (field: "latexPresentationRequest" | "htmlPresentationRequest") =>
+    (ref: ScopedThreadRef, relativePath: string, requestId: number) =>
+      set((state) =>
+        updateThread(state, scopedThreadKey(ref), (current) => {
+          let changed = false;
+          const surfaces = current.surfaces.map((surface): RightPanelSurface => {
+            if (
+              surface.kind !== "file" ||
+              surface.relativePath !== relativePath ||
+              surface[field]?.id !== requestId
+            ) {
+              return surface;
+            }
+            changed = true;
+            const { [field]: _consumedPresentationRequest, ...remainingSurface } = surface;
+            return remainingSurface;
+          });
+          return changed ? { ...current, surfaces } : current;
+        }),
+      );
+
   return {
     openScient: (ref: ScopedThreadRef, surface: ScientRightPanelSurface) =>
       set((state) =>
@@ -138,15 +165,15 @@ export function scientRightPanelActions<State>(
       ref: ScopedThreadRef,
       surface: Extract<ScientRightPanelSurface, { readonly module: "generated-pdf" }>,
     ) =>
-      set((state) => ({
-        ...updateThread(state, scopedThreadKey(ref), (current) => {
+      set((state) =>
+        updateThread(state, scopedThreadKey(ref), (current) => {
           if (!current.surfaces.some((entry) => entry.id === surface.id)) return current;
           return {
             ...current,
             surfaces: current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
           };
         }),
-      })),
+      ),
     openScientArtifact: (ref: ScopedThreadRef, artifact: PreviewStaticImageSurfaceDescriptor) =>
       set((state) =>
         userAction(state, scopedThreadKey(ref), (current) => {
@@ -161,77 +188,30 @@ export function scientRightPanelActions<State>(
           };
         }),
       ),
-    updateScientArtifact: (ref: ScopedThreadRef, artifact: PreviewStaticImageSurfaceDescriptor) =>
+    // Figures refresh on every run update; an unchanged one skips `set`, which would persist the panel.
+    updateScientArtifact: (ref: ScopedThreadRef, artifact: PreviewStaticImageSurfaceDescriptor) => {
+      const threadKey = scopedThreadKey(ref);
+      const surface = scientArtifactSurface(artifact);
+      const existing = get().byThreadKey[threadKey]?.surfaces.find(
+        (entry) => entry.id === surface.id,
+      );
+      if (
+        !existing ||
+        existing.kind !== "scient" ||
+        existing.module !== "artifact" ||
+        previewStaticImageDescriptorKey(existing.artifact) ===
+          previewStaticImageDescriptorKey(artifact)
+      ) {
+        return;
+      }
       set((state) => ({
-        ...updateThread(state, scopedThreadKey(ref), (current) => {
-          const surface = scientArtifactSurface(artifact);
-          const existing = current.surfaces.find((entry) => entry.id === surface.id);
-          if (!existing || existing.kind !== "scient" || existing.module !== "artifact") {
-            return current;
-          }
-          if (
-            previewStaticImageDescriptorKey(existing.artifact) ===
-            previewStaticImageDescriptorKey(artifact)
-          ) {
-            return current;
-          }
-          return {
-            ...current,
-            surfaces: current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
-          };
-        }),
-      })),
-    consumeLatexPresentationRequest: (
-      ref: ScopedThreadRef,
-      relativePath: string,
-      requestId: number,
-    ) =>
-      set((state) => ({
-        ...updateThread(state, scopedThreadKey(ref), (current) => {
-          let changed = false;
-          const surfaces = current.surfaces.map((surface): RightPanelSurface => {
-            if (
-              surface.kind !== "file" ||
-              surface.relativePath !== relativePath ||
-              surface.latexPresentationRequest?.id !== requestId
-            ) {
-              return surface;
-            }
-            changed = true;
-            const {
-              latexPresentationRequest: _consumedLatexPresentationRequest,
-              ...remainingSurface
-            } = surface;
-            return remainingSurface;
-          });
-          return changed ? { ...current, surfaces } : current;
-        }),
-      })),
-    consumeHtmlPresentationRequest: (
-      ref: ScopedThreadRef,
-      relativePath: string,
-      requestId: number,
-    ) =>
-      set((state) => ({
-        ...updateThread(state, scopedThreadKey(ref), (current) => {
-          let changed = false;
-          const surfaces = current.surfaces.map((surface): RightPanelSurface => {
-            if (
-              surface.kind !== "file" ||
-              surface.relativePath !== relativePath ||
-              surface.htmlPresentationRequest?.id !== requestId
-            ) {
-              return surface;
-            }
-            changed = true;
-            const {
-              htmlPresentationRequest: _consumedHtmlPresentationRequest,
-              ...remainingSurface
-            } = surface;
-            return remainingSurface;
-          });
-          return changed ? { ...current, surfaces } : current;
-        }),
-      })),
+        ...updateThread(state, threadKey, (current) => ({
+          ...current,
+          surfaces: current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
+        })),
+      }));
+    },
+    consumeLatexPresentationRequest: consumePresentationRequest("latexPresentationRequest"),
+    consumeHtmlPresentationRequest: consumePresentationRequest("htmlPresentationRequest"),
   };
 }

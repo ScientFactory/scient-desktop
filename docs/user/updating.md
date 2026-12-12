@@ -203,8 +203,9 @@ request is accepted. A failure remains visible for review and retry.
 | **Copy update command**    | Run the command on the named host to update the detected global npm install, then restart the server with your usual options.                                               |
 | **Copy relaunch command**  | Stop the command-line server on its host and relaunch with the copied command, keeping your usual subcommand and options. This does not update a globally installed server. |
 
-A server you run without the desktop app is updated by restarting it from the
-newer release; see [Run a Scient server without the desktop app](./background-service.md).
+A background service updates with `scient update` or `scient service update` on its host; see
+[Run Scient in the background](./background-service.md#updates). A server you run by hand is
+updated by restarting it from the newer release.
 
 ## Troubleshooting
 

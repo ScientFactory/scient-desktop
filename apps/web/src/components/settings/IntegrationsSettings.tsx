@@ -1161,12 +1161,9 @@ function DeviceIntegrationControls({
                 pending !== null
               }
               aria-label={gt`Device hub`}
-              onCheckedChange={(checked) =>
-                void update("hub", {
-                  enabled: Boolean(checked),
-                  ...(checked ? {} : { agentAccessEnabled: false }),
-                })
-              }
+              // SCIENT-FORK:START — the hub switch leaves agent access alone; the hub off already withholds tools.
+              onCheckedChange={(checked) => void update("hub", { enabled: Boolean(checked) })}
+              // SCIENT-FORK:END
             />
           </>
         }

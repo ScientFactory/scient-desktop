@@ -67,7 +67,6 @@ const makeAdapter = (
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
     instanceId,
     driver,
-    mcpSessionInjection: true,
     getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -78,7 +77,6 @@ const makeAdapter = (
           instanceId,
           driver,
           providerSessionId: input.providerSessionId,
-          mcpSessionInjection: true,
           providerSession: {
             id: input.providerSessionId,
             driver,
@@ -150,7 +148,7 @@ const makeLayer = (
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "task-cancel-usage-limit" },
     layerAdapters,
-    { runEffectWorker: false, configureMcp: true },
+    { runEffectWorker: false },
   );
   const layerOrchestration = Layer.merge(
     layerOrchestrator,
@@ -488,7 +486,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
         requestNamespace: "provider-session:task-cancel-follow-up",
         thread: {
           threadId: parentThreadId,
-          providerSessionId: `mcp-test:${parentThreadId}`,
+          providerSessionId: "provider-session:task-cancel-follow-up",
           providerInstanceId: instanceId,
         },
         client: undefined,

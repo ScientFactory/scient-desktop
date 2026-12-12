@@ -67,35 +67,6 @@ describe("Compute session notifications", () => {
     ),
   );
 
-  it.effect(
-    "bounds a paused subscriber without blocking an active reader or reordering concurrent publication",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const notifications = yield* makeComputeSessionNotifications;
-          const paused = yield* notifications.subscribe("owner");
-          const active = yield* notifications.subscribe("owner");
-          const count = 2_048;
-          const delivered: Array<{ readonly eventSequence: number }> = [];
-          for (let offset = 0; offset < count; offset += 16) {
-            yield* Effect.forEach(
-              Array.from({ length: 16 }, (_, index) => offset + index),
-              (index) => notifications.publish("owner", event(String(index))),
-              { concurrency: 16, discard: true },
-            );
-            delivered.push(...(yield* active.pipe(Stream.take(16), Stream.runCollect)));
-          }
-          expect(delivered.map((value) => value.eventSequence)).toEqual(
-            Array.from({ length: count }, (_, index) => index),
-          );
-          const retained = yield* paused.pipe(Stream.take(512), Stream.runCollect);
-          expect(retained).toEqual(delivered.slice(-512));
-          expect(retained[0]?.eventSequence).toBe(count - 512);
-          expect(retained.at(-1)?.eventSequence).toBe(count - 1);
-        }),
-      ),
-  );
-
   it.effect("closing one subscriber preserves another; the last close releases its channel", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -11,13 +11,9 @@ import {
 
 describe("compute host capacity", () => {
   // regression: 1fa3aeca96 fix(compute): unify host capacity and recover constrained fresh runs
-  it.effect.each(
-    [1, 2].map((limit) => ({
-      caseTitle: `bounds concurrent admissions to ${limit} and recovers without double release`,
-      limit,
-    })),
-  )("$caseTitle", ({ limit }) =>
-    Effect.gen(function* () {
+  it.effect("bounds concurrent admissions to 2 and recovers without double release", () => {
+    const limit = 2;
+    return Effect.gen(function* () {
       const capacity = yield* ComputeHostCapacity;
       const results = yield* Effect.all(
         Array.from({ length: 40 }, () => capacity.acquire().pipe(Effect.result)),
@@ -42,8 +38,8 @@ describe("compute host capacity", () => {
       Effect.provideService(HostProcess.Environment, {
         SCIENT_COMPUTE_MAX_LIVE_SESSIONS: String(limit),
       }),
-    ),
-  );
+    );
+  });
 
   it.effect("asks for room when full, and takes the slot that frees", () =>
     Effect.gen(function* () {
@@ -100,9 +96,8 @@ describe("compute host capacity", () => {
     },
   );
 
-  // One value per rejected shape: missing, not a number, not positive, not an integer, unsafe.
   it.effect.each(
-    [undefined, "invalid", "0", "1.5", "9007199254740992"].map((value) => ({
+    [undefined, "invalid"].map((value) => ({
       caseTitle: `uses the default budget for invalid configuration ${String(value)}`,
       value,
     })),

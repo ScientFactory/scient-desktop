@@ -45,7 +45,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       ctx.agentPanelModel.workflows.some((group) => group.workflow.id === item.subagentId))
   ) {
     // SCIENT-FORK:END
-    return <V2SubagentGroup key={row.id} row={row} />;
+    return <V2SubagentGroup key={`${ctx.routeThreadKey}:${row.id}`} row={row} />;
   }
   // SCIENT-FORK:START — thread rooms.
   if (item.type === "room_message")
@@ -87,7 +87,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       />
     );
   }
-  return (
+  const lifecycleRow = (
     <V2LifecycleRow
       environmentId={ctx.activeThreadEnvironmentId}
       item={item}
@@ -98,6 +98,11 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         retryRunId === null ? undefined : () => ctx.onRetryWorkspacePreparation?.(retryRunId)
       }
     />
+  );
+  return item.type === "run_interrupt_result" ? (
+    <WorkLogBlock continues={row.continuesWorkLog}>{lifecycleRow}</WorkLogBlock>
+  ) : (
+    lifecycleRow
   );
 }
 
@@ -177,7 +182,7 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
           aria-label={label}
           aria-description={statusSummary}
           className={cn(
-            "flex w-full min-w-0 items-center gap-2.5 py-2 pr-3.25 text-left transition-opacity hover:opacity-100",
+            "flex w-full min-w-0 items-center gap-2.5 py-2 pe-3.25 text-start transition-opacity hover:opacity-100",
             expanded || summary.active
               ? "text-foreground opacity-100"
               : "text-muted-foreground opacity-55",

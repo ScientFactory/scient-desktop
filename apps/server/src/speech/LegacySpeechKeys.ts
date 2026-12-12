@@ -152,11 +152,7 @@ export const layer = Layer.effect(
               return;
             }
             const accountId = current.legacySpeechAccountIds?.[provider];
-            if (
-              !next &&
-              accountId &&
-              typeof current.cloudSpeechCredentials[provider] === "string"
-            ) {
+            if (accountId) {
               yield* accounts.remove(accountId).pipe(
                 Effect.catchIf(
                   (error) => error.reason === "not-found",

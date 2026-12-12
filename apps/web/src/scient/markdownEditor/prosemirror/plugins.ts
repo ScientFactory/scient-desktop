@@ -185,21 +185,22 @@ function boundaryWhitespacePlugin(): Plugin {
         }
         for (const mark of previous.marks) tr.addMark(previous.from, previous.to, mark);
       }
-      tr.doc.nodesBetween(
-        previous ? Math.min(previous.from, from) : from,
-        Math.max(from, end.b),
-        (node, pos) => {
-          if (!["paragraph", "heading", "table_cell", "table_header"].includes(node.type.name))
-            return true;
-          const content = unstyleBoundaryWhitespace(node);
-          const start = node.content.findDiffStart(content);
-          const stop = node.content.findDiffEnd(content);
-          if (start !== null && stop) {
-            tr.replaceWith(pos + 1 + start, pos + 1 + stop.a, content.cut(start, stop.b));
-          }
-          return false;
-        },
-      );
+      const changedFrom = previous ? Math.min(previous.from, from) : from;
+      const changedTo = Math.max(from, end.b);
+      tr.doc.nodesBetween(changedFrom, changedTo, (node, pos) => {
+        if (!["paragraph", "heading", "table_cell", "table_header"].includes(node.type.name))
+          return true;
+        const content = unstyleBoundaryWhitespace(node, {
+          from: changedFrom - pos - 1,
+          to: changedTo - pos - 1,
+        });
+        const start = node.content.findDiffStart(content);
+        const stop = node.content.findDiffEnd(content);
+        if (start !== null && stop) {
+          tr.replaceWith(pos + 1 + start, pos + 1 + stop.a, content.cut(start, stop.b));
+        }
+        return false;
+      });
       if (!tr.docChanged) return null;
       tr.setSelection(state.selection.getBookmark().resolve(tr.doc));
       const before = caret >= 0 ? state.doc.resolve(caret).nodeBefore : null;

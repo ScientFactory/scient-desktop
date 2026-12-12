@@ -1,6 +1,5 @@
 import * as NodeEvents from "node:events";
 import * as NodeNet from "node:net";
-import type * as NodePty from "node-pty";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -58,7 +57,7 @@ function preparePendingProcess() {
 
 const spawnInput = { shell: "powershell.exe", cwd: ".", cols: 80, rows: 24, env: {} };
 
-const fakeNodePty = { spawn } as unknown as typeof NodePty;
+const fakeNodePty = { spawn } as unknown as typeof import("node-pty");
 
 const layerTestFor = (platform: NodeJS.Platform = "win32") =>
   NodePtyAdapter.layer.pipe(

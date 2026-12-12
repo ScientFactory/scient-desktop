@@ -1,5 +1,6 @@
 import { type AccountTarget, type AccountUseAction, type AccountSummary } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { withNeedEnded } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import { AccountsService, fail, type AccountSessionScope } from "../AccountsService.ts";
 import { needIdOf, needsYou, personTimeLeft } from "./cardAllowance.ts";
 
@@ -31,8 +32,10 @@ export const authorize = Effect.fn("AccountsAgent.authorize")(function* (
     );
   }
   // Allowed now: an entry an earlier unanswered card left is settled.
-  if (action !== "sign-in")
-    yield* accounts.clearNeedsYou(needIdOf(target, action)).pipe(Effect.ignore);
+  if (action !== "sign-in") {
+    const needId = needIdOf(target, action);
+    yield* accounts.clearNeedsYou(needId).pipe(withNeedEnded(needId, "answered"), Effect.ignore);
+  }
 });
 export const withAccountUse = Effect.fn("AccountsAgent.use")(function* <A, E, R>(
   scope: AccountSessionScope,

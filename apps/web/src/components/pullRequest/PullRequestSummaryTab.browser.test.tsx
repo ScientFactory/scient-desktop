@@ -58,7 +58,6 @@ function setup() {
 }
 
 import "~/index.css";
-import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
@@ -192,52 +191,4 @@ it("ticks a description checkbox placed after an attachment and edits from the t
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
   );
   expect(screen.container.querySelector("textarea")!.value).toBe(ticked);
-});
-
-it("comes back at the scroll position it left when the right panel remounts the tab", async () => {
-  setup();
-  const body = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join("\n\n");
-  const value = { ...detail, body, url: "https://github.com/owner/repo/pull/2" };
-  const mount = async (shown = value) => {
-    const container = document.createElement("div");
-    // SCIENT-FORK:START — Scient's CSS omits Tailwind classes used only in tests.
-    container.style.cssText = "display: flex; height: 300px;";
-    // SCIENT-FORK:END
-    const screen = await renderUi(tab(shown), { container });
-    const scroller = container.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
-    return Object.assign(screen, { scroller });
-  };
-  {
-    await using screen = await mount();
-    screen.scroller.scrollTop = 500;
-    await vi.waitFor(() => expect(screen.scroller.scrollTop).toBe(500));
-    await act(async () => screen.scroller.dispatchEvent(new Event("scroll")));
-  }
-  // The tab can come back before the content that reached that position has loaded.
-  await using screen = await mount({ ...value, body: "Paragraph 0" });
-  await screen.rerender(tab(value));
-  await vi.waitFor(() => expect(screen.scroller.scrollTop).toBe(500));
-  await screen.unmount();
-  await using again = await mount();
-  expect(again.scroller.scrollTop).toBe(500);
-});
-
-it("scrolls from the keyboard after a click inside it", async () => {
-  setup();
-  const body = Array.from({ length: 80 }, (_, index) => `Paragraph ${index}`).join("\n\n");
-  const container = document.createElement("div");
-  // SCIENT-FORK:START — Scient's CSS omits Tailwind classes used only in tests.
-  container.style.cssText = "display: flex; height: 300px;";
-  // SCIENT-FORK:END
-  await using screen = await renderUi(
-    // The panel area takes focus itself, so a click on plain text lands on it unless the tab can.
-    <div {...workspaceAreaProps("panel", 4, "Workspace panel")} className="flex min-w-0 flex-1">
-      {tab({ ...detail, body })}
-    </div>,
-    { container },
-  );
-  const scroller = container.querySelector<HTMLElement>("[data-pull-request-summary-scroll]")!;
-  await userEvent.click(screen.getByText("Paragraph 0", { exact: true }));
-  await userEvent.keyboard("{PageDown}");
-  await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
 });

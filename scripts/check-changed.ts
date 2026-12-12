@@ -305,7 +305,7 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
-const TEST = /\.test\.[cm]?[jt]sx?$/;
+const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
@@ -351,9 +351,6 @@ export const docReaderTests = (files: ReadonlyArray<string>) => {
   if (files.includes("docs/operations/ci-flakes.md")) {
     matched.add(".github/scripts/ci-quarantine.test.cjs");
   }
-  if (files.includes("apps/desktop/src/ipc/DesktopIpcHandlers.ts")) {
-    matched.add("apps/web/src/scient/documentExport/documentPdfExportSeam.test.ts");
-  }
   if (files.includes("scripts/qualify-linux-packaged-runtime.mjs")) {
     matched.add(".github/scripts/linux-packaging-probe.test.mjs");
   }
@@ -370,7 +367,7 @@ export const workflowContractTests = (files: ReadonlyArray<string>): string[] =>
   const touchesCiGateScripts = files.some(
     (file) =>
       file.startsWith(".github/scripts/") &&
-      /(?:ci-gate|ci-changes|ci-check|ci-queue-reuse|lockfile-impact|vite-config-impact|overleaf-platform-tests)/.test(
+      /(?:ci-gate|ci-changes|ci-check|ci-queue-reuse|lockfile-impact|overleaf-platform-tests)/.test(
         file,
       ),
   );

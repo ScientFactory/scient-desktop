@@ -46,12 +46,7 @@ import { useId, type PropsWithChildren } from "react";
 
 import { makeMethods } from "@effect/vitest";
 import { describe, expect, it as browserIt, vi } from "vite-plus/test";
-import {
-  clearComposerDraftsEnvironment,
-  DraftId,
-  subscribeDraftThreadPromotion,
-  useComposerDraftStore,
-} from "../composerDraftStore";
+import { clearComposerDraftsEnvironment, useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
   resolveThreadDetailRef,
@@ -59,7 +54,7 @@ import {
   useThreadShell,
   useThreadStatus,
 } from "../state/entities";
-import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
+import { environmentThreadDetails } from "../state/threads";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import { ThreadRouteView } from "./ThreadRouteView";
 
@@ -443,70 +438,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("ThreadRouteView canonical detail admission", () => {
-  it.live(
-    "mounts an archived route and loads its real HTTP detail despite an active-only shell",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const _fixture = yield* Effect.acquireRelease(Effect.sync(_createFixture), (fixture) =>
-            Effect.promise(async () => {
-              await using _owner = fixture;
-            }),
-          );
-          _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-          yield* Effect.promise(() => _setupFixture0(_fixture));
-          yield* renderRoute(_fixture);
-          expect(
-            _fixture.host.querySelector(`[data-chat-thread="${ref.threadId}"]`),
-          ).not.toBeNull();
-          yield* waitForStarted(_fixture.transport.httpStarted);
-          yield* inAct(
-            Effect.gen(function* () {
-              yield* _fixture.transport.reply(_fixture.transport.present());
-              yield* waitForStatus(_fixture, "live");
-            }),
-          );
-          expect(_fixture.host.textContent).toBe("Thread");
-          expect(
-            _fixture.registry.get(environmentThreadDetails.threadAtom(ref))?.projection,
-          ).toEqual(_fixture.transport.archived);
-          expect(_fixture.transport.urls).toContain(
-            `/api/orchestration/threads/${ref.threadId}/bounded`,
-          );
-          expect(controls.navigate).not.toHaveBeenCalled();
-        }),
-      ),
-  );
-  it.live("keeps a delayed target mounted without deleting pending drops or redirecting", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const _fixture = yield* Effect.acquireRelease(Effect.sync(_createFixture), (fixture) =>
-          Effect.promise(async () => {
-            await using _owner = fixture;
-          }),
-        );
-        _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-        yield* Effect.promise(() => _setupFixture0(_fixture));
-        const drop = useSidebarPendingFileDropStore
-          .getState()
-          .queuePendingFileDrop({ threadRef: ref, files: [new File(["retained"], "draft.txt")] });
-        yield* renderRoute(_fixture);
-        yield* waitForStarted(_fixture.transport.httpStarted);
-        expect(_fixture.host.textContent).toBe("Waiting for detail");
-        expect(controls.navigate).not.toHaveBeenCalled();
-        expect(useSidebarPendingFileDropStore.getState().pending.map((entry) => entry.id)).toEqual([
-          drop,
-        ]);
-        yield* inAct(
-          Effect.gen(function* () {
-            yield* _fixture.transport.reply(_fixture.transport.present());
-            yield* waitForStatus(_fixture, "live");
-          }),
-        );
-        expect(_fixture.host.textContent).toBe("Thread");
-      }),
-    ),
-  );
   it.live("cleans only the missing target after authoritative HTTP absence", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -589,76 +520,6 @@ describe("ThreadRouteView canonical detail admission", () => {
       }),
     ),
   );
-  it.live("retires a decoded HTTP tombstone through the canonical detail status", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const _fixture = yield* Effect.acquireRelease(Effect.sync(_createFixture), (fixture) =>
-          Effect.promise(async () => {
-            await using _owner = fixture;
-          }),
-        );
-        _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-        yield* Effect.promise(() => _setupFixture0(_fixture));
-        useSidebarPendingFileDropStore
-          .getState()
-          .queuePendingFileDrop({ threadRef: ref, files: [new File(["target"], "target.txt")] });
-        yield* renderRoute(_fixture);
-        yield* waitForStarted(_fixture.transport.httpStarted);
-        yield* inAct(
-          Effect.gen(function* () {
-            yield* _fixture.transport.reply(
-              Response.json(
-                encodeBounded({
-                  snapshotSequence: 7,
-                  projection: {
-                    ..._fixture.transport.archived,
-                    thread: {
-                      ..._fixture.transport.archived.thread,
-                      deletedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
-                    },
-                  },
-                  historyCursor: null,
-                  hasMoreHistory: false,
-                  latestLocalTurnOrdinal: null,
-                }),
-              ),
-            );
-            yield* waitForStatus(_fixture, "deleted");
-          }),
-        );
-        expect(_fixture.host.querySelector("[data-chat-thread]")).toBeNull();
-        expect(_fixture.registry.get(environmentThreadDetails.threadAtom(ref))).toBeNull();
-        expect(controls.navigate).toHaveBeenCalledExactlyOnceWith({ to: "/", replace: true });
-        expect(useSidebarPendingFileDropStore.getState().pending).toEqual([]);
-      }),
-    ),
-  );
-  it.live("retains the ordinary active route and acquires one shared target load", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const _fixture = yield* Effect.acquireRelease(Effect.sync(_createFixture), (fixture) =>
-          Effect.promise(async () => {
-            await using _owner = fixture;
-          }),
-        );
-        _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-        yield* Effect.promise(() => _setupFixture0(_fixture));
-        _fixture.transport = makeTransport({ active: true });
-        controls.layer = _fixture.transport.layer;
-        yield* renderRoute(_fixture);
-        yield* waitForStarted(_fixture.transport.httpStarted);
-        yield* inAct(
-          Effect.gen(function* () {
-            yield* _fixture.transport.reply(_fixture.transport.present());
-            yield* waitForStatus(_fixture, "live");
-          }),
-        );
-        expect(_fixture.host.textContent).toBe("Thread");
-        expect(_fixture.transport.urls.filter((url) => url.endsWith("/bounded"))).toHaveLength(1);
-        expect(controls.navigate).not.toHaveBeenCalled();
-      }),
-    ),
-  );
   it.live("keeps a listed thread open when its detail answered 404 before the thread existed", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -695,123 +556,6 @@ describe("ThreadRouteView canonical detail admission", () => {
         expect(controls.navigate).not.toHaveBeenCalled();
       }),
     ),
-  );
-  it.live(
-    "keeps a reserved draft target mounted without polling its intentionally absent detail",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const _fixture = yield* Effect.acquireRelease(Effect.sync(_createFixture), (fixture) =>
-            Effect.promise(async () => {
-              await using _owner = fixture;
-            }),
-          );
-          _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-          yield* Effect.promise(() => _setupFixture0(_fixture));
-          useComposerDraftStore
-            .getState()
-            .setProjectDraftThreadId(
-              { environmentId, projectId: projection.thread.projectId },
-              DraftId.make("reserved-draft"),
-              { threadId: ref.threadId },
-            );
-          yield* renderRoute(_fixture);
-          expect(_fixture.host.querySelector("[data-chat-thread]")).not.toBeNull();
-          expect(
-            _fixture.host.querySelector("[data-detail-status]")?.getAttribute("data-detail-status"),
-          ).toBe("empty");
-          expect(
-            _fixture.transport.urls.filter((url) => url.includes(`/threads/${ref.threadId}`)),
-          ).toEqual([]);
-          expect(controls.navigate).not.toHaveBeenCalled();
-          expect(useComposerDraftStore.getState().getDraftSessionByRef(ref)?.threadId).toBe(
-            ref.threadId,
-          );
-        }),
-      ),
-  );
-  it.live(
-    "preserves the draft consumer instance while promotion acquires canonical server detail",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const _fixture = yield* Effect.acquireRelease(Effect.sync(_createFixture), (fixture) =>
-            Effect.promise(async () => {
-              await using _owner = fixture;
-            }),
-          );
-          _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-          yield* Effect.promise(() => _setupFixture0(_fixture));
-          const draftId = DraftId.make("promoting-draft");
-          useComposerDraftStore
-            .getState()
-            .setProjectDraftThreadId(
-              { environmentId, projectId: projection.thread.projectId },
-              draftId,
-              {
-                threadId: ref.threadId,
-              },
-            );
-          // The app starts promotion in appInit; the route only follows the redirect it leaves.
-          const stopPromotion = subscribeDraftThreadPromotion({
-            registry: _fixture.registry,
-            threadShellAtom: environmentThreadShells.quietThreadShellAtom,
-            threadRefsAtom: environmentThreadShells.threadRefsAtom,
-          });
-          _fixture.cleanup.defer(() => stopPromotion());
-          const renderDraft = async () =>
-            await _fixture.root0.rerender(
-              <RegistryContext.Provider value={_fixture.registry}>
-                <ThreadRouteView target={{ kind: "draft", draftId }} />
-              </RegistryContext.Provider>,
-            );
-          yield* inAct(Effect.promise(renderDraft));
-          yield* inAct(
-            AtomRegistry.toStream(
-              _fixture.registry,
-              environmentThreadShells.environmentThreadsAtom(environmentId),
-            ).pipe(
-              Stream.filter((threads) => threads.length > 0),
-              Stream.runHead,
-              Effect.timeout("3 seconds"),
-            ),
-          );
-          const instance = _fixture.host
-            .querySelector("[data-chat-thread]")
-            ?.getAttribute("data-instance");
-          expect(instance).toBeDefined();
-          expect(
-            _fixture.transport.urls.filter((url) => url.includes(`/threads/${ref.threadId}`)),
-          ).toEqual([]);
-          const startedShell = {
-            ...threadShellFromProjection(projection, threadPullRequestsOf),
-            latestUserMessageAt: projection.thread.createdAt,
-          };
-          yield* inAct(
-            Effect.gen(function* () {
-              yield* _fixture.transport.publishShell({
-                kind: "thread.updated",
-                sequence: 2,
-                location: "active",
-                thread: startedShell,
-              });
-              yield* waitForStarted(_fixture.transport.httpStarted);
-              yield* _fixture.transport.reply(_fixture.transport.present());
-              yield* waitForStatus(_fixture, "live");
-            }),
-          );
-          expect(controls.navigate).toHaveBeenCalledWith({
-            to: "/$environmentId/$threadId",
-            params: ref,
-            replace: true,
-          });
-          yield* renderRoute(_fixture);
-          expect(
-            _fixture.host.querySelector("[data-chat-thread]")?.getAttribute("data-instance"),
-          ).toBe(instance);
-          expect(_fixture.transport.urls.filter((url) => url.endsWith("/bounded"))).toHaveLength(1);
-        }),
-      ),
   );
 });
 

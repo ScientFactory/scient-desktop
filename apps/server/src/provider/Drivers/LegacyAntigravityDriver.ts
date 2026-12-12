@@ -2,12 +2,7 @@
  * Default enabled permits first-run assisted installation/verification; explicit instance or legacy
  * disable still wins. Use native stream-json transport for Antigravity rather than ACP assumptions.
  */
-import {
-  AntigravitySettings,
-  ProviderDriverKind,
-  type ProviderConnectionMethod,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { AntigravitySettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -30,15 +25,11 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialAntigravityProviderSnapshot,
   checkAntigravityProviderStatus,
-  enrichAntigravitySnapshot,
 } from "../LegacyAntigravityProvider.ts";
+import { enrichSnapshotWithVersionAdvisory } from "../scientVersionAdvisory.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { makeNativeSessionShutdown } from "../NativeSessionShutdown.ts";
-import {
-  defaultProviderContinuationIdentity,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { defaultProviderContinuationIdentity } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import {
@@ -57,6 +48,7 @@ import { makeAntigravityVoiceTranscriptCorrection } from "../../scient/voice/Ant
 import type { ScientProviderDriver, ScientProviderInstance } from "../ScientProviderInstance.ts";
 import { PtyAdapter } from "@t3tools/shared/PtyAdapter";
 import { discoverAntigravitySkills } from "./LegacyAntigravitySkills.ts";
+import { withConnectionInstanceIdentity } from "./scientInstanceIdentity.ts";
 
 const decodeAntigravitySettings = Schema.decodeSync(AntigravitySettings);
 
@@ -79,33 +71,6 @@ export type LegacyAntigravityDriverEnv =
   | PtyAdapter
   | ServerConfig
   | ServerSettingsService;
-
-const withInstanceIdentity =
-  (input: {
-    readonly instanceId: ProviderInstance["instanceId"];
-    readonly displayName: string | undefined;
-    readonly accentColor: string | undefined;
-    readonly continuationGroupKey: string;
-    readonly runtime: NonNullable<NonNullable<ServerProvider["connection"]>["runtime"]>;
-    readonly connectionMethods: ReadonlyArray<ProviderConnectionMethod>;
-  }) =>
-  (snapshot: ServerProviderDraft): ServerProvider => ({
-    ...snapshot,
-    instanceId: input.instanceId,
-    driver: DRIVER_KIND,
-    ...(input.displayName ? { displayName: input.displayName } : {}),
-    ...(input.accentColor ? { accentColor: input.accentColor } : {}),
-    continuation: { groupKey: input.continuationGroupKey },
-    connection: {
-      methods: snapshot.auth.required === false ? [] : input.connectionMethods,
-      canDisconnect:
-        snapshot.auth.required !== false &&
-        input.connectionMethods.length > 0 &&
-        snapshot.auth.status === "authenticated",
-      operation: null,
-      runtime: input.runtime,
-    },
-  });
 
 export const LegacyAntigravityDriver = {
   driverKind: DRIVER_KIND,
@@ -156,8 +121,9 @@ export const LegacyAntigravityDriver = {
       binaryPath: managedRuntime.effectiveBinaryPath,
     } satisfies AntigravitySettings;
     const connectionMethods = ["antigravity_google"] as const;
-    const stampIdentity = withInstanceIdentity({
+    const stampIdentity = withConnectionInstanceIdentity({
       instanceId,
+      driverKind: DRIVER_KIND,
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
@@ -240,7 +206,7 @@ export const LegacyAntigravityDriver = {
         buildInitialAntigravityProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
-        enrichAntigravitySnapshot({
+        enrichSnapshotWithVersionAdvisory("Antigravity", {
           snapshot: currentSnapshot,
           maintenanceCapabilities: MAINTENANCE_CAPABILITIES,
           enableProviderUpdateChecks: settings.enableProviderUpdateChecks,

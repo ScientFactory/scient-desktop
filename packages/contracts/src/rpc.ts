@@ -234,6 +234,7 @@ import {
   ProviderMcpSignInStartInput,
   ProviderMcpSignInStartResult,
   McpGatewayServerInput,
+  McpGatewaySignOutInput, // SCIENT-FORK
   McpGatewayServers,
   McpServerIcons,
   McpGatewaySignInCompleteInput,
@@ -645,6 +646,7 @@ import {
   WsAccountsProfileRetireRpc,
   WsAccountsSessionsSeenRpc,
   WsAccountsKeepTypedRpc,
+  WsAccountsTabCodeRpc,
   WsAccountsSessionsQualifyRpc,
   WsAccountsSessionsReceiveRpc,
   WsAccountsSessionsAppliedRpc,
@@ -1448,8 +1450,16 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
 });
 
 const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
-  /** With `turnItemId` it declines that request; without, it cancels a move waiting on its turn. */
-  payload: Schema.Struct({ threadId: ThreadId, turnItemId: Schema.optional(TurnItemId) }),
+  /**
+   * With `turnItemId` it declines that request; without, it cancels a move waiting on its turn
+   * or clears a failed one. `handoffId` limits it to that move, so a stale dismiss can't end a
+   * newer one.
+   */
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    turnItemId: Schema.optional(TurnItemId),
+    handoffId: Schema.optional(TrimmedNonEmptyString),
+  }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
@@ -2462,7 +2472,7 @@ const WsMcpGatewaySignInCompleteRpc = Rpc.make(WS_METHODS.mcpGatewaySignInComple
 });
 
 const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
-  payload: McpGatewayServerInput,
+  payload: McpGatewaySignOutInput, // SCIENT-FORK
   success: Schema.Void,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
@@ -3639,6 +3649,7 @@ export const WsAccountsRpcGroup = RpcGroup.make(
   WsAccountsProfileRetireRpc,
   WsAccountsSessionsSeenRpc,
   WsAccountsKeepTypedRpc,
+  WsAccountsTabCodeRpc,
   WsAccountsSessionsQualifyRpc,
   WsAccountsSessionsReceiveRpc,
   WsAccountsSessionsAppliedRpc,

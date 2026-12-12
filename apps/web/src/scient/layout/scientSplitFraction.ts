@@ -24,12 +24,12 @@ export function scientSplitFractionFromPointer(
       },
   bounds: ScientSplitFractionBounds,
 ): number {
-  if ("pointerY" in input) {
-    if (input.height <= 0) return bounds.fallback;
-    return clampScientSplitFraction((input.pointerY - input.top) / input.height, bounds);
-  }
-  if (input.width <= 0) return bounds.fallback;
-  return clampScientSplitFraction((input.pointerX - input.left) / input.width, bounds);
+  const [pointer, start, size] =
+    "pointerY" in input
+      ? [input.pointerY, input.top, input.height]
+      : [input.pointerX, input.left, input.width];
+  if (size <= 0) return bounds.fallback;
+  return clampScientSplitFraction((pointer - start) / size, bounds);
 }
 
 export function nudgeScientSplitFraction(
@@ -39,24 +39,12 @@ export function nudgeScientSplitFraction(
   step: number,
   axis: ScientSplitAxis = "x",
 ): number | null {
-  if (axis === "y") {
-    switch (key) {
-      case "ArrowUp":
-        return clampScientSplitFraction(current - step, bounds);
-      case "ArrowDown":
-        return clampScientSplitFraction(current + step, bounds);
-      case "Home":
-        return bounds.minimum;
-      case "End":
-        return 1 - bounds.minimum;
-      default:
-        return null;
-    }
-  }
+  const [decrease, increase] =
+    axis === "y" ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
   switch (key) {
-    case "ArrowLeft":
+    case decrease:
       return clampScientSplitFraction(current - step, bounds);
-    case "ArrowRight":
+    case increase:
       return clampScientSplitFraction(current + step, bounds);
     case "Home":
       return bounds.minimum;

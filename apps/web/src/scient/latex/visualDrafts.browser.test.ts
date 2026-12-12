@@ -169,16 +169,6 @@ describe("Visual draft recovery", () => {
     });
   });
 
-  it("keeps an optimistic complete-source checkpoint durable until disk confirmation", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    retain("pending", after);
-    checkpointVisualDraft("pending", after, "disk-one");
-
-    expect(readVisualDraft("pending")).toEqual({ source: after, baseRevision: "disk-one" });
-  });
-
   it("preserves the complete source when a save fails or confirms different contents", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -219,18 +209,6 @@ describe("Visual draft recovery", () => {
 
     expect(confirmVisualDraft("nonexact", later)).toBe(false);
     expect(readVisualDraft("nonexact")?.source).toBe(after);
-  });
-
-  it("retains the full latest source across multiple edited blocks", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    checkpointVisualDraft("multiple", after, "disk-one");
-    retain("multiple", afterBoth);
-    checkpointVisualDraft("multiple", afterBoth, "disk-one");
-
-    expect(readVisualDraft("multiple")?.source).toBe(afterBoth);
-    expect(confirmVisualDraft("multiple", afterBoth)).toBe(true);
   });
 
   it("clears a transaction only for a matching Discard identity while Retry can retain it", async () => {
