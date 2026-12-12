@@ -396,8 +396,15 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
   const publishMachine = (field: "plugins" | "mcpServers", given: ProviderNativeInventory) =>
     withAccountApps(given).pipe(
       Effect.flatMap((report) =>
-        Ref.update(latestMachineRef, (latest) => ({ ...latest, [field]: report })).pipe(
-          Effect.andThen(PubSub.publish(reportsPubSub, report)),
+        Ref.modify(latestMachineRef, (latest) => {
+          const prior = latest[field]?.sequence;
+          if (prior !== undefined && report.sequence !== undefined && prior >= report.sequence)
+            return [false, latest] as const;
+          return [true, { ...latest, [field]: report }] as const;
+        }).pipe(
+          Effect.flatMap((accepted) =>
+            accepted ? PubSub.publish(reportsPubSub, report) : Effect.void,
+          ),
         ),
       ),
       Effect.asVoid,
@@ -625,10 +632,13 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       }),
     );
   // SCIENT-FORK:END
-  const listPlugins = (cwd: string | undefined, refresh = false) =>
+  const listPlugins = (cwd: string | undefined, refresh = false, publishFirst = false) =>
     open(cwd).pipe(
       Effect.flatMap((client) =>
         Effect.gen(function* () {
+          // Reserve both reports before asking Codex. A later read must win even if
+          // these app lookups finish after that read has already published.
+          const first = publishFirst ? yield* nextInventoryReadSequence : undefined;
           const sequence = yield* nextInventoryReadSequence;
           const generation = yield* pluginRootsGeneration;
           const response = yield* requestCodexInstalled(
@@ -637,6 +647,8 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
           );
           yield* rememberPluginRoots(cwd, generation, response);
           const plugins = parseCodexInstalledPlugins(response);
+          if (first !== undefined && plugins.length && !(yield* Ref.get(latestMachineRef)).plugins)
+            yield* publishMachine("plugins", { plugins, sequence: first });
           // The machine listing's own answer stands in for the store's installed read.
           const enriched = yield* store
             .enrichInstalled(plugins, refresh, cwd === undefined ? response : undefined)
@@ -676,7 +688,7 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       );
       // Installed plugins never wait for the marketplace; only an explicit refresh refetches it.
       const plugins = Effect.gen(function* () {
-        const listing = yield* listPlugins(undefined, force || connectionsOnly === true);
+        const listing = yield* listPlugins(undefined, force || connectionsOnly === true, true);
         yield* publishMachine("plugins", listing);
         if (force && !connectionsOnly) yield* store.search({ refresh: true, limit: 1 });
       });

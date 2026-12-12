@@ -241,13 +241,14 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   let appsFingerprint = "";
   const readApps = Effect.fn("CodexProviderStore.readApps")(function* (
     client: Client,
-    references: ReadonlyArray<CodexSchema.V2PluginReadResponse__AppSummary>,
+    references: ReadonlyArray<{ readonly id: string }>,
     refresh = false,
     includeTools = false,
+    given?: CodexSchema.V2AppsInstalledResponse,
   ) {
     const ids = [...new Set(references.map((app) => app.id))];
     if (!ids.length) return [];
-    const installed = yield* client.request("app/installed", { forceRefresh: refresh });
+    const installed = given ?? (yield* client.request("app/installed", { forceRefresh: refresh }));
     const states = new Map(installed.apps.map((app) => [app.id, app]));
     const apps: Array<
       App & Pick<CodexSchema.V2AppsReadResponse__ConnectorMetadata, "toolSummaries">
@@ -796,6 +797,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
               Effect.orElseSucceed(() => []),
             );
           }),
+          // Each uncached plugin requires a separate RPC. Preserve input order for the app join.
+          { concurrency: 4 },
         );
         const apps = yield* readApps(client, references.flat(), refresh);
         return plugins.map((plugin, index) => ({
@@ -815,10 +818,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     withClient(
       Effect.fn("CodexProviderStore.accountApps")(function* (client: Client) {
         const installed = yield* client.request("app/installed", { forceRefresh: refresh });
-        const references = installed.apps
-          .filter((app) => !app.id.startsWith("connector_openai_"))
-          .map((app) => ({ id: app.id }) as CodexSchema.V2PluginReadResponse__AppSummary);
-        const apps = yield* readApps(client, references, refresh);
+        const references = installed.apps.filter((app) => !app.id.startsWith("connector_openai_"));
+        const apps = yield* readApps(client, references, refresh, false, installed);
         return apps.map((app): ServerProviderMcpServer => ({
           name: app.name,
           scope: "chatgpt",

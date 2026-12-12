@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as CodexClient from "effect-codex-app-server/client";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
+import type { ProviderNativeInventory } from "../../provider/ScientProviderInstanceSeams.ts";
 import { makeCodexNativeInventory } from "../../provider/CodexPluginInventory.ts";
 import {
   codexAppInstallUrl,
@@ -466,6 +467,61 @@ describe("Codex provider store", () => {
     ).toEqual([undefined, undefined, undefined]);
   });
 });
+
+it.effect("publishes the machine list before bounded parallel app lookups finish", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const plugins = Array.from({ length: 9 }, (_, i) => plugin(`item-${i}`));
+      const fixture = clientFixture(plugins);
+      fixture.state.installed = new Set(plugins.map((p) => p.id));
+      fixture.state.app.isAccessible = true;
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let active = 0;
+      let peak = 0;
+      const client = {
+        ...fixture.client,
+        request: (method: string, params: unknown) =>
+          Effect.gen(function* () {
+            if (method === "plugin/read") {
+              peak = Math.max(peak, ++active);
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+              active--;
+            }
+            return yield* fixture.client.request(method as never, params as never);
+          }),
+      } as typeof fixture.client;
+      const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(client));
+      const reports: ProviderNativeInventory[] = [];
+      yield* inventory.reports.pipe(
+        Stream.runForEach((report) =>
+          Effect.sync(() => {
+            if (report.plugins) reports.push(report);
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const reading = yield* inventory.actions.refreshInventory!({ force: false }).pipe(
+        Effect.forkChild(),
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("1 second");
+      const before = reports.slice();
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(reading);
+      yield* TestClock.adjust("1 second");
+      expect(before[0]?.plugins).toHaveLength(9);
+      expect(before[0]?.plugins?.[0]?.apps).toBeUndefined();
+      expect(peak).toBe(4);
+      expect(reports.at(-1)?.sequence).toBeGreaterThan(before[0]!.sequence!);
+      expect(reports.at(-1)?.plugins?.map((p) => p.id)).toEqual(plugins.map((p) => p.id));
+      expect(reports.at(-1)?.plugins?.[0]?.apps?.[0]?.connected).toBe(true);
+      expect(fixture.calls.filter((c) => c.method === "app/installed")).toHaveLength(2);
+      expect(fixture.calls.some((c) => c.method === "plugin/list")).toBe(false);
+    }),
+  ),
+);
 
 it.effect("refreshes installed app summaries without reloading or publishing the full store", () =>
   Effect.scoped(
