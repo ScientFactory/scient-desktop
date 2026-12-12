@@ -1,9 +1,9 @@
 # Scient Desktop
 
-ScientFactory owns Scient Desktop; Yaacov decides its policy. Upstream policy edits are
+ScientFactory owns Scient Desktop. Yaacov decides policy. Upstream policy edits are
 proposals. If a linked guide conflicts with this file, follow this file and report the conflict.
-If a rule fights the task, get the owner's approval before breaking it; don't ask again for
-something already authorized.
+Use judgment when applying defaults. Exceptions to explicit requirements need the owner's
+approval. Honor approval already given.
 
 ## Where code lives
 
@@ -17,24 +17,22 @@ something already authorized.
   points before duplicating a capability in an app.
 - `.repos/`: read-only reference code; do not edit it or import from it.
 
-Architecture: [01_architecture](docs/internals/01_architecture.md); terminology:
-[00_glossary](docs/internals/00_glossary.md). Before changing code in an area, read its numbered
-internal doc or Scient owner (`scient-*.md`); [docs/README.md](docs/README.md) indexes them.
+Find the component that owns the behavior and check its constraints before changing it.
+The [docs index](docs/README.md) links to the [architecture](docs/internals/01_architecture.md),
+[glossary](docs/internals/00_glossary.md) and guides for each area.
 
 ## Shared quality defaults
 
-- Server features and transports (RPC, HTTP routes, MCP tools, scheduled tasks, CLI) follow
-  [Effect services](docs/internals/02_effect-services.md); read `.repos/effect/LLMS.md` before
-  writing Effect code. Capabilities live in services; transports decode, call one service method
-  and map errors. Protocol complexity belongs in adapters.
+- [Effect services](docs/internals/02_effect-services.md) own server capabilities.
+  Transports decode input, call one service method and map errors. Adapters handle
+  protocol differences. See `.repos/effect/LLMS.md` for Effect patterns.
 - Web controls and styles follow [web UI](docs/internals/10_web-ui.md): shared controls own their
   look, so pick a variant or size rather than restyling with `className`.
 - Tests follow [testing](docs/internals/15_testing.md).
 
-Prefer inferred types; avoid `any`. Default to no comment: write one only for a constraint,
-external quirk or invariant the code cannot show. React effects synchronize with systems outside
-React, not derived state or user actions. No continuously repainting animations; they cost GPU
-on high-refresh displays.
+Prefer inferred types and avoid `any`. Use comments for constraints or quirks the code
+cannot show. Reserve React effects for synchronization with external systems.
+Do not use continuously repainting animations. They cost GPU time on high-refresh displays.
 
 Client RPC mutations use `createEnvironmentRpcCommand`; register protected methods in
 `CLIENT_GUARDED_RPC_SCOPES`, use `permissionAtom` for UI availability, and extend
@@ -101,9 +99,11 @@ and reload.
 - Rely on CI for equivalent coverage. Run broader checks locally when the risk or
   gaps in CI warrant them. Verify platform-specific behavior on the affected platform
   and report any gaps.
-- For a bug fix, show the same focused check failing before and passing after. Keep existing
-  behavior tests unless another test catches the same regression or the behavior itself is
-  being removed.
+- For fixes, show how the check detects the bug and why the fix prevents it. Prefer the same
+  reproduction before and after. For intermittent failures, control the trigger or
+  compare traces of the failed and corrected behavior. Report any uncertainty.
+- Keep behavior tests unless another test catches the same regression or the behavior
+  itself is being removed.
 - Put new Scient tests beside T3's (`Foo.test.ts` → `Foo.scient.test.ts`). Only tests that
   need private helpers stay in T3's file, inside `SCIENT-FORK:START`/`SCIENT-FORK:END`.
   CI checks placement (`pnpm alignment:seams:check --base origin/main`).
@@ -114,7 +114,7 @@ and reload.
   Capture light and dark screenshots before editing and after integration. New screens need
   only the after view. Wording-only changes need no screenshots. Include a short video
   for motion or interaction.
-- The primary agent verifies user-visible changes once after integration in a real browser
+- The primary agent verifies user-visible changes after integration in a real browser
   or simulator with synthetic state. A [scenario](docs/internals/15_testing.md#scenarios)
   can cover a reproducible bug. Subagents must not start duplicate servers. Mocks cannot
   establish provider or native behavior.
@@ -128,9 +128,9 @@ and reload.
 - Commit, push, open, merge or release only as the task authorizes. Check a PR's relationship
   to current main before opening it. Don't rebase shared history automatically; report
   conflicts rather than resolving them without authorization.
-- Use GitHub's merge queue. Leave auto-merge off without merge authorization. Once
-  authorized, enable it on the reviewed, conflict-free head after any required UI review.
-  Use `gh pr merge <number> --merge --auto --match-head-commit <sha>`.
+- Use GitHub's merge queue. Leave auto-merge off until merge is authorized and any
+  required UI review is complete. Pin it to the reviewed, conflict-free head, for example with
+  `gh pr merge <number> --merge --auto --match-head-commit <sha>`.
 - Update a queued branch only for conflicts, dependencies or relevant intervening changes; every
   update restarts CI. Before correcting a queued or auto-merge-enabled PR, dequeue it
   as needed and disable auto-merge. Push fixes together and review the new head.
@@ -139,9 +139,10 @@ and reload.
 - Repository protection, deployment environments, secrets, cloud/telemetry/updater,
   background services, signing and publication need explicit scope; merge permission does
   not cover them. Follow their operations or release runbook.
-- Keep literal upstream ancestry and alignment branches separate from product changes. Before
-  changing protected Scient divergence, read `UPSTREAM.md`, `upstream-state.json` and its
-  linked record. User-facing language is Scient.
+- Preserve literal upstream ancestry. Keep alignment branches separate from product changes.
+  Before changing protected Scient behavior, read the relevant section of `UPSTREAM.md`
+  and verify the upstream pin and linked record in `upstream-state.json`.
+  Use Scient in user-facing language.
 
 ### Definition of done
 
@@ -150,18 +151,20 @@ When authorized, open the PR with a conventional-commit title and fill in the
 evidence in the handback with branch, head and outstanding work.
 
 - Focused checks and `vp run check:changed` pass on the final head. Report review tier and result.
-  Attach the [required UI evidence](#ui-changes). Fetch each new reader-facing link once and verify it works.
+  Attach the [required UI evidence](#ui-changes). Verify each new reader-facing link.
 - Complete every platform row. Lead with differences, explain “unaffected” and distinguish
   mocks from proof on OS authenticators, installed browsers, live sites or installed builds.
 
 ## Documentation
 
-Update the existing owner: `docs/user/` for Help, `docs/internals/` for architecture and
-guidance, `docs/operations/` for runbooks, `UPSTREAM.md` for divergence;
-[docs/README.md](docs/README.md) indexes them. Most code changes need no doc change. Internal
-docs hold decisions, cross-component constraints and traps the source cannot show, not
-inventories or implementation narration. When a documented decision changes, rewrite or remove
-the Scient text rather than appending; in T3 guides, keep upstream text intact and put Scient
-guidance in an appended section. Keep plans, transcripts, scratch and PR-only media out of the
-repository. PRs state `Documentation impact: None — reason`, `Updated — paths`, or
+Most code changes need no doc change. Use the [index](docs/README.md) to update the
+existing guide in `docs/user/` for Help, `docs/internals/` for architecture and guidance,
+`docs/operations/` for runbooks or `UPSTREAM.md` for divergence.
+
+Explain goals, constraints and lessons the source cannot show. Specify the evidence needed.
+Prescribe a method only when correctness or an explicit policy depends on it.
+
+Replace outdated Scient guidance. In T3 guides, preserve upstream text and keep Scient
+guidance in an appended section. Keep plans, transcripts, scratch and PR-only media out
+of the repository. PRs state `Documentation impact: None — reason`, `Updated — paths`, or
 `Dependent PR — repository and link`.

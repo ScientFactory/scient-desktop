@@ -56,8 +56,8 @@ Before mutation:
   local `main` only when its checkout is clean and that move is safe. A dirty or independently used
   local `main` must remain untouched and must not block an isolated alignment;
 - fetch `origin` and the official `upstream` remote, and verify upstream's push URL is `DISABLED`;
-- read `AGENTS.md`, `UPSTREAM.md`, `upstream-state.json`, the D4 bootstrap record, and the latest
-  dated alignment receipt;
+- read `AGENTS.md`, the update procedure and affected Scient decisions in `UPSTREAM.md`,
+  `upstream-state.json`, the D4 bootstrap record and the latest dated alignment receipt;
 - record the owned base, previous `integrationBase`, exact upstream target, commit count, tag
   relationship, and branch name; and
 - create a dedicated short-lived worktree and `codex/` branch from the exact owned base.

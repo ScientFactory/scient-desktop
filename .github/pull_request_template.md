@@ -27,7 +27,7 @@ Documentation impact:
 
 ## Verification
 
-<!-- Focused checks, `vp run check:changed`, results and gaps. For fixes, include failing and passing evidence. -->
+<!-- Focused checks, `vp run check:changed`, results and gaps. For fixes, show how you detected the bug and verified the correction. -->
 
 ## UI Changes
 

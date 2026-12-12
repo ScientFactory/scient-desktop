@@ -69,4 +69,4 @@ vp run scenarios:prove scripts/scenarios/<name>.e2e.ts --base main --upload-comm
 
 - A timed-out test can advance the next test’s fake clock. Use `advanceTestClock(signal, ms)` from `apps/web/test/testClock.ts`. Stop custom waits on abort.
 - Fake time does not lay out DOM; wait for list readiness with `apps/web/test/listMeasurement.ts`. Wait on the state under test, not a fixed delay or frame count.
-- For a renderer race, show the test failing before and passing after at the same throttle. Run `SCIENT_TEST_CPU_THROTTLE=6 vp test run <file>` in `apps/web` to slow the page only.
+- For renderer races, compare runs at the same throttle or trace the event order that triggers the failure. In `apps/web`, `SCIENT_TEST_CPU_THROTTLE=6 vp test run <file>` slows the page only.
