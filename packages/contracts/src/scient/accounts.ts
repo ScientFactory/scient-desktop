@@ -2157,6 +2157,8 @@ export const AccountRestoreInput = Schema.Struct({
 
 export const AccountSetControlsInput = Schema.Struct({
   target: AccountTarget,
+  /** For a grouped login, check the exact copy shown before changing access. */
+  updatedAt: Schema.optional(IsoDateTime),
   access: Schema.optional(AccountAccess),
   permission: Schema.optional(AccountPermission),
   visibility: Schema.optional(AccountVisibility),

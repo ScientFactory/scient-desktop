@@ -2024,6 +2024,12 @@ export const layer = Layer.effect(
     ) {
       const controls = targetControls(input.target);
       if (!controls) return yield* missing();
+      if (
+        input.target.type === "account" &&
+        input.updatedAt !== undefined &&
+        findAccount(input.target.accountId)?.summary.updatedAt !== input.updatedAt
+      )
+        return yield* fail("conflict", "This copy changed. Review it and try again.");
       const next = {
         ...controls,
         ...(input.access ? { access: input.access, allowedProjects: [] } : {}),

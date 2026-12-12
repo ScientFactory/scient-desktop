@@ -78,7 +78,16 @@ Documents ▸ Library): the first time, the one Scient picks, after that the one
 newer key never switches your Library. Your own Library uses its chosen key even when it is Off
 for agents. The values stay in Accounts and never appear in what agents see.
 
+When you remove several copies together or change their access, Scient reports how many
+succeeded if some failed. **Retry** tries only the failed copies. **Undo** restores only the
+copies that were removed. If a copy changed, review it before trying again.
+
 ## What agents may use
+
+Open a saved login to see agent access for its browser profiles. Turning off a saved password
+leaves existing browser sessions available under each profile's own rules. **Turn off login and
+profile access** affects every site in the listed profiles. It leaves your own sessions open.
+Other profiles and separate API keys have their own controls.
 
 Everything you add starts **Allowed**. **Ask me** asks you each time, **Off** keeps agents out, and
 scope limits it to some projects; the global switch turns all agent access off. These govern agents

@@ -4767,6 +4767,22 @@ describe("AccountsService profiles and evidence", () => {
       }),
   );
 
+  it.effect("refuses a grouped access change to a copy edited in the meantime", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { accountId } = yield* service.save(website());
+      const before = (yield* service.snapshot).accounts[0]!;
+      const target = { type: "account" as const, accountId };
+      yield* service.setControls({ target, access: "off", updatedAt: before.updatedAt });
+      expect(
+        yield* service
+          .setControls({ target, access: "allowed", updatedAt: before.updatedAt })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "conflict" });
+      expect((yield* service.snapshot).accounts[0]?.controls.access).toBe("off");
+    }),
+  );
+
   it.effect("doubts one refusal across a login's copies, and counts the next on any of them", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

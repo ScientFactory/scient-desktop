@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { toastManager } from "~/components/ui/toast";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import type { AccountAccess, AccountTarget, GrantScope, EnvironmentId } from "@t3tools/contracts";
 import { ChevronDownIcon, MoreHorizontalIcon } from "lucide-react";
@@ -26,6 +28,37 @@ const ACCESS_LABELS = {
   off: msg({ context: "agents may not use this account or profile" })`Off`,
 } satisfies Readonly<Record<AccountAccess, string | Msg>>;
 
+type AccessTarget = AccountTarget & { readonly updatedAt?: string };
+
+export function useChangeAccess(environmentId: EnvironmentId) {
+  const update = useAccountCommand(accountsState.setControls, environmentId);
+  const [saving, setSaving] = useState(false);
+  const gt = useGT();
+  const apply = async (
+    targets: ReadonlyArray<AccessTarget>,
+    access: AccountAccess,
+  ): Promise<void> => {
+    setSaving(true);
+    try {
+      const results = await Promise.all(
+        targets.map(({ updatedAt, ...target }) =>
+          update({ target, access, ...(updatedAt ? { updatedAt } : {}) }),
+        ),
+      );
+      const failed = targets.filter((_, i) => !results[i]?.ok);
+      if (targets.length > 1 && failed.length)
+        toastManager.add({
+          type: "error",
+          title: gt`Changed access for ${{ count: targets.length - failed.length }} of ${{ total: targets.length }} items`,
+          actionProps: { children: gt`Retry`, onClick: () => void apply(failed, access) },
+        });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return { saving, apply };
+}
+
 export function AccessChip({
   environmentId,
   target,
@@ -39,9 +72,9 @@ export function AccessChip({
   access: AccountAccess | "mixed";
   disabled: boolean;
   /** Every copy of a login; a choice applies to each. */
-  copies?: ReadonlyArray<AccountTarget>;
+  copies?: ReadonlyArray<AccessTarget>;
 }) {
-  const update = useAccountCommand(accountsState.setControls, environmentId);
+  const { saving, apply } = useChangeAccess(environmentId);
   const messages = useMessages();
   const gt = useGT();
   return (
@@ -52,7 +85,7 @@ export function AccessChip({
           <Button
             size="xs"
             variant={access === "allowed" ? "ghost-muted" : "ghost"}
-            disabled={disabled}
+            disabled={disabled || saving}
           />
         }
       >
@@ -66,7 +99,7 @@ export function AccessChip({
           value={access}
           onValueChange={(next) => {
             if (next === "allowed" || next === "ask" || next === "off")
-              for (const each of copies ?? [target]) void update({ target: each, access: next });
+              void apply(copies ?? [target], next);
           }}
         >
           {(["allowed", "ask", "off"] as const).map((value) => (

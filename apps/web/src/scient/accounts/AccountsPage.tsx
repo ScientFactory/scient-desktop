@@ -426,7 +426,12 @@ function AccountRow({
               {...(login
                 ? {
                     copies: login.copies.map(
-                      (copy) => ({ type: "account", accountId: copy.accountId }) as const,
+                      (copy) =>
+                        ({
+                          type: "account",
+                          accountId: copy.accountId,
+                          updatedAt: copy.updatedAt,
+                        }) as const,
                     ),
                   }
                 : {})}
