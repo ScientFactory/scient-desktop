@@ -315,6 +315,7 @@ export interface EventSinkV2Shape {
     readonly conversationFork?: ScientConversationFork;
     // SCIENT-FORK:END
     readonly cancelUnsettledEffects?: {
+      readonly threadIds?: ReadonlyArray<ThreadId>;
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
     };
@@ -1005,6 +1006,12 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (commandId: CommandId) {
         const existing = yield* commandReceipts.getByCommandId(commandId);
         if (Option.isNone(existing)) {
+          const projectExisting = yield* commandReceipts.getProjectByCommandId(commandId);
+          if (Option.isSome(projectExisting)) {
+            return yield* Effect.fail(
+              `Command ${commandId} was already used by a project command.` as const,
+            );
+          }
           return yield* Effect.die(
             new Error(`Command receipt ${commandId} disappeared during its transaction.`),
           );
@@ -1179,14 +1186,15 @@ const layerBase: Layer.Layer<
           let cancelledEffectIds: ReadonlyArray<string> = [];
           const cancellation = input.cancelUnsettledEffects;
           if (cancellation !== undefined) {
-            const affectedThreadIds = new Set([input.threadId]);
+            const affectedThreadIds = new Set([input.threadId, ...(cancellation.threadIds ?? [])]);
             for (const { event } of storedEvents) {
               if (event.type === "thread.deleted") affectedThreadIds.add(event.threadId);
             }
-            const cancellations = yield* Effect.forEach(affectedThreadIds, (threadId) =>
-              effectOutbox.cancelUnsettled({ threadId, ...cancellation }),
-            );
-            cancelledEffectIds = cancellations.flat();
+            cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
+              threadId: input.threadId,
+              ...cancellation,
+              threadIds: [...affectedThreadIds],
+            });
           }
           // SCIENT-FORK:END
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };

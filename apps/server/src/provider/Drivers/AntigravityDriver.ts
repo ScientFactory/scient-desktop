@@ -1128,6 +1128,7 @@ export const AntigravityDriver: ScientProviderDriver<
       probeUsage: usage.probe,
       usageAccess,
       clearUsage: usage.clear,
+      readAccountEmail: usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       discoverGlobalSkills: discoverAntigravitySkills({ userHome, profileDirectory }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

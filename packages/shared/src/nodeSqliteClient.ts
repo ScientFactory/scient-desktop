@@ -768,7 +768,6 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     return undefined;
   }
   const worker = started.success;
-  worker.unref();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   let stopped = false;
   const stop = (reason: string) => {
@@ -782,6 +781,8 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
   });
   worker.on("error", (cause) => stop(cause.message));
   worker.on("exit", (code) => stop(`exited with code ${code}`));
+  // Attaching the "message" listener starts and re-refs the worker port, so unref after listeners are registered.
+  worker.unref();
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => {
       stopped = true;
@@ -1133,6 +1134,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }),
   );
 
+  const isNoTransactionError = (error: SqlError): boolean => {
+    const cause = error.reason.cause;
+    const message =
+      typeof cause === "string"
+        ? cause
+        : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+          ? cause.message
+          : "";
+    return /no transaction is active/i.test(message);
+  };
+
   const client = yield* Client.make({
     driver: "node:sqlite",
     acquirer: transactionAcquirer,
@@ -1141,6 +1153,12 @@ const make = Effect.fn("makeWithDatabase")(function* (
     transactionAcquirer,
     // BEGIN IMMEDIATE avoids read-then-write SQLITE_BUSY_SNAPSHOT, which busy_timeout cannot resolve.
     beginTransaction: options.readonly === true ? "BEGIN" : "BEGIN IMMEDIATE",
+    onCommitFailure: (conn) =>
+      Effect.catchIf(
+        conn.executeUnprepared("ROLLBACK", [], undefined),
+        isNoTransactionError,
+        () => Effect.void,
+      ).pipe(Effect.asVoid),
     spanAttributes: [
       ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
       [ATTR_DB_SYSTEM_NAME, "sqlite"],

@@ -16497,7 +16497,6 @@
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "bb45f1f3e73b1a88": "Gemischt",
-  "673ebb9a6b03544d": "Nach einer Runde von Claude, Codex oder Scient Agent eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage. Benötigt Codex 0.165+. Claude-Threads werden beim Neustart aktualisiert.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
   "17b08935e6461ec4": "Auf einem Mac neue Worktrees aus einem Checkout klonen, der im Scient-Home-Ordner zwischengespeichert ist, statt jede Datei zu schreiben. Nutzt den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
@@ -19697,7 +19696,6 @@
   "3d7831e0c46a57cb": "beta teilen Gast einladen Link Teammitglied zuschauen Scient Connect Tunnel",
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
-  "d11c169ae16dc8ae": "beta Tab Autovervollständigung vorhersagen nächste Nachricht Claude Codex Scient Agent Ghost-Text",
   "889c35cc22f62748": "MCP-Gateway",
   "68cb5aca87d53d1d": "beta mcp server gateway anmelden oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock-Geräte-Hosts (Alpha)",
@@ -32722,5 +32720,19 @@
     },
     " kann keine Kopplungscodes erstellen."
   ],
-  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden"
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "c58b93a7d1fc5b54": "Issue",
+  "b7d923328bbaa631": ["Ansicht zum Panel hinzufügen (", ["shortcut"], ")"],
+  "6926af8ef81aa40a": "Desktop",
+  "e29138233134f2b1": "Mobilgerät",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
+  "22061727f95c9104": "Gate-Skript",
+  "fd57ce952a2aa416": "optional",
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "8e3bbe90f088593d": "Nach einer Runde von Claude, Codex oder Scient Agent eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen. Tab übernimmt sie. Jede ist eine zusätzliche gecachte Anfrage. Benötigt Codex 0.165+. Claude-Threads werden beim Neustart aktualisiert.",
+  "c6fcc247fc1ddb08": "„Nächsten Prompt vorschlagen“ auf Standard zurücksetzen",
+  "a00f790f49e96b07": "Nicht heruntergeladen",
+  "d72471303c3d1414": "Erkennung",
+  "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text"
 }

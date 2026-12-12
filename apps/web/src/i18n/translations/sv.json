@@ -15672,7 +15672,6 @@
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
   "bb45f1f3e73b1a88": "Blandat",
-  "673ebb9a6b03544d": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en tur från Claude, Codex eller Scient Agent. Tabb använder det. Varje förslag är en extra cachad begäran. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "17b08935e6461ec4": "På en Mac klonas nya worktrees från en cachad utcheckning i Scients hemmapp i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
@@ -18855,7 +18854,6 @@
   "3d7831e0c46a57cb": "beta dela gäst inbjudan länk kollega följa scient connect tunnel",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
-  "d11c169ae16dc8ae": "beta tabb autoslutför förutsäg nästa meddelande claude codex scient agent spöktext",
   "889c35cc22f62748": "MCP-gateway",
   "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
@@ -31617,5 +31615,19 @@
     },
     " kan inte skapa parkopplingskoder."
   ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället"
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "c58b93a7d1fc5b54": "Ärende",
+  "b7d923328bbaa631": ["Lägg till panelyta (", ["shortcut"], ")"],
+  "6926af8ef81aa40a": "Skrivbord",
+  "e29138233134f2b1": "Mobil",
+  "b496347fa0c25ab7": "Surfplatta",
+  "cf351d5d12aa11e4": "Bot",
+  "22061727f95c9104": "Kontrollskript",
+  "fd57ce952a2aa416": "valfritt",
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "8e3bbe90f088593d": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en tur från Claude, Codex eller Scient Agent. Tabb använder det. Varje förslag är en extra cachad begäran. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
+  "c6fcc247fc1ddb08": "Återställ förslag på nästa prompt till standard",
+  "a00f790f49e96b07": "Inte nedladdad",
+  "d72471303c3d1414": "Igenkänning",
+  "d2f2aa0fd4e21fc9": "tab complete autokomplettering komplettering förutsäg nästa prompt meddelande claude codex spöktext"
 }

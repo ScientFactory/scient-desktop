@@ -16156,7 +16156,6 @@
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
   "b02798098387a77e": "Execuções ignoradas mantidas",
   "bb45f1f3e73b1a88": "Misto",
-  "673ebb9a6b03544d": "Mostre uma próxima mensagem prevista no editor de mensagens vazio depois de um turno do Claude, do Codex ou do Scient Agent. Tab a usa. Cada uma é uma solicitação extra com cache. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "17b08935e6461ec4": "No Mac, clone novos worktrees a partir de um checkout em cache na pasta inicial do Scient em vez de gravar cada arquivo. Usa o checkout normal do Git quando não for possível. Desativar exclui o cache.",
@@ -19341,7 +19340,6 @@
   "3d7831e0c46a57cb": "beta compartilhar convidado convite link colega acompanhar scient connect túnel",
   "250a9fc4b7e8bbda": "beta workflow execuções duráveis automação etapas agendamento webhook pasta",
   "ad9c3407cab83d7a": "workflow histórico retenção excluir antigas execuções ignoradas webhook history retention skipped runs",
-  "d11c169ae16dc8ae": "beta tab autocompletar prever próxima mensagem claude codex scient agent texto fantasma",
   "889c35cc22f62748": "Gateway MCP",
   "68cb5aca87d53d1d": "beta mcp servidor gateway login entrar oauth token claude codex conector proxy",
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
@@ -32224,5 +32222,19 @@
     },
     " não pode criar códigos de pareamento."
   ],
-  "906ff163a619191c": "Usar um código de pareamento em vez disso"
+  "906ff163a619191c": "Usar um código de pareamento em vez disso",
+  "c58b93a7d1fc5b54": "Issue",
+  "b7d923328bbaa631": ["Adicionar superfície ao painel (", ["shortcut"], ")"],
+  "6926af8ef81aa40a": "Desktop",
+  "e29138233134f2b1": "Celular",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
+  "22061727f95c9104": "Script de verificação",
+  "fd57ce952a2aa416": "opcional",
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "8e3bbe90f088593d": "Mostre uma próxima mensagem prevista no editor de mensagens vazio depois de um turno do Claude, do Codex ou do Scient Agent. Tab a usa. Cada uma é uma solicitação extra com cache. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
+  "c6fcc247fc1ddb08": "Redefinir a sugestão do próximo prompt para o padrão",
+  "a00f790f49e96b07": "Não baixado",
+  "d72471303c3d1414": "Reconhecimento",
+  "d2f2aa0fd4e21fc9": "tab complete autocompletar completar prever próximo prompt mensagem claude codex texto fantasma"
 }

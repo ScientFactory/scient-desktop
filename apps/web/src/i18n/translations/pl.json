@@ -17870,7 +17870,6 @@
   "a8db80235fa5f820": "Przywróć domyślną liczbę przechowywanych pominiętych uruchomień",
   "b02798098387a77e": "Przechowywane pominięte uruchomienia",
   "bb45f1f3e73b1a88": "Mieszane",
-  "673ebb9a6b03544d": "Po odpowiedzi Claude, Codex lub Scient Agent pokazuj w pustym polu wiadomości podpowiedź kolejnej wiadomości. Naciśnij Tab, aby jej użyć. Każda podpowiedź to dodatkowe żądanie z użyciem pamięci podręcznej. Wymaga Codex 0.165 lub nowszego. W wątkach Claude zmiana zacznie działać po ponownym uruchomieniu.",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
   "17b08935e6461ec4": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym Scient, zamiast zapisywać każdy plik. Gdy to niemożliwe, używa zwykłego checkoutu Git. Wyłączenie usuwa pamięć podręczną.",
@@ -21239,7 +21238,6 @@
   "3d7831e0c46a57cb": "beta udostępnianie gość zaproszenie link członek zespołu obserwuj scient connect tunel",
   "250a9fc4b7e8bbda": "beta przepływ pracy trwałe uruchomienia automatyzacja kroki harmonogram webhook folder",
   "ad9c3407cab83d7a": "workflow przepływ pracy historia retencja usuwanie stare pominięte uruchomienia webhook",
-  "d11c169ae16dc8ae": "beta tab autouzupełnianie przewidywanie kolejnej wiadomości claude codex scient agent tekst podpowiedzi",
   "889c35cc22f62748": "Brama MCP",
   "68cb5aca87d53d1d": "beta mcp serwer brama gateway logowanie oauth token claude codex konektor proxy",
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
@@ -35867,5 +35865,19 @@
     },
     " nie może tworzyć kodów parowania."
   ],
-  "906ff163a619191c": "Użyj zamiast tego kodu parowania"
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania",
+  "c58b93a7d1fc5b54": "Zgłoszenie",
+  "b7d923328bbaa631": ["Dodaj powierzchnię panelu (", ["shortcut"], ")"],
+  "6926af8ef81aa40a": "Komputer stacjonarny",
+  "e29138233134f2b1": "Telefon",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
+  "22061727f95c9104": "Skrypt warunku",
+  "fd57ce952a2aa416": "opcjonalnie",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "8e3bbe90f088593d": "Po odpowiedzi Claude, Codex lub Scient Agent pokazuj w pustym polu wiadomości podpowiedź kolejnej wiadomości. Naciśnij Tab, aby jej użyć. Każda podpowiedź to dodatkowe żądanie z użyciem pamięci podręcznej. Wymaga Codex 0.165 lub nowszego. W wątkach Claude zmiana zacznie działać po ponownym uruchomieniu.",
+  "c6fcc247fc1ddb08": "Przywróć domyślne ustawienie sugerowania następnego promptu",
+  "a00f790f49e96b07": "Nie pobrano",
+  "d72471303c3d1414": "Rozpoznawanie",
+  "d2f2aa0fd4e21fc9": "tab complete autouzupełnianie uzupełnianie przewiduj następny prompt wiadomość claude codex tekst widmo"
 }

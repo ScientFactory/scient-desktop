@@ -16087,7 +16087,6 @@
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
-  "673ebb9a6b03544d": "Afficher un message suivant prédit dans la zone de saisie vide après un tour de Claude, Codex ou Scient Agent. Tab l’utilise. Chacun représente une requête mise en cache supplémentaire. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "17b08935e6461ec4": "Sur Mac, cloner les nouveaux worktrees à partir d’un checkout mis en cache dans le dossier personnel de Scient au lieu d’écrire chaque fichier. Utilise le checkout normal de Git lorsque ce n’est pas possible. La désactivation supprime le cache.",
@@ -19317,7 +19316,6 @@
   "3d7831e0c46a57cb": "beta partager invité inviter lien coéquipier regarder scient connect tunnel",
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
-  "d11c169ae16dc8ae": "beta tab saisie semi-automatique prédire message suivant claude codex scient agent texte fantôme",
   "889c35cc22f62748": "Passerelle MCP",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
@@ -32440,5 +32438,19 @@
     },
     " ne peut pas créer de codes d’appairage."
   ],
-  "906ff163a619191c": "Utiliser plutôt un code d’appairage"
+  "906ff163a619191c": "Utiliser plutôt un code d’appairage",
+  "c58b93a7d1fc5b54": "Ticket",
+  "b7d923328bbaa631": ["Ajouter une surface au panneau (", ["shortcut"], ")"],
+  "6926af8ef81aa40a": "Ordinateur de bureau",
+  "e29138233134f2b1": "Mobile",
+  "b496347fa0c25ab7": "Tablette",
+  "cf351d5d12aa11e4": "Bot",
+  "22061727f95c9104": "Script de contrôle",
+  "fd57ce952a2aa416": "facultatif",
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "8e3bbe90f088593d": "Afficher un message suivant prédit dans la zone de saisie vide après un tour de Claude, Codex ou Scient Agent. Tab l’utilise. Chacun représente une requête mise en cache supplémentaire. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
+  "c6fcc247fc1ddb08": "Réinitialiser la suggestion du prochain prompt à la valeur par défaut",
+  "a00f790f49e96b07": "Non téléchargé",
+  "d72471303c3d1414": "Reconnaissance",
+  "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme"
 }

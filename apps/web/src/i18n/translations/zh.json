@@ -11864,7 +11864,6 @@
   "a8db80235fa5f820": "将保留的已跳过运行数重置为默认值",
   "b02798098387a77e": "保留的已跳过运行",
   "bb45f1f3e73b1a88": "各不相同",
-  "673ebb9a6b03544d": "在 Claude、Codex 或 Scient Agent 的轮次结束后，在空输入框中显示预测的下一条消息。按 Tab 使用。每次预测都会额外产生一次缓存请求。需要 Codex 0.165+。Claude 会话会在重启后更新。",
   "ab8c13ed56c1c28b": "建议下一条提示词",
   "a9a30551ce8c448f": "Simlock 设备主机",
   "17b08935e6461ec4": "在 Mac 上，从缓存在 Scient 主文件夹中的检出副本克隆新的工作树，而不是写入每个文件。无法这样做时使用 Git 的常规检出。关闭后会删除缓存。",
@@ -14790,7 +14789,6 @@
   "3d7831e0c46a57cb": "beta share guest invite link teammate watch scient connect tunnel 测试版 共享 访客 邀请 链接 队友 观看 隧道",
   "250a9fc4b7e8bbda": "测试版 工作流 workflow 持久 运行 自动化 步骤 计划 webhook 文件夹",
   "ad9c3407cab83d7a": "工作流 历史 保留 删除 旧的 已跳过 运行 webhook workflow history retention skipped runs",
-  "d11c169ae16dc8ae": "beta tab autocomplete predict next message claude codex scient agent ghost text 测试版 自动补全 预测 下一条消息 幽灵文本",
   "889c35cc22f62748": "MCP 网关",
   "68cb5aca87d53d1d": "测试版 mcp 服务器 网关 gateway 登录 oauth 令牌 claude codex 连接器 代理",
   "6c09c8eca7fa5da8": "Simlock 设备主机（早期测试）",
@@ -25729,5 +25727,19 @@
     },
     " 上的会话无法创建配对码。"
   ],
-  "906ff163a619191c": "改用配对码"
+  "906ff163a619191c": "改用配对码",
+  "c58b93a7d1fc5b54": "issue",
+  "b7d923328bbaa631": ["添加面板 (", ["shortcut"], ")"],
+  "6926af8ef81aa40a": "台式机",
+  "e29138233134f2b1": "手机",
+  "b496347fa0c25ab7": "平板电脑",
+  "cf351d5d12aa11e4": "机器人",
+  "22061727f95c9104": "门控脚本",
+  "fd57ce952a2aa416": "可选",
+  "b751a2090c6d9411": "在每次计划运行前执行。仅当它以 0 退出时才启动代理。",
+  "8e3bbe90f088593d": "在 Claude、Codex 或 Scient Agent 的轮次结束后，在空输入框中显示预测的下一条消息。按 Tab 使用。每次预测都会额外产生一次缓存请求。需要 Codex 0.165+。Claude 会话会在重启后更新。",
+  "c6fcc247fc1ddb08": "重置下一个提示词建议为默认值",
+  "a00f790f49e96b07": "未下载",
+  "d72471303c3d1414": "识别",
+  "d2f2aa0fd4e21fc9": "tab complete Tab 补全 自动补全 预测下一条提示词 下一条消息 Claude Codex 幽灵文本"
 }

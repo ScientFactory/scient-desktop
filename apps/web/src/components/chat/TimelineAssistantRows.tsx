@@ -129,6 +129,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         </div>
         {/* SCIENT-FORK:START — a kept answer shows its copy button and time like the final answer. */}
         {!(row.showAssistantMeta || row.keptAnswer === true) &&
+        !row.assistantMetaBelow &&
         row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />

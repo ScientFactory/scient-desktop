@@ -12592,7 +12592,6 @@
   "a8db80235fa5f820": "보관할 건너뛴 실행을 기본값으로 재설정",
   "b02798098387a77e": "보관할 건너뛴 실행",
   "bb45f1f3e73b1a88": "혼합",
-  "673ebb9a6b03544d": "Claude, Codex 또는 Scient Agent 턴 후 빈 입력창에 다음 메시지 예측을 표시합니다. Tab 키로 사용합니다. 예측마다 캐시된 요청이 하나씩 추가됩니다. Codex 0.165 이상이 필요합니다. Claude 스레드는 다시 시작하면 반영됩니다.",
   "ab8c13ed56c1c28b": "다음 프롬프트 제안",
   "a9a30551ce8c448f": "Simlock 기기 호스트",
   "17b08935e6461ec4": "Mac에서는 모든 파일을 쓰는 대신 Scient 홈 폴더에 캐시된 체크아웃에서 새 워크트리를 복제합니다. 그럴 수 없으면 Git의 일반 체크아웃을 사용합니다. 끄면 캐시가 삭제됩니다.",
@@ -15609,7 +15608,6 @@
   "3d7831e0c46a57cb": "beta share guest invite link teammate watch scient connect tunnel 베타 공유 게스트 초대 링크 팀원 보기 터널",
   "250a9fc4b7e8bbda": "베타 워크플로 workflow 지속 실행 자동화 단계 일정 webhook 폴더",
   "ad9c3407cab83d7a": "워크플로 기록 보관 삭제 오래된 건너뛴 실행 webhook workflow history retention skipped runs",
-  "d11c169ae16dc8ae": "beta tab autocomplete predict next message claude codex scient agent ghost text 베타 자동 완성 예측 다음 메시지 고스트 텍스트",
   "889c35cc22f62748": "MCP 게이트웨이",
   "68cb5aca87d53d1d": "베타 mcp 서버 게이트웨이 로그인 oauth 토큰 claude codex 커넥터 프록시",
   "6c09c8eca7fa5da8": "Simlock 기기 호스트(알파)",
@@ -27197,5 +27195,19 @@
     },
     "의 세션으로는 페어링 코드를 만들 수 없습니다."
   ],
-  "906ff163a619191c": "대신 페어링 코드 사용"
+  "906ff163a619191c": "대신 페어링 코드 사용",
+  "c58b93a7d1fc5b54": "이슈",
+  "b7d923328bbaa631": ["패널 화면 추가 (", ["shortcut"], ")"],
+  "6926af8ef81aa40a": "데스크톱",
+  "e29138233134f2b1": "모바일",
+  "b496347fa0c25ab7": "태블릿",
+  "cf351d5d12aa11e4": "봇",
+  "22061727f95c9104": "게이트 스크립트",
+  "fd57ce952a2aa416": "선택 사항",
+  "b751a2090c6d9411": "예약된 각 실행 전에 실행됩니다. 종료 코드가 0일 때만 에이전트가 시작됩니다.",
+  "8e3bbe90f088593d": "Claude, Codex 또는 Scient Agent 턴 후 빈 입력창에 다음 메시지 예측을 표시합니다. Tab 키로 사용합니다. 예측마다 캐시된 요청이 하나씩 추가됩니다. Codex 0.165 이상이 필요합니다. Claude 스레드는 다시 시작하면 반영됩니다.",
+  "c6fcc247fc1ddb08": "다음 프롬프트 제안을 기본값으로 재설정",
+  "a00f790f49e96b07": "다운로드 안 됨",
+  "d72471303c3d1414": "인식",
+  "d2f2aa0fd4e21fc9": "tab complete Tab 완성 자동 완성 다음 프롬프트 다음 메시지 예측 Claude Codex 고스트 텍스트"
 }

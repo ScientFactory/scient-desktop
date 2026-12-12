@@ -314,6 +314,9 @@ function DraftHeroProjectPicker({
   // SCIENT-FORK:END
 }) {
   const gt = useGT();
+  const triggerLabel = isScratchDraft
+    ? gt`No project`
+    : (activeProjectDisplayName ?? gt`Choose a workspace`);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popupMounted, setPopupMounted] = useState(false);
   const hasPopupContent = pickerOpen || popupMounted;
@@ -441,6 +444,7 @@ function DraftHeroProjectPicker({
             <ComboboxTrigger
               // SCIENT-FORK:START — a chip above the composer, as the strip below it uses.
               render={<Button variant="ghost-muted" size="compact" />}
+              aria-label={triggerLabel}
               data-draft-project-trigger=""
               className="pointer-events-auto min-w-0 max-w-full"
               // SCIENT-FORK:END
@@ -455,12 +459,7 @@ function DraftHeroProjectPicker({
           ) : (
             <FolderIcon className="shrink-0" />
           )}
-          <DraftProjectName
-            value={
-              isScratchDraft ? gt`No project` : (activeProjectDisplayName ?? gt`Choose a workspace`)
-            }
-            singleLine
-          />
+          <DraftProjectName value={triggerLabel} singleLine />
           <ChevronDownIcon className="shrink-0 opacity-60" />
           {/* SCIENT-FORK:END */}
         </TooltipTrigger>
