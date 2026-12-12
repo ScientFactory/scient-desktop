@@ -553,7 +553,9 @@ The store lives in the server, on the machine where agents run.
   testing it does not exercise Keychain. **Open Keychain Access** is available
   only on a Mac running the selected server locally.
 - macOS may ask once when the helper first opens an older item. **Allow** approves
-  this read. **Always Allow** trusts this helper for the item until revoked in
+  this read. If macOS restarts the helper and a silent reopen fails, the current
+  action can fail and the next foreground use can prompt again.
+  **Always Allow** trusts this helper for the item until revoked in
   Keychain Access. Quit Scient to end the in-memory session. To stop agent use
   immediately, change access in Accounts & secrets, where you can also review
   activity. Project and conversation approvals are independent of Keychain access.

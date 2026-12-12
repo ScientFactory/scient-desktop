@@ -60,8 +60,8 @@ final class Session: NSObject, VaultProtocol {
         guard let rule = requirement(Identity.client),
               connection.effectiveUserIdentifier == getuid(),
               proc_pidinfo(connection.processIdentifier, PROC_PIDTBSDINFO, 0, &info, size) == size,
-              let parent = NSRunningApplication(processIdentifier: pid_t(info.pbi_ppid)),
-              parent.bundleIdentifier == Identity.client,
+              let parent = NSRunningApplication.runningApplications(withBundleIdentifier: Identity.client)
+                .first(where: { $0.processIdentifier == pid_t(info.pbi_ppid) }),
               parent.bundleURL?.standardizedFileURL == Bundle.main.bundleURL.deletingLastPathComponent()
                 .deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL
         else { return false }

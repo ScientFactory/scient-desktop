@@ -5,7 +5,7 @@
   "c101ec06c1bb6c57": "Scient Credentials 使用 Scient Accounts 密钥解锁此保险库。这不会授予它访问其他钥匙串项目的权限。",
   "e1211e114eb524f2": "Scient 使用钥匙串中的 Scient Accounts 密钥解锁此保险库。",
   "0101fe33e0f88295": "已安装 Scient Credentials，但此保险库未使用它。",
-  "674f75b72e1864c8": "此 Mac 上无法使用 Scient Credentials。",
+  "6031394727370af0": "所选电脑上无法使用 Scient Credentials。",
   "283751f2107331b3": "要撤销访问权限，请退出 Scient。在“钥匙串访问”中打开 Scient Accounts，然后从“访问控制”中移除该应用。请保留密钥。",
   "9a1e5dafb02173e4": "已验证可访问当前打开的保险库。",
   "c84c4a0cd5d19856": "无法验证访问权限。请重新打开 Scient 后再试。",

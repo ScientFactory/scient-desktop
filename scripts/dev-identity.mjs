@@ -1027,7 +1027,11 @@ export function captureIdentity(
         records[name] = bytes.subarray(prefix).toString("base64");
         prefixes.set(name, bytes.subarray(0, prefix));
       }
-      const moved = transfer(records, vaultKey);
+      const moved = transfer(
+        records,
+        vaultKey,
+        NodeCrypto.createHash("sha256").update(stateDir).digest("hex"),
+      );
       for (const [name, prefix] of prefixes) {
         if (typeof moved[name] !== "string") throw new Error("Incomplete Accounts transfer.");
         secrets.set(name + ".bin", Buffer.concat([prefix, Buffer.from(moved[name], "base64")]));

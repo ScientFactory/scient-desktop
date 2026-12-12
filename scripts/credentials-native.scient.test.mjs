@@ -58,3 +58,36 @@ FileHandle.standardOutput.write(result)
     }
   },
 );
+
+it.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "rejects malformed input and a different installed profile before asking the owner",
+  () => {
+    const root = NodeURL.fileURLToPath(new URL("../native/credentials/", import.meta.url));
+    const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-import-test-"));
+    try {
+      const bin = NodePath.join(scratch, "test-import");
+      NodeChildProcess.execFileSync("/usr/bin/xcrun", [
+        "swiftc",
+        "-parse-as-library",
+        NodePath.join(root, "Vault.swift"),
+        NodePath.join(root, "Import.swift"),
+        "-o",
+        bin,
+      ]);
+      const run = (input) => NodeChildProcess.spawnSync(bin, [], { input, timeout: 5000 }).status;
+      assert.equal(run("{}"), 3);
+      assert.equal(
+        run(
+          JSON.stringify({
+            account: "not-an-account",
+            key: Buffer.alloc(32).toString("base64"),
+            records: { "accounts-vault": "" },
+          }),
+        ),
+        2,
+      );
+    } finally {
+      NodeFS.rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);

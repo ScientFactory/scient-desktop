@@ -676,8 +676,12 @@ describe("seedDevIdentityHome", () => {
       installed,
       isRunning: () => false,
       readKeychain: () => assert.fail("No Node Keychain request"),
-      transfer: (records, destination) => {
+      transfer: (records, destination, account) => {
         calls++;
+        assert.equal(
+          account,
+          NodeCrypto.createHash("sha256").update(installed.stateDir).digest("hex"),
+        );
         assert.notDeepEqual(destination, key);
         assert.equal(Object.hasOwn(records, pending), false);
         assert.equal(Object.keys(records).length, 4);

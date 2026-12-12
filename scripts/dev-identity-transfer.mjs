@@ -7,7 +7,7 @@ import * as NodeCrypto from "node:crypto";
 
 // Build only on explicit import. Never load a worktree-cached executable with
 // access to the installed app's vault. All contents travel over private pipes.
-export function transferInstalledRecords(records, key) {
+export function transferInstalledRecords(records, key, account) {
   const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-import-"));
   try {
     const bin = NodePath.join(temp, "Scient Development Import");
@@ -44,11 +44,17 @@ export function transferInstalledRecords(records, key) {
       "Approve this import on your Mac. If Keychain asks for Scient Development Import, choose Allow for this import only.",
     );
     const result = NodeChildProcess.spawnSync(bin, [], {
-      input: JSON.stringify({ key: key.toString("base64"), records }),
+      input: JSON.stringify({ key: key.toString("base64"), records, account }),
       maxBuffer: 128 * 1024 * 1024,
       env: { PATH: "/usr/bin:/bin" },
       timeout: 180_000,
     });
+    if (result.status === 2)
+      throw new Error(
+        "The installed Scient profile does not match this Mac user’s home. Check HOME before importing.",
+      );
+    if (result.status === 3)
+      throw new Error("Scient could not verify the saved records. No accounts were replaced.");
     if (result.status !== 0)
       throw new Error("Scient could not authorize the import. No accounts were replaced.");
     return JSON.parse(result.stdout.toString("utf8"));

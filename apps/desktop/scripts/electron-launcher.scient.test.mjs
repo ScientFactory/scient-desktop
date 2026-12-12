@@ -6,6 +6,7 @@ import { assert, describe, it } from "vite-plus/test";
 
 import {
   hasValidDevelopmentCodeIdentity,
+  verifyDevelopmentCredentials,
   developmentBootstrapEnvironment,
   developmentBootstrapConfig,
   developmentBootstrapPackageName,
@@ -14,6 +15,30 @@ import {
 } from "./electron-launcher.mjs";
 
 describe("Scient development app launcher", () => {
+  it("distinguishes a team-less development signature from an invalid XPC peer", () => {
+    const app = "/runtime/Scient.app";
+    const id = "com.scientfactory.scient.next.dev.test";
+    const inspect = (team) => ({ status: 0, stdout: "", stderr: "TeamIdentifier=" + team + "\n" });
+    assert.isFalse(verifyDevelopmentCredentials(app, id, () => inspect("not set")));
+    const calls = [];
+    const check = (_command, args) => {
+      if (args[0] === "-dv") return inspect("TESTTEAM");
+      calls.push(args);
+      return { status: 0 };
+    };
+    assert.isTrue(verifyDevelopmentCredentials(app, id, check));
+    assert.equal(calls.length, 2);
+    assert.include(calls[0][3], `identifier "${id}"`);
+    assert.include(calls[1][3], `identifier "${id}.credentials"`);
+    assert.include(calls[1][3], 'certificate leaf[subject.OU] = "TESTTEAM"');
+    assert.throws(
+      () =>
+        verifyDevelopmentCredentials(app, id, (command, args) =>
+          args.at(-1).endsWith(".xpc") ? { status: 1 } : check(command, args),
+        ),
+      /Unexpected Scient Credentials/,
+    );
+  });
   it("uses an explicit development signing identity before the first available certificate", () => {
     assert.equal(
       resolveDevelopmentCodeSigningIdentity({

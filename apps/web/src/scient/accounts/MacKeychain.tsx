@@ -120,7 +120,7 @@ function KeychainDialog({
             )}
             {store.credentialsHelper === false && (
               <p>
-                <T>Scient Credentials is unavailable on this Mac.</T>
+                <T>Scient Credentials is unavailable on the selected computer.</T>
               </p>
             )}
             {keychain && (

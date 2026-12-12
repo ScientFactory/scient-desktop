@@ -6,6 +6,7 @@ import LocalAuthentication
 // a command run from a mutable checkout. The Mac authenticates the owner.
 @main enum Import {
     struct Transfer: Codable {
+        let account: String
         let key: Data
         let records: [String: Data]
     }
@@ -28,12 +29,19 @@ import LocalAuthentication
             let destination = SymmetricKey(data: transfer.key)
             let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".scient-next/userdata").path
             let account = SHA256.hash(data: Data(home.utf8)).map { String(format: "%02x", $0) }.joined()
-            try await authorize()
-            let source = try Vault.key(account: account, create: false)
+            // The caller may have a custom HOME. Never let it choose a different Keychain item.
+            guard transfer.account == account else { exit(2) }
+            let source: SymmetricKey
+            do {
+                try await authorize()
+                source = try Vault.key(account: account, create: false)
+            } catch {
+                exit(1)
+            }
             let output = try rewrap(transfer.records, source: source, destination: destination)
             FileHandle.standardOutput.write(try JSONEncoder().encode(output))
         } catch {
-            exit(1)
+            exit(3)
         }
     }
 

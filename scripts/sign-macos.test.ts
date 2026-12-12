@@ -227,6 +227,19 @@ it("records the signed helper bytes before sealing the app and excludes it from 
   });
   try {
     await sign({ app, identity: "TESTTEAM" });
+    const id = "com.scientfactory.scient";
+    for (const [file, peer] of [
+      [app, id],
+      [NodePath.join(app, "Contents/XPCServices", id + ".credentials.xpc"), id + ".credentials"],
+    ]) {
+      expect(subprocess.execFileSync).toHaveBeenCalledWith("codesign", [
+        "--verify",
+        "--strict",
+        "--test-requirement",
+        `=anchor apple generic and identifier "${peer}" and certificate leaf[subject.OU] = "TESTTEAM"`,
+        file,
+      ]);
+    }
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }

@@ -5,7 +5,7 @@
   "c101ec06c1bb6c57": "Scient Credentials uses the Scient Accounts key to unlock this vault. It doesn’t get access to your other Keychain items.",
   "e1211e114eb524f2": "Scient uses the Scient Accounts key in Keychain to unlock this vault.",
   "0101fe33e0f88295": "Scient Credentials is installed but unused by this vault.",
-  "674f75b72e1864c8": "Scient Credentials is unavailable on this Mac.",
+  "6031394727370af0": "Scient Credentials is unavailable on the selected computer.",
   "283751f2107331b3": "To revoke access, quit Scient. In Keychain Access, open Scient Accounts and remove the app from Access Control. Keep the key.",
   "9a1e5dafb02173e4": "Verified access to the open vault.",
   "c84c4a0cd5d19856": "Couldn’t verify access. Reopen Scient and try again.",
