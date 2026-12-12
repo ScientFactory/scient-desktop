@@ -305,12 +305,17 @@ it.effect("a verified login resumes only its own papers, with their original req
   ),
 );
 
-it.effect("opens the original check once and waits for a publisher result in its profile", () =>
+it.effect.each(["institution", "PDF"])("resumes only the matching check after %s", (end) =>
   withServices((settled) =>
     Effect.gen(function* () {
       const tabId = PreviewTabId.make("publisher-1");
-      const publisher = { kind: "check" as const, site: "journal.test", profileId: "main", tabId };
-      const openUrl = "https://journal.test/article";
+      const publisher = {
+        kind: "check" as const,
+        site: "sciencedirect.com",
+        profileId: "main",
+        tabId,
+      };
+      const openUrl = "https://www.sciencedirect.com/science/article/pii/S0140673624007694";
       const shown = {
         url: openUrl,
         title: "Article",
@@ -364,7 +369,12 @@ it.effect("opens the original check once and waits for a publisher result in its
       expect(yield* Fiber.join(job)).toMatchObject({ tabId, reason: "bot-check" });
       const root = yield* restarted({
         items: [
-          { itemId: "one", doi: "10.1/one", state: "needs-you", needed: { ...publisher, openUrl } },
+          {
+            itemId: "one",
+            doi: "10.1/one",
+            state: "needs-you",
+            needed: { ...publisher, openUrl },
+          },
           {
             itemId: "two",
             doi: "10.1/two",
@@ -387,13 +397,23 @@ it.effect("opens the original check once and waits for a publisher result in its
       yield* TestClock.adjust("6 seconds");
       expect(fetched.calls).toEqual([]);
       expect(operations).not.toContain("close");
-      shown.url = openUrl;
       shown.pdfUrl = null;
-      shown.institutionUrl = openUrl + "/access";
+      if (end === "PDF") {
+        shown.pdf = true;
+        shown.url = "https://pdf.sciencedirectassets.com/271074/1-s2.0-S0000000000000000/main.pdf";
+        yield* TestClock.adjust("6 seconds");
+        expect(fetched.calls).toEqual([]);
+        expect(operations).not.toContain("close");
+        shown.url =
+          "https://pdf.sciencedirectassets.com/271074/1-s2.0-S0140673624007694/main.pdf?temporary=1";
+      } else {
+        shown.url = openUrl;
+        shown.institutionUrl = openUrl + "/access";
+      }
       yield* TestClock.adjust("6 seconds");
+      expect(operations.filter((op) => op === "close" || op === "open")).toEqual(["open", "close"]);
       yield* settled(root);
       expect(fetched.calls).toEqual([{ doi: "10.1/one", requester: agent }]);
-      expect(operations.filter((op) => op === "close" || op === "open")).toEqual(["open", "close"]);
     }),
   ),
 );

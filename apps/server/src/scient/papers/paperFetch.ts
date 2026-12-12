@@ -55,6 +55,7 @@ const publisherTabs = new Map<
     kind: "terms" | "check";
     route: string;
     origin: string;
+    scienceDirectPii: string | undefined;
     observed: boolean;
     close: Effect.Effect<void>;
   }
@@ -107,6 +108,12 @@ export const publisherProgress = Effect.fn("Papers.publisherProgress")(function*
   if (!url || url.protocol !== "https:") return "waiting" as const;
   const state = pageState(page.value).state;
   if (state === "bot-check" || state === "terms") return "waiting" as const;
+  // ScienceDirect can finish a check directly in its PDF viewer on a separate file host.
+  if (url.origin === "https://pdf.sciencedirectassets.com" && owner.scienceDirectPii) {
+    return state === "pdf" && url.pathname.endsWith(`/1-s2.0-${owner.scienceDirectPii}/main.pdf`)
+      ? ("ready" as const)
+      : ("waiting" as const);
+  }
   const publisher = url.hostname === site || url.hostname.endsWith("." + site);
   // An institutional prompt is progress too. A blank page or unrelated navigation isn't.
   const route = URL.parse(owner.route);
@@ -346,6 +353,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   let kept = false;
   const retain = (kind: "terms" | "check", address: string) => {
     kept = true;
+    const source = URL.parse(address);
     publisherTabs.set(tab, {
       environmentId: invocation.environmentId,
       profileId,
@@ -353,7 +361,13 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       route: url,
       observed: false,
       close: invoke("close", {}, tab).pipe(Effect.ignore),
-      origin: URL.parse(address)?.origin ?? "",
+      origin: source?.origin ?? "",
+      scienceDirectPii:
+        source &&
+        (source.origin === "https://www.sciencedirect.com" ||
+          source.origin === "https://sciencedirect.com")
+          ? source.pathname.match(/^\/science\/article\/(?:abs\/)?pii\/([a-z0-9]+)(?:\/|$)/iu)?.[1]
+          : undefined,
     });
   };
   const run = Effect.gen(function* () {
