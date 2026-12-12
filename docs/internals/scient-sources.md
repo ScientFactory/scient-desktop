@@ -2419,7 +2419,12 @@ when the repository did not say). A copy already in `papers/` records none.
 
 Before an agent add writes anything, the server checks the source's DOI at
 doi.org (CSL-JSON), or failing that its PMID through PubMed esummary on the
-shared NCBI request lane, within a 6.5-second deadline. A DOI that doi.org
+shared NCBI request lane, within a 6.5-second deadline. If DOI metadata is
+unavailable or an article lacks authors or a journal, the resolver can ask
+Crossref directly within that budget. The returned DOI must match. Filling
+gaps in a titled record also requires matching titles. Registry group names
+are retained as literal authors and an article number can stand in for
+missing pages, with its own field provenance. A DOI that doi.org
 itself reports as unregistered, or a PMID PubMed has no summary for, returns
 `identifier-not-found`; a registered work whose title does not match the
 title the agent supplied returns `identifier-mismatch` with the registry's title, first

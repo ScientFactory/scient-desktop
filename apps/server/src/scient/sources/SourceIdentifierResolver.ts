@@ -53,6 +53,7 @@ const CslCreator = Schema.Struct({
   given: Schema.optionalKey(Schema.String),
   family: Schema.optionalKey(Schema.String),
   literal: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String),
 });
 const CslDate = Schema.Struct({
   "date-parts": Schema.optionalKey(
@@ -74,6 +75,7 @@ const CslMetadata = Schema.Struct({
   volume: Schema.optionalKey(CslText),
   issue: Schema.optionalKey(CslText),
   page: Schema.optionalKey(CslText),
+  "article-number": Schema.optionalKey(CslText),
   language: Schema.optionalKey(Schema.String),
   URL: Schema.optionalKey(Schema.String),
   // Read leniently: an unexpected shape here must not turn a found DOI into "unavailable".
@@ -107,7 +109,10 @@ const PubmedResponse = Schema.Struct({
   error: Schema.optionalKey(Schema.Unknown),
 });
 
-const decodeCslMetadata = Schema.decodeUnknownSync(CslMetadata);
+const decodeCslMetadata = Schema.decodeUnknownSync(Schema.fromJsonString(CslMetadata));
+const decodeCrossrefWork = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ message: CslMetadata })),
+);
 const decodePubmedResponse = Schema.decodeUnknownSync(PubmedResponse);
 const decodePubmedSummary = Schema.decodeUnknownSync(PubmedSummary);
 
@@ -168,7 +173,8 @@ function cslCreators(
   return (values ?? []).flatMap((value): ReadonlyArray<ScientSourceCreator> => {
     const givenName = text(value.given);
     const familyName = text(value.family);
-    const literalName = text(value.literal);
+    const literalName =
+      text(value.literal) ?? (!givenName && !familyName ? text(value.name) : null);
     return givenName || familyName || literalName
       ? [{ creatorType: "author", givenName, familyName, literalName }]
       : [];
@@ -246,6 +252,7 @@ export interface ResolvedSourceMetadata {
   readonly volume: string | null;
   readonly issue: string | null;
   readonly pages: string | null;
+  readonly pageSource?: "article-number";
   readonly language: string | null;
   readonly url: string | null;
   /** Retractions and corrections the registry reported; absent when it keeps no such data. */
@@ -346,7 +353,10 @@ function metadataFromCsl(csl: CslMetadata, doi: string): ResolvedSourceMetadata 
     publisher: text(csl.publisher),
     volume: text(csl.volume),
     issue: text(csl.issue),
-    pages: text(csl.page),
+    pages: text(csl.page) ?? text(csl["article-number"]),
+    ...(!text(csl.page) && text(csl["article-number"])
+      ? { pageSource: "article-number" as const }
+      : {}),
     language: text(csl.language),
     url: text(csl.URL) ?? `https://doi.org/${resolvedDoi}`,
     ...nonEmpty("updates", updates),
@@ -459,16 +469,56 @@ const isSuccess = (status: number) => status >= 200 && status < 300;
 
 async function lookupDoi(doi: string, request: MetadataRequest): Promise<Lookup> {
   const url = new URL(`https://doi.org/${doi.split("/").map(encodeURIComponent).join("/")}`);
-  const response = await request(url, {
-    Accept: "application/vnd.citationstyles.csl+json",
-    "User-Agent": METADATA_USER_AGENT,
-  });
-  // Only doi.org itself can say a DOI is unregistered; a 404 after its redirect comes
-  // from the registration agency's metadata service.
-  if (response.status === 404 && response.url.host === url.host) return { status: "not-found" };
-  if (!isSuccess(response.status)) return { status: "unavailable" };
-  const csl = decodeCslMetadata(JSON.parse(response.body));
-  return { status: "found", metadata: metadataFromCsl(csl, doi) };
+  const response = await request(
+    url,
+    {
+      Accept: "application/vnd.citationstyles.csl+json",
+      "User-Agent": METADATA_USER_AGENT,
+    },
+    { deadlineMs: 4000 },
+  ).catch(() => undefined);
+  // A denial by the send gate is final. Only the resolver can say the DOI is unregistered.
+  if (response?.status === 0) return { status: "unavailable" };
+  if (response?.status === 404 && response.url.origin === url.origin)
+    return { status: "not-found" };
+  let primary: ResolvedSourceMetadata | undefined;
+  if (response && isSuccess(response.status)) {
+    try {
+      const csl = decodeCslMetadata(response.body);
+      if (!csl.DOI || canonicalIdentifier("doi", csl.DOI) === doi)
+        primary = metadataFromCsl(csl, doi);
+    } catch {
+      // A resolver can return an HTML landing page even on a successful request.
+    }
+  }
+  if (
+    primary?.title &&
+    (primary.type !== "article" || (primary.creators.length && primary.containerTitle))
+  )
+    return { status: "found", metadata: primary };
+  // Leave room for one independent request inside the original 6.5 second budget.
+  const fallback = await request(
+    new URL("https://api.crossref.org/works/" + encodeURIComponent(doi)),
+    { Accept: "application/json", "User-Agent": METADATA_USER_AGENT },
+    { deadlineMs: 2200 },
+  )
+    .then((reply) => (isSuccess(reply.status) ? decodeCrossrefWork(reply.body).message : undefined))
+    .catch(() => undefined);
+  if (fallback?.DOI && canonicalIdentifier("doi", fallback.DOI) === doi) {
+    const extra = metadataFromCsl(fallback, doi);
+    if (extra.title && !primary?.title) return { status: "found", metadata: extra };
+    if (primary?.title && extra.title && titlesAgree(primary.title, extra.title)) {
+      return {
+        status: "found",
+        metadata: {
+          ...primary,
+          creators: primary.creators.length ? primary.creators : extra.creators,
+          containerTitle: primary.containerTitle ?? extra.containerTitle,
+        },
+      };
+    }
+  }
+  return primary?.title ? { status: "found", metadata: primary } : { status: "unavailable" };
 }
 
 async function lookupPmid(
@@ -990,7 +1040,10 @@ export function applyResolvedSourceMetadata(
   const provenance: ReadonlyArray<ScientSourceFieldProvenance> = [...taken].map((field) => ({
     field,
     origin,
-    sourceField: REGISTRY_SOURCE_FIELDS[origin][field],
+    sourceField:
+      field === "pages" && metadata.pageSource
+        ? metadata.pageSource
+        : REGISTRY_SOURCE_FIELDS[origin][field],
     sourceIdentifier: resolution.identifier,
     retrievedAt: resolution.retrievedAt,
   }));

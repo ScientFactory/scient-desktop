@@ -25,6 +25,74 @@ const doi = [{ scheme: "doi", value: "https://doi.org/10.1000/ABC.123" }];
 const pmid = [{ scheme: "pmid", value: "31452104" }];
 
 describe("resolveSourceIdentifier", () => {
+  it("uses the matching Crossref work when DOI negotiation fails and keeps collective authors and eLocators", async () => {
+    const request: MetadataRequest = async (url, headers) => {
+      if (url.hostname === "doi.org") throw new Error("upstream timed out");
+      expect(url.hostname).toBe("api.crossref.org");
+      return respond(200, {
+        message: {
+          DOI: "10.1000/ABC.123",
+          type: "journal-article",
+          title: ["Trial report"],
+          author: [{ family: "Day" }, { name: "Study Group" }],
+          "container-title": ["Journal"],
+          "article-number": "e308",
+        },
+      })(url, headers);
+    };
+    const result = await resolveSourceIdentifier(doi, { request, now });
+    expect(result).toMatchObject({
+      status: "found",
+      metadata: {
+        title: "Trial report",
+        creators: [{ familyName: "Day" }, { literalName: "Study Group" }],
+        containerTitle: "Journal",
+        pages: "e308",
+      },
+    });
+  });
+
+  it("does not verify a different DOI returned by either registry", async () => {
+    const other = { DOI: "10.1000/other", title: "Another work" };
+    const result = await resolveSourceIdentifier(doi, {
+      request: respond(200, { ...other, message: other }),
+    });
+    expect(result?.status).toBe("unavailable");
+  });
+
+  it("keeps a DOI's page range and fills only missing article fields from the same work", async () => {
+    const base = {
+      DOI: "10.1000/abc.123",
+      type: "journal-article",
+      title: "Trial report",
+      page: "2-5",
+      "article-number": "e2",
+    };
+    const request: MetadataRequest = async (url, headers) =>
+      respond(
+        200,
+        url.hostname === "doi.org"
+          ? base
+          : {
+              message: {
+                ...base,
+                page: "2",
+                author: [{ name: "Study Group" }],
+                "container-title": ["Journal"],
+              },
+            },
+      )(url, headers);
+    const result = await resolveSourceIdentifier(doi, { request });
+    expect(result).toMatchObject({
+      status: "found",
+      metadata: {
+        pages: "2-5",
+        creators: [{ literalName: "Study Group" }],
+        containerTitle: "Journal",
+      },
+    });
+  });
+
   it("maps doi.org CSL-JSON into source metadata", async () => {
     const request = vi.fn<MetadataRequest>(
       respond(200, {
