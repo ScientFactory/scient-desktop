@@ -22,6 +22,7 @@ import { useAccountCommand } from "./useAccounts";
 import { readImageQr } from "./imageQr";
 import { ControlsMenu } from "./AccountControls";
 import { MenuItem } from "~/components/ui/menu";
+import { MacKeychain } from "./MacKeychain";
 import { StoreTitle } from "./StoreTitle";
 import { AccountField } from "./AccountDialog";
 import { m } from "~/i18n/messages";
@@ -119,25 +120,30 @@ export function PasswordStores({
   const gt = useGT();
   return (
     <SettingsSection title={gt`Password stores`} id="accounts-password-stores">
-      <SettingsRow
-        title={
-          <StoreTitle
-            name={
-              {
-                macos: "macOS Keychain",
-                windows: "Windows Credential Manager",
-                linux: "Secret Service",
-              }[snapshot.stores.keychain.platform]
-            }
-            status={
-              snapshot.stores.keychain.platform === "macos" || snapshot.stores.keychain.available
-                ? undefined
-                : gt`Unavailable`
-            }
-            domain={snapshot.stores.keychain.platform === "macos" ? "apple.com" : undefined}
-          />
-        }
-      />
+      {snapshot.stores.keychain.platform === "macos" ? (
+        <MacKeychain
+          key={JSON.stringify([
+            environmentId,
+            snapshot.stores.scient.protection,
+            snapshot.stores.scient.credentialsHelper,
+          ])}
+          environmentId={environmentId}
+          store={snapshot.stores.scient}
+        />
+      ) : (
+        <SettingsRow
+          title={
+            <StoreTitle
+              name={
+                snapshot.stores.keychain.platform === "windows"
+                  ? "Windows Credential Manager"
+                  : "Secret Service"
+              }
+              status={snapshot.stores.keychain.available ? undefined : gt`Unavailable`}
+            />
+          }
+        />
+      )}
       <SettingsRow
         title={
           <StoreTitle

@@ -1240,8 +1240,14 @@ export const OnePasswordStatus = Schema.Union([
 export type OnePasswordStatus = typeof OnePasswordStatus.Type;
 
 export const AccountStoresStatus = Schema.Struct({
-  /** `file`: no system keychain on this host, so the store key sits in an owner-only file. */
-  scient: Schema.Struct({ protection: Schema.Literals(["keychain", "file"]) }),
+  scient: Schema.Struct({
+    /** A development identity can use an owner-only file even on a Mac with a Keychain. */
+    protection: Schema.Literals(["keychain", "file"]),
+    /** Whether this backend is configured for the signed macOS helper. Omitted by older servers. */
+    credentialsHelper: Schema.optional(Schema.Boolean),
+    /** Present only on the response to an explicit access test. */
+    verified: Schema.optional(Schema.Boolean),
+  }),
   keychain: Schema.Struct({
     available: Schema.Boolean,
     platform: Schema.Literals(["macos", "windows", "linux"]),

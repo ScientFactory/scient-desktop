@@ -1318,7 +1318,7 @@ export const layer = Layer.effect(
         ...(state.keyLinks ? { keyLinks: state.keyLinks } : {}),
         ...(state.detachedKeyLinks ? { detachedKeyLinks: state.detachedKeyLinks } : {}),
         stores: {
-          scient: { protection },
+          scient: { protection, credentialsHelper: vault.credentialsHelper },
           keychain: { available: protection === "keychain", platform: sources.platform },
           onePassword: state.onePasswordStatus,
           cli: cliStores.statuses(),
@@ -5448,6 +5448,7 @@ export const layer = Layer.effect(
         }),
       ),
       snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
+      verifyVault: vault.verify,
       apiKeys: locked(
         Effect.sync(() =>
           state.accounts.flatMap(({ summary }) =>

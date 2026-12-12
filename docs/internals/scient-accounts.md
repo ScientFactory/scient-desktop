@@ -546,6 +546,12 @@ The store lives in the server, on the machine where agents run.
   The server still handles decrypted records and enforces account permissions.
   A transport loss permits one silent reopen after authenticating the existing
   sentinel. A denied or damaged record never falls back to another store.
+- In **Accounts & secrets → Password stores → macOS Keychain → Manage**, check
+  which protection the selected computer uses. **Test access** verifies the
+  encrypted check record in the open vault. It cannot predict whether macOS
+  will ask again after restart. A development identity uses a private file, so
+  testing it does not exercise Keychain. **Open Keychain Access** is available
+  only on a Mac running the selected server locally.
 - macOS may ask once when the helper first opens an older item. **Allow** approves
   this read. **Always Allow** trusts this helper for the item until revoked in
   Keychain Access. Quit Scient to end the in-memory session. To stop agent use

@@ -118,6 +118,8 @@ export class AccountVault extends Context.Service<
   AccountVault,
   {
     readonly protection: Effect.Effect<"keychain" | "file", AccountsError>;
+    readonly credentialsHelper: boolean;
+    readonly verify: Effect.Effect<boolean>;
     /** Opens a vault set up before for unattended work; false when that needs the person. */
     readonly openWithoutPrompt: Effect.Effect<boolean, AccountsError>;
     /**
@@ -347,6 +349,15 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
   });
   return AccountVault.of({
     protection: load.pipe(Effect.map((value) => value.protection)),
+    credentialsHelper: keychain.openNative !== undefined,
+    // Check only the existing sentinel. Never create a vault or look up a user's password for a test.
+    verify: Effect.gen(function* () {
+      const sentinel = yield* store.get(SENTINEL);
+      if (!loaded || Option.isNone(sentinel)) return false;
+      if (sentinel.value[0] !== (loaded.protection === "file" ? 0 : 1)) return false;
+      yield* useSession((session) => session.decrypt(SENTINEL, sentinel.value.subarray(1)));
+      return true;
+    }).pipe(Effect.orElseSucceed(() => false)),
     openWithoutPrompt,
     unattendedWaitsForPerson: keychain.unattendedWaitsForPerson,
     personArrived,

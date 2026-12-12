@@ -334,22 +334,25 @@ export const makeAccountsRpcHandlers = ({
                   })),
                   Effect.orElseSucceed(() => value),
                 );
-          if (ended.length === 0) {
-            return yield* withSpeechConsumers(snapshot).pipe(
-              Effect.flatMap(withCompatibilityManagedElsewhere),
+          if (ended.length > 0) {
+            // Kept like any other look at the site, so every reader sees the session end.
+            yield* Effect.forEach(
+              ended,
+              (accountId) =>
+                accounts.recordCheck(accountId, { state: "signed-out" }).pipe(Effect.ignore),
+              { discard: true },
             );
           }
-          // Kept like any other look at the site, so every reader sees the session end.
-          yield* Effect.forEach(
-            ended,
-            (accountId) =>
-              accounts.recordCheck(accountId, { state: "signed-out" }).pipe(Effect.ignore),
-            { discard: true },
-          );
-          return yield* accounts.snapshot.pipe(
-            Effect.flatMap(withSpeechConsumers),
+          const current = ended.length > 0 ? yield* accounts.snapshot : snapshot;
+          const result = yield* withSpeechConsumers(current).pipe(
             Effect.flatMap(withCompatibilityManagedElsewhere),
           );
+          if (!input.verifyVault) return result;
+          const verified = yield* accounts.verifyVault;
+          return {
+            ...result,
+            stores: { ...result.stores, scient: { ...result.stores.scient, verified } },
+          };
         }),
       ),
     [WS_METHODS.accountsExternalIdentities]: () =>
@@ -847,6 +850,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         signInAttempts: Effect.succeed(makeSignInAttempts()),
         passwordStore: unavailable,
         snapshot: missingService,
+        verifyVault: Effect.succeed(false),
         apiKeys: missingService,
         openWithoutPrompt: missingService,
         unattendedWaitsForPerson: Effect.succeed(false),
