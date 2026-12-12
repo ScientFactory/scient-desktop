@@ -198,6 +198,7 @@ export function materializeScientClientIdentity(transcript: ProviderReplayTransc
                   kind: "application",
                   value: buildScientRuntimeInstructions({
                     harness: "Codex",
+                    pullRequestLinking: false,
                     model: typeof frame.params.model === "string" ? frame.params.model : "gpt-5.4",
                     reasoningEffort:
                       typeof frame.params.effort === "string" ? frame.params.effort : "medium",
