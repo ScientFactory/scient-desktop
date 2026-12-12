@@ -44,11 +44,7 @@ export function StoreKeyFileNotice({
             disabled={busy}
             onClick={async () => {
               setBusy(true);
-              try {
-                await move({});
-              } finally {
-                setBusy(false);
-              }
+              await move({}).finally(() => setBusy(false));
             }}
           >
             <T>Move protection to keychain</T>
