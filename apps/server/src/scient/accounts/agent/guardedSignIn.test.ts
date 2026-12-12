@@ -573,6 +573,19 @@ it.effect("a login's one fallback still runs within the hour its first refusal s
       [lab!]: "synthetic-one",
       [home!]: "synthetic-two",
     });
+    const quiet = world(
+      [...rows],
+      undefined,
+      new Set(),
+      {
+        [lab!]: "synthetic-one",
+        [home!]: "synthetic-two",
+      },
+      "default",
+      () => signInPage(),
+    );
+    const silent = yield* quiet.run(rows[0]!, paper("user"));
+    expect(silent).toMatchObject({ outcome: "failed", accountId: lab });
     // The first refusal starts the login's hour; its fallback to the other copy goes on.
     let reads = 0;
     const result = yield* asked.run(

@@ -313,7 +313,16 @@ it.effect("resume: continues in the kept tab and never submits the password twic
       ],
       submittedAt: 0,
     };
-    // The password field is back on the origin that already took the password: a refusal.
+    const quiet = personBrowser({ password: "#password", refused: false });
+    const silent = yield* personRun(
+      quiet.broker,
+      fakeAccounts(),
+      { userRun: true, resume },
+      { password: Redacted.make("synthetic-password") },
+    );
+    expect(silent).toMatchObject({ outcome: "failed", passwordReturned: true });
+    expect(quiet.seen.fills).toBe(0);
+    // An explicit refusal after the same submit is conclusive.
     const { broker, seen } = personBrowser({ password: "#password", refused: true });
     const result = yield* personRun(
       broker,

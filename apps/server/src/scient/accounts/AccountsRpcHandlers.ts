@@ -391,6 +391,10 @@ export const makeAccountsRpcHandlers = ({
             target: { type: "account", accountId: input.accountId },
             action: "sign-in",
             signInOutcome: input.outcome,
+            ...(input.outcome === "password-rejected" && input.explicit
+              ? { lastPage: { refused: true } }
+              : {}),
+            ...(input.outcome === "failed" ? { passwordReturned: true } : {}),
             outcome: input.outcome === "signed-in" ? "ok" : "error",
             // The person submitted the saved password on the site themselves.
             byPerson: true,

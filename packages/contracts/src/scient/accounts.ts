@@ -173,6 +173,8 @@ export const AccountSecretSummary = Schema.Struct({
    * `refusedAt`. A sign-in with the value that works, or a new value, clears it.
    */
   doubtedAt: Schema.optional(IsoDateTime),
+  /** Silent form returns with this saved value. Two hold automatic submissions until proven or replaced. */
+  silentReturns: Schema.optional(Schema.Literals([1, 2])),
   /**
    * Website passwords only: the login's earlier passwords, newest first, each usable again by its
    * `version` (`AccountRevealInput`, `AccountUsePasswordInput`). Older servers send none.
@@ -1854,8 +1856,8 @@ export const AccountCodeSourcesResult = Schema.Struct({
 /**
  * Accounts' protocol between a client and a server, which may run different builds; the server
  * reports the one it speaks, and a client gates each feature on the version that brought it.
- * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; 4
- * and 5 are `ACCOUNTS_PROTOCOL_4` and `ACCOUNTS_PROTOCOL_5`.
+ * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
+ * changes are listed by version below.
  */
 export const ACCOUNTS_PROTOCOL = 6;
 /**
@@ -2625,6 +2627,8 @@ export type AccountTabCodeInput = typeof AccountTabCodeInput.Type;
 export const AccountSignInSeenInput = Schema.Struct({
   accountId: AccountId,
   outcome: Schema.Literals(["signed-in", "password-rejected", "limited", "failed"]),
+  /** The page explicitly refused the password, as observed by a protocol 6 tab. */
+  explicit: Schema.optional(Schema.Literal(true)),
   attempt: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 export type AccountSignInSeenInput = typeof AccountSignInSeenInput.Type;

@@ -1184,6 +1184,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
                 ? {}
                 : { signInOutcome: exit.value.outcome }),
               outcome: exit.value.outcome === "signed-in" ? "ok" : "error",
+              ...("passwordReturned" in exit.value && exit.value.passwordReturned === true
+                ? { passwordReturned: true }
+                : {}),
               ...("savedPasswordUsed" in exit.value ? { savedPasswordUsed: true } : {}),
               ...(userPress(caller) ? { byPerson: true } : {}),
               ...(exit.value.outcome === "signed-in" ? {} : endedOn(lastPage, username)),

@@ -380,10 +380,17 @@ export function watchAccountAutofill(
   /** Each tab's submitted sign-in until its result, and that result's promise. */
   const sent = new Map<string, { entry: Sent; settled: Promise<void> }>();
   const register = (entry: Sent) => sent.set(entry.form.tabId, { entry, settled: answer(entry) });
-  const seen = (entry: Sent, outcome: "signed-in" | "password-rejected" | "limited" | "failed") =>
+  const seen = async (
+    entry: Sent,
+    outcome: "signed-in" | "password-rejected" | "limited" | "failed",
+  ) =>
     runQuietly(registry, accountsState.signInSeen, environmentId, {
       accountId: entry.accountId,
       outcome,
+      ...(outcome === "password-rejected" &&
+      ((await snapshot())?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_6
+        ? { explicit: true as const }
+        : {}),
       attempt: entry.attempt,
     });
   /** What the site's cookies say since the submit; "unknown" when a read of them failed. */

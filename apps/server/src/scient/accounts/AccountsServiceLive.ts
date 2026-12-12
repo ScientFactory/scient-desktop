@@ -267,8 +267,12 @@ const withoutProfileSignIns = (accounts: ReadonlyArray<StoredAccount>, profileId
 const verifiedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
   if (!password) return secrets;
-  const { refusedAt: _, doubtedAt: _doubted, ...rest } = password;
+  const { refusedAt: _, doubtedAt: _doubted, silentReturns: _returns, ...rest } = password;
   return { ...secrets, password: { ...rest, verifiedAt: at } };
+};
+const returnedPassword = (secrets: AccountSummary["secrets"], silentReturns: 1 | 2) => {
+  const password = secrets["password"];
+  return password ? { ...secrets, password: { ...password, silentReturns } } : secrets;
 };
 const refusedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
@@ -4572,6 +4576,7 @@ export const layer = Layer.effect(
               const {
                 verifiedAt: _verified,
                 doubtedAt: _doubted,
+                silentReturns: _returns,
                 previousAt: _previousAt,
                 ...unverified
               } = secret;
@@ -4672,6 +4677,7 @@ export const layer = Layer.effect(
         refusedAt: _refused,
         verifiedAt: _verified,
         doubtedAt: _doubted,
+        silentReturns: _returns,
         ...password
       } = secret;
       return provenAt === undefined ? password : { ...password, verifiedAt: provenAt };
@@ -7790,7 +7796,8 @@ export const layer = Layer.effect(
                   copy.beforeRef,
                 );
                 const saved = findAccount(copy.accountId)!;
-                const { verifiedAt, changedAt, refusedAt, doubtedAt } = copy.beforeSecret;
+                const { verifiedAt, changedAt, refusedAt, doubtedAt, silentReturns } =
+                  copy.beforeSecret;
                 yield* commit(
                   replaceAccount({
                     ...saved,
@@ -7804,6 +7811,7 @@ export const layer = Layer.effect(
                           ...(changedAt ? { changedAt } : {}),
                           ...(refusedAt ? { refusedAt } : {}),
                           ...(doubtedAt ? { doubtedAt } : {}),
+                          ...(silentReturns ? { silentReturns } : {}),
                         },
                       },
                     },
@@ -9391,7 +9399,16 @@ export const layer = Layer.effect(
       ),
       recordUse: Effect.fn("AccountsService.recordUse")(
         (
-          { savedPasswordUsed, byPerson, profileId, version, passwordVersion, attempt, ...logged },
+          {
+            savedPasswordUsed,
+            byPerson,
+            profileId,
+            version,
+            passwordVersion,
+            passwordReturned,
+            attempt,
+            ...logged
+          },
           message,
           wait,
         ) =>
@@ -9431,9 +9448,24 @@ export const layer = Layer.effect(
                   held !== undefined &&
                   !versionMoved &&
                   !stale;
+                const returned =
+                  passwordReturned &&
+                  logged.signInOutcome === "failed" &&
+                  used !== undefined &&
+                  held === used &&
+                  !versionMoved &&
+                  !stale;
                 // Every copy holding this password for this login: one refusal or proof is all of theirs.
                 const twins =
-                  judged || proven ? yield* samePasswordRows(accountId, (used ?? held)!) : [];
+                  judged || proven || returned
+                    ? yield* samePasswordRows(accountId, (used ?? held)!)
+                    : [];
+                const silentReturns = returned
+                  ? twins.some((row) => row.summary.secrets.password?.silentReturns) ||
+                    before?.summary.secrets.password?.silentReturns
+                    ? 2
+                    : 1
+                  : undefined;
                 // One refusal of a password that worked lately, on any copy, is an ordinary failure.
                 const refusal = judged
                   ? refusalCounts(
@@ -9585,11 +9617,19 @@ export const layer = Layer.effect(
                             lastUsedAt: at,
                             ...(entry.signInOutcome === "signed-in" && savedPasswordUsed
                               ? { secrets: verifiedPassword(account.summary.secrets, at) }
-                              : entry.signInOutcome === "password-rejected" && doubted
-                                ? { secrets: doubtedPassword(account.summary.secrets, at) }
-                                : entry.signInOutcome === "password-rejected" && used !== undefined
-                                  ? { secrets: refusedPassword(account.summary.secrets, at) }
-                                  : {}),
+                              : silentReturns
+                                ? {
+                                    secrets: returnedPassword(
+                                      account.summary.secrets,
+                                      silentReturns,
+                                    ),
+                                  }
+                                : entry.signInOutcome === "password-rejected" && doubted
+                                  ? { secrets: doubtedPassword(account.summary.secrets, at) }
+                                  : entry.signInOutcome === "password-rejected" &&
+                                      used !== undefined
+                                    ? { secrets: refusedPassword(account.summary.secrets, at) }
+                                    : {}),
                           },
                           {
                             state:
@@ -9628,15 +9668,17 @@ export const layer = Layer.effect(
                                   ...row.summary,
                                   secrets: proofShared
                                     ? verifiedPassword(row.summary.secrets, at)
-                                    : doubted
-                                      ? doubtedPassword(row.summary.secrets, at)
-                                      : refusal === "counted" &&
-                                          entry.signInOutcome === "password-rejected"
-                                        ? refusedPassword(
-                                            undoubtedPassword(row.summary.secrets),
-                                            at,
-                                          )
-                                        : undoubtedPassword(row.summary.secrets),
+                                    : silentReturns
+                                      ? returnedPassword(row.summary.secrets, silentReturns)
+                                      : doubted
+                                        ? doubtedPassword(row.summary.secrets, at)
+                                        : refusal === "counted" &&
+                                            entry.signInOutcome === "password-rejected"
+                                          ? refusedPassword(
+                                              undoubtedPassword(row.summary.secrets),
+                                              at,
+                                            )
+                                          : undoubtedPassword(row.summary.secrets),
                                 },
                               }
                             : row,

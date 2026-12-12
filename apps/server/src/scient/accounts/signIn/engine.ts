@@ -727,6 +727,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             (continuation.type === "code-rejected" && !continuation.saved)
               ? ("failed" as const)
               : continuation.type,
+          ...(continuation.type === "password-returned" ? { passwordReturned: true as const } : {}),
           message: continuation.message,
           tabId: target,
         };

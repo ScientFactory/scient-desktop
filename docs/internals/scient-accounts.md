@@ -821,7 +821,10 @@ look-alike page never receives the password. It types with `clear`, submits, wai
 navigation, and repeats for multi-step SSO up to ten steps. A password field returning on
 the same origin after password submission stops further submission. An explicit refusal gives
 `password-rejected`. A silent return gives `failed` after settling, including on the person's
-own tab from Accounts protocol 6 (older servers receive no verdict for a silent return). A
+own tab from Accounts protocol 6. Two silent returns for the same saved password across copies
+hold automatic submission until the password works or changes. Neither reorders its history.
+Older servers receive no verdict for a silent return from a current tab. Older tabs can report
+a silent return as a rejection without explicit evidence, subject to the 30-day rule. A
 CAPTCHA, passkey or push prompt is a hand-off, not a rejection. A returning code field returns
 `code-rejected`; generated TOTP may retry once only after a new period starts. Static codes never
 retry. Rejected, failed and interrupted sign-ins clear the fields of the last submission, using

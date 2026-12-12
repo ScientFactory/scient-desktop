@@ -1057,6 +1057,8 @@ export interface AccountsServiceShape {
        * a refusal or sign-in with it orders the login's password history.
        */
       readonly passwordVersion?: string;
+      /** The submitted password form returned silently. Never orders password history. */
+      readonly passwordReturned?: boolean;
       /** The same from the person's tab: a fill's one-time `attempt`, which counts once. */
       readonly attempt?: string;
     },

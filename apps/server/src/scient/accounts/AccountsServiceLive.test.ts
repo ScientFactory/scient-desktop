@@ -25,7 +25,7 @@ import {
 } from "effect";
 import { TestClock } from "effect/testing";
 import { TOTP } from "otpauth";
-import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
+import { attemptKeys, signInHeld } from "@t3tools/shared/scientAccountSignIn";
 import {
   makeHarness,
   memoryStore,
@@ -4707,6 +4707,64 @@ describe("AccountsService profiles and evidence", () => {
       yield* refused(yield* service.passwordVersion(accountId));
       expect((yield* password)?.refusedAt).toBeUndefined();
     }),
+  );
+
+  it.effect(
+    "holds the same password across copies after two silent returns until proven or replaced",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const value = syntheticValue();
+        const details = (profileId: string) => ({
+          kind: "website" as const,
+          sites: ["example.com"],
+          username: "ada@lab.org",
+          profileId,
+        });
+        const save = (profileId: string, password: string, accountId?: AccountId) =>
+          service.save({
+            ...(accountId ? { accountId } : {}),
+            name: profileId,
+            details: details(profileId),
+            secrets: { password: { type: "scient", value: password } },
+          });
+        const a = (yield* save("profile-a", value)).accountId;
+        const b = (yield* save("profile-b", value)).accountId;
+        const use = (accountId: AccountId, signInOutcome: "signed-in" | "failed") =>
+          Effect.flatMap(service.passwordVersion(accountId), (passwordVersion) =>
+            service.recordUse(
+              {
+                target: { type: "account", accountId },
+                action: "sign-in",
+                outcome: signInOutcome === "signed-in" ? "ok" : "error",
+                signInOutcome,
+                ...(passwordVersion ? { passwordVersion } : {}),
+                ...(signInOutcome === "signed-in" ? { savedPasswordUsed: true } : {}),
+                passwordReturned: signInOutcome === "failed",
+              },
+              undefined,
+              true,
+            ),
+          );
+        const row = (accountId: AccountId) =>
+          Effect.map(service.snapshot, ({ accounts }) =>
+            accounts.find((entry) => entry.accountId === accountId)!,
+          );
+        yield* use(a, "failed");
+        expect(signInHeld(yield* row(a), Number.MAX_SAFE_INTEGER)).toBe(false);
+        yield* use(b, "failed");
+        for (const id of [a, b]) {
+          const copy = yield* row(id);
+          expect(copy.secrets.password?.refusedAt).toBeUndefined();
+          expect(signInHeld(copy, Number.MAX_SAFE_INTEGER, true)).toBe(true);
+        }
+        yield* use(a, "signed-in");
+        expect(signInHeld(yield* row(b), Number.MAX_SAFE_INTEGER)).toBe(false);
+        yield* use(a, "failed");
+        yield* use(a, "failed");
+        yield* save("profile-a", syntheticValue(), a);
+        expect(signInHeld(yield* row(a), Number.MAX_SAFE_INTEGER)).toBe(false);
+      }),
   );
 
   it.effect("doubts one refusal across a login's copies, and counts the next on any of them", () =>

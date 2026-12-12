@@ -238,6 +238,7 @@ it("takes a bot check's or a flow's new cookie as no proof of a sign-in", async 
 
 it("types the next password into the form that comes back, after its refusal, for the person", async () => {
   vi.useFakeTimers();
+  listed.protocol = 6;
   server.passwords = ["never-took-B", "working-A"];
   const tab = shopTab();
   await tab.shows(form("doc-1"));
@@ -252,8 +253,14 @@ it("types the next password into the form that comes back, after its refusal, fo
   };
   await vi.advanceTimersByTimeAsync(10_000);
   expect(results()).toEqual([
-    { accountId: "acc_shop_ada01", outcome: "password-rejected", attempt: "attempt-1" },
+    {
+      accountId: "acc_shop_ada01",
+      outcome: "password-rejected",
+      explicit: true,
+      attempt: "attempt-1",
+    },
   ]);
+  listed.protocol = 3;
   expect(tab.fills[1]).toMatchObject({ documentId: "doc-2", password: "working-A" });
   expect(tab.fills[1]).not.toHaveProperty("submit");
 });

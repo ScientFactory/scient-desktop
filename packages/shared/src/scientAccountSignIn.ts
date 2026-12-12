@@ -98,7 +98,11 @@ const retryable = (account: SignInFields) =>
 export const signInHeld = (account: SignInFields, nowMs: number, attended = false) => {
   const { signIn } = account;
   // A password the site refused waits for a new one, whatever its sessions show since.
-  if (account.secrets?.["password"]?.refusedAt !== undefined) return true;
+  if (
+    account.secrets?.["password"]?.refusedAt !== undefined ||
+    account.secrets?.["password"]?.silentReturns === 2
+  )
+    return true;
   if (!signInStopped(signIn)) return false;
   if (signInRefused(account)) return true;
   if (signIn!.state === "limited") return within(signIn, LIMITED_PAUSE_MS, nowMs);
@@ -112,7 +116,13 @@ export const signInHeld = (account: SignInFields, nowMs: number, attended = fals
  */
 export const signInHoldEnds = (account: SignInFields) => {
   const { signIn } = account;
-  if (!signIn || !signInStopped(signIn) || account.secrets?.["password"]?.refusedAt) return;
+  if (
+    !signIn ||
+    !signInStopped(signIn) ||
+    account.secrets?.["password"]?.refusedAt ||
+    account.secrets?.["password"]?.silentReturns === 2
+  )
+    return;
   if (signInRefused(account) || signIn.state === "needs-you") return;
   const wait =
     signIn.state === "limited"
@@ -219,11 +229,13 @@ export function automaticSignInBlocks(input: {
       account.secrets?.["password"]?.refusedAt !== undefined ||
         newest?.state === "password-rejected"
         ? "password-rejected"
-        : newest?.state === "code-rejected" && signInRefused(login)
-          ? "code-rejected"
-          : newest?.state === "limited" || newest?.state === "needs-you"
-            ? newest.state
-            : "failed",
+        : account.secrets?.["password"]?.silentReturns === 2
+          ? "needs-you"
+          : newest?.state === "code-rejected" && signInRefused(login)
+            ? "code-rejected"
+            : newest?.state === "limited" || newest?.state === "needs-you"
+              ? newest.state
+              : "failed",
     );
   // Someone at the tab or in the chat may still be using the session another sign-in would end;
   // an agent there asks them itself.
