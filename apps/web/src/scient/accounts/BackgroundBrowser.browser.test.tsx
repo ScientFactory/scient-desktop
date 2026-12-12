@@ -2,6 +2,7 @@ import "~/index.css";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+import { browserSurfaceElementId, useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { render } from "../../../test/render";
 import { BackgroundBrowserHost, showPublisher } from "./BackgroundBrowser";
@@ -20,13 +21,28 @@ vi.mock("~/previewStateStore", () => ({
 }));
 vi.mock("~/browser/previewRuntime", () => ({ useRendersServerTabNatively: () => false }));
 vi.mock("~/browser/ServerBrowserSurface", () => ({ ServerBrowserSurface: () => null }));
-vi.mock("~/browser/BrowserSurfaceSlot", () => ({
-  BrowserSurfaceSlot: ({ tabId, visible }: { tabId: string; visible: boolean }) => (
-    <div hidden={!visible} data-testid={tabId} className="size-full">
+const runtimeId = JSON.stringify(["synthetic", "scient-paper-get", "one", "first"]);
+
+function PublisherPage() {
+  const surface = useBrowserSurfaceStore((state) => state.byTabId[runtimeId]);
+  const rect = surface?.rect;
+  if (!surface?.visible || !rect) return null;
+  return (
+    <div
+      id={browserSurfaceElementId(runtimeId)}
+      className="pointer-events-auto fixed grid place-items-center bg-background"
+      style={{
+        left: rect.x,
+        top: rect.y,
+        width: rect.width,
+        height: rect.height,
+        zIndex: surface.zIndex,
+      }}
+    >
       Publisher verification
     </div>
-  ),
-}));
+  );
+}
 
 it("shows the original background tab without displacing an active check", async () => {
   const environmentId = EnvironmentId.make("synthetic");
@@ -35,15 +51,25 @@ it("shows the original background tab without displacing an active check", async
       <div data-chat-composer-stack="true" style={{ position: "fixed", top: "65vh" }}>
         Composer
       </div>
+      <PublisherPage />
       <BackgroundBrowserHost />
     </AppAtomRegistryProvider>,
   );
   showPublisher(environmentId, "first", "journal.test");
   showPublisher(environmentId, "second", "other.test", true);
   await expect.element(page.getByRole("dialog", { name: "journal.test" })).toBeVisible();
+  const publisher = page.getByText("Publisher verification");
+  await expect.element(publisher).toBeVisible();
+  const element = publisher.element();
   await expect
-    .element(page.getByTestId(JSON.stringify(["synthetic", "scient-paper-get", "one", "first"])))
-    .toBeVisible();
+    .poll(() => {
+      const rect = element.getBoundingClientRect();
+      return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    })
+    .toBe(element);
+  expect(document.querySelector("[data-browser-surface-slot]")?.getAttribute("aria-owns")).toBe(
+    element.id,
+  );
   await page.getByRole("button", { name: "Close" }).click();
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 });

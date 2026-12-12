@@ -41,7 +41,8 @@ export function BrowserSurfaceSlot(props: {
     let lease = acquireBrowserSurface(tabId, fitSourceContent);
     // The webview lives in a fixed layer outside the slot, so a sheet's stacking context would cover
     // it. Lift it above the sheet, and its overlays with it, since they cannot leave the sheet's context.
-    const sheet = element.closest('[data-slot="sheet-viewport"]');
+    // SCIENT-FORK: publisher checks and background sign-ins present the same fixed guest inside a dialog.
+    const sheet = element.closest('[data-slot="sheet-viewport"], [data-slot="dialog-viewport"]');
     const minZIndex = sheet ? Number(getComputedStyle(sheet).zIndex) + 1 || 0 : 0;
     if (sheet?.parentElement && minZIndex > 0) {
       setLifted({ zIndex: minZIndex, container: sheet.parentElement });
