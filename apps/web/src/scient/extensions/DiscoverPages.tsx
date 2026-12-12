@@ -1,3 +1,4 @@
+import { useListState, useRememberListPage } from "./extensionHistory";
 import {
   type DiscoverCatalogSection,
   type DiscoverEntry,
@@ -42,7 +43,6 @@ import {
   SECTION_TITLE_LINK_CLASS,
   SectionTitleChevron,
   useExtensionsEnvironment,
-  useRememberListPage,
 } from "./ExtensionsPage";
 import { ExtensionGrid, ExtensionRow } from "./ExtensionRow";
 import { extensionsDiscoverPage, extensionsProviderStorePage } from "./extensionsState";
@@ -206,10 +206,10 @@ function DiscoverPager({
 }) {
   const gt = useGT();
   const inputKey = JSON.stringify(input);
-  const [pages, setPages] = useState<{
+  const [pages, setPages] = useListState<{
     readonly inputKey: string;
     readonly cursors: ReadonlyArray<string>;
-  }>({ inputKey, cursors: [] });
+  }>("pages-" + input.scope, { inputKey, cursors: [] });
   let cursors = pages.cursors;
   if (pages.inputKey !== inputKey) {
     cursors = [];
@@ -444,7 +444,7 @@ function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const gt = useGT();
   useRememberListPage(gt`Discover`);
   const searchTargetId = useSettingsSearchTargetId();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useListState("search", "");
   const query = useDebouncedValue(search.trim(), 300);
   if (searchTargetId !== null && INSTALLED_SEARCH_TARGETS[searchTargetId] === true) {
     return <Navigate to="/settings/extensions/installed" hash={searchTargetId} replace />;
@@ -696,7 +696,11 @@ function CategoryContents({
     extensionsDiscoverPage({ environmentId, input: { scope: "curated", category } }),
   );
   const targets = categoryStoreTargets(providers, category);
-  const [more, setMore] = useState<Readonly<Record<string, readonly string[]>>>({});
+  const [more, setMore] = useListState<Readonly<Record<string, readonly string[]>>>(
+    "category",
+    {},
+    query,
+  );
   const storeAtom = Atom.make((get) =>
     targets.flatMap((provider) =>
       [undefined, ...(more[provider.instanceId] ?? [])].map((cursor) => {
@@ -812,7 +816,7 @@ function Category({ category }: { readonly category: string }) {
   const gt = useGT();
   const messages = useMessages();
   const { catalog, catalogError } = useExtensionsEnvironment();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useListState("search", "");
   const query = useDebouncedValue(search.trim(), 300);
   const section = catalog?.sections.find((candidate) => candidate.category === category);
   const title = section
@@ -872,7 +876,7 @@ export function CategoryPage({ category }: { readonly category: string }) {
 function AllServers() {
   const gt = useGT();
   useRememberListPage(gt`All MCP servers`);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useListState("search", "");
   const query = useDebouncedValue(search.trim(), 300);
   return (
     <>

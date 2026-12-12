@@ -150,9 +150,11 @@ access.
 - **Installed** (`/settings/extensions/installed`) — one **Yours** table:
   Scient's connectors and installed bundles, account apps (one row per service,
   naming every agent that has it), then each agent's plugins and own MCP
-  servers; **Built into Scient** follows. Each thing is one row: a plugin two
-  agents share, a server that belongs to a plugin or stands behind a listed
-  app, and Codex's `codex_apps` gateway add none. Type is Connector, App,
+  servers. **Built into Scient** follows. A unique machine-wide Codex plugin
+  with one matching app and the same name as the service folds into the service
+  row. **Manage plugin** opens that installation. Shared plugins appear once.
+  Servers represented by an app or plugin stay out of the list unless needed
+  for sign-in. Codex's `codex_apps` gateway adds no row. Type is Connector, App,
   Plugin, MCP server or Built in. A **Works with** filter narrows the table to
   what one of the person's agents can use, honouring a connector's chosen
   agents. The table shows 24 rows with a header toggle to show the rest.

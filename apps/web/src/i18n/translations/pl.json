@@ -26078,7 +26078,6 @@
   "ecc76bbd8a7fa124": "Odkrywaj",
   "c136813370b18a00": "Przeglądaj wszystkie serwery MCP",
   "11d1bcee559817f3": "Sprawdzenie nie powiodło się",
-  "547bc46f82a2583e": ["Połączono: ", ["name"]],
   "58b763f7ada673d0": [
     "Połączone usługi · gotowe: ",
     ["connected"],
@@ -36285,5 +36284,6 @@
     ]
   ],
   "3e1bcc9fd9c2e5e5": "Nie można połączyć się z serwerem. Spróbuj ponownie.",
+  "88eaa4025361c250": "Zarządzaj wtyczką",
   "59dffc209364f522": "Odrzucić niezapisany scenariusz i rozpocząć nowy podcast?"
 }

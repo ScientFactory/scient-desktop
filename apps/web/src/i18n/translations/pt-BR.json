@@ -23565,7 +23565,6 @@
   "ecc76bbd8a7fa124": "Descobrir",
   "c136813370b18a00": "Navegar por todos os servidores MCP",
   "11d1bcee559817f3": "Falha na verificação",
-  "547bc46f82a2583e": [["name"], " está conectado"],
   "58b763f7ada673d0": [
     "Serviços conectados: ",
     ["connected"],
@@ -32626,5 +32625,6 @@
   "a4d4493a55cabc22": "Expirado",
   "52b719b657758475": [["days"], " d restantes"],
   "3e1bcc9fd9c2e5e5": "Não foi possível alcançar o servidor. Tente novamente.",
+  "88eaa4025361c250": "Gerenciar plugin",
   "59dffc209364f522": "Descartar o roteiro não salvo e iniciar um novo podcast?"
 }

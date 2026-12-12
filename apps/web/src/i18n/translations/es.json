@@ -23546,7 +23546,6 @@
   "ecc76bbd8a7fa124": "Descubrir",
   "c136813370b18a00": "Explorar todos los servidores MCP",
   "11d1bcee559817f3": "La comprobación falló",
-  "547bc46f82a2583e": [["name"], " está conectado"],
   "58b763f7ada673d0": [
     "Servicios conectados: ",
     ["connected"],
@@ -32642,5 +32641,6 @@
   "a4d4493a55cabc22": "Caducado",
   "52b719b657758475": ["Quedan ", ["days"], " d"],
   "3e1bcc9fd9c2e5e5": "No se pudo acceder al servidor. Vuelve a intentarlo.",
+  "88eaa4025361c250": "Gestionar complemento",
   "59dffc209364f522": "¿Descartar el guion sin guardar y empezar un nuevo pódcast?"
 }

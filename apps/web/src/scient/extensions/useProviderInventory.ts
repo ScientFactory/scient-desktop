@@ -121,6 +121,7 @@ export function useProviderInventory({
     return {
       providers: [],
       phase: "error",
+      readDenied: true,
       errors: ["This connection cannot read agent extensions."],
     };
   }

@@ -24,7 +24,7 @@ import {
   CLERK_OPEN_CHANNEL,
   CLERK_REDIRECT_URL_CHANNEL,
   clerkDeepLinkForCallback,
-  clerkSignInReturnUrl,
+  clerkSignInReturnPort,
   createClerkBridgeWithSignInReturn,
   isTopLevelNavigation,
 } from "./ClerkSignInReturn.ts";
@@ -67,12 +67,13 @@ describe("ClerkSignInReturn", () => {
     emit.mockReset();
   });
 
-  const install = (isDevelopment = true) => {
-    const scheme = isDevelopment ? "scient-next-dev" : "scient";
+  // Let the OS reserve a private port in the same operation that starts the listener.
+  const install = (port = 0) => {
+    const scheme = "scient-next-dev";
     bridge = createClerkBridgeWithSignInReturn(createBridge(scheme), {
       scheme,
       host: "app",
-      isDevelopment,
+      port,
     });
     return bridge;
   };
@@ -97,14 +98,38 @@ describe("ClerkSignInReturn", () => {
     );
   });
 
+  it("keeps the registered ports for browser sign-in", () => {
+    expect(clerkSignInReturnPort(true)).toBe(34340);
+    expect(clerkSignInReturnPort(false)).toBe(34339);
+  });
+
+  it("returns the original deep link when the port is occupied", async () => {
+    await using owner = NodeHttp.createServer();
+    await new Promise<void>((resolve, reject) => {
+      owner.once("error", reject);
+      owner.listen(0, "127.0.0.1", resolve);
+    });
+    const address = owner.address();
+    if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+    install(address.port);
+    expect(await redirectUrl()).toBe(`scient-next-dev://app/?${CLERK_ATTEMPT_PARAM}=attempt-1`);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
   it("forwards each issued attempt once and ignores the rest", async () => {
     install();
     const first = await redirectUrl();
     const second = await redirectUrl();
-    const forged = await visit(`${clerkSignInReturnUrl(true)}?rotating_token_nonce=forged`);
+    const callback = new URL(first);
+    expect(callback.protocol).toBe("http:");
+    expect(callback.hostname).toBe("127.0.0.1");
+    expect(callback.pathname).toBe("/clerk/callback");
+    expect(new URL(second).origin).toBe(callback.origin);
+    callback.search = "";
+    const forged = await visit(`${callback}?rotating_token_nonce=forged`);
     expect(forged.body).toContain("Sign-in didn't finish");
     const unknown = await visit(
-      `${clerkSignInReturnUrl(true)}?${CLERK_ATTEMPT_PARAM}=attempt-9&rotating_token_nonce=x`,
+      `${callback}?${CLERK_ATTEMPT_PARAM}=attempt-9&rotating_token_nonce=x`,
     );
     expect(unknown.body).toContain("Sign-in didn't finish");
     expect(emit).not.toHaveBeenCalled();

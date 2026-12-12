@@ -1,3 +1,4 @@
+import { useListState, useRememberListPage } from "./extensionHistory";
 import { PluginContents } from "./PluginContents";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -8,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { type Ref, useContext, useImperativeHandle, useRef, useState } from "react";
+import { type Ref, useContext, useImperativeHandle, useRef } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { Button } from "../../components/ui/button";
@@ -27,7 +28,6 @@ import {
   SECTION_TITLE_LINK_CLASS,
   SectionTitleChevron,
   useExtensionsEnvironment,
-  useRememberListPage,
 } from "./ExtensionsPage";
 import { ExtensionGrid, ExtensionRow } from "./ExtensionRow";
 import {
@@ -108,7 +108,14 @@ function StoreList({
   );
   // Remember how far the user expanded each directory. A refreshed first
   // page can have a new ranking, so follow its cursors instead of replaying old ones.
-  const [more, setMore] = useState<Readonly<Record<string, number>>>({});
+  const [more, setMore] = useListState<Readonly<Record<string, number>>>(
+    preview ? "shelf-" + providers[0]?.instanceId : "store",
+    {},
+    query,
+  );
+  // A compact search shelf still needs the installed matches that Codex
+  // excludes from its preview response.
+  const searching = query.trim() !== "";
   const pages = useAtomValue(
     Atom.make((get) =>
       providers.flatMap((provider) => {
@@ -119,7 +126,12 @@ function StoreList({
         for (let index = 0; index <= depth; index++) {
           const atom = extensionsProviderStorePage({
             environmentId,
-            input: storePageInput(provider.instanceId, query, preview, cursor),
+            input: storePageInput(
+              provider.instanceId,
+              query,
+              preview && !(searching && provider.driver === "codex"),
+              cursor,
+            ),
           });
           const result = get(atom);
           cursor = Option.getOrNull(AsyncResult.value(result))?.nextCursor;
@@ -146,7 +158,7 @@ function StoreList({
       if (
         seen.has(key) ||
         (preview &&
-          ((entry.kind === "codex" && entry.installed) ||
+          ((!searching && entry.kind === "codex" && entry.installed) ||
             isAccountServiceStoreEntry(entry, shown?.services) ||
             connectors.some((connector) => storeMatches(entry, connector))))
       )
@@ -307,7 +319,7 @@ function Store({ instanceId }: { readonly instanceId: string }) {
   const gt = useGT();
   const { providers } = useExtensionsEnvironment();
   const provider = providers.find((item) => item.instanceId === instanceId);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useListState("search", "");
   const query = useDebouncedValue(search.trim(), 300);
   const { environmentId } = useExtensionsEnvironment();
   const refreshPages = useRef<() => void>(null);

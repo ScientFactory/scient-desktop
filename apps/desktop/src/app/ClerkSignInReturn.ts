@@ -20,11 +20,8 @@ const DEVELOPMENT_PORT = 34340;
 const BEFORE_OPEN_MS = 30 * 60_000;
 const AFTER_OPEN_MS = 300_000;
 
-const clerkSignInReturnPort = (isDevelopment: boolean) =>
+export const clerkSignInReturnPort = (isDevelopment: boolean) =>
   isDevelopment ? DEVELOPMENT_PORT : RELEASE_PORT;
-
-export const clerkSignInReturnUrl = (isDevelopment: boolean) =>
-  `http://127.0.0.1:${clerkSignInReturnPort(isDevelopment)}${CLERK_SIGN_IN_RETURN_PATH}`;
 
 /** The deep link @clerk/electron waits for, carrying the browser's callback parameters. */
 export const clerkDeepLinkForCallback = (requestUrl: string, scheme: string, host: string) => {
@@ -108,7 +105,7 @@ const writeReturnPage = (response: NodeHttp.ServerResponse, success: boolean) =>
  */
 export function createClerkBridgeWithSignInReturn<Bridge extends { cleanup(): void }>(
   createBridge: () => Bridge,
-  input: { readonly scheme: string; readonly host: string; readonly isDevelopment: boolean },
+  input: { readonly scheme: string; readonly host: string; readonly port: number },
 ): Bridge {
   const ipcMain = Electron.ipcMain;
   const app = Electron.app;
@@ -177,7 +174,7 @@ export function createClerkBridgeWithSignInReturn<Bridge extends { cleanup(): vo
         if (binding === current) binding = null;
         resolve(false);
       });
-      next.listen(clerkSignInReturnPort(input.isDevelopment), "127.0.0.1", () => {
+      next.listen(input.port, "127.0.0.1", () => {
         // Cleanup, or a stop, while binding: this listener is no longer wanted.
         if (disposed || binding !== current) {
           next.close();
@@ -217,11 +214,13 @@ export function createClerkBridgeWithSignInReturn<Bridge extends { cleanup(): vo
   ipcMain.handle(CLERK_REDIRECT_URL_CHANNEL, async (event, ...args) => {
     const deepLinkUrl = String(await redirectUrl(event, ...args));
     if (!(await ensureListening()) || !server) return deepLinkUrl;
+    const address = server.address();
+    if (!address || typeof address === "string") return deepLinkUrl;
     const attempt = new URL(deepLinkUrl).searchParams.get(CLERK_ATTEMPT_PARAM);
     if (attempt === null) acceptAnyAttempt = true;
     else attempts.add(attempt);
     arm(BEFORE_OPEN_MS);
-    const returnUrl = new URL(clerkSignInReturnUrl(input.isDevelopment));
+    const returnUrl = new URL(`http://127.0.0.1:${address.port}${CLERK_SIGN_IN_RETURN_PATH}`);
     returnUrl.search = new URL(deepLinkUrl).search;
     return returnUrl.href;
   });
