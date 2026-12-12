@@ -41,6 +41,9 @@ import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 // SCIENT-FORK:START — Scient callers pass the transport-neutral invocation scope.
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ServerConfig } from "../config.ts";
+import { chromeRegistries, sharedChrome } from "../scient/browser/ChromeRelay.ts";
 import { ChromeTabs, targetsChrome } from "../scient/browser/ChromeTabs.ts";
 import * as AgentInvocationContext from "../scient/operations/AgentInvocationContext.ts";
 // SCIENT-FORK:END
@@ -387,8 +390,17 @@ const classifyResponseError = (
 };
 
 export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
-  // SCIENT-FORK: Installed Chrome never becomes a thread's implicit host.
-  const chrome = new ChromeTabs();
+  // SCIENT-FORK:START — Defer all relay discovery until explicitly asked for Chrome.
+  const config = yield* Effect.serviceOption(ServerConfig);
+  const home = yield* HostProcess.HomeDirectory;
+  const environment = yield* HostProcess.Environment;
+  const chrome = new ChromeTabs(async (signal) =>
+    sharedChrome(
+      signal,
+      await chromeRegistries(home, environment, Option.getOrUndefined(config)?.stateDir),
+    ),
+  );
+  // SCIENT-FORK:END
   const random = yield* SecureRandom.SecureRandom;
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),

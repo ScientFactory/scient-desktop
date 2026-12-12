@@ -1,5 +1,11 @@
 # Upstream maintenance
 
+T3's `apps/desktop/src/preview/CdpRelay.ts` now re-exports the implementation in
+`packages/shared/src/scientCdpRelay.ts`. Apply upstream transport changes there
+so Electron and the installed Chrome adapter keep one implementation. Run both
+Desktop's CdpRelay tests and the server's ChromeTabs tests. Keep external tab
+selection explicit and outside the broker's default thread assignment.
+
 Scient owns subscription-model policy in `packages/shared/src/scientModel.ts` and quota
 fallback in `packages/shared/src/scientAgentModelFallback.ts` and `packages/shared/src/usageLimits.ts`,
 mounted in `ChatView.tsx`.

@@ -1,3 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Local relay registry and Playwright event fixtures.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
+import * as NodeEvents from "node:events";
+import { chromeRegistries } from "./ChromeRelay.ts";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -32,6 +38,12 @@ function fixture() {
       ],
     },
   }));
+  const page = Object.assign(new NodeEvents.EventEmitter(), {
+    url: () => base.url,
+    evaluate: async () => false,
+    locator: () => ({ count: async () => 0 }),
+  });
+  const cdp = new NodeEvents.EventEmitter();
   const borrowed: string[] = [];
   const releases: string[] = [];
   const loans: AbortController[] = [];
@@ -41,8 +53,8 @@ function fixture() {
       loans.push(lifetime);
       borrowed.push([port, profile, target, grant, foreground].join("/"));
       return {
-        page: { url: () => base.url, on: () => {} } as unknown as Page,
-        cdp: {} as CDPSession,
+        page: page as unknown as Page,
+        cdp: cdp as unknown as CDPSession,
         release: async () => {
           lifetime.abort();
           releases.push(target);
@@ -55,14 +67,15 @@ function fixture() {
     tabId?: string,
     input: object = {},
     caller = scope,
+    timeoutMs = 15000,
   ) =>
     (await tabs.invoke(
-      { scope: caller, operation, input, ...(tabId ? { tabId } : {}) },
+      { scope: caller, operation, input, timeoutMs, ...(tabId ? { tabId } : {}) },
       new AbortController().signal,
     )) as PreviewAutomationStatus;
   const choose = async () =>
     (await invoke("status", undefined, { browser: "chrome" })).tabs![3]!.tabId;
-  return { invoke, choose, profiles, borrowed, loans, releases };
+  return { invoke, choose, profiles, borrowed, loans, releases, page, cdp };
 }
 
 it("keeps ordinary status, opens and account checks entirely on the existing broker path", () => {
@@ -110,5 +123,83 @@ it("invalidates a disconnected handle, a stale grant and an ambiguous relay", as
   await expect(invoke("status", pick)).rejects.toThrow("changed");
   await expect(invoke("open", pick)).rejects.toThrow("unavailable");
   profiles.push(profiles[1]!);
-  await expect(choose()).rejects.toThrow("Multiple relays");
+  const remaining = await invoke("status", undefined, { browser: "chrome" });
+  expect(remaining.profiles?.map((p) => p.id)).toEqual(["first"]);
+  expect(remaining.accountsNote).toContain("Multiple relays");
+});
+
+it("keeps the same tab after an ordinary wait timeout and recovers the caller's active handle", async () => {
+  const { invoke, choose, page, loans } = fixture();
+  const { tabId } = await invoke("open", await choose());
+  await expect(invoke("waitFor", tabId!, { selector: "#missing" }, scope, 50)).rejects.toThrow(
+    "Waited",
+  );
+  expect(loans[0]?.signal.aborted).toBe(false);
+  expect(page.listenerCount("filechooser")).toBe(0);
+  const listed = await invoke("status", undefined, { browser: "chrome" });
+  expect(listed.tabs).toHaveLength(4);
+  expect(listed.tabs?.find((tab) => tab.ownedByCaller)?.tabId).toBe(tabId);
+  expect((await invoke("open", tabId!)).tabId).toBe(tabId);
+  await invoke("close", tabId!);
+});
+
+it("answers a blocking dialog outside the action queue, drops an expired waiter and clears a human answer", async () => {
+  const { invoke, choose, page, cdp, loans } = fixture();
+  const { tabId } = await invoke("open", await choose());
+  const started = Promise.withResolvers<void>();
+  const accepted = Promise.withResolvers<void>();
+  let presses = 0;
+  Object.assign(page, {
+    keyboard: {
+      press: async () => {
+        presses++;
+        page.emit("dialog", {
+          type: () => "confirm",
+          message: () => "Continue?",
+          defaultValue: () => "",
+          accept: () => accepted.resolve(),
+        });
+        started.resolve();
+        await accepted.promise;
+      },
+    },
+  });
+  const press = invoke("press", tabId!, { key: "Enter" });
+  await started.promise;
+  expect(page.listenerCount("filechooser")).toBe(1);
+  await expect(invoke("press", tabId!, { key: "Enter" }, scope, 50)).rejects.toThrow("queue");
+  expect(loans[0]?.signal.aborted).toBe(false);
+  await invoke("dialog", tabId!, { accept: true });
+  await press;
+  expect(presses).toBe(1);
+  expect(page.listenerCount("filechooser")).toBe(0);
+  page.emit("dialog", { type: () => "alert", message: () => "Done", defaultValue: () => "" });
+  expect((await invoke("status", tabId!)).dialog?.message).toBe("Done");
+  cdp.emit("Page.javascriptDialogClosed");
+  expect((await invoke("status", tabId!)).dialog).toBeNull();
+  await invoke("close", tabId!);
+});
+
+it("resolves configured standalone and managed Agent registries on the server only", async () => {
+  const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "chrome-registry-"));
+  try {
+    const instance = NodePath.join(home, "state", "scient-agent", "instances", "work");
+    await NodeFSP.mkdir(instance, { recursive: true });
+    const endpoint = (root: string) => NodePath.join(root, "browser-relay", "endpoints");
+    expect(
+      await chromeRegistries(
+        home,
+        { SCIENT_AGENT_CONFIG_DIR: "alternate" },
+        NodePath.join(home, "state"),
+      ),
+    ).toEqual([endpoint(NodePath.join(home, "alternate")), endpoint(instance)]);
+    expect(
+      await chromeRegistries(home, { SCIENT_AGENT_ROOT: instance }, NodePath.join(home, "state")),
+    ).toEqual([endpoint(instance)]);
+    expect(await chromeRegistries(home, { SCIENT_AGENT_ROOT: "relative" })).toEqual([
+      endpoint(NodePath.join(home, ".scient-agent")),
+    ]);
+  } finally {
+    await NodeFSP.rm(home, { recursive: true, force: true });
+  }
 });

@@ -71,7 +71,7 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
 const PreviewStatusTool = Tool.make("preview_status", {
   // SCIENT-FORK:START — Only discover external profiles on request.
   description:
-    "Scient tabs, profiles, owner and dialogs. Use browser=chrome only when the user requests installed Chrome. Borrow a listed tab via preview_open(tabId).",
+    "Scient tabs, profiles, owner, URL, title and dialogs. No tab? Use preview_open. Read any Scient tab. Act on yours or unclaimed tabs without human control. Use browser=chrome only on user request. Borrow via preview_open(tabId).",
   parameters: Schema.Struct({
     ...PreviewAutomationTabTargetInput.fields,
     browser: Schema.optional(Schema.Literal("chrome")),
@@ -94,7 +94,7 @@ const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
       // SCIENT-FORK: Keep the built-in browser the default.
-      "Open in Scient. Use target for dev servers, open=false for background. Reuses current tab unless tabId or reuseExistingTab=false. Parallel agents each need reuseExistingTab=false then their returned tabId.",
+      "Open and show a Scient tab. Use target for dev servers, open=false for background. Reuses current tab unless tabId or reuseExistingTab=false. Parallel agents each need reuseExistingTab=false then their returned tabId.",
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },

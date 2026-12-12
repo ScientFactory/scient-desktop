@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
-import * as NodeOS from "node:os";
+import { scientAgentTarget } from "../../provider/scient/ScientAgentTarget.ts";
 import * as NodePath from "node:path";
 
 export interface ChromeProfile {
@@ -101,15 +101,33 @@ class Connection {
   }
 }
 
-// Only the current machine's Agent registry. No remote URL, port scan or browser launch.
-export async function sharedChrome(
-  signal: AbortSignal,
-  directory = NodePath.join(NodeOS.homedir(), ".scient-agent", "browser-relay", "endpoints"),
+// Match Agent's getBaseConfigRoot and Desktop's per-instance ScientAgentDriver roots.
+// Read only the configured registries and only when Chrome discovery is requested.
+export async function chromeRegistries(
+  home: string,
+  environment: NodeJS.ProcessEnv,
+  stateDir?: string,
 ) {
-  const entries = await NodeFSP.readdir(directory).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
+  const assigned = environment.SCIENT_AGENT_ROOT;
+  const root =
+    assigned && NodePath.isAbsolute(assigned)
+      ? assigned
+      : NodePath.join(home, environment.SCIENT_AGENT_CONFIG_DIR || ".scient-agent");
+  const roots = new Set([root]);
+  if (stateDir) {
+    const instances = NodePath.join(stateDir, scientAgentTarget.stateNamespace, "instances");
+    const entries = await NodeFSP.readdir(instances, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries)
+      if (entry.isDirectory()) roots.add(NodePath.join(instances, entry.name));
+  }
+  return [...roots].map((dir) => NodePath.join(dir, "browser-relay", "endpoints"));
+}
+
+export async function sharedChrome(signal: AbortSignal, directories: readonly string[]) {
+  const registries = await Promise.all(
+    directories.map((directory) => NodeFSP.readdir(directory).catch(() => [])),
+  );
+  const entries = [...new Set(registries.flat())];
   const results = await Promise.all(
     entries.map(async (name) => {
       const match = /^(\d+)-(\d+)$/.exec(name);

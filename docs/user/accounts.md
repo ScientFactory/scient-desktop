@@ -176,7 +176,10 @@ If a different agent holds the debugger, finish that session first. To stop
 control, cancel debugging in Chrome. To revoke sharing, choose **Turn off access**
 in extension options. Sharing persists until you turn it off. Share again to let
 an agent borrow a stopped tab. These controls apply to this Desktop feature.
-The standalone Agent relay retains its own access.
+The extension controls sharing for each Chrome profile. The local relay trusts
+processes on that computer. Chrome profiles have no separate Ask or Off rows in
+Scient Settings. Scient's global agent access switch and project or task limits
+still apply. The standalone Agent relay retains its own access.
 
 ## Staying signed in
 
