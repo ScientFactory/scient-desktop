@@ -1,6 +1,6 @@
 # Contributing to Scient Desktop
 
-Follow [AGENTS.md](AGENTS.md) for code, verification and delivery. Product direction,
+See [AGENTS.md](AGENTS.md) for engineering guidance. Product direction,
 live-data migration, cloud or mobile enablement, signing and distribution need explicit approval.
 
 ## Developer setup
@@ -19,8 +19,9 @@ during review. Never share keys or copy your installed profile into a worktree.
 
 - Keep to one problem. Use a conventional-commit title and fill in the
   [template](.github/pull_request_template.md), including all three platform rows.
-- Follow the [UI checks](AGENTS.md#ui-changes).
-  Wording-only changes need no screenshots. A human checks user-visible UI before merge
-  unless the owner accepts an agent's visual review for that PR.
+- Show how you [verified the change](AGENTS.md#verification) and what remains
+  unproven. CI can cover the broader checks it already runs.
+- For user-visible changes, include the [UI evidence and review](AGENTS.md#ui-changes).
+  Wording-only changes still need review even though screenshots are optional.
 - Follow the [documentation rules](AGENTS.md#documentation). Keep [T3 merges](UPSTREAM.md)
   on dedicated branches separate from product changes.

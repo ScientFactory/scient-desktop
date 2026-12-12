@@ -2,8 +2,9 @@
 
 Rules for writing tests, and for asking for them in review.
 
-In Scient, [AGENTS.md](../../AGENTS.md#verification) owns qualification, authority and regression
-policy; keep this page consistent with it rather than duplicating its rules.
+For Scient, start with [verification](../../AGENTS.md#verification) and
+[choosing regression coverage](#scient-regression-coverage). The T3 guidance below
+describes upstream defaults, including its hotfix threshold.
 
 ## What to test
 
@@ -64,6 +65,18 @@ vp run scenarios:prove scripts/scenarios/<name>.e2e.ts --base main --upload-comm
 - The app starts with a minimal env (`PATH`, `HOME`, temp dir); pass extra env vars via `T3_SCENARIO_INHERIT_ENV='VAR,PREFIX_*'`. Run one scenario run at a time per checkout.
 - `scenarios:prove` exits `0` only when the test fails on base and passes on head (`1` = did not prove, `2` = app failed to start, `3` = scenario failed before its assertion). iOS scenarios lease a Simlock simulator and require `SIMLOCK_AGENT_DEVICE_URL` and `AGENT_DEVICE_DAEMON_AUTH_TOKEN`.
 - Scenarios cannot cover desktop shell/IPC, Android, provider-specific protocol behavior (replay speaks generic ACP), or timing/perf regressions.
+
+## Scient regression coverage
+
+What could break again, who would notice and which check would catch it?
+Keep a test when the protection it adds is worth maintaining. A recurring
+accessibility regression can warrant coverage even if it would never prompt
+an emergency release. A one-off correction may only need a reproduction in the PR.
+
+Use the least expensive layer that exposes the failure. Add another when it
+tests a different boundary, such as a unit conversion in a service and the
+rounding a user sees in a report. Follow the [test placement rules](../../AGENTS.md#verification)
+to keep Scient coverage intact across upstream merges.
 
 ## Scient browser-test helpers
 

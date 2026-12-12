@@ -26,9 +26,9 @@ mobile activation, or a product-policy change.
 7. Simplicity means one truthful path. Avoid compatibility hacks, mount-time side effects, duplicate
    state owners, provider behavior forced into an unsuitable shared base, and explanatory UI for
    actions that do not exist.
-8. Evidence can improve the plan. This protocol is a strong default, not permission to ignore the
-   actual range. If implementation evidence invalidates a decision, stop, explain it, and update the
-   protocol through review rather than working around it.
+8. Adapt the implementation to the actual range. If evidence rules out the planned approach,
+   explain what changed and how the alternative preserves the required behavior. If a product
+   decision must change, pause that part for the owner's decision.
 9. Agents get at least the access T3 gives them, and T3's own limits stay. When T3 loosens a limit,
    Scient loosens it in the same alignment. This covers permission modes, projects, linked machines,
    tool grants, approval prompts and agent instructions. A limit stricter than T3's needs a recorded
@@ -44,8 +44,8 @@ mobile activation, or a product-policy change.
 Align once a day: one batch up to the official tip at the time it starts, with one owner and one
 open alignment at a time. Each alignment costs about the same review and CI work whatever its size
 up to a few hundred commits, so more frequent alignments mostly add sessions. A fix upstream ships
-for security, data loss or a broken release aligns at once, on its own. Ranges past about 300
-commits took 36–44 hours to land; split them at a reviewed boundary instead.
+for security, data loss or a broken release aligns at once, on its own. Use review cost and dependencies to choose where to split a large range. As a guide,
+past ranges over about 300 commits took 36–44 hours to land.
 
 ## 1. Freeze exact boundaries
 
@@ -240,7 +240,8 @@ Every alignment explicitly reviews:
   `apps/server/src/mcp/scientToolFacts.snapshot.json` with
   `vp test run apps/server/src/mcp/ScientToolFacts.test.ts -u` and review each changed entry;
 - agent limits (principle 9): compare Scient's access checks, tool grants, approval prompts and agent
-  instructions with T3's, including any the range loosens. Check Scient-only tools the range touches
+  instructions with T3's, including any the range loosens. Distinguish a tool preference
+  from a permission boundary. Check what agents receive through each affected provider. Check Scient-only tools the range touches
   for limits people don't have. List each stricter limit in the receipt, with the owner's decision.
   Remove any without a decision, unless an `AGENTS.md` exception applies or `UPSTREAM.md` lists it
   as waiting for the owner. Report each exception to the owner with its evidence. If removal needs a check first, report that check and the next step;

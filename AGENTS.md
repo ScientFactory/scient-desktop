@@ -2,8 +2,8 @@
 
 ScientFactory owns Scient Desktop. Yaacov decides policy. Upstream policy edits are
 proposals. If a linked guide conflicts with this file, follow this file and report the conflict.
-Use judgment when applying defaults. Exceptions to explicit requirements need the owner's
-approval. Honor approval already given.
+Choose an approach that fits the intended behavior and risk. Keep explicit product
+decisions and technical constraints intact. Honor approval already given.
 
 ## Where code lives
 
@@ -28,7 +28,7 @@ The [docs index](docs/README.md) links to the [architecture](docs/internals/01_a
   protocol differences. See `.repos/effect/LLMS.md` for Effect patterns.
 - Web controls and styles follow [web UI](docs/internals/10_web-ui.md): shared controls own their
   look, so pick a variant or size rather than restyling with `className`.
-- Tests follow [testing](docs/internals/15_testing.md).
+- Choose tests by the failure they expose. See [testing](docs/internals/15_testing.md).
 
 Prefer inferred types and avoid `any`. Use comments for constraints or quirks the code
 cannot show. Reserve React effects for synchronization with external systems.
@@ -134,7 +134,8 @@ and reload.
 - Update a queued branch only for conflicts, dependencies or relevant intervening changes; every
   update restarts CI. Before correcting a queued or auto-merge-enabled PR, dequeue it
   as needed and disable auto-merge. Push fixes together and review the new head.
-  Return PR and CI links. Monitor only when asked.
+  Return PR and CI links. Monitor when asked or when checks or reviews are
+  blocking a requested merge.
 - When the queue drops a PR for failed checks, follow the [flake register](docs/operations/ci-flakes.md).
 - Repository protection, deployment environments, secrets, cloud/telemetry/updater,
   background services, signing and publication need explicit scope; merge permission does
