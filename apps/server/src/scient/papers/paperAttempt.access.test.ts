@@ -59,14 +59,31 @@ vi.mock("./paperRoutes.ts", async (importOriginal) => {
 vi.mock("./paperFetch.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof PaperFetch>();
   const { succeed } = await import("effect/Effect");
-  const fetchFromPage: typeof actual.fetchFromPage = ({ url, profileId, admitSignIn }) => {
+  const fetchFromPage: typeof actual.fetchFromPage = ({
+    url,
+    profileId,
+    admitSignIn,
+    verifiedRetry,
+  }) => {
     if (url.includes("route-down") && !url.includes("openathens"))
       return Effect.fail(
         new AccountsError({ reason: "unavailable", message: "Page unavailable." }),
       );
     opened.push({ url, profileId });
     onOpen.current?.(url);
-    if (url.includes("session-confirm") && url.includes("openathens") && !session.checks)
+    if (url.includes("registered-check.pdf"))
+      return succeed({
+        status: "blocked",
+        reason: "bot-check",
+        profileId,
+        message: "Check",
+        openUrl: url,
+      });
+    if (
+      url.includes("session-confirm") &&
+      url.includes("openathens") &&
+      (!session.checks || (url.includes("persistent") && verifiedRetry))
+    )
       return succeed({
         status: "needs-sign-in",
         reason: "sign-in",
@@ -82,6 +99,14 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
       return Effect.gen(function* () {
         expect(admitSignIn).toBeDefined();
         expect(yield* admitSignIn!).toBe(false);
+        if (url.includes("session-confirm-sale"))
+          return {
+            status: "no-access" as const,
+            reason: "paywall" as const,
+            message: "Paywall",
+            openUrl: url,
+            profileId,
+          };
         return { status: "saved" as const, bytes: new Uint8Array([1]) };
       });
     }
@@ -135,19 +160,25 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
       }),
     registeredPdf: (doi: string) =>
       succeed(
-        doi.endsWith("article-miss") ? "https://registered.example.org/registered.pdf" : undefined,
+        doi.includes("registered-check")
+          ? "https://check.example.org/registered-check.pdf"
+          : doi.endsWith("article-miss")
+            ? "https://registered.example.org/registered.pdf"
+            : undefined,
       ),
     articleAddress: (doi: string) =>
       succeed(
-        doi.includes("session-confirm")
-          ? "https://" + doi.slice(8) + ".example.org/" + doi
-          : doi.includes("registered-article")
-            ? "https://registered.example.org/" + doi
-            : doi.includes("-article")
-              ? "https://same.example.org/" + doi
-              : doi.startsWith("10.1010/")
-                ? "https://www.nature.com/articles/" + doi.slice(8)
-                : undefined,
+        doi.includes("registered-check")
+          ? "https://check.example.org/" + doi
+          : doi.includes("session-confirm")
+            ? "https://" + doi.slice(8) + ".example.org/" + doi
+            : doi.includes("registered-article")
+              ? "https://registered.example.org/" + doi
+              : doi.includes("-article")
+                ? "https://same.example.org/" + doi
+                : doi.startsWith("10.1010/")
+                  ? "https://www.nature.com/articles/" + doi.slice(8)
+                  : undefined,
       ),
   };
 });
@@ -670,5 +701,61 @@ it.effect("a registered PDF is tried through the browser after article routes mi
     const got = yield* fetchAs("10.1010/registered-article-miss", () => false);
     expect(got.outcome).toMatchObject({ state: "saved" });
     expect(got.opened.at(-1)?.url).toContain("registered.pdf");
+  }),
+);
+
+it.effect("a persistent university picker waits once across papers after a verified retry", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    session.valid = true;
+    try {
+      for (const doi of ["10.1010/session-confirm-persistent", "10.1010/session-confirm-another"]) {
+        const { outcome } = yield* fetchAs(doi, () => false);
+        expect(outcome).toMatchObject({
+          state: "needs-you",
+          needed: { kind: "sign-in", accountId: university.accountId },
+        });
+        expect(session.checks).toBe(1);
+      }
+    } finally {
+      clearHolds();
+      session.valid = false;
+      session.checks = 0;
+    }
+  }),
+);
+
+it.effect("the verified retry's paywall supersedes the earlier picker", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    session.valid = true;
+    try {
+      const { outcome } = yield* fetchAs("10.1010/session-confirm-sale", () => false, undefined, [
+        { ...university, signIn: { state: "signed-in", at: "2026-01-01T00:00:00.000Z" } },
+      ]);
+      expect(outcome).toMatchObject({
+        state: "no-access",
+        message: expect.stringContaining("subscription"),
+      });
+    } finally {
+      clearHolds();
+      session.valid = false;
+      session.checks = 0;
+    }
+  }),
+);
+
+it.effect("a registered PDF asking for a human check pauses that profile at the publisher", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    try {
+      const { outcome } = yield* fetchAs("10.1010/registered-check-article-miss", () => false);
+      expect(outcome).toMatchObject({
+        state: "needs-you",
+        needed: { kind: "check", site: "check.example.org", profileId: "work" },
+      });
+    } finally {
+      clearHolds();
+    }
   }),
 );

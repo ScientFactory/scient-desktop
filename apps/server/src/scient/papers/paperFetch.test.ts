@@ -72,7 +72,10 @@ const fetchWith = (
   accounts: ReadonlyArray<AccountSummary> = [],
   url = "https://journal.example.org/article/1",
   options: Partial<
-    Pick<Parameters<typeof fetchFromPage>[0], "accept" | "university" | "admitSignIn">
+    Pick<
+      Parameters<typeof fetchFromPage>[0],
+      "accept" | "university" | "admitSignIn" | "verifiedRetry"
+    >
   > = {},
 ) => {
   const { broker, operations } = browser({ url, ...page });
@@ -230,6 +233,16 @@ it.effect(
       const held = yield* fetchWith({ login: true }, [university], undefined, options);
       expect(held.result).toMatchObject({ reason: "sign-in" });
       expect(attempts).toBe(2);
+      const passive = { university, admitSignIn: Effect.succeed(false), verifiedRetry: true };
+      const again = yield* fetchWith(
+        { login: true },
+        [university],
+        "https://example.edu/login",
+        passive,
+      );
+      expect(again.result).toMatchObject({ universityPrompt: university.accountId });
+      const publisher = yield* fetchWith({ login: true }, [university], undefined, passive);
+      expect(publisher.result).not.toHaveProperty("universityPrompt");
     }),
 );
 

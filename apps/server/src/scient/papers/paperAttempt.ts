@@ -299,7 +299,9 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
   const accounts = yield* AccountsService;
   const { accounts: known } = yield* accounts.snapshot;
   const article = paper.articleUrl ?? paper.landingUrl;
-  const site = publisherOf(article);
+  const publisher = publisherOf(article);
+  // APA's DOI landing address redirects to the same site that serves its PDFs.
+  const site = publisher === "doi.apa.org" ? "psycnet.apa.org" : publisher;
   const lane = laneFor(site);
   const fallback = yield* defaultPaperProfile;
   const resumeProfile = resume?.kind === "terms" ? resume.profileId : undefined;
@@ -416,6 +418,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
                 }),
               }
             : {}),
+          ...(retries.has(step) ? { verifiedRetry: true } : {}),
           ...(passive || retries.has(step) ? { admitSignIn: Effect.succeed(false) } : {}),
           ...(resume?.kind === "terms" && resume.profileId === profileId && resume.tabId
             ? { termsTabId: resume.tabId }
@@ -458,8 +461,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
             university &&
             met.universityPrompt === university.accountId &&
             signInTo.accountId === university.accountId &&
-            !met.signInBlock &&
-            signInTo.signIn?.state === "signed-in" &&
+            ["signed-in", "unknown"].includes(signInTo.signIn?.state ?? "unknown") &&
             !verified.has(university.accountId)
           ) {
             const accountId = university.accountId;
@@ -476,7 +478,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
               const retry = { ...step };
               retries.add(retry);
               steps.splice(steps.indexOf(step) + 1, 0, retry);
-              signInTo = undefined;
+              return { retry: true } as const;
             }
           }
           if (signInTo)
@@ -501,6 +503,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       if (turn.held.kind === "check" || turn.held.kind === "terms") checked = turn.held;
       continue;
     }
+    if ("retry" in turn) continue;
     if ("withdrawn" in turn) {
       if (step.account) usable.set(step.account.accountId, false);
       continue;
@@ -584,6 +587,29 @@ interface Tried {
   readonly site: string;
   readonly lane: Lane;
 }
+
+/** A missing link can be recovered. Leave checks and refusals to the publisher. */
+const canTryRegistered = ({ missed, checked }: Tried) => {
+  if (
+    checked ||
+    missed.some(
+      ({ result, signInTo }) =>
+        signInTo || ["terms", "bot-check", "refused"].includes(result.reason),
+    )
+  )
+    return false;
+  if (
+    missed.some(({ result }) => ["unclear", "not-a-paper", "institution"].includes(result.reason))
+  )
+    return true;
+  return (
+    missed.some(({ result }) => result.reason === "paywall") &&
+    !missed.some(
+      ({ account, result }) =>
+        account && (result.reason === "paywall" || result.reason === "preview"),
+    )
+  );
+};
 
 /** What the person is asked; it tells an agent the paper goes on by itself. */
 const waitsFor = (paper: Paper, needed: Needed, why: string) =>
@@ -730,19 +756,9 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       published: true,
       version: "published",
     } satisfies PaperOutcome;
-  let reached = requester.browser ? yield* tryRoutes(paper, requester, asked.needed) : undefined;
-  if (
-    reached?.tried &&
-    paper.doi &&
-    !reached.tried.checked &&
-    reached.tried.missed.some(({ result }) =>
-      ["unclear", "not-a-paper", "paywall", "preview", "institution"].includes(result.reason),
-    ) &&
-    reached.tried.missed.every(
-      ({ result, signInTo }) =>
-        !signInTo && !["terms", "bot-check", "refused"].includes(result.reason),
-    )
-  ) {
+  const primary = requester.browser ? yield* tryRoutes(paper, requester, asked.needed) : undefined;
+  let reached = primary;
+  if (primary?.tried && paper.doi && canTryRegistered(primary.tried)) {
     const pdf = yield* registeredPdf(paper.doi, paper.articleUrl ?? paper.landingUrl).pipe(
       lookups.withPermits(1),
     );

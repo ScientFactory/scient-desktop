@@ -121,6 +121,7 @@ export interface PageRequest {
   /** Who the sign-in on a page that asks for one is for. */
   readonly caller: Extract<SignInCaller, { kind: "paper" }>;
   readonly university?: AccountSummary;
+  readonly verifiedRetry?: boolean;
   readonly admitSignIn?: Effect.Effect<boolean, AccountsError, AccountsService>;
   readonly accept: (bytes: Uint8Array) => Effect.Effect<ReturnType<typeof pdfVerdict>>;
 }
@@ -332,13 +333,17 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         case "sign-in": {
           const asks = `${new URL(page.url).hostname} asks for a sign-in.`;
           if (signedIn) return stop("needs-sign-in", "sign-in", asks);
-          if (request.admitSignIn && !(yield* request.admitSignIn))
-            return stop("needs-sign-in", "sign-in", asks);
           const details = request.university && universityDetails(request.university.details);
           const expected =
             details && isUniversityPage(details, page.url)
               ? request.university?.accountId
               : undefined;
+          // Only another prompt at the university itself can hold the university.
+          if (request.admitSignIn && !(yield* request.admitSignIn))
+            return {
+              ...stop("needs-sign-in", "sign-in", asks),
+              ...(request.verifiedRetry && expected ? { universityPrompt: expected } : {}),
+            };
           const result = yield* guardedSignIn({
             page: { tabId: tab, url: page.url },
             profileId,

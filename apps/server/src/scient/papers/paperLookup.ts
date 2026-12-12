@@ -217,7 +217,12 @@ export const registeredPdf = Effect.fn("Papers.registeredPdf")(function* (
   article: string,
 ) {
   const http = yield* HttpClient.HttpClient;
-  const text = yield* getText(http, `https://api.crossref.org/works/${encodeURIComponent(doi)}`);
+  const contact = registryContactEmail();
+  const text = yield* getText(
+    http,
+    `https://api.crossref.org/works/${encodeURIComponent(doi)}`,
+    contact ? { mailto: Redacted.make(contact) } : {},
+  );
   const record = text && decodeLinks(text);
   if (
     !record ||
