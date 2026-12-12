@@ -354,6 +354,15 @@ it.effect(
       );
       yield* service.detail({ projectId: "p1" as ProjectId, repository: "acme/api", number: 2 });
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
+      // SCIENT-FORK:START — a named repository supplies the missing host.
+      assert.strictEqual(
+        (yield* service.addressedProject("p1" as ProjectId, "Acme/API"))?.workspaceRoot,
+        "/ws/api",
+      );
+      assert.notExists(
+        (yield* service.addressedProject("p1" as ProjectId, "acme/missing"))?.repositoryIdentity,
+      );
+      // SCIENT-FORK:END
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),

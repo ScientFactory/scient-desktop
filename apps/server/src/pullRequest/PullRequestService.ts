@@ -271,6 +271,7 @@ export class PullRequestService extends Context.Service<
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
+      repository?: string, // SCIENT-FORK: tracked repository named by the caller.
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
@@ -1433,12 +1434,24 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
-  const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
+  // SCIENT-FORK:START — only infer a named repository's host when unambiguous.
+  const addressedProject: PullRequestService["Service"]["addressedProject"] = (
+    projectId,
+    repository,
+  ) =>
     listWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
         // One of several tracked repositories is no default for a pull request named by number.
-        const own = supported.find((candidate) => candidate.project === root);
+        const named =
+          repository === undefined
+            ? []
+            : supported.filter(
+                (candidate) => candidate.repository.toLowerCase() === repository.toLowerCase(),
+              );
+        if (new Set(named.map((candidate) => candidate.host)).size > 1) return undefined;
+        const own = named[0] ?? supported.find((candidate) => candidate.project === root);
+        // SCIENT-FORK:END
         if (own === undefined) return root;
         const identity = own.project.repositoryIdentity;
         return identity == null || identity.provider === own.kind
