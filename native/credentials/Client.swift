@@ -19,19 +19,20 @@ public func request(_ op: Int32, _ account: UnsafePointer<CChar>, _ name: Unsafe
             connection.resume()
             session = connection
         }
-        var failed = false
+        var status: Int32 = 0
         var result: Data?
-        let proxy = session?.synchronousRemoteObjectProxyWithErrorHandler { _ in failed = true } as? VaultProtocol
+        let proxy = session?.synchronousRemoteObjectProxyWithErrorHandler { _ in status = -2 } as? VaultProtocol
         let input = bytes.map { Data(bytes: $0, count: Int(count)) } ?? Data()
-        proxy?.perform(op, account: String(cString: account), name: String(cString: name), data: input) { value, lost in
+        proxy?.perform(op, account: String(cString: account), name: String(cString: name), data: input) { value, code in
             result = value
-            failed = lost
+            status = code
         }
-        if failed {
+        if status == -2 {
             session?.invalidate()
             session = nil
             return -2
         }
+        if status < 0 { return status }
         guard let result, result.count <= Int(count) + 29 else { return -1 }
         result.copyBytes(to: output.assumingMemoryBound(to: UInt8.self), count: result.count)
         return Int32(result.count)

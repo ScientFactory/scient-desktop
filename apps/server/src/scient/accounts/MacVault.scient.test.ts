@@ -14,13 +14,13 @@ describe("desktop credential service", () => {
   });
 
   it.effect(
-    "opens the original Keychain sentinel without exporting a key and recovers after disconnect",
+    "opens a version 2 Keychain sentinel without exporting a key and recovers after disconnect",
     () =>
       Effect.gen(function* () {
         const { store, blobs } = memoryStore();
         const key = Redacted.make(new Uint8Array(32).fill(37));
         const check = yield* encryptBlob(key, "accounts-vault", Redacted.make(new Uint8Array()));
-        blobs.set("accounts-vault", Uint8Array.from([1, ...check]));
+        blobs.set("accounts-vault", Uint8Array.from([2, ...new Uint8Array(16), ...check]));
         let opens = 0;
         let connected = true;
         let silentOpens = 0;

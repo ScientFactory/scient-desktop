@@ -19,6 +19,7 @@ import {
   listSourceProfiles,
   sourcePathContext,
 } from "../../preview/BrowserImport/Sources.ts";
+import { authorizeBrowserImport } from "./browserConsent.ts";
 import { DesktopAccountsError } from "./errors.ts";
 
 export class BrowserPasswordsUnsupported extends Schema.TaggedError<BrowserPasswordsUnsupported>()(
@@ -139,7 +140,7 @@ const browserPasswordSource = Effect.fn("DesktopAccounts.browserPasswordSource")
 });
 
 export const readBrowserPasswords = Effect.fn("DesktopAccounts.readBrowserPasswords")(
-  function* (sourceId: BrowserImportSourceId, directory: string) {
+  function* (sourceId: BrowserImportSourceId, directory: string, automatic: boolean) {
     const { context, definition, root, database } = yield* browserPasswordSource(
       sourceId,
       directory,
@@ -147,6 +148,14 @@ export const readBrowserPasswords = Effect.fn("DesktopAccounts.readBrowserPasswo
     const fs = yield* FileSystem.FileSystem;
     if (!(yield* fs.exists(database)))
       return { content: "name,url,username,password,password_changed", skipped: 0 };
+    if (
+      context.platform === "darwin" &&
+      !(yield* authorizeBrowserImport(
+        { browser: definition.name, directory, kind: "saved passwords" },
+        automatic,
+      ))
+    )
+      return yield* new DesktopAccountsError({});
     const keys: ChromiumKeyMaterial = yield* context.platform === "win32"
       ? readWindowsKey(context.path.join(root, "Local State")).pipe(
           Effect.map((gcmV10) => ({ gcmV10 })),

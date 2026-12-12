@@ -1247,6 +1247,12 @@ export const AccountStoresStatus = Schema.Struct({
     credentialsHelper: Schema.optional(Schema.Boolean),
     /** Present only on the response to an explicit access test. */
     verified: Schema.optional(Schema.Boolean),
+    usesHelper: Schema.optional(Schema.Boolean),
+    developmentIdentity: Schema.optional(Schema.Boolean),
+    moveFailed: Schema.optional(Schema.Boolean),
+    keychainCheck: Schema.optional(
+      Schema.Literals(["verified", "missing", "interaction", "denied", "failed"]),
+    ),
   }),
   keychain: Schema.Struct({
     available: Schema.Boolean,

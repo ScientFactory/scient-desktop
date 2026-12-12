@@ -6,10 +6,12 @@ import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 /** Shown while the key that encrypts saved accounts sits in a plain file, not a keychain. */
 export function StoreKeyFileNotice({
   protection,
+  developmentIdentity,
 }: {
+  developmentIdentity?: boolean | undefined;
   protection: AccountsSnapshot["stores"]["scient"]["protection"];
 }) {
-  if (protection !== "file") return null;
+  if (protection !== "file" || developmentIdentity) return null;
   return (
     <Alert variant="warning" role="note">
       <TriangleAlertIcon aria-hidden />
@@ -18,8 +20,8 @@ export function StoreKeyFileNotice({
       </AlertTitle>
       <AlertDescription>
         <T>
-          No keychain was available when Accounts was set up, so the key that encrypts saved
-          passwords is kept in a plain file. Anyone who can read your user files can decrypt them.
+          Anyone who can read both the key file and the encrypted vault can read your saved
+          passwords.
         </T>
       </AlertDescription>
     </Alert>

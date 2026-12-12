@@ -26,8 +26,10 @@ const storeName = "macOS Keychain";
 export function MacKeychain({
   environmentId,
   store,
+  canWrite,
 }: {
   environmentId: EnvironmentId;
+  canWrite: boolean;
   store: AccountsSnapshot["stores"]["scient"];
 }) {
   const gt = useGT();
@@ -38,9 +40,15 @@ export function MacKeychain({
       <SettingsRow
         title={
           <StoreTitle
-            name={storeName}
+            name={keychain ? storeName : gt`Scient vault`}
             domain="apple.com"
-            status={keychain ? gt`Protects Scient Accounts` : gt`Vault uses a local file`}
+            status={
+              keychain
+                ? gt`Protects Scient Accounts`
+                : store.developmentIdentity
+                  ? gt`Development copy · private file`
+                  : gt`Vault uses a local file`
+            }
           />
         }
         control={
@@ -51,6 +59,7 @@ export function MacKeychain({
       />
       {open && (
         <KeychainDialog
+          canWrite={canWrite}
           environmentId={environmentId}
           store={store}
           onClose={() => setOpen(false)}
@@ -63,9 +72,11 @@ export function MacKeychain({
 function KeychainDialog({
   environmentId,
   store,
+  canWrite,
   onClose,
 }: {
   environmentId: EnvironmentId;
+  canWrite: boolean;
   store: AccountsSnapshot["stores"]["scient"];
   onClose: () => void;
 }) {
@@ -76,12 +87,22 @@ function KeychainDialog({
   const read = useAccountCommand(accountsState.readSnapshot, environmentId);
   const [test, setTest] = useState<"idle" | "checking" | "passed" | "failed">("idle");
   const keychain = store.protection === "keychain";
+  const [fresh, setFresh] = useState<typeof store.keychainCheck>();
+  const [moving, setMoving] = useState(false);
+  const move =
+    local && canWrite && store.credentialsHelper && store.usesHelper === false
+      ? window.desktopBridge?.accounts?.moveVaultToKeychain
+      : undefined;
   const check = async () => {
+    setFresh(undefined);
     setTest("checking");
     const result = await read({ omitExternalIdentities: true, verifyVault: true });
     const checked = result.ok ? result.value.stores.scient : undefined;
+    if (checked?.usesHelper && checked.verified && checked.protection === store.protection)
+      setFresh(checked.keychainCheck);
     setTest(
       checked?.verified &&
+        checked.usesHelper === store.usesHelper &&
         checked.protection === store.protection &&
         checked.credentialsHelper === store.credentialsHelper
         ? "passed"
@@ -97,14 +118,21 @@ function KeychainDialog({
     >
       <DialogPopup data-accounts-dialog>
         <DialogHeader>
-          <DialogTitle>{storeName}</DialogTitle>
+          <DialogTitle>{keychain ? storeName : <T>Scient vault</T>}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-3 text-sm">
             <p>
               {!keychain ? (
-                <T>This vault uses a private file. Testing it won’t request Keychain access.</T>
-              ) : store.credentialsHelper ? (
+                store.developmentIdentity ? (
+                  <T>
+                    This development copy keeps its key in a private file. Anyone with both files
+                    can read your saved passwords.
+                  </T>
+                ) : (
+                  <T>This vault uses a private file. Testing it won’t request Keychain access.</T>
+                )
+              ) : store.usesHelper ? (
                 <T>
                   Scient Credentials uses the Scient Accounts key to unlock this vault. It doesn’t
                   get access to your other Keychain items.
@@ -113,30 +141,55 @@ function KeychainDialog({
                 <T>Scient uses the Scient Accounts key in Keychain to unlock this vault.</T>
               )}
             </p>
-            {!keychain && store.credentialsHelper && (
+            {move && (
               <p>
-                <T>Scient Credentials is installed but unused by this vault.</T>
+                <T>
+                  Restart to protect this vault with a new Keychain key. Older backups keep their
+                  original protection.
+                </T>
               </p>
             )}
-            {store.credentialsHelper === false && (
-              <p>
-                <T>Scient Credentials is unavailable on the selected computer.</T>
+            {store.moveFailed && !store.usesHelper && (
+              <p role="alert">
+                <T>The move did not finish. Your original vault is still in use.</T>
               </p>
             )}
             {keychain && (
               <p className="text-muted-foreground">
-                <T>
-                  To revoke access, quit Scient. In Keychain Access, open Scient Accounts and remove
-                  the app from Access Control. Keep the key.
-                </T>
+                {store.usesHelper ? (
+                  <T>
+                    To revoke access, quit Scient and remove Scient Credentials from the item’s
+                    Access Control in Keychain Access. Keep the key.
+                  </T>
+                ) : (
+                  <T>
+                    To revoke access, quit Scient. In Keychain Access, open Scient Accounts and
+                    remove the app from Access Control. Keep the key.
+                  </T>
+                )}
               </p>
             )}
             {store.credentialsHelper !== undefined && (
               <div role="status">
                 {test === "passed" ? (
-                  <T>Verified access to the open vault.</T>
+                  fresh === "verified" ? (
+                    <T>The vault is open. Keychain allowed a fresh read without prompting.</T>
+                  ) : fresh === "interaction" ? (
+                    <T>The vault is open. Keychain needs approval for a new session.</T>
+                  ) : fresh === "missing" ? (
+                    <T>The vault is open, but its Keychain item is missing.</T>
+                  ) : fresh ? (
+                    <T>The vault is open, but Keychain access could not be verified.</T>
+                  ) : (
+                    <T>Verified access to the open vault.</T>
+                  )
                 ) : test === "failed" ? (
                   <T>Couldn’t verify access. Reopen Scient and try again.</T>
+                ) : store.usesHelper ? (
+                  <T>
+                    Check the open vault and try a fresh Keychain read without prompting. A future
+                    restart may still require approval.
+                  </T>
                 ) : (
                   <T>The test checks the open vault without reading any saved passwords.</T>
                 )}
@@ -146,7 +199,7 @@ function KeychainDialog({
         </DialogPanel>
         {(local || store.credentialsHelper !== undefined) && (
           <DialogFooter>
-            {local && (
+            {local && keychain && (
               <Button
                 variant="outline"
                 onClick={async () => {
@@ -164,8 +217,37 @@ function KeychainDialog({
               </Button>
             )}
             {store.credentialsHelper !== undefined && (
-              <Button disabled={test === "checking"} onClick={check}>
-                {test === "checking" ? <T>Checking…</T> : <T>Test access</T>}
+              <Button
+                variant={move ? "outline" : "default"}
+                disabled={moving || test === "checking"}
+                onClick={check}
+              >
+                {test === "checking" ? (
+                  <T>Checking…</T>
+                ) : store.usesHelper ? (
+                  <T>Check Keychain</T>
+                ) : (
+                  <T>Check open vault</T>
+                )}
+              </Button>
+            )}
+            {move && (
+              <Button
+                disabled={moving || test === "checking"}
+                onClick={async () => {
+                  setMoving(true);
+                  try {
+                    if (!(await move())) setMoving(false);
+                  } catch {
+                    setMoving(false);
+                    toastManager.add({
+                      type: "error",
+                      title: m(msg("Could not open the password store")),
+                    });
+                  }
+                }}
+              >
+                {keychain ? <T>Use Scient Credentials</T> : <T>Move to Keychain</T>}
               </Button>
             )}
           </DialogFooter>

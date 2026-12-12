@@ -33,6 +33,8 @@ import {
   stopBorrowing,
   seedDevIdentityHome,
   setupHomeCheckout,
+  manageDevTrust,
+  syncProtectedCheckout,
   vaultProtection,
 } from "./dev-identity.mjs";
 
@@ -80,7 +82,7 @@ const connectorEnvelope = (kind, material, connectorId = "con_test") => ({
   ).toString("base64"),
 });
 
-const PROTOCOL_LINE = "export const DEV_IDENTITY_PROTOCOL = 3;\n";
+const PROTOCOL_LINE = "export const DEV_IDENTITY_PROTOCOL = 4;\n";
 const noOpenFiles = () => [];
 const homeAt = (root) => ({ root, stateDir: NodePath.join(root, "scient-next-dev") });
 
@@ -2494,4 +2496,82 @@ describe("connector sign-ins never travel", () => {
     assert.equal(readMaterial(home.stateDir).session.grantId, "grant-home");
     assert.equal(connectorOf(home.stateDir).status, "connected");
   });
+});
+
+it("requires a current worktree grant and never stages a file key for protected copies", async () => {
+  const root = NodeFS.realpathSync(scratch());
+  const home = homeAt(NodePath.join(root, "home"));
+  linkHomeCheckout(root, home);
+  const checkout = NodePath.join(root, "candidate");
+  write(NodePath.join(checkout, ".git"), "");
+  write(NodePath.join(checkout, "scripts/dev-identity.mjs"), PROTOCOL_LINE);
+  const target = NodePath.join(checkout, ".scient-next", "scient-next-dev");
+  const secret = (state, name) => NodePath.join(state, "secrets", name + ".bin");
+  const sourceKey = NodeCrypto.randomBytes(32),
+    targetKey = NodeCrypto.randomBytes(32);
+  for (const [dir, key] of [
+    [home.stateDir, sourceKey],
+    [target, targetKey],
+  ]) {
+    write(
+      secret(dir, "accounts-vault"),
+      Buffer.concat([
+        Buffer.from([2]),
+        NodeCrypto.randomBytes(16),
+        encrypt(key, "accounts-vault", Buffer.alloc(0)),
+      ]),
+    );
+  }
+  const name = "accounts-value-" + NodeCrypto.randomUUID();
+  write(secret(home.stateDir, name), encrypt(sourceKey, name, Buffer.from("sample")));
+  const sentinel = NodeFS.readFileSync(secret(target, "accounts-vault"));
+  const approve = (action) =>
+    manageDevTrust({ home, checkout, action, authorize: async () => true });
+  let revoke = false;
+  const sync = () =>
+    syncProtectedCheckout({
+      home,
+      checkout,
+      exchange: async (_owner, req) => {
+        const transfer = Buffer.from(req.key, "base64");
+        const convert = (rows, from, to) =>
+          Object.fromEntries(
+            Object.entries(rows).map(([id, blob]) => [
+              id,
+              encrypt(to, id, decrypt(from, id, Buffer.from(blob, "base64"))).toString("base64"),
+            ]),
+          );
+        return {
+          load: {
+            source: convert(req.source, sourceKey, transfer),
+            target: convert(req.target, targetKey, transfer),
+          },
+          save: async (rows) => {
+            if (revoke) await approve("revoke");
+            return convert(rows, transfer, targetKey);
+          },
+          close() {},
+        };
+      },
+    });
+  await NodeAssert.rejects(sync, /approval/);
+  await approve("trust");
+  const result = await sync();
+  assert.equal(result.status, "imported", JSON.stringify(result));
+  assert.equal(
+    decrypt(targetKey, name, NodeFS.readFileSync(secret(target, name))).toString(),
+    "sample",
+  );
+  assert.isFalse(NodeFS.existsSync(secret(target, "accounts-master-key")));
+  assert.deepEqual(NodeFS.readFileSync(secret(target, "accounts-vault")), sentinel);
+  const marker = NodePath.join(target, DEV_IDENTITY_MARKER);
+  const first = readJson(marker);
+  assert.equal(first.sequence, 1);
+  write(marker, JSON.stringify({ ...first, sequence: 2 }));
+  await NodeAssert.rejects(sync, /Stale/);
+  write(marker, JSON.stringify(first));
+  revoke = true;
+  await NodeAssert.rejects(sync, /approval/);
+  await NodeAssert.rejects(sync, /approval/);
+  assert.deepEqual(readJson(marker), first);
 });

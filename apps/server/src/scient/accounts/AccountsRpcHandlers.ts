@@ -349,9 +349,17 @@ export const makeAccountsRpcHandlers = ({
           );
           if (!input.verifyVault) return result;
           const verified = yield* accounts.verifyVault;
+          const keychainCheck = accounts.probeVault ? yield* accounts.probeVault : undefined;
           return {
             ...result,
-            stores: { ...result.stores, scient: { ...result.stores.scient, verified } },
+            stores: {
+              ...result.stores,
+              scient: {
+                ...result.stores.scient,
+                verified,
+                ...(keychainCheck ? { keychainCheck } : {}),
+              },
+            },
           };
         }),
       ),

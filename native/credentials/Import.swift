@@ -7,6 +7,7 @@ import LocalAuthentication
 @main enum Import {
     struct Transfer: Codable {
         let account: String
+        let generation: Data?
         let key: Data
         let records: [String: Data]
     }
@@ -31,10 +32,13 @@ import LocalAuthentication
             let account = SHA256.hash(data: Data(home.utf8)).map { String(format: "%02x", $0) }.joined()
             // The caller may have a custom HOME. Never let it choose a different Keychain item.
             guard transfer.account == account else { exit(2) }
+            let generation = transfer.generation ?? Data()
+            guard transfer.generation == nil || generation.count == 16 else { exit(2) }
+            let item = SHA256.hash(data: Data(home.utf8) + generation).map { String(format: "%02x", $0) }.joined()
             let source: SymmetricKey
             do {
                 try await authorize()
-                source = try Vault.key(account: account, create: false)
+                source = try Vault.key(account: item, create: false)
             } catch {
                 exit(1)
             }

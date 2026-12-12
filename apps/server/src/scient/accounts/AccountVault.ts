@@ -1,4 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Native keyring and authenticated encryption stay at this boundary.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import { AccountsError } from "@t3tools/contracts";
@@ -6,13 +8,23 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { Context, Duration, Effect, Layer, Option, Queue, Redacted, Semaphore } from "effect";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../../config.ts";
-import { bundledMacVault, sessionLost, type OpenMacVault, type VaultCipher } from "./MacVault.ts";
+import {
+  keychainFailures,
+  bundledMacVault,
+  sessionLost,
+  type OpenMacVault,
+  type VaultCipher,
+} from "./MacVault.ts";
 import { ACCOUNTS_AWAIT_PERSON } from "./awaitPerson.ts";
 import { ClientActivityLeases, leasesLayer, someoneAtWindow } from "./clientLeases.ts";
 
 const requireKeyring = NodeModule.createRequire(import.meta.url);
 const unavailable = () =>
   new AccountsError({ reason: "unavailable", message: "Scient Accounts store is unavailable." });
+// Version 2 binds a distinct Keychain item to both this profile and a random generation.
+export const helperAccount = (directory: string, generation: Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(directory).update(generation).digest("hex");
+export type KeychainCheck = "verified" | "missing" | "interaction" | "denied" | "failed";
 const SENTINEL = "accounts-vault";
 const KEY_FILE = "accounts-master-key";
 /** How often a refused open looks for someone at a window: it opens within this of their lease. */
@@ -52,7 +64,7 @@ export const makeAccountKeychain = Effect.fn("AccountKeychain.make")(function* (
 
 const KEYCHAIN_SERVICE = "Scient Accounts";
 
-const nativeKeychain: Omit<AccountKeychain, "unattendedWaitsForPerson"> = {
+export const nativeKeychain: Omit<AccountKeychain, "unattendedWaitsForPerson"> = {
   read: Effect.fn("AccountKeychain.read")((account) =>
     Effect.tryPromise({
       try: async () => {
@@ -119,6 +131,10 @@ export class AccountVault extends Context.Service<
   {
     readonly protection: Effect.Effect<"keychain" | "file", AccountsError>;
     readonly credentialsHelper: boolean;
+    readonly usesHelper: () => boolean;
+    readonly probe?: Effect.Effect<KeychainCheck | undefined>;
+    readonly developmentIdentity?: boolean;
+    readonly moveFailed?: boolean;
     readonly verify: Effect.Effect<boolean>;
     /** Opens a vault set up before for unattended work; false when that needs the person. */
     readonly openWithoutPrompt: Effect.Effect<boolean, AccountsError>;
@@ -147,10 +163,11 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
   store: ServerSecretStore["Service"],
   stateDirectory: string,
   keychain: AccountKeychain,
+  info: { developmentIdentity?: boolean; moveFailed?: boolean } = {},
 ) {
   const account = NodeCrypto.createHash("sha256").update(stateDirectory).digest("hex");
   const lock = yield* Semaphore.make(1);
-  type Opened = VaultCipher & { protection: "keychain" | "file" };
+  type Opened = VaultCipher & { native?: boolean; protection: "keychain" | "file" };
   let loaded: Opened | undefined;
   const localCipher = (
     key: Redacted.Redacted<Uint8Array>,
@@ -189,11 +206,14 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
       const protection = existing
         ? sentinel.value[0] === 0
           ? "file"
-          : sentinel.value[0] === 1
+          : sentinel.value[0] === 1 || (sentinel.value[0] === 2 && sentinel.value.length === 46)
             ? "keychain"
             : undefined
         : undefined;
       if (existing && protection === undefined) return yield* unavailable();
+      if (existing && sentinel.value[0] === 2 && (!keychain.openNative || Option.isSome(file)))
+        return yield* unavailable();
+      if (!existing && keychain.openNative && Option.isSome(file)) return yield* unavailable();
       let key: Uint8Array;
       let selected: "file" | "keychain";
       if (protection === "file" || (!existing && Option.isSome(file))) {
@@ -210,23 +230,27 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
             message: ACCOUNTS_AWAIT_PERSON,
           });
         }
-        if (keychain.openNative) {
+        if (keychain.openNative && (!existing || sentinel.value[0] === 2)) {
           if (!existing) {
             for (const name of ["accounts-state", "accounts-activity"]) {
               if (Option.isSome(yield* store.get(name).pipe(Effect.mapError(unavailable))))
                 return yield* unavailable();
             }
           }
-          const cipher = yield* keychain.openNative(account, !existing);
+          const generation = existing ? sentinel.value.subarray(1, 17) : NodeCrypto.randomBytes(16);
+          const cipher = yield* keychain.openNative(
+            helperAccount(stateDirectory, generation),
+            !existing,
+          );
           if (existing) {
-            yield* cipher.decrypt(SENTINEL, sentinel.value.subarray(1));
+            yield* cipher.decrypt(SENTINEL, sentinel.value.subarray(17));
           } else {
             const check = yield* cipher.encrypt(SENTINEL, Redacted.make(new Uint8Array()));
             yield* store
-              .create(SENTINEL, Uint8Array.from([1, ...check]))
+              .create(SENTINEL, Uint8Array.from([2, ...generation, ...check]))
               .pipe(Effect.mapError(unavailable));
           }
-          loaded = { ...cipher, protection: "keychain" };
+          loaded = { ...cipher, native: true, protection: "keychain" };
           return loaded;
         }
         const read = yield* keychain.read(account).pipe(Effect.result);
@@ -274,11 +298,14 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
   // This can reopen only an existing store, without UI. Always authenticate
   // its sentinel before using the key, including after launchd retires XPC.
   const resumeNative = Effect.fn("AccountVault.resumeNative")(function* (sentinel: Uint8Array) {
-    if (!keychain.openNative || sentinel[0] !== 1) return false;
-    const resumed = yield* keychain.openNative(account, false, true).pipe(Effect.option);
+    if (!keychain.openNative || sentinel[0] !== 2 || sentinel.length !== 46) return false;
+    if (Option.isSome(yield* store.get(KEY_FILE).pipe(Effect.mapError(unavailable)))) return false;
+    const resumed = yield* keychain
+      .openNative(helperAccount(stateDirectory, sentinel.subarray(1, 17)), false, true)
+      .pipe(Effect.option);
     if (Option.isNone(resumed)) return false;
-    yield* resumed.value.decrypt(SENTINEL, sentinel.subarray(1));
-    loaded = { ...resumed.value, protection: "keychain" };
+    yield* resumed.value.decrypt(SENTINEL, sentinel.subarray(17));
+    loaded = { ...resumed.value, native: true, protection: "keychain" };
     return true;
   });
   // Unattended work opens only a vault set up before; a keychain-protected one only when the
@@ -300,9 +327,10 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
                 if (Option.isNone(file)) return yield* unavailable();
                 key = file.value;
                 protection = "file";
+              } else if (sentinel.value[0] === 2) {
+                return yield* resumeNative(sentinel.value);
               } else if (sentinel.value[0] === 1) {
                 if (keychain.unattendedWaitsForPerson) return false;
-                if (keychain.openNative) return yield* resumeNative(sentinel.value);
                 const read = yield* keychain.read(account);
                 if (read === null) return yield* unavailable();
                 key = Buffer.from(Redacted.value(read), "base64");
@@ -327,7 +355,7 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
     const session = yield* load;
     const result = yield* operation(session).pipe(Effect.result);
     if (result._tag === "Success") return result.success;
-    if (result.failure !== sessionLost || !keychain.openNative || session.protection !== "keychain")
+    if (result.failure !== sessionLost || !keychain.openNative || !session.native)
       return yield* result.failure;
     const next = yield* lock.withPermits(1)(
       Effect.gen(function* () {
@@ -349,13 +377,31 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
   });
   return AccountVault.of({
     protection: load.pipe(Effect.map((value) => value.protection)),
+    ...info,
     credentialsHelper: keychain.openNative !== undefined,
+    usesHelper: () => loaded?.native === true,
+    probe: Effect.gen(function* () {
+      const current = loaded;
+      if (!current?.native || !current.probe) return undefined;
+      const check = yield* store.get(SENTINEL).pipe(Effect.option);
+      if (Option.isNone(check) || Option.isNone(check.value) || check.value.value[0] !== 2)
+        return "failed" as const;
+      const r = yield* current.probe(check.value.value.subarray(17)).pipe(Effect.result);
+      if (r._tag === "Success") return "verified" as const;
+      if (r.failure === keychainFailures.missing) return "missing" as const;
+      if (r.failure === keychainFailures.interaction) return "interaction" as const;
+      if (r.failure === keychainFailures.denied) return "denied" as const;
+      return "failed" as const;
+    }),
     // Check only the existing sentinel. Never create a vault or look up a user's password for a test.
     verify: Effect.gen(function* () {
       const sentinel = yield* store.get(SENTINEL);
       if (!loaded || Option.isNone(sentinel)) return false;
-      if (sentinel.value[0] !== (loaded.protection === "file" ? 0 : 1)) return false;
-      yield* useSession((session) => session.decrypt(SENTINEL, sentinel.value.subarray(1)));
+      if (sentinel.value[0] !== (loaded.native ? 2 : loaded.protection === "file" ? 0 : 1))
+        return false;
+      yield* useSession((session) =>
+        session.decrypt(SENTINEL, sentinel.value.subarray(session.native ? 17 : 1)),
+      );
       return true;
     }).pipe(Effect.orElseSucceed(() => false)),
     openWithoutPrompt,
@@ -375,11 +421,15 @@ export const layerWith = (keychain: Effect.Effect<AccountKeychain, never, Server
   Layer.effect(
     AccountVault,
     Effect.gen(function* () {
-      return yield* makeAccountVault(
-        yield* ServerSecretStore,
-        (yield* ServerConfig).stateDir,
-        yield* keychain,
-      );
+      const config = yield* ServerConfig;
+      const state = config.stateDir;
+      return yield* makeAccountVault(yield* ServerSecretStore, state, yield* keychain, {
+        developmentIdentity:
+          config.devUrl !== undefined &&
+          (NodeFS.existsSync(NodePath.join(state, "dev-identity.json")) ||
+            NodeFS.existsSync(NodePath.join(state, "..", "dev-identity-home.json"))),
+        moveFailed: NodeFS.existsSync(NodePath.join(state, ".move-accounts-failed")),
+      });
     }),
   ).pipe(Layer.provide(leasesLayer));
 

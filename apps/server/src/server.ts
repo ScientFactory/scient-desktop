@@ -326,6 +326,7 @@ import { paperQueueRecoveryLayer } from "./scient/papers/PaperQueueRecovery.ts";
 import { accountRenewalLayer } from "./scient/accounts/renewal.ts";
 import { taskResumeLayer } from "./scient/accounts/taskResume.ts";
 import { libraryMovePassLayer } from "./scient/sources/LibraryMovePass.ts";
+import { finishVaultMoveAtStart } from "./scient/accounts/VaultMigration.ts";
 import { finishLibraryRestoreAtStart } from "./scient/sources/LibraryRestoreRuns.ts";
 // SCIENT-FORK:START — generated-image temp files a crash left behind.
 import { generatedImageTempSweepLayer } from "./generatedImageAttachments.ts";
@@ -1282,7 +1283,8 @@ const layerMakeServer = Layer.unwrap(
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home.
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
-    // SCIENT-FORK:START — a Library backup that waits to be restored takes the Library's place now, while nothing else can touch it.
+    // SCIENT-FORK:START — recover the Accounts vault and Library under exclusive server ownership.
+    yield* finishVaultMoveAtStart();
     yield* finishLibraryRestoreAtStart(config.stateDir);
     // SCIENT-FORK:END
     const activation = yield* Deferred.make<void>();

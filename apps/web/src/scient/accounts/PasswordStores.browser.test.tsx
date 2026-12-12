@@ -43,7 +43,7 @@ function fixture(scient: AccountsSnapshot["stores"]["scient"], environment = "sy
   );
 }
 const button = (name: string) => page.getByRole("button", { name, exact: true });
-const native = { protection: "keychain", credentialsHelper: true } as const;
+const native = { protection: "keychain", credentialsHelper: true, usesHelper: true } as const;
 it("checks the selected vault only on request, never treats a stale response as success", async () => {
   vi.stubGlobal("desktopBridge", { openExternal: test.external });
   const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
@@ -57,11 +57,11 @@ it("checks the selected vault only on request, never treats a stale response as 
       ok: true,
       value: { stores: { scient: { ...native, verified: true } } },
     });
-    await button("Test access").click();
+    await button("Check Keychain").click();
     expect(test.read).toHaveBeenCalledWith({ verifyVault: true, omitExternalIdentities: true });
     await expect.element(page.getByText("Verified access to the open vault.")).toBeVisible();
     test.read.mockResolvedValueOnce({ ok: true, value: { stores: { scient: native } } });
-    await button("Test access").click();
+    await button("Check Keychain").click();
     await expect.element(page.getByText(/Couldn’t verify/)).toBeVisible();
     await screen.rerender(fixture({ protection: "file", credentialsHelper: true }, "remote"));
     await button("Manage").click();
@@ -70,7 +70,50 @@ it("checks the selected vault only on request, never treats a stale response as 
     await expect.element(page.getByText(/Couldn’t verify/)).not.toBeInTheDocument();
     await screen.rerender(fixture({ protection: "keychain" }, "remote"));
     await button("Manage").click();
-    await expect.element(button("Test access")).not.toBeInTheDocument();
+    await expect.element(button("Check Keychain")).not.toBeInTheDocument();
+    await expect.element(button("Check open vault")).not.toBeInTheDocument();
+  } finally {
+    platform.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+it("distinguishes checking a private file, moving it, and silently probing Keychain", async () => {
+  const move = vi.fn().mockResolvedValue(false);
+  vi.stubGlobal("desktopBridge", {
+    openExternal: test.external,
+    accounts: { moveVaultToKeychain: move },
+  });
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  try {
+    const file = {
+      protection: "file",
+      usesHelper: false,
+      credentialsHelper: true,
+      developmentIdentity: true,
+    } as const;
+    await using screen = await render(fixture(file));
+    await button("Manage").click();
+    await expect.element(button("Open Keychain Access")).not.toBeInTheDocument();
+    test.read.mockResolvedValueOnce({
+      ok: true,
+      value: { stores: { scient: { ...file, verified: true } } },
+    });
+    await button("Check open vault").click();
+    await expect.element(page.getByText("Verified access to the open vault.")).toBeVisible();
+    expect(move).not.toHaveBeenCalled();
+    await button("Move to Keychain").click();
+    expect(move).toHaveBeenCalledTimes(1);
+    await screen.rerender(fixture(native));
+    await button("Manage").click();
+    test.read.mockResolvedValueOnce({
+      ok: true,
+      value: { stores: { scient: { ...native, verified: true, keychainCheck: "interaction" } } },
+    });
+    await button("Check Keychain").click();
+    await expect.element(page.getByText(/needs approval for a new session/)).toBeVisible();
+    await screen.rerender(fixture(file, "remote"));
+    await button("Manage").click();
+    await expect.element(button("Move to Keychain")).not.toBeInTheDocument();
   } finally {
     platform.mockRestore();
     vi.unstubAllGlobals();

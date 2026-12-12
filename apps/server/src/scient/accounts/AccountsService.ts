@@ -485,6 +485,9 @@ export interface AccountsServiceShape {
   readonly migrateCustomModelKeys?: Effect.Effect<void>;
   readonly snapshot: Effect.Effect<AccountsSnapshot, AccountsError>;
   readonly verifyVault: Effect.Effect<boolean>;
+  readonly probeVault?:
+    | Effect.Effect<import("./AccountVault.ts").KeychainCheck | undefined>
+    | undefined;
   /** The API-key rows as the snapshot lists them, without its reads of other services. */
   readonly apiKeys: Effect.Effect<ReadonlyArray<AccountSummary>, AccountsError>;
   readonly externalIdentities: Effect.Effect<AccountsExternalIdentitiesResult, AccountsError>;

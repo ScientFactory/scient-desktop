@@ -2,7 +2,19 @@ import CryptoKit
 import Foundation
 import Security
 
-enum VaultFailure: Error { case invalid, unavailable, missing }
+enum VaultFailure: Int32, Error {
+    case invalid = -1, unavailable = -3, missing = -4, interaction = -5, denied = -6, duplicate = -7
+    static func check(_ status: OSStatus) throws {
+        switch status {
+        case errSecSuccess: return
+        case errSecItemNotFound: throw VaultFailure.missing
+        case errSecInteractionNotAllowed: throw VaultFailure.interaction
+        case errSecAuthFailed, errSecUserCanceled: throw VaultFailure.denied
+        case errSecDuplicateItem: throw VaultFailure.duplicate
+        default: throw VaultFailure.unavailable
+        }
+    }
+}
 
 enum Vault {
     // Matches AccountVault.ts, including the record name as authenticated data.
@@ -31,13 +43,21 @@ enum Vault {
         lookup[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(lookup as CFDictionary, &result)
-        if status == errSecItemNotFound { throw VaultFailure.missing }
+        try VaultFailure.check(status)
         guard status == errSecSuccess, let data = result as? Data else { throw VaultFailure.unavailable }
         return data
     }
 
-    static func key(account: String, create: Bool, silent: Bool = false) throws -> SymmetricKey {
-        var query = item("Scient Accounts", account)
+    static func key(account: String, create: Bool, silent: Bool = false,
+                    development: Bool = false) throws -> SymmetricKey {
+        var query = item(development ? "Scient Accounts (Development)" : "Scient Accounts", account)
+        if create {
+            guard !silent else { throw VaultFailure.invalid }
+            let key = SymmetricKey(size: .bits256)
+            query[kSecValueData as String] = key.withUnsafeBytes { Data($0).base64EncodedData() }
+            try VaultFailure.check(SecItemAdd(query as CFDictionary, nil))
+            return key
+        }
         if silent {
             guard !create else { throw VaultFailure.invalid }
             // This is a login Keychain item. Disable UI for the legacy API as
@@ -48,17 +68,9 @@ enum Vault {
             }
         }
         defer { if silent { SecKeychainSetUserInteractionAllowed(true) } }
-        do {
-            guard let bytes = Data(base64Encoded: try read(query)), bytes.count == 32 else {
-                throw VaultFailure.invalid
-            }
-            return SymmetricKey(data: bytes)
-        } catch VaultFailure.missing where create {
-            let key = SymmetricKey(size: .bits256)
-            query[kSecValueData as String] = key.withUnsafeBytes { Data($0).base64EncodedData() }
-            // Add only. A race, a denial or a malformed item must never replace a key.
-            guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw VaultFailure.unavailable }
-            return key
+        guard let bytes = Data(base64Encoded: try read(query)), bytes.count == 32 else {
+            throw VaultFailure.invalid
         }
+        return SymmetricKey(data: bytes)
     }
 }

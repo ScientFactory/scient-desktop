@@ -80,6 +80,7 @@ export function makeDesktopAccountsBridge(
     },
     browserConnection: (sourceId) => ipc.invoke(Channels.BROWSER_CONNECTION, sourceId),
     openFullDiskAccess: () => ipc.invoke(Channels.OPEN_FULL_DISK_ACCESS),
+    moveVaultToKeychain: () => ipc.invoke(Channels.MOVE_VAULT),
     relaunch: () => ipc.invoke(Channels.RELAUNCH),
     chromeSignInBrowser: () => ipc.invoke(Channels.CHROME_SIGN_IN_BROWSER),
     chromeSignIn: (input) => ipc.invoke(Channels.CHROME_SIGN_IN, input),

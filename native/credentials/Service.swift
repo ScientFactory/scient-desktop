@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import AppKit
+import LocalAuthentication
 
 // One key per connection, forgotten when the server exits. No operation returns
 // the key, accepts a Keychain service name, or chooses another app's identity.
@@ -9,36 +10,50 @@ final class Session: NSObject, VaultProtocol {
     private let queue = DispatchQueue(label: "scient.credentials.vault")
 
     func perform(_ operation: Int32, account: String, name: String, data: Data,
-                 reply: @escaping (Data?, Bool) -> Void) {
+                 reply: @escaping (Data?, Int32) -> Void) {
         queue.async {
             do {
                 guard account.count == 64, account.allSatisfy({ $0.isHexDigit }) else { throw VaultFailure.invalid }
-                if operation == 0 || operation == 1 || operation == 4 {
-                    if Identity.client != "com.scientfactory.scient" {
-                        let installed = FileManager.default.homeDirectoryForCurrentUser
-                            .appendingPathComponent(".scient-next/userdata").path
-                        let protected = SHA256.hash(data: Data(installed.utf8)).map { String(format: "%02x", $0) }.joined()
-                        guard account.lowercased() != protected else { throw VaultFailure.invalid }
+                let development = Identity.client != "com.scientfactory.scient"
+                if operation == 5 {
+                    // Always read the item again, even if this process still has an open session.
+                    let fresh = try Vault.key(account: account, create: false, silent: true, development: development)
+                    let check = try Vault.transform(data, named: "accounts-vault", with: fresh, encrypt: false)
+                    guard check.isEmpty else { throw VaultFailure.invalid }
+                    reply(Data(), 0)
+                    return
+                }
+                if operation == 6 {
+                    let context = LAContext()
+                    context.evaluatePolicy(.deviceOwnerAuthentication,
+                        localizedReason: "Move this Scient vault to a new Keychain key") { allowed, _ in
+                        reply(allowed ? Data() : nil, allowed ? 0 : VaultFailure.denied.rawValue)
+                        context.invalidate()
                     }
+                    return
+                }
+                if operation == 0 || operation == 1 || operation == 4 {
                     if let (owner, _) = self.opened {
-                        guard owner == account else { throw VaultFailure.invalid }
-                        reply(Data(), false)
+                        guard operation != 1, owner == account else { throw VaultFailure.invalid }
+                        reply(Data(), 0)
                         return
                     }
-                    let key = try Vault.key(account: account, create: operation == 1, silent: operation == 4)
+                    let key = try Vault.key(account: account, create: operation == 1, silent: operation == 4, development: development)
                     self.opened = (account, key)
-                    reply(Data(), false)
+                    reply(Data(), 0)
                     return
                 }
                 guard let (owner, key) = self.opened else {
-                    reply(nil, true)
+                    reply(nil, -2)
                     return
                 }
                 guard account == owner,
                       operation == 2 || operation == 3 else { throw VaultFailure.invalid }
-                reply(try Vault.transform(data, named: name, with: key, encrypt: operation == 2), false)
+                reply(try Vault.transform(data, named: name, with: key, encrypt: operation == 2), 0)
+            } catch let failure as VaultFailure {
+                reply(nil, failure.rawValue)
             } catch {
-                reply(nil, false)
+                reply(nil, VaultFailure.invalid.rawValue)
             }
         }
     }

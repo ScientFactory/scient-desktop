@@ -3,7 +3,7 @@ import Security
 
 @objc(ScientVaultProtocol) protocol VaultProtocol {
     func perform(_ operation: Int32, account: String, name: String, data: Data,
-                 reply: @escaping (Data?, Bool) -> Void)
+                 reply: @escaping (Data?, Int32) -> Void)
 }
 
 // Require the other end's signing team AND the specific binary identifier. Never

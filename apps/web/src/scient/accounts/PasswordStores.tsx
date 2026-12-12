@@ -126,8 +126,10 @@ export function PasswordStores({
             environmentId,
             snapshot.stores.scient.protection,
             snapshot.stores.scient.credentialsHelper,
+            snapshot.stores.scient.usesHelper,
           ])}
           environmentId={environmentId}
+          canWrite={canWrite}
           store={snapshot.stores.scient}
         />
       ) : (

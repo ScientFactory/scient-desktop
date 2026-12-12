@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Local restart request binds the vault marker to a native confirmation.
 import {
   AccountPageOffer,
   AccountSetupPage,
@@ -11,6 +12,8 @@ import {
   type DesktopCapturedSignIn,
 } from "@t3tools/contracts";
 import * as Electron from "electron";
+import * as NodeFS from "node:fs";
+import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -832,7 +835,7 @@ export const importBrowserPasswordsHere = Effect.fn("DesktopAccounts.importBrows
     const decoded = decodePasswordSource(raw);
     if (Option.isNone(decoded)) return null;
     const { sourceId, directory, profileId, refresh, operationId } = decoded.value;
-    const csv = yield* readBrowserPasswords(sourceId, directory).pipe(
+    const csv = yield* readBrowserPasswords(sourceId, directory, operationId !== undefined).pipe(
       Effect.orElseSucceed(() => null),
     );
     if (!csv) return null;
@@ -881,6 +884,48 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   yield* ipc.handle({ channel: Channels.BROWSER_CONNECTION, handler: browserConnection });
   yield* ipc.handle({ channel: Channels.OPEN_FULL_DISK_ACCESS, handler: openFullDiskAccess });
   yield* ipc.handle({ channel: Channels.RELAUNCH, handler: relaunch });
+  yield* ipc.handle({
+    channel: Channels.MOVE_VAULT,
+    handler: Effect.fn("DesktopAccounts.moveVault")(function* (
+      _raw: unknown,
+      event?: AccountsInvokeEvent,
+    ) {
+      if (!(yield* appWindowSender(event)) || (yield* HostProcess.Platform) !== "darwin")
+        return false;
+      const owner = Electron.BrowserWindow.getFocusedWindow();
+      if (!owner || owner.webContents.id !== event?.sender.id) return false;
+      const file = environment.path.join(environment.stateDir, "secrets", "accounts-vault.bin");
+      const request = environment.path.join(environment.stateDir, ".move-accounts-request");
+      const now = yield* Clock.currentTimeMillis;
+      const accepted = yield* Effect.tryPromise({
+        try: async () => {
+          const marker = NodeFS.readFileSync(file);
+          if (marker.length !== 30 || (marker[0] !== 0 && marker[0] !== 1)) return false;
+          const answer = await Electron.dialog.showMessageBox(owner, {
+            type: "question",
+            message: "Restart Scient and move this vault to Keychain?",
+            detail:
+              "Your Mac will ask you to confirm. Scient will verify the new copy before replacing the old one. Older backups keep their original protection. Older versions of Scient cannot open the new vault.",
+            buttons: ["Cancel", "Restart and move"],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (answer.response !== 1 || owner.isDestroyed()) return false;
+          const hash = NodeCrypto.createHash("sha256").update(marker).digest("hex");
+          NodeFS.writeFileSync(request, String(now + 120000) + " " + hash, {
+            mode: 0o600,
+            flag: "wx",
+            flush: true,
+          });
+          return true;
+        },
+        catch: () => false,
+      }).pipe(Effect.orElseSucceed(() => false));
+      if (!accepted) return false;
+      yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("accounts-keychain");
+      return true;
+    }),
+  });
   yield* ipc.handle({ channel: Channels.SIGNED_IN_SITES, handler: signedInSites });
   yield* ipc.handle({ channel: Channels.COOKIE_METADATA, handler: cookieMetadata });
   yield* ipc.handle({ channel: Channels.GOOGLE_SESSIONS, handler: googleSessions });

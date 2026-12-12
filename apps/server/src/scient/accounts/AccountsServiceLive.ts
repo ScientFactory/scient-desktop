@@ -1318,8 +1318,17 @@ export const layer = Layer.effect(
         ...(state.keyLinks ? { keyLinks: state.keyLinks } : {}),
         ...(state.detachedKeyLinks ? { detachedKeyLinks: state.detachedKeyLinks } : {}),
         stores: {
-          scient: { protection, credentialsHelper: vault.credentialsHelper },
-          keychain: { available: protection === "keychain", platform: sources.platform },
+          scient: {
+            protection,
+            credentialsHelper: vault.credentialsHelper,
+            usesHelper: vault.usesHelper(),
+            ...(vault.developmentIdentity ? { developmentIdentity: true } : {}),
+            ...(vault.moveFailed ? { moveFailed: true } : {}),
+          },
+          keychain: {
+            available: vault.credentialsHelper || protection === "keychain",
+            platform: sources.platform,
+          },
           onePassword: state.onePasswordStatus,
           cli: cliStores.statuses(),
         },
@@ -5449,6 +5458,7 @@ export const layer = Layer.effect(
       ),
       snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
       verifyVault: vault.verify,
+      probeVault: vault.probe,
       apiKeys: locked(
         Effect.sync(() =>
           state.accounts.flatMap(({ summary }) =>

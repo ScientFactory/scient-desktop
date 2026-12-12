@@ -1822,7 +1822,10 @@ function AccountsContent({
       />
       <RemovedBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
       <ProfileChangesBand environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
-      <StoreKeyFileNotice protection={snapshot.stores.scient.protection} />
+      <StoreKeyFileNotice
+        protection={snapshot.stores.scient.protection}
+        developmentIdentity={snapshot.stores.scient.developmentIdentity}
+      />
       <SettingsSection
         id="accounts-list"
         title={gt`Accounts`}

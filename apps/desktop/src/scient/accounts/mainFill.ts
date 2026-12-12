@@ -302,6 +302,7 @@ export const fillMain = Effect.fn("DesktopAccounts.fillMain")(function* (
           targetProfileId: BrowserProfileId.make("scient-import-staging"),
         },
         scope,
+        automatic: operationId !== undefined,
         persistent: false,
       }),
     undefined,

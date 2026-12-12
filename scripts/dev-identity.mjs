@@ -4,7 +4,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -12,7 +11,7 @@ import * as NodeURL from "node:url";
 
 export const DEV_IDENTITY_ENV = "SCIENT_DEV_IDENTITY";
 /** Bumped whenever the lock, journal or vault handling changes; home and seed must agree. */
-export const DEV_IDENTITY_PROTOCOL = 3;
+export const DEV_IDENTITY_PROTOCOL = 4;
 export const DEV_IDENTITY_MARKER = "dev-identity.json";
 const JOURNAL = "dev-identity-journal.json";
 const HOME_RECORD = "dev-identity-home.json";
@@ -371,6 +370,7 @@ export function vaultProtection(stateDir) {
   const secrets = NodePath.join(stateDir, "secrets");
   const sentinel = readBytes(NodePath.join(secrets, `${VAULT_SENTINEL}.bin`));
   if (sentinel === undefined) return "none";
+  if (sentinel[0] === 2 && sentinel.length === 46) return "helper";
   if (sentinel[0] === 1) return "keychain";
   return sentinel[0] === 0 && exists(NodePath.join(secrets, `${VAULT_KEY_FILE}.bin`))
     ? "file"
@@ -486,7 +486,7 @@ export function makePortableVault() {
  */
 export function ensurePortableVault(stateDir) {
   const protection = vaultProtection(stateDir);
-  if (protection === "file" || protection === "keychain") return false;
+  if (protection === "file" || protection === "keychain" || protection === "helper") return false;
   let target;
   try {
     target = readTargetVault(stateDir);
@@ -601,7 +601,7 @@ const grantOwnerOf = (envelope) => {
  * The target's own connector sign-ins, which a copy keeps: a grant the target's server recorded
  * as its own, under a key that opens it. A copied grant names the app it came from.
  */
-function ownOAuthGrants({ targetStateDir, targetKey, capture }) {
+function ownOAuthGrants({ targetStateDir, targetKey, capture, targetRecords }) {
   const owned = new Map();
   const environmentId = readEnvironmentId(targetStateDir);
   if (targetKey === undefined || environmentId === undefined) return owned;
@@ -615,7 +615,8 @@ function ownOAuthGrants({ targetStateDir, targetKey, capture }) {
     if (typeof ref !== "string" || source === undefined || source.url !== connector.url) continue;
     const name = `${ref}.bin`;
     if (!CONNECTOR_RECORD.test(name)) continue;
-    const bytes = readBytes(NodePath.join(targetStateDir, "secrets", name));
+    const bytes =
+      targetRecords?.get(name) ?? readBytes(NodePath.join(targetStateDir, "secrets", name));
     if (bytes === undefined) continue;
     if (grantOwnerOf(readConnectorEnvelope(name, bytes, targetKey)) !== environmentId) continue;
     owned.set(connector.connectorId, { name, connector });
@@ -944,6 +945,7 @@ function readTargetVault(stateDir, { replaced = () => false } = {}) {
   const secrets = NodePath.join(stateDir, "secrets");
   const ownData = vaultSealedNames(secrets).some((name) => !replaced(name));
   const protection = vaultProtection(stateDir);
+  if (protection === "helper") throw new TargetVaultError("its vault needs a protected sync");
   const key = readBytes(NodePath.join(secrets, `${VAULT_KEY_FILE}.bin`));
   if (protection === "file" || (protection === "none" && key !== undefined)) {
     try {
@@ -1023,14 +1025,17 @@ export function captureIdentity(
         // Keep the native transfer allowlist just as narrow if new sealed families appear.
         const sealed = bytes[0] === SEALED && name.startsWith("custom-model-");
         if (!sentinel && !sealed && !(VAULT_RECORD.test(name) && bytes[0] === 1)) continue;
-        const prefix = sentinel || sealed ? 1 : 0;
+        const prefix = sentinel && bytes[0] === 2 ? 17 : sentinel || sealed ? 1 : 0;
         records[name] = bytes.subarray(prefix).toString("base64");
-        prefixes.set(name, bytes.subarray(0, prefix));
+        prefixes.set(name, sentinel ? Buffer.from([0]) : bytes.subarray(0, prefix));
       }
       const moved = transfer(
         records,
         vaultKey,
         NodeCrypto.createHash("sha256").update(stateDir).digest("hex"),
+        secrets.get("accounts-vault.bin")?.[0] === 2
+          ? secrets.get("accounts-vault.bin").subarray(1, 17)
+          : undefined,
       );
       for (const [name, prefix] of prefixes) {
         if (typeof moved[name] !== "string") throw new Error("Incomplete Accounts transfer.");
@@ -1787,9 +1792,25 @@ function lastCopied(stateDir) {
 }
 
 /** The copy itself, run under the app's copy lock. */
-async function copyIdentity({ targetStateDir, home, environment, now }) {
+async function copyIdentity({ targetStateDir, home, environment, now, approved }) {
+  if (
+    exists(NodePath.join(targetStateDir, "secrets", ".accounts-key-move")) ||
+    exists(NodePath.join(targetStateDir, ".move-accounts-request"))
+  )
+    return { status: "protected" };
+  if (exists(NodePath.join(home.stateDir, "secrets", ".accounts-key-move")))
+    return { status: "home-busy" };
   recoverInterruptedCopy(targetStateDir);
   clearStaging(targetStateDir);
+  if (
+    !approved &&
+    (vaultProtection(targetStateDir) === "helper" ||
+      vaultProtection(home.stateDir) === "helper" ||
+      exists(NodePath.join(home.root, "worktree-grants")))
+  ) {
+    if (environment[DEV_IDENTITY_ENV] === "off") stopBorrowing(targetStateDir);
+    return { status: "protected" };
+  }
   retireCopiedOAuthGrants(targetStateDir);
   if (environment[DEV_IDENTITY_ENV] === "off") {
     stopBorrowing(targetStateDir);
@@ -1799,17 +1820,21 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
   if (exists(NodePath.join(home.stateDir, JOURNAL))) return { status: "home-interrupted" };
   const generation = homeGeneration(home);
   if (generation === undefined) return { status: "home-busy" };
-  const protection = vaultProtection(home.stateDir);
+  const sourceProtected = vaultProtection(home.stateDir) === "helper";
+  const protection = sourceProtected && approved ? "file" : vaultProtection(home.stateDir);
   if (protection !== "file" && protection !== "none") {
     return { status: "home-vault-not-portable", protection };
   }
-  const capture = captureIdentity(home.stateDir);
+  const capture = captureIdentity(
+    home.stateDir,
+    sourceProtected ? approved.captureOptions : undefined,
+  );
   if (capture === undefined) return { status: "home-busy" };
   let target = {};
   if (protection === "file") {
     try {
       target = {
-        ...readTargetVault(targetStateDir, { replaced: replacedByCopy }),
+        ...(approved?.target ?? readTargetVault(targetStateDir, { replaced: replacedByCopy })),
         // Rows no copy brought are its own.
         copied: lastCopied(targetStateDir),
       };
@@ -1834,13 +1859,21 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
   let secrets = [];
   let websites = { copied: [], skipped: [] };
   try {
-    const sourceKey = capture.secrets.get(`${VAULT_KEY_FILE}.bin`);
+    const sourceKey = sourceProtected
+      ? approved.target.key
+      : capture.secrets.get(`${VAULT_KEY_FILE}.bin`);
     const ownGrants =
       protection === "file"
-        ? ownOAuthGrants({ targetStateDir, targetKey: target.key, capture })
+        ? ownOAuthGrants({
+            targetStateDir,
+            targetKey: target.key,
+            capture,
+            targetRecords: target.targetRecords,
+          })
         : new Map();
     if (protection === "file") {
-      secrets = stageSecrets({ changes, capture, sourceKey, targetStateDir, target, ownGrants });
+      const args = { capture, sourceKey, targetStateDir, target, ownGrants };
+      secrets = approved ? await approved.stage(changes, args) : stageSecrets({ changes, ...args });
     }
     stageSettings({
       changes,
@@ -1925,7 +1958,12 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
     : [];
   changes.write(
     NodePath.join(targetStateDir, DEV_IDENTITY_MARKER),
-    jsonBytes({ ...summary, importedAccounts, preferences: preferences.baseline }),
+    jsonBytes({
+      ...summary,
+      importedAccounts,
+      preferences: preferences.baseline,
+      ...approved?.commit(),
+    }),
     0o600,
   );
   changes.commit();
@@ -1934,6 +1972,8 @@ async function copyIdentity({ targetStateDir, home, environment, now }) {
 
 export function describeImport(result) {
   switch (result.status) {
+    case "protected":
+      return "Using this app's local vault. For a protected update, run pnpm dev:identity sync <checkout> from the identity home.";
     case "imported":
       return `Copied your dev identity from ${result.home}: ${String(result.secrets)} saved secrets, settings and connectors${
         result.websiteProfiles > 0
@@ -2097,13 +2137,21 @@ export async function seedDevIdentityHome({
   installed = resolveInstalledApp(),
   readKeychain,
   transfer,
+  exchange,
   force = false,
   refresh = false,
   replacePreferences = false,
   isRunning = homeAppIsRunning,
 } = {}) {
   const release = acquireHomeLock(home);
+  let protectedHome;
   try {
+    if (
+      exists(NodePath.join(home.stateDir, "secrets", ".accounts-key-move")) ||
+      exists(NodePath.join(home.stateDir, ".move-accounts-request")) ||
+      exists(NodePath.join(installed.stateDir, "secrets", ".accounts-key-move"))
+    )
+      throw new Error("Finish the vault move before refreshing.");
     if (isRunning(home)) {
       throw new Error("Quit Scient (Dev) · identity first (pnpm dev:app:stop in its checkout).");
     }
@@ -2134,7 +2182,7 @@ export async function seedDevIdentityHome({
     let sourceKey;
     if (protection === "file") {
       sourceKey = readBytes(NodePath.join(installed.stateDir, "secrets", `${VAULT_KEY_FILE}.bin`));
-    } else if (protection === "keychain" && transfer) {
+    } else if ((protection === "helper" || protection === "keychain") && transfer) {
       sourceKey = NodeCrypto.randomBytes(32);
     } else if (protection === "keychain") {
       const encoded = await readKeychain("Scient Accounts", installed.vaultKeychainAccount);
@@ -2147,7 +2195,9 @@ export async function seedDevIdentityHome({
     }
     const capture = captureIdentity(installed.stateDir, {
       vaultKey: sourceKey,
-      ...(protection === "keychain" && transfer ? { transfer, attempts: 1 } : {}),
+      ...((protection === "helper" || protection === "keychain") && transfer
+        ? { transfer, attempts: 1 }
+        : {}),
     });
     if (capture === undefined) {
       throw new Error(
@@ -2172,7 +2222,17 @@ export async function seedDevIdentityHome({
     const paths = { sourceDirs: [installed.stateDir], targetDir: homeServerStateDir(home) };
     let target;
     try {
-      target = readTargetVault(home.stateDir, { replaced: replacedByCopy });
+      if (vaultProtection(home.stateDir) === "helper") {
+        if (!exchange) throw new Error("Protected refresh needs the development tool.");
+        protectedHome = await protectedTransfer({
+          home,
+          targetStateDir: home.stateDir,
+          action: "refresh",
+          exchange,
+        });
+      }
+      target =
+        protectedHome?.target ?? readTargetVault(home.stateDir, { replaced: replacedByCopy });
     } catch (error) {
       if (!(error instanceof TargetVaultError)) throw error;
       throw new Error(`The identity home was left as it was: ${error.message}.`, { cause: error });
@@ -2186,18 +2246,15 @@ export async function seedDevIdentityHome({
     const ownGrants = ownOAuthGrants({
       targetStateDir: home.stateDir,
       targetKey: target.key,
+      targetRecords: target.targetRecords,
       capture,
     });
     const changes = new StagedChanges(home.stateDir);
     try {
-      const written = stageSecrets({
-        changes,
-        capture,
-        sourceKey,
-        targetStateDir: home.stateDir,
-        target,
-        ownGrants,
-      });
+      const args = { capture, sourceKey, targetStateDir: home.stateDir, target, ownGrants };
+      const written = protectedHome
+        ? await protectedHome.stage(changes, args)
+        : stageSecrets({ changes, ...args });
       report.secrets = written.length;
       stageSettings({
         changes,
@@ -2271,6 +2328,7 @@ export async function seedDevIdentityHome({
     changes.commit();
     return report;
   } finally {
+    protectedHome?.close();
     release();
   }
 }
@@ -2353,13 +2411,261 @@ export function setupHomeCheckout({
   return { checkout, home: home.root };
 }
 
-/** Reads one Keychain item through the server's own keyring module. */
-export async function readKeychainWithKeyring(service, account, repoRoot) {
-  const require = NodeModule.createRequire(
-    NodePath.join(repoRoot, "apps", "server", "package.json"),
+// The registry prevents accidental sharing. It cannot sandbox programs running
+// as this user. Each protected sync authenticates the owner in the home tool.
+function checkoutBinding(checkout) {
+  const root = NodeFS.realpathSync(checkout);
+  if (
+    !exists(NodePath.join(root, ".git")) ||
+    !exists(NodePath.join(root, "scripts/dev-identity.mjs"))
+  )
+    throw new Error("Choose a Scient Desktop checkout.");
+  return {
+    root,
+    identity: fileIdentity(root),
+    bundle:
+      "com.scientfactory.scient.next.dev." +
+      NodePath.basename(root)
+        .toLowerCase()
+        .replaceAll(/[^a-z0-9]+/gu, ""),
+  };
+}
+function grantPath(home, root) {
+  return NodePath.join(
+    home.root,
+    "worktree-grants",
+    NodeCrypto.createHash("sha256").update(root).digest("hex") + ".json",
   );
-  const { AsyncEntry } = require("@napi-rs/keyring");
-  return (await new AsyncEntry(service, account).getPassword()) ?? null;
+}
+function requireGrant(home, binding) {
+  const grant = readJsonObject(grantPath(home, binding.root));
+  if (
+    !grant ||
+    grant.revoked ||
+    grant.root !== binding.root ||
+    grant.bundle !== binding.bundle ||
+    grant.identity !== binding.identity ||
+    !Number.isSafeInteger(grant.sequence) ||
+    typeof grant.id !== "string"
+  )
+    throw new Error("This worktree needs approval from the identity home.");
+  return grant;
+}
+export async function manageDevTrust({ home, checkout, action, authorize }) {
+  const owner = homeCheckout(home);
+  if (!owner) throw new Error("Set up the identity home first.");
+  const root = realpathOrSelf(checkout);
+  if (root === realpathOrSelf(owner)) throw new Error("Choose a candidate, not the identity home.");
+  const file = grantPath(home, root);
+  if (action === "revoke") {
+    writeFileAtomic(file, jsonBytes({ root, revoked: true }));
+    return;
+  }
+  const binding = checkoutBinding(root);
+  if (
+    action !== "trust" ||
+    !(await authorize(owner, {
+      action,
+      checkout: root,
+      key: NodeCrypto.randomBytes(32).toString("base64"),
+      source: {},
+      target: {},
+    }))
+  )
+    throw new Error("Owner confirmation is required.");
+  if (fileIdentity(root) !== binding.identity) throw new Error("Checkout changed during approval.");
+  writeFileAtomic(file, jsonBytes({ ...binding, id: NodeCrypto.randomUUID(), sequence: 0 }));
+}
+
+function transferRecords(stateDir, targetOnly) {
+  const dir = NodePath.join(stateDir, "secrets"),
+    records = Object.create(null);
+  for (const file of NodeFS.readdirSync(dir)) {
+    if (!file.endsWith(".bin")) continue;
+    const name = file.slice(0, -4);
+    if (name !== VAULT_SENTINEL && !VAULT_RECORD.test(name) && !name.startsWith("custom-model-"))
+      continue;
+    if (
+      targetOnly &&
+      name !== VAULT_SENTINEL &&
+      name !== ACCOUNTS_STATE &&
+      !CONNECTOR_RECORD.test(file)
+    )
+      continue;
+    const bytes = NodeFS.readFileSync(NodePath.join(dir, file));
+    if (name === VAULT_SENTINEL) {
+      if (bytes[0] !== 2 || bytes.length !== 46)
+        throw new Error("Expected a protected development vault.");
+      records[name] = bytes.subarray(17).toString("base64");
+    } else if (VAULT_RECORD.test(name) && bytes[0] === 1) records[name] = bytes.toString("base64");
+    else if (name.startsWith("custom-model-") && bytes[0] === SEALED)
+      records[name] = bytes.subarray(1).toString("base64");
+  }
+  return records;
+}
+async function protectedTransfer({ home, targetStateDir, action, exchange }) {
+  const local = action === "refresh";
+  const owner = homeCheckout(home);
+  const checkout = local ? owner : NodePath.dirname(NodePath.dirname(targetStateDir));
+  if (!owner || !checkout) throw new Error("Missing identity home.");
+  const key = NodeCrypto.randomBytes(32);
+  const source =
+    !local && vaultProtection(home.stateDir) === "helper"
+      ? transferRecords(home.stateDir, false)
+      : {};
+  const grant = local ? undefined : requireGrant(home, checkoutBinding(checkout));
+  const session = await exchange(owner, {
+    action,
+    checkout,
+    grant: grant?.id,
+    sequence: grant?.sequence,
+    key: key.toString("base64"),
+    source,
+    target: transferRecords(targetStateDir, true),
+  });
+  try {
+    const targetRecords = new Map(
+      Object.entries(session.load.target).map(([name, bytes]) => [
+        name + ".bin",
+        Buffer.from(bytes, "base64"),
+      ]),
+    );
+    vaultDecrypt(key, VAULT_SENTINEL, targetRecords.get("accounts-vault.bin"));
+    const state = targetRecords.get("accounts-state.bin");
+    const accounts =
+      state === undefined
+        ? undefined
+        : JSON.parse(vaultDecrypt(key, ACCOUNTS_STATE, state).toString("utf8"));
+    const target = { key, accounts, sentinel: true, targetRecords };
+    const captureOptions = {
+      vaultKey: key,
+      attempts: 1,
+      transfer: (records) => {
+        if (
+          Object.keys(records).length !== Object.keys(source).length ||
+          Object.entries(records).some(([n, v]) => v !== source[n])
+        )
+          throw new Error("Identity changed. Retry sync.");
+        return session.load.source;
+      },
+    };
+    async function stage(changes, args) {
+      const pending = [];
+      const rows = stageSecrets({
+        ...args,
+        changes: {
+          remove: (path) => changes.remove(path),
+          write: (path, bytes) => pending.push({ path, bytes }),
+        },
+      });
+      const records = Object.create(null);
+      for (const row of pending) {
+        const n = NodePath.basename(row.path, ".bin");
+        if (n === VAULT_KEY_FILE || n === VAULT_SENTINEL)
+          throw new Error("Refusing to replace a protected vault.");
+        if (VAULT_RECORD.test(n) || row.bytes[0] === SEALED) {
+          row.name = n;
+          row.sealed = row.bytes[0] === SEALED;
+          records[n] = row.bytes.subarray(row.sealed ? 1 : 0).toString("base64");
+        }
+      }
+      const result = await session.save(records);
+      for (const row of pending) {
+        let bytes = row.bytes;
+        if (row.name) {
+          const blob = Buffer.from(result[row.name], "base64");
+          if (blob[0] !== 1 || blob.length !== bytes.length - Number(row.sealed))
+            throw new Error("Incomplete protected copy.");
+          bytes = row.sealed ? Buffer.concat([Buffer.from([SEALED]), blob]) : blob;
+        }
+        changes.write(row.path, bytes);
+      }
+      return rows;
+    }
+    return {
+      target,
+      captureOptions,
+      stage,
+      close: () => {
+        key.fill(0);
+        session.close();
+      },
+    };
+  } catch (error) {
+    session.close();
+    key.fill(0);
+    throw error;
+  }
+}
+
+export async function syncProtectedCheckout({
+  home,
+  checkout,
+  exchange,
+  installed = resolveInstalledApp(),
+}) {
+  const binding = checkoutBinding(checkout);
+  const targetStateDir = NodePath.join(binding.root, ".scient-next", STATE_SUBDIR);
+  const grant = requireGrant(home, binding);
+  if (
+    isProtectedTarget(targetStateDir, home, installed) ||
+    realpathOrSelf(targetStateDir) !== targetStateDir
+  )
+    throw new Error("Choose a separate candidate.");
+  assertPlainTarget(targetStateDir);
+  if (processesUsingState(targetStateDir).length)
+    throw new Error("Stop the candidate before syncing.");
+  const release = lockStateDir(targetStateDir);
+  let db;
+  try {
+    db = new NodeSqlite.DatabaseSync(NodePath.join(targetStateDir, "server-owner.sqlite"));
+    if (
+      homeGeneration(home) === undefined ||
+      [home.stateDir, targetStateDir].some(
+        (state) =>
+          exists(NodePath.join(state, "secrets", ".accounts-key-move")) ||
+          exists(NodePath.join(state, ".move-accounts-request")),
+      )
+    )
+      throw new Error("Finish the pending identity update before syncing.");
+    db.exec("BEGIN EXCLUSIVE");
+    recoverInterruptedCopy(targetStateDir);
+    if (vaultProtection(targetStateDir) !== "helper")
+      throw new Error(
+        "Open the signed candidate with SCIENT_DEV_IDENTITY=off and move its vault to Keychain before syncing.",
+      );
+    const marker = readJsonObject(NodePath.join(targetStateDir, DEV_IDENTITY_MARKER));
+    if (marker?.grant === grant.id && marker.sequence > grant.sequence)
+      throw new Error("Stale development grant.");
+    const approved = await protectedTransfer({ home, targetStateDir, action: "sync", exchange });
+    try {
+      function commit() {
+        const latest = requireGrant(home, checkoutBinding(binding.root));
+        if (latest.id !== grant.id || latest.sequence !== grant.sequence)
+          throw new Error("Development approval changed.");
+        writeFileAtomic(
+          grantPath(home, binding.root),
+          jsonBytes({ ...grant, sequence: grant.sequence + 1 }),
+        );
+        return { grant: grant.id, sequence: grant.sequence + 1 };
+      }
+      return await copyIdentity({
+        targetStateDir,
+        home,
+        environment: {},
+        now: () => new Date(),
+        approved: { ...approved, commit },
+      });
+    } finally {
+      approved.close();
+    }
+  } finally {
+    try {
+      db?.close();
+    } finally {
+      release();
+    }
+  }
 }
 
 const flagValue = (flags, name) => {
@@ -2372,6 +2678,32 @@ if (isMain) {
   const [command, ...flags] = process.argv.slice(2);
   const repoRoot = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
   const run = async () => {
+    if (["trust", "revoke", "sync"].includes(command)) {
+      const home = resolveDevIdentityHome();
+      if (flags.length !== 1 || !homeCheckout(home) || !sameFile(repoRoot, homeCheckout(home)))
+        throw new Error(
+          "Run pnpm dev:identity trust|sync|revoke <checkout> in the registered identity home.",
+        );
+      const { developmentTransfer } = await import("./dev-identity-transfer.mjs");
+      const checkout = NodePath.resolve(flags[0]);
+      if (command === "sync") {
+        const result = await syncProtectedCheckout({
+          home,
+          checkout,
+          exchange: developmentTransfer,
+        });
+        if (result.status !== "imported") throw new Error(describeImport(result));
+        console.log(describeImport(result));
+      } else {
+        await manageDevTrust({ home, checkout, action: command, authorize: developmentTransfer });
+        console.log(
+          command === "trust"
+            ? "Approved for protected sync."
+            : "Future copies stopped. Existing local data was kept.",
+        );
+      }
+      return;
+    }
     if (
       command === "refresh" &&
       flags.some((flag) => !["--apply", "--replace-preferences"].includes(flag))
@@ -2402,10 +2734,14 @@ if (isMain) {
       return;
     }
     if (command === "seed" || command === "refresh") {
-      const { transferInstalledRecords } = await import("./dev-identity-transfer.mjs");
+      const { transferInstalledRecords, developmentTransfer } =
+        await import("./dev-identity-transfer.mjs");
       const report = await seedDevIdentityHome({
         transfer: transferInstalledRecords,
-        readKeychain: (service, account) => readKeychainWithKeyring(service, account, repoRoot),
+        exchange: developmentTransfer,
+        // An installed website session must be refreshed deliberately inside the app.
+        // Never present Node as the requester for a browser Safe Storage key.
+        readKeychain: async () => null,
         force: flags.includes("--force"),
         refresh: command === "refresh",
         replacePreferences: flags.includes("--replace-preferences"),
