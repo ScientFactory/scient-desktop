@@ -252,7 +252,14 @@ export function ThreadAccountRequests(props: {
       })}
       {papers.map(({ root, request, accountId }) => (
         <View
-          key={`${root}:${request.kind}:${accountId}`}
+          key={JSON.stringify([
+            root,
+            request.kind,
+            accountId,
+            request.site,
+            request.profileId,
+            request.tabId,
+          ])}
           className="gap-3 rounded-[20px] border border-border bg-card-alt p-4"
         >
           <Text className="font-sans text-sm leading-5 text-foreground-muted">
