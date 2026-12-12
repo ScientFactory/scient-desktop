@@ -155,12 +155,16 @@ const pluginLocation = (item: CachedPlugin) =>
         pluginName: item.plugin.remotePluginId ?? item.plugin.name,
         remoteMarketplaceName: item.marketplace,
       };
-const fail = (message: string) => Effect.fail({ message });
-const answeredWithError = (cause: Cause.Cause<unknown>) =>
+const storeError = (message: string) => ({ _tag: "CodexStoreError" as const, message });
+const fail = (message: string) => Effect.fail(storeError(message));
+const keepsConnection = (cause: Cause.Cause<unknown>) =>
   !Cause.hasDies(cause) &&
   !Cause.hasInterrupts(cause) &&
-  Option.exists(Cause.findErrorOption(cause), (error) =>
-    Predicate.isTagged(error, "CodexAppServerRequestError"),
+  Option.exists(
+    Cause.findErrorOption(cause),
+    (error) =>
+      Predicate.isTagged(error, "CodexAppServerRequestError") ||
+      Predicate.isTagged(error, "CodexStoreError"),
   );
 
 export function codexStoreDisabledReason(plugin: Plugin, plan: string): string | undefined {
@@ -235,10 +239,14 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     string,
     {
       readonly key: string;
+      readonly remotePluginId: Plugin["remotePluginId"];
       readonly apps: ReadonlyArray<CodexSchema.V2PluginInstallResponse__AppSummary>;
     }
   >();
   let appsFingerprint = "";
+  let accountRevision = 0;
+  const changed = storeError("The Codex account changed. Refresh to try again.");
+  const accountChanged = () => Effect.fail(changed);
   const readApps = Effect.fn("CodexProviderStore.readApps")(function* (
     client: Client,
     references: ReadonlyArray<{ readonly id: string }>,
@@ -343,6 +351,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       Ref.set(cache, undefined).pipe(
         Effect.andThen(
           Effect.sync(() => {
+            accountRevision++;
             pendingAuth.clear();
           }),
         ),
@@ -354,15 +363,22 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     return client;
   });
   const withClient = Effect.fn("CodexProviderStore.withClient")(
-    function* <A, Err>(run: (client: Client) => Effect.Effect<A, Err>) {
+    function* <A, Err>(run: (client: Client) => Effect.Effect<A, Err>, retryRead = true) {
       const client = yield* lock.withPermits(1)(getClient());
       yield* Ref.update(activeOperations, (count) => count + 1);
-      return yield* run(client).pipe(
+      // Codex also announces the initial account during startup. Retry reads once
+      // from the new state, never an install or a caller-supplied inventory.
+      return yield* Effect.suspend(() => {
+        const revision = accountRevision;
+        return run(client).pipe(
+          Effect.filterOrElse(() => revision === accountRevision, accountChanged),
+        );
+      }).pipe(
+        Effect.retry({ times: 1, while: (error) => retryRead && error === changed }),
         Effect.onError((cause) =>
           Effect.gen(function* () {
-            // An error the app-server answered with (an unknown plugin, say)
-            // leaves the connection healthy, so it keeps the client and cache.
-            if (answeredWithError(cause)) return;
+            // Provider rejections and local validation failures leave the transport healthy.
+            if (keepsConnection(cause)) return;
             // One failed or slow operation must not tear down the shared
             // client while other operations are still using it; the last
             // failing operation resets it.
@@ -398,31 +414,37 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   );
   const state = Effect.fn("CodexProviderStore.state")(function* (
     client: Client,
-    refresh = false,
+    refreshed?: { readonly key: string; readonly response: CodexSchema.V2PluginListResponse },
     localOnly = false,
     /** A `plugin/installed` answer the caller just read, used instead of reading it again. */
     given?: CodexSchema.V2PluginInstalledResponse,
   ) {
     return yield* stateLock.withPermits(1)(
       Effect.gen(function* () {
+        const revision = accountRevision;
         const account = (yield* client.request("account/read", { refreshToken: false })).account;
         if (account?.type !== "chatgpt") {
           yield* Ref.set(cache, undefined);
           pendingAuth.clear();
+          if (refreshed) return yield* accountChanged();
           return undefined;
         }
         const now = yield* Clock.currentTimeMillis;
         const key = encodeKey([account.email, account.planType]);
         let store = yield* Ref.get(cache);
-        const previous = store?.key === key ? store : undefined;
-        if ((store && (store.key !== key || now - store.at >= 3_600_000)) || refresh) {
+        if (store && (store.key !== key || now - store.at >= 3_600_000)) {
           store = undefined;
+          yield* Ref.set(cache, undefined);
           pendingAuth.clear();
         }
+        if (refreshed && refreshed.key !== key) return yield* accountChanged();
+        // Keep the last complete snapshot until the new installed list also succeeds.
+        if (refreshed) store = undefined;
         if (!store || (!localOnly && !store.complete)) {
           const response = localOnly
             ? undefined
-            : yield* client.request("plugin/list", { forceRefetch: refresh });
+            : (refreshed?.response ??
+              (yield* client.request("plugin/list", { forceRefetch: false })));
           if (response?.marketplaceLoadErrors?.length)
             return yield* fail("Codex could not read all its marketplaces.");
           const catalog: Summary[] = [];
@@ -432,8 +454,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           }
           store = {
             key,
-            details: previous?.details ?? new Map(),
-            documents: previous?.documents ?? new Map(),
+            details: store?.details ?? new Map(),
+            documents: store?.documents ?? new Map(),
             at: now,
             catalog,
             index: new Map(),
@@ -452,11 +474,35 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             installedAt: now,
           };
         }
+        // A notification can invalidate the account while plugin/list is in flight.
+        if (revision !== accountRevision) return yield* accountChanged();
         yield* Ref.set(cache, store);
         return store;
       }),
     );
   });
+  // Forced remote downloads can take minutes and occupy the entire Codex process.
+  // Share only the in-flight download. Keep the browsing client and state lock free
+  // until a complete replacement is available for the same account.
+  const refreshCatalog = yield* Effect.cachedWithTTL(
+    Effect.gen(function* () {
+      const revision = accountRevision;
+      const client = yield* open(undefined);
+      const account = (yield* client.request("account/read", { refreshToken: false })).account;
+      if (account?.type !== "chatgpt") return;
+      const key = encodeKey([account.email, account.planType]);
+      const response = yield* client.request("plugin/list", { forceRefetch: true });
+      if (response.marketplaceLoadErrors?.length)
+        return yield* fail("Codex could not read all its marketplaces.");
+      if (revision !== accountRevision) return yield* accountChanged();
+      yield* withClient((shared) => state(shared, { key, response }).pipe(Effect.asVoid), false);
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout("3 minutes"),
+      Effect.mapError(() => storeError("Codex could not refresh its store.")),
+    ),
+    0,
+  );
   const readDetail = Effect.fn("CodexProviderStore.readDetail")(function* (
     client: Client,
     item: CachedPlugin,
@@ -524,10 +570,10 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       ...(disabledReason ? { disabledReason } : {}),
     } satisfies ProviderStoreEntry;
   });
-  const search: NonNullable<ProviderPluginActions["store"]>["search"] = (input) =>
+  const searchPage: NonNullable<ProviderPluginActions["store"]>["search"] = (input) =>
     withClient(
       Effect.fn("CodexProviderStore.search")(function* (client: Client) {
-        const current = yield* state(client, input.refresh);
+        const current = yield* state(client);
         if (!current)
           return {
             entries: [],
@@ -577,6 +623,8 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         };
       }),
     );
+  const search: NonNullable<ProviderPluginActions["store"]>["search"] = (input) =>
+    input.refresh ? refreshCatalog.pipe(Effect.andThen(searchPage(input))) : searchPage(input);
   const entry: NonNullable<ProviderPluginActions["store"]>["entry"] = (id) =>
     withClient(
       Effect.fn("CodexProviderStore.entry")(function* (client: Client) {
@@ -592,7 +640,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           }
           return named;
         };
-        let current = yield* state(client, false, true);
+        let current = yield* state(client, undefined, true);
         let item = findEntry(current?.index);
         if (!item) {
           current = yield* state(client);
@@ -600,13 +648,14 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         }
         if (!current || !item) return yield* fail("This Codex plugin is no longer available.");
         const detail = yield* readDetail(client, item, current.details);
-        const pending = pendingAuth.get(remoteKey(item));
-        const references = new Map(
-          [...detail.apps, ...(pending?.key === current.key ? pending.apps : [])].map((app) => [
-            app.id,
-            app,
-          ]),
-        );
+        const pending = pendingAuth.get(item.plugin.id);
+        const pendingApps =
+          item.installed &&
+          pending?.key === current.key &&
+          (!item.plugin.remotePluginId || item.plugin.remotePluginId === pending.remotePluginId)
+            ? pending.apps
+            : [];
+        const references = new Map([...detail.apps, ...pendingApps].map((app) => [app.id, app]));
         const summary = yield* project(item);
         return {
           ...summary,
@@ -624,14 +673,21 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   const install: NonNullable<ProviderPluginActions["store"]>["install"] = (id) =>
     withClient(
       Effect.fn("CodexProviderStore.install")(function* (client: Client) {
+        const revision = accountRevision;
         const current = yield* state(client);
         const item = current && lookup(current.index, id);
         if (!current || !item) return yield* fail("This Codex plugin is no longer available.");
         const reason = item.disabledReason;
         if (reason) return yield* fail(reason);
+        if (revision !== accountRevision) return yield* accountChanged();
         const response = yield* client.request("plugin/install", pluginLocation(item));
+        if (revision !== accountRevision) return yield* accountChanged();
         yield* Ref.set(cache, undefined);
-        pendingAuth.set(remoteKey(item), { key: current.key, apps: response.appsNeedingAuth });
+        pendingAuth.set(item.plugin.id, {
+          key: current.key,
+          remotePluginId: item.plugin.remotePluginId,
+          apps: response.appsNeedingAuth,
+        });
         yield* PubSub.publish(changes, undefined);
         return {
           authPolicy: response.authPolicy,
@@ -646,6 +702,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           }),
         };
       }),
+      false,
     );
   const detailFor = Effect.fn("CodexProviderStore.detailFor")(function* (
     client: Client,
@@ -660,7 +717,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         installed: cachedItem.installed,
         documents: cached.documents,
       };
-    let current = yield* state(client, false, true);
+    let current = yield* state(client, undefined, true);
     let item = current && lookup(current.index, id);
     if (!item) {
       current = yield* state(client);
@@ -755,9 +812,9 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         const text =
           root && skill.path
             ? yield* tryLocalPluginRead(() => readContainedPluginText(root, skill.path!)).pipe(
-                Effect.mapError(() => ({
-                  message: "This skill must stay within its plugin and be at most 256 KB.",
-                })),
+                Effect.mapError(() =>
+                  storeError("This skill must stay within its plugin and be at most 256 KB."),
+                ),
               )
             : remotePluginId
               ? (yield* client.request("plugin/skill/read", {
@@ -784,7 +841,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       Effect.fn("CodexProviderStore.enrichInstalled")(function* (client: Client) {
         const cached = yield* Ref.get(cache);
         if (cached && !installed) yield* Ref.set(cache, { ...cached, installedAt: -Infinity });
-        const current = yield* state(client, false, true, installed);
+        const current = yield* state(client, undefined, true, installed);
         if (!current) return plugins;
         const references = yield* Effect.forEach(
           plugins,
@@ -808,6 +865,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             .map((app): ProviderStoreApp => ({ id: app.id, ...toStoreApp(app) })),
         }));
       }),
+      false,
     );
   /**
    * The ChatGPT apps Codex's own ChatGPT account has connected, whatever plugin brought them:
@@ -835,6 +893,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     contents,
     skillDocument,
     search,
+    refreshCatalog: () => refreshCatalog,
     entry,
     install,
     changes: Stream.fromPubSub(changes),

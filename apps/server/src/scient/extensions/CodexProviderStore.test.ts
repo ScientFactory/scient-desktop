@@ -72,6 +72,7 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
     },
     remoteContents: "---\nname: search\n---\n# Remote instructions" as string | null,
     localPlugins: [] as Plugin[],
+    reportApps: true,
     skills: [{ name: "search" }] as Array<{ name: string; path?: string; description?: string }>,
     summary: undefined as Plugin | undefined,
     repeatCursor: false,
@@ -114,7 +115,9 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
             return Effect.succeed({
               plugin: {
                 summary: state.summary,
-                apps: [{ id: "app", name: "Sample", installUrl: state.app.installUrl }],
+                apps: state.reportApps
+                  ? [{ id: "app", name: "Sample", installUrl: state.app.installUrl }]
+                  : [],
                 skills: state.skills,
                 mcpServers: ["sample"],
                 hooks: [],
@@ -396,6 +399,187 @@ describe("Codex provider store", () => {
         }),
       ),
   );
+  it.effect(
+    "keeps a healthy client through local errors, discards failed refreshes and retries transport failures",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = clientFixture([plugin("one")]);
+          fixture.state.installed.add("one");
+          let openings = 0;
+          let disconnected = false;
+          const store = yield* makeCodexProviderStore(
+            () =>
+              Effect.sync(() => {
+                openings++;
+                return {
+                  ...fixture.client,
+                  request: (method: string, params: unknown) =>
+                    disconnected
+                      ? Effect.fail({ message: "closed" })
+                      : fixture.client.request(method as never, params as never),
+                } as typeof fixture.client;
+              }),
+            () => Effect.undefined,
+          );
+          yield* store.search({});
+          expect((yield* store.entry("missing").pipe(Effect.result))._tag).toBe("Failure");
+          yield* store.search({});
+          expect(fixture.calls.filter((c) => c.method === "plugin/list")).toHaveLength(1);
+          fixture.state.incomplete = true;
+          expect((yield* store.search({ refresh: true }).pipe(Effect.result))._tag).toBe("Failure");
+          expect((yield* store.entry("one")).installed).toBe(true);
+          expect(openings).toBe(2); // The shared client and one dedicated refetch.
+          fixture.state.incomplete = false;
+          fixture.state.plugins = [plugin("one"), plugin("two")];
+          expect((yield* store.search({})).total).toBe(1); // Keep the last complete result.
+          expect((yield* store.search({ refresh: true })).total).toBe(2);
+          expect(openings).toBe(3);
+          disconnected = true;
+          expect((yield* store.search({}).pipe(Effect.result))._tag).toBe("Failure");
+          disconnected = false;
+          yield* store.search({});
+          expect(openings).toBe(4);
+        }),
+      ),
+  );
+
+  it.effect(
+    "keeps pending sign-in for an older installed reply but not another remote listing",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = clientFixture([plugin("sample", { remotePluginId: "one" })]);
+          fixture.state.reportApps = false;
+          const store = yield* makeCodexProviderStore(
+            () => Effect.succeed(fixture.client),
+            () => Effect.undefined,
+          );
+          yield* store.install("sample");
+          fixture.state.plugins = [plugin("sample")];
+          expect((yield* store.entry("sample")).apps).toMatchObject([
+            { name: "Sample", connected: false },
+          ]);
+          fixture.state.plugins = [plugin("sample", { remotePluginId: "two" })];
+          yield* TestClock.adjust("31 seconds");
+          expect((yield* store.entry("sample")).apps).toEqual([]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "shares a long forced download without blocking browsing or installed plugin reads",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const shared = clientFixture([plugin("old")]);
+          shared.state.installed.add("old");
+          const remote = clientFixture([plugin("new")]);
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          let openings = 0;
+          let live = 0;
+          const download = {
+            ...remote.client,
+            request: (method: string, params: unknown) =>
+              Effect.gen(function* () {
+                if (method === "plugin/list") {
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(release);
+                }
+                return yield* remote.client.request(method as never, params as never);
+              }),
+          } as typeof remote.client;
+          const store = yield* makeCodexProviderStore(
+            () =>
+              Effect.acquireRelease(
+                Effect.sync(() => {
+                  live++;
+                  return ++openings === 1 ? shared.client : download;
+                }),
+                () =>
+                  Effect.sync(() => {
+                    live--;
+                  }),
+              ),
+            () => Effect.undefined,
+          );
+          yield* store.search({});
+          const first = yield* store.refreshCatalog().pipe(Effect.forkChild());
+          yield* Deferred.await(started);
+          const second = yield* store.refreshCatalog().pipe(Effect.forkChild());
+          yield* TestClock.adjust("115 seconds");
+          expect(live).toBe(2);
+          expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["old"]);
+          expect((yield* store.entry("old")).installed).toBe(true);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(first);
+          yield* Fiber.join(second);
+          expect(live).toBe(1);
+          expect(openings).toBe(2);
+          expect(remote.calls.filter((c) => c.method === "plugin/list")).toEqual([
+            { method: "plugin/list", params: { forceRefetch: true } },
+          ]);
+          expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["new", "old"]);
+          // A different account on the next child must never replace the working directory.
+          remote.state.account = {
+            type: "chatgpt",
+            email: "different@example.com",
+            planType: "plus",
+          };
+          remote.state.plugins = [plugin("foreign")];
+          expect((yield* store.refreshCatalog().pipe(Effect.result))._tag).toBe("Failure");
+          expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["new", "old"]);
+          expect(live).toBe(1);
+        }),
+      ),
+  );
+
+  it.effect("refreshes details and skill documents even when Codex reports no version change", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = clientFixture([plugin("one", { remotePluginId: "remote-one" })]);
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(fixture.client),
+          () => Effect.undefined,
+        );
+        yield* store.skillDocument("one", "search");
+        fixture.state.remoteContents = "New instructions";
+        yield* store.search({ refresh: true });
+        expect((yield* store.skillDocument("one", "search")).instructions).toBe("New instructions");
+        expect(fixture.calls.filter((c) => c.method === "plugin/read")).toHaveLength(2);
+      }),
+    ),
+  );
+
+  it.effect("drops a directory reply invalidated by an account change before it arrived", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = clientFixture([plugin("old")]);
+        let changed = false;
+        const client = {
+          ...fixture.client,
+          request: (method: string, params: unknown) =>
+            Effect.gen(function* () {
+              const response = yield* fixture.client.request(method as never, params as never);
+              if (method === "plugin/list" && !changed) {
+                changed = true;
+                fixture.state.plugins = [plugin("new")];
+                yield* fixture.notify("account/updated", {});
+              }
+              return response;
+            }),
+        } as typeof fixture.client;
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(client),
+          () => Effect.undefined,
+        );
+        expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["new"]);
+        expect(fixture.calls.filter((c) => c.method === "plugin/list")).toHaveLength(2);
+      }),
+    ),
+  );
+
   it.effect("drops account-specific caches and rejects partial stores without paging apps", () =>
     Effect.scoped(
       Effect.gen(function* () {

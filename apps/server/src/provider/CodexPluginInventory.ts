@@ -690,7 +690,7 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       const plugins = Effect.gen(function* () {
         const listing = yield* listPlugins(undefined, force || connectionsOnly === true, true);
         yield* publishMachine("plugins", listing);
-        if (force && !connectionsOnly) yield* store.search({ refresh: true, limit: 1 });
+        if (force && !connectionsOnly) yield* store.refreshCatalog();
       });
       yield* Effect.all([plugins, accountApps], { concurrency: "unbounded", discard: true });
       // SCIENT-FORK:END
