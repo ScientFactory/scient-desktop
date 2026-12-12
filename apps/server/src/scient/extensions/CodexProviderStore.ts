@@ -37,11 +37,106 @@ import { categoriesForClient } from "./discover/clientCategories.ts";
 type Client = CodexClient.CodexAppServerClient["Service"];
 type Plugin = CodexSchema.V2PluginListResponse__PluginSummary;
 type App = CodexSchema.V2AppsListResponse__AppInfo;
-type CachedPlugin = {
-  readonly plugin: Plugin;
-  readonly marketplace: string;
-  readonly marketplacePath?: string;
-};
+// plugin/list returns the whole directory in one response. Retain only what the list,
+// install policy and plugin/read need, never the screenshots, prompts or full summaries.
+function compactPlugin(
+  plugin: Plugin,
+  marketplace: string,
+  path: string | null | undefined,
+  plan: string,
+) {
+  const info = plugin.interface;
+  return {
+    marketplace,
+    marketplacePath: path,
+    disabledReason: codexStoreDisabledReason(plugin, plan),
+    plugin: {
+      id: plugin.id,
+      name: plugin.name,
+      remotePluginId: plugin.remotePluginId,
+      source: plugin.source,
+      version: plugin.version,
+      localVersion: plugin.localVersion,
+      authPolicy: plugin.authPolicy,
+      enabled: plugin.enabled,
+      installed: plugin.installed,
+      interface: info && {
+        displayName: info.displayName,
+        category: info.category,
+        shortDescription: info.shortDescription,
+        longDescription: info.shortDescription?.trim() ? undefined : info.longDescription,
+        developerName: info.developerName,
+        websiteUrl: info.websiteUrl,
+        logo: info.logo,
+        composerIcon: info.composerIcon,
+        logoUrl: info.logoUrl,
+      },
+    },
+  };
+}
+type Summary = ReturnType<typeof compactPlugin>;
+type CachedPlugin = Summary & { readonly id: string; readonly installed: boolean };
+
+// Distinct directory listings can share name@marketplace. Keep the marketplace suffix
+// for audience checks and use the provider's remote identity, never the page offset.
+const remoteKey = ({ plugin }: Summary) =>
+  plugin.remotePluginId
+    ? `codex:${encodeURIComponent(plugin.remotePluginId)}:${plugin.id}`
+    : plugin.id;
+
+function indexPlugins(
+  catalog: readonly Summary[],
+  installed: CodexSchema.V2PluginInstalledResponse,
+  plan: string,
+) {
+  const local = new Map<string, Summary>();
+  for (const market of installed.marketplaces) {
+    for (const plugin of market.plugins) {
+      if (plugin.installed)
+        local.set(plugin.id, compactPlugin(plugin, market.name, market.path, plan));
+    }
+  }
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { plugin } of catalog) {
+    if (seen.has(plugin.id)) duplicates.add(plugin.id);
+    seen.add(plugin.id);
+  }
+  const entries = new Map<string, CachedPlugin>();
+  const add = (item: Summary, installed: boolean) => {
+    const { plugin } = item;
+    const id =
+      !installed && plugin.remotePluginId && (duplicates.has(plugin.id) || local.has(plugin.id))
+        ? remoteKey(item)
+        : plugin.id;
+    const entry = { ...item, id, installed };
+    entries.set(id, entry);
+  };
+  for (const item of catalog) {
+    const copy = local.get(item.plugin.id);
+    // Older installed responses may omit the remote id. Only an unambiguous
+    // native id is enough evidence then.
+    const matches =
+      copy !== undefined &&
+      (copy.plugin.remotePluginId && item.plugin.remotePluginId
+        ? copy.plugin.remotePluginId === item.plugin.remotePluginId
+        : !duplicates.has(item.plugin.id));
+    add(item, matches);
+    if (matches) local.delete(item.plugin.id);
+  }
+  for (const item of local.values()) add(item, true);
+  return entries;
+}
+type Index = ReturnType<typeof indexPlugins>;
+function lookup(index: Index, id: string) {
+  const exact = index.get(id);
+  if (exact || !id.startsWith("codex:")) return exact;
+  // A directory link can outlive the collision, including during installation.
+  // Resolve its native id only if the same remote listing still owns it.
+  const item = index.get(id.slice(id.indexOf(":", "codex:".length) + 1));
+  return item && remoteKey(item) === id ? item : undefined;
+}
+
 const encodeKey = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const pluginVersionKey = (item: CachedPlugin) =>
   encodeKey([
@@ -128,9 +223,9 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         readonly details: Map<string, CodexSchema.V2PluginReadResponse__PluginDetail>;
         readonly documents: Map<string, string>;
         readonly at: number;
-        readonly entries: ReadonlyArray<CachedPlugin>;
+        readonly catalog: readonly Summary[];
+        readonly index: Index;
         readonly featured: ReadonlySet<string>;
-        readonly installedIds: ReadonlySet<string>;
         readonly installedAt: number;
         readonly complete: boolean;
       }
@@ -329,24 +424,19 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             : yield* client.request("plugin/list", { forceRefetch: refresh });
           if (response?.marketplaceLoadErrors?.length)
             return yield* fail("Codex could not read all its marketplaces.");
-          const entries =
-            response?.marketplaces.flatMap((marketplace): CachedPlugin[] =>
-              marketplace.plugins.map((plugin) => ({
-                plugin,
-                marketplace: marketplace.name,
-                ...(marketplace.path ? { marketplacePath: marketplace.path } : {}),
-              })),
-            ) ?? [];
-          if (entries.length > 20_000)
-            return yield* fail("The Codex store exceeded its entry limit.");
+          const catalog: Summary[] = [];
+          for (const market of response?.marketplaces ?? []) {
+            for (const plugin of market.plugins)
+              catalog.push(compactPlugin(plugin, market.name, market.path, account.planType));
+          }
           store = {
             key,
             details: previous?.details ?? new Map(),
             documents: previous?.documents ?? new Map(),
             at: now,
-            entries,
+            catalog,
+            index: new Map(),
             featured: new Set(response?.featuredPluginIds ?? []),
-            installedIds: new Set<string>(),
             installedAt: -Infinity,
             complete: !localOnly,
           };
@@ -355,30 +445,14 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           const installed = given ?? (yield* client.request("plugin/installed", {}));
           if (installed.marketplaceLoadErrors?.length)
             return yield* fail("Codex did not list all installed plugins.");
-          const installedIds = new Set(
-            installed.marketplaces.flatMap((marketplace) =>
-              marketplace.plugins.filter((plugin) => plugin.installed).map((plugin) => plugin.id),
-            ),
-          );
-          const known = new Set(store.entries.map(({ plugin }) => plugin.id));
-          const localEntries = installed.marketplaces.flatMap((marketplace) =>
-            marketplace.plugins
-              .filter((plugin) => !known.has(plugin.id))
-              .map((plugin) => ({
-                plugin,
-                marketplace: marketplace.name,
-                ...(marketplace.path ? { marketplacePath: marketplace.path } : {}),
-              })),
-          );
           store = {
             ...store,
-            entries: [...store.entries, ...localEntries],
-            installedIds,
+            index: indexPlugins(store.catalog, installed, account.planType),
             installedAt: now,
           };
         }
         yield* Ref.set(cache, store);
-        return { store, installedIds: store.installedIds, plan: account.planType };
+        return store;
       }),
     );
   });
@@ -406,9 +480,6 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   });
   const project = Effect.fn("CodexProviderStore.project")(function* (
     item: CachedPlugin,
-    plan: string,
-    installed: boolean,
-    apps: ReadonlyArray<App> = [],
     includeIcon = true,
   ) {
     const plugin = item.plugin;
@@ -432,12 +503,9 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             Effect.map(Option.getOrUndefined),
           )
         : undefined);
-    const disabledReason = codexStoreDisabledReason(plugin, plan);
-    const entryApps = apps.filter((app) =>
-      app.pluginDisplayNames?.includes(info?.displayName ?? plugin.name),
-    );
+    const { disabledReason, installed } = item;
     return {
-      id: plugin.id,
+      id: item.id,
       name: plugin.name,
       marketplace: item.marketplace,
       displayName: info?.displayName?.trim() || sharedPluginDisplayName(plugin.name),
@@ -446,7 +514,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       ...(info?.category ? { category: info.category } : {}),
       installed,
       includes: [],
-      apps: entryApps.map(toStoreApp),
+      apps: [],
       authPolicy: plugin.authPolicy,
       ...(plugin.version ? { version: plugin.version } : {}),
       ...(info?.developerName ? { publisher: info.developerName } : {}),
@@ -468,83 +536,77 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         const query = (input.query ?? "").trim().toLowerCase();
         const terms = query.split(/\s+/).filter(Boolean);
         const shown = categoriesForClient(input.knownCategories);
-        const matching = current.store.entries.filter(({ plugin }) => {
+        const cursor = input.cursor ? Number(input.cursor) : 0;
+        if (!Number.isSafeInteger(cursor) || cursor < 0)
+          return yield* fail("Invalid store cursor.");
+        const limit = Math.min(input.limit ?? 30, 50);
+        const page: CachedPlugin[] = [];
+        let total = 0;
+        for (const item of current.index.values()) {
+          const { plugin } = item;
+          if (input.preview && (item.installed || (!query && !current.featured.has(plugin.id))))
+            continue;
           if (
             input.category &&
             !shown(storeCategories(plugin.name, plugin.interface?.category ?? undefined)).some(
               (category) => category === input.category,
             )
           )
-            return false;
-          if (input.preview && current.installedIds.has(plugin.id)) return false;
-          if (input.preview && !query && !current.store.featured.has(plugin.id)) return false;
-          return terms.every((term) =>
-            `${plugin.name} ${plugin.interface?.displayName ?? ""} ${plugin.interface?.shortDescription ?? ""}`
-              .toLowerCase()
-              .includes(term),
-          );
-        });
-        const cursor = input.cursor ? Number(input.cursor) : 0;
-        if (!Number.isSafeInteger(cursor) || cursor < 0)
-          return yield* fail("Invalid store cursor.");
-        const limit = Math.min(input.limit ?? 30, 50);
-        const page = matching.slice(cursor, cursor + limit);
+            continue;
+          if (terms.length) {
+            const text =
+              `${plugin.name} ${plugin.interface?.displayName ?? ""} ${plugin.interface?.shortDescription ?? ""}`.toLowerCase();
+            if (!terms.every((term) => text.includes(term))) continue;
+          }
+          if (total >= cursor && page.length < limit) page.push(item);
+          total++;
+        }
         return {
-          entries: yield* Effect.forEach(
-            page,
-            (item) => project(item, current.plan, current.installedIds.has(item.plugin.id)),
-            { concurrency: 4 },
-          ).pipe(
+          entries: yield* Effect.forEach(page, (item) => project(item), { concurrency: 4 }).pipe(
             Effect.timeoutOption("5 seconds"),
             Effect.flatMap(
               Option.match({
                 onSome: Effect.succeed,
-                onNone: () =>
-                  Effect.forEach(page, (item) =>
-                    project(
-                      item,
-                      current.plan,
-                      current.installedIds.has(item.plugin.id),
-                      [],
-                      false,
-                    ),
-                  ),
+                onNone: () => Effect.forEach(page, (item) => project(item, false)),
               }),
             ),
           ),
-          total: matching.length,
-          ...(cursor + limit < matching.length ? { nextCursor: String(cursor + limit) } : {}),
+          total,
+          ...(cursor + limit < total ? { nextCursor: String(cursor + limit) } : {}),
         };
       }),
     );
   const entry: NonNullable<ProviderPluginActions["store"]>["entry"] = (id) =>
     withClient(
       Effect.fn("CodexProviderStore.entry")(function* (client: Client) {
-        const findEntry = (entries: ReadonlyArray<CachedPlugin> | undefined) => {
-          const exact = entries?.find(({ plugin }) => plugin.id === id);
+        const findEntry = (index: Index | undefined) => {
+          if (!index) return undefined;
+          const exact = lookup(index, id);
           if (exact) return exact;
-          const named = entries?.filter(({ plugin }) => plugin.name === id);
-          return named?.length === 1 ? named[0] : undefined;
+          let named: CachedPlugin | undefined;
+          for (const candidate of index.values()) {
+            if (candidate.plugin.name !== id) continue;
+            if (named) return undefined;
+            named = candidate;
+          }
+          return named;
         };
         let current = yield* state(client, false, true);
-        let item = findEntry(current?.store.entries);
+        let item = findEntry(current?.index);
         if (!item) {
           current = yield* state(client);
-          item = findEntry(current?.store.entries);
+          item = findEntry(current?.index);
         }
         if (!current || !item) return yield* fail("This Codex plugin is no longer available.");
-        const detail = yield* readDetail(client, item, current.store.details);
-        const pending = pendingAuth.get(item.plugin.id);
+        const detail = yield* readDetail(client, item, current.details);
+        const pending = pendingAuth.get(remoteKey(item));
         const references = new Map(
-          [...detail.apps, ...(pending?.key === current.store.key ? pending.apps : [])].map(
-            (app) => [app.id, app],
-          ),
+          [...detail.apps, ...(pending?.key === current.key ? pending.apps : [])].map((app) => [
+            app.id,
+            app,
+          ]),
         );
-        const summary = yield* project(
-          item,
-          current.plan,
-          current.installedIds.has(item.plugin.id),
-        );
+        const summary = yield* project(item);
         return {
           ...summary,
           tagline: summary.description,
@@ -562,13 +624,13 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     withClient(
       Effect.fn("CodexProviderStore.install")(function* (client: Client) {
         const current = yield* state(client);
-        const item = current?.store.entries.find(({ plugin }) => plugin.id === id);
+        const item = current && lookup(current.index, id);
         if (!current || !item) return yield* fail("This Codex plugin is no longer available.");
-        const reason = codexStoreDisabledReason(item.plugin, current.plan);
+        const reason = item.disabledReason;
         if (reason) return yield* fail(reason);
         const response = yield* client.request("plugin/install", pluginLocation(item));
         yield* Ref.set(cache, undefined);
-        pendingAuth.set(id, { key: current.store.key, apps: response.appsNeedingAuth });
+        pendingAuth.set(remoteKey(item), { key: current.key, apps: response.appsNeedingAuth });
         yield* PubSub.publish(changes, undefined);
         return {
           authPolicy: response.authPolicy,
@@ -589,27 +651,27 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     id: string,
   ) {
     const cached = yield* Ref.get(cache);
-    const cachedItem = cached?.entries.find(({ plugin }) => plugin.id === id);
+    const cachedItem = cached && lookup(cached.index, id);
     if (cached && cachedItem)
       return {
         detail: yield* readDetail(client, cachedItem, cached.details),
         item: cachedItem,
-        installed: cached.installedIds.has(id),
+        installed: cachedItem.installed,
         documents: cached.documents,
       };
     let current = yield* state(client, false, true);
-    let item = current?.store.entries.find(({ plugin }) => plugin.id === id);
+    let item = current && lookup(current.index, id);
     if (!item) {
       current = yield* state(client);
-      item = current?.store.entries.find(({ plugin }) => plugin.id === id);
+      item = current && lookup(current.index, id);
     }
     if (!current || !item) return yield* fail("This plugin is no longer available.");
-    const detail = yield* readDetail(client, item, current.store.details);
+    const detail = yield* readDetail(client, item, current.details);
     return {
       detail,
       item,
-      installed: current.installedIds.has(id),
-      documents: current.store.documents,
+      installed: item.installed,
+      documents: current.documents,
     };
   });
   const skillRoot = (detail: CodexSchema.V2PluginReadResponse__PluginDetail, file: string) => {
@@ -726,10 +788,10 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         const references = yield* Effect.forEach(
           plugins,
           Effect.fn("CodexProviderStore.installedApps")(function* (plugin) {
-            const item = current.store.entries.find((item) => item.plugin.id === plugin.id);
+            const item = current.index.get(plugin.id);
             if (!item) return [];
             // One plugin the catalog no longer has must not hide every other plugin's apps.
-            return yield* readDetail(client, item, current.store.details).pipe(
+            return yield* readDetail(client, item, current.details).pipe(
               Effect.map((detail) => detail.apps),
               Effect.orElseSucceed(() => []),
             );
