@@ -777,7 +777,7 @@ export const BrowserProfileRecord = Schema.Struct({
   scope: GrantScope,
   /** Projects where Ask counts as Allowed, from "Always in this project". */
   allowedProjects: Schema.optional(Schema.Array(ProjectId)),
-  /** The user's consent for a simple verification click in an attended browser session. */
+  /** A local profile allows simple verification clicks by default in attended sessions. */
   verificationCheckbox: Schema.optional(Schema.Boolean),
   /** Agents' scripts may receive this profile's session for a site. */
   scriptSignIn: Schema.Boolean,
@@ -879,6 +879,9 @@ export const SentSessionCookie = Schema.Struct({
   value: Schema.RedactedFromValue(Schema.String),
 }).check(hostOnlyMatchesDomain);
 export type SentSessionCookie = typeof SentSessionCookie.Type;
+
+export const verificationCheckboxEnabled = (profile: BrowserProfileRecord) =>
+  profile.received === undefined && profile.verificationCheckbox !== false;
 
 export const defaultBrowserProfileRecord = (profileId: BrowserProfileId): BrowserProfileRecord => ({
   profileId,

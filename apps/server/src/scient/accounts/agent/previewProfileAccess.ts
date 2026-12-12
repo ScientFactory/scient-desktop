@@ -10,6 +10,7 @@ import {
   PreviewAutomationOperation,
   DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
+  verificationCheckboxEnabled,
   type PreviewTabId,
   type PreviewAutomationOpenInput,
   type PreviewAutomationStatus,
@@ -194,8 +195,8 @@ export const filterPreviewProfiles = Effect.fn("AccountsAgent.filterPreviewProfi
     status.control.ownedByCaller &&
     status.url?.startsWith("https://") &&
     current.url === status.url &&
-    profile?.verificationCheckbox &&
-    !profile.received &&
+    profile &&
+    verificationCheckboxEnabled(profile) &&
     authorizationDecision(session.agentAccess, profile, scope).decision === "allowed";
   return {
     ...(shown
@@ -212,7 +213,7 @@ export const filterPreviewProfiles = Effect.fn("AccountsAgent.filterPreviewProfi
       ? {
           accountsNote: [
             status.accountsNote,
-            "While this tab is visible and yours, the user allows one simple verification checkbox click if the site and your rules allow it. Leave human-only checks, puzzles, repeats, terms and sign-in approvals to the user.",
+            "While this tab is visible and yours, this browser profile allows one simple verification checkbox click if the site and your rules allow it. Leave human-only checks, puzzles, repeats, terms and sign-in approvals to the user.",
           ]
             .filter(Boolean)
             .join(" "),

@@ -11,6 +11,7 @@ import {
   BrowserProfileId,
   GOOGLE_SITE,
   isBuiltInBrowserProfileId,
+  verificationCheckboxEnabled,
   type AccountsSnapshot,
   type AccountSummary,
   type EnvironmentId,
@@ -1594,7 +1595,7 @@ export function BrowserProfiles({
                 {snapshot.supportsVerificationCheckbox && !profile.record.received ? (
                   <MenuCheckboxItem
                     variant="switch"
-                    checked={profile.record.verificationCheckbox ?? false}
+                    checked={verificationCheckboxEnabled(profile.record)}
                     onCheckedChange={(verificationCheckbox) =>
                       void setControls({
                         target: { type: "profile", profileId: profile.id },

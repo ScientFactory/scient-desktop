@@ -446,10 +446,12 @@ and clears current-page metadata when the current tab is denied.
 `scient_preview_list` omits the same tabs, by the same rule.
 `scient_preview_close` refuses a tab in a profile the session may not see.
 
-A local profile can opt in to `verificationCheckbox` through Settings. On a visible HTTPS tab
-owned by an interactive agent with Allowed access, `filterPreviewProfiles` includes the person's
-preference in `accountsNote`. It grants no browser access and runs no clicks. Private sign-in
-tabs, unattended sessions and shared-in profiles are excluded. Agents cannot change this setting.
+Local profiles default to allowing simple verification checkboxes. An explicit `false` persists
+across reloads. The menu, profile merges and agent guidance use the same default. On a visible
+HTTPS tab owned by an interactive agent with Allowed access, `filterPreviewProfiles` includes
+the enabled profile setting in `accountsNote`. It grants no browser access and runs no clicks.
+Private sign-in tabs, unattended sessions and shared-in profiles are excluded. Agents cannot
+change this setting.
 
 The server cannot enumerate profiles kept in a client's settings. `forSession(scope, profileIds)`
 accepts the preview inventory's ids so profiles without records receive the same defaults; its

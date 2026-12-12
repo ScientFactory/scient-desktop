@@ -11,6 +11,7 @@ import {
   SAVED_KEY_CODE_ID,
   DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
+  verificationCheckboxEnabled,
   isBuiltInBrowserProfileId,
   INCOGNITO_BROWSER_PROFILE_ID,
   SessionCookie,
@@ -556,7 +557,7 @@ const widensInto = (from: BrowserProfileRecord, into: BrowserProfileRecord) => {
       (projectId) => grantIn(into, projectId) > grantIn(from, projectId),
     ) ||
     (into.scriptSignIn && !from.scriptSignIn) ||
-    (into.verificationCheckbox && !from.verificationCheckbox) ||
+    (verificationCheckboxEnabled(into) && !verificationCheckboxEnabled(from)) ||
     (into.sharedWith ?? []).some(
       ({ environmentId }) =>
         !(from.sharedWith ?? []).some((shared) => shared.environmentId === environmentId),
@@ -587,24 +588,24 @@ const encodeSavedCookies = Schema.encodeEffect(SavedCookies);
 const decodeSavedCookies = Schema.decodeEffect(SavedCookies);
 
 /** What binds agents on a profile; a change to it gives the record a new version. */
-const profileBinding = ({
-  access,
-  scope,
-  allowedProjects,
-  scriptSignIn,
-  verificationCheckbox,
-  retired,
-  removed,
-  generation,
-  source,
-  sharedWith,
-}: BrowserProfileRecord) =>
-  JSON.stringify([
+const profileBinding = (profile: BrowserProfileRecord) => {
+  const {
+    access,
+    scope,
+    allowedProjects,
+    scriptSignIn,
+    retired,
+    removed,
+    generation,
+    source,
+    sharedWith,
+  } = profile;
+  return JSON.stringify([
     access,
     scope,
     allowedProjects ?? [],
     scriptSignIn,
-    verificationCheckbox ?? false,
+    verificationCheckboxEnabled(profile),
     retired ?? null,
     removed ?? null,
     generation ?? 0,
@@ -612,6 +613,7 @@ const profileBinding = ({
     source ? [source.browser, source.directory ?? source.profileName] : null,
     (sharedWith ?? []).map(({ environmentId }) => environmentId).toSorted(),
   ]);
+};
 
 /** Each profile record whose controls or retirement changed is stamped with `at`. */
 const withProfileVersions = (

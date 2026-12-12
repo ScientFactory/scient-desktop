@@ -144,6 +144,40 @@ const account: AccountSummary = {
   updatedAt: "2026-10-26T00:00:00.000Z",
 };
 
+it.each([true, false])(
+  "shows the effective Main checkbox preference (%s) and saves its inverse",
+  async (enabled) => {
+    state.settings = { browserProfiles: [] };
+    state.calls = [];
+    const snapshot = {
+      profiles: enabled
+        ? []
+        : [{ ...defaultBrowserProfileRecord("default"), verificationCheckbox: false }],
+      accounts: [],
+      supportsVerificationCheckbox: true,
+    } as unknown as AccountsSnapshot;
+    await using _screen = await render(
+      <BrowserProfiles
+        environmentId={EnvironmentId.make("synthetic")}
+        snapshot={snapshot}
+        canWrite
+        onImport={() => undefined}
+        renderSignIn={() => null}
+      />,
+    );
+    await page.getByRole("button", { name: "Account menu" }).first().click();
+    const control = page.getByRole("menuitemcheckbox", {
+      name: "Let agents click verification checkboxes",
+    });
+    await expect.element(control).toHaveAttribute("aria-checked", String(enabled));
+    await control.click();
+    expect(state.calls).toContainEqual([
+      "record",
+      { target: { type: "profile", profileId: "default" }, verificationCheckbox: !enabled },
+    ]);
+  },
+);
+
 it("lists Main beside imported profiles, each showing where it came from", async () => {
   state.settings = {
     browserProfiles: [

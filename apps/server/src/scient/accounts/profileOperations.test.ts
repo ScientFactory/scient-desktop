@@ -432,6 +432,22 @@ describe("A profile's Remove, Clear and sign-out, with Undo", () => {
     }),
   );
 
+  it.effect("keeps a profile with checkbox clicks disabled out of a default-on Main", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      yield* service.setControls({
+        target: { type: "profile", profileId: lab },
+        verificationCheckbox: false,
+      });
+      const folded = yield* service.operateProfile(
+        { operationId: "op-checkbox", kind: "fold", profileId: lab },
+        undefined,
+        [],
+      );
+      expect(folded.refused?.reason).toBe("widens");
+    }),
+  );
+
   it.effect("folds into Main only when Main reaches no further than the profile", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
