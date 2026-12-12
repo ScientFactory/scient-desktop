@@ -1,14 +1,9 @@
 # Import browser logins
 
-In the desktop app, open **Settings → Browser → Browser profiles → Add profile**
-and choose a browser under **Import from**. The import copies cookies into a Scient browser
-profile so you can use existing logins in the preview browser. Changes made afterward stay
-separate from the source browser.
-
-On macOS, Safari's primary profile can also be imported. Its cookies require **Full Disk Access**;
-the wizard opens the relevant System Settings pane. macOS may require quitting and reopening Scient
-before the permission applies. You can revoke it after importing. Additional Safari profiles are
-not imported, and some websites may still require a fresh sign-in.
+Open **Settings → Accounts & secrets → Browser profiles** in the desktop app. Choose
+**Add profile** (+), then **Import from a browser…** and select the browser. Scient copies
+sign-ins into a browser profile. Later changes in the source browser stay separate until
+you refresh the profile.
 
 Linux discovery includes Helium and both native and Snap installations of Firefox. A browser
 appears once it has a profile with a cookie database. Close the source browser before importing;
@@ -18,20 +13,27 @@ On Linux, Chromium-based browsers use your desktop keyring to protect their cook
 includes the keyring reader; no separate command-line tool is needed. Allow the desktop unlock
 prompt if one appears. If the keyring cannot be accessed, Scient reports that failure when no
 cookies can be imported.
-On macOS, Safari imports need Full Disk Access. Choose **Allow**, drag Scient into the
-System Settings permission list, and turn access on. **Continue** becomes available when access
-is detected. macOS may require you to quit and reopen Scient before the grant applies; reopen
-the import wizard afterward. You can revoke Full Disk Access once the import is done.
+
+On macOS, Scient can import Safari's primary profile. This needs Full Disk Access.
+Choose **Allow**, drag Scient into the System Settings permission list, and turn access on.
+**Continue** becomes available when Scient detects access. If macOS asks you to quit and reopen
+Scient, reopen the import wizard afterward. You can revoke Full Disk Access after importing.
+Some websites may still ask you to sign in again.
 
 ## On Windows
 
-Firefox, Zen and Helium import directly. Chrome, Edge, Brave, Vivaldi, Opera and Arc lock their
-saved sign-ins so only they can read them (app-bound encryption), and Scient doesn't work around
-that. They are listed, unavailable, with "Windows protects this browser's saved sign-ins from other
-apps." and a **Sign in in a Chrome window** button (named after the browser you have, such as
-**Sign in in an Edge window**): sign in to a site in a small window of that browser, click
-**Done**, and Main gets the sign-in. See [Google](accounts.md#google) for Google and passkeys.
-For saved passwords, use the browser's own password export and Accounts' **Import passwords…**.
+**Chrome and Edge** can stay open. Choose the profiles you want and follow the
+[connection steps in Accounts](accounts.md#browser-profiles-and-main). When you start an
+import or refresh, approve the request in the browser. Scient disconnects after copying
+the sign-ins. Saved passwords stay in the browser. Your organisation may block this option.
+
+**Firefox, Zen and Helium** support direct import.
+
+**Brave, Vivaldi, Opera and Arc** protect their saved sign-ins from other apps. If Scient
+offers a browser window, open it, sign in to the site and choose **Done** to copy that
+sign-in to Main. See [Google](accounts.md#google) for Google and passkeys.
+
+For saved passwords, use the browser's own password export and **Import passwords…** in Accounts.
 
 ## When some cookies can't be copied
 
