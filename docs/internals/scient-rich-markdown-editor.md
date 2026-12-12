@@ -23,10 +23,11 @@ owns user workflows.
 
 ## Current capability and boundaries
 
-Writable project `.md` and `.markdown` files have a rendered ProseMirror editor
+Writable `.md` and `.markdown` files have a rendered ProseMirror editor
 and the ordinary Source editor, leasing one accepted-source persistence owner.
-MDX, managed/read-only files, truncated files, and outside-workspace previews use
-other read/source paths. Formatting chrome can be collapsed without making a
+A complete read-only document in Files uses the same controller in read mode for
+selection and reveal in chat, without opening a save session. MDX and truncated
+previews use other read/source paths. Formatting chrome can be collapsed without making a
 writable rendered document read-only. The controller's internal `read`/`write`
 mode names are not a second public four-mode switch.
 
@@ -177,7 +178,7 @@ formatting controls preserves scroll and selection where the surfaces allow.
   destination or route an ambiguous result to the file panel's choices. Unresolved files,
   malformed paths, failed checks, and missing same-document headings keep the current document
   open with compact feedback anchored to the link. An ordinary link outside the workspace can
-  open the host-file read-only surface. External web/mail links keep the established
+  open the host file in Files. External web/mail links keep the established
   shell-opening path.
 - Mermaid, Vega-Lite, and Plotly cards own their normal hover, pointer, wheel, drag, and
   double-click behavior in both the preview and rendered editor. Source editing is an explicit
@@ -236,14 +237,13 @@ has its own [`SourceCitationActions`](../../apps/web/src/scient/fileSurfaces/Sou
 adapter: it captures exact source offsets, lines, text/context and a source hash,
 and marks the quote with `sourceSelection`. The Files panel also mounts that
 adapter for static read-only text. Reopening those quotes selects Source and
-verifies the source selection independently of ProseMirror positions. Rendered
-read-only Markdown and the separate `EnvironmentFilePreview` do not mount the
-rich selection adapter. None of these paths creates a persistent annotation store.
+verifies the source selection independently of ProseMirror positions. Rendered read-only Markdown in Files uses the rich selection adapter.
+The separate `EnvironmentFilePreview` does not. None of these paths creates a persistent annotation store.
 
 File navigation reuses scoped thread routes and the existing pending-save guard
 before switching file panels, never a basename search in the active project.
 If the original thread has moved worktrees, its captured absolute file opens
-through the existing read-only host-file path, without pretending to highlight
+through the existing host-file path, without pretending to highlight
 a matching file in the new worktree. The rendered reveal is transient and does not alter the global eye
 preference. Quote payloads are persisted only with the prompt/message; the panel
 does not retain a second copy across app restarts. The server expands references
