@@ -93,6 +93,7 @@ import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
+import { hasInlineChart } from "./scientCharts.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
@@ -156,7 +157,9 @@ type PricedModel = keyof typeof PRICES;
 const PROXY_SHELL_MODELS = ["gpt-6-luna", "gpt-6.1-terra"] as const;
 type ShellModel = PricedModel | (typeof PROXY_SHELL_MODELS)[number];
 const isPricedModel = (model: ShellModel): model is PricedModel => model in PRICES;
-const T3_PREFIX = "mcp__t3-code__";
+// SCIENT-FORK: project live tool names and still recognize upstream captures.
+const T3_PREFIX = "mcp__scient__";
+const LEGACY_PREFIX = /^mcp__t3[-_]code__/u;
 const RUNTIME_MARKER = "<runtime_info>";
 const TOOL_LOADED = "Tool loaded.";
 
@@ -295,6 +298,8 @@ const McpToolUseExpect = Schema.Struct({
    * files request_secret returned were read. See `SecretExpect` in secret-grading.ts.
    */
   secret: Schema.optional(SecretExpect),
+  // SCIENT-FORK: a requested chart can also be delivered in the reply.
+  inlineChart: Schema.optional(Schema.Literal(true)),
   /** File pills in the final answer resolve against the thread cwd to `world.files` entries. */
   fileLinks: Schema.optional(FileLinksExpect),
   // SCIENT-FORK: the case's Library when the sample ends. See `LibraryExpect` in scientSources.ts.
@@ -518,7 +523,7 @@ const toolResult = (id: string, content: unknown): Block => ({
 });
 const texts = (content: typeof Content.Type) =>
   typeof content === "string" ? [content] : content.flatMap((block) => block.text ?? []);
-const isT3Name = (name: string) => name.startsWith(T3_PREFIX) || name.startsWith("mcp__t3_code__");
+const isT3Name = (name: string) => name.startsWith(T3_PREFIX) || LEGACY_PREFIX.test(name);
 const hasTool = (tools: ReadonlyArray<ApiTool>, name: string) =>
   tools.some((tool) => tool.name === name);
 
@@ -550,7 +555,7 @@ export const normalizeToolName = (name: string) => {
   const bare = name.slice(name.lastIndexOf(".") + 1);
   return isT3Name(bare)
     ? // SCIENT-FORK: grade and answer Scient's names as the T3 names the cases use.
-      t3CaseName(bare.slice(T3_PREFIX.length))
+      t3CaseName(bare.replace(LEGACY_PREFIX, T3_PREFIX).slice(T3_PREFIX.length))
     : (CODEX_NAMES[bare] ?? bare.slice(bare.lastIndexOf("_") + 1));
 };
 export const normalizeToolInput = (name: string, input: unknown) => {
@@ -712,7 +717,8 @@ const claudeQueryOptions = (
     nativeThreadId: "mcp-tool-use-eval",
     resume: false,
     cwd: null,
-    mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+    // SCIENT-FORK: Claude appends orchestration only for the actual injected server.
+    mcpServers: { scient: { type: "http", url: "http://127.0.0.1/mcp" } },
     agentFeedback,
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
@@ -2930,6 +2936,16 @@ export const gradeSample = (
           argsAnyOf.some((alternative) => matches(alternative, call.input))),
     );
   const label = ({ tool, args }: McpToolUseCall) => (args ? `${tool} ${valueText(args)}` : tool);
+  // SCIENT-FORK: accept the two chat delivery routes, keeping all negative checks.
+  if (expect.inlineChart) {
+    const preview = calls.findIndex((call) => call.tool === "html_preview");
+    const render = calls.findIndex((call, index) => index > preview && call.tool === "html_render");
+    add(
+      "inlineChart",
+      (preview >= 0 && render > preview) ||
+        (run.stopReason === "end_turn" && hasInlineChart(run.finalText ?? "")),
+    );
+  }
   for (const call of expect.calls ?? []) add(`calls ${label(call)}`, found(call));
   if (expect.distinctCalls !== undefined) {
     const expected = expect.distinctCalls.map(({ tool, args }) => ({ tool, input: args ?? {} }));

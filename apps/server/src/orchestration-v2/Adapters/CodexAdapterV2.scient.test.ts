@@ -4431,6 +4431,7 @@ describe("Codex restored ResumeReasoning", () => {
                           kind: "application",
                           value: buildScientRuntimeInstructions({
                             harness: "Codex",
+                            pullRequestLinking: false,
                             model: "gpt-5.4",
                             reasoningEffort: "medium",
                           }),

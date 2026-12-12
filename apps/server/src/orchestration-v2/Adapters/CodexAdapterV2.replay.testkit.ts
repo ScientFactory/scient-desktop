@@ -255,6 +255,7 @@ export function codexReplayPreamble(input: {
               kind: "application",
               value: buildScientRuntimeInstructions({
                 harness: "Codex",
+                pullRequestLinking: false,
                 model: "gpt-5.4",
                 reasoningEffort: "medium",
               }),
