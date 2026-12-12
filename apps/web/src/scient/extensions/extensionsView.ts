@@ -16,27 +16,16 @@ import {
   type ExtensionDeliverySkipReason,
   type ProviderInstanceId,
   type ProviderStoreEntry,
-  type ScientPluginSummary,
   type ServerProvider,
   type ServerProviderMcpServer,
   type ServerProviderMcpServerStatus,
   type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
-import {
-  BookOpenIcon,
-  CpuIcon,
-  LeafIcon,
-  FileTextIcon,
-  type LucideIcon,
-  MonitorSmartphoneIcon,
-  PlugIcon,
-} from "lucide-react";
 
 import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUtils";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { normalizeSearchText } from "../../lib/utils";
-import { PullRequestGlyph } from "../../components/pullRequest/pullRequestIcons";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -187,23 +176,6 @@ export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver 
 /** `example.com` from `https://www.example.com/path`; null for anything unparsable. */
 export function urlHost(url: string): string | null {
   return parseUrl(url)?.hostname.replace(/^www\./u, "") ?? null;
-}
-
-const BUILT_IN_PLUGIN_GLYPHS: Readonly<Record<string, LucideIcon>> = {
-  "scient.sources": BookOpenIcon,
-  "scient.documents": FileTextIcon,
-  "scient.compute": CpuIcon,
-  "scient.overleaf": LeafIcon,
-  "scient.browser-devices": MonitorSmartphoneIcon,
-  "scient.pull-requests": PullRequestGlyph.pullRequest,
-};
-
-/** Built-in features are drawn with a symbol; bundles keep their letter tile. */
-export function pluginGlyph(
-  plugin: Pick<ScientPluginSummary, "pluginId" | "origin">,
-): LucideIcon | undefined {
-  if (plugin.origin !== "built-in") return undefined;
-  return BUILT_IN_PLUGIN_GLYPHS[plugin.pluginId] ?? PlugIcon;
 }
 
 export function isExtensionCategory(value: string): value is ExtensionCategory {

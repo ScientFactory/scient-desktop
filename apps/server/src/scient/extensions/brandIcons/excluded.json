@@ -12,10 +12,6 @@
     "reason": "Generic workflow, personal/community skills pack, or language tooling; no vendor mark assigned."
   },
   {
-    "name": "boltz",
-    "reason": "Generic workflow, personal/community skills pack, or language tooling; no vendor mark assigned."
-  },
-  {
     "name": "clangd-lsp",
     "reason": "Generic workflow, personal/community skills pack, or language tooling; no vendor mark assigned."
   },
@@ -177,10 +173,6 @@
   },
   {
     "name": "skill-creator",
-    "reason": "Generic workflow, personal/community skills pack, or language tooling; no vendor mark assigned."
-  },
-  {
-    "name": "superpowers",
     "reason": "Generic workflow, personal/community skills pack, or language tooling; no vendor mark assigned."
   },
   {

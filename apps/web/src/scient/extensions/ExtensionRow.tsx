@@ -4,10 +4,11 @@ import {
   type ExtensionAudience,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { PlugIcon, type LucideIcon } from "lucide-react";
+import { PlugIcon } from "lucide-react";
 import { msg, T, useMessages } from "gt-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 
+import { builtInArtwork, type ExtensionGlyph } from "./builtInPluginIcons";
 import { extensionMarkLayout } from "./extensionIconLayout";
 import { type MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
@@ -206,14 +207,13 @@ function renderIcon(image: HTMLImageElement, url: string): string {
 
 function ExtensionIconTile({
   iconUrl,
-  glyph: Glyph,
+  glyph,
   size = "row",
   unframed = false,
 }: {
   readonly name: string;
   readonly iconUrl?: string | undefined;
-  /** A Scient-drawn symbol, for built-in features that have no logo. */
-  readonly glyph?: LucideIcon | undefined;
+  readonly glyph?: ExtensionGlyph | undefined;
   readonly size?: ExtensionIconSize;
   readonly unframed?: boolean;
 }) {
@@ -221,7 +221,7 @@ function ExtensionIconTile({
   const [sample, setSample] = useState<{ url: string; rendered: string }>();
   const rendered =
     image && (renderedIcons.get(image) ?? (sample?.url === image ? sample.rendered : image));
-  const Icon = Glyph ?? (image === undefined ? PlugIcon : undefined);
+  const Icon = typeof glyph === "string" ? undefined : (glyph ?? (image ? undefined : PlugIcon));
   return (
     <span
       aria-hidden
@@ -241,7 +241,7 @@ function ExtensionIconTile({
       ) : (
         <img
           alt=""
-          src={rendered}
+          src={typeof glyph === "string" ? builtInArtwork(glyph) : rendered}
           className="size-full object-cover"
           onLoad={(event) => {
             if (image && !renderedIcons.has(image))
@@ -347,7 +347,7 @@ export function ExtensionRow({
   readonly target: ExtensionTarget | null;
   readonly name: string;
   readonly iconUrl?: string | undefined;
-  readonly glyph?: LucideIcon | undefined;
+  readonly glyph?: ExtensionGlyph | undefined;
   readonly tagline?: string | undefined;
   /** "Needs sign-in", "Off": plain muted text after the name. */
   readonly status?: string | null | undefined;

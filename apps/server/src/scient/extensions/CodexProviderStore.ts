@@ -31,7 +31,7 @@ import {
 } from "./LocalPluginContents.ts";
 import { sharedPluginDisplayName } from "./SharedPluginStore.ts";
 import { tryLocalPluginRead } from "./LocalPluginFiles.ts";
-import { resolveBrandIcon } from "./BrandIcons.ts";
+import { resolveBrandIcon, resolveCodexPluginIcon } from "./BrandIcons.ts";
 import { makeCodexStoreIcons } from "./CodexStoreIcons.ts";
 import { categoriesForClient } from "./discover/clientCategories.ts";
 
@@ -585,16 +585,20 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   });
   const project = Effect.fn("CodexProviderStore.project")(function* (
     item: CachedPlugin,
-    includeIcon = true,
+    fetchIcon = true,
   ) {
     const plugin = item.plugin;
     const info = plugin.interface;
     const root = plugin.source.type === "local" ? plugin.source.path : undefined;
-    const bundledIcon = includeIcon
-      ? (resolveBrandIcon(info?.displayName ?? "") ?? resolveBrandIcon(plugin.name))
-      : undefined;
+    // The timeout fallback skips I/O but still has every bundled tile.
+    const bundledIcon =
+      (item.marketplace === "openai-curated-remote" && plugin.remotePluginId
+        ? resolveCodexPluginIcon(plugin.remotePluginId)
+        : undefined) ??
+      resolveBrandIcon(info?.displayName ?? "") ??
+      resolveBrandIcon(plugin.name);
     const localIcon =
-      !bundledIcon && root && (info?.logo || info?.composerIcon) && includeIcon
+      !bundledIcon && root && (info?.logo || info?.composerIcon) && fetchIcon
         ? yield* tryLocalPluginRead(() =>
             readContainedPluginIcon(root, (info?.logo || info?.composerIcon)!),
           ).pipe(Effect.orElseSucceed(() => undefined))
@@ -602,7 +606,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     const iconUrl =
       bundledIcon ??
       localIcon ??
-      (includeIcon
+      (fetchIcon
         ? yield* icon(info?.logoUrl).pipe(
             Effect.timeoutOption("1 second"),
             Effect.map(Option.getOrUndefined),
