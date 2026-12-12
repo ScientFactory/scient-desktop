@@ -178,6 +178,23 @@ describe("lookUpPaper", () => {
     return { asked, layer };
   };
 
+  it.effect(
+    "uses print pages only for the requested DOI and ignores a different catalogue work",
+    () =>
+      Effect.gen(function* () {
+        for (const id of [doi, "10.1000/other"]) {
+          const { layer } = registries(
+            new Response(
+              JSON.stringify({ ...work, doi: id, biblio: { first_page: "20", last_page: "29" } }),
+            ),
+          );
+          const paper = yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+          expect(paper?.doi).toBe(doi);
+          expect(paper?.pageRange).toBe(id === doi ? "20-29" : undefined);
+        }
+      }),
+  );
+
   it.effect("sends the user's OpenAlex key and asks Unpaywall only for a free copy it lacks", () =>
     Effect.gen(function* () {
       const { asked, layer } = registries(new Response(JSON.stringify(work)));

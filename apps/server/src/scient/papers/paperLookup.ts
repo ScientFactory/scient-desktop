@@ -104,6 +104,7 @@ export interface Paper {
   readonly articleUrl?: string;
   /** Its length in print, which tells a preview from the paper. */
   readonly pages?: number;
+  readonly pageRange?: string;
   /** Free legal copies, the published version first. */
   readonly openAccess: ReadonlyArray<{
     readonly pdfUrl?: string;
@@ -166,10 +167,11 @@ const unpaywallCopies = Effect.fn("Papers.unpaywallCopies")(function* (
 
 function paperFrom(
   work: typeof Work.Type,
-  doi: string | undefined,
+  doi: string,
   url: string | undefined,
-): Paper {
-  const resolvedDoi = doiIn(work.doi ?? undefined) ?? doi;
+): Paper | undefined {
+  const resolvedDoi = doiIn(work.doi ?? undefined);
+  if (work.doi && resolvedDoi !== doi) return undefined;
   const copies = (work.locations ?? []).flatMap((location): Paper["openAccess"] => {
     const version = versionOf(location.version);
     if (!location.is_oa) return [];
@@ -179,17 +181,21 @@ function paperFrom(
   const first = Number(work.biblio?.first_page);
   const last = Number(work.biblio?.last_page);
   const pages = last >= first && first > 0 ? last - first + 1 : undefined;
+  const numericRange = /^[1-9]\d{0,8}$/u;
+  const hasRange =
+    resolvedDoi &&
+    work.title?.trim() &&
+    last > first &&
+    numericRange.test(work.biblio?.first_page ?? "") &&
+    numericRange.test(work.biblio?.last_page ?? "");
   return {
-    ...(resolvedDoi ? { doi: resolvedDoi } : {}),
+    doi,
+    ...(hasRange ? { pageRange: `${first}-${last}` } : {}),
     ...(pages ? { pages } : {}),
     ...(work.title ? { title: work.title } : {}),
     ...(work.publication_year ? { year: work.publication_year } : {}),
     ...(work.authorships?.[0] ? { firstAuthor: work.authorships[0].author.display_name } : {}),
-    landingUrl:
-      url ??
-      (resolvedDoi
-        ? `https://doi.org/${resolvedDoi}`
-        : (work.primary_location?.landing_page_url ?? "")),
+    landingUrl: url ?? `https://doi.org/${doi}`,
     openAccess: publishedFirst(copies),
   };
 }
@@ -336,14 +342,14 @@ export const lookUpPaper = Effect.fn("Papers.lookUp")(function* (
       keys.beforeSend,
     );
     const work = text === undefined ? Option.none() : decodeWork(text);
-    const paper = Option.isSome(work)
-      ? paperFrom(work.value, doi, input.url)
-      : ({
-          doi,
-          landingUrl: input.url ?? `https://doi.org/${doi}`,
-          // A resolver link alone is no evidence of an open-access copy.
-          openAccess: [],
-        } satisfies Paper);
+    const paper =
+      (Option.isSome(work) ? paperFrom(work.value, doi, input.url) : undefined) ??
+      ({
+        doi,
+        landingUrl: input.url ?? `https://doi.org/${doi}`,
+        // A resolver link alone is no evidence of an open-access copy.
+        openAccess: [],
+      } satisfies Paper);
     return paper;
   }
   const arxiv = arxivIn(input.url);

@@ -1057,6 +1057,21 @@ export function applyResolvedSourceMetadata(
   const { metadata } = resolution;
   const origin = resolution.origin ?? (resolution.identifier.scheme === "doi" ? "doi" : "pubmed");
   const identifiers = mergeIdentifiers([...candidate.identifiers, ...metadata.identifiers]);
+  // Keep fuller pagination only when both descriptions agree on the work and starting page.
+  const range = candidate.pages?.match(/^(\d+)\s*[-–—]+\s*(\d+)$/u);
+  const cataloguePages = candidate.fieldProvenance.some(
+    (entry) => entry.field === "pages" && entry.origin === "openalex",
+  );
+  const conflictingPages =
+    cataloguePages &&
+    candidate.title &&
+    metadata.title &&
+    !titlesAgree(candidate.title, metadata.title);
+  const keepRange =
+    range &&
+    !conflictingPages &&
+    metadata.pageSource !== "article-number" &&
+    metadata.pages === range[1];
   const supplied: Record<RegistryField, boolean> = {
     type: metadata.type !== null,
     title: metadata.title !== null,
@@ -1068,7 +1083,7 @@ export function applyResolvedSourceMetadata(
     publisher: metadata.publisher !== null,
     volume: metadata.volume !== null,
     issue: metadata.issue !== null,
-    pages: metadata.pages !== null,
+    pages: metadata.pages !== null && !keepRange,
     language: metadata.language !== null && candidate.language === null,
     url: metadata.url !== null,
     identifiers: identifiers.length > candidate.identifiers.length,
@@ -1078,6 +1093,7 @@ export function applyResolvedSourceMetadata(
   );
   const replaced = (field: string) =>
     taken.has(field as RegistryField) ||
+    (field === "pages" && Boolean(conflictingPages)) ||
     (field === "abstractSections" && taken.has("abstract")) ||
     (field === "customType" && taken.has("type"));
   const { abstractSections: _candidateSections, ...withoutSections } = candidate;
@@ -1124,7 +1140,7 @@ export function applyResolvedSourceMetadata(
     publisher: metadata.publisher ?? candidate.publisher,
     volume: metadata.volume ?? candidate.volume,
     issue: metadata.issue ?? candidate.issue,
-    pages: metadata.pages ?? candidate.pages,
+    pages: supplied.pages || conflictingPages ? metadata.pages : candidate.pages,
     language: candidate.language ?? metadata.language,
     url: metadata.url ?? candidate.url,
     fieldProvenance: [

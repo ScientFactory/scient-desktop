@@ -432,6 +432,36 @@ describe("titlesAgree", () => {
 });
 
 describe("applyResolvedSourceMetadata", () => {
+  it("drops conflicting catalogue pagination and respects registry locators", async () => {
+    const candidate: ScientSourceCandidate = {
+      ...baseCandidate,
+      identifiers: doi,
+      title: "History of urban architecture",
+      pages: "357-362",
+      fieldProvenance: [{ field: "pages", origin: "openalex", sourceField: "biblio" }],
+    };
+    const apply = async (fields: Record<string, string>, source = candidate) => {
+      const result = await resolveSourceIdentifier(doi, {
+        request: respond(200, {
+          DOI: "10.1000/abc.123",
+          title: candidate.title,
+          author: [{ family: "Ahmed" }],
+          "container-title": "History",
+          ...fields,
+        }),
+      });
+      if (result?.status !== "found") throw new Error("Missing registry record");
+      return applyResolvedSourceMetadata(source, result);
+    };
+    const conflict = await apply({ title: "Geology of the western Andes" });
+    expect(conflict.pages).toBeNull();
+    expect(conflict.fieldProvenance.some((entry) => entry.field === "pages")).toBe(false);
+    expect((await apply({ page: "401" })).pages).toBe("401");
+    expect((await apply({ "article-number": "e352" })).pages).toBe("e352");
+    const imported = { ...candidate, pages: "1-8", fieldProvenance: [] };
+    expect((await apply({ "article-number": "e352" }, imported)).pages).toBe("e352");
+  });
+
   it("keeps the agent's language, tags and abstract where the registry has none", () => {
     const candidate = baseCandidate;
     const identifier = { scheme: "doi", value: "10.1000/abc" };

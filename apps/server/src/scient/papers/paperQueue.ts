@@ -415,6 +415,7 @@ const intoLibrary = Effect.fn("Papers.intoLibrary")(function* (
           fallback: {
             ...(paper.title ? { title: paper.title } : {}),
             ...(paper.year ? { year: paper.year } : {}),
+            ...(paper.pageRange ? { pageRange: paper.pageRange } : {}),
           },
           ...(retrieval ? { retrieval } : {}),
         },
