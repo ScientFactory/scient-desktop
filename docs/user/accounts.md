@@ -57,10 +57,10 @@ back.
 
 A key's row names each place that uses it: Custom models, Voice, [text generators](text-generation.md),
 connectors, agent variables and the Library, and a file such as `.env` that has its own copy. A
-use whose service refused the key says so; the key shows **Key refused** once two uses refuse
-it, and the next use that works clears it. A key refused that way is listed once in **Needs you**
-with **Replace key**, whether or not you were watching the work that used it; it goes when you
-replace the key or it works again. In the key's editor each use is a link to that
+failed use can appear in **Needs you** with **Review key**. Check permissions and service
+settings for that use. Success elsewhere leaves the reminder in place. **Replace key** means
+the service specifically reported an invalid, revoked or expired key. Connectors have their
+own repair action. These reminders leave the rest of your task running. In the key's editor each use is a link to that
 connector, agent, connection or engine. A link to Accounts from those places opens that key.
 Every place that picks a key uses the same picker, which shows the keys that fit it, with their
 last four characters, projects and state, and one entry for keys saved twice with the same value.

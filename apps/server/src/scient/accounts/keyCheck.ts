@@ -4,7 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
 import { accountRequest } from "./agent/request.ts";
-import { AccountsService, type AccountUseScope } from "./AccountsService.ts";
+import { keyOutcome } from "./keyRefusals.ts";
+import { AccountsService, fail, type AccountUseScope } from "./AccountsService.ts";
 
 /**
  * A read-only request each known service answers only for a key it accepts. Any other service
@@ -35,7 +36,7 @@ const KEY_CHECKS: ReadonlyArray<{
 
 /**
  * A Check on a key: its saved value must read, then its service must accept it. Only a success
- * from the service is `works`; a 401 or 403 is `refused`; anything else is `readable`. An agent's
+ * from the service is `works`; only an explicit invalid-key code is `refused`. An agent's
  * Check (`agent`) passes the use-time gate as an agent's request does, after the read and as it
  * leaves; the person's never does.
  */
@@ -87,12 +88,18 @@ export const checkKey = Effect.fn("Accounts.checkKey")(function* (
   // Refused by the gate, nothing went; unreachable, or an answer Scient can't read, says nothing.
   if (answered._tag === "Failure")
     return refused ? yield* refused : ("readable" satisfies AccountKeyCheck);
-  const { status } = answered.success;
+  const outcome = keyOutcome(answered.success);
+  if (outcome === "permission")
+    return yield* fail(
+      "denied",
+      "The service denied access to this check. Review the key's permissions.",
+    );
+  if (outcome === "refused")
+    return yield* fail(
+      "denied",
+      "Authentication failed. Check the key and the service's authentication settings.",
+    );
   return (
-    status >= 200 && status < 300
-      ? "works"
-      : status === 401 || status === 403
-        ? "refused"
-        : "readable"
+    outcome === "ok" ? "works" : outcome === "invalid" ? "refused" : "readable"
   ) satisfies AccountKeyCheck;
 });

@@ -411,7 +411,7 @@ export const layer = Layer.effect(
       if (request.action === "test") {
         const bound = yield* resolve(request.id, false, request.projectId);
         // Reported for the key and value the binding itself resolved.
-        const report = (outcome: "refused" | "ok") =>
+        const report = (outcome: "refused" | "permission" | "ok") =>
           bound.accountId && bound.keyDigest && accounts.reportKeyUse
             ? accounts
                 .reportKeyUse(
@@ -423,7 +423,7 @@ export const layer = Layer.effect(
                 .pipe(Effect.exit)
             : Effect.void;
         // A 403 can be a missing permission or model; only a 401 refuses the key.
-        let keyRefused = false;
+        let failure: "permission" | "refused" | undefined;
         return yield* Effect.tryPromise({
           try: async (signal): Promise<{ ok: true }> => {
             const recognizer = bound.open("auto", signal, "connection-test");
@@ -432,7 +432,15 @@ export const layer = Layer.effect(
           },
           catch: (cause) => {
             if (isCloudResponseError(cause)) {
-              keyRefused = cause.code === "provider-key-rejected" && cause.status === 401;
+              if (cause.status === 403 && cause.code === "provider-key-rejected") {
+                failure = "permission";
+                return error(
+                  cause.code,
+                  "The provider denied access. Check speech permissions and the model.",
+                );
+              }
+              if (cause.code === "provider-key-rejected" && cause.status === 401)
+                failure = "refused";
               if (cause.code === "provider-key-rejected")
                 return error(cause.code, "The provider rejected the speech key.");
               if (cause.code === "provider-response-too-large")
@@ -442,7 +450,7 @@ export const layer = Layer.effect(
           },
         }).pipe(
           Effect.tap(() => report("ok")),
-          Effect.tapError(() => (keyRefused ? report("refused") : Effect.void)),
+          Effect.tapError(() => (failure ? report(failure) : Effect.void)),
         );
       }
       return yield* mutex.withPermit(

@@ -1370,8 +1370,8 @@ export const layer = Layer.effect(
               ),
             }
           : {}),
-        keyRefusals: (state.keyRefusals ?? []).flatMap(({ accountId, use, version, at }) =>
-          findAccount(accountId)?.values.token === version ? [{ accountId, use, at }] : [],
+        keyRefusals: (state.keyRefusals ?? []).flatMap(({ version, ...entry }) =>
+          findAccount(entry.accountId)?.values.token === version ? [entry] : [],
         ),
         accountsProtocol: ACCOUNTS_PROTOCOL,
       } satisfies AccountsSnapshot;
@@ -1640,7 +1640,9 @@ export const layer = Layer.effect(
       );
       const revised = withRevisions(
         state,
-        withCurrentRefusals(withRemovedInUse(withUnreadableReleased(state, historied))),
+        withNeedsYouSettled(
+          withCurrentRefusals(withRemovedInUse(withUnreadableReleased(state, historied))),
+        ),
       );
       // An escrow whose row is gone goes, unless its token is held for a record that didn't read
       // (that row may be it). A bulk change prunes none: its one write at the end does.
@@ -9228,22 +9230,35 @@ export const layer = Layer.effect(
             const written =
               summary === account.summary ? state : replaceAccount({ ...account, summary });
             const needId = keyNeedId(accountId);
-            yield* commit(
-              {
-                ...written,
-                keyRefusals: next.refusals,
-                // Asked once, whoever the work was for; it ends when the key works or is replaced.
-                ...(turnedRefused
-                  ? {
-                      needsYou: [
-                        ...(written.needsYou ?? []).filter((need) => need.needId !== needId),
-                        { needId, name: summary.name, detail: "Key refused", accountId, since: at },
-                      ],
-                    }
-                  : {}),
-              },
-              true,
+            const open = written.needsYou?.find((need) => need.needId === needId);
+            const hadProblem = state.keyRefusals?.some(
+              (row) =>
+                row.accountId === accountId &&
+                row.version === version &&
+                (row.use.kind !== "connector" || row.reason === "invalid"),
             );
+            const detail =
+              next.reason === "invalid"
+                ? "Key refused"
+                : next.reason === "permission"
+                  ? "Access denied. Check permissions for the affected use."
+                  : "Authentication failed. Check the key and service settings.";
+            const others = (written.needsYou ?? []).filter((need) => need.needId !== needId);
+            const needsYou =
+              !next.reason || (!open && hadProblem && !turnedRefused)
+                ? others
+                : [
+                    ...others,
+                    {
+                      needId,
+                      name: summary.name,
+                      detail,
+                      accountId,
+                      since: open?.since ?? at,
+                      ...(next.reason === "invalid" ? {} : { reviewKey: true as const }),
+                    },
+                  ];
+            yield* commit({ ...written, keyRefusals: next.refusals, needsYou }, true);
             // The service's refusal reported once, when the key turns refused.
             return turnedRefused ? summary : undefined;
           }),

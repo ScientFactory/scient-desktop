@@ -184,7 +184,7 @@ export function NeedsYouBand({
                 ) : null}
                 {need.action === undefined && row?.details.kind === "api-key" ? (
                   <Button size="xs" disabled={!canWrite} onClick={() => onEdit(row)}>
-                    {gt`Replace key`}
+                    {need.reviewKey ? gt`Review key` : gt`Replace key`}
                   </Button>
                 ) : null}
                 {need.connectorId ? (

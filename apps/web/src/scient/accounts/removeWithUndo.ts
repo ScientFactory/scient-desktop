@@ -83,6 +83,10 @@ export function useRemoveWithUndo(environmentId: EnvironmentId) {
     const failed = rows.filter((_, i) => !results[i]?.result.ok);
     if (failed.length === rows.length) return false;
     const partial = failed.length > 0;
+    const retry = rows.filter((_, i) => {
+      const result = results[i]?.result;
+      return result && !result.ok && !result.conflict;
+    });
     const receipts = results.flatMap(({ accountId, result }) =>
       result.ok && result.value.removalId ? [{ accountId, removalId: result.value.removalId }] : [],
     );
@@ -93,7 +97,7 @@ export function useRemoveWithUndo(environmentId: EnvironmentId) {
             msg`Removed ${{ count: rows.length - failed.length }} of ${{ total: rows.length }} copies of ${{ name }}`,
           )
         : m(msg`Removed ${{ name }}`),
-      ...(partial
+      ...(retry.length
         ? {
             data: {
               additionalActions: [
@@ -101,7 +105,7 @@ export function useRemoveWithUndo(environmentId: EnvironmentId) {
                   id: "retry",
                   props: {
                     children: m(msg("Retry")),
-                    onClick: () => void removeAccounts(failed, name, uses),
+                    onClick: () => void removeAccounts(retry, name, uses),
                   },
                 },
               ],

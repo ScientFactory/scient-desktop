@@ -582,6 +582,7 @@ export type AccountKeyUse = typeof AccountKeyUse.Type;
 
 /** A use whose provider refused the key as it is now; never the key. */
 export const AccountKeyRefusal = Schema.Struct({
+  reason: Schema.optional(Schema.Literals(["invalid", "permission", "refused"])),
   accountId: AccountId,
   use: AccountKeyUse,
   at: IsoDateTime,
@@ -1361,6 +1362,7 @@ export const AccountHandoffUseSavedInput = Schema.Struct({
  * asked once. `needId` names the item (`sign-in:<accountId>`); a newer entry for it replaces the old.
  */
 export const AccountNeedsYou = Schema.Struct({
+  reviewKey: Schema.optional(Schema.Literal(true)),
   needId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   /** What it is about, such as the account's name. */
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),

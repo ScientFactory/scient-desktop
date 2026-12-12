@@ -909,14 +909,12 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<void>;
 
   /**
-   * One use's outcome with a key: refused (a provider's 401/403) or worked. The key is marked
-   * refused only when two uses refuse its current value; its value's first success, or one after
-   * the mark, marks it working.
+   * One use's result. Only an explicit invalid-key code establishes that the value failed.
    */
   readonly reportKeyUse?: (
     accountId: AccountId,
     use: AccountKeyUse,
-    outcome: "refused" | "ok",
+    outcome: import("./keyRefusals.ts").KeyOutcome,
     /** `typedDigest` of the value the use sent: an answer about an older value is dropped. */
     sent: string,
   ) => Effect.Effect<void>;

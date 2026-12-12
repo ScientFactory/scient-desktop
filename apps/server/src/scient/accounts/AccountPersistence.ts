@@ -135,6 +135,7 @@ const KeptKey = Schema.Struct({
   removed: Schema.optional(Schema.Boolean),
 });
 const KeyRefusal = Schema.Struct({
+  reason: Schema.optional(Schema.Literals(["invalid", "permission", "refused"])),
   accountId: AccountId,
   use: AccountKeyUse,
   version: Schema.String,

@@ -694,14 +694,12 @@ consumer's project. Activity names the plugin, variable and agent.
   never keeps it again, and a generator's typed value is cleared on each start until that lands.
   `isSharedKey` is the one test for keys other uses may bind; legacy `speechOnly` rows fail it
   too, though agents now list them by their controls.
-- **Refusals** (`keyRefusals`, per use and per stored value): a provider's 401 marks the use; the
-  key's own Key refused needs two uses refusing the same value; a success clears it; a new value
-  starts clean. Connectors, Voice's test, text generators and agents' brokered
-  requests report through `reportKeyUse`. The write that marks the key refused also raises one
-  Needs you (`key:<accountId>`, no thread, as for connectors), whose **Replace key** opens the
-  key's editor; `withNeedsYouSettled` drops it once the row's sign-in is no longer `failed` (a use
-  worked, or a new value cleared it). Both entries leave `action` unset: a new literal there would
-  fail the whole snapshot's decoding on older desktops and phones.
+- **Refusals** (`keyRefusals`) belong to one use and one version. A request's identifier
+  hashes the method, origin and path, excluding query and credentials. Only a recognized
+  invalid-key code marks the key failed. Other authentication and permission failures ask
+  for review once per key. Successful uses clear only their own failure. Connector-only
+  failures use the connector's repair. Replacing the value clears the previous version's
+  failures. The optional `reviewKey` field avoids adding an action older clients cannot decode.
 - **Same-value groups** (`sameKeys`): digests of sealed key values stay in the server process;
   the snapshot names only which rows hold the same key, and pickers show them as one entry
   after filtering for the use.

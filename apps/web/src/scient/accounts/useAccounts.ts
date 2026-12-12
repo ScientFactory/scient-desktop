@@ -39,7 +39,7 @@ export function useAccountCommand<A, E, I>(
   environmentId: EnvironmentId,
 ) {
   const run = useAtomCommand(command, { reportFailure: false, reportDefect: false });
-  return async (input: I): Promise<{ ok: true; value: A } | { ok: false }> => {
+  return async (input: I): Promise<{ ok: true; value: A } | { ok: false; conflict?: boolean }> => {
     const result = await run({ environmentId, input });
     if (result._tag === "Success") {
       const value = result.value;
@@ -60,7 +60,7 @@ export function useAccountCommand<A, E, I>(
       type: "error",
       title: isAccountsError(error) ? error.message : m(msg("Account action failed")),
     });
-    return { ok: false };
+    return { ok: false, conflict: isAccountsError(error) && error.reason === "conflict" };
   };
 }
 

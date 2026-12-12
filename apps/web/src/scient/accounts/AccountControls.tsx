@@ -46,11 +46,17 @@ export function useChangeAccess(environmentId: EnvironmentId) {
         ),
       );
       const failed = targets.filter((_, i) => !results[i]?.ok);
+      const retry = targets.filter((_, i) => {
+        const result = results[i];
+        return result && !result.ok && !result.conflict;
+      });
       if (targets.length > 1 && failed.length)
         toastManager.add({
           type: "error",
           title: gt`Changed access for ${{ count: targets.length - failed.length }} of ${{ total: targets.length }} items`,
-          actionProps: { children: gt`Retry`, onClick: () => void apply(failed, access) },
+          ...(retry.length
+            ? { actionProps: { children: gt`Retry`, onClick: () => void apply(retry, access) } }
+            : {}),
         });
     } finally {
       setSaving(false);
