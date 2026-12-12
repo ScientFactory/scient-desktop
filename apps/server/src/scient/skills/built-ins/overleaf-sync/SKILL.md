@@ -5,11 +5,11 @@ description: Overleaf transfer. Bring in or link an Overleaf project; sync, push
 
 # Overleaf sync
 
-The goal is to keep a paper in a Scient project and its Overleaf project in step, losing nobody's text, and to report plainly what moved each way. Link, preview or sync only when the user asked to transfer files; resolving conflict marks in a local file is a local merge.
+Preserve both sides' work and report what moved each way. Link or sync only when requested. A preview request ends with the review. Resolving conflict marks in a local file is a local merge.
 
 ## The folder
 
-One Overleaf project is one document, in its own folder inside the Scient project, and everything in that folder syncs: new files, deletions and renames included. Keep code, data and private notes outside it, and write the paper's figures into it. Bring a project in as a new folder (`scient_overleaf_connect`, mode `new-folder`) unless an existing folder holds just the paper; when the connect result says a folder looks like more than a paper, tell the user and prefer a new folder.
+Link each Overleaf project to its own paper folder in the Scient project. Sync includes deletions, renames and eligible new files by default. The review shows which files are held or skipped, including new hidden files, build output and Scient's own files. Keep private notes, code and data outside the linked folder. Put the paper's figures inside it. Bring a project in as a new folder (`scient_overleaf_connect`, mode `new-folder`) unless an existing folder holds just the paper; when the connect result says a folder looks like more than a paper, tell the user and prefer a new folder.
 
 In a separate worktree, the tools act on the copy the link belongs to and say so; worktree edits reach Overleaf only once merged into that copy.
 
@@ -17,9 +17,9 @@ When a tool says the Overleaf Git token is missing or refused, ask for it with `
 
 ## Syncing
 
-1. `scient_overleaf_status` lists each link and its state offline. A check-only question ends here: `scient_overleaf_preview` saves open editors and can finish an interrupted sync, so it changes things.
-2. `scient_overleaf_preview` shows what would come in and go out, and any conflicts (`diff: true` for text differences).
-3. `scient_overleaf_sync` brings Overleaf's changes in, then sends the folder's. "Push" and "pull" both sync both ways; tell the user so rather than promising a one-way transfer.
+1. Start with `scient_overleaf_status` for offline link state. Stop here for a local status check. For an explicit one-way constraint (“pull only, send nothing”), stay with offline status. Explain that sync works both ways and even preview can finish an interrupted transfer. Wait for the user to authorize any operation that might send files.
+2. `scient_overleaf_preview` shows what would come in and go out, and any conflicts (`diff: true` for text differences). It saves open editors and can finish an interrupted sync.
+3. `scient_overleaf_sync` brings Overleaf's changes in, then sends the folder's. For an ordinary “push” or “pull”, make both directions clear.
 4. Report from the result: what came in, what was sent, what was held or skipped (counted apart from sent), renames (Overleaf drops comments and tracked changes on renamed files) and any recovery the sync did first.
 
 ## Conflicts and merges

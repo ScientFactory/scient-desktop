@@ -29,9 +29,9 @@
   Do not bury constants inside formulas (`=A2*1.175`) when the constant is an
   assumption someone will want to change; put it in a named input cell and
   reference it (`=A2*$B$1`).
-- Add a **source note** for every external input: a "Source" column, a note on
-  the cell, or a Sources block stating where the number came from and when.
-  An unsourced input number is an unverifiable claim.
+- Record the source and date of external inputs. Use a source column, note
+  or Sources block in a new model. For a scoped edit that leaves no room for
+  attribution in the file, include it in the handoff.
 - Match the workbook's existing formula conventions (absolute vs relative
   anchoring, `IFERROR` usage, helper columns) by reading neighbouring formulas
   with `get_spreadsheet_cells` before adding your own. Extend patterns; don't
@@ -112,8 +112,9 @@
   based on what the import actually produced.
 - Verify post-import with fresh eyes: formulas that use Excel-only functions may
   arrive as errors, some number formats shift, and charts may not survive
-  conversion (rebuild charts natively – `charts.md`). Run the error scan below
-  on every tab of an imported workbook before calling it done.
+  conversion (see `charts.md`). Check for `effectiveValue.errorValue` in
+  bounded reads across the populated ranges of every imported tab. Report
+  any ranges you could not verify.
 
 ## Verify a Sheets operation
 
