@@ -1,9 +1,38 @@
 import type {
+  OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts";
+
+export function withPreviousProviderTurnUsage(
+  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  next: OrchestrationV2ProviderTurn,
+): OrchestrationV2ProviderTurn {
+  const current = turns.find((turn) => turn.id === next.id);
+  // SCIENT-FORK:START — the first observed effort belongs to this attempt only.
+  if (
+    current?.observedEffort !== undefined &&
+    current.providerThreadId === next.providerThreadId &&
+    current.nodeId === next.nodeId &&
+    current.runAttemptId === next.runAttemptId &&
+    current.observedEffort !== next.observedEffort
+  ) {
+    next = { ...next, observedEffort: current.observedEffort };
+  }
+  // SCIENT-FORK:END
+  if (next.tokenUsage !== undefined) return next;
+  // OpenCode's final step report omits the context size if the session compacted after that step.
+  if (
+    next.nativeTurnRef?.driver === "opencode" &&
+    next.completedAt !== null &&
+    next.turnTokenUsage !== undefined
+  )
+    return next;
+  const tokenUsage = current?.tokenUsage;
+  return tokenUsage === undefined ? next : { ...next, tokenUsage };
+}
 
 type TimelineRun = Pick<OrchestrationV2Run, "id" | "status"> &
   Partial<Pick<OrchestrationV2Run, "startedAt">>;

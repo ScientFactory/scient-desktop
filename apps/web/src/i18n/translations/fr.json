@@ -55,6 +55,11 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
+  "7f077a6f7a5a8548": [
+    "Prépare le contexte pendant que l’agent travaille avec ",
+    ["providers"],
+    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+  ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
   "6df173423afc9e8e": "Avant l’expiration du cache (bêta)",
@@ -8136,6 +8141,7 @@
   "0f1b6a056664b5d9": "Impossible d’ouvrir le chemin",
   "6a3e1703658aff72": "Impossible d’initialiser libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Fermez et rouvrez le terminal pour réessayer."],
+  "75564189a4660dd1": "Rechercher dans le terminal",
   "7ddf4a6c388df5f9": "Unique",
   "8439849a7c713585": "Empilés",
   "bceed73aed25e9b6": "Côte à côte",
@@ -10490,6 +10496,7 @@
   "518ab3d00c796a64": "Résultat de recherche",
   "772c8a1e8bbce185": ["code de sortie ", { "i": 1, "v": "v" }],
   "55b936e3014e16c8": "Ouvrir le diff",
+  "0a669d9783403000": "Ouvrir le diff",
   "61ec59d311a6d89f": "En file d’attente",
   "faafe7a671300409": "En cours",
   "38d6f9a6c39ef905": "En attente",
@@ -16080,6 +16087,7 @@
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
+  "bfe8496c33b2169d": "Compactage en arrière-plan",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
   "17b08935e6461ec4": "Sur Mac, cloner les nouveaux worktrees à partir d’un checkout mis en cache dans le dossier personnel de Scient au lieu d’écrire chaque fichier. Utilise le checkout normal de Git lorsque ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
@@ -19304,6 +19312,7 @@
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
   "889c35cc22f62748": "Passerelle MCP",
+  "ab8f35e31aabf233": "bêta compacter compactage contexte fenêtre de contexte résumer pause codex claude pi opencode",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
   "6c09c8eca7fa5da8": "Hôtes d’appareils Simlock (alpha)",
   "f64cfb78d6194173": "bêta alpha simlock callstack simulateur émulateur ios android pool bail passerelle",

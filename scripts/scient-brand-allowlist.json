@@ -117,6 +117,20 @@
     "reason": "Upstream comment inside the Pi extension source this file embeds as a string; never shown to users."
   },
   {
+    "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+    "line": "// Off until T3 asks, so the status exists only while background compaction is on.",
+    "rules": ["bare-t3"],
+    "kind": "upstream-reference",
+    "reason": "Upstream comment inside the Pi extension source this file embeds as a string; never shown to users."
+  },
+  {
+    "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+    "line": "// A compaction T3 ran on a copy of this session while it worked. Pi keeps every entry from",
+    "rules": ["bare-t3"],
+    "kind": "upstream-reference",
+    "reason": "Upstream comment inside the Pi extension source this file embeds as a string; never shown to users."
+  },
+  {
     "path": "packages/ssh/src/tunnel.ts",
     "line": "# Unpacked into the pinned-runtime layout so \\`t3 service install\\` reuses it.",
     "rules": ["t3-command"],

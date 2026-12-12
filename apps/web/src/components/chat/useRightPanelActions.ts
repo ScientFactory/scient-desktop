@@ -130,11 +130,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
         "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
-    // SCIENT-FORK:START — a pending file save settles first, and the shortcut opens unstaged
-    // changes; with no Git diff, the retained tool-call diff stays selected.
+    // SCIENT-FORK:START — settle a pending file save before switching panels.
     runAfterPendingFileSave("diff", () => {
       if (!diffOpen) {
-        if (diffAvailable) useDiffPanelStore.getState().selectGitScope(activeThreadRef, "unstaged");
         onDiffPanelOpen?.();
       }
       toggle(activeThreadRef, "diff");
@@ -165,16 +163,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     });
   };
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
-  const openDiffSurface = (scope: "branch" | "unstaged") => {
+  const openDiffSurface = () => {
     if (!activeThreadRef || !diffAvailable) return;
     runAfterPendingFileSave("diff", () => {
-      useDiffPanelStore.getState().selectGitScope(activeThreadRef, scope);
+      useDiffPanelStore.getState().selectDefaultScope(activeThreadRef);
       useRightPanelStore.getState().open(activeThreadRef, "diff");
       onDiffPanelOpen?.();
     });
   };
-  const addDiffSurfaceStable = useStableCallback(() => openDiffSurface("unstaged"));
-  const openChangesFromThreadPanelStable = useStableCallback(() => openDiffSurface("branch"));
+  const addDiffSurfaceStable = useStableCallback(openDiffSurface);
+  const openChangesFromThreadPanelStable = addDiffSurfaceStable;
   const addFilesSurface = () => {
     if (!activeThreadRef || activeWorkspaceRoot === undefined) return;
     runAfterPendingFileSave("files", () => {

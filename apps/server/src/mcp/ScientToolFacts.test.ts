@@ -468,6 +468,7 @@ describe("ScientToolFacts", () => {
         expect([...SCIENT_PERSON_WAIT_TOOLS].toSorted()).toEqual(expectedPersonWait);
 
         const codexParams = CodexAdapterV2.codexThreadRuntimeParams({
+          backgroundCompaction: false,
           threadId: null,
           mcpSession: {
             environmentId: EnvironmentId.make("env-tool-facts"),
