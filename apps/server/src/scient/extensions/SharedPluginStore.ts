@@ -1,3 +1,4 @@
+import { claudePicks, prioritizeStorePicks } from "./StorePicks.ts";
 import type {
   ExtensionPluginContents,
   ProviderStoreEntry,
@@ -107,6 +108,13 @@ const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Sch
 const OFFICIAL = "claude-plugins-official";
 const OFFICIAL_CLAUDE_STORE = "anthropics/claude-plugins-official";
 
+const marketplaceRepo = (value: string) =>
+  value
+    .replace(/^https:\/\/github\.com\//, "")
+    .replace(/^git@github\.com:/, "")
+    .replace(/\.git\/?$/, "")
+    .replace(/\/$/, "");
+
 const pluginNameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 const BRANDS: Readonly<Record<string, string>> = {
   github: "GitHub",
@@ -154,21 +162,6 @@ function sharedPluginIcon(
       ? resolveBrandIcon("Claude")
       : undefined)
   );
-}
-
-function sharedPluginShelfRank(
-  name: string,
-  review?: { readonly state: string; readonly by?: { readonly type: string } | undefined },
-): number {
-  const tier =
-    review?.state === "done"
-      ? review.by?.type === "anthropic"
-        ? 0
-        : review.by?.type === "partner"
-          ? 1
-          : 2
-      : 2;
-  return tier * 2 + (resolveBrandIcon(name) ? 0 : 1);
 }
 
 function inlinePluginContents(plugin: typeof Plugin.Type): ExtensionPluginContents {
@@ -312,7 +305,6 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
       uri: string;
       relative?: string | undefined;
       logoFile?: string | undefined;
-      rank: number;
       inline: ExtensionPluginContents;
     }> = [];
     const sourceFailures: string[] = [];
@@ -363,7 +355,6 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
             ? path.resolve(pluginDir, plugin.logo)
             : undefined;
         entries.push({
-          rank: sharedPluginShelfRank(plugin.name, directory?.checks?.review),
           inline: inlinePluginContents(plugin),
           root: pluginRoot,
           logoFile,
@@ -503,9 +494,13 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
             `${entry.name} ${entry.description} ${entry.marketplace}`.toLowerCase().includes(term),
           ),
       );
-      if (input.preview)
-        matching.sort(
-          (a, b) => a.rank - b.rank || a.entry.displayName.localeCompare(b.entry.displayName),
+      if (!terms.length)
+        prioritizeStorePicks(
+          matching,
+          input.preview === true,
+          claudePicks,
+          ({ entry, uri }) =>
+            entry.marketplace === OFFICIAL && marketplaceRepo(uri) === OFFICIAL_CLAUDE_STORE,
         );
       const offset = input.cursor ? Number(input.cursor) : 0;
       if (!Number.isSafeInteger(offset) || offset < 0)
@@ -658,17 +653,11 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
       ? {
           ensureMarketplace: Effect.fn("SharedPluginStore.ensureMarketplace")(
             function* ({ name, source }: { readonly name: string; readonly source: string }) {
-              const normalize = (value: string) =>
-                value
-                  .replace(/^https:\/\/github.com\//, "")
-                  .replace(/^git@github.com:/, "")
-                  .replace(/\.git\/?$/, "")
-                  .replace(/\/$/, "");
               const existing = (yield* sources()).find(
                 (item) => item.name === name && item.configured,
               );
               if (existing) {
-                if (normalize(existing.uri) !== normalize(source))
+                if (marketplaceRepo(existing.uri) !== marketplaceRepo(source))
                   return yield* Effect.fail({
                     message: "Claude Code has a different marketplace with this name.",
                   });

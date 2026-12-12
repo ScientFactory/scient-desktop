@@ -59,6 +59,62 @@ const fixture = Effect.gen(function* () {
   return { home, clone, agent, path, write };
 });
 describe("shared marketplace store", () => {
+  it.effect(
+    "promotes official picks before paging without changing search or endorsing a mirror",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { home, clone, write, path } = yield* fixture;
+          const names = ["alpha", "canva", "duckdb-skills", "math-proof"];
+          yield* write(path.join(clone, ".claude-plugin", "marketplace.json"), {
+            name: "claude-plugins-official",
+            plugins: names.map((name) => ({
+              name,
+              source: "./plugins/" + name,
+              description: "common",
+            })),
+          });
+          const open = () =>
+            makeSharedPluginStore({
+              kind: "claude",
+              claudeHome: home,
+              installed: () =>
+                Effect.succeed({
+                  sequence: 1,
+                  plugins: [
+                    {
+                      id: "duckdb-skills",
+                      name: "duckdb-skills@claude-plugins-official",
+                      source: "local",
+                      enabled: true,
+                    },
+                  ],
+                }),
+              run: () => Effect.die("read only"),
+            });
+          const store = yield* open();
+          const first = yield* store.search({ limit: 2 });
+          const next = yield* store.search({ cursor: first.nextCursor! });
+          expect([...first.entries, ...next.entries].map((x) => x.name)).toEqual([
+            "duckdb-skills",
+            "canva",
+            "math-proof",
+            "alpha",
+          ]);
+          expect((yield* store.search({ preview: true, limit: 1 })).entries[0]?.name).toBe("canva");
+          expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual(
+            names,
+          );
+          yield* write(path.join(home, "plugins", "known_marketplaces.json"), {
+            "claude-plugins-official": {
+              installLocation: clone,
+              source: { source: "github", repo: "other/mirror" },
+            },
+          });
+          expect((yield* (yield* open()).search({})).entries.map((x) => x.name)).toEqual(names);
+        }).pipe(Effect.provide(NodeServices.layer)),
+      ),
+  );
   it.effect("preserves manifest categories and filters before paging", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -229,6 +229,42 @@ const provide = <A, E>(
 ) => Effect.scoped(effect).pipe(Effect.provide(NodeServices.layer));
 
 describe("AntigravityProviderStore", () => {
+  it.effect(
+    "brings official research plugins to the front before paging and keeps search order",
+    () =>
+      provide(
+        Effect.gen(function* () {
+          const { store } = yield* setup((fixture, { gmail }) => {
+            const feed = officialFeed(gmail);
+            fixture.routes.set(OFFICIAL.url, () =>
+              Response.json({
+                ...feed,
+                plugins: ["alpha", "gsheets", "scientific-literature"].map((name) => ({
+                  ...feed.plugins[0],
+                  name,
+                  displayName: name,
+                  description: "common",
+                })),
+              }),
+            );
+          });
+          for (const preview of [true, false]) {
+            const first = yield* store.search({ preview, limit: 1 });
+            expect(first.entries[0]?.name).toBe("scientific-literature");
+            expect(
+              (yield* store.search({ preview, cursor: first.nextCursor! })).entries.map(
+                (x) => x.name,
+              ),
+            ).toEqual(["gsheets", "alpha", "canva"]);
+          }
+          expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual([
+            "alpha",
+            "gsheets",
+            "scientific-literature",
+          ]);
+        }),
+      ),
+  );
   it.effect("lists both catalogs in order with their publishers, skipping malformed entries", () =>
     provide(
       Effect.gen(function* () {

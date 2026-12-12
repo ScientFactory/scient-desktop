@@ -1011,9 +1011,10 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   Icon downloads do not serialize plugin and skill reads.
   Local logos and skill documents stay inside the real plugin source directory
   and are capped at 256 KB. Skill reads fail visibly after 15 seconds.
-  Discover previews show featured, uninstalled Codex plugins; shared previews
-  rank Anthropic reviews, partner reviews, then other entries, preferring bundled
-  brand icons within each tier. Uncloned shared plugins show inline declarations
+  Claude Code and Antigravity put available research and productivity picks from
+  their official marketplaces first, before paging. Other listings keep provider
+  order. Home shelves favor plugins the user can still add. Searches bypass
+  curation. Uncloned shared plugins show inline declarations
   until installation makes their remaining contents available. Uninstall and
   MCP OAuth retain the existing admit/mutate/verify path.
 - **Claude**: live session plugins/MCP status are combined with an on-demand,
