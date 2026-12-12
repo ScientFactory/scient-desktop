@@ -1028,8 +1028,10 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   counts. Other sources keep their positions. Only the fixed public statistics
   file is requested, with no account data, query or plugin names. A missing
   count leaves that plugin after counted entries in manifest order. If the
-  file fails to load within two seconds, use the last counts or manifest order.
-  The first page rechecks after an hour. Continuations use the current snapshot.
+  file fails to load within three seconds, use the last counts or manifest order.
+  The first page rechecks after an hour on success or 30 seconds on failure.
+  Cursors retain their original order across refreshes. The server keeps the
+  four most recent rankings and rejects expired cursors.
   Searches and category filters skip the statistics read.
   Uncloned shared plugins show inline declarations
   until installation makes their remaining contents available. Uninstall and

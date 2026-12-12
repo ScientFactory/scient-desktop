@@ -1,5 +1,7 @@
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -86,6 +88,7 @@ describe("shared marketplace store", () => {
           })),
         });
         const requests: string[] = [];
+        let installs = 900;
         const http = HttpClient.make((request) => {
           requests.push(request.url);
           return Effect.succeed(
@@ -93,7 +96,7 @@ describe("shared marketplace store", () => {
               request,
               Response.json({
                 plugins: {
-                  "math-proof@claude-plugins-official": { unique_installs: 900 },
+                  "math-proof@claude-plugins-official": { unique_installs: installs },
                   "duckdb-skills@claude-plugins-official": { unique_installs: 200 },
                   "alpha@other": { unique_installs: 999 },
                   "code-review@claude-plugins-official": {},
@@ -129,7 +132,10 @@ describe("shared marketplace store", () => {
         );
         expect(requests).toHaveLength(0);
         const first = yield* store.search({ limit: 1 });
+        installs = 100;
         yield* TestClock.adjust("61 minutes");
+        const secondWindow = yield* store.search({ limit: 1 });
+        expect(secondWindow.entries[0]?.name).toBe("duckdb-skills");
         const next = yield* store.search({ cursor: first.nextCursor! });
         expect([...first.entries, ...next.entries].map((x) => x.name)).toEqual([
           "math-proof",
@@ -138,7 +144,7 @@ describe("shared marketplace store", () => {
           "code-review",
         ]);
         expect(next.entries[0]?.displayName).toBe("DuckDB Skills");
-        expect(requests).toHaveLength(1);
+        expect(requests).toHaveLength(2);
         expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual(
           names,
         );
@@ -159,6 +165,48 @@ describe("shared marketplace store", () => {
       }).pipe(Effect.provide(services)),
     ),
   );
+  it.effect("retries failed counts soon and keeps each window in its original order", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { home } = yield* fixture;
+        const started = yield* Deferred.make<void>();
+        let calls = 0;
+        const http = HttpClient.make((request) => {
+          calls++;
+          if (calls === 1)
+            return Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+          const response =
+            calls === 2
+              ? Response.json({
+                  plugins: { "other@claude-plugins-official": { unique_installs: 7 } },
+                })
+              : new Response(null, { status: 503 });
+          return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+        });
+        const store = yield* makeSharedPluginStore({
+          kind: "claude",
+          claudeHome: home,
+          installed: () => Effect.succeed({ sequence: 1, plugins: [] }),
+          run: () => Effect.die("read only"),
+        }).pipe(Effect.provideService(HttpClient.HttpClient, http));
+        const pending = yield* store.search({ limit: 1 }).pipe(Effect.forkChild());
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("3 seconds");
+        const offline = yield* Fiber.join(pending);
+        expect(offline.entries[0]?.name).toBe("review");
+        yield* store.search({});
+        expect(calls).toBe(1);
+        yield* TestClock.adjust("31 seconds");
+        expect((yield* store.search({})).entries[0]?.name).toBe("other");
+        const continuation = yield* store.search({ cursor: offline.nextCursor! });
+        expect(continuation.entries[0]?.name).toBe("other");
+        yield* TestClock.adjust("61 minutes");
+        expect((yield* store.search({})).entries[0]?.name).toBe("other");
+        expect(calls).toBe(3);
+      }).pipe(Effect.provide(services)),
+    ),
+  );
+
   it.effect("preserves manifest categories and filters before paging", () =>
     Effect.scoped(
       Effect.gen(function* () {

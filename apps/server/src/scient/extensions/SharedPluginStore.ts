@@ -7,7 +7,10 @@ import type {
   ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { storeCategories } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Hash from "effect/Hash";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -138,6 +141,7 @@ const readInstallCounts = Effect.fn("SharedPluginStore.readInstallCounts")(funct
   http: HttpClient.HttpClient,
 ) {
   const response = yield* http.get(statsUrl).pipe(
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
     Effect.provideService(FetchHttpClient.RequestInit, {
       redirect: "error",
       credentials: "omit",
@@ -145,13 +149,15 @@ const readInstallCounts = Effect.fn("SharedPluginStore.readInstallCounts")(funct
   );
   if (response.status !== 200) return yield* Effect.fail("unavailable" as const);
   const body = yield* readBoundedBody(response.stream, 2 * 1024 * 1024);
-  const { plugins } = yield* decodeStats(body.toString("utf8"));
+  const text = body.toString("utf8");
+  const { plugins } = yield* decodeStats(text);
   const counts = new Map<string, number>();
   for (const [id, raw] of Object.entries(plugins)) {
     const count = decodeCount(raw);
     if (Option.isSome(count)) counts.set(id, count.value.unique_installs);
   }
-  return counts;
+  if (!counts.size) return yield* Effect.fail("empty" as const);
+  return { version: Hash.string(text).toString(36), counts };
 });
 
 const pluginNameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -258,14 +264,23 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;
-  // A continuation uses the same snapshot even if the cache expires between pages.
-  let currentCounts: ReadonlyMap<string, number> | undefined;
-  const counts = yield* Effect.cachedWithTTL(
-    readInstallCounts(http).pipe(
-      Effect.timeout("2 seconds"),
-      Effect.orElseSucceed(() => currentCounts ?? new Map<string, number>()),
-    ),
-    "1 hour",
+  // Keep recent rankings for windows already paging through an older directory.
+  // A numeric cursor alone means that the first page used manifest order.
+  const snapshots = new Map<string, ReadonlyMap<string, number>>();
+  let latest: string | undefined;
+  const counts = yield* Cache.makeWith(
+    (_key: string) =>
+      readInstallCounts(http).pipe(
+        Effect.timeout("3 seconds"),
+        Effect.map(({ version, counts }) => {
+          snapshots.delete(version);
+          snapshots.set(version, counts);
+          if (snapshots.size > 4) snapshots.delete(snapshots.keys().next().value!);
+          latest = version;
+          return version;
+        }),
+      ),
+    { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 hour" : "30 seconds") },
   );
   const optionalJson = Effect.fn("SharedPluginStore.optionalJson")(function* (file: string) {
     return (yield* fs.exists(file)) ? yield* readPluginJson(file) : undefined;
@@ -548,11 +563,25 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
             `${entry.name} ${entry.description} ${entry.marketplace}`.toLowerCase().includes(term),
           ),
       );
+      const [start, snapshot, extra] = (input.cursor ?? "0").split(":");
+      const offset = Number(start);
+      const directory = !terms.length && !input.category && !input.preview;
+      if (
+        !start ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        extra !== undefined ||
+        (snapshot !== undefined && (!directory || !snapshots.has(snapshot)))
+      )
+        return yield* Effect.fail({ message: "Invalid store cursor." });
+      let version = snapshot;
+      if (directory && !input.cursor && matching.some(officialListing)) {
+        version = yield* Cache.get(counts, OFFICIAL).pipe(Effect.orElseSucceed(() => latest));
+      }
       if (!terms.length && input.preview) {
         prioritizeStorePicks(matching, claudePicks, officialListing);
-      } else if (!terms.length && !input.category && matching.some(officialListing)) {
-        const installs = input.cursor && currentCounts ? currentCounts : yield* counts;
-        currentCounts = installs;
+      } else if (version) {
+        const installs = snapshots.get(version)!;
         // Other configured marketplaces keep their positions.
         const official = matching.filter(officialListing);
         const rank = (item: (typeof official)[number]) => installs.get(item.entry.id) ?? -1;
@@ -561,9 +590,6 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         for (const [i, item] of matching.entries())
           if (officialListing(item)) matching[i] = official[index++]!;
       }
-      const offset = input.cursor ? Number(input.cursor) : 0;
-      if (!Number.isSafeInteger(offset) || offset < 0)
-        return yield* Effect.fail({ message: "Invalid store cursor." });
       const limit = Math.min(input.limit ?? (input.preview ? 6 : 30), 50);
       return {
         entries: yield* Effect.forEach(
@@ -573,7 +599,9 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         ),
         total: matching.length,
         ...(result.sourceFailures.length ? { sourceFailures: result.sourceFailures } : {}),
-        ...(offset + limit < matching.length ? { nextCursor: String(offset + limit) } : {}),
+        ...(offset + limit < matching.length
+          ? { nextCursor: String(offset + limit) + (version ? ":" + version : "") }
+          : {}),
         canAddOfficialStore: result.canAddOfficialStore,
         officialStoreConfigured: result.officialStoreConfigured,
       } satisfies ProviderStorePage;
