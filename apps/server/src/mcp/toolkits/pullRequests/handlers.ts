@@ -482,10 +482,10 @@ const make = Effect.gen(function* () {
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
       | typeof PullRequestForgeError,
-    repository?: string, // SCIENT-FORK: resolve a tracked repository's host.
+    target?: { readonly repository: string | undefined }, // SCIENT-FORK: PR named by number.
   ) =>
     pullRequests
-      .addressedProject(thread.projectId, repository)
+      .addressedProject(thread.projectId, target)
       .pipe(Effect.mapError((cause) => new Failure({ cause })));
 
   // A multi-repository project's folder is usually not a repository itself, so the PR opens from
@@ -769,10 +769,15 @@ const make = Effect.gen(function* () {
     const project = yield* projectOf(
       thread,
       PullRequestForgeError,
-      url === undefined ? repository : undefined,
+      url === undefined && number !== undefined ? { repository } : undefined,
     );
     // SCIENT-FORK:END
     if (project === undefined) {
+      if (repository !== undefined && url === undefined) {
+        return yield* new PullRequestForgeError({
+          detail: "Cannot identify a unique project and host. Pass the full PR URL.",
+        });
+      }
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
     // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
@@ -805,9 +810,7 @@ const make = Effect.gen(function* () {
     const named =
       input.number !== undefined
         ? { number: input.number, repository: input.repository ?? branchRepository }
-        : branchPullRequest === null
-          ? null
-          : branchPullRequest; // SCIENT-FORK: preserve the linked URL, including its host.
+        : branchPullRequest; // SCIENT-FORK: preserve the linked URL, including its host.
     // SCIENT-FORK:START — explicit URLs go through the same target resolver.
     const selected = url === undefined ? named : { url };
     if (selected === null) return yield* new PullRequestBranchHasNoneError();

@@ -1252,8 +1252,10 @@ describe("source control tools", () => {
           project: makeProject(null),
           thread: branchThread,
           pullRequests: {
-            addressedProject: (_, repository) =>
-              Effect.succeed(makeProject(repository === "t3tools/t3code" ? undefined : null)),
+            addressedProject: (_, target) =>
+              Effect.succeed(
+                makeProject(target?.repository === "t3tools/t3code" ? undefined : null),
+              ),
             update: (input) => Effect.sync(() => void edits.push(input)),
           },
         });
