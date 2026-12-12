@@ -17,8 +17,8 @@ reference library.
 
 Open a project, then choose **Library** from the right-panel add menu. Keep the
 Library beside the conversation or expand it when you need more room. If the
-folder is not yet set up as a Scient project, the Library offers the same optional
-project setup used by **Add project**.
+folder needs [project setup](projects.md#optional-scient-project-setup), choose
+**Set up Scient project** to use the Library in that folder.
 
 To browse My Library without a project, choose **Library** in the sidebar's
 [icon rail](thread-sidebar.md#icon-rail). It starts a thread without a project, sets up that
