@@ -1902,7 +1902,7 @@ export function ScientSourcesPanel(props: {
                 // Full labels first: the row wraps before they shorten, and only a panel narrower
                 // than the switch itself shortens them.
                 <ToggleGroup
-                  className="max-w-full shrink-0 *:min-w-0 *:shrink"
+                  className="max-w-full shrink-0 *:min-w-0 *:shrink *:aria-busy:cursor-progress"
                   aria-label={gt`Source scope`}
                   value={[sources.requestedScope ?? scopes.listed]}
                   onValueChange={(values) => {
@@ -1912,14 +1912,10 @@ export function ScientSourcesPanel(props: {
                 >
                   <ScientTooltip content={props.projectTitle}>
                     <Toggle value="project" aria-busy={pendingScope === "project" || undefined}>
-                      {pendingScope === "project" ? (
-                        <LoaderCircle className="animate-spin" />
-                      ) : null}
                       <span className="truncate">{m(LIBRARY_LABELS.scopes.project)}</span>
                     </Toggle>
                   </ScientTooltip>
                   <Toggle value="library" aria-busy={pendingScope === "library" || undefined}>
-                    {pendingScope === "library" ? <LoaderCircle className="animate-spin" /> : null}
                     <span className="truncate">{m(LIBRARY_LABELS.scopes.library)}</span>
                   </Toggle>
                 </ToggleGroup>
@@ -2270,25 +2266,30 @@ export function ScientSourcesPanel(props: {
       </div>
       <SourcesNameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
       <SnapshotRemovalDialog actions={libraryActions} />
-      {sources.overview.records.length === 0 ? (
-        <CenteredState
-          icon={<BookOpen />}
-          title={empty}
-          {...(scopes?.listed === "project" && scopes.library > 0
-            ? {
-                action: (
-                  <Button size="sm" variant="outline" onClick={() => selectScope("library")}>
-                    <T>Choose from Library</T>
-                  </Button>
-                ),
-              }
-            : {})}
-        />
-      ) : sourceView === "cards" ? (
-        <SourceCards {...viewProps} />
-      ) : (
-        <SourcesList {...viewProps} virtualized={scopes !== undefined} />
-      )}
+      <div
+        aria-busy={pendingScope !== null}
+        className="flex min-h-0 flex-1 flex-col transition-opacity aria-busy:opacity-60 aria-busy:delay-150"
+      >
+        {sources.overview.records.length === 0 ? (
+          <CenteredState
+            icon={<BookOpen />}
+            title={empty}
+            {...(scopes?.listed === "project" && scopes.library > 0
+              ? {
+                  action: (
+                    <Button size="sm" variant="outline" onClick={() => selectScope("library")}>
+                      <T>Choose from Library</T>
+                    </Button>
+                  ),
+                }
+              : {})}
+          />
+        ) : sourceView === "cards" ? (
+          <SourceCards {...viewProps} />
+        ) : (
+          <SourcesList {...viewProps} virtualized={scopes !== undefined} />
+        )}
+      </div>
     </div>
   );
 }
