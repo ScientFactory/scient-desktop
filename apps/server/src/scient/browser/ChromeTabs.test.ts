@@ -43,7 +43,12 @@ function fixture() {
     evaluate: async () => false,
     locator: () => ({ count: async () => 0 }),
   });
-  const cdp = new NodeEvents.EventEmitter();
+  const commands: string[] = [];
+  const cdp = Object.assign(new NodeEvents.EventEmitter(), {
+    send: async (method: string) => {
+      commands.push(method);
+    },
+  });
   const borrowed: string[] = [];
   const releases: string[] = [];
   const loans: AbortController[] = [];
@@ -75,7 +80,7 @@ function fixture() {
     )) as PreviewAutomationStatus;
   const choose = async () =>
     (await invoke("status", undefined, { browser: "chrome" })).tabs![3]!.tabId;
-  return { invoke, choose, profiles, borrowed, loans, releases, page, cdp };
+  return { invoke, choose, profiles, borrowed, loans, releases, page, cdp, commands };
 }
 
 it("keeps ordinary status, opens and account checks entirely on the existing broker path", () => {
@@ -126,6 +131,60 @@ it("invalidates a disconnected handle, a stale grant and an ambiguous relay", as
   const remaining = await invoke("status", undefined, { browser: "chrome" });
   expect(remaining.profiles?.map((p) => p.id)).toEqual(["first"]);
   expect(remaining.accountsNote).toContain("Multiple relays");
+  profiles.push(profiles[0]!);
+  const ambiguous = await invoke("status", undefined, { browser: "chrome" });
+  expect(ambiguous.profiles).toEqual([]);
+  expect(ambiguous.accountsNote).toContain("Quit the extra");
+  expect(ambiguous.accountsNote).not.toContain("No shared");
+});
+
+it("shows a background tab only when the owner requests it and bounds locator scrolls", async () => {
+  const { invoke, choose, commands, page, borrowed } = fixture();
+  const { tabId } = await invoke("open", await choose(), { open: false });
+  page.evaluate = async () => true;
+  await expect(invoke("scroll", tabId!, { deltaY: 10 })).rejects.toThrow("preview_open");
+  await invoke("open", tabId!, { open: false });
+  await expect(
+    invoke("open", tabId!, {}, { ...scope, providerSessionId: "other" }),
+  ).rejects.toThrow("unavailable");
+  expect(commands).toEqual([]);
+  expect((await invoke("open", tabId!)).tabId).toBe(tabId);
+  expect(commands).toEqual(["Page.bringToFront"]);
+  expect(borrowed).toHaveLength(1);
+  let budget = 0;
+  page.evaluate = async () => false;
+  Object.assign(page, {
+    locator: () => ({
+      evaluate: async (_fn: unknown, _delta: unknown, options: { timeout: number }) => {
+        budget = options.timeout;
+        throw new Error("Locator timed out");
+      },
+    }),
+  });
+  await expect(
+    invoke("scroll", tabId!, { locator: "#missing", deltaY: 1 }, scope, 100),
+  ).rejects.toThrow("Locator timed out");
+  expect(budget).toBeGreaterThan(0);
+  expect(budget).toBeLessThanOrEqual(100);
+  await invoke("close", tabId!);
+});
+
+it("waits for an intercepted picker to resolve its input after the key action", async () => {
+  const { invoke, choose, page, cdp } = fixture();
+  const { tabId } = await invoke("open", await choose());
+  Object.assign(page, {
+    keyboard: {
+      press: async () => {
+        cdp.emit("Page.fileChooserOpened");
+        setImmediate(() => page.emit("filechooser", { isMultiple: () => true }));
+      },
+    },
+  });
+  await invoke("press", tabId!, { key: "Enter" });
+  expect((await invoke("status", tabId!)).fileChooser?.multiple).toBe(true);
+  expect(page.listenerCount("filechooser")).toBe(0);
+  expect(cdp.listenerCount("Page.fileChooserOpened")).toBe(0);
+  await invoke("close", tabId!);
 });
 
 it("keeps the same tab after an ordinary wait timeout and recovers the caller's active handle", async () => {
@@ -146,7 +205,6 @@ it("keeps the same tab after an ordinary wait timeout and recovers the caller's 
 it("answers a blocking dialog outside the action queue, drops an expired waiter and clears a human answer", async () => {
   const { invoke, choose, page, cdp, loans } = fixture();
   const { tabId } = await invoke("open", await choose());
-  const started = Promise.withResolvers<void>();
   const accepted = Promise.withResolvers<void>();
   let presses = 0;
   Object.assign(page, {
@@ -159,18 +217,17 @@ it("answers a blocking dialog outside the action queue, drops an expired waiter 
           defaultValue: () => "",
           accept: () => accepted.resolve(),
         });
-        started.resolve();
         await accepted.promise;
       },
     },
   });
-  const press = invoke("press", tabId!, { key: "Enter" });
-  await started.promise;
+  const press = await invoke("press", tabId!, { key: "Enter" });
+  expect(press.dialog?.message).toBe("Continue?");
   expect(page.listenerCount("filechooser")).toBe(1);
   await expect(invoke("press", tabId!, { key: "Enter" }, scope, 50)).rejects.toThrow("queue");
   expect(loans[0]?.signal.aborted).toBe(false);
   await invoke("dialog", tabId!, { accept: true });
-  await press;
+  await invoke("open", tabId!, { open: false });
   expect(presses).toBe(1);
   expect(page.listenerCount("filechooser")).toBe(0);
   page.emit("dialog", { type: () => "alert", message: () => "Done", defaultValue: () => "" });

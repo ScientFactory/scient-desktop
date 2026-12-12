@@ -51,7 +51,12 @@ const PreviewToolFailure = Schema.Union([
 
 const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
 
-const PreviewActionResult = Schema.Struct(presentationFields);
+// SCIENT-FORK:START — Let a sequential caller answer a dialog that paused input in Chrome.
+const PreviewActionResult = Schema.Struct({
+  ...presentationFields,
+  dialog: PreviewAutomationStatus.fields.dialog,
+});
+// SCIENT-FORK:END
 
 const browserTool = <T extends Tool.Any>(tool: T): T =>
   tool

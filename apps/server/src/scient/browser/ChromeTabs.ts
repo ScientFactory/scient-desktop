@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Local Playwright tab and WebSocket lifetimes.
 import type * as Preview from "@t3tools/contracts";
+import { PreviewAutomationActInputs } from "@t3tools/contracts";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -113,9 +114,15 @@ async function act(loan: Loan, request: Request, deadline: number) {
         (input as { pixelsRequired?: boolean }).pixelsRequired !== false)) &&
     (await page.evaluate("document.hidden"))
   )
-    throw new Error("Show this tab in Chrome before interacting with it.");
+    throw new Error(
+      "Use preview_open with this tabId to show the tab in Chrome. For a text snapshot, omit includeImage and save.",
+    );
   const timeout = remaining(deadline);
   switch (request.operation) {
+    case "open":
+      if ((input as Preview.PreviewAutomationOpenInput).open !== false)
+        await cdp.send("Page.bringToFront");
+      return status(request.tabId!, loan);
     case "snapshot": {
       const options = input as { pixelsRequired?: boolean; fullScreenshot?: boolean };
       const render = {
@@ -191,7 +198,7 @@ async function act(loan: Loan, request: Request, deadline: number) {
       await Page.press(page, input as Preview.PreviewAutomationPressInput);
       break;
     case "scroll":
-      await Page.scroll(page, input as Preview.PreviewAutomationScrollInput);
+      await Page.scroll(page, input as Preview.PreviewAutomationScrollInput, timeout);
       break;
     case "waitFor":
       await Page.waitFor(page, {
@@ -228,6 +235,36 @@ async function act(loan: Loan, request: Request, deadline: number) {
       throw new Error("This operation is unavailable on borrowed Chrome tabs.");
   }
   return {};
+}
+
+async function runWithPicker(loan: Loan, request: Request, deadline: number) {
+  if (!["click", "press", "type"].includes(request.operation)) return act(loan, request, deadline);
+  // Chrome announces the picker before Playwright has resolved its file input.
+  // Wait for that lookup only when a picker actually opened.
+  let opening = false;
+  const opened = () => {
+    opening = true;
+  };
+  const ready = Promise.withResolvers<void>();
+  const capture = (chooser: FileChooser) => {
+    loan.chooser = chooser;
+    ready.resolve();
+  };
+  loan.cdp.on("Page.fileChooserOpened", opened);
+  loan.page.on("filechooser", capture);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await act(loan, request, deadline);
+    if (opening) {
+      timer = setTimeout(ready.resolve, Math.min(1000, Math.max(0, deadline - performance.now())));
+      await ready.promise;
+    }
+    return result;
+  } finally {
+    clearTimeout(timer);
+    loan.page.off("filechooser", capture);
+    loan.cdp.off("Page.fileChooserOpened", opened);
+  }
 }
 
 export class ChromeTabs {
@@ -294,6 +331,19 @@ export class ChromeTabs {
         });
       }
     }
+    const notes: string[] = [];
+    if (ambiguous)
+      notes.push(
+        "Multiple relays reported the same profile. Quit the extra Scient Agent relay and list tabs again.",
+      );
+    if (profiles.length)
+      notes.push(
+        "Use owned tabIds directly. For other tabs, pass only tabId to preview_open within two minutes to bring the tab forward. Pass its returned tabId to every action. scient_preview_close releases it and keeps it open.",
+      );
+    if (!notes.length)
+      notes.push(
+        "No shared Chrome profiles found. Check the local Scient Agent relay and Share this Chrome profile in extension options.",
+      );
     return {
       available: profiles.length > 0,
       visible: false,
@@ -303,11 +353,7 @@ export class ChromeTabs {
       loading: false,
       profiles,
       tabs,
-      accountsNote:
-        (ambiguous ? "Multiple relays reported the same profile. Skipped its new tabs. " : "") +
-        (profiles.length
-          ? "Use owned tabIds directly. For other tabs, pass only tabId to preview_open within two minutes to bring the tab forward. Pass its returned tabId to every action. scient_preview_close releases it and keeps it open."
-          : "No shared Chrome profiles found. Check the local Scient Agent relay and Share this Chrome profile in extension options."),
+      accountsNote: notes.join(" "),
     };
   }
 
@@ -426,7 +472,7 @@ export class ChromeTabs {
     const loan = this.loans.get(tabId);
     if (!loan || loan.owner !== owner)
       throw new Error("Chrome tab unavailable. List shared tabs again.");
-    if (operation === "status" || operation === "open") return status(tabId, loan);
+    if (operation === "status") return status(tabId, loan);
     if (operation === "close") {
       this.loans.delete(tabId);
       void loan.control.close();
@@ -447,6 +493,9 @@ export class ChromeTabs {
         if (queued) reject(new DOMException("Chrome action expired in the queue.", "TimeoutError"));
       }, timeout);
     });
+    // Return the prompt to a sequential caller while the original action still
+    // owns the queue. Only a dialog answer can overtake it.
+    const paused = Promise.withResolvers<Status>();
     const work = loan.control.agent(
       owner,
       async () => {
@@ -456,14 +505,16 @@ export class ChromeTabs {
         const cancel = () => loan.lifetime.abort();
         const wedged = setTimeout(cancel, remaining(deadline) + 5000);
         signal.addEventListener("abort", cancel, { once: true });
-        const capture = (chooser: FileChooser) => {
-          loan.chooser = chooser;
+        const onDialog = () => {
+          clearTimeout(wedged);
+          signal.removeEventListener("abort", cancel);
+          paused.resolve(status(tabId, loan));
         };
-        loan.page.on("filechooser", capture);
+        if (Object.hasOwn(PreviewAutomationActInputs, operation)) loan.page.on("dialog", onDialog);
         try {
-          return await act(loan, request, deadline);
+          return await runWithPicker(loan, request, deadline);
         } finally {
-          loan.page.off("filechooser", capture);
+          loan.page.off("dialog", onDialog);
           clearTimeout(wedged);
           signal.removeEventListener("abort", cancel);
         }
@@ -471,7 +522,7 @@ export class ChromeTabs {
       deadline,
     );
     try {
-      return await Promise.race([work, expired]);
+      return await Promise.race([work, expired, paused.promise]);
     } finally {
       clearTimeout(expire);
     }
