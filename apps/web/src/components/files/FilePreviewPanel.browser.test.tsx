@@ -997,7 +997,7 @@ describe("source file highlight quoting", () => {
 
     const root = await vi.waitFor(() => {
       const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
-      expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
+      expect(shadowRoot?.querySelector("[data-content]")).toBeTruthy();
       return shadowRoot!;
     });
     const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
@@ -1147,7 +1147,7 @@ describe("source file highlight quoting", () => {
     await using screen = await render(renderFile("const one = 1;\nconst two = 2;\n"));
     const root = await vi.waitFor(() => {
       const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
-      expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
+      expect(shadowRoot?.querySelector("[data-content]")).toBeTruthy();
       return shadowRoot!;
     });
     const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
@@ -1179,7 +1179,15 @@ describe("source file highlight quoting", () => {
 
     await screen.rerender(renderFile("const one = 10;\nconst two = 20;\n"));
     await vi.waitFor(() =>
+      expect(root.querySelector("[data-content]")?.textContent).toContain("one = 10"),
+    );
+    await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
+    );
+
+    await userEvent.keyboard("{Shift>}{ArrowRight}{/Shift}");
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
     );
   });
 });

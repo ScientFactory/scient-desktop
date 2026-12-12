@@ -206,6 +206,9 @@ export function FileSelectionToolbar({
       actions.selectionChanged();
     };
     if (watchKeyboard) {
+      // Pierre can preserve a selection through an in-place reload. Ignore its delayed
+      // selectionchange until the next pointer or keyboard gesture.
+      actions.cancel();
       container.addEventListener("keydown", onKeySelection);
       container.addEventListener("keyup", onKeySelection);
     }
