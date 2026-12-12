@@ -62,6 +62,7 @@ import { answerTabCode, tabCodeLogin } from "./tabCodes.ts";
 import { codeSenderSites } from "../signIn/mailCodes.ts";
 import { continueWaitingPapers } from "../../papers/getPaper.ts";
 import { lookAtAccount, userRunInvocation } from "../checkAccounts.ts";
+import { keyOutcome } from "../keyRefusals.ts";
 import { checkKey } from "../keyCheck.ts";
 import { findProfiles } from "./findProfiles.ts";
 import { addAccount } from "./accountAdd.ts";
@@ -391,24 +392,30 @@ export const accountAgentOperations = {
               ? cause
               : fail("denied", "The account request could not be completed."),
         });
-        // One use's outcome; the key counts as refused once a second use refuses it too.
-        // Only a 401 refuses the key, and only a success shows it works; the rest says neither.
-        const refused = response.status === 401;
-        const worked = response.status >= 200 && response.status < 300;
-        if (accounts.reportKeyUse && (refused || worked))
+        const outcome = keyOutcome(response);
+        if (accounts.reportKeyUse && outcome) {
+          const url = new URL(input.url);
+          // A stable operation identity, without storing user-supplied URLs or query values.
+          const id = typedDigest([input.method.toUpperCase(), url.origin, url.pathname].join("\0"));
           yield* accounts
             .reportKeyUse(
               accountId,
-              { kind: "request", id: accountId },
-              refused ? "refused" : "ok",
+              { kind: "request", id },
+              outcome,
               typedDigest(Redacted.value(values.token!)),
             )
             .pipe(Effect.exit);
-        const note = refused
-          ? {
-              note: "The service refused this key. Call scient_account_add with this accountId to ask the user for a new one.",
-            }
-          : {};
+        }
+        const note =
+          outcome === "invalid"
+            ? {
+                note: "The service reports an invalid key. Use scient_account_add with this accountId to replace it.",
+              }
+            : outcome === "permission"
+              ? { note: "Access denied. Check permissions for this operation and resource." }
+              : outcome === "refused"
+                ? { note: "Authentication failed. Check the service and authentication settings." }
+                : {};
         if (response.text && response.bytes.byteLength <= 256 * 1024)
           return {
             status: response.status,

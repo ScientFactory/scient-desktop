@@ -17,7 +17,7 @@ const report = (kind: "connector" | "voice", outcome: "refused" | "ok", version 
 });
 
 describe("withKeyUse", () => {
-  it("marks the key refused only when two uses refuse the same version, and a success clears it", () => {
+  it("keeps failures separate even after two uses refuse the same version", () => {
     const first = withKeyUse([], report("connector", "refused"));
     expect(first.key).toBe("unchanged");
     expect(first.refusals).toHaveLength(1);
@@ -26,7 +26,7 @@ describe("withKeyUse", () => {
     // A new value starts clean: the old version's refusal doesn't count.
     expect(withKeyUse(first.refusals, report("voice", "refused", "v2")).key).toBe("unchanged");
     const second = withKeyUse(first.refusals, report("voice", "refused"));
-    expect(second.key).toBe("refused");
+    expect(second.key).toBe("unchanged");
     const works = withKeyUse(second.refusals, report("voice", "ok"));
     expect(works.key).toBe("works");
     expect(works.refusals.map(({ use }) => use.kind)).toEqual(["connector"]);
@@ -46,7 +46,7 @@ const savedKey = Effect.fn("savedKey")(function* () {
   return { service, operations, id, replace: (value: string) => save(value, id) };
 });
 
-it.effect("shows refusals on their uses and marks the key only after a second use refuses", () =>
+it.effect("shows refusals on their uses without inferring an invalid key", () =>
   Effect.gen(function* () {
     const { service, id, replace } = yield* savedKey();
     const first = typedDigest("first-value");
@@ -55,7 +55,12 @@ it.effect("shows refusals on their uses and marks the key only after a second us
     expect(once.keyRefusals?.map(({ use }) => use.kind)).toEqual(["connector"]);
     expect(once.accounts[0]?.signIn?.state).not.toBe("failed");
     yield* service.reportKeyUse!(id, { kind: "voice", id: "engine-1" }, "refused", first);
-    expect((yield* service.snapshot).accounts[0]?.signIn?.state).toBe("failed");
+    expect((yield* service.snapshot).accounts[0]?.signIn?.state).not.toBe("failed");
+    expect((yield* service.snapshot).needsYou).toMatchObject([{ reviewKey: true }]);
+    yield* service.reportKeyUse!(id, { kind: "request", id: "other" }, "ok", first);
+    expect((yield* service.snapshot).needsYou).toHaveLength(1);
+    yield* service.reportKeyUse!(id, { kind: "voice", id: "engine-1" }, "ok", first);
+    expect((yield* service.snapshot).needsYou).toBeUndefined();
     // A new value starts clean.
     yield* replace("second-value");
     expect((yield* service.snapshot).keyRefusals).toEqual([]);
@@ -92,7 +97,12 @@ it.effect("asks the person once to replace a refused key, until a new value repl
   Effect.gen(function* () {
     const { service, id, replace } = yield* savedKey();
     const refuse = (kind: "connector" | "voice" | "request", value: string) =>
-      service.reportKeyUse!(id, { kind, id: kind + "-1" }, "refused", typedDigest(value));
+      service.reportKeyUse!(
+        id,
+        { kind, id: kind + "-1" },
+        kind === "voice" ? "invalid" : "refused",
+        typedDigest(value),
+      );
     const needs = Effect.map(service.snapshot, (snapshot) => snapshot.needsYou ?? []);
     yield* refuse("connector", "first-value");
     expect(yield* needs).toEqual([]);
@@ -111,4 +121,137 @@ it.effect("asks the person once to replace a refused key, until a new value repl
     yield* refuse("request", "second-value");
     expect(yield* needs).toEqual([]);
   }),
+);
+
+it.effect(
+  "keeps one-off denials inline and clears invalid-key evidence on another successful use",
+  () =>
+    Effect.gen(function* () {
+      const { service, operations } = yield* makeHarness();
+      const { accountId: id } = yield* service.save({
+        name: "Example",
+        details: { kind: "api-key", sites: ["example.org"], auth: { type: "bearer" } },
+        secrets: { token: { type: "scient", value: "synthetic" } },
+      });
+      const send = (
+        kind: "request" | "voice" | "text-generator",
+        outcome: "ok" | "permission" | "invalid",
+      ) =>
+        service.reportKeyUse!(id, { kind, id: kind + "-one" }, outcome, typedDigest("synthetic"));
+      yield* send("request", "permission");
+      expect((yield* service.snapshot).needsYou).toBeUndefined();
+      yield* send("request", "invalid");
+      expect((yield* service.snapshot).accounts[0]?.signIn?.state).toBe("failed");
+      yield* send("voice", "ok");
+      const recovered = yield* service.snapshot;
+      expect(recovered.accounts[0]?.signIn?.state).toBe("signed-in");
+      expect(recovered.keyRefusals).toEqual([]);
+      expect(recovered.needsYou).toBeUndefined();
+      yield* send("text-generator", "permission");
+      const before = operations.length;
+      yield* send("voice", "ok");
+      expect(operations).toHaveLength(before);
+      expect((yield* service.snapshot).needsYou).toMatchObject([{ reviewKey: true }]);
+    }),
+);
+
+it.effect("stores one invalid-key report across request paths without rewriting it", () =>
+  Effect.gen(function* () {
+    const { service, operations, id, replace } = yield* savedKey();
+    const digest = typedDigest("first-value");
+    const send = (path: string) =>
+      service.reportKeyUse!(id, { kind: "request", id: typedDigest(path) }, "invalid", digest);
+    yield* send("/items/0");
+    const before = yield* service.snapshot;
+    expect(before.keyRefusals).toMatchObject([{ reason: "invalid" }]);
+    const writes = operations.length;
+    for (let i = 1; i < 100; i++) yield* send("/items/" + i);
+    const after = yield* service.snapshot;
+    expect(after.keyRefusals).toHaveLength(1);
+    expect(after.needsYou).toEqual(before.needsYou);
+    expect(operations).toHaveLength(writes);
+    const connector = { kind: "connector", id: "con_a" } as const;
+    yield* service.reportKeyUse!(id, connector, "invalid", digest);
+    const marked = yield* service.snapshot;
+    expect(marked.keyRefusals).toMatchObject([
+      { use: { kind: "request" }, reason: "invalid" },
+      { use: connector, reason: "invalid" },
+    ]);
+    const markedWrites = operations.length;
+    yield* send("/items/another");
+    expect(operations).toHaveLength(markedWrites);
+    yield* replace("new-value");
+    yield* send("/late");
+    expect((yield* service.snapshot).keyRefusals).toEqual([]);
+  }),
+);
+
+it.effect("keeps one permission repair until the exact operation works", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const { accountId: id } = yield* service.save({
+      name: "Example",
+      details: { kind: "api-key", sites: ["example.org"], auth: { type: "bearer" } },
+      secrets: { token: { type: "scient", value: "synthetic" } },
+    });
+    const send = (operation: string, outcome: "ok" | "permission") =>
+      service.reportKeyUse!(
+        id,
+        { kind: "text-generator", id: operation },
+        outcome,
+        typedDigest("synthetic"),
+      );
+    yield* send("write", "permission");
+    yield* send("read", "ok");
+    const pending = yield* service.snapshot;
+    expect(pending.needsYou).toMatchObject([
+      { reviewKey: true, detail: expect.stringContaining("permissions") },
+    ]);
+    expect(pending.keyRefusals).toMatchObject([{ reason: "permission", use: { id: "write" } }]);
+    yield* send("write", "ok");
+    expect((yield* service.snapshot).needsYou).toBeUndefined();
+  }),
+);
+
+it.effect(
+  "a phone repair replaces only the current rejected value and preserves the destination",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { accountId: id } = yield* service.save({
+        name: "API",
+        details: { kind: "api-key", sites: ["example.org"], auth: { type: "bearer" } },
+        secrets: { token: { type: "scient", value: "first" } },
+      });
+      yield* service.reportKeyUse!(
+        id,
+        { kind: "voice", id: "voice-1" },
+        "invalid",
+        typedDigest("first"),
+      );
+      const before = yield* service.snapshot;
+      const repair = {
+        accountId: id,
+        name: "Edited",
+        details: { kind: "api-key", sites: ["other.example"], auth: { type: "bearer" } },
+        secrets: { token: { type: "scient", value: "second" } },
+        keyRepair: { updatedAt: before.accounts[0]!.updatedAt, since: before.needsYou![0]!.since },
+      } as const;
+      expect(
+        (yield* service
+          .save({
+            ...repair,
+            keyRepair: { ...repair.keyRepair, since: "2022-01-01T00:00:00.000Z" },
+          })
+          .pipe(Effect.flip)).reason,
+      ).toBe("conflict");
+      yield* service.save(repair);
+      const after = yield* service.snapshot;
+      expect(after.accounts[0]).toMatchObject({
+        name: "API",
+        details: before.accounts[0]!.details,
+      });
+      expect(after.needsYou).toBeUndefined();
+      expect((yield* service.save(repair).pipe(Effect.flip)).reason).toBe("conflict");
+    }),
 );

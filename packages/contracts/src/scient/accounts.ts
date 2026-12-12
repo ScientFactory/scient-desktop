@@ -173,6 +173,8 @@ export const AccountSecretSummary = Schema.Struct({
    * `refusedAt`. A sign-in with the value that works, or a new value, clears it.
    */
   doubtedAt: Schema.optional(IsoDateTime),
+  /** Silent form returns with this saved value. Two hold automatic submissions until proven or replaced. */
+  silentReturns: Schema.optional(Schema.Literals([1, 2])),
   /**
    * Website passwords only: the login's earlier passwords, newest first, each usable again by its
    * `version` (`AccountRevealInput`, `AccountUsePasswordInput`). Older servers send none.
@@ -580,6 +582,7 @@ export type AccountKeyUse = typeof AccountKeyUse.Type;
 
 /** A use whose provider refused the key as it is now; never the key. */
 export const AccountKeyRefusal = Schema.Struct({
+  reason: Schema.optional(Schema.Literals(["invalid", "permission", "refused"])),
   accountId: AccountId,
   use: AccountKeyUse,
   at: IsoDateTime,
@@ -1273,6 +1276,7 @@ export const AccountHandoff = Schema.Struct({
   number: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{1,3}$/))),
   /** How the factor reaches the person: a hardware key for `passkey`, a text for `code`. */
   via: Schema.optional(Schema.Literals(["security-key", "text"])),
+  codeIssue: Schema.optional(Schema.Literals(["unavailable", "timeout", "empty", "multiple"])),
   /** Why an agent asked the user to sign in here. */
   reason: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
   /** Codes found for this step that weren't certain enough to insert alone: one click inserts. */
@@ -1359,6 +1363,7 @@ export const AccountHandoffUseSavedInput = Schema.Struct({
  * asked once. `needId` names the item (`sign-in:<accountId>`); a newer entry for it replaces the old.
  */
 export const AccountNeedsYou = Schema.Struct({
+  reviewKey: Schema.optional(Schema.Literal(true)),
   needId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   /** What it is about, such as the account's name. */
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
@@ -1854,10 +1859,10 @@ export const AccountCodeSourcesResult = Schema.Struct({
 /**
  * Accounts' protocol between a client and a server, which may run different builds; the server
  * reports the one it speaks, and a client gates each feature on the version that brought it.
- * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; 4
- * and 5 are `ACCOUNTS_PROTOCOL_4` and `ACCOUNTS_PROTOCOL_5`.
+ * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
+ * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 5;
+export const ACCOUNTS_PROTOCOL = 6;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1878,6 +1883,11 @@ export const ACCOUNTS_PROTOCOL_2 = 2;
 export const ACCOUNTS_PROTOCOL_4 = 4;
 /** 5: Insert takes a code the phone read from a text (`AccountHandoffInsertCodeInput.code`). */
 export const ACCOUNTS_PROTOCOL_5 = 5;
+/**
+ * 6: a tab distinguishes an unfinished sign-in from a refusal. Supports versioned access
+ * changes, AccountSaveInput.keyRepair and desktop-only moveVaultToKeychain.
+ */
+export const ACCOUNTS_PROTOCOL_6 = 6;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2104,6 +2114,8 @@ export const AccountSecretInput = Schema.Union([
 export type AccountSecretInput = typeof AccountSecretInput.Type;
 
 export const AccountSaveInput = Schema.Struct({
+  /** A phone replacing a rejected key. Both the visible row and the request must still match. */
+  keyRepair: Schema.optional(Schema.Struct({ updatedAt: IsoDateTime, since: IsoDateTime })),
   /** Omit to create. */
   accountId: Schema.optional(AccountId),
   name: AccountSummary.fields.name,
@@ -2153,6 +2165,8 @@ export const AccountRestoreInput = Schema.Struct({
 
 export const AccountSetControlsInput = Schema.Struct({
   target: AccountTarget,
+  /** For a grouped login, check the exact copy shown before changing access. */
+  updatedAt: Schema.optional(IsoDateTime),
   access: Schema.optional(AccountAccess),
   permission: Schema.optional(AccountPermission),
   visibility: Schema.optional(AccountVisibility),
@@ -2622,7 +2636,9 @@ export type AccountTabCodeInput = typeof AccountTabCodeInput.Type;
  */
 export const AccountSignInSeenInput = Schema.Struct({
   accountId: AccountId,
-  outcome: Schema.Literals(["signed-in", "password-rejected", "limited"]),
+  outcome: Schema.Literals(["signed-in", "password-rejected", "limited", "failed"]),
+  /** The page explicitly refused the password, as observed by a protocol 6 tab. */
+  explicit: Schema.optional(Schema.Literal(true)),
   attempt: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 export type AccountSignInSeenInput = typeof AccountSignInSeenInput.Type;

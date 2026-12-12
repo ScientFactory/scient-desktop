@@ -112,6 +112,7 @@ it.effect("handles sequential login steps and bounds retries without returning f
               submit: "button",
               challenge: null,
               signedIn: step === 3 && !rejected,
+              refused: rejected && step > 0,
             };
             if (step === 2 && (result as { password: string | null }).password === null)
               atCode = true;

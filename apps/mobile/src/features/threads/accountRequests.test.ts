@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { accountRequestsIn, needSignIn } from "./accountRequests";
+import { accountRequestsIn, needSignIn, repairableKey } from "./accountRequests";
 
 const chat = ThreadId.make("thread-chat");
 const renewal = ThreadId.make("thread-renewal");
@@ -61,4 +61,34 @@ it("starts the person's sign-in from the phone, beside its chat or on its own", 
   // A scheduled run's wait has no chat: the sign-in still starts, and its steps show here.
   expect(needSignIn(need, { outside: new Set() })?.threadId).toBe("scient-accounts-phone");
   expect(needSignIn({ ...need, action: "allow" }, { threadId: chat })).toBeUndefined();
+});
+
+it("only offers direct replacement for a rejected, unmirrored Scient key on a compatible server", () => {
+  const accountId = AccountId.make("acc_fixture1");
+  const need = { ...snapshot.needsYou![0]!, accountId, needId: `key:${accountId}` };
+  const row = {
+    accountId,
+    details: { kind: "api-key" },
+    secrets: { token: { source: { type: "scient" } } },
+  };
+  const data = { ...snapshot, accountsProtocol: 6, accounts: [row] } as unknown as AccountsSnapshot;
+  expect(repairableKey(need, data)?.accountId).toBe(accountId);
+  expect(repairableKey({ ...need, reviewKey: true }, data)).toBeUndefined();
+  expect(repairableKey(need, { ...data, accountsProtocol: 5 })).toBeUndefined();
+  expect(
+    repairableKey(need, {
+      ...data,
+      accounts: [
+        {
+          ...data.accounts[0]!,
+          secrets: {
+            token: {
+              source: { type: "scient" },
+              copies: [{ type: "keychain", service: "synthetic", account: "test" }],
+            },
+          },
+        },
+      ],
+    }),
+  ).toBeUndefined();
 });

@@ -22,6 +22,10 @@ export const accountsEnvironment = {
     refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
       changes({ environmentId, input: {} }),
   }),
+  save: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "accounts:save",
+    tag: WS_METHODS.accountsSave,
+  }),
   setAgentAccess: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "accounts:setAgentAccess",
     tag: WS_METHODS.accountsSetAgentAccess,

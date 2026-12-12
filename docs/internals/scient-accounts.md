@@ -550,6 +550,11 @@ The store lives in the server, on the machine where agents run.
   never silently reset. A versioned `accounts-vault` sentinel remembers the key location and
   authenticates it before any data is read; fallback keys use `accounts-master-key` through
   `ServerSecretStore`. Changing keychain availability never silently moves an established key.
+  A local desktop session with settings write permission can explicitly move it to the keychain.
+  The vault serializes moves without holding the Accounts write lock. Reads and saves keep
+  using the open key while the system waits for the owner.
+  Read back the identical key and the updated sentinel before removing the file. A surviving
+  file keeps the notice visible across restarts so the owner can retry cleanup.
 - A service-account token is a separate encrypted value blob; connection settings retain only its
   random reference. Pending approvals belong to the requesting process and are removed on
   cancellation, timeout or restart. A failed metadata write retains the old value blobs and any new
@@ -694,14 +699,18 @@ consumer's project. Activity names the plugin, variable and agent.
   never keeps it again, and a generator's typed value is cleared on each start until that lands.
   `isSharedKey` is the one test for keys other uses may bind; legacy `speechOnly` rows fail it
   too, though agents now list them by their controls.
-- **Refusals** (`keyRefusals`, per use and per stored value): a provider's 401 marks the use; the
-  key's own Key refused needs two uses refusing the same value; a success clears it; a new value
-  starts clean. Connectors, Voice's test, text generators and agents' brokered
-  requests report through `reportKeyUse`. The write that marks the key refused also raises one
-  Needs you (`key:<accountId>`, no thread, as for connectors), whose **Replace key** opens the
-  key's editor; `withNeedsYouSettled` drops it once the row's sign-in is no longer `failed` (a use
-  worked, or a new value cleared it). Both entries leave `action` unset: a new literal there would
-  fail the whole snapshot's decoding on older desktops and phones.
+- **Refusals** (`keyRefusals`) belong to one use and one version. A request's identifier
+  hashes the method, origin and path, excluding query and credentials. Only a recognized
+  invalid-key code marks the key failed. One-off requests share one invalid-key report per version,
+  even when many paths fail. Named consumers retain their own markers.
+  A success with that same value clears invalid-key
+  evidence across uses. Other failures stay with their use until that use works or the value
+  changes. A one-off request reports a permission or configuration problem inline. Connectors
+  have their own repair. Other persistent uses ask for review once per key. The optional
+  `reviewKey` field avoids adding an action older clients cannot decode.
+  A phone on protocol 6 can send `keyRepair` with the row revision and request time.
+  Under the write lock the server requires the same open rejection and a Scient-only token
+  without copies. It takes the destination, controls and name from the current record.
 - **Same-value groups** (`sameKeys`): digests of sealed key values stay in the server process;
   the snapshot names only which rows hold the same key, and pickers show them as one entry
   after filtering for the use.
@@ -819,7 +828,12 @@ Open in browser) until the page paints. Scient fills only when the
 page's origin matches one of the account's sites (a bare domain matches its subdomains), so a
 look-alike page never receives the password. It types with `clear`, submits, waits for the
 navigation, and repeats for multi-step SSO up to ten steps. A password field returning on
-the same origin after password submission returns `password-rejected` without resubmitting; a
+the same origin after password submission stops further submission. An explicit refusal gives
+`password-rejected`. A silent return gives `failed` after settling, including on the person's
+own tab from Accounts protocol 6. Two silent returns for the same saved password across copies
+hold automatic submission until the password works or changes. Neither reorders its history.
+Older servers receive no verdict for a silent return from a current tab. Older tabs can report
+a silent return as a rejection without explicit evidence, subject to the 30-day rule. A
 CAPTCHA, passkey or push prompt is a hand-off, not a rejection. A returning code field returns
 `code-rejected`; generated TOTP may retry once only after a new period starts. Static codes never
 retry. Rejected, failed and interrupted sign-ins clear the fields of the last submission, using
@@ -1105,6 +1119,10 @@ wrong code brings the box back, and a follow-up such as "Stay signed in?" or a s
 menu never reads as signed in. Past the step on a backup or key code, the found code before it
 teaches nothing. Autofill forgets a tab's sign-in form (the `sign-in` evidence) once the tab
 closes (`whenPreviewTabClosed`).
+
+A waiting sign-in reports missing, unavailable, timed-out or multiple matches using only
+the `codeIssue` category. A switch change or a new code step invalidates the previous report.
+Reader errors, message bodies and digits stay out of the diagnostic.
 
 Mailboxes and WhatsApp are connected sources, on any computer (`signIn/connectedCodeSources.ts`).
 Their owners register a `ConnectedCodeReader` with Accounts (`registerCodeReader`): the mailbox
@@ -1661,7 +1679,7 @@ engine read (`SignInOptions.onPage`), and `lastPage` the detector's verdict (`re
 it refused the password) and the page's own words (`said`, from `SignInDetection.notice`: its alert
 and error boxes, else the line that says it refused; the detector reads up to 400 characters, and
 the words are cut to 200 after redaction). A password form back
-with no such words is the engine's reading alone. The words stay in Accounts and its clients:
+without a refusal says nothing about the saved password. The words stay in Accounts and its clients:
 `scient_account_manage activity` gives agents the closed outcome (`signInOutcome`) and `detail`,
 never `lastPage`.
 
@@ -1707,8 +1725,17 @@ once.
 - it is Off, or out of the task's project.
 
 It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-out on purpose. It
-trusts a signed-in look from the last 30 minutes. Otherwise it runs the renewal look in the row's
-profile (`lookBeforeRun`), which signs in once by itself when nothing stops it. The look maps to
+uses Google's per-address session report for Google session rows. For other rows it visits the
+pinned profile before every run (`lookBeforeRun`). If signed out, it can sign in once, then
+looks again without submitting. A signed-in page must identify the pinned user (`loginUserKey`).
+When it names nobody, a matching local digest of the profile's site cookies can establish
+continuity with a successful submission of both saved fields after pinning. The comparison
+uses the same check URL before and after sign-in and on each run. Every Secure HttpOnly cookie
+added or changed by sign-in must still match, with at least one such cookie. A pending code
+step keeps the initial comparison in memory for the same account and password version. It cannot detect an account change entirely on the
+server with identical cookies. A mismatch or missing evidence leaves the task waiting for
+identity, which a routine renewal look cannot clear. A changed pin invalidates
+the result. The look maps to
 the run's class: confirmed expiry is `signed-out`; a site limiting access is `not-allowed`; a
 failed navigation (the browser's `navigation_network` failure of the open itself), an error page,
 a page that never loads or a sign-in that failed otherwise is `unreachable`. The class comes from

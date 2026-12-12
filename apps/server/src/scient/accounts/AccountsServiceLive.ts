@@ -166,7 +166,8 @@ import {
   outcomeSignInState,
 } from "./AccountDecisions.ts";
 import { accountTokenRef, boundAccountId } from "./AccountBoundRef.ts";
-import { withKeyUse } from "./keyRefusals.ts";
+import { samePinnedSession } from "./agent/cookies.ts";
+import { sameUse, withKeyUse } from "./keyRefusals.ts";
 import { editedDetails, profileVersion, tightensOnly } from "./agentChanges.ts";
 import { planSecretStores, type CopyDestination } from "./copyPlan.ts";
 import { parsePasswordImport } from "./PasswordImport.ts";
@@ -267,8 +268,12 @@ const withoutProfileSignIns = (accounts: ReadonlyArray<StoredAccount>, profileId
 const verifiedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
   if (!password) return secrets;
-  const { refusedAt: _, doubtedAt: _doubted, ...rest } = password;
+  const { refusedAt: _, doubtedAt: _doubted, silentReturns: _returns, ...rest } = password;
   return { ...secrets, password: { ...rest, verifiedAt: at } };
+};
+const returnedPassword = (secrets: AccountSummary["secrets"], silentReturns: 1 | 2) => {
+  const password = secrets["password"];
+  return password ? { ...secrets, password: { ...password, silentReturns } } : secrets;
 };
 const refusedPassword = (secrets: AccountSummary["secrets"], at: string) => {
   const password = secrets["password"];
@@ -384,9 +389,20 @@ const escrowsUncertain = (state: AccountsState) =>
 const withCurrentRefusals = (after: AccountsState): AccountsState => {
   if (!after.keyRefusals?.length) return after;
   const tokens = new Map(after.accounts.map((row) => [row.summary.accountId, row.values.token]));
-  const current = after.keyRefusals.filter(
-    (entry) => tokens.get(entry.accountId) === entry.version,
-  );
+  const invalidRequests = new Set<AccountId>();
+  const current = after.keyRefusals.filter((entry) => {
+    if (tokens.get(entry.accountId) !== entry.version || !entry.reason) return false;
+    if (entry.use.kind === "request") {
+      if (
+        entry.reason !== "invalid" ||
+        entry.use.id === entry.accountId ||
+        invalidRequests.has(entry.accountId)
+      )
+        return false;
+      invalidRequests.add(entry.accountId);
+    }
+    return true;
+  });
   return current.length === after.keyRefusals.length ? after : { ...after, keyRefusals: current };
 };
 /** A removed version its login holds again (the same value saved anew): no longer removed. */
@@ -1365,8 +1381,8 @@ export const layer = Layer.effect(
               ),
             }
           : {}),
-        keyRefusals: (state.keyRefusals ?? []).flatMap(({ accountId, use, version, at }) =>
-          findAccount(accountId)?.values.token === version ? [{ accountId, use, at }] : [],
+        keyRefusals: (state.keyRefusals ?? []).flatMap(({ version, ...entry }) =>
+          findAccount(entry.accountId)?.values.token === version ? [entry] : [],
         ),
         accountsProtocol: ACCOUNTS_PROTOCOL,
       } satisfies AccountsSnapshot;
@@ -1396,7 +1412,7 @@ export const layer = Layer.effect(
       removed = removedParts?.removed ?? [];
       cache.clear();
       onePasswordClient = undefined;
-      state = loaded;
+      state = withNeedsYouSettled(withCurrentRefusals(loaded));
       recentActivity = log.slice(-500);
       initialized = true;
       // Values the stored records name that didn't read (a record, or part of one, dropped by
@@ -1635,7 +1651,9 @@ export const layer = Layer.effect(
       );
       const revised = withRevisions(
         state,
-        withCurrentRefusals(withRemovedInUse(withUnreadableReleased(state, historied))),
+        withNeedsYouSettled(
+          withCurrentRefusals(withRemovedInUse(withUnreadableReleased(state, historied))),
+        ),
       );
       // An escrow whose row is gone goes, unless its token is held for a record that didn't read
       // (that row may be it). A bulk change prunes none: its one write at the end does.
@@ -2019,6 +2037,12 @@ export const layer = Layer.effect(
     ) {
       const controls = targetControls(input.target);
       if (!controls) return yield* missing();
+      if (
+        input.target.type === "account" &&
+        input.updatedAt !== undefined &&
+        findAccount(input.target.accountId)?.summary.updatedAt !== input.updatedAt
+      )
+        return yield* fail("conflict", "This copy changed. Review it and try again.");
       const next = {
         ...controls,
         ...(input.access ? { access: input.access, allowedProjects: [] } : {}),
@@ -4572,6 +4596,7 @@ export const layer = Layer.effect(
               const {
                 verifiedAt: _verified,
                 doubtedAt: _doubted,
+                silentReturns: _returns,
                 previousAt: _previousAt,
                 ...unverified
               } = secret;
@@ -4672,6 +4697,7 @@ export const layer = Layer.effect(
         refusedAt: _refused,
         verifiedAt: _verified,
         doubtedAt: _doubted,
+        silentReturns: _returns,
         ...password
       } = secret;
       return provenAt === undefined ? password : { ...password, verifiedAt: provenAt };
@@ -5505,6 +5531,41 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             if (linking.length && preflight() !== version)
               return yield* fail("conflict", "The account changed meanwhile. Save again.");
+            if (input.keyRepair) {
+              const row = input.accountId ? findAccount(input.accountId)?.summary : undefined;
+              const token = input.secrets.token;
+              if (
+                !row ||
+                row.details.kind !== "api-key" ||
+                row.updatedAt !== input.keyRepair.updatedAt ||
+                row.secrets.token?.source.type !== "scient" ||
+                row.secrets.token.copies?.length ||
+                token?.type !== "scient" ||
+                token.saveTo?.length ||
+                !state.needsYou?.some(
+                  (need) =>
+                    need.needId === keyNeedId(row.accountId) &&
+                    need.accountId === row.accountId &&
+                    !need.reviewKey &&
+                    need.since === input.keyRepair?.since,
+                )
+              )
+                return yield* fail(
+                  "conflict",
+                  "The key or its repair changed. Review it in Accounts.",
+                );
+              // Only replace the value. A phone never rewrites destinations, links or permissions.
+              return yield* saveWithReceipt(
+                {
+                  accountId: row.accountId,
+                  name: row.name,
+                  details: row.details,
+                  secrets: { token },
+                },
+                linkedValues,
+                later,
+              );
+            }
             return yield* saveWithReceipt(input, linkedValues, later);
           }),
         );
@@ -5665,6 +5726,19 @@ export const layer = Layer.effect(
             return findAccount(accountId)!.summary;
           }),
         ),
+      ),
+      moveVaultToKeychain: Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* locked(Effect.void);
+          // A keychain prompt can wait for the owner. The vault serializes moves itself.
+          yield* vault.moveToKeychain;
+          yield* locked(
+            Effect.gen(function* () {
+              protection = yield* vault.protection;
+              yield* publish(false);
+            }),
+          );
+        }),
       ),
       setAgentAccess: Effect.fn("AccountsService.setAgentAccess")((enabled) =>
         locked(
@@ -7790,7 +7864,8 @@ export const layer = Layer.effect(
                   copy.beforeRef,
                 );
                 const saved = findAccount(copy.accountId)!;
-                const { verifiedAt, changedAt, refusedAt, doubtedAt } = copy.beforeSecret;
+                const { verifiedAt, changedAt, refusedAt, doubtedAt, silentReturns } =
+                  copy.beforeSecret;
                 yield* commit(
                   replaceAccount({
                     ...saved,
@@ -7804,6 +7879,7 @@ export const layer = Layer.effect(
                           ...(changedAt ? { changedAt } : {}),
                           ...(refusedAt ? { refusedAt } : {}),
                           ...(doubtedAt ? { doubtedAt } : {}),
+                          ...(silentReturns ? { silentReturns } : {}),
                         },
                       },
                     },
@@ -9175,7 +9251,22 @@ export const layer = Layer.effect(
             const account = findAccount(accountId);
             const version = account?.values.token;
             if (!account || !version) return undefined;
+            if (use.kind === "request" && outcome !== "invalid" && outcome !== "ok")
+              return undefined;
             const refused = account.summary.signIn?.state === "failed";
+            // One-off paths share a repair. Named consumers show their own refusal markers.
+            if (
+              use.kind === "request" &&
+              outcome === "invalid" &&
+              refused &&
+              state.keyRefusals?.some(
+                (entry) =>
+                  entry.accountId === accountId &&
+                  entry.version === version &&
+                  entry.reason === "invalid",
+              )
+            )
+              return undefined;
             // Never answered for this value: a new value's row has no sign-in.
             const untried = account.summary.signIn === undefined;
             // Nearly every use works; only a value's first success, or one following a refusal,
@@ -9184,7 +9275,11 @@ export const layer = Layer.effect(
               outcome === "ok" &&
               !untried &&
               !refused &&
-              !state.keyRefusals?.some((entry) => entry.accountId === accountId)
+              !state.keyRefusals?.some(
+                (entry) =>
+                  entry.accountId === accountId &&
+                  (entry.reason === "invalid" || sameUse(entry.use, use)),
+              )
             )
               return undefined;
             // An answer about the value it replaced says nothing about this one.
@@ -9199,7 +9294,7 @@ export const layer = Layer.effect(
               outcome,
             });
             const summary =
-              next.key === "refused" || (next.key === "works" && (refused || untried))
+              (next.key === "refused" && !refused) || (next.key === "works" && (refused || untried))
                 ? withSignIn(
                     account.summary,
                     next.key === "refused"
@@ -9213,22 +9308,35 @@ export const layer = Layer.effect(
             const written =
               summary === account.summary ? state : replaceAccount({ ...account, summary });
             const needId = keyNeedId(accountId);
-            yield* commit(
-              {
-                ...written,
-                keyRefusals: next.refusals,
-                // Asked once, whoever the work was for; it ends when the key works or is replaced.
-                ...(turnedRefused
-                  ? {
-                      needsYou: [
-                        ...(written.needsYou ?? []).filter((need) => need.needId !== needId),
-                        { needId, name: summary.name, detail: "Key refused", accountId, since: at },
-                      ],
-                    }
-                  : {}),
-              },
-              true,
+            const open = written.needsYou?.find((need) => need.needId === needId);
+            const hadProblem = state.keyRefusals?.some(
+              (row) =>
+                row.accountId === accountId &&
+                row.version === version &&
+                (row.use.kind !== "connector" || row.reason === "invalid"),
             );
+            const detail =
+              next.reason === "invalid"
+                ? "Key refused"
+                : next.reason === "permission"
+                  ? "Access denied. Check permissions for the affected use."
+                  : "Authentication failed. Check the key and service settings.";
+            const others = (written.needsYou ?? []).filter((need) => need.needId !== needId);
+            const needsYou =
+              !next.reason || (!open && hadProblem && !turnedRefused)
+                ? others
+                : [
+                    ...others,
+                    {
+                      needId,
+                      name: summary.name,
+                      detail,
+                      accountId,
+                      since: open?.since ?? at,
+                      ...(next.reason === "invalid" ? {} : { reviewKey: true as const }),
+                    },
+                  ];
+            yield* commit({ ...written, keyRefusals: next.refusals, needsYou }, true);
             // The service's refusal reported once, when the key turns refused.
             return turnedRefused ? summary : undefined;
           }),
@@ -9359,6 +9467,11 @@ export const layer = Layer.effect(
           return (yield* readOutside(accountId, fields)).values;
         },
       ),
+      matchesPinnedSession: Effect.fn("AccountsService.matchesPinnedSession")((accountId, digest) =>
+        locked(
+          Effect.sync(() => samePinnedSession(findAccount(accountId)?.pinnedSession, digest)),
+        ).pipe(Effect.orElseSucceed(() => false)),
+      ),
       recordCheck: Effect.fn("AccountsService.recordCheck")((accountId, { username, ...check }) =>
         locked(
           Effect.gen(function* () {
@@ -9391,7 +9504,17 @@ export const layer = Layer.effect(
       ),
       recordUse: Effect.fn("AccountsService.recordUse")(
         (
-          { savedPasswordUsed, byPerson, profileId, version, passwordVersion, attempt, ...logged },
+          {
+            savedPasswordUsed,
+            byPerson,
+            profileId,
+            version,
+            passwordVersion,
+            passwordReturned,
+            pinnedSession,
+            attempt,
+            ...logged
+          },
           message,
           wait,
         ) =>
@@ -9431,9 +9554,24 @@ export const layer = Layer.effect(
                   held !== undefined &&
                   !versionMoved &&
                   !stale;
+                const returned =
+                  passwordReturned &&
+                  logged.signInOutcome === "failed" &&
+                  used !== undefined &&
+                  held === used &&
+                  !versionMoved &&
+                  !stale;
                 // Every copy holding this password for this login: one refusal or proof is all of theirs.
                 const twins =
-                  judged || proven ? yield* samePasswordRows(accountId, (used ?? held)!) : [];
+                  judged || proven || returned
+                    ? yield* samePasswordRows(accountId, (used ?? held)!)
+                    : [];
+                const silentReturns = returned
+                  ? twins.some((row) => row.summary.secrets.password?.silentReturns) ||
+                    before?.summary.secrets.password?.silentReturns
+                    ? 2
+                    : 1
+                  : undefined;
                 // One refusal of a password that worked lately, on any copy, is an ordinary failure.
                 const refusal = judged
                   ? refusalCounts(
@@ -9576,8 +9714,12 @@ export const layer = Layer.effect(
                           details.sites,
                         )
                       : state.signedOut;
+                  const { pinnedSession: _previous, ...withoutSession } = account;
                   const replaced = replaceAccount({
-                    ...account,
+                    ...(entry.signInOutcome === "signed-in" ? withoutSession : account),
+                    ...(proven && pinnedSession && entry.signInOutcome === "signed-in"
+                      ? { pinnedSession }
+                      : {}),
                     summary: entry.signInOutcome
                       ? withSignIn(
                           {
@@ -9585,11 +9727,19 @@ export const layer = Layer.effect(
                             lastUsedAt: at,
                             ...(entry.signInOutcome === "signed-in" && savedPasswordUsed
                               ? { secrets: verifiedPassword(account.summary.secrets, at) }
-                              : entry.signInOutcome === "password-rejected" && doubted
-                                ? { secrets: doubtedPassword(account.summary.secrets, at) }
-                                : entry.signInOutcome === "password-rejected" && used !== undefined
-                                  ? { secrets: refusedPassword(account.summary.secrets, at) }
-                                  : {}),
+                              : silentReturns
+                                ? {
+                                    secrets: returnedPassword(
+                                      account.summary.secrets,
+                                      silentReturns,
+                                    ),
+                                  }
+                                : entry.signInOutcome === "password-rejected" && doubted
+                                  ? { secrets: doubtedPassword(account.summary.secrets, at) }
+                                  : entry.signInOutcome === "password-rejected" &&
+                                      used !== undefined
+                                    ? { secrets: refusedPassword(account.summary.secrets, at) }
+                                    : {}),
                           },
                           {
                             state:
@@ -9628,15 +9778,17 @@ export const layer = Layer.effect(
                                   ...row.summary,
                                   secrets: proofShared
                                     ? verifiedPassword(row.summary.secrets, at)
-                                    : doubted
-                                      ? doubtedPassword(row.summary.secrets, at)
-                                      : refusal === "counted" &&
-                                          entry.signInOutcome === "password-rejected"
-                                        ? refusedPassword(
-                                            undoubtedPassword(row.summary.secrets),
-                                            at,
-                                          )
-                                        : undoubtedPassword(row.summary.secrets),
+                                    : silentReturns
+                                      ? returnedPassword(row.summary.secrets, silentReturns)
+                                      : doubted
+                                        ? doubtedPassword(row.summary.secrets, at)
+                                        : refusal === "counted" &&
+                                            entry.signInOutcome === "password-rejected"
+                                          ? refusedPassword(
+                                              undoubtedPassword(row.summary.secrets),
+                                              at,
+                                            )
+                                          : undoubtedPassword(row.summary.secrets),
                                 },
                               }
                             : row,

@@ -1533,6 +1533,12 @@ describe("connector token lifecycle", () => {
       yield* harness.signIn(connectorId);
       expect((yield* harness.runtime.list()).connectors[0]?.status).toBe("connected");
       expect(open.size).toBe(0);
+      vendor.validTokens.clear();
+      vendor.refreshMode = "invalid_grant";
+      yield* readJson(yield* harness.proxy(connectorId, toolCall(6)));
+      expect([...open]).toEqual([needId]);
+      yield* harness.runtime.remove({ connectorId });
+      expect(open.size).toBe(0);
     }).pipe(Effect.provide(testLayer)),
   );
 

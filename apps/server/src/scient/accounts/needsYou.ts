@@ -15,6 +15,7 @@ export function withNeedsYouSettled<
   S extends {
     readonly accounts: ReadonlyArray<{ readonly summary: AccountSummary }>;
     readonly needsYou?: ReadonlyArray<AccountNeedsYou> | undefined;
+    readonly keyRefusals?: ReadonlyArray<{ readonly accountId: string }> | undefined;
     readonly taskPins?: ReadonlyArray<unknown> | undefined;
   },
 >(state: S): S {
@@ -24,7 +25,7 @@ export function withNeedsYouSettled<
     readTaskPins(state.taskPins)
       .pins.filter((pin) => {
         const reason = waitReason(pin);
-        return reason === "computer" || reason === "check";
+        return reason === "computer" || reason === "check" || reason === "identity";
       })
       .map((pin) => taskNeedId(pin.scheduledTaskId)),
   );
@@ -34,7 +35,10 @@ export function withNeedsYouSettled<
     const row = rows.get(need.accountId);
     if (row === undefined) return false;
     if (need.needId === `sign-in:${need.accountId}`) return row.signIn?.state !== "signed-in";
-    return need.needId !== keyNeedId(need.accountId) || row.signIn?.state === "failed";
+    if (need.needId !== keyNeedId(need.accountId)) return true;
+    return need.reviewKey
+      ? !!state.keyRefusals?.some((entry) => entry.accountId === need.accountId)
+      : row.signIn?.state === "failed";
   });
   return kept.length === state.needsYou.length ? state : { ...state, needsYou: kept };
 }

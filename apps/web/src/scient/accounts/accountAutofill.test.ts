@@ -242,6 +242,7 @@ it("takes a bot check's or a flow's new cookie as no proof of a sign-in", async 
 });
 
 it("types the next password into the form that comes back, after its refusal, for the person", async () => {
+  listed.protocol = 6;
   server.passwords = ["never-took-B", "working-A"];
   const tab = shopTab();
   await tab.shows(form("doc-1"));
@@ -256,8 +257,14 @@ it("types the next password into the form that comes back, after its refusal, fo
   };
   await vi.advanceTimersByTimeAsync(10_000);
   expect(results()).toEqual([
-    { accountId: "acc_shop_ada01", outcome: "password-rejected", attempt: "attempt-1" },
+    {
+      accountId: "acc_shop_ada01",
+      outcome: "password-rejected",
+      explicit: true,
+      attempt: "attempt-1",
+    },
   ]);
+  listed.protocol = 3;
   expect(tab.fills[1]).toMatchObject({ documentId: "doc-2", password: "working-A" });
   expect(tab.fills[1]).not.toHaveProperty("submit");
 });
@@ -292,9 +299,14 @@ it("waits on the same document's redrawn form, then replaces only Scient's refus
   expect(tab.fills).toHaveLength(2);
 });
 
-it("takes a form back without the page saying so as a refusal; a server error as nothing", async () => {
+it("reports a silent return as a failed sign-in only to servers that support it", async () => {
   server.passwords = ["never-took-B"];
-  for (const status of [200, 503]) {
+  for (const [protocol, status] of [
+    [6, 200],
+    [6, 503],
+    [5, 200],
+  ] as const) {
+    listed.protocol = protocol;
     const tab = shopTab();
     await tab.shows(form("doc-1"));
     tab.state.shows = form("doc-2");
@@ -306,8 +318,9 @@ it("takes a form back without the page saying so as a refusal; a server error as
     await vi.advanceTimersByTimeAsync(10_000);
     server.failed = false;
   }
+  listed.protocol = 3;
   expect(results()).toEqual([
-    { accountId: "acc_shop_ada01", outcome: "password-rejected", attempt: "attempt-1" },
+    { accountId: "acc_shop_ada01", outcome: "failed", attempt: "attempt-1" },
   ]);
 });
 
@@ -362,6 +375,11 @@ it("answers the person's own submit only for the username and password Scient ty
     expect(tab.fills).toMatchObject([{ password: "working-A" }]);
     expect(tab.fills[0]).not.toHaveProperty("submit");
     tab.capture({ username, password: "working-A" });
+    tab.state.page = {
+      state: "login",
+      url: origin,
+      submitted: answered({ formGone: false, refusal: true }),
+    };
     tab.state.shows = form("doc-2");
     await vi.advanceTimersByTimeAsync(10_000);
     expect(results()).toHaveLength(answeredCount);

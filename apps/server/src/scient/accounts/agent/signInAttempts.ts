@@ -20,6 +20,12 @@ export interface Pending {
   readonly accountId: AccountId;
   readonly invocation: Invocation;
   readonly tabId: PreviewTabId;
+  /** The pre-login comparison for a code step, bound to this exact saved login. */
+  readonly sessionStart?: {
+    readonly digests: readonly string[];
+    readonly passwordVersion: string;
+    readonly updatedAt: string;
+  };
   readonly submissions: ReadonlyArray<SignInSubmission>;
   readonly submittedAt?: number | undefined;
 }

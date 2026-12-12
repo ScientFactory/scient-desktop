@@ -1,9 +1,15 @@
 import { T, useGT, useMessages } from "gt-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  BrowserProfileId,
+  DEFAULT_BROWSER_PROFILE_ID,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { CopyIcon, EyeIcon, EyeOffIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { useAccounts } from "./useAccounts";
+import { AccessChip, useChangeAccess } from "./AccountControls";
 import { useLoginActions } from "./loginActions";
 import { loginState, type SavedLogin } from "./savedLogins";
 
@@ -31,6 +37,19 @@ export function SavedLoginDetails({
   const { account, copies } = login;
   const details = account.details;
   const state = loginState(copies);
+  const { data } = useAccounts(environmentId);
+  const { saving, apply } = useChangeAccess(environmentId);
+  const profiles = [
+    ...new Set(
+      login.profileIds.map((id) => (id ? BrowserProfileId.make(id) : DEFAULT_BROWSER_PROFILE_ID)),
+    ),
+  ].map((profileId) => ({
+    profileId,
+    access:
+      data?.profiles?.find((profile) => profile.profileId === profileId)?.access ??
+      ("allowed" as const),
+  }));
+  const [confirm, setConfirm] = useState(false);
   const label = (text: string) => <dt className="text-muted-foreground">{text}</dt>;
   return (
     <div className="border-t bg-muted/20 px-4 py-3 text-sm">
@@ -69,7 +88,10 @@ export function SavedLoginDetails({
         <dd className="truncate">{"sites" in details ? details.sites.join(", ") : ""}</dd>
         {label(gt`Profiles`)}
         <dd className="truncate">
-          {login.profileIds.map(profileName).filter(Boolean).join(", ") || gt`New tabs profile`}
+          {login.profileIds
+            .map((id) => profileName(id) || id)
+            .filter(Boolean)
+            .join(", ") || gt`New tabs profile`}
         </dd>
         {state.refused || state.workedAt ? (
           <>
@@ -82,6 +104,80 @@ export function SavedLoginDetails({
           </>
         ) : null}
       </dl>
+      {data?.agentAccess && profiles.length ? (
+        <div className="mt-3 border-t pt-2 text-xs">
+          <p className="text-muted-foreground">
+            <T>
+              Agents can use existing sessions in allowed profiles even when the password is off.
+            </T>
+          </p>
+          {profiles.map(({ profileId, access }) => (
+            <div className="flex items-center justify-between gap-2" key={profileId}>
+              <span className="truncate">
+                {profileName(profileId) ||
+                  (profileId === DEFAULT_BROWSER_PROFILE_ID ? gt`Main` : profileId)}
+              </span>
+              <AccessChip
+                environmentId={environmentId}
+                target={{ type: "profile", profileId }}
+                access={access}
+                disabled={!canWrite || saving}
+              />
+            </div>
+          ))}
+          {canWrite &&
+          (login.access !== "off" || profiles.some((profile) => profile.access !== "off")) ? (
+            confirm ? (
+              <div className="mt-1 space-y-1">
+                <p>
+                  <T>
+                    This turns off agent access to the saved login and every site in these profiles.
+                    Running programs may keep values they already read.
+                  </T>
+                </p>
+                <div className="flex gap-1">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={async () => {
+                      await apply(
+                        [
+                          ...copies.map((copy) => ({
+                            type: "account" as const,
+                            accountId: copy.accountId,
+                            updatedAt: copy.updatedAt,
+                          })),
+                          ...profiles.map(({ profileId }) => ({
+                            type: "profile" as const,
+                            profileId,
+                          })),
+                        ],
+                        "off",
+                      );
+                      setConfirm(false);
+                    }}
+                  >
+                    <T>Turn off access</T>
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={saving}
+                    onClick={() => setConfirm(false)}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button size="xs" variant="outline" className="mt-1" onClick={() => setConfirm(true)}>
+                <T>Turn off login and profile access</T>
+              </Button>
+            )
+          ) : null}
+        </div>
+      ) : null}
       <div className="mt-3 flex gap-2">
         <Button size="xs" variant="outline" disabled={!canWrite} onClick={onEdit}>
           <T>Edit</T>

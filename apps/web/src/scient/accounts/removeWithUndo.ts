@@ -56,8 +56,17 @@ export function useRemoveWithUndo(environmentId: EnvironmentId) {
   const remove = useAccountCommand(accountsState.remove, environmentId);
   const restore = useAccountCommand(accountsState.restore, environmentId);
   const undo = (useAccounts(environmentId).data?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2;
-  const undoRemoval = (receipts: ReadonlyArray<Receipt>) => {
-    for (const receipt of receipts) void restore(receipt);
+  const undoRemoval = async (receipts: ReadonlyArray<Receipt>): Promise<void> => {
+    const results = await Promise.all(receipts.map((receipt) => restore(receipt)));
+    const failed = receipts.filter((_, i) => !results[i]?.ok);
+    if (failed.length && receipts.length > 1)
+      toastManager.add({
+        type: "error",
+        title: m(
+          msg`Restored ${{ count: receipts.length - failed.length }} of ${{ total: receipts.length }} copies`,
+        ),
+        actionProps: { children: m(msg("Retry")), onClick: () => void undoRemoval(failed) },
+      });
   };
   const removeAccounts = async (
     rows: ReadonlyArray<Pick<AccountSummary, "accountId" | "updatedAt">>,
@@ -71,13 +80,38 @@ export function useRemoveWithUndo(environmentId: EnvironmentId) {
         result: await remove({ accountId, updatedAt, operationId }),
       })),
     );
-    if (!results.some(({ result }) => result.ok)) return false;
+    const failed = rows.filter((_, i) => !results[i]?.result.ok);
+    if (failed.length === rows.length) return false;
+    const partial = failed.length > 0;
+    const retry = rows.filter((_, i) => {
+      const result = results[i]?.result;
+      return result && !result.ok && !result.conflict;
+    });
     const receipts = results.flatMap(({ accountId, result }) =>
       result.ok && result.value.removalId ? [{ accountId, removalId: result.value.removalId }] : [],
     );
     toastManager.add({
-      type: "success",
-      title: m(msg`Removed ${{ name }}`),
+      type: partial ? "error" : "success",
+      title: partial
+        ? m(
+            msg`Removed ${{ count: rows.length - failed.length }} of ${{ total: rows.length }} copies of ${{ name }}`,
+          )
+        : m(msg`Removed ${{ name }}`),
+      ...(retry.length
+        ? {
+            data: {
+              additionalActions: [
+                {
+                  id: "retry",
+                  props: {
+                    children: m(msg("Retry")),
+                    onClick: () => void removeAccounts(retry, name, uses),
+                  },
+                },
+              ],
+            },
+          }
+        : {}),
       ...(uses.length
         ? {
             description: m(
@@ -92,7 +126,7 @@ export function useRemoveWithUndo(environmentId: EnvironmentId) {
           }
         : {}),
     });
-    return true;
+    return !partial;
   };
   const removeAccount = (
     account: Pick<AccountSummary, "accountId" | "name" | "updatedAt">,

@@ -143,6 +143,7 @@ export const accountsState = {
   unlinkKey: lanedCommand("unlinkKey", WS_METHODS.accountsUnlinkKey),
   restoreKeptKeys: lanedCommand("restoreKeptKeys", WS_METHODS.accountsRestoreKeptKeys),
   setControls: lanedCommand("setControls", WS_METHODS.accountsSetControls),
+  moveVaultToKeychain: lanedCommand("moveVaultToKeychain", WS_METHODS.accountsMoveVaultToKeychain),
   setAgentAccess: lanedCommand("setAgentAccess", WS_METHODS.accountsSetAgentAccess),
   setRenewAutomatically: lanedCommand(
     "setRenewAutomatically",

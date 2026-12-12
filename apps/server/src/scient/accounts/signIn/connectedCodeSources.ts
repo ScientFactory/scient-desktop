@@ -44,15 +44,16 @@ export const listConnectedSources = (readers: ReadonlyArray<ConnectedCodeReader>
     Effect.map((lists) => lists.flat()),
   );
 
-/** What one source answered for one look; a source that failed or didn't answer isn't here. */
+/** Only report a failure category. Never forward reader errors or message text. */
 export interface ConnectedCodeRead {
   readonly sourceId: string;
+  readonly issue?: "unavailable" | "timeout";
   readonly found: ReadonlyArray<CodeCandidate>;
 }
 
 /**
  * The codes in the sources switched on (`on`) and ready, read at once, by source; one that fails or
- * doesn't answer in time is left out, so its earlier codes can stand.
+ * doesn't answer in time is marked so its earlier codes can stand.
  */
 export const readConnectedSources = Effect.fn("Accounts.readConnectedCodeSources")(function* (
   readers: ReadonlyArray<ConnectedCodeReader>,
@@ -65,23 +66,30 @@ export const readConnectedSources = Effect.fn("Accounts.readConnectedCodeSources
       listed(reader).pipe(
         Effect.flatMap((sources) =>
           Effect.forEach(
-            sources.filter((source) => source.state === "ready" && on(source.id)),
-            (source) =>
-              reader.read(source.id, look).pipe(
-                Effect.map((found): ReadonlyArray<ConnectedCodeRead> =>
-                  found === undefined ? [] : [{ sourceId: source.id, found }],
+            sources.filter((source) => on(source.id)),
+            (source) => {
+              const failure = (issue: "timeout" | "unavailable"): ConnectedCodeRead => ({
+                sourceId: source.id,
+                found: [],
+                issue,
+              });
+              if (source.state !== "ready") return Effect.succeed(failure("unavailable"));
+              return reader.read(source.id, look).pipe(
+                Effect.map((found): ConnectedCodeRead =>
+                  found === undefined ? failure("unavailable") : { sourceId: source.id, found },
                 ),
                 Effect.timeoutOrElse({
                   duration: CONNECTED_READ_LIMIT,
-                  orElse: () => Effect.succeed([]),
+                  orElse: () => Effect.succeed(failure("timeout")),
                 }),
-                Effect.orElseSucceed(() => []),
-              ),
+                Effect.orElseSucceed(() => failure("unavailable")),
+              );
+            },
             { concurrency: "unbounded" },
           ),
         ),
       ),
     { concurrency: "unbounded" },
   );
-  return answered.flat(2);
+  return answered.flat();
 });

@@ -86,6 +86,7 @@ export interface SignInOptions {
     }) => Effect.Effect<{
       readonly automatic: CodeCandidate | undefined;
       readonly offered: ReadonlyArray<CodeCandidate>;
+      readonly codeIssue?: AccountHandoff["codeIssue"];
     }>;
     readonly used: (candidate: CodeCandidate) => Effect.Effect<void>;
     /** Whether the source a code came from is still on: one turned off stops its codes alone. */
@@ -698,7 +699,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       for (
         let wait = 0;
         wait < REJECTION_SETTLE_CHECKS &&
-        (continuation.type === "password-rejected" || continuation.type === "code-rejected") &&
+        (continuation.type === "password-returned" ||
+          continuation.type === "password-rejected" ||
+          continuation.type === "code-rejected") &&
         !page.signedIn &&
         !page.limited;
         wait++
@@ -721,9 +724,11 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       if (continuation.type !== "continue" && !page.signedIn && !page.limited)
         return {
           outcome:
-            continuation.type === "code-rejected" && !continuation.saved
+            continuation.type === "password-returned" ||
+            (continuation.type === "code-rejected" && !continuation.saved)
               ? ("failed" as const)
               : continuation.type,
+          ...(continuation.type === "password-returned" ? { passwordReturned: true as const } : {}),
           message: continuation.message,
           tabId: target,
         };
@@ -986,6 +991,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               )
             : Effect.never;
         /** The codes offered for Insert, by the id the person's click sends; digits stay here. */
+        let codeIssue: AccountHandoff["codeIssue"];
         let offered = new Map<string, CodeCandidate>();
         const codeIds = new Map<string, string>();
         /** The offer the person's click claimed, read once from the hand-off, and the switch then. */
@@ -1042,7 +1048,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 ? page.via
                 : undefined;
             const savedKey = action.kind === "code" && keyOffered(page);
-            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
+            const signature = `${action.kind}|${"choose" in action ? action.choose : ""}|${notLoaded}|${site}|${number ?? ""}|${via ?? ""}|${[...offered.keys()].join(",")}|${codeIssue ?? ""}|${refused}|${offering ? savedRevision?.id : ""}|${savedKey}`;
             if (signature === published) return;
             yield* accounts.setHandoff(
               {
@@ -1057,6 +1063,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 ...(via === undefined ? {} : { via }),
                 ...(options.reason === undefined ? {} : { reason: options.reason }),
                 ...(codes.length ? { codes } : {}),
+                ...(action.kind === "code" && codeIssue ? { codeIssue } : {}),
                 ...(action.kind === "code" &&
                 options.backupCode &&
                 (account.secrets["recovery"]?.left ?? 0) > 0
@@ -1185,6 +1192,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 requestedAt,
                 host: new URL(codeOrigin ?? page.origin).host,
               });
+              codeIssue = look.codeIssue;
               const previous = offered;
               offered = new Map(
                 look.offered.map((candidate) => {
@@ -1583,7 +1591,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       ...result,
       ...(result.outcome === "signed-in" &&
       submissions.some(({ fields }) => fields.includes("password"))
-        ? { savedPasswordUsed: true as const }
+        ? {
+            savedPasswordUsed: true as const,
+            ...(submissions.some(({ fields }) => fields.includes("username"))
+              ? { savedUsernameUsed: true as const }
+              : {}),
+          }
         : {}),
       ...(options.person?.learnOrigins ? { learned: [...learned] } : {}),
     })),

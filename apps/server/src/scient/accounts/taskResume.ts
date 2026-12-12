@@ -37,6 +37,7 @@ const resumablePins = (
     const signIn = accounts.find((row) => row.accountId === pin.accountId)?.signIn;
     return pin.waiting !== undefined &&
       signIn?.state === "signed-in" &&
+      (pin.waitingFor !== "identity" || signIn.by === "action") &&
       Date.parse(signIn.at) > usedUpTo({ ...pin, waiting: pin.waiting })
       ? [{ pin, at: signIn.at }]
       : [];

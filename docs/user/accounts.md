@@ -57,10 +57,14 @@ back.
 
 A key's row names each place that uses it: Custom models, Voice, [text generators](text-generation.md),
 connectors, agent variables and the Library, and a file such as `.env` that has its own copy. A
-use whose service refused the key says so; the key shows **Key refused** once two uses refuse
-it, and the next use that works clears it. A key refused that way is listed once in **Needs you**
-with **Replace key**, whether or not you were watching the work that used it; it goes when you
-replace the key or it works again. In the key's editor each use is a link to that
+failed use can appear in **Needs you** with **Review key**. Check permissions and service
+settings for that use. Success elsewhere leaves the reminder in place. **Replace key** means
+the service specifically reported an invalid, revoked or expired key. A successful use of that
+same key clears this warning. For a one-time request the agent sees permission and settings
+problems in the response. Connectors have their
+own repair action. On your phone, **Replace key** accepts a new value privately for a key
+held only in Scient. If the key changed elsewhere, the phone leaves that newer version alone.
+Use Accounts on the computer for linked stores or copies. These reminders leave the rest of your task running. In the key's editor each use is a link to that
 connector, agent, connection or engine. A link to Accounts from those places opens that key.
 Every place that picks a key uses the same picker, which shows the keys that fit it, with their
 last four characters, projects and state, and one entry for keys saved twice with the same value.
@@ -78,7 +82,16 @@ Documents ▸ Library): the first time, the one Scient picks, after that the one
 newer key never switches your Library. Your own Library uses its chosen key even when it is Off
 for agents. The values stay in Accounts and never appear in what agents see.
 
+When you remove several copies together or change their access, Scient reports how many
+succeeded if some failed. **Retry** tries only the failed copies. **Undo** restores only the
+copies that were removed. If a copy changed, review it before trying again.
+
 ## What agents may use
+
+Open a saved login to see agent access for its browser profiles. Turning off a saved password
+leaves existing browser sessions available under each profile's own rules. **Turn off login and
+profile access** affects every site in the listed profiles. It leaves your own sessions open.
+Other profiles and separate API keys have their own controls.
 
 Everything you add starts **Allowed**. **Ask me** asks you each time, **Off** keeps agents out, and
 scope limits it to some projects; the global switch turns all agent access off. These govern agents
@@ -190,7 +203,11 @@ a password that works" or when it tries again.
 
 A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
 computer. Before each run Scient checks the sign-in still works there, signing back in by itself
-when it can. A run it can't make says why in the task: signed out, not allowed, couldn't reach the
+when it can. For Google sessions it uses Google's report for that address. On other sites it
+checks which user the site shows. If the site doesn't show a username, Scient can recognize
+an unchanged session it started with the pinned username and password. Otherwise the task
+waits for you. Sign in with the saved login in that profile or change the pin. If the site
+never identifies you and changes its session often, a pinned task may need your help again. A run it can't make says why in the task: signed out, not allowed, couldn't reach the
 site, or couldn't check. A signed-out run asks you once in **Needs you** and waits. Sign in from
 **Needs you**, on the computer or the phone, and the task runs at once, once for that sign-in. A run
 that couldn't reach the site or couldn't check waits too, with the task named once in **Needs you**;
@@ -221,10 +238,9 @@ hour after a failure, then a day; an hour after the site limits access from your
 login there; until you're back when it needs you. Scient's own sign-ins to other logins on the same
 site go on, but for that hour a sign-in page on the site in a tab is filled for any of them and left
 for you to submit. A refused password, or a refused code from the saved 2FA key, waits for a new
-value, so Scient never repeats it. A password that worked in the last 30 days and is refused once,
-without the page saying so, counts as an ordinary failure, since the site may have been at fault or
-Scient may have misread the page; the next refusal waits for a new value, in whichever profile's
-copy of that login it comes. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
+value. If the password form comes back without saying why, Scient shows **Sign-in failed**
+and keeps the saved password. After two such attempts, Scient waits for you to sign in with
+that password or change it. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
 **Code rejected**, with a **Sign in** button; a sign-in that waited for you when Scient quit, or
 whose Needs you entry you dismissed, says **Interrupted**. **Can't reach** means Scient couldn't
 reach the site from this computer (the network, a VPN, the site down): it says nothing about the
@@ -262,6 +278,10 @@ codes** says **Enabled**, **Off** or **Needs Full Disk Access** on that computer
 when you come back it says **Enabled**, with no restart. Elsewhere it names the Mac to allow
 Scient on. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
+
+While you wait, the sign-in prompt tells you if a connected source timed out, was unavailable,
+or found no matching code. If several codes arrive, choose the one for this sign-in. You can
+always enter the code yourself.
 
 Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
 WhatsApp linked in Scient, on any computer. Each has its own switch in **Sign-in codes**, off until
@@ -497,8 +517,13 @@ If you finish later, ask for the paper again to resume it.
 Hidden values stay out of agent conversations, but not away from a malicious program running as
 you. On Windows and Linux, other programs running as you can read keychain items.
 
-If no keychain was available when Accounts was first set up (common on Linux without GNOME Keyring
-or KWallet, over SSH or in WSL), Scient keeps the key that encrypts saved accounts in a file only you
-can read, and Accounts shows a notice saying so. Anyone who can read your user files can then
-decrypt your saved passwords. The key stays in that file even if a keychain becomes available
-later.
+In **Settings → Accounts & secrets → Password stores**, the **Scient** row shows where Scient keeps
+the encryption key for your saved accounts. If it’s in a local file, anyone who can read both
+that file and the saved accounts can decrypt them. To move the key, open this page in the
+desktop app on that computer and choose **Move protection to keychain**. Scient verifies the
+new copy before removing its key file. If the row still shows a local file, check that your
+keychain is unlocked and try again.
+
+If Accounts cannot open, keep the original data folder and keychain intact. Use the original
+operating system account and folder location. Unlock the keychain and reopen Scient. Restoring
+encrypted data alone cannot recover a lost key. Never paste a key or key file into chat.

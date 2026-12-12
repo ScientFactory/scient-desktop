@@ -3,7 +3,6 @@ import type { AccountSummary, ProjectId } from "@t3tools/contracts";
 
 import { AWAITS_PERSON, lookClass, pinCheckFields, pinFor, pinVerdict } from "./taskPins.ts";
 
-const NOW = Date.parse("2026-11-26T12:00:00.000Z");
 const PROJECT = "project-a" as ProjectId;
 
 const row = (overrides: Record<string, unknown> = {}, details: Record<string, unknown> = {}) =>
@@ -35,7 +34,6 @@ const verdict = (
     projectId: PROJECT,
     agentAccess: true,
     needsYou: [],
-    now: NOW,
     ...more,
   }).class;
 
@@ -68,7 +66,7 @@ describe("pinVerdict", () => {
     ).toBe("not-allowed");
   });
 
-  it("knows a waiting sign-in without a visit, and trusts a fresh look", () => {
+  it("checks even a fresh session again unless the sign-in is waiting", () => {
     expect(
       verdict(row(), {
         needsYou: [
@@ -82,15 +80,15 @@ describe("pinVerdict", () => {
       }),
     ).toBe("signed-out");
     expect(verdict(row({ signIn: { state: "signed-in", at: "2026-11-26T11:45:00.000Z" } }))).toBe(
-      "worked",
+      "look",
     );
   });
 });
 
 describe("lookClass", () => {
-  it("tells a site it couldn't reach from a sign-out, and lets a look that couldn't tell run", () => {
+  it("tells a site it couldn't reach from a sign-out, and waits on inconclusive identity", () => {
     expect(lookClass("unknown", true)).toBe("unreachable");
-    expect(lookClass("unknown", false)).toBe("worked");
+    expect(lookClass("unknown", false)).toBe("not-allowed");
     // A site limiting access refused it; a sign-in that failed otherwise confirmed nothing.
     expect(lookClass("limited", false)).toBe("not-allowed");
     expect(lookClass("failed", false)).toBe("unreachable");

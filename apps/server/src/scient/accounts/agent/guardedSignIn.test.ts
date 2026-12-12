@@ -117,7 +117,7 @@ const world = (
   /** The profile of the tab the engine signs in, whatever the row's. */
   tabProfile = "default",
   /** The sign-in page as the site shows it. */
-  shown: () => Record<string, unknown> = signInPage,
+  shown: () => Record<string, unknown> = () => ({ ...signInPage(), refused: true }),
 ) => {
   const opened: string[] = [];
   const operations: string[] = [];
@@ -573,6 +573,19 @@ it.effect("a login's one fallback still runs within the hour its first refusal s
       [lab!]: "synthetic-one",
       [home!]: "synthetic-two",
     });
+    const quiet = world(
+      [...rows],
+      undefined,
+      new Set(),
+      {
+        [lab!]: "synthetic-one",
+        [home!]: "synthetic-two",
+      },
+      "default",
+      () => signInPage(),
+    );
+    const silent = yield* quiet.run(rows[0]!, paper("user"));
+    expect(silent).toMatchObject({ outcome: "failed", accountId: lab });
     // The first refusal starts the login's hour; its fallback to the other copy goes on.
     let reads = 0;
     const result = yield* asked.run(
@@ -2010,6 +2023,7 @@ it.effect("the person's failed university sign-in shows what the site said, or k
     const explained = huji();
     const told = world(explained, undefined, new Set(), undefined, "default", () => ({
       ...idp,
+      refused: true,
       notice: "No account FIXTURE-USER (fixture.user@mail.example.edu), case 20261208, code 123.",
     }));
     expect(yield* told.run(explained[0]!, { kind: "person" })).toMatchObject({
@@ -2021,7 +2035,7 @@ it.effect("the person's failed university sign-in shows what the site said, or k
     const silent = huji();
     const quiet = world(silent, undefined, new Set(), undefined, "default", () => idp);
     const ended = yield* quiet.run(silent[0]!, { kind: "person" });
-    expect(ended.outcome).toBe("password-rejected");
+    expect(ended.outcome).toBe("failed");
     expect(ended).not.toHaveProperty("siteSaid");
     expect(quiet.operations).not.toContain("close");
     // Their next press there, in a new tab (this fixture has one tab id), closes the one that
