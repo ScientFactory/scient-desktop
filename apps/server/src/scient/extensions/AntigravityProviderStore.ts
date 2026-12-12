@@ -4,6 +4,7 @@
  * signed in, by installing the catalog's checked archive. A receipt records an archive Add's origin,
  * which agy lists only for its own marketplace installs.
  */
+import { antigravityPicks, prioritizeStorePicks } from "./StorePicks.ts";
 import type {
   ExtensionPluginContents,
   ProviderInstallState,
@@ -558,6 +559,13 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
             .includes(term),
         ),
     );
+    if (input.preview && !terms.length)
+      prioritizeStorePicks(
+        matching,
+        antigravityPicks,
+        ({ plugin }) =>
+          plugin.marketplace === "antigravity-plugins-official" && plugin.archive !== undefined,
+      );
     const offset = input.cursor ? Number(input.cursor) : 0;
     if (!Number.isSafeInteger(offset) || offset < 0) return yield* fail("Invalid store cursor.");
     const limit = Math.min(input.limit ?? (input.preview ? 6 : 30), 50);

@@ -358,6 +358,11 @@
   ],
   "scientMounts": [
     {
+      "path": "evals/mcp-tool-use/cases/accounts.ndjson",
+      "anchor": "account-explicit-signin",
+      "purpose": "Check that an explicit request to sign in to a connector still starts sign-in."
+    },
+    {
       "path": "apps/server/src/scient/accounts/AccountsRpcHandlers.ts",
       "anchor": "import { observeFeature } from \"../extensions/connectors/observedFeature.ts\";",
       "purpose": "Record each Accounts action's outcome and duration the way connector actions record theirs."

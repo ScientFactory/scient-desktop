@@ -49,6 +49,7 @@ import {
   fileChangeInspectorPaths,
   fileReadNotFoundText,
   fileSearchInspectorShowsPattern,
+  labelNamesFile,
 } from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
@@ -62,6 +63,7 @@ interface V2ItemInspectorProps {
   // SCIENT-FORK:START — A Compute disclosure has one exact time in its detail.
   readonly computeCreatedAt?: string | undefined;
   // SCIENT-FORK:END
+  readonly rowLabel?: string | undefined;
 }
 
 function jsonWithWrapPoints(text: string): ReactNode {
@@ -402,6 +404,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     item.type === "file_change" ? fileChangeInspectorPaths(item, props.workspaceRoot) : null;
   const showFileChangeCounts =
     item.type === "file_change" && (item.additions !== undefined || item.deletions !== undefined);
+  const rowNamesFile =
+    filePaths?.filePath != null && labelNamesFile(props.rowLabel ?? "", filePaths.filePath);
   const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   const outputState = fetched.output;
   return (
@@ -456,7 +460,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               ))}
             </ul>
           ) : null}
-          {filePaths.filePath ? (
+          {/* Skipped only when the row's label names the file and the panel shows something else. */}
+          {filePaths.filePath &&
+          !(rowNamesFile && (showFileChangeCounts || props.onOpenToolDiff)) ? (
             <div className={cn("wrap-anywhere text-foreground", monoClassName)}>
               {filePaths.filePath}
             </div>

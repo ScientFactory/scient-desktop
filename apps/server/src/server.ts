@@ -66,6 +66,7 @@ import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
+import * as SpeechCleanupTagger from "./speech/cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
@@ -1245,7 +1246,14 @@ export const layerMakeRoutes = Layer.mergeAll(
           ),
         ),
       ),
-    ).pipe(Layer.provideMerge(SpeechService.layer.pipe(Layer.provide(layerServerSettings)))),
+    ).pipe(
+      Layer.provideMerge(
+        SpeechService.layer.pipe(
+          Layer.provide(layerServerSettings),
+          Layer.provide(SpeechCleanupTagger.layer),
+        ),
+      ),
+    ),
   ),
   Layer.provide(
     Layer.merge(

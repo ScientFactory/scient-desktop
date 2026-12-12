@@ -10,6 +10,13 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import "~/index.css";
 import { act, render } from "../../../test/render";
 
+const popout = vi.hoisted(() => ({ reveal: vi.fn(() => false), show: vi.fn() }));
+vi.mock(import("~/threadPopoutStore"), async (original) => ({
+  ...(await original()),
+  revealThreadPopout: popout.reveal,
+  showThreadPopoutCitation: popout.show,
+}));
+
 const mocks = vi.hoisted(() => ({ observeSource: vi.fn(), dispose: vi.fn(), navigate: vi.fn() }));
 vi.mock(import("./AssistantCitationSource"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -78,6 +85,33 @@ describe("citation hover content", () => {
   };
 
   const sourceLink = (container: HTMLElement) => container.querySelector<HTMLAnchorElement>("a")!;
+  it("delivers each document activation to its open source window without main navigation", async () => {
+    using _source = setup();
+    await using screen = await render(
+      <AssistantCitationChip citation={fileCitation} sentMessage />,
+    );
+    popout.reveal.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    const link = sourceLink(screen.container);
+    await act(async () => link.click());
+    await act(async () => link.click());
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(popout.show).toHaveBeenCalledTimes(2);
+    expect(popout.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId: fileCitation.environmentId,
+        threadId: fileCitation.threadId,
+      }),
+      {
+        citation: null,
+        documentHref: "#" + fileCitationHash(fileCitation),
+        activation: expect.any(String),
+      },
+    );
+    expect(popout.show.mock.calls[0]![1].activation).not.toEqual(
+      popout.show.mock.calls[1]![1].activation,
+    );
+  });
+
   async function hoverFile(container: HTMLElement) {
     await userEvent.hover(sourceLink(container));
     await vi.waitFor(async () => {

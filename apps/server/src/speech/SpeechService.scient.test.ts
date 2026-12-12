@@ -1,3 +1,4 @@
+import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import { beforeEach, expect, vi } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -106,6 +107,15 @@ const store = Layer.succeed(
   }),
 );
 const layer = SpeechService.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      SpeechCleanupTagger.SpeechCleanupTagger,
+      SpeechCleanupTagger.SpeechCleanupTagger.of({
+        clean: () => Effect.undefined,
+        release: Effect.void,
+      }),
+    ),
+  ),
   Layer.provide(store),
   Layer.provideMerge(ServerSettings.layerTest({ speechModelId: "test-model" })),
   Layer.provide(NodeServices.layer),

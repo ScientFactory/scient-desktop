@@ -300,30 +300,31 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   // The eval offers the device tools, so Claude's append carries the device block.
   // SCIENT-FORK:START — Scient's copy of the device block.
   assert.include(t3SystemAppend("claude-sonnet-5-5"), "## Scient devices");
+  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## Scient orchestration");
   // SCIENT-FORK:END
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
   // SCIENT-FORK:START — delegate_task is always-loaded core in ScientToolFacts, not deferred.
   assert.include(deferred, "Monitor");
-  assert.notInclude(deferred, "mcp__t3-code__delegate_task");
+  assert.notInclude(deferred, "mcp__scient__delegate_task");
   assert.include(
     base.nativeTools.map((tool) => tool.name),
-    "mcp__t3-code__delegate_task",
+    "mcp__scient__delegate_task",
   );
   // SCIENT-FORK:END
   assert.notInclude(deferred, "mcp__t3-code__retired_tool");
   // A delegated child is never offered the tools T3 hides from subagents.
-  assert.include(deferred, "mcp__t3-code__watch_pull_request");
+  assert.include(deferred, "mcp__scient__watch_pull_request");
   const child = buildBase(template, {
     model: "claude-sonnet-5-5",
     keepUserInstructions: false,
     subagent: true,
   });
-  assert.notInclude(String(child.system[2]?.text), "mcp__t3-code__watch_pull_request");
+  assert.notInclude(String(child.system[2]?.text), "mcp__scient__watch_pull_request");
   assert.notInclude(
     child.t3.map((tool) => tool.name),
-    "mcp__t3-code__unwatch_pull_request",
+    "mcp__scient__unwatch_pull_request",
   );
   const reminders = buildMessages(makeSample(childCase, base))[0]?.content.map((b) => b.text);
   assert.equal(reminders?.[0], "<system-reminder>\n# currentDate\n</system-reminder>");
@@ -416,10 +417,10 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       arm: "raw",
     });
     const names = (base: typeof tools) => base.t3.map((tool) => tool.name);
-    assert.include(names(tools), "mcp__t3-code__pull_request_read");
-    assert.notInclude(names(raw), "mcp__t3-code__pull_request_read");
-    assert.notInclude(names(raw), "mcp__t3-code__link_issue");
-    assert.include(names(raw), "mcp__t3-code__delegate_task");
+    assert.include(names(tools), "mcp__scient__pull_request_read");
+    assert.notInclude(names(raw), "mcp__scient__pull_request_read");
+    assert.notInclude(names(raw), "mcp__scient__link_issue");
+    assert.include(names(raw), "mcp__scient__delegate_task");
     assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
     assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
 
@@ -439,7 +440,7 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       "pull_request_review",
       "ci_rerun",
     ]) {
-      sample.tools.push({ name: `mcp__t3-code__${name}` });
+      sample.tools.push({ name: `mcp__scient__${name}` });
     }
     const config = {
       apiKey: "",
@@ -452,7 +453,7 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       answerToolCall(sample, config, {
         type: "tool_use",
         id,
-        name: `mcp__t3-code__${name}`,
+        name: `mcp__scient__${name}`,
         input,
       });
     const create = { title: "Feature", body: "Body" };
@@ -508,12 +509,12 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       },
     };
     const own = makeSample({ ...childCase, setup: ownSetup }, tools);
-    own.tools.push({ name: "mcp__t3-code__pull_request_merge" });
+    own.tools.push({ name: "mcp__scient__pull_request_merge" });
     const merge = (id: string, expectedHeadSha: string) =>
       answerToolCall(own, config, {
         type: "tool_use",
         id,
-        name: "mcp__t3-code__pull_request_merge",
+        name: "mcp__scient__pull_request_merge",
         input: { number: 8, expectedHeadSha },
       });
     assert.isTrue((yield* merge("o1", "fff0000")).is_error);

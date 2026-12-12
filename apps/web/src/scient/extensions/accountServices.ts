@@ -509,16 +509,19 @@ function coversStore(service: AccountService, kind: ProviderStoreEntry["kind"]):
  * plugin the service names as its store route, or one with its name or app, but only when the
  * service's page reaches that store's agents some other way. Otherwise the entry stays listed.
  */
-export function isAccountServiceStoreEntry(entry: {
-  readonly id: string;
-  readonly name: string;
-  readonly displayName: string;
-  readonly kind: ProviderStoreEntry["kind"];
-  readonly apps: ReadonlyArray<{ readonly id?: string | undefined; readonly name: string }>;
-}): boolean {
+export function isAccountServiceStoreEntry(
+  entry: {
+    readonly id: string;
+    readonly name: string;
+    readonly displayName: string;
+    readonly kind: ProviderStoreEntry["kind"];
+    readonly apps: ReadonlyArray<{ readonly id?: string | undefined; readonly name: string }>;
+  },
+  services: readonly AccountService[] = ACCOUNT_SERVICES,
+): boolean {
   if (entry.apps.length > 1) return false;
   const names = [entry.name, entry.displayName].map((name) => name.toLowerCase());
-  return ACCOUNT_SERVICES.some(
+  return services.some(
     (service) =>
       entry.id === service.stores?.claude ||
       entry.id === service.stores?.codex ||

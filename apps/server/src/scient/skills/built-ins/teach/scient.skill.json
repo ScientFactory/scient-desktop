@@ -1,7 +1,7 @@
 {
   "apiVersion": "scient.skills/v1alpha1",
   "id": "scient.teach",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "category": "Planning and learning",
   "categoryDescription": "Think a plan through, get expert input and learn new methods.",
   "displayOrder": 190,

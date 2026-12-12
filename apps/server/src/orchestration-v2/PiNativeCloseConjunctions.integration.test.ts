@@ -496,6 +496,7 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
             (stored) =>
               stored.event.type === "run.updated" &&
               stored.event.payload.id === run.id &&
+              stored.event.payload.checkpointId === null && // Only the terminal transition, before checkpoint capture.
               terminalStatuses.has(stored.event.payload.status),
           );
           assert.lengthOf(rootTerminals, 1);
@@ -539,7 +540,9 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
           );
           const siblingTerminals = siblingEvents.filter(
             (row) =>
-              row.event.type === "run.updated" && terminalStatuses.has(row.event.payload.status),
+              row.event.type === "run.updated" &&
+              row.event.payload.checkpointId === null &&
+              terminalStatuses.has(row.event.payload.status),
           );
           assert.lengthOf(siblingTerminals, 1);
           assert.exists(sibling.providerTurns[0]!.completedAt);

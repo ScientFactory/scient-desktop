@@ -57,8 +57,9 @@ function fixture(
     if (open) expandedSpawnEntryIds.add(id);
     else expandedSpawnEntryIds.delete(id);
   });
-  const render = () =>
+  const render = (disclosureButton?: ReactNode) =>
     renderSubagentRosterGroup({
+      disclosureButton,
       rowId: "group",
       continuesWorkLog: false,
       members,
@@ -124,4 +125,24 @@ it("keeps retained first-seen order while a partial Scient roster catches up", a
   knownIds.push("one");
   await screen.rerender(f.render());
   expect(order()).toEqual(["First child", "Second child"]);
+});
+
+it("keeps the timeline's expansion control beside a collapsed direct-agent roster", async () => {
+  const f = fixture([member("one"), member("two"), member("three")], false, false);
+  const expand = vi.fn();
+  await using screen = await render(
+    f.render(
+      <button type="button" aria-expanded={false} onClick={expand}>
+        Show 1 more
+      </button>,
+    ),
+    { router: false },
+  );
+  const button = Array.from(screen.container.querySelectorAll("button")).find(
+    (item) => item.textContent === "Show 1 more",
+  );
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+  expect(expand).toHaveBeenCalledOnce();
+  expect(f.onToggleSpawnRow).not.toHaveBeenCalled();
 });

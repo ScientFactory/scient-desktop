@@ -5,6 +5,9 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 
+// SCIENT-FORK: static rendering has no browser window. Navigation runs only on click.
+vi.mock("~/lib/ownerWindow", () => ({ useOwnerWindow: () => null }));
+
 vi.mock("gt-react", async (importOriginal) =>
   (await import("~/scient/testing/englishGTReact")).englishGTReact(await importOriginal()),
 );

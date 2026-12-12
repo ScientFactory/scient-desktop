@@ -64,6 +64,7 @@ export function renderSubagentRosterGroup(
   props: {
     rowId: string;
     continuesWorkLog: boolean | undefined;
+    disclosureButton?: ReactNode;
     members: ReadonlyArray<SubagentItem>;
     roster: AgentSpawn;
     context: AgentSpawnRowContext & {
@@ -104,6 +105,7 @@ export function renderSubagentRosterGroup(
                 />,
               ];
         })}
+      {props.disclosureButton}
     </WorkLogBlock>
   );
 }

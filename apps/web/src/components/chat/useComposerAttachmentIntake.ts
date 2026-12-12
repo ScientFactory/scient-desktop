@@ -50,6 +50,7 @@ import {
   pastedTextDisposition,
   wouldTextPasteExceedLimit,
 } from "@t3tools/client-runtime/text-paste";
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../../lib/imageCompression";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
@@ -381,6 +382,7 @@ export function useComposerAttachmentIntake(input: {
     let stagedCount = 0;
     const stageAttachments = async () => {
       const staged = await stageComposerAttachmentBatch({
+        resize: readResizeImageAttachments(),
         images: preparingImages,
         files: acceptedFiles,
         isImageWanted: (id) => {

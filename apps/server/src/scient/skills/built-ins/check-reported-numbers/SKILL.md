@@ -5,7 +5,9 @@ description: Check every number in my abstract, text, tables and figure captions
 
 # Check reported numbers
 
-The goal is to know, for every number in the draft, whether the analysis outputs support it, and to say honestly how many were checked. Propose corrections in the report and edit the draft only when asked. Finish in this turn and put questions at the end.
+Show whether the analysis outputs support each reported number in scope. Propose corrections and edit the draft only when asked. For a request to check both numbers and statistics, load `statistics-review` too. Cover both the values and the choice of tests in one report. Finish in this turn and put questions at the end.
+
+**For derived numbers, run the comparison in code, even for a short check.** Use `scient_compute_run` or a local calculation to return the draft value, recomputed value and match status together. Base your verdict on that output. If you cannot verify a value, mark it unchecked and say why.
 
 ## Inventory first
 
@@ -15,10 +17,14 @@ Go through the draft section by section (abstract, text, tables, captions, suppl
 
 Find where each number comes from: a file and row or cell, a notebook output (`scient_notebook_read` shows saved outputs without rerunning), a log line. If the project uses Scient linked results, `scient_results_check` reports values that are out of date or edited. Match by meaning, not by resemblance: the same measure, population, time point and adjustment. When several outputs could be the source, prefer the one the methods describe and the run record supports; if they disagree and nothing says which is final, report a source conflict rather than picking the closest value. A file being newer or named "final" is a hint, not proof.
 
-Recompute what is derived: percentages from their numerators and denominators, totals, differences, unit conversions. Use full-precision source values where they exist and round the result to the draft's precision; when only rounded inputs exist, carry their rounding bounds through and call a mismatch only when the draft value falls outside them. No blanket tolerance. Use Scient Compute for the arithmetic. Check against the outputs as they stand: a number that appears only after refitting a model or changing a filter has no source.
+Recompute percentages from source counts and denominators, totals, differences and unit conversions. Use full-precision source values where they exist and round the result to the draft's precision; when only rounded inputs exist, carry their rounding bounds through and call a mismatch only when the draft value falls outside them. No blanket tolerance. Check against the outputs as they stand: a number that appears only after refitting a model or changing a filter has no source.
 
-Give each number a status: matches, mismatch, source conflict, no source found, source stale or unreadable, or not checked (with the reason). A number without a source is unsupported, not necessarily wrong. Tracing is done when every inventory row has a status.
+Give each result occurrence exactly one status (matches, mismatch, source conflict, no source found, source stale or unreadable, or not checked with the reason). A stale value may agree with the draft without verifying it. A missing source leaves the number unsupported, not necessarily wrong.
 
 ## Report
 
-Before reporting, check that the ledger has a row for every number in the inventory; fix it if not. For a project draft, save `<draft-stem>.numbers-check.md` next to it, under a new name if that file already exists. Put the mismatches that change a result or conclusion first, each with location, draft value, source value and location, and the proposed correction. Then give the coverage (numbers found, checked, matched, unresolved, excluded) and the full ledger. Reply with a short summary and a link to the report.
+Lead with discrepancies that could change a conclusion. Show the draft and source values, both locations and the proposed correction. Group repeated findings without losing their individual ledger rows.
+
+Reconcile the ledger with the inventory before reporting. Restore any missing rows. The total found equals exclusions plus all result occurrences. The status counts must sum to those occurrences. Count only matches and mismatches as checked against a usable source. Give the counts and full ledger for a complete audit.
+
+Honor the requested format and destination. Answer brief checks in chat. Save a single report for a full audit, combining related checks. Before linking it, reopen the saved file and verify it contains the requested findings. For a standalone audit use a new file such as `<draft-stem>.numbers-check.md`. Keep private files outside known shared or synced folders. Check Overleaf links offline with `scient_overleaf_status` when relevant. If the whole project is shared and no private destination is known, use chat.

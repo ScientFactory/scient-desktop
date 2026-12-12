@@ -52,6 +52,8 @@ export type VoiceRecordingContext = {
   readonly clientSettings: ClientSettings;
   readonly cleanup: boolean;
   readonly cleanupPrepared: PreparedConnection | null;
+  /** False when the editor shows no live transcript, so the stream skips partial text. */
+  readonly partialText: boolean;
 };
 
 export type VoiceInputTarget = {
@@ -71,6 +73,7 @@ export type VoiceInputSessionSnapshot = {
   readonly target: VoiceInputTarget | null;
   /** Wall-clock start of the current recording, so every view shows the same elapsed time. */
   readonly recordingStartedAt: number | null;
+  readonly draftHadText: boolean;
 };
 
 export type VoiceInputSessionActivity = {
@@ -117,6 +120,7 @@ export class VoiceInputSession {
     state: IDLE_VOICE_STATE,
     target: null,
     recordingStartedAt: null,
+    draftHadText: false,
   };
   private activity = SILENT_ACTIVITY;
   private readonly listeners = new Set<() => void>();
@@ -141,6 +145,7 @@ export class VoiceInputSession {
       getStreamingEnabled: () =>
         this.target?.readContext().clientSettings.speechStreaming ??
         DEFAULT_CLIENT_SETTINGS.speechStreaming,
+      getPartialText: () => this.target?.readContext().partialText ?? true,
       getTranscriptionOptions: async (signal: AbortSignal) => {
         const context = this.target?.readContext();
         if (!context) throw new Error(m(msg("Voice input has no draft to record into.")));
@@ -312,7 +317,11 @@ export class VoiceInputSession {
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.publishActivity(SILENT_ACTIVITY);
-    this.publish({ ...this.snapshot, target });
+    this.publish({
+      ...this.snapshot,
+      target,
+      draftHadText: (target.readDraft()?.text.trim().length ?? 0) > 0,
+    });
     return this.controller.start();
   }
 
@@ -468,6 +477,7 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
   state: IDLE_VOICE_STATE,
   target: null,
   recordingStartedAt: null,
+  draftHadText: false,
 };
 const noSubscription = () => () => {};
 

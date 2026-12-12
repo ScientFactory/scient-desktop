@@ -42,6 +42,8 @@ describe("theme failure handling", () => {
     });
     vi.stubGlobal("document", {
       documentElement: {
+        dataset: {},
+        style: { setProperty: vi.fn(), removeProperty: vi.fn() },
         classList: { toggle: vi.fn() },
       },
     });

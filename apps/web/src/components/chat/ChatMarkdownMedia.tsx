@@ -30,6 +30,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 // SCIENT-FORK:START — rooted file resources retain literal path identity.
 import { isAbsolutePath } from "@t3tools/shared/path";
 // SCIENT-FORK:END
+import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -264,6 +265,7 @@ export function ChatMarkdownImage(props: {
       actionsSource: props.actionsSource,
       ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
     });
+    return cancelDetachedImage(image);
   };
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {

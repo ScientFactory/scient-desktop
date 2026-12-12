@@ -36,11 +36,11 @@ For a requested PDF deliverable, use \`${tools.name("scient_pdf_build")}\` to bu
 
 /** Included with document authority: the Overleaf tools need no grant of their own. */
 const buildScientOverleafAwareness = (tools: ScientToolProjection): string => `## Scient Overleaf
-A project folder can be linked to one Overleaf project and synced both ways on request. For Overleaf work, use the Overleaf tools, starting with \`${tools.name("scient_overleaf_status")}\`, and follow the \`overleaf-sync\` skill. The tools need no approval: do what the user asked. Settle reported conflicts; report other problems.${tools.deferred ? " If they are deferred, load their exact names through `ToolSearch` first." : ""}`;
+A project folder can be linked to one Overleaf project and synced both ways on request. For Overleaf operations, start with \`${tools.name("scient_overleaf_status")}\`. The tools need no approval: do what the user asked. Settle reported conflicts; report other problems.${tools.deferred ? " If they are deferred, load their exact names through `ToolSearch` first." : ""}`;
 
 /** Included when this provider can receive turn-scoped Scient skills. */
 const buildScientSkillsAwareness = (tools: ScientToolProjection): string => `## Scient skills
-Scient skills are instructions the user manages in Scient, separate from your provider's own skills. A turn note lists them or says the list is unchanged; when one fits, or the user selected one, load it with \`${tools.name("scient_skill_load")}\` before that part of the work. Without a note, call \`${tools.name("scient_skills_list")}\`. Save a skill the user keeps with \`${tools.name("scient_skill_save")}\`.${tools.deferred ? " If these tools are deferred, find their exact names through `ToolSearch` first." : ""} Skills give guidance only and grant no tools or permissions.`;
+Scient skills are separate from provider skills. Reuse the previous list if unchanged. Load matching or user-selected skills with \`${tools.name("scient_skill_load")}\` before that work. If the list is out of view, first call \`${tools.name("scient_skills_list")}\` and choose only from returned \`name\` fields. A mention in a description doesn't make a skill available. Save a skill the user keeps with \`${tools.name("scient_skill_save")}\`.${tools.deferred ? " If these tools are deferred, find their exact names through `ToolSearch` first." : ""} Skills give guidance only and grant no tools or permissions.`;
 
 const buildScientComputeAwareness = (tools: ScientToolProjection): string => `## Scient Compute
 Prefer running saved project scripts with \`${tools.name("scient_compute_run_file")}\` and analysis snippets with \`${tools.name("scient_compute_run")}\` over the shell: they use the project's environment and are recorded.
@@ -49,11 +49,12 @@ Use \`${tools.name("scient_compute_sessions")}\` to find sessions, \`${tools.nam
 /** The sign-in sentence needs the browser grant as well as Accounts. */
 const buildScientPapersAwareness = (tools: ScientToolProjection, browser: boolean): string =>
   `## Scient papers
-To fetch a paper, call \`${tools.name("scient_paper_get")}\` first with its DOI or link (for a title, find one): it uses the user's free legal copies and university access. For more than a few papers, use \`${tools.name("scient_papers_queue")}\`.${browser ? ` \`${tools.name("preview_open")}\` signs in by itself on sites with a saved sign-in; its \`accountsNote\` says what to do when it could not.` : ""}${tools.deferred ? " If deferred, load these tools through `ToolSearch` first." : ""}`;
+Fetch papers with \`${tools.name("scient_paper_get")}\` first (find DOI/link for titles). It checks free and university copies. For many use \`${tools.name("scient_papers_queue")}\`.${browser ? ` \`${tools.name("preview_open")}\` uses saved logins. Follow \`accountsNote\` on failure.` : ""}${tools.deferred ? " If deferred, load these tools through `ToolSearch` first." : ""}`;
 
 const buildScientConnectorsAwareness = (tools: ScientToolProjection): string =>
   `## Scient connectors
-When the user needs a service, find one with \`${tools.name("scient_connector_list")}\` and add it with \`${tools.name("scient_connector_add")}\`; if none fits, offer to build one with the \`connector-authoring\` skill. When a connector fails, offer to fix it (\`${tools.name("scient_connector_copy")}\`) or sign it in again (\`${tools.name("scient_connector_control")}\`). When an MCP server you need is not signed in, call that with \`sign-in\`: the user gets a Sign in button.`;
+Honor tool choices. First try existing access to the same account and target (CLI, tool or \`${tools.name("scient_accounts_list")}\` then \`${tools.name("scient_account_request")}\`). Check writes before retrying.
+Find via \`${tools.name("scient_connector_list")}\`, add via \`${tools.name("scient_connector_add")}\` or offer to build. Offer fixes via \`${tools.name("scient_connector_copy")}\`. For signed-out connectors or MCP servers use \`${tools.name("scient_connector_control")}\` with \`sign-in\`. Approval isn't signing in. Don't repeat pending or failed sign-ins until access changes.`;
 
 /**
  * Included with Library access, so literature work starts in the Library rather than on the web.
@@ -63,7 +64,7 @@ const buildScientLibraryAwareness = (
   tools: ScientToolProjection,
   skills: boolean,
 ): string => `## Scient Library
-Start literature or citation work in the project's Library, before web search: \`${tools.name("scient_sources_list")}\` (\`total\` is its size), \`${tools.name("scient_sources_add")}\` by DOI, PMID, arXiv ID or ISBN (\`identifierList\` for several). Answer literature questions from its papers, not memory: search their full text with \`${tools.name("scient_sources_search")}\` and \`${tools.name("scient_sources_read_text")}\`, give the paper and page for each claim, and check quotes with \`${tools.name("scient_sources_quote_check")}\` before giving them. If the Library does not answer, say so; you may then use the web, and say you did. Cite with keys from the \`references.bib\` that \`${tools.name("scient_sources_bibliography")}\` manages.${skills ? " To check or fix a document's references, load the `references` skill first." : ""}${tools.deferred ? " If deferred, load these tools through `ToolSearch` first." : ""}`;
+${skills ? "Before checking a document's references, consult the skill list and load a match if listed. " : ""}Start literature or citation work in the project's Library, before web search: \`${tools.name("scient_sources_list")}\` (\`total\` is its size), \`${tools.name("scient_sources_add")}\` by DOI, PMID, arXiv ID or ISBN (\`identifierList\` for several). Answer literature questions from its papers, not memory: search their full text with \`${tools.name("scient_sources_search")}\` and \`${tools.name("scient_sources_read_text")}\`, give the paper and page for each claim, and check quotes with \`${tools.name("scient_sources_quote_check")}\` before giving them. If the Library does not answer, say so; you may then use the web, and say you did. Cite with keys from the \`references.bib\` that \`${tools.name("scient_sources_bibliography")}\` manages.${tools.deferred ? " If deferred, load these tools through `ToolSearch` first." : ""}`;
 
 /**
  * Compose only the blocks whose tools this session's list can show. The
