@@ -130,13 +130,16 @@ describe("desktop credential service", () => {
       expect(calls).toBe(1);
       expect([...blobs.keys()]).toEqual(["accounts-state"]);
       for (const name of [
+        "accounts-removed",
+        "connector-00000000-0000-4000-8000-000000000001",
         "accounts-model-escrow-v1-id",
         "accounts-value-id",
         "secret-request-" + "a".repeat(32),
         "custom-model-test",
       ]) {
         blobs.clear();
-        blobs.set(name, new Uint8Array([255, 1]));
+        const sealed = name.startsWith("secret-request-") || name.startsWith("custom-model-");
+        blobs.set(name, new Uint8Array(sealed ? [255, 1] : [1]));
         yield* Effect.flip(vault.protection);
         expect(calls).toBe(1);
       }

@@ -188,8 +188,10 @@ it.effect.each([
         );
       const expiry = (yield* Clock.currentTimeMillis) + (scenario === "stale" ? -1 : 120000);
       const hash = NodeCrypto.createHash("sha256").update(marker).digest("hex");
-      if (scenario === "bad-request") NodeFS.mkdirSync(request);
-      else
+      if (scenario === "bad-request") {
+        NodeFS.mkdirSync(request);
+        NodeFS.writeFileSync(NodePath.join(request, "unrelated"), "preserve");
+      } else
         NodeFS.writeFileSync(
           request,
           String(expiry) + " " + (scenario === "mismatch" ? "wrong" : hash),
@@ -231,11 +233,25 @@ it.effect.each([
         return;
       }
       expect(NodeFS.readFileSync(sentinel)[0]).toBe(moved ? 2 : 0);
-      expect(NodeFS.existsSync(request)).toBe(["non-desktop", "bad-request"].includes(scenario));
-      expect(NodeFS.existsSync(failure)).toBe(["stale", "mismatch", "denied"].includes(scenario));
+      expect(NodeFS.existsSync(request)).toBe(scenario === "non-desktop");
+      expect(NodeFS.existsSync(failure)).toBe(
+        ["stale", "mismatch", "denied", "bad-request"].includes(scenario),
+      );
       yield* start;
       expect(NodeFS.existsSync(failure)).toBe(false);
       expect(reads).toBe(Number(legacy));
+      if (scenario === "bad-request") {
+        const retired = NodeFS.readdirSync(stateDir).find((name) =>
+          name.startsWith(".move-accounts-request.invalid-"),
+        );
+        expect(NodeFS.readFileSync(NodePath.join(stateDir, retired!, "unrelated"), "utf8")).toBe(
+          "preserve",
+        );
+        NodeFS.writeFileSync(request, String(expiry) + " " + hash, { flag: "wx" });
+        yield* start;
+        expect(NodeFS.readFileSync(sentinel)[0]).toBe(2);
+        expect(opens).toBe(1);
+      }
     } finally {
       NodeFS.rmSync(stateDir, { recursive: true, force: true });
     }

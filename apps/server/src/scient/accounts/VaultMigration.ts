@@ -172,16 +172,28 @@ const runMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* (
   if (config.mode !== "desktop" || config.desktopBackgroundRunning === undefined) return;
   const request = NodePath.join(config.stateDir, ".move-accounts-request");
   const result = NodePath.join(config.stateDir, ".move-accounts-failed");
-  if (!NodeFS.existsSync(request)) {
+  if (!NodeFS.lstatSync(request, { throwIfNoEntry: false })) {
     // A failed attempt is reported for one launch only.
     if (NodeFS.existsSync(result)) NodeFS.unlinkSync(result);
     return;
   }
-  const intent = read(request).toString();
-  NodeFS.unlinkSync(request);
+  const intent = yield* Effect.try({
+    try: () => {
+      const value = read(request).toString();
+      NodeFS.unlinkSync(request);
+      return value;
+    },
+    catch: () => "unreadable" as const,
+  }).pipe(Effect.option);
+  if (Option.isNone(intent)) {
+    // Free the exclusive request path without following links or deleting unknown contents.
+    NodeFS.renameSync(request, request + ".invalid-" + NodeCrypto.randomUUID());
+    if (!NodeFS.existsSync(result)) create(result, new Uint8Array());
+    return;
+  }
   const move = Effect.gen(function* () {
     const marker = read(NodePath.join(dir, check));
-    const [expires, fingerprint] = intent.split(" ");
+    const [expires, fingerprint] = intent.value.split(" ");
     const ttl = Number(expires) - (yield* Clock.currentTimeMillis);
     if (!(ttl > 0 && ttl <= 120000) || digest(marker) !== fingerprint || marker[0] === 2)
       return fail();

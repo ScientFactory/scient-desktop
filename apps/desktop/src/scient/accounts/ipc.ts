@@ -855,6 +855,33 @@ const decodeSite = Schema.decodeUnknownOption(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(253)),
 );
 
+export const requestVaultMove = Effect.fn("DesktopAccounts.requestVaultMove")(function* (
+  file: string,
+  request: string,
+  confirm: (legacy: boolean) => Effect.Effect<boolean>,
+) {
+  const marker = yield* Effect.try({
+    try: () => NodeFS.readFileSync(file),
+    catch: unavailable,
+  }).pipe(Effect.option);
+  if (Option.isNone(marker) || marker.value.length !== 30) return false;
+  const version = marker.value[0];
+  if (version !== 0 && version !== 1) return false;
+  if (!(yield* confirm(version === 1))) return false;
+  // The restart window begins at confirmation, even if the dialog sat open for minutes.
+  const now = yield* Clock.currentTimeMillis;
+  const hash = NodeCrypto.createHash("sha256").update(marker.value).digest("hex");
+  return yield* Effect.try({
+    try: () =>
+      NodeFS.writeFileSync(request, String(now + 120000) + " " + hash, {
+        mode: 0o600,
+        flag: "wx",
+        flush: true,
+      }),
+    catch: unavailable,
+  }).pipe(Effect.isSuccess);
+});
+
 export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(function* () {
   const ipc = yield* DesktopIpc;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -896,34 +923,25 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
       if (!owner || owner.webContents.id !== event?.sender.id) return false;
       const file = environment.path.join(environment.stateDir, "secrets", "accounts-vault.bin");
       const request = environment.path.join(environment.stateDir, ".move-accounts-request");
-      const now = yield* Clock.currentTimeMillis;
-      const accepted = yield* Effect.tryPromise({
-        try: async () => {
-          const marker = NodeFS.readFileSync(file);
-          if (marker.length !== 30 || (marker[0] !== 0 && marker[0] !== 1)) return false;
-          const answer = await Electron.dialog.showMessageBox(owner, {
-            type: "question",
-            message:
-              marker[0] === 1
+      const accepted = yield* requestVaultMove(file, request, (legacy) =>
+        Effect.tryPromise({
+          try: async () => {
+            const answer = await Electron.dialog.showMessageBox(owner, {
+              type: "question",
+              message: legacy
                 ? "Restart Scient and switch this vault to Scient Credentials?"
                 : "Restart Scient and move this vault to Keychain?",
-            detail:
-              "Your Mac will ask you to confirm. Scient will verify the new copy before replacing the old one. Older backups keep their original protection. Older versions of Scient cannot open the new vault.",
-            buttons: ["Cancel", marker[0] === 1 ? "Restart and switch" : "Restart and move"],
-            defaultId: 0,
-            cancelId: 0,
-          });
-          if (answer.response !== 1 || owner.isDestroyed()) return false;
-          const hash = NodeCrypto.createHash("sha256").update(marker).digest("hex");
-          NodeFS.writeFileSync(request, String(now + 120000) + " " + hash, {
-            mode: 0o600,
-            flag: "wx",
-            flush: true,
-          });
-          return true;
-        },
-        catch: () => false,
-      }).pipe(Effect.orElseSucceed(() => false));
+              detail:
+                "Your Mac will ask you to confirm. Scient will verify the new copy before replacing the old one. Older backups keep their original protection. Older versions of Scient cannot open the new vault.",
+              buttons: ["Cancel", legacy ? "Restart and switch" : "Restart and move"],
+              defaultId: 0,
+              cancelId: 0,
+            });
+            return answer.response === 1 && !owner.isDestroyed();
+          },
+          catch: () => false,
+        }).pipe(Effect.orElseSucceed(() => false)),
+      );
       if (!accepted) return false;
       yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("accounts-keychain");
       return true;
