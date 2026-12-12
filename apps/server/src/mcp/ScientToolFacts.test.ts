@@ -300,9 +300,15 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
 /**
  * Reviewed changes to the Codex Auto prompt set: `task_status` and `scient_thread_inspect` touch no
  * files or third parties; T3 marks force stop and thread grouping destructive.
+ * Watch management can delete a watch. Runs query external services and save screening progress.
  */
 const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
-  added: ["scient_thread_force_stop", "scient_thread_group"] as ReadonlyArray<string>,
+  added: [
+    "scient_thread_force_stop",
+    "scient_thread_group",
+    "scient_watch_manage",
+    "scient_watch_run",
+  ] as ReadonlyArray<string>,
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };
 

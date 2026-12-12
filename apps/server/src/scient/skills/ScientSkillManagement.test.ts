@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../../config.ts";
+import { BUILT_IN_SKILL_RELEASES } from "./BuiltInSkillReleases.ts";
 import * as ScientSkillManagement from "./ScientSkillManagement.ts";
 import * as ScientSkillPolicy from "./ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "./ScientSkillRegistry.ts";
@@ -89,7 +90,12 @@ describe("Scient skill management", () => {
           active: false,
           invocationPolicy: "explicit",
         });
-        expect(updated.skills.filter((skill) => skill.scope === "user")).toHaveLength(21);
+        expect(
+          updated.skills
+            .filter((skill) => skill.scope === "user")
+            .map((skill) => skill.name)
+            .toSorted(),
+        ).toEqual(BUILT_IN_SKILL_RELEASES.map((release) => release.name).toSorted());
         yield* Effect.promise(() =>
           NodeFSP.appendFile(
             NodePath.join(projectRoot, ".scient", "skills", "project-method", "SKILL.md"),

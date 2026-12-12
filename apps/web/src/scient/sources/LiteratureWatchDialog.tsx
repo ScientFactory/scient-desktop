@@ -39,6 +39,7 @@ import {
 import { Field, FieldDescription, FieldLabel } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { Textarea } from "../../components/ui/textarea";
+import { andFinally } from "../../lib/compilerSafe";
 import { probeLiteratureWatch } from "./client";
 import { scientSourcesErrorMessage } from "./errorMessage";
 
@@ -160,19 +161,22 @@ export function LiteratureWatchDialog(props: {
     if (!hasQuery || probing) return;
     setProbing(true);
     setProbeError(null);
-    try {
-      const result = await probeLiteratureWatch(props.environmentId, {
-        root: props.root,
-        queries: cleanedQueries,
-        days: 30,
-      });
-      setProbes(result.services);
-    } catch (cause) {
-      setProbeError(scientSourcesErrorMessage(cause, import.meta.env.DEV));
-      setProbes(null);
-    } finally {
-      setProbing(false);
-    }
+    await andFinally(
+      async () => {
+        try {
+          const result = await probeLiteratureWatch(props.environmentId, {
+            root: props.root,
+            queries: cleanedQueries,
+            days: 30,
+          });
+          setProbes(result.services);
+        } catch (cause) {
+          setProbeError(scientSourcesErrorMessage(cause, import.meta.env.DEV));
+          setProbes(null);
+        }
+      },
+      () => setProbing(false),
+    );
   };
 
   const submit = async () => {

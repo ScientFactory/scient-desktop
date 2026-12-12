@@ -918,7 +918,7 @@ export function LiteratureWatchBriefingView(props: {
           onOpenSource={(sourceId) => props.onOpenSource(sourceId, chosen.candidate.candidateId)}
           {...(props.onAddToProject ? { onAddToProject: props.onAddToProject } : {})}
           onClose={() => {
-            opener.current ??= returnedPaper.current;
+            if (opener.current === null) opener.current = returnedPaper.current;
             setSelectedId(null);
           }}
         />
