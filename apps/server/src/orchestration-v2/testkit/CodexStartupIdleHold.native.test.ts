@@ -316,7 +316,7 @@ it.effect("keeps a fresh Codex session through startup that outlasts the idle wi
         Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
-          idAllocatorLayer,
+          idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           ServerConfig.layerTest(process.cwd(), { prefix: "codex-startup-idle-hold-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),

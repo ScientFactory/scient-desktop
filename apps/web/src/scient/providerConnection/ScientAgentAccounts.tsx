@@ -30,6 +30,7 @@ import {
   isActiveProviderConnectionOperation,
   providerLifecycleFailureMessage,
 } from "./providerConnectionPresentation";
+import { ProviderSignInFailureText, ProviderSignInReportButton } from "./ProviderSignInReport";
 import { startProviderSignIn } from "./providerSignInFlow";
 import { useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import {
@@ -361,9 +362,11 @@ export function ScientAgentAccounts(props: {
         </>
       )}
       {failed && repeatedFailure === null ? (
-        <p className="text-xs leading-relaxed text-muted-foreground" role="status">
-          {nameOf(failed.account)}: {failed.message}
-        </p>
+        <ProviderSignInFailureText operation={failed} provider={props.provider}>
+          <p className="text-xs leading-relaxed text-muted-foreground" role="status">
+            {nameOf(failed.account)}: {failed.message}
+          </p>
+        </ProviderSignInFailureText>
       ) : null}
       {shownError ? (
         <div
@@ -371,7 +374,10 @@ export function ScientAgentAccounts(props: {
           className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-xs leading-relaxed text-destructive"
         >
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>{repeatedFailure ?? shownError}</span>
+          <span className="min-w-0 flex-1">{repeatedFailure ?? shownError}</span>
+          {repeatedFailure !== null ? (
+            <ProviderSignInReportButton operation={failed} provider={props.provider} />
+          ) : null}
         </div>
       ) : null}
     </section>

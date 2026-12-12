@@ -12,7 +12,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
@@ -28,6 +30,10 @@ import {
   type CodexAdapterV2DriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+// SCIENT-FORK:START
+import { beginResetDispatch, matchesCredit, type ResetAttempt } from "../expiringReset.ts";
+import { codexResetCreditsToContract } from "../codexUsageLimits.ts";
+// SCIENT-FORK:END
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import {
@@ -240,6 +246,7 @@ export const CodexDriver: ScientProviderDriver<
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     const host = yield* ProviderHost.ProviderHost;
+    const providerScope = yield* Scope.Scope;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const installation = yield* CodexInstallation.CodexInstallation;
@@ -421,7 +428,9 @@ export const CodexDriver: ScientProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv),
+          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
+            Effect.provideService(Scope.Scope, providerScope),
+          ),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },
@@ -540,22 +549,48 @@ export const CodexDriver: ScientProviderDriver<
 
     // Redemption spends account credit; serialize by the auth.json directory, keep one idempotency key
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
-    const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
+    const consumeResetCredit = (creditId: string | undefined, attempt?: ResetAttempt) =>
       resetCreditCoordinator
-        .redeem(accountKey, (idempotencyKey) =>
-          Effect.gen(function* () {
-            const { client } = yield* withCodexAppServerClient({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-              cwd: process.cwd(),
-              environment: processEnv,
-            });
-            const response = yield* client.request("account/rateLimitResetCredit/consume", {
-              idempotencyKey,
-            });
-            return response.outcome;
-          }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
+        .redeem(
+          accountKey,
+          (idempotencyKey) =>
+            Effect.gen(function* () {
+              const { client } = yield* withCodexAppServerClient({
+                binaryPath: effectiveConfig.binaryPath,
+                homePath: effectiveConfig.homePath,
+                launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+                cwd: process.cwd(),
+                environment: processEnv,
+              });
+              // SCIENT-FORK:START — check identity and ID on the same app-server that will spend it.
+              if (attempt) {
+                const live = yield* client.request("account/rateLimits/read", null);
+                let identity = live.accountId?.trim();
+                if (!identity) {
+                  const { account } = yield* client.request("account/read", {});
+                  if (account?.type === "chatgpt") identity = account.email?.trim();
+                }
+                if (
+                  !creditId ||
+                  creditId !== attempt.credit.creditId ||
+                  identity !== attempt.accountId ||
+                  !matchesCredit(
+                    attempt,
+                    codexResetCreditsToContract(live.rateLimitResetCredits),
+                  ) ||
+                  !(yield* beginResetDispatch(attempt))
+                )
+                  return "noCredit" as const;
+              }
+              // SCIENT-FORK:END
+              const response = yield* client.request("account/rateLimitResetCredit/consume", {
+                ...(creditId ? { creditId } : {}), // SCIENT-FORK
+                idempotencyKey,
+              });
+              return response.outcome;
+            }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
+          undefined,
+          attempt?.requestId, // SCIENT-FORK
         )
         .pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -569,22 +604,24 @@ export const CodexDriver: ScientProviderDriver<
               }),
           ),
           Effect.tap((outcome) =>
-            ResetCreditCoordinator.refreshAfterRedemption({
-              outcome,
-              getSnapshot: snapshot.getSnapshot,
-              refresh: snapshot.refresh,
-            }).pipe(
-              Effect.filterOrFail(
-                (confirmed) => confirmed,
-                () =>
-                  new ProviderDriverError({
-                    driver: DRIVER_KIND,
-                    instanceId,
-                    detail:
-                      "The reset was applied, but Codex could not confirm the new limits. Refresh to check.",
-                  }),
-              ),
-            ),
+            attempt
+              ? Effect.void
+              : ResetCreditCoordinator.refreshAfterRedemption({
+                  outcome,
+                  getSnapshot: snapshot.getSnapshot,
+                  refresh: snapshot.refresh,
+                }).pipe(
+                  Effect.filterOrFail(
+                    (confirmed) => confirmed,
+                    () =>
+                      new ProviderDriverError({
+                        driver: DRIVER_KIND,
+                        instanceId,
+                        detail:
+                          "The reset was applied, but Codex could not confirm the new limits. Refresh to check.",
+                      }),
+                  ),
+                ),
           ),
         );
 
@@ -623,6 +660,14 @@ export const CodexDriver: ScientProviderDriver<
         return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
       }),
     );
+    // SCIENT-FORK:START — the registry verifies a sign-in saved outside Scient before dropping
+    // Reconnect; the file's own time tells a sign-in saved after a failure from one before it.
+    const credentialChanges = yield* PubSub.unbounded<{ readonly changedAt: number }>();
+    const authSavedAt = fileSystem.stat(pathService.join(accountKey, "auth.json")).pipe(
+      Effect.map((info) => Option.map(info.mtime, (mtime) => mtime.getTime())),
+      Effect.orElseSucceed(() => Option.none<number>()),
+    );
+    // SCIENT-FORK:END
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
         Stream.debounce(Duration.millis(250)),
@@ -630,6 +675,15 @@ export const CodexDriver: ScientProviderDriver<
           codexHelper.invalidateAll.pipe(
             Effect.andThen(snapshot.refresh),
             Effect.ignoreCause({ log: true }),
+            // SCIENT-FORK: tell the registry when the sign-in was saved.
+            Effect.andThen(authSavedAt),
+            Effect.flatMap(
+              Option.match({
+                // A removed auth.json is a sign-out, which ends no failure.
+                onNone: () => Effect.void,
+                onSome: (changedAt) => PubSub.publish(credentialChanges, { changedAt }),
+              }),
+            ),
           ),
         ),
         Effect.ignoreCause({ log: true }),
@@ -646,6 +700,7 @@ export const CodexDriver: ScientProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
+      consumeExpiringReset: (attempt) => consumeResetCredit(attempt.credit.creditId, attempt), // SCIENT-FORK
       auth,
       orchestrationAdapter,
       textGeneration,
@@ -665,8 +720,10 @@ export const CodexDriver: ScientProviderDriver<
       // SCIENT-FORK:START — Scient Extensions: provider-native plugins and MCP servers.
       pluginActions: nativeInventory.actions,
       nativeInventoryChanges: nativeInventory.reports,
+      credentialChanges: Stream.fromPubSub(credentialChanges),
       workspaceInventory: nativeInventory.workspace,
       // SCIENT-FORK:END
+      investigatesCheckout: true,
     } satisfies ScientProviderInstance;
   }),
 };

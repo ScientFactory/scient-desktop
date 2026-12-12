@@ -144,11 +144,18 @@ export function resolveChatGptConnection(
     : (signedIn.find((provider) => provider.instanceId === active) ??
       fallback ??
       (choices.length === 1 ? choices[0] : undefined));
+  const ready = selected !== undefined && signedIn.includes(selected);
+  // SCIENT-FORK: the agent whose ChatGPT sign-in would let dictation work again, if that is all it needs.
+  const toSignIn = ready ? undefined : (selected ?? choices[0]);
   return {
     choices,
     signedIn,
     selected,
-    ready: selected !== undefined && signedIn.includes(selected),
+    ready,
+    signInNeeded:
+      toSignIn !== undefined && !signedInToChatGpt(toSignIn) && !agentTooOldToDictate(toSignIn)
+        ? toSignIn
+        : undefined,
   };
 }
 

@@ -161,6 +161,7 @@ export function TemplatePage(props: {
             const bounds = measureContent(capturedPage.current, sourceWidth, sourceHeight);
             if (bounds) setMeasured({ source: html, bounds });
           }}
+          // oxlint-disable-next-line t3code/no-physical-direction-classes -- a picture of a document page, placed from its top left
           className="absolute origin-top-left"
           style={{
             width: sourceWidth,

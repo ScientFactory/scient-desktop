@@ -44,6 +44,7 @@ import {
 } from "./ProviderConnectionActions.ts";
 import {
   QualifiedRpcManagedRuntime,
+  removeQualificationScratch,
   RPC_QUALIFICATION_CONFIG,
   RPC_QUALIFICATION_MODELS,
   RPC_QUALIFICATION_TIMEOUT,
@@ -204,7 +205,7 @@ export const makeQualifiedManagedScientAgentRuntime = Effect.fn(
         { ...options, cwd: directory },
       );
     } finally {
-      await NodeFSP.rm(directory, { recursive: true, force: true });
+      await removeQualificationScratch(directory);
     }
   };
   return new QualifiedRpcManagedRuntime({

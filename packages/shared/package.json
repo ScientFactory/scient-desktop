@@ -19,6 +19,10 @@
       "types": "./src/scientOwnedProcessTree.ts",
       "import": "./src/scientOwnedProcessTree.ts"
     },
+    "./localeDirection": {
+      "types": "./src/localeDirection.ts",
+      "import": "./src/localeDirection.ts"
+    },
     "./scientAccountLinks": {
       "types": "./src/scientAccountLinks.ts",
       "import": "./src/scientAccountLinks.ts"
@@ -63,6 +67,10 @@
       "types": "./src/scientSiteMatch.ts",
       "import": "./src/scientSiteMatch.ts"
     },
+    "./scientBrowserSite": {
+      "types": "./src/scientBrowserSite.ts",
+      "import": "./src/scientBrowserSite.ts"
+    },
     "./scientConnectorKeys": {
       "types": "./src/scientConnectorKeys.ts",
       "import": "./src/scientConnectorKeys.ts"
@@ -86,6 +94,10 @@
     "./scientSignInPage": {
       "types": "./src/scientSignInPage.ts",
       "import": "./src/scientSignInPage.ts"
+    },
+    "./scientSignInCode": {
+      "types": "./src/scientSignInCode.ts",
+      "import": "./src/scientSignInCode.ts"
     },
     "./scientGoogleSignIn": {
       "types": "./src/scientGoogleSignIn.ts",
@@ -295,6 +307,10 @@
     "./KeyedLock": {
       "types": "./src/KeyedLock.ts",
       "import": "./src/KeyedLock.ts"
+    },
+    "./Quiescence": {
+      "types": "./src/Quiescence.ts",
+      "import": "./src/Quiescence.ts"
     },
     "./schemaJson": {
       "types": "./src/schemaJson.ts",
@@ -523,6 +539,10 @@
     "./scientAgentModelFallback": {
       "types": "./src/scientAgentModelFallback.ts",
       "import": "./src/scientAgentModelFallback.ts"
+    },
+    "./workflowRunLinks": {
+      "types": "./src/workflowRunLinks.ts",
+      "import": "./src/workflowRunLinks.ts"
     },
     "./composerContextReferences": {
       "types": "./src/composerContextReferences.ts",

@@ -139,7 +139,8 @@ export function formatDuration(ms: number, resolve: M = mFallback): string {
   const minutes = Math.floor((remaining % HOUR) / MINUTE);
   if (days > 0) return resolve(msg`${{ days }}d ${{ hours }}h`);
   if (hours > 0) return resolve(msg`${{ hours }}h ${{ minutes }}m`);
-  return resolve(msg`${{ minutes }}m`);
+  // Time still left under a minute counts as a minute, so a countdown never reads "0m" early.
+  return resolve(msg`${{ minutes: remaining > 0 ? Math.max(1, minutes) : 0 }}m`);
 }
 
 /** @public */
@@ -210,7 +211,11 @@ export function resetCreditChoices(
         ),
       ),
       availableCount: count,
-      input,
+      // SCIENT-FORK: keep a manual confirmation tied to the credit the user saw.
+      input:
+        "instanceId" in input && credits.nextCreditId
+          ? { ...input, creditId: credits.nextCreditId }
+          : input,
     },
   ];
 }

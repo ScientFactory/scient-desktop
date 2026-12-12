@@ -22,6 +22,7 @@ import {
   preferredMicrophone,
 } from "../../speech/microphoneOrder";
 import { Button } from "../ui/button";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
 
 /** The saved microphone order. Keyboard users reorder with the step buttons. */
 export function MicrophoneOrderList(props: {
@@ -115,7 +116,11 @@ function MicrophoneRow(props: {
       )}
     >
       <span className="text-xs tabular-nums text-muted-foreground">{props.position}</span>
-      <span className="col-span-2 text-sm leading-5 break-words @min-[32rem]/settings-row:col-span-1">
+      <span
+        // The system's device name keeps its own reading direction.
+        {...ownDirectionProps(name)}
+        className="col-span-2 text-sm leading-5 break-words @min-[32rem]/settings-row:col-span-1"
+      >
         {name}
       </span>
       <span className="col-start-2 flex @min-[32rem]/settings-row:col-start-auto">

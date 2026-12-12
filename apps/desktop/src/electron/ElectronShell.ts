@@ -83,7 +83,9 @@ export class ElectronShell extends Context.Service<
     readonly openExternal: (rawUrl: unknown) => Effect.Effect<boolean>;
     readonly openSystemSettings: (pane: SystemSettingsPane) => Effect.Effect<boolean>;
     readonly copyText: (text: string) => Effect.Effect<void>;
+    // SCIENT-FORK: rich media copies PNG images to the system clipboard.
     readonly copyPng: (png: Uint8Array) => Effect.Effect<boolean>;
+    readonly showItemInFolder: (path: string) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/electron/ElectronShell") {}
 
@@ -117,6 +119,7 @@ export const make = ElectronShell.of({
   copyText: Effect.fn("ElectronShell.copyText")(function (text) {
     return Effect.promise(() => Electron.clipboard.writeText(text).catch(() => undefined));
   }),
+  // SCIENT-FORK:START — rich media copies PNG images to the system clipboard.
   copyPng: Effect.fn("ElectronShell.copyPng")(function (png) {
     return Effect.promise(() => {
       const image = Electron.nativeImage.createFromBuffer(Buffer.from(png));
@@ -132,6 +135,10 @@ export const make = ElectronShell.of({
           () => false,
         );
     });
+  }),
+  // SCIENT-FORK:END
+  showItemInFolder: Effect.fn("ElectronShell.showItemInFolder")(function (path) {
+    return Effect.sync(() => Electron.shell.showItemInFolder(path));
   }),
 });
 

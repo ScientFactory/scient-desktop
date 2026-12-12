@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as Tracer from "effect/Tracer";
 import * as Effect from "effect/Effect";
@@ -55,7 +56,7 @@ describe("Codex replay fixtures", () => {
               input.fixtureName,
             ),
           }),
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
 
   it.effect.each([true, false])("records prompt delivery after Stop (received: %s)", (received) =>
@@ -82,7 +83,7 @@ describe("Codex replay fixtures", () => {
       });
       const projection = [...result.projections.values()][0];
       assert.equal(projection?.providerTurns[0]?.promptDropped, received ? undefined : true);
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
   );
 });
 
@@ -125,5 +126,5 @@ it.effect(
         6,
       );
       assert.isTrue(writes.every((count) => count <= 3));
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerSecureRandom)),
 );

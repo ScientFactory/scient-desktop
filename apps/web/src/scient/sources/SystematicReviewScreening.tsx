@@ -168,7 +168,7 @@ export function SystematicReviewScreening(props: {
           <div>
             <button
               type="button"
-              className="cursor-pointer text-left text-sm font-medium outline-none hover:underline focus-visible:underline"
+              className="cursor-pointer text-start text-sm font-medium outline-none hover:underline focus-visible:underline"
               onClick={() => props.onOpenSource(current)}
             >
               {record?.title ?? gt`Untitled source`}

@@ -21,14 +21,20 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
+import { CredentialAnalytics } from "../../../telemetry/CredentialAnalytics.ts";
 import { BackgroundPolicy } from "../../../background/BackgroundPolicy.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { AccountsService } from "../AccountsService.ts";
-import { fakeAccounts } from "../Accounts.testkit.ts";
+import { fakeAccounts, makeHarness } from "../Accounts.testkit.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
 import { CODE_COMING } from "../signInCodes.ts";
-import { guardedSignIn, keepTyped, type SignInCaller } from "./guardedSignIn.ts";
+import {
+  guardedSignIn,
+  keepTyped,
+  type SignInAttempt,
+  type SignInCaller,
+} from "./guardedSignIn.ts";
 
 const scope = {
   threadId: ThreadId.make("thread-fixture"),
@@ -115,6 +121,8 @@ const world = (
 ) => {
   const opened: string[] = [];
   const operations: string[] = [];
+  /** Where a tab other than the engine's shows, when asked about by id. */
+  const elsewhere = new Map<string, string>();
   const cleared: Array<ReadonlyArray<string>> = [];
   const resolved: string[] = [];
   const fake = fakeAccounts({ accounts: rows, values: { password: "synthetic-password" } });
@@ -180,7 +188,11 @@ const world = (
     connect: () => Effect.succeed(Stream.empty),
     focusHost: () => Effect.void,
     respond: () => Effect.void,
-    invoke: <A>(request: { readonly operation: string; readonly input?: unknown }) =>
+    invoke: <A>(request: {
+      readonly operation: string;
+      readonly input?: unknown;
+      readonly tabId?: string;
+    }) =>
       Effect.gen(function* () {
         operations.push(request.operation);
         if (request.operation === "accountClearCookies")
@@ -203,9 +215,21 @@ const world = (
           }
         }
         if (request.operation === "evaluate") return { ...shown(), url } as A;
+        const other = request.tabId !== undefined && request.tabId !== "tab-fixture";
         return {
           tabId: "tab-fixture",
-          tabs: [{ tabId: "tab-fixture", url, profileId: tabProfile, ownedByCaller: true }],
+          tabs: [
+            { tabId: "tab-fixture", url, profileId: tabProfile, ownedByCaller: true },
+            ...(other
+              ? [
+                  {
+                    tabId: request.tabId,
+                    url: elsewhere.get(request.tabId!) ?? url,
+                    profileId: tabProfile,
+                  },
+                ]
+              : []),
+          ],
         } as A;
       }),
   });
@@ -226,7 +250,17 @@ const world = (
         issuedAt: 0,
       }),
     );
-  return { run, opened, operations, cleared, resolved, service, calls: fake.calls, fake };
+  return {
+    run,
+    opened,
+    operations,
+    elsewhere,
+    cleared,
+    resolved,
+    service,
+    calls: fake.calls,
+    fake,
+  };
 };
 
 it.effect("duplicate rows are one sign-in: concurrent calls run the engine once", () =>
@@ -329,6 +363,228 @@ it.effect("never ends the person's own session on a one-session site; asks them 
     // The person's own sign-in goes ahead.
     yield* run(rows[0]!, { kind: "person" });
     expect(opened).not.toEqual([]);
+  }),
+);
+
+it.effect("the login's hour: no caller nobody watches signs in, and none goes on unnamed", () =>
+  Effect.gen(function* () {
+    for (const budget of ["site-failed", "site-busy"] as const) {
+      const spent = (service: AccountsService["Service"]) =>
+        AccountsService.of({ ...service, signInBudget: () => Effect.succeed(budget) });
+      // Renewal, a scheduled task's run, an unattended agent and a paper: none types anything.
+      for (const caller of [
+        { kind: "renewal" },
+        { kind: "renewal", task: "task:hours" },
+        { kind: "agent", scope: { ...scope, unattended: true, scheduledTaskId: "task:agent" } },
+        paper("user"),
+      ] as const) {
+        const rows = [row("portal", at("signed-out"))];
+        const asked = world(rows);
+        const result = yield* asked.run(rows[0]!, caller, spent(asked.service));
+        expect(result).toMatchObject({
+          outcome: "failed",
+          block: budget,
+          message: expect.stringContaining(
+            budget === "site-failed" ? "failed within the hour" : "still finishing",
+          ),
+        });
+        expect(asked.operations).not.toContain("accountType");
+      }
+      // An agent in a chat the person has open goes on to its own access check; the person's own
+      // press signs in.
+      const attended = [row("portal", at("signed-out"))];
+      const agent = world(attended);
+      yield* agent.run(attended[0]!, { kind: "agent", scope }, spent(agent.service));
+      expect(agent.calls).toContain("authorize:account:sign-in");
+      const pressed = [row("portal", at("signed-out"))];
+      const person = world(pressed);
+      yield* person.run(pressed[0]!, check, spent(person.service));
+      expect(person.operations).toContain("accountType");
+    }
+  }),
+);
+
+it.effect("a failure Accounts records holds that login's sign-ins by itself, not another's", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const save = (username: string) =>
+      service
+        .save({
+          name: "Synthetic",
+          details: { kind: "website", sites: ["https://example.com"], username },
+          secrets: { password: { type: "scient", value: "synthetic-password" } },
+        })
+        .pipe(Effect.map(({ accountId }) => accountId));
+    const result = (accountId: AccountId, signInOutcome: "failed" | "limited" | "signed-in") =>
+      service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          signInOutcome,
+          outcome: signInOutcome === "signed-in" ? "ok" : "error",
+          ...(signInOutcome === "signed-in" ? { byPerson: true } : {}),
+        },
+        undefined,
+        true,
+      );
+    const operations: string[] = [];
+    const broker = PreviewAutomationBroker.of({
+      connect: () => Effect.succeed(Stream.empty),
+      focusHost: () => Effect.void,
+      respond: () => Effect.void,
+      invoke: <A>(request: { readonly operation: string }) =>
+        Effect.sync(() => {
+          operations.push(request.operation);
+          if (request.operation === "evaluate") return { ...signInPage(), url } as A;
+          return {
+            tabId: "tab-fixture",
+            tabs: [{ tabId: "tab-fixture", url, profileId: "default", ownedByCaller: true }],
+          } as A;
+        }),
+    });
+    const signIn = (accountId: AccountId) =>
+      Effect.gen(function* () {
+        operations.length = 0;
+        const account = (yield* service.snapshot).accounts.find(
+          (entry) => entry.accountId === accountId,
+        )!;
+        return yield* withFixture(
+          guardedSignIn({ page: { tabId: "tab-fixture" }, signIn: account, caller: paper("user") }),
+          service,
+          broker,
+        );
+      });
+    const ours = yield* save("ada");
+    const theirs = yield* save("grace");
+    // Past the failure's own half hour, its login's hour still holds it.
+    yield* result(ours, "failed");
+    yield* TestClock.adjust("31 minutes");
+    expect(yield* signIn(ours)).toMatchObject({ outcome: "failed", block: "site-failed" });
+    expect(operations).not.toContain("accountType");
+    // The site's other login signs in by itself.
+    expect((yield* signIn(theirs)).block).toBeUndefined();
+    expect(operations).toContain("accountType");
+    // Its success lifts the hour of the login that failed.
+    yield* result(ours, "signed-in");
+    yield* TestClock.adjust("16 minutes");
+    expect((yield* signIn(ours)).block).toBeUndefined();
+    expect(operations).toContain("accountType");
+    // A network-level limit holds every login on the site.
+    const third = yield* save("kim");
+    yield* result(theirs, "limited");
+    expect(yield* signIn(third)).toMatchObject({ outcome: "failed", block: "site-failed" });
+    expect(operations).not.toContain("accountType");
+  }),
+);
+
+it.effect("names the one rule's reason on every sign-in it stops, the real one first", () =>
+  Effect.gen(function* () {
+    const renewal: SignInCaller = { kind: "renewal" };
+    const stopped = (
+      patch: Partial<AccountSummary>,
+      caller: SignInCaller = renewal,
+      change: Partial<AccountsService["Service"]> = {},
+    ) =>
+      Effect.gen(function* () {
+        const rows = [row("rule", patch)];
+        const asked = world(rows);
+        // A named row's sign-in is always an attempt.
+        const result = (yield* asked.run(
+          rows[0]!,
+          caller,
+          AccountsService.of({ ...asked.service, ...change }),
+        )) as SignInAttempt;
+        expect(asked.operations).not.toContain("accountType");
+        return result;
+      });
+    expect((yield* stopped(at("password-rejected"))).block).toBe("password-rejected");
+    expect((yield* stopped(at("limited"))).block).toBe("limited");
+    const oneSession = {
+      details: {
+        kind: "website" as const,
+        sites: ["example.com"],
+        username: "Fixture-User",
+        oneSession: true as const,
+      },
+    };
+    expect((yield* stopped(oneSession)).block).toBe("one-session");
+    const signedOut = {
+      signIn: { state: "signed-out" as const, at: iso(0), by: "action" as const },
+    };
+    expect((yield* stopped(signedOut)).block).toBe("signed-out");
+    const off = { renewAutomatically: Effect.succeed(false) };
+    expect((yield* stopped({}, renewal, off)).block).toBe("renewal-off");
+    // The person's own sign-out and a row's access outrank the hour, which says only "wait".
+    const hour = { signInBudget: () => Effect.succeed("site-failed" as const) };
+    expect((yield* stopped(signedOut, renewal, hour)).block).toBe("signed-out");
+    const asks = { controls: { ...defaultAccountControls("website"), access: "ask" as const } };
+    expect(yield* stopped(asks, page, hour)).toMatchObject({
+      outcome: "needs-user",
+      message: expect.stringContaining("access doesn't let"),
+    });
+    expect((yield* stopped(asks, page, hour)).block).toBeUndefined();
+    expect((yield* stopped({}, renewal, hour)).block).toBe("site-failed");
+  }),
+);
+
+it.effect("records the site's limit and the person's setting as renewals that sent nothing", () =>
+  Effect.gen(function* () {
+    const renewal: SignInCaller = { kind: "renewal" };
+    const recorded: Array<unknown> = [];
+    const credentials = CredentialAnalytics.of({
+      record: (name: string, _credential: unknown, fields: unknown) =>
+        Effect.sync(() => void recorded.push([name, fields])),
+    } as unknown as CredentialAnalytics["Service"]);
+    const refuse = (patch: Partial<AccountSummary>, change: Partial<AccountsService["Service"]>) =>
+      Effect.gen(function* () {
+        const rows = [row("refused", patch)];
+        const asked = world(rows);
+        return (yield* asked.run(
+          rows[0]!,
+          renewal,
+          AccountsService.of({ ...asked.service, ...change }),
+        )) as SignInAttempt;
+      }).pipe(Effect.provideService(CredentialAnalytics, credentials));
+    expect((yield* refuse(at("limited"), {})).block).toBe("limited");
+    expect((yield* refuse({}, { renewAutomatically: Effect.succeed(false) })).block).toBe(
+      "renewal-off",
+    );
+    // Holding after a refused password sends nothing new: the refusal was its renewal.
+    expect((yield* refuse(at("password-rejected"), {})).block).toBe("password-rejected");
+    expect(recorded).toEqual([
+      ["credential.renewal", { trigger: "background", outcome: "limited", attemptsLastHour: 0 }],
+      [
+        "credential.renewal",
+        { trigger: "background", outcome: "blocked_by_policy", attemptsLastHour: 0 },
+      ],
+    ]);
+  }),
+);
+
+it.effect("a login's one fallback still runs within the hour its first refusal started", () =>
+  Effect.gen(function* () {
+    const copy = (id: string, profileId: string) =>
+      row(id, {
+        details: { kind: "website", sites: ["example.com"], username: "Fixture-User", profileId },
+      });
+    const rows = [copy("lab", "profile-lab"), copy("home", "profile-home")];
+    const [lab, home] = rows.map((account) => account.accountId);
+    const asked = world(rows, undefined, new Set(), {
+      [lab!]: "synthetic-one",
+      [home!]: "synthetic-two",
+    });
+    // The first refusal starts the login's hour; its fallback to the other copy goes on.
+    let reads = 0;
+    const result = yield* asked.run(
+      rows[0]!,
+      paper("user"),
+      AccountsService.of({
+        ...asked.service,
+        signInBudget: () => Effect.sync(() => (reads++ === 0 ? undefined : "site-failed")),
+      }),
+    );
+    expect(reads).toBe(2);
+    expect(result).toMatchObject({ outcome: "password-rejected", accountId: home });
   }),
 );
 
@@ -785,10 +1041,13 @@ const codeSite = (rows: Array<AccountSummary>) => {
     goesAtCode: false,
     /** The tab goes, and its close is told, while the sign-in registers keeping it. */
     goesWhileKept: false,
+    /** The login's hour, as Accounts would report it. */
+    hour: undefined as "site-failed" | "site-busy" | undefined,
   };
   const fake = fakeAccounts({ accounts: rows, values: { password: "synthetic-password" } });
   const service = AccountsService.of({
     ...fake.service,
+    signInBudget: () => Effect.sync(() => site.hour),
     snapshot: Effect.sync(
       () => ({ accounts: rows, agentAccess: true }) as unknown as AccountsSnapshot,
     ),
@@ -898,8 +1157,10 @@ const codeSite = (rows: Array<AccountSummary>) => {
             ) as A;
           }),
   });
-  const run = (signIn: AccountSummary, caller: SignInCaller) =>
-    guardedSignIn({ signIn, caller }).pipe((effect) => withFixture(effect, service, broker));
+  const run = (signIn: AccountSummary, caller: SignInCaller, code?: string) =>
+    guardedSignIn({ signIn, caller, ...(code === undefined ? {} : { code }) }).pipe((effect) =>
+      withFixture(effect, service, broker),
+    );
   return {
     run,
     site,
@@ -934,6 +1195,29 @@ it.effect("a paper stopped at a code waits there; the press resumes it, one pass
     expect(site.opens).toBe(0);
     expect(attempts.size).toBe(0);
     expect(needs.size).toBe(0);
+  }),
+);
+
+it.effect("a step an agent resumes with its code ends the same within the login's hour", () =>
+  Effect.gen(function* () {
+    const agent: SignInCaller = { kind: "agent", scope: { ...scope, unattended: true } };
+    const resumed = (hour: "site-busy" | undefined) =>
+      Effect.gen(function* () {
+        const rows = [row("code")];
+        const { run, site } = codeSite(rows);
+        expect(yield* run(rows[0]!, agent)).toMatchObject({ outcome: "needs-user", pending: true });
+        site.hour = hour;
+        site.phase = "done";
+        return yield* run(rows[0]!, agent, "123456");
+      });
+    const within = yield* resumed("site-busy");
+    // Here an unattended agent's resume stops at the tab's cover either way, before the hour.
+    expect(within).toMatchObject({
+      outcome: "failed",
+      message: "The user is signing in on this tab. Wait for scient_account_sign_in.",
+    });
+    expect(within.block).toBeUndefined();
+    expect(within).toEqual(yield* resumed(undefined));
   }),
 );
 
@@ -1684,5 +1968,113 @@ it.effect("with the switch off, no agent's request counts as the person's own", 
     expect(added.operations).not.toContain("accountType");
     expect(added.operations).not.toContain("click");
     expect(added.operations).not.toContain("press");
+  }),
+);
+
+it.effect("a failed sign-in keeps the page it ended on and what it said", () =>
+  Effect.gen(function* () {
+    const rows = [row("evidence")];
+    const said = { refused: true, notice: "Incorrect username or password." };
+    const { run, service } = world(rows, undefined, new Set(), undefined, "default", () => ({
+      ...signInPage("https://login.example.com"),
+      ...said,
+    }));
+    const recorded: Array<Parameters<AccountsService["Service"]["recordUse"]>[0]> = [];
+    const keeping = AccountsService.of({
+      ...service,
+      recordUse: (entry, message, wait) =>
+        Effect.sync(() => void recorded.push(entry)).pipe(
+          Effect.andThen(service.recordUse(entry, message, wait)),
+        ),
+    });
+    expect((yield* run(rows[0]!, check, keeping)).outcome).toBe("password-rejected");
+    expect(recorded.at(-1)).toMatchObject({
+      signInOutcome: "password-rejected",
+      detail: "https://login.example.com",
+      lastPage: { refused: true, said: "Incorrect username or password." },
+    });
+  }),
+);
+
+it.effect("the person's failed university sign-in shows what the site said, or keeps its tab", () =>
+  Effect.gen(function* () {
+    const huji = () => {
+      const base = university("said", "https://idp.cc.huji.ac.il/entity");
+      return [
+        { ...base, details: { ...base.details, username: "Fixture-User" } } as AccountSummary,
+      ];
+    };
+    const idp = signInPage("https://idp.cc.huji.ac.il");
+    // The site said why: its words go with the failure, and the tab closes. The person's
+    // username, email addresses and long numbers are blanked out first.
+    const explained = huji();
+    const told = world(explained, undefined, new Set(), undefined, "default", () => ({
+      ...idp,
+      notice: "No account FIXTURE-USER (fixture.user@mail.example.edu), case 20261208, code 123.",
+    }));
+    expect(yield* told.run(explained[0]!, { kind: "person" })).toMatchObject({
+      outcome: "password-rejected",
+      siteSaid: { host: "idp.cc.huji.ac.il", text: "No account … (…), case ••••, code 123." },
+    });
+    expect(told.operations).toContain("close");
+    // The form came back saying nothing: the tab stays for the person to read.
+    const silent = huji();
+    const quiet = world(silent, undefined, new Set(), undefined, "default", () => idp);
+    const ended = yield* quiet.run(silent[0]!, { kind: "person" });
+    expect(ended.outcome).toBe("password-rejected");
+    expect(ended).not.toHaveProperty("siteSaid");
+    expect(quiet.operations).not.toContain("close");
+    // Their next press there, in a new tab (this fixture has one tab id), closes the one that
+    // failure left open, while it still shows where the failure ended.
+    const { keptFailures } = yield* quiet.service.signInAttempts;
+    const left = keptFailures.get(silent[0]!.accountId)!;
+    expect(left).toMatchObject({ tabId: "tab-fixture", origin: "https://example.com" });
+    const earlier = PreviewTabId.make("tab-earlier");
+    const closes = () => quiet.operations.filter((operation) => operation === "close").length;
+    // regression: the press closed the kept tab whatever the person had opened in it since.
+    quiet.elsewhere.set(earlier, "https://news.example.org/today");
+    keptFailures.set(silent[0]!.accountId, { ...left, tabId: earlier });
+    yield* quiet.run(silent[0]!, { kind: "person" });
+    expect(closes()).toBe(0);
+    quiet.elsewhere.delete(earlier);
+    keptFailures.set(silent[0]!.accountId, { ...left, tabId: earlier });
+    yield* quiet.run(silent[0]!, { kind: "person" });
+    expect(closes()).toBe(1);
+    // An agent's sign-in never carries the page's words.
+    const agents = huji();
+    const agent = world(agents, undefined, new Set(), undefined, "default", () => ({
+      ...idp,
+      notice: "Incorrect username or password.",
+    }));
+    expect(yield* agent.run(agents[0]!, { kind: "agent", scope })).not.toHaveProperty("siteSaid");
+  }),
+);
+
+it.effect("a sign-in page's words keep no number, email or username, in any script", () =>
+  Effect.gen(function* () {
+    const said = (notice: string, username = "Fixture-User") => {
+      const base = university("said", "https://idp.cc.huji.ac.il/entity");
+      const rows = [{ ...base, details: { ...base.details, username } } as AccountSummary];
+      const { run } = world(rows, undefined, new Set(), undefined, "default", () => ({
+        ...signInPage("https://idp.cc.huji.ac.il"),
+        notice,
+      }));
+      return run(rows[0]!, { kind: "person" }).pipe(
+        Effect.map((result) => ("siteSaid" in result ? result.siteSaid?.text : undefined)),
+      );
+    };
+    // regression: only ASCII digits were blanked, and a phone in short groups not at all.
+    expect(yield* said("Code ٢٠٢٦١٢ sent")).toBe("Code •••• sent");
+    expect(yield* said("Code ２０２６１２ sent")).toBe("Code •••• sent");
+    expect(yield* said("Call 054-123-4567 or 02 658 5111 for help")).toBe(
+      "Call •••• or •••• for help",
+    );
+    expect(yield* said("Step 1 of 3, attempt 12")).toBe("Step 1 of 3, attempt 12");
+    // regression: a one- or two-character username blanked out every word containing it.
+    expect(yield* said("Wrong password", "or")).toBe("Wrong password");
+    expect(yield* said("No user ada here", "ada")).toBe("No user … here");
+    // Redacted whole, then cut: the detector leaves the cut to this.
+    const kept = yield* said(`${"x".repeat(190)} fixture.user@mail.example.edu`);
+    expect(kept).toBe(`${"x".repeat(190)} …`);
   }),
 );

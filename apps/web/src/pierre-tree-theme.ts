@@ -11,8 +11,21 @@ export const PIERRE_TREE_UNSAFE_CSS = `
   }
   [data-truncate-content='visible'] { overflow: hidden; text-overflow: ellipsis; }
   [data-truncate-marker] { display: none; }
+  /* A Latin name is split into parts (name, extension) laid out in a row: keep them left to right in a right-to-left interface. */
+  [data-truncate-group-container] { direction: ltr; }
+  /* A folded folder's chevron points toward the reading direction: left in a right-to-left interface. */
+  [aria-expanded='false'][data-item-type='folder'] > [data-item-section='icon'] > [data-icon-name='file-tree-icon-chevron']:dir(rtl) { scale: -1 1; }
   button[data-type='item'], button[data-type='item']::before { border-radius: var(--radius-md); }
   svg[data-icon-name='t3-tree-icon-loading'] { opacity: 0.6; }
+  @media (forced-colors: active) {
+    :host {
+      --trees-selected-bg-override: Highlight;
+      --trees-selected-fg-override: HighlightText;
+      --trees-selected-focused-border-color-override: HighlightText;
+    }
+    button[data-item-selected='true'] { forced-color-adjust: none; }
+    button[data-item-selected='true'] * { color: HighlightText; }
+  }
   @media (prefers-reduced-motion: no-preference) {
     svg[data-icon-name='t3-tree-icon-loading'] { animation: t3-tree-spin 1s linear infinite; }
   }

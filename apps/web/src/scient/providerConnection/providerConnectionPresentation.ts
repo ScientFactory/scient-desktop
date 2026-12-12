@@ -45,6 +45,28 @@ export function isActiveProviderConnectionOperation(
   );
 }
 
+/**
+ * What an active sign-in waits for the user to do in Scient: read a device code to type on the
+ * provider's page, or paste back what the provider shows. A redirect URL needs pasting only on
+ * another device, where the provider cannot reach the server's local return address.
+ */
+export function providerConnectionInputNeeded(
+  operation: ProviderConnectionOperation | null | undefined,
+  onThisDevice: boolean,
+): "device-code" | "code" | null {
+  if (
+    !operation ||
+    !isActiveProviderConnectionOperation(operation) ||
+    operation.status === "starting" ||
+    operation.status === "verifying"
+  ) {
+    return null;
+  }
+  if (operation.userCode !== undefined) return "device-code";
+  if (operation.acceptsAuthorizationCode !== true) return null;
+  return operation.authorizationResponseKind === "callback_url" && onThisDevice ? null : "code";
+}
+
 export function isActiveProviderRuntimeOperation(
   operation: ProviderRuntimeOperation | null | undefined,
 ): boolean {
@@ -216,6 +238,20 @@ export function shouldShowProviderLifecycleSetupInComposer(
     presentation.kind === "not-connected" ||
     presentation.kind === "connecting"
   );
+}
+
+/**
+ * Whether the composer names this provider as the sign-in to renew. A chat that runs on it, or a
+ * new chat whose draft or project chose it, says which one; a provider Scient picked on its own
+ * leaves the choice of AI open.
+ */
+export function composerNamesProviderToReconnect(
+  provider: ServerProvider,
+  chosen: { readonly lockedToProvider: boolean; readonly requested: boolean },
+): boolean {
+  if (!chosen.lockedToProvider && !chosen.requested) return false;
+  const kind = providerConnectionPresentation(provider).kind;
+  return kind === "not-connected" || kind === "connecting";
 }
 
 export function isProviderAccountPresentedAsConnected(

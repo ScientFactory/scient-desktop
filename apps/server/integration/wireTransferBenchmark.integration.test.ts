@@ -1463,6 +1463,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
           current: Effect.succeed([]),
+          resetActivity: Stream.make([]), // SCIENT-FORK
           streamChanges: Stream.make([]),
         }),
         Layer.mock(ExternalLauncher.ExternalLauncher)({

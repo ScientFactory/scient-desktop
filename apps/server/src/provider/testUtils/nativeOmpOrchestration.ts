@@ -110,7 +110,6 @@ export const nativeOmpOrchestration = Effect.fnUntraced(function* (
       ...(input.decorateEventSink ? { decorateEventSink: input.decorateEventSink } : {}),
       ...(input.threads ? { threads: input.threads } : {}),
       runEffectWorker: true,
-      runContinuationWorker: true,
       layerServerConfig: Layer.succeed(ServerConfig.ServerConfig, config),
     },
   );

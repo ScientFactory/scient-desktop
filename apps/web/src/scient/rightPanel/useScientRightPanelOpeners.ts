@@ -66,7 +66,7 @@ function useConsoleGivesWayToFiles(threadRef: ScopedThreadRef | null) {
 }
 
 /**
- * Openers for the right-panel surfaces Scient adds: agents, sources, compute,
+ * Openers for the right-panel surfaces Scient adds: sources, compute,
  * source PDFs and file sources. Each waits for a pending file save first.
  */
 export function useScientRightPanelOpeners(input: {
@@ -77,12 +77,6 @@ export function useScientRightPanelOpeners(input: {
 }) {
   const { activeThreadRef, activeProject, activeWorkspaceRoot, runAfterPendingFileSave } = input;
   useConsoleGivesWayToFiles(activeThreadRef);
-  const addAgentsSurface = () => {
-    if (!activeThreadRef) return;
-    runAfterPendingFileSave("agents", () => {
-      useRightPanelStore.getState().open(activeThreadRef, "agents");
-    });
-  };
   const addSourcesSurface = () => {
     if (!activeThreadRef || !activeProject || activeWorkspaceRoot === undefined) return;
     const surface = scientSourcesSurface();
@@ -165,7 +159,6 @@ export function useScientRightPanelOpeners(input: {
   };
   return {
     addNewTabSurface,
-    addAgentsSurface,
     addDocumentsSurface,
     addSourcesSurface,
     addComputeSurface,

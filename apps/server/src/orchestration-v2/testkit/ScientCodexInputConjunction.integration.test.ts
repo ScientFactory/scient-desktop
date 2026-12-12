@@ -921,7 +921,7 @@ const runConjunction = (refusal = false) =>
           DocumentText.layer.pipe(
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
-          idAllocatorLayer,
+          idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           McpAppModelContext.layerEmpty,
         ),

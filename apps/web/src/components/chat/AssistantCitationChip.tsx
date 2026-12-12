@@ -37,6 +37,8 @@ import {
   officeCitationHash,
   officeCitationNavigation,
 } from "~/scient/office/officeQuote";
+import { revealThreadPopout, showThreadPopoutCitation } from "~/threadPopoutStore";
+import { useDraggableCard } from "~/scient/chat/draggableCard";
 // SCIENT-FORK:END
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -56,14 +58,18 @@ import {
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import {
-  assistantCitationNavigation,
   assistantCitationRoute,
+  openAssistantCitation,
 } from "../../lib/assistantCitationNavigation";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
+import {
+  AssistantCitationCommentEditor,
+  type AssistantCitationCommentEditorHandle,
+} from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -116,21 +122,44 @@ function useCitationSourceLinkProps(citation: ComposerCitation) {
       event.preventDefault();
       // SCIENT-FORK:START — a file quote opens its file at the quoted lines; a PDF quote its page;
       // a Compute quote its run or cell.
-      if (isPdfCitation(citation)) {
-        void navigate(pdfCitationNavigation(citation));
-      } else if (isComputeCitation(citation)) {
-        void navigate(computeCitationNavigation(citation));
-      } else if (isOfficeCitation(citation)) {
-        void navigate(officeCitationNavigation(citation));
-      } else if (isFileCitation(citation)) {
-        void navigate(fileCitationNavigation(citation));
-      } else void navigate(assistantCitationNavigation(citation, sourceThread));
+      if (!isDocumentCitation(citation)) {
+        openAssistantCitation(navigate, citation, sourceThread);
+        return;
+      }
+      const destination = isPdfCitation(citation)
+        ? pdfCitationNavigation(citation)
+        : isComputeCitation(citation)
+          ? computeCitationNavigation(citation)
+          : isOfficeCitation(citation)
+            ? officeCitationNavigation(citation)
+            : fileCitationNavigation(citation);
+      const ref = scopeThreadRef(citation.environmentId, citation.threadId);
+      if (revealThreadPopout(ref)) {
+        showThreadPopoutCitation(ref, {
+          citation: null,
+          documentHref: "#" + destination.hash,
+          activation: destination.state.fileCitationActivation,
+        });
+        return;
+      }
+      void navigate(destination);
       // SCIENT-FORK:END
     },
   };
 }
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
+
+export const citationCardClassName =
+  "block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50";
+
+export function CitationCardTitle({ children }: { children: ReactNode }) {
+  return (
+    <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
+      {children}
+    </span>
+  );
+}
 
 /**
  * The card a response shows as inside a message. Clicking it goes to the source; a comment follows
@@ -172,13 +201,9 @@ function ResponseCard({
         data-thread-find-ignore
         aria-label={label}
         // The message's markdown styles colour and underline links; a card is neither.
-        className="block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50"
+        className={citationCardClassName}
       >
-        {title ? (
-          <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
-            {title}
-          </span>
-        ) : null}
+        {title ? <CitationCardTitle>{title}</CitationCardTitle> : null}
         <span className="line-clamp-2" dir={textDirection(citation.text)}>
           {preview}
         </span>
@@ -286,10 +311,12 @@ export function AssistantCitationChip({
   };
 }) {
   const gt = useGT();
+  const view = useOwnerWindow();
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const draftCommentRef = useRef<string | null>(null);
+  const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [unavailableSourceAnchor, setUnavailableSourceAnchor] =
     useState<AssistantCitationSourceAnchor | null>(null);
   const commentOpen = commentEditor?.open ?? false;
@@ -299,9 +326,13 @@ export function AssistantCitationChip({
   useEffect(() => {
     if (!commentOpen) draftCommentRef.current = null;
   }, [commentOpen]);
+  // SCIENT-FORK:START — the card can be moved off the text it covers.
+  const draggableCard = useDraggableCard(commentPopupRef, commentOpen);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — Scient's voice comment control owns dictation (scient/voice); T3's
   // dictation hand-off to its own speech hook does not apply.
   const settleDraftOnClose = (reason: string): boolean => {
+    if (reason === "escape-key" && editorRef.current?.confirmDiscard()) return false;
     const dismissal = resolveAssistantCitationCommentDismissal({
       reason,
       draft: draftCommentRef.current,
@@ -328,15 +359,30 @@ export function AssistantCitationChip({
         : citation;
     const anchor =
       sourceAnchor ??
-      (assistantQuote ? findAssistantCitationSourceAnchor(document, assistantQuote) : null);
+      (assistantQuote ? findAssistantCitationSourceAnchor(view.document, assistantQuote) : null);
     if (!anchor) return;
-    return observeAssistantCitationCommentSource({
+    const stopObserving = observeAssistantCitationCommentSource({
       anchor,
       citation: assistantQuote,
       // SCIENT-FORK:END
       onUnavailable: onSourceUnavailable,
     });
-  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
+    if (!sourceAnchor) return stopObserving;
+    // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
+    const { range, viewport } = sourceAnchor;
+    const checkInView = () => {
+      const rects = range.getClientRects();
+      const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) onSourceUnavailable();
+    };
+    checkInView();
+    viewport.addEventListener("scroll", checkInView, { capture: true, passive: true });
+    return () => {
+      viewport.removeEventListener("scroll", checkInView, { capture: true });
+      stopObserving();
+    };
+  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor, view]);
   const popupAnchor = activeSourceAnchor
     ? {
         contextElement: activeSourceAnchor.source,
@@ -488,7 +534,13 @@ export function AssistantCitationChip({
               width="md"
               padding="compact"
               onPointerDown={(event) => event.stopPropagation()}
+              // SCIENT-FORK:START — moved by its grip.
+              style={draggableCard.style}
+              // SCIENT-FORK:END
             >
+              {/* SCIENT-FORK:START — the grip that moves the card. */}
+              {draggableCard.handle}
+              {/* SCIENT-FORK:END */}
               <AssistantCitationCommentEditor
                 // SCIENT-FORK:START — file quotes; the editor's create mode.
                 key={serializeComposerCitation(citation)}
@@ -496,6 +548,7 @@ export function AssistantCitationChip({
                 {...(commentEditor.mode ? { mode: commentEditor.mode } : {})}
                 // SCIENT-FORK:END
                 inputRef={commentInputRef}
+                editorRef={editorRef}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;
                   commentEditor.onDraftChange?.(comment);

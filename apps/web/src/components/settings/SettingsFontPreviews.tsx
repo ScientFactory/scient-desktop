@@ -11,7 +11,7 @@ import {
 } from "../ComposerPromptEditorTiptap";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
-import { useRenderedAppearance, useTheme } from "../../hooks/useTheme";
+import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
@@ -106,7 +106,14 @@ function StaticDiffHtml({ html }: { html: string }) {
     bridge.textContent = DIFF_PREVIEW_THEME_BRIDGE;
     shadow.append(bridge);
   };
-  return <div ref={attachHtml} />;
+  return (
+    <div
+      ref={attachHtml}
+      // SCIENT-FORK:START — a code diff reads left to right in every interface language.
+      dir="ltr"
+      // SCIENT-FORK:END
+    />
+  );
 }
 
 const diffPreviewHtmlAtom = Atom.family((theme: DiffThemeName) =>
@@ -162,7 +169,6 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
   const mountRef = useRef<HTMLDivElement>(null);
   const [surface, setSurface] = useState<GhosttyTerminalSurface | null>(null);
   const [initialFont] = useState(() => previewTerminalFont(family, size));
-  const { theme, resolvedTheme } = useTheme();
 
   // The box grows with the font so the whole transcript shows without scrolling.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the font to the Ghostty preview surface and resizes its DOM box to fit the rows
@@ -184,8 +190,10 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
     const mount = mountRef.current;
     if (!mount || !surface) return;
     surface.setTheme(terminalThemeFromApp(mount));
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The tokens come from the DOM's computed styles, which a theme change rewrites.
-  }, [surface, theme, resolvedTheme]);
+    const observer = new MutationObserver(() => surface.setTheme(terminalThemeFromApp(mount)));
+    observer.observe(document.documentElement, { attributeFilter: ["class", "style"] });
+    return () => observer.disconnect();
+  }, [surface]);
 
   const mountSurface = (mount: HTMLDivElement) => {
     mountRef.current = mount;
@@ -250,6 +258,9 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
       ref={mountSurface}
       // The preview fits its transcript; wheel input belongs to the Settings page.
       onWheelCapture={(event) => event.stopPropagation()}
+      // SCIENT-FORK:START — terminal output is left to right in every interface language.
+      dir="ltr"
+      // SCIENT-FORK:END
       className="relative mt-1 mb-2 h-52 overflow-hidden rounded-lg border border-border"
       aria-label={gt`Terminal font preview`}
     />

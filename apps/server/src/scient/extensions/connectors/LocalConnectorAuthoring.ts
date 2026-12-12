@@ -180,8 +180,9 @@ export const callTools = async (
   client: Client,
   calls: ReadonlyArray<CheckCall>,
   credentials: () => CredentialSet,
+  limit = MAX_RESULT_CHARS,
 ) => {
-  const shown = (text: string) => shownText(text, credentials(), MAX_RESULT_CHARS);
+  const shown = (text: string) => shownText(text, credentials(), limit);
   const made: Array<CheckedCall> = [];
   for (const call of calls.slice(0, MAX_CALLS)) {
     try {

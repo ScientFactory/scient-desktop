@@ -25,37 +25,22 @@ import {
   UNTRUSTED_CERTIFICATE_MESSAGE,
 } from "./ConnectorOutbound.ts";
 
-interface Received {
-  readonly path: string;
-  readonly method: string;
-  readonly authorization: string | undefined;
-  readonly apiKey: string | undefined;
-  readonly body: string;
-}
-
 interface TestOrigin {
   readonly server: NodeHttp.Server;
-  readonly received: Received[];
+  readonly received: string[];
   readonly origin: string;
 }
 
 const startOrigin = async (
   handle: (path: string, response: NodeHttp.ServerResponse) => void,
 ): Promise<TestOrigin> => {
-  const received: Received[] = [];
+  const received: string[] = [];
   const server = NodeHttp.createServer((request, response) => {
-    let body = "";
-    request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {
-      received.push({
-        path: request.url ?? "/",
-        method: request.method ?? "GET",
-        authorization: request.headers.authorization,
-        apiKey: request.headers["x-api-key"] as string | undefined,
-        body,
-      });
+      received.push(request.url ?? "/");
       handle(request.url ?? "/", response);
     });
+    request.resume();
   });
   const listening = Promise.withResolvers<void>();
   server.listen(0, "127.0.0.1", listening.resolve);
@@ -73,9 +58,21 @@ beforeAll(async () => {
     response.writeHead(200, { "content-type": "application/json" });
     response.end("{}");
   });
+  const redirects: Record<string, readonly [number, string]> = {
+    "/same-origin-redirect": [307, "/landing"],
+    "/cross-origin-redirect": [307, `${other.origin}/steal`],
+    "/mcp": [307, "/mcp/"],
+    "/mcp-308": [308, "/mcp/"],
+    "/mcp-301": [301, "/mcp/"],
+    "/mcp?team=7": [307, "/mcp/?team=7"],
+    "/query-changed": [307, "/mcp/?team=8"],
+    "/malformed": [307, "http://[::1"],
+    "/cross": [307, `${other.origin}/mcp/`],
+  };
   typed = await startOrigin((path, response) => {
-    if (path === "/same-origin-redirect") {
-      response.writeHead(307, { location: "/landing" });
+    const redirect = redirects[path];
+    if (redirect) {
+      response.writeHead(redirect[0], { location: redirect[1] });
       response.end();
       return;
     }
@@ -83,11 +80,6 @@ beforeAll(async () => {
       // A fresh connection per request, so each one runs the socket lookup again.
       response.writeHead(200, { "content-type": "application/json", connection: "close" });
       response.end("{}");
-      return;
-    }
-    if (path === "/cross-origin-redirect") {
-      response.writeHead(307, { location: `${other.origin}/steal` });
-      response.end();
       return;
     }
     response.writeHead(200, { "content-type": "application/json" });
@@ -229,7 +221,7 @@ describe("connector redirects", () => {
       // Offered as a move, never followed.
       expect(failure).toBeInstanceOf(ConnectorMoved);
     }
-    const followed = typed.received.slice(before).map((entry) => entry.path);
+    const followed = typed.received.slice(before);
     expect(followed).toEqual([
       "/same-origin-redirect",
       "/same-origin-redirect",
@@ -243,7 +235,7 @@ describe("connector redirects", () => {
       headers: { accept: "application/json", "mcp-protocol-version": "2025-11-25" },
     });
     expect(response.status).toBe(200);
-    expect(typed.received.at(-1)?.path).toBe("/landing");
+    expect(typed.received.at(-1)).toBe("/landing");
 
     // Another loopback origin was never typed, so even a bare GET cannot reach it.
     const crossOrigin = await fetch(`${typed.origin}/cross-origin-redirect`).then(
@@ -462,38 +454,7 @@ describe("connector certificates", () => {
 });
 
 describe("connector moves", () => {
-  let moving: TestOrigin;
-  const routes: Record<string, (origin: string) => readonly [number, string | undefined]> = {
-    "/mcp": () => [307, "/mcp/"],
-    "/mcp-308": () => [308, "/mcp/"],
-    "/mcp-301": () => [301, "/mcp/"],
-    "/mcp?team=7": () => [307, "/mcp/?team=7"],
-    "/query-changed": () => [307, "/mcp/?team=8"],
-    "/malformed": () => [307, "http://[::1"],
-    "/cross": () => [307, `${other.origin}/mcp/`],
-  };
-
-  beforeAll(async () => {
-    moving = await startOrigin((path, response) => {
-      const route = routes[path]?.(moving.origin);
-      if (route === undefined) {
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end("{}");
-        return;
-      }
-      response.writeHead(route[0], route[1] === undefined ? {} : { location: route[1] });
-      response.end();
-    });
-  });
-
-  afterAll(async () => {
-    moving.server.closeAllConnections();
-    const closed = Promise.withResolvers<void>();
-    moving.server.close(() => closed.resolve());
-    await closed.promise;
-  });
-
-  const fetch = () => proxyFetch(egressPolicyFor(`${moving.origin}/mcp`, { type: "url" }));
+  const fetch = () => proxyFetch(egressPolicyFor(`${typed.origin}/mcp`, { type: "url" }));
   const settle = (promise: Promise<Response>) =>
     promise.then(
       (response) => response.status,
@@ -501,19 +462,14 @@ describe("connector moves", () => {
     );
 
   it("follows a same-origin 307 or 308 only for a bare GET", async () => {
-    const before = moving.received.length;
+    const before = typed.received.length;
     for (const path of ["/mcp", "/mcp-308"])
-      expect(await settle(fetch()(`${moving.origin}${path}`))).toBe(200);
-    expect(moving.received.slice(before).map((entry) => entry.path)).toEqual([
-      "/mcp",
-      "/mcp/",
-      "/mcp-308",
-      "/mcp/",
-    ]);
+      expect(await settle(fetch()(`${typed.origin}${path}`))).toBe(200);
+    expect(typed.received.slice(before)).toEqual(["/mcp", "/mcp/", "/mcp-308", "/mcp/"]);
   });
 
   it("offers the move, and sends nothing to it, for bodies, credentials and sessions", async () => {
-    const before = moving.received.length;
+    const before = typed.received.length;
     for (const init of [
       { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
       { method: "GET", headers: { authorization: "Bearer SYNTHETIC_TOKEN" } },
@@ -521,24 +477,22 @@ describe("connector moves", () => {
       { method: "GET", headers: { cookie: "sid=SYNTHETIC_COOKIE" } },
       { method: "DELETE" },
     ]) {
-      const failure = await settle(fetch()(`${moving.origin}/mcp?team=7`, init));
+      const failure = await settle(fetch()(`${typed.origin}/mcp?team=7`, init));
       expect(failure).toBeInstanceOf(ConnectorMoved);
       // Origin and path only: the request's query stays out of what is shown.
-      expect((failure as ConnectorMoved).url).toBe(`${moving.origin}/mcp/`);
+      expect((failure as ConnectorMoved).url).toBe(`${typed.origin}/mcp/`);
     }
-    expect(moving.received.slice(before).filter((entry) => entry.path.startsWith("/mcp/"))).toEqual(
-      [],
-    );
+    expect(typed.received.slice(before).filter((path) => path.startsWith("/mcp/"))).toEqual([]);
   });
 
   it("refuses other redirects as before: 301, cross-origin, a changed query, malformed", async () => {
     for (const path of ["/mcp-301", "/cross", "/query-changed", "/malformed"]) {
       const failure = await settle(
-        fetch()(`${moving.origin}${path}`, { method: "POST", body: "{}" }),
+        fetch()(`${typed.origin}${path}`, { method: "POST", body: "{}" }),
       );
       expect(failure, path).toBeInstanceOf(ConnectorEgressRejected);
       expect((failure as ConnectorEgressRejected).reason).toBe("redirect");
     }
-    expect(other.received.filter((entry) => entry.path === "/mcp/")).toEqual([]);
+    expect(other.received).not.toContain("/mcp/");
   });
 });

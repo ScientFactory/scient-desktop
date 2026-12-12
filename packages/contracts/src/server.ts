@@ -38,6 +38,7 @@ import {
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
   ServerSettings,
+  ServerSettingsFullWire,
   ServerSettingsWirePatch,
   SparseServerSettings,
   decodeSparseServerSettings,
@@ -89,6 +90,14 @@ export const ServerProviderAuth = Schema.Struct({
   // SCIENT-FORK:START — where the custom endpoint was set, so Providers can point to it.
   endpointSource: Schema.optional(Schema.Literals(["claude-settings", "environment"])),
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — the provider refused this sign-in with a closed authentication error, so
+  // Reconnect is a repair; absent when no sign-in was tried or the person signed out.
+  rejected: Schema.optional(Schema.Literal(true)),
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — when the provider last verified this sign-in itself, kept through checks
+  // that cannot see it; absent when unknown.
+  lastVerifiedAt: Schema.optional(IsoDateTime),
+  // SCIENT-FORK:END
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
 
@@ -114,6 +123,7 @@ export const ServerProviderModel = Schema.Struct({
   // False when the provider can run this model in sessions but not for
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),
+  supportsAudioInput: Schema.optional(Schema.Boolean),
   capabilities: Schema.NullOr(ModelCapabilities),
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;
@@ -412,6 +422,11 @@ export const ServerProvider = Schema.Struct({
   usesClaudePlugins: Schema.optional(Schema.Boolean),
   /** Scient Agent loads the skills and MCP servers of Codex's installed plugins. */
   usesCodexPlugins: Schema.optional(Schema.Boolean),
+  /**
+   * It also loads the Codex plugins from OpenAI's online catalogs, which Codex keeps out of its
+   * `config.toml` and Scient lists for it when a conversation starts.
+   */
+  usesCodexRemotePlugins: Schema.optional(Schema.Boolean),
   /**
    * The Claude Code and Codex homes whose installed plugins this agent loads: a Claude
    * instance's own home, and for Scient Agent the homes it reads. An install reaches an agent
@@ -1193,6 +1208,24 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+// SCIENT-FORK:START — the usage stream exposes no credit IDs or account identifiers.
+const ResetActivity = Schema.Array(
+  Schema.Struct({
+    provider: Schema.Literals(["Codex", "Claude"]),
+    at: Schema.Number,
+    outcome: Schema.Literals([
+      "scheduled",
+      "pending",
+      "unknown",
+      "reset",
+      "alreadyRedeemed",
+      "noCredit",
+      "nothingToReset",
+    ]),
+  }),
+);
+export type ResetActivity = typeof ResetActivity.Type;
+// SCIENT-FORK:END
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1208,7 +1241,7 @@ export const ServerConfig = Schema.Struct({
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
-  settings: ServerSettings,
+  settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
@@ -1263,6 +1296,7 @@ export const ServerConfig = Schema.Struct({
   environmentThemes: Schema.optional(Schema.Array(EnvironmentTheme)),
   /** Stream-only and opt-in; the source stream emits the current set on subscribe. */
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
+  resetActivity: Schema.optional(ResetActivity), // SCIENT-FORK
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
   hostPressure: Schema.optional(HostPressure),
 });
@@ -1350,7 +1384,7 @@ export type ServerRemoveKeybindingResult = typeof ServerRemoveKeybindingResult.T
 export const ServerConfigUpdatedPayload = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviders,
-  settings: Schema.optional(ServerSettings),
+  settings: Schema.optional(ServerSettingsFullWire),
 });
 export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 
@@ -1377,7 +1411,7 @@ export type ServerConfigProviderStatusDeltasPayload =
   typeof ServerConfigProviderStatusDeltasPayload.Type;
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
-  settings: ServerSettings,
+  settings: ServerSettingsFullWire,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 
@@ -1452,6 +1486,7 @@ export type ServerConfigStreamEnvironmentThemesUpdatedEvent =
 
 export const ServerConfigUsageLimitSourcesUpdatedPayload = Schema.Struct({
   sources: UsageLimitSourceSnapshots,
+  resetActivity: Schema.optional(ResetActivity), // SCIENT-FORK
 });
 export type ServerConfigUsageLimitSourcesUpdatedPayload =
   typeof ServerConfigUsageLimitSourcesUpdatedPayload.Type;

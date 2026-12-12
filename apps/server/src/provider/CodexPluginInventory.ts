@@ -8,10 +8,11 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type {
-  ServerProviderMcpServer,
-  ServerProviderMcpServerStatus,
-  ServerProviderPlugin,
+import {
+  isCodexRemoteCatalogPlugin,
+  type ServerProviderMcpServer,
+  type ServerProviderMcpServerStatus,
+  type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -395,8 +396,15 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
   const publishMachine = (field: "plugins" | "mcpServers", given: ProviderNativeInventory) =>
     withAccountApps(given).pipe(
       Effect.flatMap((report) =>
-        Ref.update(latestMachineRef, (latest) => ({ ...latest, [field]: report })).pipe(
-          Effect.andThen(PubSub.publish(reportsPubSub, report)),
+        Ref.modify(latestMachineRef, (latest) => {
+          const prior = latest[field]?.sequence;
+          if (prior !== undefined && report.sequence !== undefined && prior >= report.sequence)
+            return [false, latest] as const;
+          return [true, { ...latest, [field]: report }] as const;
+        }).pipe(
+          Effect.flatMap((accepted) =>
+            accepted ? PubSub.publish(reportsPubSub, report) : Effect.void,
+          ),
         ),
       ),
       Effect.asVoid,
@@ -624,10 +632,13 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       }),
     );
   // SCIENT-FORK:END
-  const listPlugins = (cwd: string | undefined, refresh = false) =>
+  const listPlugins = (cwd: string | undefined, refresh = false, publishFirst = false) =>
     open(cwd).pipe(
       Effect.flatMap((client) =>
         Effect.gen(function* () {
+          // Reserve both reports before asking Codex. A later read must win even if
+          // these app lookups finish after that read has already published.
+          const first = publishFirst ? yield* nextInventoryReadSequence : undefined;
           const sequence = yield* nextInventoryReadSequence;
           const generation = yield* pluginRootsGeneration;
           const response = yield* requestCodexInstalled(
@@ -636,8 +647,11 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
           );
           yield* rememberPluginRoots(cwd, generation, response);
           const plugins = parseCodexInstalledPlugins(response);
+          if (first !== undefined && plugins.length && !(yield* Ref.get(latestMachineRef)).plugins)
+            yield* publishMachine("plugins", { plugins, sequence: first });
+          // The machine listing's own answer stands in for the store's installed read.
           const enriched = yield* store
-            .enrichInstalled(plugins, refresh)
+            .enrichInstalled(plugins, refresh, cwd === undefined ? response : undefined)
             .pipe(Effect.orElseSucceed(() => plugins));
           return { plugins: enriched, sequence };
         }),
@@ -672,10 +686,11 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
         ),
         Effect.ignore,
       );
+      // Installed plugins never wait for the marketplace; only an explicit refresh refetches it.
       const plugins = Effect.gen(function* () {
-        if (!connectionsOnly) yield* store.search({ refresh: force, limit: 1 });
-        const listing = yield* listPlugins(undefined, force || connectionsOnly === true);
+        const listing = yield* listPlugins(undefined, force || connectionsOnly === true, true);
         yield* publishMachine("plugins", listing);
+        if (force && !connectionsOnly) yield* store.refreshCatalog();
       });
       yield* Effect.all([plugins, accountApps], { concurrency: "unbounded", discard: true });
       // SCIENT-FORK:END
@@ -692,7 +707,26 @@ export const makeCodexNativeInventory = Effect.fn("makeCodexNativeInventory")(fu
       ),
     uninstall: ({ pluginId, cwd }) =>
       open(cwd).pipe(
-        Effect.flatMap((client) => client.request("plugin/uninstall", { pluginId })),
+        Effect.flatMap((client) =>
+          requestCodexInstalled(client, cwd === undefined ? undefined : [cwd]).pipe(
+            // A remote marketplace's plugin leaves by its catalog id; `name@marketplace` would
+            // drop only Codex's local copy and Codex would report it installed again.
+            Effect.flatMap((installed) => {
+              const remoteId = installed.marketplaces
+                .flatMap((marketplace) => marketplace.plugins)
+                .find((plugin) => plugin.id === pluginId)?.remotePluginId;
+              if (remoteId) return Effect.succeed(remoteId);
+              return isCodexRemoteCatalogPlugin(pluginId)
+                ? Effect.fail(
+                    new CodexInventoryIncomplete({
+                      message: `Codex did not list the catalog id of '${pluginId}'.`,
+                    }),
+                  )
+                : Effect.succeed(pluginId);
+            }),
+            Effect.flatMap((id) => client.request("plugin/uninstall", { pluginId: id })),
+          ),
+        ),
         Effect.timeout(CODEX_ACTION_TIMEOUT),
         Effect.scoped,
         Effect.ensuring(forgetPluginRoots),

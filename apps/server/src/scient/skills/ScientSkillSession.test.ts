@@ -80,6 +80,21 @@ async function writeOwnedProjectSkill(projectRoot: string, name: string): Promis
   );
 }
 
+const plannerLayer = (
+  catalog: SkillCatalog,
+  snapshot: ScientSkillPolicy.ScientSkillPolicySnapshot,
+  defaultActiveById?: ReadonlyMap<string, boolean>,
+  snapshotIsComplete = true,
+) =>
+  ScientSkillSession.layer.pipe(
+    Layer.provide(
+      Layer.merge(
+        ScientSkillRegistry.layerFromCatalog(catalog, defaultActiveById),
+        ScientSkillPolicy.layerFromSnapshot(snapshot, snapshotIsComplete),
+      ),
+    ),
+  );
+
 const resolvePlan = (
   catalog: SkillCatalog,
   snapshot: ScientSkillPolicy.ScientSkillPolicySnapshot,
@@ -90,18 +105,7 @@ const resolvePlan = (
   Effect.gen(function* () {
     const planner = yield* ScientSkillSession.ScientSkillSessionPlanner;
     return yield* planner.resolve(input);
-  }).pipe(
-    Effect.provide(
-      ScientSkillSession.layer.pipe(
-        Layer.provide(
-          Layer.merge(
-            ScientSkillRegistry.layerFromCatalog(catalog, defaultActiveById),
-            ScientSkillPolicy.layerFromSnapshot(snapshot, snapshotIsComplete),
-          ),
-        ),
-      ),
-    ),
-  );
+  }).pipe(Effect.provide(plannerLayer(catalog, snapshot, defaultActiveById, snapshotIsComplete)));
 
 afterEach(async () => {
   await Promise.all(
@@ -479,22 +483,15 @@ describe("Scient skill session planning", () => {
       yield* Effect.promise(() => writeOwnedProjectSkill(projectRoot, "project-method"));
       const planner = yield* ScientSkillSession.ScientSkillSessionPlanner.pipe(
         Effect.provide(
-          ScientSkillSession.layer.pipe(
-            Layer.provide(
-              Layer.merge(
-                ScientSkillRegistry.layerFromCatalog({ releases: [], diagnostics: [] }),
-                ScientSkillPolicy.layerFromSnapshot({
-                  userSkills: [],
-                  projectSkills: [],
-                  trustedProjects: [],
-                }),
-              ),
-            ),
+          plannerLayer(
+            { releases: [], diagnostics: [] },
+            { userSkills: [], projectSkills: [], trustedProjects: [] },
           ),
         ),
       );
       const resolve = planner.resolve({ provider: ProviderDriverKind.make("codex"), projectRoot });
       const first = [...(yield* resolve).releases.values()][0];
+      expect(first?.name).toBe("project-method");
       expect([...(yield* resolve).releases.values()][0]).toBe(first);
       yield* Effect.promise(() =>
         NodeFSP.writeFile(

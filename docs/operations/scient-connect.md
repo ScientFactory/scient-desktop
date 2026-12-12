@@ -77,11 +77,11 @@ Its settings (dashboard **Native applications** and the Backend API):
 - OAuth application "Scient CLI": public, PKCE, redirect `http://127.0.0.1:34338/callback`,
   scopes `openid profile email offline_access`, device authorization grant on.
 - Support email `support@scientfactory.com`, a Google Workspace group that accepts outside mail.
-- Sessions: the workspace is on Clerk's Hobby plan, whose session **Maximum lifetime** is fixed
-  at 7 days for web and native (desktop, phone) sessions alike. A desktop window's sign-in
-  therefore ends a week after it starts; the computer's link does not, because its server keeps
-  its own credentials. Changing the lifetime (dashboard **Sessions**, including a separate
-  **Native sessions** lifetime) needs Clerk Pro and applies only to sessions created afterwards.
+- On Clerk's Hobby plan, web and native sessions (desktop and phone) last up to 7 days.
+  When the window's session ends, the computer stays linked through the server's own
+  credentials. A [custom maximum lifetime](https://clerk.com/docs/guides/secure/session-options)
+  requires a paid plan. Changes under **Sessions**, including a separate lifetime for
+  **Native sessions**, apply only to new sessions.
 
 Scient owns the sign-in apps behind the social buttons; each uses the redirect
 `https://clerk.scientfactory.com/v1/oauth_callback`:
@@ -164,7 +164,7 @@ alignment changes `infra/relay`:
 
 ## Not yet on
 
-- The phone app: `SCIENT_DESKTOP_IDENTITY.mobileAppEnabled` hides phone offers, and the relay runs
-  with `APNS_ENABLED=false` and no FCM account.
+- Phone notifications: `SCIENT_DESKTOP_IDENTITY.mobileAppEnabled` hides mobile client
+  management and activity publishing. Downloads remain available. The relay runs with `APNS_ENABLED=false` and no FCM account.
 - T3 Chat links: the relay has no `T3CHAT_LINK_SECRET`, so clients hide T3 Chat plans.
 - Relay client tracing from the apps follows `outboundTelemetryEnabled`, which is off.

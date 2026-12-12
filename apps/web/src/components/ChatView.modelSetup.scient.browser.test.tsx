@@ -268,6 +268,39 @@ it("keeps the sign-in card open while it signs in, then lets the message send", 
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
 });
 
+it("keeps the draft while Codex asks to reconnect after its sign-in expired", async () => {
+  const ready = {
+    ...CODEX_PROVIDER,
+    displayName: "Codex",
+    connection: { methods: ["codex_browser"], canDisconnect: true, operation: null },
+  };
+  await using _app = await openThread("reconnect-codex", "codex", "gpt-5.4", [ready]);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Summarize the results");
+
+  // A turn proved the sign-in expired: the server marks Codex signed out until it is verified.
+  await updateProviders([
+    {
+      ...ready,
+      status: "warning",
+      auth: { status: "unauthenticated", required: true },
+      message: "Codex sign-in expired. Sign in again.",
+      connection: { ...ready.connection, canDisconnect: false },
+    },
+  ]);
+  const reconnect = page.getByRole("button", { name: "Reconnect Codex" });
+  await expect.element(reconnect).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Summarize the results");
+
+  // Signing in again brings the controls back with the same draft, ready to send.
+  await updateProviders([ready]);
+  await expect.element(reconnect).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("Summarize the results");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+});
+
 it("still runs a command that needs no model", async () => {
   await using _app = await openThread("setup-command", "scient", "", [
     EMPTY_SCIENT,

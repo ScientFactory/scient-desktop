@@ -1,13 +1,15 @@
+import { useListState, useRememberListPage } from "./extensionHistory";
 import { PluginContents } from "./PluginContents";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   ProviderInstanceId,
+  type DiscoverEntry,
   type ProviderStoreEntry,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import { useContext, useState } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { type Ref, useContext, useImperativeHandle, useRef } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { Button } from "../../components/ui/button";
@@ -26,7 +28,6 @@ import {
   SECTION_TITLE_LINK_CLASS,
   SectionTitleChevron,
   useExtensionsEnvironment,
-  useRememberListPage,
 } from "./ExtensionsPage";
 import { ExtensionGrid, ExtensionRow } from "./ExtensionRow";
 import {
@@ -34,8 +35,13 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
+import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { storeMatches } from "./extensionsView";
-import { isAccountServiceStoreEntry, storeEntryAudience } from "./accountServices";
+import {
+  type AccountService,
+  isAccountServiceStoreEntry,
+  storeEntryAudience,
+} from "./accountServices";
 import { StoreEntryAgents } from "./ServiceAgents";
 import { WorksWithValue } from "./WorksWith";
 import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
@@ -48,7 +54,7 @@ import {
   ThirdPartyNotice,
 } from "./StoreInstall";
 
-/** One page of one agent's store; the store page refreshes the same first page. */
+/** One page of one agent's store. */
 const storePageInput = (
   instanceId: ProviderInstanceId,
   query: string,
@@ -63,47 +69,86 @@ const storePageInput = (
   ...(cursor ? { cursor } : {}),
 });
 
-/**
- * One store's plugins merged across every agent instance that reads it, each plugin once. A
- * preview shelf with nothing to show and nothing to say is left out; the full list says once
- * that nothing matched.
- */
+interface HomeRows {
+  readonly services: readonly AccountService[];
+  readonly entries: readonly DiscoverEntry[];
+}
+
+/** Keep the store link on Discover even if all its suggestions are already shown above. */
 function StoreList({
+  ref,
   providers,
   query,
   preview,
-  title,
+  kind,
+  shown,
 }: {
+  readonly ref?: Ref<() => void>;
+  readonly shown?: HomeRows | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly query: string;
   readonly preview: boolean;
-  /** A preview shelf's heading, linking to the full store. */
-  readonly title?: string;
+  readonly kind: ProviderStoreEntry["kind"];
 }) {
   const gt = useGT();
-  const { environmentId, providers: allProviders, catalog } = useExtensionsEnvironment();
-  const connectors = catalog?.sections.flatMap((section) => section.entries) ?? [];
+  const title = storeTitle(kind, useMessages());
+  const {
+    environmentId,
+    providers: allProviders,
+    catalog,
+    catalogError,
+  } = useExtensionsEnvironment();
+  const connectors =
+    shown?.entries ?? catalog?.sections.flatMap((section) => section.entries) ?? [];
   const registry = useContext(RegistryContext);
   const act = useAtomCommand(actOnProviderPlugin);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const lock = useActionLock(
     JSON.stringify(["store-source", ...providers.map((provider) => provider.instanceId)]),
   );
-  const [more, setMore] = useState<Readonly<Record<string, readonly string[]>>>({});
+  // Remember how far the user expanded each directory. A refreshed first
+  // page can have a new ranking, so follow its cursors instead of replaying old ones.
+  const [more, setMore] = useListState<Readonly<Record<string, number>>>(
+    preview ? "shelf-" + providers[0]?.instanceId : "store",
+    {},
+    query,
+  );
+  // A compact search shelf still needs the installed matches that Codex
+  // excludes from its preview response.
+  const searching = query.trim() !== "";
   const pages = useAtomValue(
     Atom.make((get) =>
-      providers.flatMap((provider) =>
-        [undefined, ...(more[provider.instanceId] ?? [])].map((cursor) => {
+      providers.flatMap((provider) => {
+        const chain = [];
+        const visited = new Set<string>();
+        let cursor: string | undefined;
+        const depth = more[provider.instanceId] ?? 0;
+        for (let index = 0; index <= depth; index++) {
           const atom = extensionsProviderStorePage({
             environmentId,
-            input: storePageInput(provider.instanceId, query, preview, cursor),
+            input: storePageInput(
+              provider.instanceId,
+              query,
+              preview && !(searching && provider.driver === "codex"),
+              cursor,
+            ),
           });
-          return { provider, atom, result: get(atom) };
-        }),
-      ),
+          const result = get(atom);
+          cursor = Option.getOrNull(AsyncResult.value(result))?.nextCursor;
+          const hasNext = !!cursor && !visited.has(cursor);
+          chain.push({ provider, atom, result, moreAvailable: hasNext && index === depth });
+          if (!cursor || !hasNext) break;
+          visited.add(cursor);
+        }
+        return chain;
+      }),
     ),
   );
-  useWindowFocusRefresh(() => pages.forEach(({ atom }) => registry.refresh(atom)));
+  // Refresh all expanded pages, including failed continuations whose cursor
+  // may stay the same after a successful first-page refresh.
+  const refreshPages = () => pages.forEach(({ atom }) => registry.refresh(atom));
+  useWindowFocusRefresh(refreshPages);
+  useImperativeHandle(ref, () => refreshPages, [refreshPages]);
   const seen = new Set<string>();
   const rows: Array<{ provider: ServerProvider; entry: ProviderStoreEntry }> = [];
   for (const { provider, result } of pages) {
@@ -113,8 +158,8 @@ function StoreList({
       if (
         seen.has(key) ||
         (preview &&
-          ((entry.kind === "codex" && entry.installed) ||
-            isAccountServiceStoreEntry(entry) ||
+          ((!searching && entry.kind === "codex" && entry.installed) ||
+            isAccountServiceStoreEntry(entry, shown?.services) ||
             connectors.some((connector) => storeMatches(entry, connector))))
       )
         continue;
@@ -142,24 +187,17 @@ function StoreList({
     : pages.find(
         ({ result }) => Option.getOrNull(AsyncResult.value(result))?.canAddOfficialStore === true,
       );
-  // Each instance's latest page says whether it has more; one button asks them all.
-  const next = preview
-    ? []
-    : providers.flatMap((provider): Array<readonly [string, string]> => {
-        const latest = pages.filter((page) => page.provider === provider).at(-1);
-        const cursor = latest
-          ? Option.getOrNull(AsyncResult.value(latest.result))?.nextCursor
-          : null;
-        return cursor && !(more[provider.instanceId] ?? []).includes(cursor)
-          ? [[provider.instanceId, cursor]]
-          : [];
-      });
-  const loading = pages.some(({ result }) => AsyncResult.isInitial(result));
+  const next = preview ? [] : pages.filter((page) => page.moreAvailable);
+  // Fetch the shelves in parallel, but wait for the home grid to decide which
+  // listings duplicate services above. A catalog failure still leaves the stores usable.
+  const waitingForHome = !!shown && catalog === null && !catalogError;
+  const loading = waitingForHome || pages.some(({ result }) => AsyncResult.isInitial(result));
   const empty = !loading && rows.length === 0 && messages.length === 0;
-  if (preview && empty && addStoreTo === undefined) return null;
+  if (preview && empty && addStoreTo === undefined && !shown) return null;
+  const visible = waitingForHome ? [] : preview ? rows.slice(0, 6) : rows;
   const contents = (
     <>
-      {loading && rows.length === 0 ? (
+      {loading && visible.length === 0 ? (
         <MutedLine>
           <T>Loading plugins…</T>
         </MutedLine>
@@ -190,8 +228,8 @@ function StoreList({
         </Button>
       ) : null}
       <ActionFeedback feedback={lock.feedback} />
-      <ExtensionGrid label={title ?? gt`Plugins`}>
-        {(preview ? rows.slice(0, 6) : rows).map(({ provider, entry }) => (
+      <ExtensionGrid label={title}>
+        {visible.map(({ provider, entry }) => (
           <ExtensionRow
             key={`${entry.kind}:${entry.id}`}
             target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
@@ -203,7 +241,7 @@ function StoreList({
           />
         ))}
       </ExtensionGrid>
-      {empty ? (
+      {empty && !shown ? (
         <MutedLine>
           <T>No plugins found.</T>
         </MutedLine>
@@ -215,8 +253,10 @@ function StoreList({
           onClick={() =>
             setMore((current) => {
               const updated = { ...current };
-              for (const [instanceId, cursor] of next)
-                updated[instanceId] = [...(updated[instanceId] ?? []), cursor];
+              for (const { provider } of next) {
+                const id = provider.instanceId;
+                updated[id] = (updated[id] ?? 0) + 1;
+              }
               return updated;
             })
           }
@@ -226,9 +266,16 @@ function StoreList({
       ) : null}
     </>
   );
-  if (title === undefined) return contents;
+  if (!preview) return contents;
   return (
     <ExtensionsSection
+      action={
+        <StoreCompatibility
+          kind={kind}
+          sources={providers}
+          {...(visible.length ? { rows: visible } : {})}
+        />
+      }
       title={
         <Link
           to="/settings/extensions/store/$instanceId"
@@ -245,53 +292,37 @@ function StoreList({
   );
 }
 
-export function ProviderStoreShelves({ query = "" }: { readonly query?: string }) {
-  const gt = useGT();
+export function ProviderStoreShelves({
+  query = "",
+  shown,
+}: {
+  readonly query?: string;
+  readonly shown?: HomeRows;
+}) {
   const { providers } = useExtensionsEnvironment();
-  const shared = storeProviders(providers, "shared");
-  const codex = storeProviders(providers, "codex");
-  const antigravity = storeProviders(providers, "antigravity");
-  return (
-    <>
-      {shared.length ? (
-        <StoreList
-          key={`shared:${query}`}
-          title={gt`Plugins for Claude and Scient Agent`}
-          providers={shared}
-          query={query}
-          preview
-        />
-      ) : null}
-      {codex.length ? (
-        <StoreList
-          key={`codex:${query}`}
-          title={gt`From the Codex store`}
-          providers={codex}
-          query={query}
-          preview
-        />
-      ) : null}
-      {antigravity.length ? (
-        <StoreList
-          key={`antigravity:${query}`}
-          title={gt`From the Antigravity Marketplace`}
-          providers={antigravity}
-          query={query}
-          preview
-        />
-      ) : null}
-    </>
-  );
+  return (["shared", "codex", "antigravity"] as const).map((kind) => {
+    const targets = storeProviders(providers, kind);
+    return targets.length ? (
+      <StoreList
+        key={kind + ":" + query}
+        kind={kind}
+        providers={targets}
+        query={query}
+        preview
+        shown={shown}
+      />
+    ) : null;
+  });
 }
 
 function Store({ instanceId }: { readonly instanceId: string }) {
   const gt = useGT();
   const { providers } = useExtensionsEnvironment();
   const provider = providers.find((item) => item.instanceId === instanceId);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useListState("search", "");
   const query = useDebouncedValue(search.trim(), 300);
   const { environmentId } = useExtensionsEnvironment();
-  const registry = useContext(RegistryContext);
+  const refreshPages = useRef<() => void>(null);
   const act = useAtomCommand(actOnProviderPlugin);
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const lock = useActionLock(JSON.stringify(["refresh-store", instanceId]));
@@ -301,17 +332,21 @@ function Store({ instanceId }: { readonly instanceId: string }) {
       : provider.driver === "codex" || provider.driver === "antigravity"
         ? [provider]
         : storeProviders(providers, "shared");
-  const title =
+  const kind =
     provider?.driver === "codex"
-      ? gt`From the Codex store`
+      ? "codex"
       : provider?.driver === "antigravity"
-        ? gt`From the Antigravity Marketplace`
-        : gt`Plugins for Claude and Scient Agent`;
+        ? "antigravity"
+        : "shared";
+  const title = storeTitle(kind, useMessages());
   useRememberListPage(title);
   return (
     <>
       <BackLink to="/settings/extensions">{gt`Discover`}</BackLink>
-      <ExtensionsSection title={title}>
+      <ExtensionsSection
+        title={title}
+        action={<StoreCompatibility kind={kind} sources={targets} />}
+      >
         <Input
           aria-label={gt`Search plugins`}
           placeholder={gt`Search plugins`}
@@ -329,13 +364,7 @@ function Store({ instanceId }: { readonly instanceId: string }) {
                   environmentId,
                   input: { instanceId: provider.instanceId, action: { type: "refresh-inventory" } },
                 });
-                for (const target of targets)
-                  registry.refresh(
-                    extensionsProviderStorePage({
-                      environmentId,
-                      input: storePageInput(target.instanceId, query, false),
-                    }),
-                  );
+                refreshPages.current?.();
                 return result;
               })
             }
@@ -345,7 +374,14 @@ function Store({ instanceId }: { readonly instanceId: string }) {
         ) : null}
         <ActionFeedback feedback={lock.feedback} />
         {provider ? (
-          <StoreList key={query} providers={targets} query={query} preview={false} />
+          <StoreList
+            ref={refreshPages}
+            key={query}
+            kind={kind}
+            providers={targets}
+            query={query}
+            preview={false}
+          />
         ) : (
           <MutedLine>
             <T>This agent is no longer available.</T>

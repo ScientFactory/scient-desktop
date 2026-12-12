@@ -31,6 +31,8 @@ import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { observeCredentialRepair } from "../analytics/accountBrowserAnalytics";
+import { connectorRepairPrompt, openingOutcome } from "../accounts/credentialRepair";
 import { commandFailureMessage } from "./ExtensionsFeedback";
 import { useExtensionsEnvironment } from "./ExtensionsPage";
 import {
@@ -246,18 +248,24 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
     canSignIn: !lock.locked && callbackOrigin !== null,
     signIn: async () => {
       if (callbackOrigin === null) return;
-      await lock.signIn(
-        "sign-in",
-        async () => {
-          const result = await startSignIn({
-            environmentId,
-            input: { connectorId, callbackOrigin },
-          });
-          lock.setError(commandFailureMessage(result));
-          return result._tag === "Success" ? result.value.authorizationUrl : null;
-        },
-        connector.updatedAt,
-      );
+      const start = () =>
+        lock.signIn(
+          "sign-in",
+          async () => {
+            const result = await startSignIn({
+              environmentId,
+              input: { connectorId, callbackOrigin },
+            });
+            lock.setError(commandFailureMessage(result));
+            return result._tag === "Success" ? result.value.authorizationUrl : null;
+          },
+          connector.updatedAt,
+        );
+      // A locked item starts nothing, so only an unlocked one answers the prompt.
+      const repair = lock.locked ? undefined : connectorRepairPrompt(connector, "connector_card");
+      await (repair
+        ? observeCredentialRepair(environmentId, repair, "reconnect", start, openingOutcome)
+        : start());
     },
     test: async () => {
       const identity = toolsIdentity;

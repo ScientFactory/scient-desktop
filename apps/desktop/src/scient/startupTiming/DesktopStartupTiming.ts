@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
-import * as DesktopStartupRecovery from "../../app/DesktopStartupRecovery.ts";
+import { LAST_STARTED_VERSION_FILE } from "./lastStartedVersionFile.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
 
 export type LaunchKind = "first-after-install" | "first-after-update" | "later" | "unknown";
@@ -137,9 +137,7 @@ const make = Effect.gen(function* () {
 
   // Read before this launch's backend is ready: startup recovery then records this version.
   const lastStartedVersion = yield* fileSystem
-    .readFileString(
-      environment.path.join(environment.stateDir, DesktopStartupRecovery.LAST_STARTED_VERSION_FILE),
-    )
+    .readFileString(environment.path.join(environment.stateDir, LAST_STARTED_VERSION_FILE))
     .pipe(
       Effect.map((text) => text.trim() || null),
       Effect.orElseSucceed(() => null),

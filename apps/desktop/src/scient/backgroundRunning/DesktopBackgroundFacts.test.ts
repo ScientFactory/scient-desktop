@@ -63,10 +63,8 @@ function launch(home: string, analytics: "true" | "false") {
 describe("DesktopBackgroundFacts layer", () => {
   it.effect("journals background facts only while analytics is on for the launch", () =>
     Effect.gen(function* () {
-      const on = yield* launch(
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-background-on-")),
-        "true",
-      );
+      using onHome = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "scient-on-"));
+      const on = yield* launch(onHome.path, "true");
       assert.deepEqual(
         on.map((fact) => [fact.name, fact.appVersion, fact.properties]),
         [
@@ -88,11 +86,11 @@ describe("DesktopBackgroundFacts layer", () => {
         ],
       );
 
-      const offHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-background-off-"));
-      assert.deepEqual(yield* launch(offHome, "false"), []);
+      using offHome = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "scient-off-"));
+      assert.deepEqual(yield* launch(offHome.path, "false"), []);
       assert.isFalse(
         NodeFS.existsSync(
-          NodePath.join(offHome, "runtime", DesktopUpdateFacts.DESKTOP_UPDATE_FACTS_FILE),
+          NodePath.join(offHome.path, "runtime", DesktopUpdateFacts.DESKTOP_UPDATE_FACTS_FILE),
         ),
       );
     }),

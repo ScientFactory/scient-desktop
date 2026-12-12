@@ -176,7 +176,6 @@ function makeHarness(
     Layer.provide(
       Layer.mergeAll(
         layerBase,
-        NodeCrypto.layer,
         Scheduler.layer,
         Layer.mock(SecretRequests.SecretRequests)({}),
         ManagedPolicy.layerTest(),

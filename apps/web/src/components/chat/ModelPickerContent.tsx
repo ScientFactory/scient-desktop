@@ -58,6 +58,7 @@ import {
 } from "../ui/combobox";
 import { ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import {
@@ -97,6 +98,9 @@ import { isActiveProviderConnectionOperation } from "~/scient/providerConnection
 import { hasRuntimeModelCatalog } from "../../providerModels";
 // SCIENT-FORK:START — Only the provider on this desktop can offer its app update.
 import { ProviderAppUpdateButton } from "../../scient/desktopUpdate/ProviderAppUpdateButton";
+// SCIENT-FORK:END
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
 // SCIENT-FORK:END
 
 export type ModelPickerItem = {
@@ -309,7 +313,7 @@ function ModelPickerList({
   return (
     <div
       className={cn(
-        "relative min-h-0 overflow-hidden pr-px",
+        "relative min-h-0 overflow-hidden pe-px",
         itemKeys.length > 0 ? "flex-1" : "h-0",
       )}
       // SCIENT-FORK: the model list region the provider setup replaces.
@@ -325,7 +329,7 @@ function ModelPickerList({
           estimatedItemSize={MODEL_LIST_ESTIMATED_ITEM_SIZE}
           drawDistance={480}
           recycleItems
-          contentContainerClassName="pl-2 pr-px"
+          contentContainerClassName="ps-2 pe-px"
           ItemSeparatorComponent={ModelListSeparator}
           onLayout={updateScrollFades}
           onScroll={updateScrollFades}
@@ -345,15 +349,16 @@ function ModelPickerList({
 
 // Capture gives picker shortcuts priority over the composer.
 function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent) => void }) {
+  const view = useOwnerWindow();
   const handleKeyDown = useEffectEvent(onKeyDown);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for the picker's lifetime
   useEffect(() => {
     const listener = (event: KeyboardEvent) => handleKeyDown(event);
-    window.addEventListener("keydown", listener, true);
+    view.addEventListener("keydown", listener, true);
     return () => {
-      window.removeEventListener("keydown", listener, true);
+      view.removeEventListener("keydown", listener, true);
     };
-  }, []);
+  }, [view]);
   return null;
 }
 
@@ -390,6 +395,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onFocusEffort?: () => void;
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
+  onAddProvider?: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -406,8 +412,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const [searchQuery, setSearchQuery] = useState("");
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
+  const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
-  useLayoutEffect(() => registerModelPickerContent(), []);
+  useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
   const highlightedModelKeyRef = useRef<string | null>(null);
   const { favorites } = useEnvironmentModelPreferences(props.environmentId);
   const activeEntry = props.instanceEntries.find(
@@ -532,8 +539,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     setSearchQuery("");
     setSelectedInstanceId(instanceId);
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
-    if (window.matchMedia("(pointer: coarse)").matches) return;
-    window.requestAnimationFrame(() => {
+    if (view.matchMedia("(pointer: coarse)").matches) return;
+    view.requestAnimationFrame(() => {
       focusSearchInput();
     });
   };
@@ -1035,7 +1042,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       event.repeat ||
       event.isComposing ||
       event.keyCode === 229 ||
-      isCommandPaletteOpen()
+      isCommandPaletteOpen(view)
     ) {
       return;
     }
@@ -1124,6 +1131,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             instanceEntries={sidebarInstanceEntries}
             showFavorites
             {...(setupAvailableInstanceIds ? { setupAvailableInstanceIds } : {})}
+            {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
             {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
             {...(lockedDisabledInstanceIds
               ? {
@@ -1188,7 +1196,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           <div
             className={cn(
               "flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40",
-              showSidebar && "border-l border-border/70",
+              showSidebar && "border-s border-border/70",
             )}
           >
             {/* The shared search field owns its visual treatment; setup remains scoped to the
@@ -1210,12 +1218,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     e.stopPropagation();
                     return;
                   }
+                  // SCIENT-FORK: the provider list sits on the start side and the effort column on the end side.
+                  const key = readingArrowKey(e.key, e.currentTarget);
                   if (
                     showSidebar &&
                     !e.altKey &&
                     !e.ctrlKey &&
                     !e.metaKey &&
-                    ((e.key === "ArrowLeft" && !e.shiftKey && searchQuery.length === 0) ||
+                    ((key === "ArrowLeft" && !e.shiftKey && searchQuery.length === 0) ||
                       (e.key === "Tab" && e.shiftKey))
                   ) {
                     const sidebar = e.currentTarget
@@ -1240,7 +1250,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   }
                   if (
                     props.onFocusEffort &&
-                    e.key === "ArrowRight" &&
+                    key === "ArrowRight" &&
                     !e.altKey &&
                     !e.ctrlKey &&
                     !e.metaKey &&
@@ -1370,7 +1380,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         aria-expanded={unavailable ? undefined : subProviderSection.isExpanded}
                         className="group w-full cursor-pointer"
                       >
-                        <div className="min-w-0 flex-1 text-left">
+                        <div className="min-w-0 flex-1 text-start">
                           <div className="flex min-w-0 items-center gap-2">
                             <div className="min-w-0 truncate text-sm font-normal leading-snug">
                               {subProviderSection.name}

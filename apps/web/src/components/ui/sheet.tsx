@@ -5,6 +5,9 @@ import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
+// SCIENT-FORK: a sheet opened from an English surface keeps its language and direction.
+import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import { usePortalContainer } from "./portal-container";
 
 function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   return (
@@ -14,7 +17,9 @@ function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   );
 }
 
-const SheetPortal = SheetPrimitive.Portal;
+function SheetPortal(props: SheetPrimitive.Portal.Props) {
+  return <SheetPrimitive.Portal container={usePortalContainer()} {...props} />;
+}
 
 function SheetBackdrop({ className, ...props }: SheetPrimitive.Backdrop.Props) {
   return (
@@ -80,7 +85,11 @@ function SheetPopup({
   const instant = transitionDurationMs === 0;
 
   return (
-    <SheetPortal keepMounted={keepMounted}>
+    <SheetPortal
+      keepMounted={keepMounted}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...usePortalInterfaceProps()}
+    >
       <SheetBackdrop
         className={
           instant
@@ -101,6 +110,12 @@ function SheetPopup({
               "data-ending-style:-translate-x-8 data-starting-style:-translate-x-8 w-[calc(100%-(--spacing(12)))] max-w-md border-e",
             side === "right" &&
               "col-start-2 w-[calc(100%-(--spacing(12)))] max-w-md border-s data-ending-style:translate-x-8 data-starting-style:translate-x-8",
+            // SCIENT-FORK:START — a mirrored sheet slides in from its own edge.
+            side === "left" &&
+              "rtl:data-ending-style:translate-x-8 rtl:data-starting-style:translate-x-8",
+            side === "right" &&
+              "rtl:data-ending-style:-translate-x-8 rtl:data-starting-style:-translate-x-8",
+            // SCIENT-FORK:END
             variant === "inset" &&
               "before:hidden sm:rounded-2xl sm:border sm:before:rounded-[calc(var(--radius-2xl)-1px)] sm:**:data-[slot=sheet-footer]:rounded-b-[calc(var(--radius-2xl)-1px)]",
             instant &&

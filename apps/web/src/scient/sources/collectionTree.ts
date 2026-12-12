@@ -46,4 +46,6 @@ export function orderedCollections(
 }
 
 /** How far a row of the tree is set in for its level. */
-export const collectionIndent = (levelsAbove: number) => ({ paddingLeft: `${levelsAbove * 12}px` });
+export const collectionIndent = (levelsAbove: number) => ({
+  paddingInlineStart: `${levelsAbove * 12}px`,
+});

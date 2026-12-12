@@ -1,5 +1,6 @@
 import type { ScientConnectHostStatus } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
@@ -59,6 +60,9 @@ describe("T3ConnectRailAccount", () => {
 
     const button = screen.getByRole("button", { name: "Sign in to your Scient account" });
     await expect.element(button).toBeVisible();
+    await button.hover();
+    await expect.element(page.getByText("Sign in to your Scient account")).toBeVisible();
+    await expect.element(page.getByText("This computer is still on Scient Connect.")).toBeVisible();
     await expect
       .element(button)
       .toHaveAttribute("aria-description", "This computer is still on Scient Connect.");

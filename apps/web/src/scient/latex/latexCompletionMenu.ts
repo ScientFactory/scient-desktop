@@ -1,7 +1,7 @@
 import type { LatexCommandChoice } from "./latexCommandCompletion";
 import "./mathCommandCompletion.css";
 import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 /** One anchored list for source, prose and math; clicking never discards the edit range. */
 export function latexCompletionMenu(

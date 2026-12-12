@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 
+import { it as effectIt } from "@effect/vitest";
 import type { ExecutionProcessPort } from "@scientfactory/execution";
 import { downloadManagedRuntime, type ManagedRuntimeTarget } from "@scientfactory/provider-runtime";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ import {
   managedPythonSpecPathCandidates,
   managedPythonUvArtifactForTarget,
   resolveManagedPythonSpecPath,
+  runOwnedProcess,
 } from "./ManagedPythonProvisioner.ts";
 
 vi.mock("@scientfactory/provider-runtime", async (importOriginal) => ({
@@ -402,6 +404,72 @@ describe("ManagedPythonProvisioner", () => {
     expect(await NodeFSP.readdir(fixture.versionRoot)).toEqual([]);
     expect(downloadManagedRuntime).toHaveBeenCalledTimes(1);
   });
+
+  effectIt.effect("reports both the error a failed setup printed first and its last lines", () =>
+    Effect.gen(function* () {
+      // Julia prints the reason, then a stack trace longer than the output Scient keeps.
+      const reason = "ERROR: RequestError: Operation timed out while requesting pkg.julialang.org";
+      const frames = Array.from(
+        { length: 2_000 },
+        (_, index) => `  [${String(index)}] download_registries(io::IOContext{IO}, regs::Vector)\n`,
+      );
+      const processes: ExecutionProcessPort = {
+        start: () =>
+          Effect.succeed({
+            output: Stream.fromIterable(
+              [`${reason}\nStacktrace:\n`, ...frames, "  [2000] exec_options(o)\n"].map((text) => ({
+                stream: "stderr" as const,
+                text,
+              })),
+            ),
+            exitCode: Effect.succeed(1),
+            cancel: Effect.void,
+          }),
+      };
+
+      const error = yield* Effect.flip(
+        runOwnedProcess(processes, {
+          runId: "setup",
+          executable: "julia",
+          args: [],
+          cwd: temporaryRoot,
+          environment: {},
+        }),
+      );
+
+      expect(error.message).toMatch(/^julia exited with code 1: ERROR: RequestError: /u);
+      expect(error.message).toContain(reason);
+      expect(error.message).toMatch(/\[2000\] exec_options\(o\)$/u);
+      expect(error.message.length).toBeLessThan(3_700);
+    }),
+  );
+
+  effectIt.effect("reports a short failed setup's whole output", () =>
+    Effect.gen(function* () {
+      const output =
+        "error: No solution found when resolving dependencies:\n  numpy>=9 is unavailable\n";
+      const processes: ExecutionProcessPort = {
+        start: () =>
+          Effect.succeed({
+            output: Stream.make({ stream: "stderr" as const, text: output }),
+            exitCode: Effect.succeed(2),
+            cancel: Effect.void,
+          }),
+      };
+
+      const error = yield* Effect.flip(
+        runOwnedProcess(processes, {
+          runId: "setup",
+          executable: "uv",
+          args: [],
+          cwd: temporaryRoot,
+          environment: {},
+        }),
+      );
+
+      expect(error.message).toBe(`uv exited with code 2: ${output.trim()}`);
+    }),
+  );
 
   it("maps every reviewed platform target to a pinned bounded artifact", () => {
     const targets: ReadonlyArray<ManagedRuntimeTarget> = [

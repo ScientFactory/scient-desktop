@@ -69,6 +69,7 @@ export function TiffPreviewSummary(props: {
   const gt = useGT();
   const m = useMessages();
   const { info, preview } = props;
+  // Width first, left to right, in every interface direction (dir="ltr" where it is shown).
   const size = `${info.width.toLocaleString()} × ${info.height.toLocaleString()}`;
   // Labels name the plane on screen; buttons step from the plane last asked for.
   const shown = tiffAxisSteps(info.plane, info.axes);
@@ -78,7 +79,7 @@ export function TiffPreviewSummary(props: {
     <span className="flex flex-wrap items-center gap-x-1.5 tabular-nums">
       {info.scale < 1 ? (
         <Tooltip>
-          <TooltipTrigger render={<span>{size}</span>} />
+          <TooltipTrigger render={<span dir="ltr">{size}</span>} />
           <TooltipPopup>
             <T>
               Previewed at 1/<Var>{Math.round(1 / info.scale)}</Var> resolution
@@ -86,7 +87,7 @@ export function TiffPreviewSummary(props: {
           </TooltipPopup>
         </Tooltip>
       ) : (
-        <span>{size}</span>
+        <span dir="ltr">{size}</span>
       )}
       <span aria-hidden>·</span>
       <span>{depth(info, m)}</span>

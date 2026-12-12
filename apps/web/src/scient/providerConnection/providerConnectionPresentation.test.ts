@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProviderConnectionOperation,
+  type ServerProvider,
+} from "@t3tools/contracts";
 
 import {
   activeProviderRuntimeUpdateOperation,
   canManageProviderLifecycle,
+  composerNamesProviderToReconnect,
   hasActiveProviderRuntimeOperation,
   isActiveProviderConnectionOperation,
   isActiveProviderRuntimeOperation,
@@ -14,6 +20,7 @@ import {
   isUserFacingRuntimeFailure,
   needsManagedRuntimeRecovery,
   preferredProviderConnectionMethod,
+  providerConnectionInputNeeded,
   providerConnectionPresentation,
   runtimeDownloadPercent,
   shouldShowProviderLifecycleSetupInComposer,
@@ -391,5 +398,62 @@ describe("providerConnectionPresentation", () => {
         },
       }),
     ).toBe("claude_subscription");
+  });
+});
+
+describe("composerNamesProviderToReconnect", () => {
+  const connected: ServerProvider = {
+    ...provider,
+    status: "ready",
+    auth: { status: "authenticated", required: true },
+  };
+
+  it("names a signed-out provider a new chat chose, but not one Scient picked on its own", () => {
+    expect(
+      composerNamesProviderToReconnect(provider, { lockedToProvider: false, requested: true }),
+    ).toBe(true);
+    expect(
+      composerNamesProviderToReconnect(provider, { lockedToProvider: false, requested: false }),
+    ).toBe(false);
+    expect(
+      composerNamesProviderToReconnect(connected, { lockedToProvider: true, requested: true }),
+    ).toBe(false);
+  });
+});
+
+describe("providerConnectionInputNeeded", () => {
+  const waiting = (patch: Partial<ProviderConnectionOperation>): ProviderConnectionOperation => ({
+    operationId: "connect-1",
+    method: "antigravity_google",
+    status: "waiting_for_browser",
+    startedAt: "2026-12-09T00:00:00.000Z",
+    finishedAt: null,
+    message: "Finish signing in.",
+    ...patch,
+  });
+
+  it("asks for a pasted code, a shown device code, or nothing", () => {
+    const code = waiting({ acceptsAuthorizationCode: true, authorizationResponseKind: "code" });
+    expect(providerConnectionInputNeeded(code, true)).toBe("code");
+    expect(
+      providerConnectionInputNeeded(
+        waiting({ status: "waiting_for_device_code", userCode: "ABCD-1234" }),
+        true,
+      ),
+    ).toBe("device-code");
+    // A plain browser sign-in finishes on its own.
+    expect(providerConnectionInputNeeded(waiting({}), true)).toBeNull();
+    // Only verifying or finished: nothing left to type.
+    expect(providerConnectionInputNeeded({ ...code, status: "verifying" }, true)).toBeNull();
+    expect(providerConnectionInputNeeded({ ...code, status: "cancelled" }, true)).toBeNull();
+  });
+
+  it("asks for the redirect URL only on a device the local return cannot reach", () => {
+    const redirect = waiting({
+      acceptsAuthorizationCode: true,
+      authorizationResponseKind: "callback_url",
+    });
+    expect(providerConnectionInputNeeded(redirect, true)).toBeNull();
+    expect(providerConnectionInputNeeded(redirect, false)).toBe("code");
   });
 });

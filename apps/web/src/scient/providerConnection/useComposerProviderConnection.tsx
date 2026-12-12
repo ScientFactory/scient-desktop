@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT } from "gt-react";
 import type {
   EnvironmentId,
   ModelSelection,
@@ -18,7 +18,7 @@ import { ProviderLifecycleSetupSurface } from "./ProviderOnboardingPicker";
 import { scientAgentSignedOutAccount } from "./scientAgentAccountList";
 import {
   activeProviderRuntimeUpdateOperation,
-  providerConnectionPresentation,
+  composerNamesProviderToReconnect,
   shouldShowProviderLifecycleSetupInComposer,
 } from "./providerConnectionPresentation";
 import {
@@ -41,13 +41,14 @@ export function useComposerProviderRuntimeUpdate(input: {
   readonly selectedInstanceId: ProviderInstanceId;
   readonly selectedModel: string;
   readonly lockedProvider: ProviderDriverKind | null;
+  /** The instance the draft, thread or project chose, before any automatic pick. */
+  readonly requestedInstanceId: ProviderInstanceId | null | undefined;
   readonly getModelDisabledReason: ModelDisabledReason;
 }) {
   const { selectedProviderEntry, selectedInstanceId, lockedProvider, getModelDisabledReason } =
     input;
   useObserveProviderPick(input.environmentId, selectedProviderEntry);
   const gt = useGT();
-  const messages = useMessages();
   const [localRuntimeUpdate, setLocalRuntimeUpdate] =
     useState<OptimisticProviderValue<ProviderRuntimeSummary> | null>(null);
   const [preparingRuntimeUpdateInstanceId, setPreparingRuntimeUpdateInstanceId] =
@@ -86,17 +87,14 @@ export function useComposerProviderRuntimeUpdate(input: {
         selectedProviderEntry.snapshot,
         selectedProviderRuntime,
       ));
-  const selectedProviderConnectionKind = providerConnectionPresentation(
-    selectedProviderEntry?.snapshot,
-    messages,
-  ).kind;
-  // A signed-out model account is named in a new chat too, before its first send fails.
+  // A signed-out model account, or a provider the new chat chose, is named before a send fails.
   const reconnectProviderEntry =
     selectedProviderEntry !== undefined &&
     (reconnectAccount !== undefined ||
-      (lockedProvider !== null &&
-        (selectedProviderConnectionKind === "not-connected" ||
-          selectedProviderConnectionKind === "connecting")))
+      composerNamesProviderToReconnect(selectedProviderEntry.snapshot, {
+        lockedToProvider: lockedProvider !== null,
+        requested: input.requestedInstanceId === selectedProviderEntry.instanceId,
+      }))
       ? selectedProviderEntry
       : undefined;
   return {

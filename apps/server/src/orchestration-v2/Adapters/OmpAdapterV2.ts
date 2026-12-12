@@ -58,12 +58,15 @@ import { ompTarget, type OmpTarget } from "../../provider/omp/OmpTarget.ts";
 import { OmpToolRows } from "../../provider/omp/OmpToolRows.ts";
 import { OmpSessionTree, branchBefore } from "../../provider/omp/OmpSessionTree.ts";
 import { OmpWaitRows } from "../../provider/omp/OmpWaitRows.ts";
+import { ompBackgroundJobs } from "../../provider/omp/OmpAwaitedJobs.ts";
 import { makeOmpLiveVoice } from "../../provider/omp/OmpLiveVoice.ts";
 // SCIENT-FORK: idle compaction times itself to the one-hour prompt cache.
 import { withOmpPromptCacheExpiry } from "../../provider/omp/OmpPromptCache.ts";
 // SCIENT-FORK:START — a five-minute cache compacts when the agent's warming stops on it.
 import { ompWarmingStopped } from "../../provider/omp/OmpPromptCache.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK: Scient Agent loads the Codex plugins Codex keeps out of its config.toml.
+import { SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV } from "../../provider/scient/ScientAgentTarget.ts";
 // SCIENT-FORK: /goal drives Scient Agent's goal command.
 import { ompGoalUpdate, runOmpGoalTurn } from "../../provider/omp/OmpGoal.ts";
 // SCIENT-FORK: /plan drives Scient Agent's plan mode.
@@ -182,6 +185,18 @@ export interface OmpAdapterV2Options extends Pick<
   // SCIENT-FORK: a model account the agent signed out refreshes the provider's account list.
   readonly onAccountSignedOut?: Effect.Effect<void>;
 }
+// SCIENT-FORK:START — whether the agent's failure says a model account's sign-in no longer works.
+// `auth-failed` also covers 403s, which a new sign-in does not fix, even in-stream with no status;
+// `account-policy` is a plan or organization refusal, never a sign-in.
+const ompSignInFailed = (
+  failureCode: string | undefined,
+  status: number | undefined,
+  detail: string | undefined,
+) =>
+  failureCode === "oauth-expiry" ||
+  (failureCode === "auth-failed" &&
+    (status === 401 || (status === undefined && !/\b403\b|forbidden/i.test(detail ?? ""))));
+// SCIENT-FORK:END
 /** A first launch after an update also waits on the OS's scan of the agent's large executable. */
 const OMP_READY_TIMEOUT = "20 seconds";
 const JsonString = Schema.fromJsonString(Schema.String);
@@ -192,6 +207,21 @@ const encodeJsonString = Schema.encodeSync(JsonString);
 const encodeJsonStringEffect = Schema.encodeEffect(JsonString);
 
 const encodeToolJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+// SCIENT-FORK:START — Scient Agent loads the Codex plugins Codex keeps out of its config.toml.
+const encodeCodexRemotePlugins = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+/** `env` with exactly this session's online-catalog Codex plugins, never an inherited list. */
+const withCodexRemotePlugins = (
+  env: NodeJS.ProcessEnv,
+  plugins: ReadonlyArray<string> | undefined,
+): NodeJS.ProcessEnv => {
+  const { [SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV]: _inherited, ...rest } = env;
+  return plugins?.length
+    ? { ...rest, [SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV]: encodeCodexRemotePlugins(plugins) }
+    : rest;
+};
+// SCIENT-FORK:END
 const nativeToolText = (value: unknown): string | undefined => {
   if (typeof value === "string") return value;
   if (!isRecord(value)) return undefined;
@@ -457,7 +487,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             target,
             command: options.settings.binaryPath,
             cwd,
-            env: withAgentDeviceEnvironment(options.environment, mcp),
+            env: withCodexRemotePlugins(
+              withAgentDeviceEnvironment(options.environment, mcp),
+              mcp?.codexRemotePlugins,
+            ),
             sessionDir: root,
             extraArgs: ["--extension", extension.extensionPath],
             secrets,
@@ -1215,7 +1248,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 { discard: true },
               );
             case "background-work":
-              return onUpdate({ type: "background", pending: update.pending });
+              return onUpdate({
+                type: "background",
+                pending: update.pending,
+                ...(update.jobs ? { jobs: ompBackgroundJobs(update.jobs) } : {}),
+              });
             case "session-info":
               return update.sessionFile
                 ? Effect.gen(function* () {
@@ -1243,6 +1280,14 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 : Effect.void;
             case "turn-outcome": {
               const broken = update.source === "process" || update.source === "unconfirmed";
+              // SCIENT-FORK: every sign-in failure the agent names offers Reconnect for that account.
+              const signedOutAccount = ompSignInFailed(
+                update.failureCode,
+                update.httpStatus,
+                update.detail,
+              )
+                ? activeModel?.provider
+                : undefined;
               const publish = Effect.forEach(
                 [...ordinaryTools.values()].filter((tool) => tool.status === "running"),
                 (tool) => {
@@ -1254,6 +1299,14 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 },
                 { discard: true },
               ).pipe(
+                // SCIENT-FORK: a model that answered proves its account's sign-in works again.
+                Effect.andThen(
+                  update.outcome === "completed" &&
+                    update.stopReason !== "abort" &&
+                    activeModel?.provider !== undefined
+                    ? onUpdate({ type: "account-signed-in", account: activeModel.provider })
+                    : Effect.void,
+                ),
                 Effect.andThen(
                   onUpdate({
                     type: "terminal",
@@ -1282,6 +1335,15 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                     ...(update.stopReason === undefined ? {} : { stopReason: update.stopReason }),
                     broken,
                   }),
+                ),
+                Effect.andThen(
+                  signedOutAccount === undefined
+                    ? Effect.void
+                    : onUpdate({
+                        type: "account-signed-out",
+                        account: signedOutAccount,
+                        message: `${target.name} could not use this model's sign-in. Reconnect it.`,
+                      }).pipe(Effect.andThen(options.onAccountSignedOut ?? Effect.void)),
                 ),
                 Effect.andThen(
                   update.source === "process" || update.source === "unconfirmed"

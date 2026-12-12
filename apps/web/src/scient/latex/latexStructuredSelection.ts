@@ -20,7 +20,7 @@ import {
   latexSelectionObjectAtElement,
 } from "./latexObjectSelection";
 import { msg, type Msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 interface Scope {
   label: string;
@@ -39,6 +39,10 @@ const labels: Readonly<Record<string, string | Msg>> = {
   italic: msg("Italic"),
   code: msg("Monospace"),
   underline: msg("Underline"),
+  latexUline: msg("Underline"),
+  latexStrike: msg("Strikethrough"),
+  latexSubscript: msg("Subscript"),
+  latexSuperscript: msg("Superscript"),
   latexSmallCaps: msg("Small caps"),
   latexRoman: msg({ context: "font style" })`Roman`,
   latexSans: msg({ context: "font style" })`Sans`,
@@ -313,6 +317,9 @@ export const LatexStructuredSelection = Extension.create<{
           init: () => null,
           apply(tr) {
             if (bookmark) bookmark = bookmark.map(tr.mapping);
+            // A command that only sets the typing marks (a font chosen at the caret from a menu
+            // holding the selection) keeps them when the menu restores that selection.
+            if (tr.storedMarksSet && !tr.selectionSet && !applying) capturedMarks = tr.storedMarks;
             if (tr.docChanged || (tr.selectionSet && !applying)) {
               history.length = 0;
               scopeIndex = 0;

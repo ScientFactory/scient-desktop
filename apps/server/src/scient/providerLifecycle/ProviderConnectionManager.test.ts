@@ -39,6 +39,7 @@ import {
   ProviderSessionManagerV2,
   type ProviderSessionManagerV2Shape,
 } from "../../orchestration-v2/ProviderSessionManager.ts";
+import { ProviderSignOuts } from "../../telemetry/ProviderCredentialAnalytics.ts";
 import {
   layer as ProviderConnectionManagerLayer,
   make,
@@ -168,6 +169,7 @@ function makeHarness(options?: {
     const registry: ProviderRegistryShape = {
       getProviders: SubscriptionRef.get(providersRef),
       refresh: () => SubscriptionRef.get(providersRef),
+      prepareUpdate: () => Effect.void,
       refreshAfterUpdate: () => SubscriptionRef.get(providersRef),
       rebuildMissingAndRefresh: SubscriptionRef.get(providersRef),
       runtimeModeLimits: () => Effect.succeed([]),
@@ -212,6 +214,7 @@ function makeHarness(options?: {
       setProviderMaintenanceActionState: () => SubscriptionRef.get(providersRef),
       setProviderConnectionOperation,
       setProviderAuthenticationFailure: () => SubscriptionRef.get(providersRef),
+      clearProviderAccountAuthenticationFailure: () => SubscriptionRef.get(providersRef),
       streamChanges: Stream.empty,
     };
 
@@ -974,7 +977,12 @@ describe("ProviderConnectionManager", () => {
           Ref.update(order, (events) => [...events, `refresh:${instanceId}`]),
       });
 
-      yield* manager.disconnect({ instanceId: CODEX_INSTANCE });
+      // A person's sign-out is marked, so its signed-out status is not counted a break.
+      const signOuts = new Map<string, number>();
+      yield* manager
+        .disconnect({ instanceId: CODEX_INSTANCE })
+        .pipe(Effect.provideService(ProviderSignOuts, signOuts));
+      assert.deepEqual([...signOuts.keys()], [CODEX_INSTANCE]);
       assert.deepEqual(yield* Ref.get(order), [
         `close:${CODEX_INSTANCE}`,
         "logout",
@@ -1144,15 +1152,19 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
 
   it.effect("does not reopen a cancelled sign-in for a question that comes too late", () =>
     Effect.gen(function* () {
+      const listening = yield* Deferred.make<void>();
       const asked = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
       const actions: ProviderConnectionActions = {
         methods: ["scient_agent_account"],
         requiresAccount: true,
         start: () =>
           Effect.succeed({
             initialStatus: "waiting_for_browser" as const,
-            nextQuestion: Deferred.await(asked).pipe(
+            nextQuestion: Deferred.succeed(listening, undefined).pipe(
+              Effect.andThen(Deferred.await(asked)),
               Effect.as({ submitAuthorizationCode: () => Effect.void }),
+              Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
             ),
             waitForCompletion: Effect.never,
             cancel: Effect.void,
@@ -1168,12 +1180,13 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
         method: "scient_agent_account",
         account: "openai-codex",
       });
+      yield* Deferred.await(listening);
       yield* manager.cancel({
         instanceId: SCIENT_INSTANCE,
         operationId: started.providers[0]!.connection!.accountOperation!.operationId,
       });
+      assert.isTrue(yield* Deferred.isDone(stopped));
       yield* Deferred.succeed(asked, undefined);
-      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
       const operation = (yield* SubscriptionRef.get(providersRef))[0]?.connection?.accountOperation;
       assert.strictEqual(operation?.status, "cancelled");
       assert.notStrictEqual(operation?.acceptsAuthorizationCode, true);
@@ -1494,7 +1507,12 @@ describe("ProviderConnectionManager with a provider that lists accounts", () => 
         ]),
       });
 
-      yield* manager.disconnect({ instanceId: SCIENT_INSTANCE, account: "openai-codex" });
+      const signOuts = new Map<string, number>();
+      yield* manager
+        .disconnect({ instanceId: SCIENT_INSTANCE, account: "openai-codex" })
+        .pipe(Effect.provideService(ProviderSignOuts, signOuts));
+      // The instance's own sign-in stays.
+      assert.strictEqual(signOuts.size, 0);
       assert.deepStrictEqual(yield* Ref.get(signedOut), ["openai-codex"]);
       assert.strictEqual(yield* Ref.get(accountChangeRefreshCountRef), 1);
 

@@ -392,7 +392,7 @@ export default function LargeTextViewer(props: {
           : null}
       </div>
       {!meta.complete ? (
-        <div className="pointer-events-none absolute right-4 bottom-3 z-20">
+        <div className="pointer-events-none absolute end-4 bottom-3 z-20">
           <Spinner size="md" tone="muted" />
         </div>
       ) : null}

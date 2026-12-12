@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -147,7 +148,7 @@ const fixture = Effect.gen(function* () {
             stores,
             sink,
             reconciliation,
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
             layerGitVcsDriverWithoutBranches,
           ),
         ),

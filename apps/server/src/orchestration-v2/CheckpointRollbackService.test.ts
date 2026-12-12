@@ -108,7 +108,7 @@ it.effect.each(["waiting"])(
             discardRepositorySnapshots: () => Effect.void,
           }),
           Layer.mock(EventSink.EventSinkV2)({}),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread,
             getCheckpointRollbackContext,
@@ -312,7 +312,7 @@ it.effect.each([
                 return [];
               }),
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
@@ -563,7 +563,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
               // SCIENT-FORK: Scient's rollback commits with its attachment-prune effect.
               writeWithEffects: () => Effect.succeed([]),
             }),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThread: () => Effect.succeed(projection.thread),
               getCheckpointRollbackContext: () => Effect.succeed(projection),
@@ -693,6 +693,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     nativeThreadRef: null,
     nativeConversationHeadRef: null,
     status: "idle" as const,
+    contextUsage: { usedTokens: 180_000, maxTokens: 200_000 },
     firstRunOrdinal: 1,
     lastRunOrdinal: 6,
     handoffIds: [],
@@ -890,7 +891,7 @@ const seedRollbackHistory = Effect.gen(function* () {
     Layer.provide(
       Layer.mergeAll(
         ThreadCommandExecutor.layer,
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           restore: ({ targets }) =>
             Effect.sync(() => {
@@ -1127,6 +1128,21 @@ it.layer(layerProjections)("rollback history reads", (it) => {
 
       assert.deepEqual(history.rollbackCounts, [4]);
       assert.deepEqual(history.restored, []);
+    }),
+  );
+
+  it.effect("forgets context usage measured before a rewind to the thread start", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      yield* history.rollback(0);
+
+      const { providerThreads } = yield* history.store.getThreadRecords(history.threadId, [
+        "providerThreads",
+      ]);
+      assert.deepEqual(
+        providerThreads.map((providerThread) => providerThread.contextUsage),
+        [null],
+      );
     }),
   );
 

@@ -29,6 +29,7 @@ import {
 } from "~/scient/providerConnection/ManagedRuntimeUpdateNotification.logic";
 import { resolveServerSelfUpdateCapability } from "~/versionSkew";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
 
 /**
  * An SSH remote this app launches from its own pinned server package. It cannot update itself;
@@ -568,7 +569,7 @@ export function otherUpdateProgressLabel(progress: OtherUpdateProgress): string 
 
 export function otherUpdateVersionLabel(item: OtherUpdateItem): string | null {
   if (item.fromVersion !== null && item.toVersion !== null) {
-    return `${item.fromVersion} → ${item.toVersion}`;
+    return arrowSequence([item.fromVersion, item.toVersion]);
   }
   return item.toVersion ?? item.fromVersion;
 }

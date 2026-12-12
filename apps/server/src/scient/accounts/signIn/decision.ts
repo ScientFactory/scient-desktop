@@ -8,6 +8,9 @@ export const SIGN_IN_TOO_LONG = `Sign-in did not finish after ${MAX_SIGN_IN_STEP
 export const MANAGED_DEVICE_MESSAGE =
   "This organization admits the account only from a managed device: sign in in Microsoft Edge on this computer.";
 export const MANAGED_DEVICE_STEP = "Sign in in Microsoft Edge";
+export const SIGN_IN_PAGE_BROKEN = "The site's sign-in page didn't load. Try again later.";
+export const SIGN_IN_PAGE_BLANK = "The sign-in page didn't load. Open it in the browser.";
+export const SIGN_IN_LOOPED = "The site kept returning to its first step.";
 
 export function decideSignIn(
   page: SignInDetection,
@@ -24,7 +27,7 @@ export function decideSignIn(
     return {
       type: "needs-user",
       kind: undefined,
-      message: "The site's sign-in page didn't load. Try again later.",
+      message: SIGN_IN_PAGE_BROKEN,
     } as const;
   if (!anySiteMatches(sites, page.origin))
     return {
@@ -39,7 +42,7 @@ export function decideSignIn(
       type: "needs-user",
       kind: "other",
       notLoaded: true,
-      message: "The sign-in page didn't load. Open it in the browser.",
+      message: SIGN_IN_PAGE_BLANK,
     } as const;
   if (page.limited)
     return {
@@ -133,6 +136,8 @@ export interface SignInSubmission {
   saved?: true;
   /** The challenge a found code went into: one automatic code per challenge, across resumes. */
   challenge?: string;
+  /** A code from the sources the person turned on, rather than a backup, key or agent's code. */
+  sourced?: true;
   /** Still with the site, unanswered, when Scient stopped: no code is sent after it. */
   unanswered?: true;
 }
@@ -154,7 +159,7 @@ export function decideSignInContinuation(
     } as const;
   // Going round in circles looks like an attack to a site, and has got a browser restricted.
   if (page.username && sameOrigin.filter((entry) => entry.fields.includes("username")).length >= 2)
-    return { type: "failed", message: "The site kept returning to its first step." } as const;
+    return { type: "failed", message: SIGN_IN_LOOPED } as const;
   // A code the site never answered was neither taken nor refused.
   const codes = sameOrigin.filter(
     (entry) => entry.fields.includes("otp") && !entry.found && !entry.unanswered,

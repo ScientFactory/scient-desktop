@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { onTestFinished } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,7 +14,7 @@ import * as Layer from "effect/Layer";
 import * as DesktopConfig from "../../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
-import * as DesktopStartupRecovery from "../../app/DesktopStartupRecovery.ts";
+import { LAST_STARTED_VERSION_FILE } from "./lastStartedVersionFile.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopStartupTiming from "./DesktopStartupTiming.ts";
 
@@ -54,10 +55,7 @@ function launch(home: string, appVersion: string, analytics: "true" | "false") {
     // What startup recovery does once the primary backend is ready, whatever analytics says.
     const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
     NodeFS.mkdirSync(stateDir, { recursive: true });
-    NodeFS.writeFileSync(
-      NodePath.join(stateDir, DesktopStartupRecovery.LAST_STARTED_VERSION_FILE),
-      appVersion,
-    );
+    NodeFS.writeFileSync(NodePath.join(stateDir, LAST_STARTED_VERSION_FILE), appVersion);
     yield* timing.windowShown;
     yield* (yield* timing.workspaceReady({ projectRestored: false }))(undefined);
     yield* (yield* timing.workspaceReady({ projectRestored: false }))(undefined);
@@ -73,7 +71,11 @@ function launch(home: string, appVersion: string, analytics: "true" | "false") {
 }
 
 function temporaryHome(): string {
-  return NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-startup-timing-"));
+  const dir = NodeFS.mkdtempDisposableSync(
+    NodePath.join(NodeOS.tmpdir(), "scient-startup-timing-"),
+  );
+  onTestFinished(() => dir.remove());
+  return dir.path;
 }
 
 describe("DesktopStartupTiming layer", () => {

@@ -22,6 +22,9 @@ native in-place edit keeps the same Drive file ID.
 3. **Plan and apply the edit.** Read just enough structure to identify the
    action and its boundaries. Use the applicable reference for editor requests
    and keep update masks on the specific fields you intend to change.
+   For local helper examples, set `PY` to the `pythonPath` returned by
+   `scient_document_runtime` and `GW` to `<toolsPath>/gw.py`. The helper
+   computes positions and request data. The connector reads and writes the file.
 
    | Task                                 | Reference                                                          |
    | ------------------------------------ | ------------------------------------------------------------------ |

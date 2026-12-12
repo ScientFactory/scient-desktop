@@ -81,7 +81,7 @@ const targetAnswer = "LONG-DROID-COMPLETE: retained cobalt exactly once.";
 const fixtureServices = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "long-droid-portable-" }).pipe(
     Layer.provide(NodeServices.layer),

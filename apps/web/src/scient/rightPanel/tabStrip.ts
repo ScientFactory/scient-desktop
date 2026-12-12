@@ -11,8 +11,8 @@ import { isScientNewTabSurface } from "./surfaces";
  * beside it.
  */
 export const SCIENT_PANEL_TAB_CLASS = [
-  "relative h-7 max-w-40 gap-1 pl-2 text-sm",
-  "not-first:before:pointer-events-none not-first:before:absolute not-first:before:inset-y-1.75 not-first:before:-left-0.75 not-first:before:w-0.5 not-first:before:scale-x-75 not-first:before:rounded-full not-first:before:bg-border/70",
+  "relative h-7 max-w-40 gap-1 ps-2 text-sm",
+  "not-first:before:pointer-events-none not-first:before:absolute not-first:before:inset-y-1.75 not-first:before:-start-0.75 not-first:before:w-0.5 not-first:before:scale-x-75 not-first:before:rounded-full not-first:before:bg-border/70",
   "in-data-[scient-tabstrip]:min-w-19 in-data-[scient-tabstrip]:shrink",
   "in-data-[scient-tabstrip=content]:data-[active-tab=true]:h-8 in-data-[scient-tabstrip=content]:data-[active-tab=true]:self-end in-data-[scient-tabstrip=content]:data-[active-tab=true]:pb-1",
   "in-data-[scient-tabstrip=content]:data-[active-tab=true]:rounded-t-lg in-data-[scient-tabstrip=content]:data-[active-tab=true]:rounded-b-none in-data-[scient-tabstrip=content]:data-[active-tab=true]:bg-background",

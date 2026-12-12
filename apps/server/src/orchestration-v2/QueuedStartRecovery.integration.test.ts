@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -75,11 +76,13 @@ const withQueuedRun = <A, E, R>(
         runEffectWorker: false,
         runtimePolicyLayer: policy,
       });
+      // The body calls the turn start directly, so its forked baseline capture is a child of the
+      // body's fiber. Joining that fiber stops the capture's Git before the workspace is removed.
       return yield* body({
         rejectPreparation: (reject) => {
           rejectPreparation = reject;
         },
-      }).pipe(Effect.provide(layer));
+      }).pipe(Effect.forkChild, Effect.flatMap(Fiber.join), Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

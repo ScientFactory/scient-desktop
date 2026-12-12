@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -196,7 +197,7 @@ const testLayer = Layer.mergeAll(
     settings: { ...DEFAULT_SERVER_SETTINGS, enableProviderUpdateChecks: false },
     runBackgroundWork: false,
   }).pipe(Layer.provide(NodeServices.layer)),
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   ModelManifest.layerTest,
   ProviderLatestVersions.layer,
   McpProviderSessions.layer,

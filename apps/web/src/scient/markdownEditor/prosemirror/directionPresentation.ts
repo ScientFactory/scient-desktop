@@ -15,6 +15,7 @@ import {
   type FixedContentDirection,
   type StrongScriptCounts,
 } from "../../bidi/contentDirection";
+import { currentInterfaceDirection } from "../../bidi/interfaceDirection";
 
 interface DirectionPresentationState {
   readonly direction: FixedContentDirection;
@@ -184,7 +185,8 @@ export function resolveScientMarkdownDocumentDirection(
     blocks.push(counts);
     aggregate = addCounts(aggregate, counts);
   });
-  return resolveStructuredDirectionFromCounts(blocks, aggregate, "ltr");
+  // A document with no letters yet starts on the interface's reading side.
+  return resolveStructuredDirectionFromCounts(blocks, aggregate, currentInterfaceDirection());
 }
 
 export function resolveProseMirrorTableDirection(

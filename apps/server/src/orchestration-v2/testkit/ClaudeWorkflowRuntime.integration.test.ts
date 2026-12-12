@@ -346,7 +346,7 @@ it.live("ingests coordinator-owned workflow members after successful root settle
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           NodeServices.layer,
           NodeCrypto.layer,
           McpProviderSessions.layer,

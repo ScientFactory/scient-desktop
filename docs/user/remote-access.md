@@ -93,11 +93,9 @@ sign out and back in, until you turn it on again. Signing out leaves the
 computer reachable for your account; turn Scient Connect off to stop that.
 Signing in with another account moves the computer to that account.
 
-Your sign-in on a computer lasts a limited time. When it ends, the account
-button at the bottom of the sidebar shows a person icon and asks you to sign in
-again. The computer stays on Scient Connect meanwhile: hold the pointer over the
-button to see its state. Sign in again to use your account pages and approve new
-devices.
+When your sign-in expires, your computer stays linked. In the desktop app,
+hover over the person icon at the bottom of the sidebar to check this
+computer's Scient Connect status. Select the icon to sign in again.
 
 On a server without a screen, run `scient connect` and open the printed link on
 any device to sign in. `scient connect status` checks the connection from that
@@ -219,6 +217,15 @@ address to be learned: **Network access** in the desktop app, or
 You can reorder a learned route, but not remove it; it
 goes away with the route it was learned through, or when the machine stops
 reporting that address.
+
+Routes Scient finds for a machine you added through Scient Connect still sign in
+through Scient Connect, so they stop working if Scient Connect is unreachable. To
+make one independent, choose **Pair directly** on that route while you are
+connected through Scient Connect. The button appears only when the machine runs a
+Scient version that supports it; update the machine if you don't see it. The host
+then lists this device under **Sharing & access** like any paired device, and you
+can revoke it there. Signing out of Scient Connect, or switching accounts, removes
+these routes from the device.
 
 Scient connects over the first route that answers. Away from home, a LAN
 address that does not answer is checked briefly and skipped. It is only tried
@@ -374,6 +381,11 @@ Sharing & access** on the host, or on a headless host with `scient auth session 
 `scient auth session revoke <id>`. A desktop that can still sign in over SSH pairs
 again on its next connect.
 
+If you open the Scient app on the host itself while a server started over SSH uses the
+host's default Scient home, the app stops that server and uses the home, and the SSH
+environment reconnects to the app's server. This interrupts work running on that server. A
+server from a newer Scient version is left running, and the app explains how to stop it.
+
 For Antigravity's Google callback on a remote host, see
 [remote sign-in](./providers-antigravity.md#sign-in-from-another-device).
 
@@ -521,15 +533,9 @@ Link two machines, such as your laptop and a VPS, and agents on one can work on
 the other: launch, message, wait on and stop its threads, answer their
 questions, and manage its queues, projects and scheduled tasks.
 
-Linked environments is a beta. Turn it on for both machines in **Settings →
-Labs**; on mobile, **Settings → Labs** lists each connected machine. On a
-headless server, open its address in a browser and pair to reach its **Settings
-→ Labs**, or add `"linkedEnvironmentsEnabled": true` to `settings.json` in its
-`userdata` directory, such as `~/.t3/userdata/settings.json`; a running server
-picks it up. While it is
-off on either machine, agents start nothing over a link between them. A task
-already running on the other machine still finishes, and if that machine has it
-off, its result arrives once it is back on.
+Update both machines first: older versions refuse links unless **Settings →
+Labs → Linked environments** is on there. An organization can turn linked
+environments off with a [managed policy](./managed-policy.md#other-capabilities).
 
 On the machine you will work from, open **Settings → Environments → Linked environments**,
 choose **Link**, and pick the other machine or enter its address. The list
@@ -674,9 +680,19 @@ You can also tell the agent to move it, for example "I need to wrap up, move thi
 
 If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
 
-The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Nothing is deleted here, so files that do not move stay on this machine. Untracked files excluded by Git ignore rules stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Files outside Git stay on the source machine. The project's other Git repositories do not move: the move is refused while they have uncommitted changes, and their commits reach the other machine only if you push them. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree. An empty repository needs its first commit before moving. Both machines need a Scient version that supports thread moves.
+The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
 
-If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Repositories with Git LFS files stay on the source machine.
+If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A thread whose folder is not a Git repository with at least one commit cannot move.
+
+Update Scient on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
+
+Git LFS files arrive as pointers. To download their contents, the other machine needs Git LFS installed and a trusted LFS endpoint. If the agent cannot verify the endpoint, it will ask you to confirm it before downloading.
+
+Let subagents finish or stop them before moving. Their threads stay on the original machine. The conversation brings their tasks and last reports, with shorter summaries for older tasks when space is limited.
+
+If a subagent’s separate checkout has only pushed commits that the thread’s branch lacks, the report gives the remote commit. Unpushed work travels as a branch named `t3code/moved/…`. Its last commit includes any uncommitted changes. If the staged version differed, the preceding commit preserves it. These branches travel with the thread on later moves. The report lists work left behind, for example when a checkout contains unpushed LFS files or the bundle would exceed 50 MB.
+
+If the other machine has one of these subagent branches checked out at a different commit, the move is refused. Switch that worktree to another branch before you try again.
 
 Over a link with less than full access, the thread arrives limited the way that link's delegated work is: it runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open the thread there and choose **Make it a normal thread**.
 

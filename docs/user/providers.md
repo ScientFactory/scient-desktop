@@ -158,9 +158,13 @@ directly when the provider has one sign-in method that only needs a browser page
 (Codex's ChatGPT browser sign-in, Cursor, and Antigravity's Google account). The row shows
 **Starting** and then **Signing in**; select it for the details. A provider that asks you to choose
 a method, or shows a code or a pairing, opens its setup card instead, as does a flow that turns out
-to need something from you. When the provider may run on another computer, which is the case for
-every environment except the desktop app's own, the card opens too, so you can paste the sign-in's
-return address there.
+to need something from you, such as Antigravity's code from Google. While a sign-in waits for a code,
+the row shows **Enter code** or **Show code** in place of **Signing in**. When the provider may run on
+another computer, which is the case for every environment except the desktop app's own, the card
+opens too, so you can paste the sign-in's return address there.
+
+If you close the setup card or the model picker while a sign-in you started waits for a code, a
+notice says so, and **Enter code** or **Show code** opens the provider's setup card again.
 
 Scient opens a provider's sign-in page once, on the device where you started sign-in, even if you
 close the setup card, reload the window or briefly lose the connection while the provider starts.

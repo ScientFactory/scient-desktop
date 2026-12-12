@@ -41,6 +41,7 @@ it("refuses to stash a queued message being edited and leaves the edit alone", a
   const input = {
     isEditingQueuedMessage: true,
     environmentId,
+    linkedEnvironments: new Map(),
     composerDraftTarget: target,
     promptRef,
     readAttachmentDraft: () => ({ images: [], files: [] }),

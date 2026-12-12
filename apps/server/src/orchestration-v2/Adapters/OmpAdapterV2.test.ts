@@ -73,7 +73,7 @@ const TestLayer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
   Layer.succeed(HostProcess.Platform, "darwin"),
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-v2-" }).pipe(
     Layer.provide(NodeServices.layer),
@@ -1192,16 +1192,58 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     {
       caseTitle: "names a failure by the most specific kind Scient Agent reports",
       kinds: ["transient", "auth-failed"],
+      status: 401,
       expectedCode: "auth-failed",
+      signedOutAccount: "test",
     },
     {
       caseTitle: "names a failure by its HTTP status when an older agent sends no kinds",
       kinds: undefined,
+      status: 401,
       expectedCode: "http_401",
+      signedOutAccount: undefined,
     },
-  ])("$caseTitle", ({ kinds, expectedCode }) =>
+    {
+      caseTitle: "offers Reconnect for an expired sign-in whatever its status",
+      kinds: ["oauth-expiry", "auth-failed"],
+      status: 403,
+      expectedCode: "oauth-expiry",
+      signedOutAccount: "test",
+    },
+    {
+      caseTitle: "keeps the account signed in when a refusal is a 403, which a sign-in cannot fix",
+      kinds: ["auth-failed"],
+      status: 403,
+      expectedCode: "auth-failed",
+      signedOutAccount: undefined,
+    },
+    {
+      caseTitle: "offers Reconnect for a sign-in refusal that carries no status",
+      kinds: ["auth-failed"],
+      status: undefined,
+      errorMessage: "invalid API key",
+      expectedCode: "auth-failed",
+      signedOutAccount: "test",
+    },
+    {
+      caseTitle: "keeps the account signed in when an in-stream refusal without status is a 403",
+      kinds: ["auth-failed"],
+      status: undefined,
+      errorMessage: "403 Forbidden: request not allowed",
+      expectedCode: "auth-failed",
+      signedOutAccount: undefined,
+    },
+    {
+      caseTitle: "keeps the account signed in when its plan or organization refuses the model",
+      kinds: ["account-policy", "auth-failed", "content-blocked"],
+      status: 403,
+      expectedCode: "account-policy",
+      signedOutAccount: undefined,
+    },
+  ])("$caseTitle", ({ kinds, status, errorMessage, expectedCode, signedOutAccount }) =>
     Effect.scoped(
       Effect.gen(function* () {
+        const message = errorMessage ?? `${status} invalid API key`;
         const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
         const h = yield* harness(false, {
           makeProcess: peer.makeProcess,
@@ -1213,8 +1255,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           role: "assistant",
           content: [],
           stopReason: "error",
-          errorStatus: 401,
-          errorMessage: "401 invalid API key",
+          ...(status === undefined ? {} : { errorStatus: status }),
+          errorMessage: message,
         };
         yield* peer.emit([
           { type: "agent_start" },
@@ -1227,8 +1269,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
             status: "error",
             sessionSettled: true,
             error: {
-              message: "401 invalid API key",
-              httpStatus: 401,
+              message,
+              ...(status === undefined ? {} : { httpStatus: status }),
               retryable: false,
               ...(kinds === undefined ? {} : { kinds }),
             },
@@ -1238,7 +1280,47 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
         assert.equal(terminal.failure?.class, "provider_error");
         assert.equal(terminal.failure?.code, expectedCode);
-        assert.equal(terminal.failure?.httpStatus, 401);
+        assert.equal(terminal.failure?.httpStatus, status);
+        // A later model change passes through the same inbox after all turn-end account events.
+        peer.state.model = { provider: "test", id: "after-failure" };
+        yield* peer.emit([{ type: "model_changed" }]);
+        yield* h.takeUntil(
+          (event) =>
+            event.type === "provider_session.updated" &&
+            event.providerSession.model === "test/after-failure",
+        );
+        const invalidated = h.recorded.filter(
+          (event) => event.type === "authentication.invalidated",
+        );
+        assert.deepEqual(
+          invalidated.map((event) => event.account),
+          signedOutAccount === undefined ? [] : [signedOutAccount],
+        );
+        for (const event of invalidated)
+          assert.isAbove(h.recorded.indexOf(event), h.recorded.indexOf(terminal));
+      }),
+    ),
+  );
+
+  it.effect("reports a model account's sign-in as working after a turn on it succeeds", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        const h = yield* harness(false, {
+          makeProcess: peer.makeProcess,
+          target: scientAgentTarget,
+        });
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.finish();
+        const verified = yield* h.takeUntil((event) => event.type === "authentication.verified");
+        assert.deepEqual(verified, {
+          type: "authentication.verified",
+          driver: scientAgentTarget.driverKind,
+          account: "test",
+        });
+        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+        assert.equal(terminal.status, "completed");
       }),
     ),
   );
@@ -1502,8 +1584,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           assert.deepEqual(h.retries[0]?.retry, { attempt: 1, maxAttempts: 2, retryDelayMs: 100 });
         if ("error" in scenario) {
           const failure = h.terminal[0]?.failure;
-          assert.include(failure?.message ?? "", scenario.error);
-          if (scenario.name !== "auth-401") assert.equal(failure?.message, scenario.error);
+          if (scenario.name === "auth-401") assert.include(failure?.message ?? "", scenario.error);
+          else assert.equal(failure?.message, scenario.error);
           assert.equal(
             failure?.class,
             scenario.name === "retry-exhausted" ? "usage_limit" : "provider_error",
@@ -2614,6 +2696,51 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
+  it.effect.each(
+    ([["capture@openai-curated-remote"], []] as const).map((plugins) => ({
+      caseTitle: `hands the agent this session's ${plugins.length} online-catalog Codex plugins`,
+      plugins,
+    })),
+  )("$caseTitle", ({ plugins }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`codex-remote-plugins-${plugins.length}`);
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        let launch: Parameters<typeof peer.makeProcess>[0] | undefined;
+        yield* harness(false, {
+          threadId,
+          // A list Scient itself was started with never reaches the agent in place of the session's.
+          environment: {
+            PATH: "/usr/bin",
+            SCIENT_AGENT_CODEX_REMOTE_PLUGINS: '["stale@openai-curated-remote"]',
+          },
+          prepareOpen: (input) =>
+            mcpSessions.set({
+              environmentId: EnvironmentId.make("codex-plugins-environment"),
+              threadId,
+              providerSessionId: "codex-plugins-session",
+              providerInstanceId: input.modelSelection.instanceId,
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: "Bearer synthetic-codex-plugins-token",
+              capabilities: new Set(["orchestration"]),
+              connectors: [],
+              ...(plugins.length ? { codexRemotePlugins: plugins } : {}),
+            }),
+          makeProcess: (options) => {
+            launch = options;
+            return peer.makeProcess(options);
+          },
+        });
+        assert.equal(
+          launch?.env?.SCIENT_AGENT_CODEX_REMOTE_PLUGINS,
+          plugins.length ? '["capture@openai-curated-remote"]' : undefined,
+        );
+      }),
+    ),
+  );
+
   it.effect("lists the thread's folders in OMP's prompt and refreshes them on a later turn", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -3672,10 +3799,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           ])
             assert.equal(encoded.includes(secret), false);
           yield* h.peer.finish();
-          assert.equal(
-            (yield* h.takeUntil((event) => event.type === "turn.terminal")).type,
-            "turn.terminal",
-          );
+          yield* h.takeUntil((event) => event.type === "turn.terminal");
         }),
       ),
   );
@@ -3998,33 +4122,30 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
               event.type === "provider_turn.updated" &&
               event.providerTurn.tokenUsage?.usedTokens === 65,
           );
-          assert.isTrue(usage.type === "provider_turn.updated");
-          if (usage.type === "provider_turn.updated")
-            assert.include(usage.providerTurn.tokenUsage, {
-              maxTokens: 200_000,
-              inputTokens: 60,
-              cachedInputTokens: 20,
-              outputTokens: 5,
-            });
+          if (usage.type !== "provider_turn.updated")
+            return yield* Effect.die("Missing turn usage");
+          assert.include(usage.providerTurn.tokenUsage, {
+            maxTokens: 200_000,
+            inputTokens: 60,
+            cachedInputTokens: 20,
+            outputTokens: 5,
+          });
           yield* peer.finish();
           yield* h.takeUntil((event) => event.type === "turn.terminal");
           const thread = h.recorded.findLast((event) => event.type === "provider_thread.updated");
-          assert.isTrue(thread?.type === "provider_thread.updated");
-          if (thread?.type === "provider_thread.updated")
-            assert.deepEqual(thread.providerThread.contextUsage?.cost, {
-              amount: 1.25,
-              currency: "USD",
-            });
+          assert.deepEqual(thread?.providerThread.contextUsage?.cost, {
+            amount: 1.25,
+            currency: "USD",
+          });
           cost = 1.5;
           yield* peer.emit([
             { type: "cache_warming_end", usage: { input: 1000, cost: { total: 0.25 } } },
           ]);
-          const warmed = yield* h.takeUntil(
+          yield* h.takeUntil(
             (event) =>
               event.type === "provider_thread.updated" &&
               event.providerThread.contextUsage?.cost?.amount === 1.5,
           );
-          assert.isTrue(warmed.type === "provider_thread.updated");
           assert.isFalse(peer.state.frames.some((frame) => frame.type === "set_cache_warming"));
           assert.equal(h.recorded.filter((event) => event.type === "turn.terminal").length, 1);
         }),
@@ -4064,8 +4185,8 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
           stopped({ tier: "short", touchedAt: stoppedAt - 60_000, ttlMs: 300_000 }),
         ]);
         const marked = yield* h.takeUntil(recorded);
-        assert.isTrue(marked.type === "provider_thread.updated");
-        if (marked.type !== "provider_thread.updated") return;
+        if (marked.type !== "provider_thread.updated")
+          return yield* Effect.die("Missing cache warming update");
         assert.isTrue(marked.sessionScoped);
         // Delivery was delayed; persistence must retain the agent's earlier stop time.
         assert.deepEqual(marked.providerThread.promptCacheWarmingStopped, {
@@ -4221,14 +4342,13 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
         yield* peer.finish();
         yield* h.takeUntil((event) => event.type === "turn.terminal");
         yield* peer.emit([{ type: "auto_retry_end", success: true, attempt: 2 }]);
-        const recovered = yield* h.takeUntil(
+        yield* h.takeUntil(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.type === "error" &&
             event.turnItem.retry?.attempt === 2 &&
             event.turnItem.status === "completed",
         );
-        assert.isTrue(recovered.type === "turn_item.updated");
         const items = h.recorded.flatMap((event) =>
           event.type === "turn_item.updated" ? [event.turnItem] : [],
         );

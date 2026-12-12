@@ -320,3 +320,22 @@ Use `Ctrl+Shift+1/2/3/4` (`Cmd+Shift+1/2/3/4` on macOS) for the past
 24 hours, 7 days, 30 days, or 90 days. Period shortcuts do nothing on Limits.
 Press `Escape` to return to the previous page. Customize these shortcuts in
 **Settings → Shortcuts**.
+
+## Automatically use expiring resets
+
+Scient tries to use a banked reset about two minutes before it expires. This is on by
+default. To turn it off, open **Settings → Providers → Usage providers** and switch off
+**Automatically use expiring resets**. Each environment has its own switch. If you use the
+same account on several machines, turn it off on each one to stop automatic use everywhere.
+You can still use a reset yourself. During the last two minutes of a Claude grant, manual
+and automatic attempts share one request ID so they use at most one reset from that grant.
+
+The server must be awake, running and online. It can work while locked or with Usage closed.
+The setting shows scheduled attempts and recent results. If a response is lost, Scient can
+retry the same credit with the same request ID. **Reset unconfirmed** means the provider
+may already have applied it. Check your limits before using another reset.
+
+This works with Codex, Codex accounts on CLIProxyAPI hubs and supported Claude Code sign-ins
+with Usage access. Claude resets are unavailable on macOS servers. Scient needs a specific
+credit and expiration time. It never buys usage. The provider decides whether a reset can be
+used, even if a regular refill is close. A Codex reset can change the next refill time.

@@ -62,6 +62,33 @@ export interface Typed {
   refusedBack?: boolean;
 }
 
+/** A code Scient typed in the person's tab, where it typed it, and what its clear must show. */
+export interface HeldCode {
+  readonly origin: string;
+  readonly selector: string;
+  readonly expected: string;
+  readonly instance?: string;
+  readonly document?: number;
+  readonly absent: true;
+  readonly gone?: true;
+}
+
+/**
+ * The person's tab after Scient typed codes in it, while the browser keeps a place in its history
+ * private for them: the codes, and who to hand the tab to. In memory, until the tab closes or the
+ * browser shows no place left.
+ */
+export interface PrivateHistory {
+  readonly invocation: Invocation;
+  readonly accountId: AccountId;
+  readonly accountName: string;
+  readonly codes: Array<HeldCode>;
+  /** A place a code went in wasn't marked: the browser is to keep every page private. */
+  unsure: boolean;
+  /** A proof, or the hold it started, runs now. */
+  holding: boolean;
+}
+
 /**
  * Notes a page an attempt looked at. The site refused the person's password only when a new page
  * load on that origin, its answer, shows the form again with no check in the way: the same page
@@ -98,8 +125,18 @@ export class SignInAttempts extends Context.Service<
     readonly codeWaits: Map<string, Set<string>>;
     /** Messages and digits that went into a page, until when they stay used. */
     readonly usedCodes: Map<string, number>;
-    /** By site: senders whose code the site accepted, so a code from them can go in by itself. */
-    readonly codeSenders: Map<string, Set<string>>;
+    /**
+     * By row: the tab a person's failed sign-in left open, and the origin it ended on; closed by
+     * their next press there while it still shows that origin.
+     */
+    readonly keptFailures: Map<
+      string,
+      { readonly invocation: Invocation; readonly tabId: PreviewTabId; readonly origin: string }
+    >;
+    /** By tab: the person's tabs whose history may still show a code Scient typed. */
+    readonly privateHistory: Map<PreviewTabId, PrivateHistory>;
+    /** By account: when its sign-in attempts of the last hour began. */
+    readonly attemptTimes: Map<string, Array<number>>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
     readonly exclusive: <A, E, R>(
       key: string,
@@ -116,14 +153,20 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
   const typed = new Map<string, Typed>();
   const codeWaits = new Map<string, Set<string>>();
   const usedCodes = new Map<string, number>();
-  const codeSenders = new Map<string, Set<string>>();
+  const keptFailures = new Map<
+    string,
+    { invocation: Invocation; tabId: PreviewTabId; origin: string }
+  >();
+  const attemptTimes = new Map<string, Array<number>>();
   const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
   return SignInAttempts.of({
     pending,
     typed,
     codeWaits,
     usedCodes,
-    codeSenders,
+    keptFailures,
+    privateHistory: new Map(),
+    attemptTimes,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,
       effect: Effect.Effect<A, E, R>,
@@ -147,6 +190,27 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
   });
 }
 
+const HOUR_MS = 3_600_000;
+
+/**
+ * Counts an attempt on `accountId` at `now`: its attempts in the last hour, this one included.
+ * `counted: false` reads the count for a stop that sent nothing, without adding to it.
+ */
+export function noteAttempt(
+  attempts: Pick<SignInAttempts["Service"], "attemptTimes">,
+  accountId: string,
+  now: number,
+  counted = true,
+): number {
+  for (const [id, times] of attempts.attemptTimes)
+    if (times.every((at) => now - at >= HOUR_MS)) attempts.attemptTimes.delete(id);
+  const recent = (attempts.attemptTimes.get(accountId) ?? []).filter((at) => now - at < HOUR_MS);
+  if (counted) recent.push(now);
+  if (recent.length > 0) attempts.attemptTimes.set(accountId, recent);
+  else attempts.attemptTimes.delete(accountId);
+  return recent.length;
+}
+
 export const layer = Layer.effect(
   SignInAttempts,
   Effect.gen(function* () {
@@ -155,6 +219,7 @@ export const layer = Layer.effect(
       Effect.sync(() => {
         attempts.typed.clear();
         attempts.pending.clear();
+        attempts.privateHistory.clear();
       }),
     );
     return attempts;

@@ -163,6 +163,16 @@ export interface ConnectorRuntimeShape {
     readonly removed?: ReadonlyArray<RemovedConnectorSummary>;
     readonly diagnostics: ReadonlyArray<ExtensionsDiagnostic>;
   }>;
+  /**
+   * Connectors as stored, without what `list` adds (local manifests, Accounts key names, Source
+   * Control follow-up). It never waits on Accounts or another service, so Accounts itself and
+   * readers needing only identity, source and status use it.
+   */
+  readonly listStored: () => Effect.Effect<{
+    readonly revision: number;
+    readonly connectors: ReadonlyArray<ConnectorSummary>;
+    readonly diagnostics: ReadonlyArray<ExtensionsDiagnostic>;
+  }>;
   /** Emits after every committed change to connectors (availability included). */
   readonly changes: Stream.Stream<ExtensionsChangedEvent>;
   /** `changedBy`: who added a local connector, shown on its page; the page's own add is "you". */
@@ -209,6 +219,17 @@ export interface ConnectorRuntimeShape {
     ConnectorTestResult & { readonly calls?: CheckResult["calls"] },
     ExtensionsError
   >;
+  /**
+   * Scient's own read of a connected mailbox for sign-in codes, which the person allowed for it in
+   * Accounts: one tool call, whatever agents may use, made only when the connector lists the tool.
+   * The answer's text, `missing-tool` when it doesn't list it, or nothing when it failed. The text
+   * goes to the code reader only, never to an agent or a log.
+   */
+  readonly callForCodes?: (input: {
+    readonly connectorId: ConnectorId;
+    readonly tool: string;
+    readonly arguments: Readonly<Record<string, unknown>>;
+  }) => Effect.Effect<{ readonly text: string } | "missing-tool" | undefined>;
   /** Reads a bundle file or folder on this computer for the add form. */
   readonly inspectLocal: (
     input: LocalBundleInspectInput,

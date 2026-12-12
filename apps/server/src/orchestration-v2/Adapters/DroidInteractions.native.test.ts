@@ -33,7 +33,7 @@ const decodeSettings = Schema.decodeEffect(DroidSettings);
 const fixtureServices = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-droid-interactions-" }).pipe(
     Layer.provide(NodeServices.layer),

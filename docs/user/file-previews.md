@@ -2,9 +2,14 @@
 
 File previews let you inspect the project's documents, data, code, figures, and
 other outputs without leaving Scient. Files linked in chat open inside Scient
-first. Project files keep their editable Files-panel behavior. Files elsewhere
-in the connected environment open in a read-only side panel or, for HTML, the
-integrated browser.
+first. You can edit an existing text file in another folder directly in Files.
+Changes save to the original file on the connected computer. Its folder stays
+outside the project. HTML links open in the integrated browser.
+
+A connection limited to project writes can only view files elsewhere. Protected
+files, symbolic links to files and files the computer won't let
+you write also open read-only. You can still select text in a Markdown document
+and choose **Ask in chat**.
 
 ## Inspect a dataset
 

@@ -10,6 +10,12 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+// SCIENT-FORK:START — a completed sign-in counts in the credential analytics.
+import * as Option from "effect/Option";
+
+import { CredentialAnalytics } from "../telemetry/CredentialAnalytics.ts";
+import { sourceControlCredential } from "../telemetry/SourceControlCredentials.ts";
+// SCIENT-FORK:END
 
 import * as SourceControlBuiltInDrivers from "./builtInDrivers.ts";
 
@@ -34,6 +40,9 @@ export class SourceControlSignIn extends Context.Service<
 
 const make = Effect.gen(function* () {
   const drivers = yield* SourceControlBuiltInDrivers.SourceControlDrivers;
+  // SCIENT-FORK:START — a completed sign-in counts in the credential analytics.
+  const credentials = Option.getOrUndefined(yield* Effect.serviceOption(CredentialAnalytics));
+  // SCIENT-FORK:END
 
   const signInFor = Effect.fn("SourceControlSignIn.signInFor")(function* (
     input: SourceControlSignInInput,
@@ -56,7 +65,12 @@ const make = Effect.gen(function* () {
       return yield* (yield* signInFor(input)).start(input.host);
     }),
     wait: Effect.fn("SourceControlSignIn.wait")(function* (input) {
-      return yield* (yield* signInFor(input)).wait(input.host);
+      const result = yield* (yield* signInFor(input)).wait(input.host);
+      // SCIENT-FORK:START — a completed sign-in counts in the credential analytics.
+      if (credentials !== undefined)
+        yield* credentials.signedIn(sourceControlCredential(input.provider, input.host), "person");
+      // SCIENT-FORK:END
+      return result;
     }),
     cancel: Effect.fn("SourceControlSignIn.cancel")(function* (input) {
       return yield* (yield* signInFor(input)).cancel(input.host);

@@ -1,3 +1,5 @@
+import { cn } from "~/lib/utils";
+import { VoiceWaveform } from "~/components/chat/VoiceInputPill";
 import { isElectron } from "~/env";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -10,13 +12,18 @@ import {
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
-import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
+import {
+  useEnvironmentSpeechInput,
+  type VoiceInputPersistentDraft,
+} from "./useEnvironmentSpeechInput";
 
 /** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
+  readonly label?: string | null | undefined;
+  readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
   readonly text: string;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
@@ -32,6 +39,8 @@ export function useTextFieldSpeech(input: {
     environmentId: input.environmentId,
     projectId: input.projectId,
     ownerKey: input.ownerKey,
+    label: input.label,
+    persistentDraft: input.persistentDraft,
     disabled: input.disabled || isElectron,
     offerSetup: false,
     readDraft: () => {
@@ -46,7 +55,7 @@ export function useTextFieldSpeech(input: {
       latest.current.onTextChange(text);
       window.requestAnimationFrame(() => {
         const field = latest.current.textareaRef.current;
-        if (!field) return;
+        if (!field || !field.isConnected) return;
         field.focus({ preventScroll: true });
         field.setSelectionRange(selection.start, selection.end);
       });
@@ -133,4 +142,48 @@ export function SpeechTextField({
   children: (speech: TextFieldSpeech) => ReactNode;
 }) {
   return children(useTextFieldSpeech(input));
+}
+
+export function TextFieldDictationCover({
+  speech,
+  inset = "field",
+  children,
+}: {
+  speech: TextFieldSpeech | undefined;
+  /** `field` lines the bars up with a Textarea's text; `flush` with a bare, unpadded textarea. */
+  inset?: "field" | "flush";
+  children: ReactNode;
+}) {
+  const phase = speech?.state.phase;
+  const hadText = speech?.draftHadText === true;
+  const covers =
+    !hadText && (phase === "recording" || phase === "transcribing" || phase === "post-processing");
+  const levelFloats =
+    inset === "field" && hadText && (phase === "recording" || phase === "transcribing");
+  return (
+    <div
+      className={cn(
+        "relative",
+        covers &&
+          "[&_textarea]:text-transparent [&_textarea]:caret-transparent [&_textarea]:placeholder:text-transparent",
+      )}
+    >
+      {children}
+      {speech && covers ? (
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-0 flex items-center",
+            inset === "field" ? "px-3" : "px-1",
+          )}
+        >
+          <VoiceWaveform level={speech.level} />
+        </div>
+      ) : null}
+      {speech && levelFloats ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-1 flex justify-center">
+          <VoiceWaveform level={speech.level} />
+        </div>
+      ) : null}
+    </div>
+  );
 }

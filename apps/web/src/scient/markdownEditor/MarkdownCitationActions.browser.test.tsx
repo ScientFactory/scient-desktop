@@ -168,7 +168,7 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     expect(_fixture.controller.createSaveIntent()).toBeNull();
     expect(onUserSourceChange).not.toHaveBeenCalled();
     const addToChat = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.trim() === "Add to chat",
+      (button) => button.firstChild?.textContent?.trim() === "Add to chat",
     );
     expect(addToChat).toBeDefined();
     await act(() => addToChat!.click());

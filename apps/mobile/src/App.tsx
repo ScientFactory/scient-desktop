@@ -5,7 +5,7 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -26,6 +26,8 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
 import * as Dialog from "./components/ui/Dialog";
+import { useAuth } from "@clerk/expo";
+import { environmentCatalog } from "./connection/catalog";
 import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { installShowcaseCapture } from "./features/showcase/ShowcaseCaptureCoordinator";
@@ -52,8 +54,6 @@ import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./
 import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
-import { environmentCatalog } from "./connection/catalog";
-import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
 import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
@@ -83,6 +83,9 @@ import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
+// SCIENT-FORK:START — Scient Accounts: texted codes are counted across every known server.
+import { TextedCodeSteps } from "./features/threads/TextedCodeSteps";
+// SCIENT-FORK:END
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
@@ -109,6 +112,7 @@ import {
   flushRootNavigationQueue,
   linkToRootPath,
   rootNavigationRef,
+  whenRootNavigationReady,
 } from "./lib/rootNavigation";
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
@@ -122,9 +126,7 @@ if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();
 }
 
-void SplashScreen.preventAutoHideAsync().catch(() => {});
 void hydrateWorkspaceSelections();
-prewarmDpopProofKeyPair();
 
 const linkingConfig = {
   initialRouteName: "Home",
@@ -228,10 +230,6 @@ function installForegroundReturns(): () => void {
 }
 
 const appServiceDisposers = [
-  // Building the connection runtime connects every saved environment. Starting here rather than at
-  // the first screen read lets the handshakes, several round trips on a slow network, overlap the
-  // first render instead of following it.
-  appAtomRegistry.mount(environmentCatalog.catalogValueAtom),
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
   subscribeComposerDraftModelReconciliation({
@@ -260,7 +258,36 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
 // read, or a list that does not lay out, from holding the splash screen.
 const SPLASH_WAIT_MS = 1_500;
 
-function SplashScreenCoordinator() {
+function ConnectLaunch() {
+  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const empty = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
+    catalog.isReady ? catalog.entries.size === 0 : undefined,
+  );
+  const pending = !isSignedIn && (empty === undefined || (empty && !isLoaded));
+  const decided = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Choose the first route once, even when account restoration outlasts the native splash.
+  useLayoutEffect(() => {
+    if (decided.current || pending) return;
+    decided.current = true;
+    if (!empty || isSignedIn) return;
+    whenRootNavigationReady(() => {
+      // A notification or link already chose its own destination.
+      const routes = rootNavigationRef.getRootState()?.routes;
+      if (routes?.length === 1 && routes[0]?.name === "Home") {
+        rootNavigationRef.navigate("Welcome");
+      }
+    });
+  }, [pending, empty, isSignedIn]);
+
+  return <SplashScreenCoordinator welcomePending={pending} />;
+}
+
+function SplashScreenCoordinator({
+  welcomePending = false,
+}: {
+  readonly welcomePending?: boolean;
+}) {
   const { isReady } = useAppearancePreferences();
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
@@ -283,11 +310,11 @@ function SplashScreenCoordinator() {
       homeRowsPending: homeRowsPending || launchSplashHomeRowsPending(),
       waitEnded,
     });
-    if (!canHide || hidden.current) return;
+    if (!canHide || hidden.current || (welcomePending && !waitEnded)) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded]);
+  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomePending]);
 
   return null;
 }
@@ -333,10 +360,13 @@ function AppContent() {
 
   return (
     <>
-      <SplashScreenCoordinator />
+      {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />
+      {/* SCIENT-FORK:START — Scient Accounts: texted codes are counted across every known server. */}
+      <TextedCodeSteps />
+      {/* SCIENT-FORK:END */}
       <GestureHandlerRootView
         className="flex-1"
         onTouchStartCapture={perfProbe?.touchStart}

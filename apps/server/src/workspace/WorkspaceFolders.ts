@@ -79,11 +79,22 @@ export class WorkspaceFolders extends Context.Service<
 >()("t3/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
+const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => {
-  const trimmed = name.trimStart();
-  const end = splitsSurrogatePair(trimmed, FOLDER_NAME_MAX) ? FOLDER_NAME_MAX - 1 : FOLDER_NAME_MAX;
+  const trimmed = name.trim();
+  if (trimmed.length <= FOLDER_NAME_MAX) return trimmed;
+  // Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
+  let end = 0;
+  for (const { segment } of nameGraphemes.segment(trimmed)) {
+    if (end + segment.length > FOLDER_NAME_MAX) break;
+    end += segment.length;
+  }
+  if (end === 0) {
+    // A single cluster past the limit (possible on NTFS) still needs a non-empty bounded name.
+    end = splitsSurrogatePair(trimmed, FOLDER_NAME_MAX) ? FOLDER_NAME_MAX - 1 : FOLDER_NAME_MAX;
+  }
   return trimmed.slice(0, end).trimEnd();
 };
 const CODE_WORKSPACE_EXTENSION = ".code-workspace";
@@ -268,9 +279,13 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   }
   // A worktree of another repository is that repository's, so only folders with their own
   // history are offered. A plain child is looked into once: wrappers keep repositories under
-  // folders such as `src` or `packages`.
+  // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
+  const isMixProject = names.includes("mix.exs");
   const children = yield* Effect.forEach(
-    names.filter((name) => !name.startsWith(".") && name !== "node_modules"),
+    names.filter(
+      (name) =>
+        !name.startsWith(".") && name !== "node_modules" && !(isMixProject && name === "deps"),
+    ),
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {

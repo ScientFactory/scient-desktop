@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -16,13 +17,14 @@ const FULL = false;
 const harness = Effect.gen(function* () {
   const scope = yield* Scope.Scope;
   const preparations = makeSharedSshPreparation<string>(scope, () => "still preparing");
+  const starts = yield* Queue.unbounded<number>();
   let runs = 0;
-  const job = (outcome: Effect.Effect<void, string>) =>
-    Effect.suspend(() => {
-      runs += 1;
-      return outcome;
-    });
-  return { await: preparations.await, job, runs: () => runs };
+  const job = Effect.fn("test.prepareHost")(function* (outcome: Effect.Effect<void, string>) {
+    runs += 1;
+    yield* Queue.offer(starts, runs);
+    yield* outcome;
+  });
+  return { await: preparations.await, job, started: Queue.take(starts), runs: () => runs };
 });
 
 const failAfter = (duration: Duration.Input, error: string) =>
@@ -35,7 +37,7 @@ describe("shared SSH preparation", () => {
       const caller = yield* Effect.forkChild(
         prep.await(KEY, prep.job(failAfter("30 seconds", "disk full")), FULL),
       );
-      yield* Effect.yieldNow;
+      yield* prep.started;
       yield* Fiber.interrupt(caller);
       yield* TestClock.adjust("30 seconds");
       assert.equal(
@@ -56,6 +58,7 @@ describe("shared SSH preparation", () => {
           { concurrency: "unbounded" },
         ),
       );
+      yield* prep.started;
       yield* TestClock.adjust("2 seconds");
       assert.deepEqual(yield* Fiber.join(callers), ["refused", "refused", "refused"]);
       assert.equal(prep.runs(), 1);
@@ -64,7 +67,7 @@ describe("shared SSH preparation", () => {
       const next = yield* Effect.forkChild(
         prep.await(KEY, prep.job(Effect.sleep("5 seconds")), BOUNDED),
       );
-      yield* Effect.yieldNow;
+      yield* prep.started;
       const joiner = yield* Effect.forkChild(prep.await(KEY, prep.job(Effect.void), BOUNDED));
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(next);

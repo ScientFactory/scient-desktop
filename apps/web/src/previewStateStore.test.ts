@@ -18,6 +18,7 @@ import {
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
   setActivePreviewTab,
+  whenPreviewTabClosed,
 } from "./previewStateStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -85,6 +86,33 @@ describe("previewStateStore (single-tab)", () => {
     });
   });
 
+  it("failed events update Back/Forward, keeping them when an older server omits them", () => {
+    applyPreviewServerSnapshot(ref, makeSnapshot({ canGoBack: true }));
+    const failure = {
+      type: "failed",
+      threadId: "thread-1",
+      tabId: "tab_a",
+      url: "http://localhost:5173/",
+      title: "",
+      code: -2,
+      description: "Page crashed",
+    } as const;
+
+    applyPreviewServerEvent(ref, { ...failure, createdAt: "2026-01-01T00:00:01.000Z" });
+    expect(readThreadPreviewState(ref).sessions.tab_a?.canGoBack).toBe(true);
+
+    applyPreviewServerEvent(ref, {
+      ...failure,
+      createdAt: "2026-01-01T00:00:02.000Z",
+      canGoBack: false,
+      canGoForward: true,
+    });
+    expect(readThreadPreviewState(ref).sessions.tab_a).toMatchObject({
+      canGoBack: false,
+      canGoForward: true,
+    });
+  });
+
   it("optimistically removes a session before the server close event arrives", () => {
     const first = makeSnapshot({ tabId: "tab_a" });
     const second = makeSnapshot({
@@ -101,6 +129,22 @@ describe("previewStateStore (single-tab)", () => {
     expect(state.activeTabId).toBe(first.tabId);
     expect(state.snapshot?.tabId).toBe(first.tabId);
   });
+
+  // SCIENT-FORK:START — a closed tab's sign-in form is forgotten (accounts autofill)
+  it("tells of a tab's close once, and only of a tab it saw open", () => {
+    const closed: string[] = [];
+    const early = whenPreviewTabClosed(ref, "tab_b", () => closed.push("tab_b"));
+    applyPreviewServerSnapshot(ref, makeSnapshot({ tabId: "tab_a" }));
+    whenPreviewTabClosed(ref, "tab_a", () => closed.push("tab_a"));
+    // Another tab's change, and a tab not yet open, tell nothing.
+    applyPreviewServerSnapshot(ref, makeSnapshot({ tabId: "tab_c" }));
+    expect(closed).toEqual([]);
+    beginPreviewSessionClose(ref, "tab_a");
+    beginPreviewSessionClose(ref, "tab_c");
+    expect(closed).toEqual(["tab_a"]);
+    early();
+  });
+  // SCIENT-FORK:END
 
   it("does not resurrect an intentionally closed tab from a stale list snapshot", () => {
     const snapshot = makeSnapshot();

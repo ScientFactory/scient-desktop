@@ -23,10 +23,11 @@ owns user workflows.
 
 ## Current capability and boundaries
 
-Writable project `.md` and `.markdown` files have a rendered ProseMirror editor
+Writable `.md` and `.markdown` files have a rendered ProseMirror editor
 and the ordinary Source editor, leasing one accepted-source persistence owner.
-MDX, managed/read-only files, truncated files, and outside-workspace previews use
-other read/source paths. Formatting chrome can be collapsed without making a
+A complete read-only document in Files uses the same controller in read mode for
+selection and reveal in chat, without opening a save session. MDX and truncated
+previews use other read/source paths. Formatting chrome can be collapsed without making a
 writable rendered document read-only. The controller's internal `read`/`write`
 mode names are not a second public four-mode switch.
 
@@ -35,9 +36,16 @@ citation syntax, math, code, scientific fences, and exact-source islands exist.
 Citation keys are not a claim of bibliography resolution or LaTeX citation parity.
 The editor reads local font sizes and families from `<span style="font-size:12pt">` and
 `<span style="font-family:'Name'">`. Names come from the shared font catalogue.
-A block containing nested spans of the same kind remains editable as source.
+It also reads `<u>`, `<sub>`, `<sup>` and `<span style="font-variant:small-caps">`.
+The tokenizer rule `scient_style_tag` reads all these tags; which pairs count is decided by
+`readMarkdownStyleTagPair` in `packages/scient-markdown/src/styleTags.ts`, shared with the
+source ledger. A block containing a style tag pair that cannot be read faithfully, such as
+nested spans of the same kind or content that leaves `*`, `~`, `_`, a bracket or a link
+destination open across the tag, remains editable as source.
 Whole-document font choices use the `fontsize` and `mainfont` keys in YAML front matter.
-The writer places font spans inside links and outside emphasis and strikethrough.
+Mark rank is `link`, `font_size`, `font_family`, then `underline`, `subscript`, `superscript`,
+`small_caps`, then `em`, `strong`, `strike`, `code`. None of the HTML-tag marks is `mixable`,
+so the writer nests them in that order and an emphasis delimiter never touches a tag inside a word.
 Both editors share caret-word targeting, selection values and size steps in `writing/fontTarget.ts`.
 At a change of style, the live Markdown document and writer apply the same whitespace rule
 in `unstyleBoundaryWhitespace`. Links and code retain their whitespace. The writeback
@@ -170,7 +178,7 @@ formatting controls preserves scroll and selection where the surfaces allow.
   destination or route an ambiguous result to the file panel's choices. Unresolved files,
   malformed paths, failed checks, and missing same-document headings keep the current document
   open with compact feedback anchored to the link. An ordinary link outside the workspace can
-  open the host-file read-only surface. External web/mail links keep the established
+  open the host file in Files. External web/mail links keep the established
   shell-opening path.
 - Mermaid, Vega-Lite, and Plotly cards own their normal hover, pointer, wheel, drag, and
   double-click behavior in both the preview and rendered editor. Source editing is an explicit
@@ -229,14 +237,13 @@ has its own [`SourceCitationActions`](../../apps/web/src/scient/fileSurfaces/Sou
 adapter: it captures exact source offsets, lines, text/context and a source hash,
 and marks the quote with `sourceSelection`. The Files panel also mounts that
 adapter for static read-only text. Reopening those quotes selects Source and
-verifies the source selection independently of ProseMirror positions. Rendered
-read-only Markdown and the separate `EnvironmentFilePreview` do not mount the
-rich selection adapter. None of these paths creates a persistent annotation store.
+verifies the source selection independently of ProseMirror positions. Rendered read-only Markdown in Files uses the rich selection adapter.
+The separate `EnvironmentFilePreview` does not. None of these paths creates a persistent annotation store.
 
 File navigation reuses scoped thread routes and the existing pending-save guard
 before switching file panels, never a basename search in the active project.
 If the original thread has moved worktrees, its captured absolute file opens
-through the existing read-only host-file path, without pretending to highlight
+through the existing host-file path, without pretending to highlight
 a matching file in the new worktree. The rendered reveal is transient and does not alter the global eye
 preference. Quote payloads are persisted only with the prompt/message; the panel
 does not retain a second copy across app restarts. The server expands references

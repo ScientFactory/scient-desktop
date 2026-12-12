@@ -1,30 +1,25 @@
 # Writing for agents
 
-How to write the text an agent follows: a skill, an instructions file, a document a skill points to.
+## Give the agent a reason to choose this skill
 
-## The description is a pointer
+Keep the description short. Lead with the words a user would say. If the skill is never loaded, changing its instructions cannot help.
 
-When agents browse or search the available skills, the name and description are what they choose from, so the wording, not the body, decides when an automatic skill is used. An explicit skill appears only when the user selects it. Put the word users actually say first ("grill", "references", "statistics"), give one trigger per distinct case the skill handles, and drop synonyms that rename the same case. Keep descriptions short. A skill that never loads can't be fixed by improving its body.
+Imagine two requests that share most of their words but need different work. “Why did the number in my figure change?” asks for a diagnosis. “Does the number in my figure match the CSV?” asks for verification. Make that difference visible in the description. The agent sees it before loading the instructions.
 
-## Steps and reference
+Use one natural example per distinct intent when it clarifies the boundary. A list of associated nouns can attract unrelated requests. Mention a neighboring skill only when it helps resolve a real ambiguity. The guidance should still make sense when that neighbor is unavailable.
 
-A skill holds **steps** (what the agent does, in order) and **reference** (rules and facts it consults). Put first what every run needs; move what only some runs need into a resource file, with a line saying when to read it. Keep a concept's rule, exceptions and caveats together under one heading. A body that is too long thins the agent's attention even when every line is true.
+## Be specific where a mistake matters
 
-## Finish lines
+For a reusable comparison, “consider saving your work” can leave the user with no file. Give a concrete default such as “Save the comparison in the project and link it unless the user wants it in chat.” If the evidence runs out, identify the gap and finish the parts it can support.
 
-End every step on a **completion criterion** the agent can check: "every number in the draft has a ledger row" beats "check the numbers". A vague finish line ("understand the data") invites stopping early. Demanding, checkable criteria ("every comment answered", "the count of references checked out of the total") drive thorough work without listing every action.
+Keep a required sequence when changing the order can change the outcome. After a booking times out, check whether it succeeded before trying again. The first request may already have reserved the slot. A short reason helps the agent apply the rule to a different service.
 
-## Say what to do
+Choose a finish line the user could verify. For a response to reviewers, every request needs an answer grounded in the revised manuscript. An elegant letter that promises a change the authors never made fails that test.
 
-Name the behaviour you want ("answer conditionally until the change is in the manuscript") rather than the one you don't. A prohibition puts the unwanted behaviour into the agent's mind. Keep "never" for hard guardrails, and pair it with the positive target.
+## Edit with evidence
 
-## Leading words
+Ask what would go wrong if a sentence disappeared. Check available failures, tool behavior and user preferences. A reminder that seems obvious may prevent a recurring miss. Keep it when it does. Remove advice that adds nothing beyond the tools or environment, and give each rule one home alongside its exceptions.
 
-Use a short, well-known term instead of a sentence: _ledger_, _frontier_, _preregistered_, _independent unit_, _tight_ loop, a check that goes _red_. The model already knows what they mean, so one word anchors a whole behaviour. Reach for an existing term before coining one.
+Keep the common task easy to follow. Put specialized formats, rare recovery paths or extensive examples in a reference linked from the point of need. Keep the condition that tells the agent to read it in the main skill.
 
-## Prune
-
-- **No-ops:** delete any sentence the model would obey anyway. If a word is too weak to change behaviour ("be careful"), use a stronger one rather than adding a sentence.
-- **One source of truth:** say each thing once.
-- **Don't copy the environment:** tool descriptions, schemas, `--help` output and Scient's own instructions are already visible. Write only what the agent can't look up: the unwritten convention, the reason for a choice, the trap no tool reports.
-- **Remove stale lines:** text written to patch one failure in one test, provenance notes and dated remarks don't belong in the instructions.
+Design for requests that need several skills. Check their defaults together. A request for one private review can need several kinds of expertise and still produce one report. Checking a document alone gives no authority to edit it or send it elsewhere.

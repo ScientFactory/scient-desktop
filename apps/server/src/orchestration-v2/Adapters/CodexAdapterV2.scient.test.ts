@@ -84,7 +84,7 @@ import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 
 // Fresh per case: Effect.provide builds the layer again on every call.
 const adapterServices = Layer.mergeAll(
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   NodeServices.layer,
   NodeCrypto.layer,
   McpProviderSessions.layer,
@@ -1394,12 +1394,12 @@ describe("CodexAdapterV2 post-settle continuation (Media)", () => {
           }),
           imageStoresLayer,
           imageSinkLayer,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           layerGitVcsDriverWithoutBranches,
         ),
       ),
     ),
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
     McpProviderSessions.layer,
   ).pipe(
     Layer.provideMerge(
@@ -2169,7 +2169,7 @@ describe("CodexAdapterV2 post-settle continuation (Media)", () => {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, ThreadCommandExecutor.layer),
           ),
@@ -4403,11 +4403,18 @@ describe("Codex restored ResumeReasoning", () => {
                     result: { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
                   },
                 },
+                // The restart continuation reads the goal Codex may continue on load.
+                {
+                  type: "expect_outbound",
+                  label: "goal",
+                  frame: { id: 4, method: "thread/goal/get", params: { threadId: nativeThreadId } },
+                },
+                { type: "emit_inbound", label: "goal", frame: { id: 4, result: { goal: null } } },
                 {
                   type: "expect_outbound",
                   label: "continue",
                   frame: {
-                    id: 4,
+                    id: 5,
                     method: "turn/start",
                     params: {
                       threadId: nativeThreadId,
@@ -4424,6 +4431,7 @@ describe("Codex restored ResumeReasoning", () => {
                           kind: "application",
                           value: buildScientRuntimeInstructions({
                             harness: "Codex",
+                            pullRequestLinking: false,
                             model: "gpt-5.4",
                             reasoningEffort: "medium",
                           }),
@@ -4437,7 +4445,7 @@ describe("Codex restored ResumeReasoning", () => {
                   type: "emit_inbound",
                   label: "continue",
                   frame: {
-                    id: 4,
+                    id: 5,
                     result: {
                       turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
                     },
@@ -5373,4 +5381,194 @@ it.effect.each(
       if (scenario.name === "retry") assert.equal(terminal.retry?.attempt, 1);
     }).pipe(Effect.provide(adapterServices)),
   ),
+);
+
+describe("CodexAdapterV2 sign-in expiry", () => {
+  it.effect.each([
+    {
+      name: "unauthorized",
+      errorInfo: "unauthorized",
+      message: "Unauthorized.",
+      invalidates: true,
+    },
+    {
+      name: "refresh-refused",
+      errorInfo: "other",
+      message:
+        "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+      invalidates: true,
+    },
+    {
+      name: "http-401",
+      errorInfo: { responseStreamConnectionFailed: { httpStatusCode: 401 } },
+      message: "Request failed.",
+      invalidates: true,
+    },
+    {
+      name: "http-500",
+      errorInfo: { responseStreamConnectionFailed: { httpStatusCode: 500 } },
+      message: "Request failed.",
+      invalidates: false,
+    },
+    // A refusal a new sign-in does not fix, and a usage limit, keep the sign-in.
+    {
+      name: "http-403",
+      errorInfo: { responseStreamConnectionFailed: { httpStatusCode: 403 } },
+      message: "Forbidden.",
+      invalidates: false,
+    },
+    {
+      name: "http-429",
+      errorInfo: { responseStreamConnectionFailed: { httpStatusCode: 429 } },
+      message: "Too many requests.",
+      invalidates: false,
+    },
+  ] as const)(
+    "reports a $name failure in an already-started thread as a sign-in to renew: $invalidates",
+    (scenario) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const nativeThreadId = `native-expiry-${scenario.name}`;
+          const prompt = "Continue.";
+          const completed = (nativeTurnId: string, failed: boolean) =>
+            ({
+              type: "emit_inbound",
+              label: `${nativeTurnId} completed`,
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: {
+                    ...makeCodexReplayTurn({
+                      id: nativeTurnId,
+                      status: failed ? "failed" : "completed",
+                    }),
+                    ...(failed
+                      ? { error: { message: scenario.message, codexErrorInfo: scenario.errorInfo } }
+                      : {}),
+                  },
+                },
+              },
+            }) as const;
+          const secondStart = codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "expiry-turn-2",
+            prompt,
+          })
+            .slice(5, 7)
+            .map((entry) =>
+              entry.type !== "runtime_exit" && Predicate.isObject(entry.frame)
+                ? { ...entry, frame: { ...entry.frame, id: 4 } }
+                : entry,
+            );
+          const harness = yield* makeCodexReplayHarness(
+            makeCodexReplayTranscript({
+              scenario: `codex-expiry-${scenario.name}`,
+              entries: [
+                ...codexReplayPreamble({ nativeThreadId, nativeTurnId: "expiry-turn-1", prompt }),
+                completed("expiry-turn-1", false),
+                ...secondStart,
+                completed("expiry-turn-2", true),
+              ],
+            }),
+          );
+          const turn = makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`expiry-${scenario.name}-1`),
+            text: prompt,
+          });
+          yield* harness.runtime.startTurn(turn);
+          yield* harness.firstTerminal;
+          assert.isFalse(
+            harness.events.some((event) => event.type === "authentication.invalidated"),
+          );
+          yield* harness.runtime.startTurn({
+            ...turn,
+            runId: RunId.make(`expiry-${scenario.name}-run-2`),
+            attemptId: RunAttemptId.make(`expiry-${scenario.name}-2`),
+            rootNodeId: NodeId.make(`expiry-${scenario.name}-root-2`),
+            runOrdinal: 2,
+            providerTurnOrdinal: 2,
+          });
+          yield* awaitUntil(() => harness.terminalEvents().length === 2, "second terminal");
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["completed", "failed"],
+          );
+          assert.equal(
+            harness.events.some((event) => event.type === "authentication.invalidated"),
+            scenario.invalidates,
+          );
+        }).pipe(Effect.provide(adapterServices)),
+      ),
+  );
+});
+
+// A rejected sign-in arrives as a stream error with status 401; analytics reads the status.
+it.effect.each([{ notification: true }, { notification: false }])(
+  "keeps the HTTP status of a Codex failure (notification $notification)",
+  ({ notification }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nativeThreadId = "native-auth-status";
+        const nativeTurnId = "turn-auth-status";
+        const message = "Provider rejected this request.";
+        const codexErrorInfo = { responseStreamConnectionFailed: { httpStatusCode: 401 } };
+        const transcript = makeCodexReplayTranscript({
+          scenario: `codex-auth-status-${notification}`,
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
+            ...(notification
+              ? [
+                  {
+                    type: "emit_inbound" as const,
+                    label: "error",
+                    frame: {
+                      method: "error",
+                      params: {
+                        threadId: nativeThreadId,
+                        turnId: nativeTurnId,
+                        willRetry: false,
+                        error: { message, codexErrorInfo, additionalDetails: null },
+                      },
+                    },
+                  },
+                ]
+              : []),
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: {
+                    ...makeCodexReplayTurn({ id: nativeTurnId, status: "failed" }),
+                    error: { message, ...(notification ? {} : { codexErrorInfo }) },
+                  },
+                },
+              },
+            },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript, () => Effect.void);
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            text: "Continue.",
+            attemptId: RunAttemptId.make(`attempt-auth-status-${notification}`),
+          }),
+        );
+        yield* harness.firstTerminal;
+        const terminal = harness.terminalEvents()[0];
+        assert.equal(terminal?.status, "failed");
+        if (terminal?.status !== "failed") return;
+        assert.equal(terminal.failure.code, "responseStreamConnectionFailed");
+        assert.equal(terminal.failure.httpStatus, 401);
+      }).pipe(Effect.provide(adapterServices)),
+    ),
 );

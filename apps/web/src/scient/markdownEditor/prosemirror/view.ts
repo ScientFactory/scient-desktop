@@ -330,6 +330,12 @@ function resolveWikiLinkSelection(state: EditorState): WikiLinkSelection | null 
   };
 }
 
+/** The empty document's hint: announced to screen readers and drawn by the stylesheet. */
+function placeholderAttributes(placeholder: string): Readonly<Record<string, string>> {
+  const cssString = `"${placeholder.replace(/["\\]/g, "\\$&").replace(/\n/g, " ")}…"`;
+  return { "aria-placeholder": placeholder, style: `--scient-markdown-placeholder: ${cssString}` };
+}
+
 function accessibilityAttributes(
   mode: MarkdownDocumentMode,
   ariaLabel: string,
@@ -344,7 +350,7 @@ function accessibilityAttributes(
     ? {
         ...common,
         "aria-multiline": "true",
-        ...(empty ? { "aria-placeholder": m(msg("Start writing")) } : {}),
+        ...(empty ? placeholderAttributes(m(msg("Start writing"))) : {}),
         role: "textbox",
       }
     : { ...common, role: "document" };
@@ -786,6 +792,13 @@ export class ScientMarkdownEditorView {
       else view.focus();
     }
     return handled;
+  }
+
+  /** A command chosen in a menu or panel that stays open (Formatting, Font / Size): focus stays there. */
+  applyMenuCommand(command: ScientMarkdownCommand): boolean {
+    const view = this.editorView;
+    if (!view || !modeIsEditable(this.mode)) return false;
+    return runScientMarkdownCommand(command, view.state, view.dispatch);
   }
 
   /**

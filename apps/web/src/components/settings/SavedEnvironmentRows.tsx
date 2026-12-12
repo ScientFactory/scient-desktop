@@ -422,6 +422,7 @@ export function SavedBackendListRow({
           })`${{ label: environment.label }} server`}
           fromVersion={lastDescriptor?.serverVersion}
           targetVersion={APP_VERSION}
+          switchedOn={environment.entry.enabled}
           label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
         />
       ) : null}
@@ -801,7 +802,7 @@ function ConfiguredCloudLinkRow({
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdating(true);
-    // SCIENT-FORK:START — publishing has no switch while the phone app is unreleased, so
+    // SCIENT-FORK:START — publishing has no switch while mobile notifications are off, so
     // turning Scient Connect off also stops publishing; otherwise the link could not be removed.
     const keepPublishing =
       publishAgentActivity && (enabled || SCIENT_DESKTOP_IDENTITY.mobileAppEnabled);
@@ -925,7 +926,7 @@ function ConfiguredCloudLinkRow({
           description={gt`Run \`scient connect link\` on the host, then restart Scient there.`}
         />
       )}
-      {/* SCIENT-FORK:START — publishing feeds the phone app, which Scient has not shipped. */}
+      {/* SCIENT-FORK:START — activity publishing requires mobile notifications. */}
       {(signedOut && showSwitch) || !SCIENT_DESKTOP_IDENTITY.mobileAppEnabled ? null : (
         /* SCIENT-FORK:END */
         <SettingsRow

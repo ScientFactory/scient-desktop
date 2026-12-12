@@ -35,6 +35,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   type PreviewMiniPlayerContent,
   type PreviewMiniPlayerSize,
@@ -103,6 +104,9 @@ interface Props {
 
 const frameCornerRadius = () => PREVIEW_MINI_PLAYER_CORNER_RADIUS;
 
+// Handles are named by compass side and resize along screen axes, so their sides stay physical in a
+// right-to-left interface.
+/* oxlint-disable t3code/no-physical-direction-classes */
 const RESIZE_HANDLES: ReadonlyArray<{
   readonly direction: BrowserViewportResizeDirection;
   readonly className: string;
@@ -116,6 +120,7 @@ const RESIZE_HANDLES: ReadonlyArray<{
   { direction: "southwest", className: "-bottom-2 -left-2 size-4 cursor-nesw-resize" },
   { direction: "southeast", className: "-bottom-2 -right-2 size-4 cursor-nwse-resize" },
 ];
+/* oxlint-enable t3code/no-physical-direction-classes */
 
 /** Floats the thread's browser tab, device stream, or scientific artifact over chat. */
 export function ThreadPreviewMiniPlayer({
@@ -455,6 +460,8 @@ function MiniPlayerShell({
   const [pillOpen, setPillOpen] = useState(false);
   const handleTappedRef = useRef(false);
   const handleRef = useRef<HTMLDivElement | null>(null);
+  // The player's own window: a thread pop-out is another one.
+  const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document pointerdown listener closes the open pill on an outside press
   useEffect(() => {
     if (!pillOpen) return;
@@ -462,9 +469,9 @@ function MiniPlayerShell({
       if (event.target instanceof Node && handleRef.current?.contains(event.target)) return;
       setPillOpen(false);
     };
-    document.addEventListener("pointerdown", dismiss, true);
-    return () => document.removeEventListener("pointerdown", dismiss, true);
-  }, [pillOpen]);
+    view.document.addEventListener("pointerdown", dismiss, true);
+    return () => view.document.removeEventListener("pointerdown", dismiss, true);
+  }, [pillOpen, view]);
   // Inside a chat canvas the canvas owns the lane geometry (useThreadPreviewCanvasSource),
   // so it also resolves the frame; a portaled or canvas-less player lays itself out.
   const canvasFrame =
@@ -522,10 +529,11 @@ function MiniPlayerShell({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window blur ends a gesture whose release went to another window
   useEffect(() => {
-    window.addEventListener("blur", endInterruptedGesture);
-    return () => window.removeEventListener("blur", endInterruptedGesture);
-  }, []);
-  // SCIENT-FORK:END
+    view.addEventListener("blur", endInterruptedGesture);
+    return () => {
+      view.removeEventListener("blur", endInterruptedGesture);
+    };
+  }, [view]);
 
   const beginGesture = (
     event: ReactPointerEvent<HTMLElement>,
@@ -636,7 +644,8 @@ function MiniPlayerShell({
             ref={handleRef}
             data-pill-open={pillOpen ? "" : undefined}
             className="group pointer-events-auto absolute z-[49] size-3 touch-none cursor-grab active:cursor-grabbing pointer-coarse:-m-2.5 pointer-coarse:size-8"
-            style={{ right: pillInset, top: pillInset }}
+            // SCIENT-FORK: at the frame's reading end, like the controls it holds.
+            style={{ insetInlineEnd: pillInset, top: pillInset }}
             onPointerDown={(event) => beginGesture(event, null)}
             onPointerMove={handlePointerMove}
             onPointerUp={endGesture}
@@ -651,7 +660,7 @@ function MiniPlayerShell({
               role={recording ? "status" : undefined}
               aria-label={recording ? gt`Recording preview` : undefined}
               aria-hidden={!recording}
-              className="absolute right-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:right-2.5 pointer-coarse:top-2.5"
+              className="absolute end-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:end-2.5 pointer-coarse:top-2.5"
             >
               <span
                 className={cn(
@@ -663,7 +672,7 @@ function MiniPlayerShell({
               />
             </div>
             <div
-              className="pointer-events-none absolute right-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/92 p-0.5 opacity-0 shadow-lg/20 backdrop-blur-xl transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:right-2.5 pointer-coarse:top-2.5"
+              className="pointer-events-none absolute end-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/92 p-0.5 opacity-0 shadow-lg/20 backdrop-blur-xl transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:end-2.5 pointer-coarse:top-2.5"
               onPointerDown={(event) => beginGesture(event, null)}
               onPointerMove={handlePointerMove}
               onPointerUp={endGesture}

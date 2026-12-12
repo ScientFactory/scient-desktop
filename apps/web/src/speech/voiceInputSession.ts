@@ -52,6 +52,8 @@ export type VoiceRecordingContext = {
   readonly clientSettings: ClientSettings;
   readonly cleanup: boolean;
   readonly cleanupPrepared: PreparedConnection | null;
+  /** False when the editor shows no live transcript, so the stream skips partial text. */
+  readonly partialText: boolean;
 };
 
 export type VoiceInputTarget = {
@@ -71,6 +73,7 @@ export type VoiceInputSessionSnapshot = {
   readonly target: VoiceInputTarget | null;
   /** Wall-clock start of the current recording, so every view shows the same elapsed time. */
   readonly recordingStartedAt: number | null;
+  readonly draftHadText: boolean;
 };
 
 export type VoiceInputSessionActivity = {
@@ -117,6 +120,7 @@ export class VoiceInputSession {
     state: IDLE_VOICE_STATE,
     target: null,
     recordingStartedAt: null,
+    draftHadText: false,
   };
   private activity = SILENT_ACTIVITY;
   private readonly listeners = new Set<() => void>();
@@ -141,6 +145,7 @@ export class VoiceInputSession {
       getStreamingEnabled: () =>
         this.target?.readContext().clientSettings.speechStreaming ??
         DEFAULT_CLIENT_SETTINGS.speechStreaming,
+      getPartialText: () => this.target?.readContext().partialText ?? true,
       getTranscriptionOptions: async (signal: AbortSignal) => {
         const context = this.target?.readContext();
         if (!context) throw new Error(m(msg("Voice input has no draft to record into.")));
@@ -183,7 +188,6 @@ export class VoiceInputSession {
       },
       getMicrophoneId: chooseRecordingMicrophone,
       onLevel: (level: number) => this.publishActivity({ ...this.activity, level }),
-      onDurationLimit: () => void this.controller.stop(),
       onError: (message: string, code?: VoiceInputErrorCode) => {
         if (!this.disposed) void this.controller.interruptRecording(message, null, code);
       },
@@ -313,7 +317,11 @@ export class VoiceInputSession {
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.publishActivity(SILENT_ACTIVITY);
-    this.publish({ ...this.snapshot, target });
+    this.publish({
+      ...this.snapshot,
+      target,
+      draftHadText: (target.readDraft()?.text.trim().length ?? 0) > 0,
+    });
     return this.controller.start();
   }
 
@@ -329,8 +337,7 @@ export class VoiceInputSession {
     if (
       this.disposed ||
       this.target?.ownerKey !== ownerKey ||
-      !voiceInputBlocksSubmission(this.controller.currentState) ||
-      this.pendingSubmission !== null
+      !voiceInputBlocksSubmission(this.controller.currentState)
     ) {
       return false;
     }
@@ -354,9 +361,10 @@ export class VoiceInputSession {
     this.controller.skipPostProcessing();
   }
 
-  /** The editor for `ownerKey` now shows another draft; only a persistent target keeps going. */
+  /** The editor for `ownerKey` now shows another draft; only a persistent target whose stored draft still exists keeps going. */
   ownerChanged(ownerKey: string): void {
-    if (this.target?.ownerKey !== ownerKey || this.target.persistent) return;
+    if (this.target?.ownerKey !== ownerKey) return;
+    if (this.target.persistent && this.target.readDraft() !== null) return;
     this.pendingSubmission = null;
     this.controller.ownerChanged();
   }
@@ -388,6 +396,19 @@ const registryListeners = new Set<() => void>();
 export function hasActiveVoiceInput(ownerKey: string): boolean {
   for (const session of sessions.keys()) {
     if (session.ownerKey === ownerKey && voiceInputBlocksSubmission(session.state)) return true;
+  }
+  return false;
+}
+
+export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {
+  for (const session of sessions.keys()) {
+    if (
+      session.ownerKey !== null &&
+      voiceInputBlocksSubmission(session.state) &&
+      predicate(session.ownerKey)
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -456,6 +477,7 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
   state: IDLE_VOICE_STATE,
   target: null,
   recordingStartedAt: null,
+  draftHadText: false,
 };
 const noSubscription = () => () => {};
 

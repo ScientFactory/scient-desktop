@@ -95,7 +95,7 @@ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGa
 
 // Fresh per case: Effect.provide builds the layer again on every call.
 const adapterServices = Layer.mergeAll(
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   NodeServices.layer,
   NodeCrypto.layer,
   McpProviderSessions.layer,
@@ -643,6 +643,11 @@ describe("ClaudeAdapterV2 background wake turns (Errors)", () => {
       );
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, "failed");
+      if (terminal.status === "failed")
+        assert.equal(
+          terminal.failure.authFailure,
+          error.includes("revoked") ? "revoked" : "expired",
+        );
       yield* Deferred.await(closed);
       yield* awaitUntil(
         () =>
@@ -1470,7 +1475,7 @@ describe("ClaudeAdapterV2 executable path (Sessions)", () => {
     ).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           NodeServices.layer,
           NodeCrypto.layer,
           McpProviderSessions.layer,
@@ -3075,6 +3080,65 @@ describe("ClaudeAdapterV2 restored upstream cases", () => {
       }).pipe(Effect.provide(adapterServices)),
   );
   // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
+
+  it.effect.each([
+    { error: "oauth_org_not_allowed", apiErrorStatus: 403, authFailure: "wrong_account" },
+    // Claude also labels a 403 authentication_failed: signed in, but without access.
+    { error: "authentication_failed", apiErrorStatus: 403, authFailure: "policy" },
+    { error: "billing_error", apiErrorStatus: 400, authFailure: "plan" },
+  ] as const)(
+    "says what Claude's $error with API status $apiErrorStatus means for the account",
+    ({ error, apiErrorStatus, authFailure }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-auth-${error}`),
+            text: "Continue.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offerAll(harness.sdkMessages, [
+          claudeSdkFrame({
+            type: "assistant",
+            message: {
+              model: "claude-sonnet-4-6",
+              id: "msg_auth_failure",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "text", text: "Claude could not complete this request." }],
+              stop_reason: null,
+              stop_sequence: null,
+              usage: {
+                input_tokens: 1,
+                output_tokens: 1,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+              },
+            },
+            parent_tool_use_id: null,
+            error,
+            uuid: "00000000-0000-4000-8000-000000000652",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000653",
+            result: "API Error",
+            terminalReason: "api_error",
+            isError: true,
+            apiErrorStatus,
+          }),
+        ]);
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.code, `api_error_${apiErrorStatus}`);
+        assert.equal(terminal.failure.authFailure, authFailure);
+      }).pipe(Effect.provide(adapterServices)),
+  );
 
   it.effect("carries exhausted retry progress into the terminal provider error", () =>
     Effect.scoped(

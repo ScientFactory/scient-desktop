@@ -88,6 +88,7 @@ import {
   AccountSignInSeenInput,
   AccountSessionsSeenInput,
   AccountKeepTypedInput,
+  AccountTabCodeInput,
   AccountSessionsSeenResult,
   AccountsCheckInput,
   AccountsError,
@@ -134,6 +135,7 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsGoogleSessionsSeen: "accounts.googleSessions.seen",
   accountsSessionsSeen: "accounts.sessionsSeen",
   accountsKeepTyped: "accounts.keepTyped",
+  accountsTabCode: "accounts.tabCode",
   accountsSessionEnded: "accounts.sessionEnded",
   accountsSetCodeSources: "accounts.codeSources.set",
   accountsCheckCodeSources: "accounts.codeSources.check",
@@ -639,6 +641,12 @@ export const WsAccountsSessionsSeenRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.acco
 export const WsAccountsKeepTypedRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsKeepTyped, {
   payload: AccountKeepTypedInput,
   success: Schema.Struct({ kept: Schema.Boolean }),
+  error: AccountsRpcError,
+});
+
+export const WsAccountsTabCodeRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsTabCode, {
+  payload: AccountTabCodeInput,
+  success: Schema.Struct({ watching: Schema.Boolean }),
   error: AccountsRpcError,
 });
 

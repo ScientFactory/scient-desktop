@@ -4,11 +4,10 @@ import { SCIENT_ORCHESTRATION_INSTRUCTIONS } from "../ScientProviderInstructions
 import { buildScientRuntimeInstructions } from "../ScientRuntimeInstructions.ts";
 import type { OmpTarget } from "./OmpTarget.ts";
 
-// The shared rules name Claude's and Codex's native tools. OMP's `task` offers a `model`
-// argument only when `task.perCallModel` is on, which is off by default.
+// Per-role models apply even when the native tool offers no per-call override.
 const OMP_NATIVE_SUBAGENT_INSTRUCTIONS = `### Your native subagents
 
-Your native subagent tool is \`task\`. Use it only for a child on a model it offers: your current model, unless \`task\` lists a \`model\` argument. Any other model is a \`delegate_task\`.`;
+Native \`task\` uses the selected agent's configured model, which may differ from yours. For a requested model, use \`task\` only if you can select or confirm it. Otherwise use \`delegate_task\`.`;
 
 /**
  * What Scient appends to an OMP session's system prompt: the same awareness,
@@ -21,7 +20,10 @@ export function buildOmpScientGuidance(input: {
 }): string {
   return [
     buildScientAwareness(input.capabilities),
-    buildScientRuntimeInstructions({ harness: input.target.name }),
+    buildScientRuntimeInstructions({
+      harness: input.target.name,
+      pullRequestLinking: input.capabilities?.has("pull-requests") === true,
+    }),
     ...(input.capabilities?.has("orchestration") === true
       ? [SCIENT_ORCHESTRATION_INSTRUCTIONS.trim(), OMP_NATIVE_SUBAGENT_INSTRUCTIONS]
       : []),

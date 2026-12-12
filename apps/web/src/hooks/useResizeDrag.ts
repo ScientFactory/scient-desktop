@@ -10,6 +10,7 @@ export interface ResizeBounds {
 
 interface ResizeSession {
   width: number;
+  /** The handle's side in a left-to-right layout; a right-to-left handle sits on the other side. */
   edge: "left" | "right";
   /** The first `resize` argument is clamped; the second retains pointer intent. */
   bounds: ResizeBounds;
@@ -29,6 +30,9 @@ interface ActiveDrag<T extends HTMLElement> {
   pointerId: number;
   startX: number;
   pendingX: number;
+  // SCIENT-FORK:START — a mirrored layout puts the handle on the opposite side.
+  mirrored: boolean;
+  // SCIENT-FORK:END
   width: number;
   moved: boolean;
   frame: number | null;
@@ -41,7 +45,10 @@ function createResizeDrag<T extends HTMLElement>() {
   const flush = () => {
     const active = drag;
     if (!active) return;
-    const delta = (active.pendingX - active.startX) * (active.session.edge === "left" ? -1 : 1);
+    // SCIENT-FORK:START
+    const towardHandle = (active.session.edge === "left") !== active.mirrored ? -1 : 1;
+    const delta = (active.pendingX - active.startX) * towardHandle;
+    // SCIENT-FORK:END
     if (Math.abs(delta) > 2) active.moved = true;
     const rawWidth = active.session.width + delta;
     active.width = active.session.resize(clampToBounds(rawWidth, active.session.bounds), rawWidth);
@@ -51,7 +58,9 @@ function createResizeDrag<T extends HTMLElement>() {
     const active = drag;
     if (!active) return;
     if (active.frame !== null) cancelAnimationFrame(active.frame);
-    window.removeEventListener("blur", active.onBlur);
+    // The handle's own window: a thread pop-out is another one.
+    const doc = active.target.ownerDocument;
+    doc.defaultView?.removeEventListener("blur", active.onBlur);
     if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
     drag = null;
@@ -60,8 +69,8 @@ function createResizeDrag<T extends HTMLElement>() {
         active.target.releasePointerCapture(active.pointerId);
       }
     } catch {}
-    document.body.style.removeProperty("cursor");
-    document.body.style.removeProperty("user-select");
+    doc.body.style.removeProperty("cursor");
+    doc.body.style.removeProperty("user-select");
     active.session.cleanup?.(commit);
     if (commit) active.session.finish(active.width, active.moved);
   };
@@ -95,22 +104,26 @@ function createResizeDrag<T extends HTMLElement>() {
       event.preventDefault();
       event.stopPropagation();
       const onBlur = () => finish(!session.cancelOnInterrupt);
-      window.addEventListener("blur", onBlur);
+      const doc = event.currentTarget.ownerDocument;
+      doc.defaultView?.addEventListener("blur", onBlur);
       drag = {
         session,
         target: event.currentTarget,
         pointerId: event.pointerId,
         startX: event.clientX,
         pendingX: event.clientX,
+        // SCIENT-FORK:START
+        mirrored: event.currentTarget.matches(":dir(rtl)"),
+        // SCIENT-FORK:END
         width: session.width,
         moved: false,
         frame: null,
         onBlur,
       };
       // SCIENT-FORK:START — platform-aware resize cursor.
-      document.body.style.cursor = resizeCursorForPlatform("horizontal", navigator.platform);
+      doc.body.style.cursor = resizeCursorForPlatform("horizontal", navigator.platform);
       // SCIENT-FORK:END
-      document.body.style.userSelect = "none";
+      doc.body.style.userSelect = "none";
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;

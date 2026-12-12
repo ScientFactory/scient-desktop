@@ -1,34 +1,20 @@
 ---
 name: grill-me
-description: >-
-  Grill me on a plan before I commit to it: a research question, study design, analysis
-  plan, preregistration, grant aim, experiment or any decision. Use when the user asks to
-  be grilled, stress-tested or challenged, or wants to think a plan through before running
-  or writing anything. To prepare questions for someone else to answer, use to-questionnaire.
+description: Grill me, stress-test my plan or challenge my assumptions in a back-and-forth interview. Ask me hard questions before I commit to a study design, analysis plan, preregistration, grant aim or other decision. Skip for a written critique alone. Use to-questionnaire for questions someone else will answer.
 ---
 
 # Grill me
 
-Interview the user relentlessly until you both share one understanding of the plan, with nothing left silently assumed. Map the plan as a **design tree**: every decision branches into the decisions that hang off it. For research, the tree usually runs through the question and estimand, the population and unit of analysis, the design and comparison, outcomes and how they are measured, sample size, the analysis model, missing data, multiplicity, bias and confounding, and ethics and data access; follow the branches this plan actually has.
+Help the user reach a plan they can defend, even if that means changing or abandoning it.
 
-Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask now without guessing at answers you haven't heard. Ask the whole frontier in one round, number each question, and give your recommended answer with its reason. Then wait for the user's answers.
+Look for the assumption whose failure would most change the decision. A study can be technically sound and still answer the wrong question. Establish what you can from the project and relevant sources. Show where important facts came from. Spend the user’s attention on choices, trade-offs and facts only they can supply.
 
-Format a round like this:
+For research, check which decisions remain open across the question and target effect, population, unit of assignment and analysis, comparator, outcome measurement, sample size, model, missing data, multiple comparisons, bias, consent and data access. Follow the branches that could affect this study. Skip what the project already settles.
 
-```
-❓ **Q1 - <question title>**: <the question, with the options where there are some>
+Make the challenge concrete. What could go wrong, and would it change the conclusion or the decision? Offer a reasoned recommendation for each choice. Make clear what a “yes” would accept.
 
-➡️ <your recommended answer, and why>
+Ask questions the user can reasonably tackle together, then wait for answers. If one answer could make the others irrelevant, start there. Number questions when asking several so the user can refer to them. Carry settled decisions forward unless new evidence undermines them.
 
----
+Agreement can settle a proposed choice. It cannot supply a missing fact. If the user can’t answer, show which parts of the plan depend on it and what can still be decided.
 
-❓ **Q2 - <question title>**: ...
-```
-
-Word each question so that "yes" accepts your recommendation.
-
-Each round of answers reshapes the tree: settled decisions unblock the questions that depended on them. Recompute the frontier and ask the next round. A question that depends on another one still open belongs to a later round.
-
-Finding **facts** is your job; the **decisions** are the user's. Before asking, look up what the project already says (its files, data dictionary, protocol, the Library, earlier analyses) and what the field says (guidelines, typical effect sizes, standard methods), and bring those facts into your recommendation with their source. Ask the user only for what they must decide or only they know.
-
-The session is done when the frontier is empty: every branch visited. Then summarise the agreed plan, decision by decision, and ask the user to confirm it. Write it up (as a plan, a preregistration draft or methods text) or start the work only after they confirm, and only if they ask.
+Before closing, check for consequential decisions you skipped. When the plan is settled or the user wants to stop, summarize decisions and open facts and invite corrections. Ask the user to confirm the summary before recording the plan. Only write files or begin work when requested.

@@ -101,7 +101,8 @@ const VARIANT_CONFIG = {
   },
 } as const;
 const APPLE_TEAM_ID = "XR49G75382";
-// Expo account values exist only once Scient's EAS project does; without them OTA updates stay off.
+// Expo account values exist only once Scient's EAS project does; without them OTA updates and crash
+// reports stay off.
 const easOwner = repoEnv.T3CODE_EAS_OWNER?.trim() || undefined;
 const easProjectId = repoEnv.T3CODE_EAS_PROJECT_ID?.trim() || undefined;
 // SCIENT-FORK:END

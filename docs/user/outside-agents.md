@@ -164,6 +164,7 @@ without a sign-in:
 id=$(scient thread start . "Find why the tests are slow")
 scient thread send "$id" "Now fix it" --wait
 scient thread show "$id"
+scient thread configure "$id" --provider codex --model gpt-5.5
 scient thread list
 ```
 
@@ -173,13 +174,21 @@ default model and permission mode, and runs in the project folder unless you
 pass `--worktree <base-branch>`. Its title is the message's first line, or
 `--title`; add `--generate-title` to have it named from the message, as threads
 started in the app are. `send` never interrupts: a busy thread gets the message
-as its next turn. Pass `-` as the message to read it from stdin.
+as its next turn, unless the thread is waiting on a question: `scient thread list`
+shows such a thread as `needs input`, and `send` answers the question. Pass `-`
+as the message to read it from stdin.
 
 To choose the model, pass `--provider <instance-id> --model <slug>`. Add
 `--option id=value` for each model option. For reasoning effort, Codex uses
 `--option reasoningEffort=high`, while Claude uses `--option effort=high`.
 Option ids and allowed values depend on the provider and model; use those
 reported by `orchestrator_capabilities`. `true` and `false` set on/off options.
+
+Use `scient thread configure "$id"` to see the current provider and model.
+Pass `--provider` and `--model` together to change them, or use
+`scient_thread_configure` from an agent. You can change the model and its
+options while a turn runs. They take effect on the next turn. Wait for the
+turn to finish before switching providers.
 
 `--wait` prints the agent's reply. It exits 1 when the run fails or stops, and
 2 when the agent waits for an answer you give in the app. Add `--json` for a

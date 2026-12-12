@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import { ExternalLinkIcon, PlusIcon } from "lucide-react";
 
@@ -86,7 +87,7 @@ function AgentAccountServiceSetup({ service }: { readonly service: AccountServic
   const claudePage = accountRoutes.find((route) => route.family === "claude")?.page;
   return (
     <DetailSection title={gt`Your agents`}>
-      <ServiceAgents service={service} />
+      <ServiceAgents service={service} showPluginLink />
       <div className="flex flex-wrap gap-2">
         {chatgptPage ? (
           <Button variant="ghost-muted" size="sm" onClick={() => open(chatgptPage)}>
@@ -129,7 +130,13 @@ function AccountServiceDetail({ service }: { readonly service: AccountService })
 }
 
 /** Gmail and the like by their own id, any other ChatGPT app once the agents report it. */
-function AccountServiceDetailContent({ serviceId }: { readonly serviceId: string }) {
+function AccountServiceDetailContent({
+  serviceId,
+  retry,
+}: {
+  readonly serviceId: string;
+  readonly retry: () => void;
+}) {
   const gt = useGT();
   const { providerInventory, providers } = useExtensionsEnvironment();
   const service = accountServicesFrom(
@@ -141,22 +148,33 @@ function AccountServiceDetailContent({ serviceId }: { readonly serviceId: string
     ) : (
       <AccountServiceDetail service={service} />
     );
+  if (providerInventory.readDenied) return <MutedLine>{providerInventory.errors[0]}</MutedLine>;
+  if (providerInventory.phase === "partial" || providerInventory.phase === "error")
+    return (
+      <div className="flex items-center gap-2">
+        <MutedLine>
+          <T>Unavailable</T>
+        </MutedLine>
+        <Button size="xs" variant="ghost-muted" onClick={retry}>
+          <T>Check again</T>
+        </Button>
+      </div>
+    );
   return (
     <MutedLine>
-      {["ready", "partial", "error"].includes(providerInventory.phase)
-        ? gt`Not found.`
-        : gt`Reading your agents…`}
+      {providerInventory.phase === "ready" ? gt`Not found.` : gt`Reading your agents…`}
     </MutedLine>
   );
 }
 
 export function AccountServiceDetailPage({ serviceId }: { readonly serviceId: string }) {
+  const [attempt, setAttempt] = useState(0);
   const hasScientSetup = ACCOUNT_SERVICES.some(
     (service) => service.id === serviceId && service.scientSetup !== undefined,
   );
   return (
-    <ExtensionsPage loadProviderInventory={!hasScientSetup}>
-      <AccountServiceDetailContent serviceId={serviceId} />
+    <ExtensionsPage key={attempt} loadProviderInventory={!hasScientSetup}>
+      <AccountServiceDetailContent serviceId={serviceId} retry={() => setAttempt((n) => n + 1)} />
     </ExtensionsPage>
   );
 }

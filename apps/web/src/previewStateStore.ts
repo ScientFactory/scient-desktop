@@ -225,6 +225,8 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
               description: event.description,
               ...(event.download === undefined ? {} : { download: event.download }),
             },
+            canGoBack: event.canGoBack ?? existing.canGoBack,
+            canGoForward: event.canGoForward ?? existing.canGoForward,
             updatedAt: event.createdAt,
           };
           const sessions = { ...current.sessions, [event.tabId]: failedSnapshot };
@@ -548,6 +550,26 @@ export function whenPreviewTabKnown(
   });
   const timer = setTimeout(stop, timeoutMs);
   return stop;
+}
+
+/** Runs once the tab, seen in the thread's preview, is gone from it: closed. */
+export function whenPreviewTabClosed(
+  ref: ScopedThreadRef,
+  tabId: string,
+  action: () => void,
+): () => void {
+  const atom = previewStateAtom(scopedThreadKey(ref));
+  let seen = appAtomRegistry.get(atom).sessions[tabId] !== undefined;
+  const unsubscribe = appAtomRegistry.subscribe(atom, (state) => {
+    if (state.sessions[tabId]) {
+      seen = true;
+      return;
+    }
+    if (!seen) return;
+    unsubscribe();
+    action();
+  });
+  return unsubscribe;
 }
 
 export function rememberPreviewUrl(ref: ScopedThreadRef, url: string): void {

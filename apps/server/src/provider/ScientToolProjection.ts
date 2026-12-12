@@ -9,6 +9,8 @@ export interface ScientToolProjection {
   readonly providerNativeSkillTool: boolean;
   /** The provider loads MCP tools on demand, so the text says how to load them. */
   readonly deferred: boolean;
+  /** A sentence this provider needs after the browser rules. */
+  readonly browserNote?: string;
 }
 
 export const CANONICAL_SCIENT_TOOL_PROJECTION: ScientToolProjection = {
@@ -22,6 +24,10 @@ export const CLAUDE_SCIENT_TOOL_PROJECTION: ScientToolProjection = {
   name: (name) => `mcp__scient__${name}`,
   providerNativeSkillTool: true,
   deferred: true,
+  // Upstream's Claude note: Claude reads a CLAUDE.md that names a missing browser CLI as the
+  // user asking for it, and installs it.
+  browserNote:
+    "A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.",
 };
 
 export function scientToolProjectionForProvider(provider: string): ScientToolProjection {

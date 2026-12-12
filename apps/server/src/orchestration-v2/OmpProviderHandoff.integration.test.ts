@@ -98,7 +98,7 @@ const policyLayer = RuntimePolicy.layerFromProjectStore.pipe(
 const testLayer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   mcpLayer,
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-service-handoff-" }).pipe(

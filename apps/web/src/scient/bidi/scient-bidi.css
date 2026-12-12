@@ -1,4 +1,4 @@
-/* Scoped to conversational content; the application shell remains LTR. */
+/* Scoped to conversational content; the interface direction follows the UI language (scient-interface-direction.css). */
 .chat-markdown[data-scient-content-direction="rtl"],
 .chat-markdown[data-scient-content-direction="ltr"],
 [data-scient-composer-surface][data-scient-content-direction="rtl"],

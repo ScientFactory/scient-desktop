@@ -1,5 +1,6 @@
 import { vi } from "vite-plus/test";
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { MspError } from "@muse-code/sdk";
 import {
@@ -39,6 +40,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { MuseItem, MuseSubscriptionUsage } from "./protocol.ts";
 import type { MuseSdkHost, MuseSdkHostOptions } from "./sdk.ts";
@@ -49,11 +51,10 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import { makeMuseAdapterV2, type MuseAdapterV2Options } from "./adapter.ts";
 
 const testLayer = Layer.mergeAll(
-  NodeServices.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
   TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-);
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 const INSTANCE_ID = ProviderInstanceId.make("muse_work");
 const THREAD_ID = ThreadId.make("thread-muse-test");
@@ -412,7 +413,8 @@ describe("MuseAdapterV2", () => {
         // SCIENT-FORK:END
       };
       for (const nativeId of [undefined, "saved-native-session"]) {
-        yield* sessions.set(config);
+        const browser = nativeId === undefined;
+        yield* sessions.set({ ...config, capabilities: new Set(browser ? ["preview"] : []) });
         const fake = yield* makeFakeMuse();
         fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
         const harness = yield* makeHarness(fake, INSTANCE_ID, nativeId);
@@ -435,11 +437,12 @@ describe("MuseAdapterV2", () => {
         assert.deepStrictEqual(nativeTurn.params.input, [
           {
             type: "text",
-            text: buildRuntimeInstructions({
-              harness: "Muse Code",
-              model: MODEL,
-              reasoningEffort: "max",
-            }),
+            text:
+              buildRuntimeInstructions({
+                harness: "Muse Code",
+                model: MODEL,
+                reasoningEffort: "max",
+              }) + (browser ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
           },
           { type: "text", text: "Hello Muse" },
         ]);
@@ -452,6 +455,7 @@ describe("MuseAdapterV2", () => {
         });
         const turn = yield* fake.takeCall("turn/start");
         assert.match(JSON.stringify(turn.params.input), /t3_feedback/);
+        assert.equal(JSON.stringify(turn.params.input).includes("## T3 Code browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

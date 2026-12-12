@@ -10,8 +10,8 @@ which Scient environment you are looking at. Each environment keeps its own
 extensions.
 
 - **Discover** lists services you can add. Curated sections come first: **Most used**
-  (Gmail, Google Calendar, Google Drive, Outlook Email, Outlook Calendar, Microsoft Teams,
-  iMessage, Telegram, WhatsApp, Figma, Zotero, GitHub, Slack, Notion, Dropbox, Linear, PubMed,
+  (Gmail, Google Calendar, Google Drive, Outlook Email, Outlook Calendar, iMessage, Telegram,
+  WhatsApp, Figma, Capture, Zotero, GitHub, Slack, Notion, Dropbox, Linear, PubMed,
   Semantic Scholar, Hugging Face, Exa, Canva, Playwright, Context7, Vercel and Cloudflare), then
   one section per kind of work: Papers & literature, Biology & medicine, Code & developer tools,
   AI & machine learning, Data & databases, Cloud, DevOps & security, and more. Categories with
@@ -26,8 +26,9 @@ extensions.
 - **Installed** lists what this environment already has, grouped by who manages
   it.
 
-Select a service, plugin or app to open its page. Its back link returns to the list you opened it
-from.
+Select a service, plugin or app to open its page. Use the back link to return to
+the same place in the list, with your search, filters and expanded results intact.
+In **Installed**, choose **Show all** to see more than the first 24 items in **Yours**.
 
 To give your agents access to your messages, see [Link WhatsApp as a device](./whatsapp.md).
 
@@ -158,7 +159,13 @@ A service's page has three cards.
 its key. **Sign in** or **Reconnect** appears when signing in is possible; use
 **Reconnect** to switch accounts or after the service revoked access. A service with a key has a
 **Key** row: choose another saved key or **Add new…** there when the key is gone or refused. The
-**⋯** menu offers **Test**, which checks that the service answers.
+**⋯** menu offers **Test**, which checks that the service answers. A service that loses its sign-in
+or key, even in a chat or scheduled task you aren't watching, is listed once in **Needs you** in
+Accounts & secrets, with **Sign in** or **Manage**, until it works again.
+
+In a chat, choose **Retry** beside a service to see the result there.
+**Reachable** means the service answered. The current session may still need
+to restart before it can use the service. **Manage** opens that service's settings.
 
 - **Use with agents** turns the service on or off for every agent.
 - **Agents** chooses **All agents** or **Selected agents**. With selected
@@ -250,10 +257,15 @@ servers that each agent manages in its own configuration. Scient lists them so
 you can see everything in one place, but the agent remains in charge. Project-scoped
 items include all known projects in the selected environment, even projects you have
 not opened recently. The list reports when inventory is still being checked or could
-not be fully read.
+not be fully read. If an agent shows **Unavailable** on a service page, choose
+**Check again** to refresh its status.
 **Uninstall** and **Sign in** appear only where that agent allows Scient to do
-them. A section shows six items at first; use **Show all** in its header to see
-the rest.
+them. When a plugin needs you to sign in, look for **Sign in** beside its server
+on the plugin page or in **Installed**.
+If the agent leaves out which plugin owns a server, use the server row in **Installed**.
+
+If a service and its Codex plugin share a row, open the service and choose
+**Manage plugin** under Codex to see its skills and settings.
 
 ## Plugins for Claude and Scient Agent
 
@@ -289,8 +301,8 @@ disabled-source settings still apply.
 ## Codex apps and Claude connectors
 
 **From the Codex store** needs a Codex instance signed in with ChatGPT.
-Discover shows featured and installed apps; search finds others, and the
-heading opens the full searchable store. Apps that duplicate Scient's curated
+Discover highlights apps you can add. Search also finds installed Codex plugins
+and marks them **Added**. Select the store heading to browse the full store. Apps that duplicate Scient's curated
 services appear through the wider Scient version in Discover.
 
 On an app's page, choose **Install in Codex**, then **Connect <app>** when
@@ -307,13 +319,17 @@ home. Turning off `codex-plugins` in Scient Agent's disabled sources turns this
 off. A Codex plugin server that limits its tools (`enabled_tools` or
 `disabled_tools`) is not loaded, because Scient Agent could not enforce the
 limit. OpenAI's bundled plugins, such as Browser, Computer Use and Messages, need
-the Codex app itself and stay **Codex only**.
+the Codex app itself and stay **Codex only**. Plugins Codex installs from
+OpenAI's online catalog, such as Capture, live with your ChatGPT account rather
+than in `config.toml`: when a Scient Agent conversation starts, Scient asks Codex
+which of them are installed and turned on and passes that list to Scient Agent.
+A Scient Agent build that cannot read the list leaves them **Codex only**.
 
 **Services your agents reach through their own accounts or stores** each appear
 once in Discover, whichever way each agent reaches them: Gmail, Google Calendar,
 Google Drive, Outlook Email, Outlook Calendar, Microsoft Teams, SharePoint, Zoom,
 Figma and Readwise through each agent's ChatGPT or Claude account, and iMessage,
-Telegram and Boltz through a plugin from each agent's store. Any other app your ChatGPT or Claude account
+Telegram, Capture and Boltz through a plugin from each agent's store. Any other app your ChatGPT or Claude account
 has is a service too, and appears in Installed as an **App** when any agent has
 it. The store shelves leave out plugins these services list. Scient never holds
 those sign-ins.

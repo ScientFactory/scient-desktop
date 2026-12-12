@@ -184,6 +184,7 @@ function makeHarness(
     const registry: ProviderRegistryShape = {
       getProviders: SubscriptionRef.get(providersRef),
       refresh: () => SubscriptionRef.get(providersRef),
+      prepareUpdate: () => Effect.void,
       refreshAfterUpdate: () => SubscriptionRef.get(providersRef),
       rebuildMissingAndRefresh: SubscriptionRef.get(providersRef),
       runtimeModeLimits: () => Effect.succeed([]),
@@ -217,6 +218,7 @@ function makeHarness(
       setProviderMaintenanceActionState: () => SubscriptionRef.get(providersRef),
       setProviderConnectionOperation: () => SubscriptionRef.get(providersRef),
       setProviderAuthenticationFailure: () => SubscriptionRef.get(providersRef),
+      clearProviderAccountAuthenticationFailure: () => SubscriptionRef.get(providersRef),
       setProviderManagedRuntimeSummary: setRuntime,
       streamChanges: hooks.observeRegistryChanges
         ? SubscriptionRef.changes(providersRef)

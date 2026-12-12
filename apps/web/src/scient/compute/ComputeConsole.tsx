@@ -24,7 +24,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { m } from "~/i18n/messages";
+import { m } from "~/scient/bidi/englishInterfaceMessages";
 import { randomUUID } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useCreateNewDocument } from "~/scient/documents/useCreateNewDocument";
@@ -76,7 +76,7 @@ export function useComputeConsoleRun(input: {
       return true;
     }
     if (!isAtomCommandInterrupted(result))
-      reportComputeFailure(m(msg("Unable to run this code")), result);
+      reportComputeFailure(m(msg("Unable to run this code")), result, m);
     return false;
   };
 }

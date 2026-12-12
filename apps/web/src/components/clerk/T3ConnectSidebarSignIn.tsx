@@ -126,7 +126,7 @@ function ConfiguredT3ConnectRailAccount() {
             </SidebarMenuButton>
           }
         />
-        <TooltipPopup side="right">
+        <TooltipPopup side="inline-end">
           <div className="flex max-w-64 flex-col gap-0.5">
             <span>{label}</span>
             {hostNote === null ? null : <span className="text-muted-foreground">{hostNote}</span>}

@@ -1,3 +1,4 @@
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   MessageId,
   type ModelSelection,
@@ -19,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 // SCIENT-FORK:START — a steer's Scient skill scope follows current settings and native skills.
+import { ProviderTurnAnalytics } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -41,16 +43,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
-const yieldToRuntime = Effect.yieldNow.pipe(
-  Effect.andThen(
-    Effect.promise(
-      () =>
-        new Promise<void>((resolve) => {
-          setImmediate(resolve);
-        }),
-    ),
-  ),
-);
+const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
@@ -152,6 +145,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const skillPlanner = yield* ScientSkillSessionPlanner;
     // SCIENT-FORK:START — settings and native skill inventory for a steer's skill scope.
+    const turnAnalytics = yield* ProviderTurnAnalytics;
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     // SCIENT-FORK:END
@@ -252,6 +246,8 @@ export const layer: Layer.Layer<
       return { context, providerThread: interruptProviderThread, providerTurn, session };
     });
 
+    const quiescence = yield* Quiescence;
+
     const awaitSettled = Effect.fn("ProviderTurnControlService.awaitSettled")(function* (
       threadId: ThreadId,
       target: ProjectionStore.ProjectionProviderControlTarget,
@@ -266,14 +262,16 @@ export const layer: Layer.Layer<
         );
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       if (yield* isSettled) return;
-      yield* eventSink.stream({ threadId, afterSequence }).pipe(
-        Stream.filter(
-          ({ event }) =>
-            event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+      yield* quiescence.waiting(
+        eventSink.stream({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+          ),
+          Stream.mapEffect(() => isSettled),
+          Stream.takeUntil((settled) => settled),
+          Stream.runDrain,
         ),
-        Stream.mapEffect(() => isSettled),
-        Stream.takeUntil((settled) => settled),
-        Stream.runDrain,
       );
     });
 
@@ -411,26 +409,12 @@ export const layer: Layer.Layer<
             providerTurnId: loaded.providerTurn.id,
           });
 
-          for (let remaining = 1_000; remaining > 0; remaining -= 1) {
-            const { providerTurn, attempt } = yield* projections.getProviderControlContext(
-              input.threadId,
-              {
-                providerThreadId: input.providerThreadId,
-                providerTurnId: input.providerTurnId,
-                attemptId: input.interruptedAttemptId,
-              },
-            );
-            if (
-              providerTurn !== undefined &&
-              providerTurn.status !== "running" &&
-              attempt !== undefined &&
-              attempt.status !== "running"
-            ) {
-              return;
-            }
-            // Yield through Node's event loop; detached ingestion cannot advance a deterministic Effect clock.
-            yield* yieldToRuntime;
-          }
+          const settled = yield* awaitSettled(input.threadId, {
+            providerThreadId: input.providerThreadId,
+            providerTurnId: input.providerTurnId,
+            attemptId: input.interruptedAttemptId,
+          }).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT));
+          if (Option.isSome(settled)) return;
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,
             operation: "restart",
@@ -545,6 +529,9 @@ export const layer: Layer.Layer<
               return;
           }
           yield* prepared.publish;
+          // SCIENT-FORK: a declined steer can leave this credential in use by the current run.
+          if (prepared.discovery)
+            turnAnalytics.observeSkills?.(run.id, prepared.discovery, "published");
           yield* current.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -600,8 +587,15 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
-          // SCIENT-FORK: the accepted steer carried the skill list, unless it went without it.
+          // SCIENT-FORK:START — only accepted steers count toward discovery.
           if (!catalogDropped) yield* prepared.recordCatalogDelivered;
+          if (prepared.discovery)
+            turnAnalytics.observeSkills?.(
+              run.id,
+              prepared.discovery,
+              catalogDropped ? "dropped" : "delivered",
+            );
+          // SCIENT-FORK:END
         },
         (effect, input) =>
           effect.pipe(

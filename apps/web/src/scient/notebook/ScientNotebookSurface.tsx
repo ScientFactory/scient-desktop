@@ -1190,7 +1190,7 @@ export default function ScientNotebookSurface(props: {
               />
             ))}
             {status === "ready" && !runningFresh ? (
-              <div className="flex gap-1 pt-3 pl-9">
+              <div className="flex gap-1 pt-3 ps-9">
                 <Button variant="ghost" size="sm" onClick={() => addCell(order.length, "code")}>
                   <Plus className="size-3.5" /> {gt({ context: "inserts a code cell" })`Code`}
                 </Button>

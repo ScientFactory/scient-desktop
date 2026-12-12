@@ -10,7 +10,7 @@ description: >-
 
 # Systematic Review
 
-The goal is a review another researcher could repeat: every search logged exactly, every record accounted for, every decision recorded with who made it and why, and a PRISMA 2020 flow that matches the decisions. The researcher owns the question, the criteria and the final calls. Do the work they ask for, in the open, and finish it in this turn; change the review only for that work.
+The goal is a review another researcher could repeat: every search logged exactly, every record accounted for, every decision recorded with who made it and why, and a PRISMA 2020 flow that matches the decisions. The researcher owns the question, the criteria and the final calls. Start at the requested phase and complete the requested work in this turn where possible. For an existing review, read its current state first. A request to reconcile the flow leaves the search logs and screening decisions unchanged.
 
 ## Tools
 
@@ -30,7 +30,9 @@ Say which review type you are following:
 
 Use the databases the user names. Build each search from free-text terms and the database's controlled vocabulary (such as MeSH) where it has one. Page through to the end of the results, or say where you stopped and why.
 
-Log each search once with `log-search`, carrying all its records: `database` with its platform (PubMed, Ovid MEDLINE), `query` exactly as run, `searchedOn`, `resultCount` as the database reported it, limits and filters in `notes`, and the records you brought into the Library (`sourceIds` or a `collectionId`). Logging the same database, query and date again replaces the earlier log, so log the whole search, not page by page. When you couldn't bring in every result, record how many are missing and why in `notes`; the flow counts them as removed for other reasons. Records found another way (reference lists, experts, websites, trial registries) go in with `add-sources`.
+Log each search once with `log-search`, carrying all its records: `database` with its platform (PubMed, Ovid MEDLINE), `query` exactly as run, `searchedOn`, `resultCount` as the database reported it, limits and filters in `notes`, and the records you brought into the Library (`sourceIds` or a `collectionId`). Records found another way (reference lists, experts, websites, trial registries) go in with `add-sources`.
+
+When results are missing, record how many, why and where to resume in `notes` and the report. The flow counts them as removed for other reasons. Logging the same database, query and date replaces the earlier log. Combine all pages before logging. On resuming, recover the earlier IDs from the search collection or import record. The review summary gives only the count. If you cannot recover the full set, preserve the log and report the gap.
 
 ## Remove duplicates
 
@@ -38,7 +40,7 @@ Importing can return an existing Library record, and a record already in the use
 
 ## Screen
 
-- **Pilot first.** Screen a varied sample (about 10 to 20 records, or the protocol's pilot), note any criterion that was hard to apply and how you applied it, then carry on with the rest. Show the pilot in your report for the researcher to check.
+- **Pilot first.** For a new stage, follow the protocol's pilot or screen a varied sample (about 10 to 20 records). Note any criterion that was hard to apply and how you applied it, then carry on with the rest. Show the pilot in your report for the researcher to check.
 - **Title and abstract:** judge each record from its title and abstract alone. Include any record that may meet the criteria, including one with no abstract whose title doesn't rule it out; exclude only when the available text clearly fails a criterion, naming it. Keep `maybe` for a decision deferred for adjudication, then resolve it or list it as outstanding. Judge only the text you were given.
 - **Full text:** only records included at title and abstract. Read the full text and exclude with the criterion it fails. A report that can't be obtained gets `record-retrieval` with `not-retrieved`, not an exclusion; `sought` means retrieval is still under way.
 - Screen in batches (`screen` takes up to 500 decisions) and read the result: `skippedSourceIds` were not applied.
@@ -47,9 +49,9 @@ Importing can return an existing Library record, and a record already in the use
 
 ## Report
 
-Read the review again just before reporting and take every count from that read: searches, records, duplicates, includes, maybes, exclusions and pending. Give the PRISMA counts from the tool, and `prismaMermaid` when the user wants the diagram in a document.
+Read the review again for the latest searches, duplicates and PRISMA totals for both stages. The pending list shows up to 25 records, and `includeDecisions` returns at most 1,000 decisions for the requested stage. Report any gap in what you could verify individually. Use `prismaMermaid` when the user wants the diagram in a document.
 
-The tool's final box counts included _reports_ although it is labelled studies: in a document, label it "Reports included" and give "Studies included" separately once reports are linked to studies. Use the PRISMA 2020 template that fits (registers are counted separately from databases). Mark the flow provisional while selection, retrieval or study linkage is unresolved.
+The tool's final box counts included _reports_ although it is labelled studies: in a document, label it "Reports included" and give "Studies included" separately once reports are linked to studies. Use the PRISMA 2020 template that fits (registers are counted separately from databases). Mark the flow provisional while search coverage, selection, retrieval or study linkage is unresolved.
 
 State what is still pending (records awaiting screening, reports awaiting retrieval or assessment, maybes) and every search or decision the user should check, and link any files you saved.
 

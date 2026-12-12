@@ -227,6 +227,7 @@ function layerSessions(
   return Layer.succeed(
     ProviderSessionManager.ProviderSessionManagerV2,
     ProviderSessionManager.ProviderSessionManagerV2.of({
+      holdForTurnStart: (_input, effect) => effect,
       withProviderWorkAdmission: () => Effect.die("Unused native generation admission"),
       shutdown: Effect.void,
       checkCompatible: () => Effect.void,
@@ -349,7 +350,7 @@ it.effect(
             McpProviderSessions.layer,
             layerProjection,
             layerSessionManager,
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
             McpAppModelContext.layerEmpty,
             ServerConfig.layerTest(process.cwd(), { prefix: "mandatory-input-service-" }).pipe(
               Layer.provideMerge(NodeServices.layer),

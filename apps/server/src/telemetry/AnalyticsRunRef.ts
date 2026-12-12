@@ -11,3 +11,11 @@ export function analyticsRunRef(runId: string): string {
     .digest("hex")
     .slice(0, 16);
 }
+
+/** Pairs a sign-in's start with its outcome the same way, from its local operation id. */
+export function analyticsSignInRef(operationId: string): string {
+  return NodeCrypto.createHash("sha256")
+    .update(`scient-analytics-sign-in:${operationId}`)
+    .digest("hex")
+    .slice(0, 16);
+}

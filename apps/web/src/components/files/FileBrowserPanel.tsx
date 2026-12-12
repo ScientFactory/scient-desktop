@@ -83,6 +83,7 @@ import { refreshProjectEntriesQuery, subscribeProjectFilesRefresh } from "./proj
 // SCIENT-FORK:END
 import { useFileDownload } from "./useFileDownload";
 import { isMacPlatform } from "~/lib/utils";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 
 interface FileBrowserPanelProps {
@@ -505,6 +506,7 @@ export default function FileBrowserPanel({
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
   };
+  const view = useOwnerWindow();
   const onPanelAction = useEffectEvent((action: PreviewAction) => {
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
     if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();
@@ -512,8 +514,8 @@ export default function FileBrowserPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
   useEffect(() => {
     if (!answersPanelFind) return;
-    return subscribePreviewAction(onPanelAction);
-  }, [answersPanelFind]);
+    return subscribePreviewAction(onPanelAction, view);
+  }, [answersPanelFind, view]);
   const refreshEntries = () => {
     void treeControllerRef.current?.refresh();
     refreshProjectEntriesQuery(environmentId, cwd);

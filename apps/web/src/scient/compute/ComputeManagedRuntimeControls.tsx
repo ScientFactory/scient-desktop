@@ -463,7 +463,7 @@ export function ManagedRuntimeNotice({
                 render={
                   <button
                     type="button"
-                    className="min-w-0 truncate whitespace-nowrap text-left text-xs text-destructive underline-offset-2 hover:underline"
+                    className="min-w-0 truncate whitespace-nowrap text-start text-xs text-destructive underline-offset-2 hover:underline"
                     role="alert"
                     onClick={retry}
                   />

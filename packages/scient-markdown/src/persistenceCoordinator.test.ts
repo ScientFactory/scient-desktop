@@ -6,18 +6,9 @@ import {
   type MarkdownPersistenceFailureKind,
   type MarkdownPersistenceOptions,
   type MarkdownPersistenceReadResult,
+  type MarkdownPersistenceSnapshot,
 } from "./persistenceCoordinator.ts";
 import type { MarkdownSaveIntent } from "./session.ts";
-
-function deferred<A>() {
-  let resolve!: (value: A) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<A>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
 
 const classifyFailure = (error: unknown): MarkdownPersistenceFailureKind =>
   typeof error === "string" &&
@@ -57,11 +48,19 @@ function fixture(overrides: Partial<MarkdownPersistenceOptions> = {}) {
   };
 }
 
-const settleMicrotasks = async () => {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
-};
+function whenSnapshot(
+  coordinator: ReturnType<typeof fixture>["coordinator"],
+  ready: (state: MarkdownPersistenceSnapshot) => boolean,
+): Promise<void> {
+  if (ready(coordinator.getSnapshot())) return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsubscribe = coordinator.subscribe(() => {
+      if (!ready(coordinator.getSnapshot())) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
 
 describe("Markdown persistence", () => {
   it("publishes an offline verification retry as retained read work before notifying observers", async () => {
@@ -69,7 +68,7 @@ describe("Markdown persistence", () => {
     const h = fixture({ prepareExternalUpdate: () => (composing ? "defer" : () => {}) });
     h.setDisk("B");
     h.coordinator.noteFreshnessHint();
-    await settleMicrotasks();
+    await whenSnapshot(h.coordinator, (state) => !state.reading);
     expect(h.coordinator.getSnapshot().pending).toBe(true);
     h.coordinator.setConnected(false);
     composing = false;
@@ -103,12 +102,12 @@ describe("Markdown persistence", () => {
     expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, conflict: null });
   });
   it("includes typing during verification rather than replacing it with the attempted draft", async () => {
-    const held = deferred<MarkdownPersistenceReadResult>();
+    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const h = fixture({ source: mergeBase, read: () => held.promise });
     h.setDisk(mergeBase + "\nAgent\n", "external");
     h.coordinator.change(mergeBase.replace("First", "First!"));
     const flushed = h.coordinator.flushNow();
-    await settleMicrotasks();
+    await whenSnapshot(h.coordinator, (state) => state.reading);
     h.coordinator.change(mergeBase.replace("First", "First!new typing"));
     held.resolve(h.disk());
     expect(await flushed).toBe(true);
@@ -169,14 +168,19 @@ describe("Markdown persistence", () => {
   it("defers a merge during composition and resumes with current text", async () => {
     let composing = true;
     const apply = vi.fn();
+    const deferredMerge = Promise.withResolvers<void>();
     const h = fixture({
       source: mergeBase,
-      prepareExternalUpdate: () => (composing ? "defer" : apply),
+      prepareExternalUpdate: () => {
+        if (!composing) return apply;
+        deferredMerge.resolve();
+        return "defer";
+      },
     });
     h.setDisk(mergeBase + "\nAgent\n", "external");
     h.coordinator.change(mergeBase.replace("First", "Local"));
     const flushed = h.coordinator.flushNow();
-    await settleMicrotasks();
+    await deferredMerge.promise;
     expect(apply).not.toHaveBeenCalled();
     expect(h.coordinator.getSnapshot().conflict).toBeNull();
     h.coordinator.change(mergeBase.replace("First", "Local final"));
@@ -223,7 +227,7 @@ describe("Markdown persistence", () => {
     expect(read).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
     release!();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(coordinator.getSnapshot()).toMatchObject({ pending: false, editingBlocked: false });
     expect(read).toHaveBeenCalledOnce();
     expect(coordinator.change("B")).toBe(true);
@@ -235,12 +239,12 @@ describe("Markdown persistence", () => {
     coordinator.change("B");
     expect(coordinator.holdForRename()).toBeNull();
     await coordinator.flushNow();
-    const held = deferred<MarkdownPersistenceReadResult>();
+    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const other = fixture({ read: () => held.promise });
     other.coordinator.noteFreshnessHint();
     expect(other.coordinator.holdForRename()).toBeNull();
     held.resolve({ source: "A", revision: "rA" });
-    await settleMicrotasks();
+    await whenSnapshot(other.coordinator, (state) => !state.reading);
   });
 
   it("retires a held clean identity on successful rename and makes stale release inert", () => {
@@ -254,7 +258,7 @@ describe("Markdown persistence", () => {
   });
 
   it("preserves A→B→C ancestry across view unsubscribe/rebind", async () => {
-    const held = deferred<{ revision: string }>();
+    const held = Promise.withResolvers<{ revision: string }>();
     const { coordinator, write, setDisk } = fixture();
     write.mockImplementationOnce(() => held.promise);
     const releaseView = coordinator.subscribe(vi.fn());
@@ -287,7 +291,7 @@ describe("Markdown persistence", () => {
   });
 
   it("writes compensation after undo during an in-flight save", async () => {
-    const held = deferred<{ revision: string }>();
+    const held = Promise.withResolvers<{ revision: string }>();
     const { coordinator, write } = fixture();
     write.mockImplementationOnce(() => held.promise);
     coordinator.change("B");
@@ -317,7 +321,7 @@ describe("Markdown persistence", () => {
     });
     coordinator.change("B");
     const saved = coordinator.flushNow();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => state.retrying);
     coordinator.change("C");
     expect(coordinator.getSnapshot()).toMatchObject({ retrying: true, error: null });
     await vi.advanceTimersByTimeAsync(250);
@@ -329,7 +333,7 @@ describe("Markdown persistence", () => {
   });
 
   it("does not retire compensating A from an old read while B can publish", async () => {
-    const oldRead = deferred<MarkdownPersistenceReadResult>();
+    const oldRead = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const { coordinator, read, write } = fixture();
     read.mockImplementationOnce(() => oldRead.promise);
     coordinator.noteFreshnessHint("watch-ready");
@@ -343,7 +347,7 @@ describe("Markdown persistence", () => {
   });
 
   it("defers watcher reads until queued writes settle", async () => {
-    const held = deferred<{ revision: string }>();
+    const held = Promise.withResolvers<{ revision: string }>();
     const { coordinator, write, read, setDisk } = fixture();
     write.mockImplementationOnce(() => held.promise);
     coordinator.change("B");
@@ -354,19 +358,19 @@ describe("Markdown persistence", () => {
     setDisk("B");
     held.resolve({ revision: "rB" });
     await saved;
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(read).toHaveBeenCalledOnce();
   });
 
   it("rejects an overtaken watcher read and reads the latest generation", async () => {
-    const held = deferred<MarkdownPersistenceReadResult>();
+    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const { coordinator, read, setDisk } = fixture();
     read.mockImplementationOnce(() => held.promise);
     coordinator.noteFreshnessHint();
     setDisk("C");
     coordinator.noteFreshnessHint();
     held.resolve({ source: "B", revision: "rB" });
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(read).toHaveBeenCalledTimes(2);
     expect(coordinator.getSnapshot()).toMatchObject({ draftSource: "C", baselineRevision: "rC" });
   });
@@ -385,7 +389,7 @@ describe("Markdown persistence", () => {
     setDisk("external");
     coordinator.noteFreshnessHint();
     coordinator.change("A");
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(write).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalledOnce();
     expect(coordinator.getSnapshot().draftSource).toBe("external");
@@ -412,13 +416,13 @@ describe("Markdown persistence", () => {
   );
 
   it("preserves a newer draft when verification proves the failed attempt was published", async () => {
-    const held = deferred<MarkdownPersistenceReadResult>();
+    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const { coordinator, write, read, setDisk } = fixture();
     write.mockRejectedValueOnce("conflict");
     read.mockImplementationOnce(() => held.promise);
     coordinator.change("B");
     const saved = coordinator.flushNow();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => state.reading);
     coordinator.change("C");
     setDisk("B");
     held.resolve({ source: "B", revision: "rB" });
@@ -427,13 +431,13 @@ describe("Markdown persistence", () => {
   });
 
   it("exposes only verified divergent content and cannot flush or release past a conflict", async () => {
-    const held = deferred<MarkdownPersistenceReadResult>();
+    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const { coordinator, write, read } = fixture();
     write.mockRejectedValueOnce("conflict");
     read.mockImplementationOnce(() => held.promise);
     coordinator.change("B");
     const saved = coordinator.flushNow();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => state.reading);
     expect(coordinator.getSnapshot()).toMatchObject({ conflict: null, reading: true });
     held.resolve({ source: "external", revision: "rX" });
     expect(await saved).toBe(false);
@@ -498,7 +502,7 @@ describe("Markdown persistence", () => {
     coordinator.change("B");
     setDisk("external");
     await coordinator.flushNow();
-    const held = deferred<MarkdownPersistenceReadResult>();
+    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     read.mockImplementationOnce(() => held.promise);
     const resolved = coordinator.resolveWithDisk();
     coordinator.change("C");
@@ -517,7 +521,7 @@ describe("Markdown persistence", () => {
       await coordinator.flushNow();
       read.mockRejectedValueOnce(failure);
       const resolved = coordinator.resolveWithDisk();
-      await settleMicrotasks();
+      await whenSnapshot(coordinator, (state) => state.retrying);
       expect(coordinator.getSnapshot().retrying).toBe(true);
       coordinator.change("C");
 
@@ -584,8 +588,7 @@ describe("Markdown persistence", () => {
       throw "disconnected";
     });
     h.coordinator.change(attempted);
-    void h.coordinator.flushNow();
-    await settleMicrotasks();
+    expect(await h.coordinator.flushNow()).toBe(false);
     h.coordinator.change(mergeBase);
     h.coordinator.setConnected(true);
     await vi.advanceTimersByTimeAsync(5_000);
@@ -683,7 +686,7 @@ describe("Markdown persistence", () => {
     });
     h.coordinator.change(attempted);
     void h.coordinator.flushNow();
-    await settleMicrotasks();
+    await whenSnapshot(h.coordinator, (state) => state.retrying);
     h.coordinator.change(mergeBase);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(h.coordinator.getSnapshot().draftSource).toBe(mergeBase);
@@ -697,7 +700,7 @@ describe("Markdown persistence", () => {
     write.mockRejectedValueOnce("transient");
     coordinator.change("B");
     void coordinator.flushNow();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => state.retrying);
     coordinator.change("A");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(write).toHaveBeenCalledOnce();
@@ -752,11 +755,11 @@ describe("Markdown persistence", () => {
     const { coordinator, read } = fixture();
     read.mockRejectedValueOnce("disconnected");
     coordinator.noteFreshnessHint();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
     read.mockResolvedValueOnce({ source: "external", revision: "rX" });
     coordinator.setConnected(true);
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(coordinator.getSnapshot().draftSource).toBe("external");
   });
 
@@ -765,7 +768,7 @@ describe("Markdown persistence", () => {
     const { coordinator, read } = fixture();
     read.mockRejectedValueOnce(failure);
     coordinator.noteFreshnessHint();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(coordinator.getSnapshot()).toMatchObject({ pending: false, error: failure });
     coordinator.change("B");
     expect(coordinator.getSnapshot()).toMatchObject({
@@ -784,7 +787,7 @@ describe("Markdown persistence", () => {
     await coordinator.flushNow();
     read.mockRejectedValueOnce("transient");
     const diskChoice = coordinator.resolveWithDisk();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => state.retrying);
     expect(coordinator.getSnapshot().retrying).toBe(true);
     expect(await coordinator.refresh()).toBe(false);
     expect(await diskChoice).toBe(true);
@@ -842,7 +845,7 @@ describe("Markdown persistence", () => {
   });
 
   it("clears an offline warning when the already-running write succeeds", async () => {
-    const held = deferred<{ revision: string }>();
+    const held = Promise.withResolvers<{ revision: string }>();
     const { coordinator, write } = fixture();
     write.mockImplementationOnce(() => held.promise);
     coordinator.change("B");
@@ -850,7 +853,7 @@ describe("Markdown persistence", () => {
     coordinator.setConnected(false);
     expect(await saved).toBe(false);
     held.resolve({ revision: "rB" });
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.inFlight);
     expect(coordinator.getSnapshot()).toMatchObject({
       pending: false,
       error: null,
@@ -859,7 +862,8 @@ describe("Markdown persistence", () => {
   });
 
   it("retires a successfully renamed clean identity without accepting its late read", async () => {
-    const held = deferred<MarkdownPersistenceReadResult>();
+    vi.useFakeTimers();
+    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const { coordinator, read } = fixture();
     read.mockImplementationOnce(() => held.promise);
     coordinator.noteFreshnessHint();
@@ -867,24 +871,24 @@ describe("Markdown persistence", () => {
     expect(coordinator.dispose()).toBe(false);
     expect(coordinator.retireClean()).toBe(true);
     held.resolve({ source: "late", revision: "rlate" });
-    await settleMicrotasks();
+    await vi.advanceTimersByTimeAsync(0);
     expect(coordinator.getSnapshot()).toBe(before);
     expect(coordinator.change("stale view")).toBe(false);
   });
 
   it("does not re-read an overtaken freshness result until newer typing saves", async () => {
-    const held = deferred<MarkdownPersistenceReadResult>();
+    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const { coordinator, read, write } = fixture();
     read.mockImplementationOnce(() => held.promise);
     coordinator.noteFreshnessHint();
     coordinator.change("B");
     coordinator.noteFreshnessHint();
     held.resolve({ source: "external", revision: "rX" });
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(read).toHaveBeenCalledOnce();
     expect(write).not.toHaveBeenCalled();
     await coordinator.flushNow();
-    await settleMicrotasks();
+    await whenSnapshot(coordinator, (state) => !state.reading);
     expect(read).toHaveBeenCalledTimes(2);
     expect(coordinator.getSnapshot().draftSource).toBe("B");
   });

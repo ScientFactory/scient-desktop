@@ -1,5 +1,6 @@
 import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { withoutBidiControls } from "@t3tools/shared/textDirection";
 import { type CxOptions, cx } from "class-variance-authority";
 import * as Hex from "effect/encoding/Hex";
 import { msg } from "gt-react";
@@ -36,8 +37,9 @@ export function resizeCursorForPlatform(
   return axis === "horizontal" ? "col-resize" : "row-resize";
 }
 
+/** Folded for matching; bidi isolates a translation puts around a variable do not count. */
 export function normalizeSearchText(value: string): string {
-  return value
+  return withoutBidiControls(value)
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()

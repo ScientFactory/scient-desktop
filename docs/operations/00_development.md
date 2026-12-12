@@ -33,6 +33,7 @@ see [Scient](#scient) below.
 ## Running dev servers
 
 - `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
+- To hot reload a trusted worktree in the desktop app you already have open, run `vp run dev:web` in that worktree and paste its **Local** URL into **View → Use Custom Frontend…**. This starts only Vite. The checkout needs the desktop frontend plugin in its Vite config and a compatible desktop bridge and server API. Leave T3 Connect settings unset to inherit the desktop build’s public configuration. See [custom frontends](../user/custom-frontends.md) for LAN and Tailscale setup, verification and recovery.
 - Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t3code-dev`, `--browser`).
 - **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `T3CODE_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `T3CODE_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`T3CODE_PORT_OFFSET` / `T3CODE_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
@@ -56,10 +57,10 @@ Restart `vp run dev --share` and open its printed pairing URL once per browser p
 
 ## Checks
 
-- `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, i18n catalogs, affected typechecks, nearby tests, and React Compiler coverage).
-- Focused iteration: `vp test run <files>`, `vp lint <files>`, `vp run --filter <pkg> typecheck`, `vp run knip:check`, `vp run lint:mobile`.
+- `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, i18n catalogs, lint and type check of the affected packages, nearby tests, and React Compiler coverage).
+- Focused iteration: `vp test run <files>`, `vp run check <paths>`, `vp run knip:check`, `vp run lint:mobile`.
 - `apps/web` uses real Chromium (`*.browser.test.{ts,tsx}`) for DOM/React tests (no jsdom) and Node for `*.test.ts`.
-- Typechecking uses `effect-tsgo tsrs --noEmit` (`@effect/tsgo`), not `typescript` (except `apps/marketing` for Astro). On Windows, open the workspace through WSL for VS Code's `.vscode/tsdk/tsgo`.
+- `vp run check` is the one static check: format, lint, type errors and the Effect rules in Oxlint's type-aware pass, plus `astro check` for `apps/marketing`. Pass paths to check part of the workspace. It runs `effect-tsgo vp check`, the Effect build of Oxlint; stock `vp lint` and `vp check` reject the config's `effecttsgo` plugin. On Windows, open the workspace through WSL for VS Code's `.vscode/tsdk/tsgo`.
 
 ## Desktop artifacts
 
@@ -111,7 +112,8 @@ WSL support also requires passing the Linux CLI archive via `--wsl-runtime`; see
 
 Where Scient differs from the T3 text above:
 
-- **Remotes.** `origin` is `ScientFactory/scient-desktop` on GitHub; the official T3 repository is
+- **Remotes.** Clone `https://github.com/ScientFactory/scient-desktop.git`, not the T3 URL in
+  First checkout. `origin` is `ScientFactory/scient-desktop` on GitHub; the official T3 repository is
   the fetch-only `upstream` remote with push URL `DISABLED`. Do not point either at the forge
   mirror: it helps read-only upstream research but carries none of Scient's issues, reviews, CI or
   release authority ([AGENTS.md](../../AGENTS.md#git-upstream-and-delivery)).
@@ -137,6 +139,6 @@ Where Scient differs from the T3 text above:
   support lives in `*.testkit.ts` modules, outside product brand checks. Before concurrent desktop
   suites, run `pnpm --filter @t3tools/desktop exec install-electron` so workers do not race
   Electron's lazy installer.
-- **Final gate.** Scient's local verification gate is in [AGENTS.md](../../AGENTS.md#verification);
-  hosted CI lanes, shards and selectors are in [CI gates](../internals/ci.md). Release signing
+- **Checks.** What to run locally is in [AGENTS.md](../../AGENTS.md#verification); hosted CI
+  lanes, shards and selectors are in [CI gates](../internals/ci.md). Release signing
   and WSL payloads follow the [Scient release runbook](./scient-release.md).

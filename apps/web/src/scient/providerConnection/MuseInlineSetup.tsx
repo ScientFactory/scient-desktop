@@ -23,6 +23,7 @@ import {
 } from "./AssistedProviderSetup";
 import { ManagedRuntimeComposerSetup } from "./ManagedRuntimeComposerSetup";
 import { ProviderAuthorizationCodeForm } from "./ProviderAuthorizationCodeForm";
+import { ProviderSignInFailureText } from "./ProviderSignInReport";
 import {
   isActiveProviderRuntimeOperation,
   needsManagedRuntimeRecovery,
@@ -306,7 +307,19 @@ function MuseAccountSetup(props: {
   return (
     <AssistedSetupFrame>
       <AssistedSetupStatus
-        body={failure ?? gt`Use your Meta account or an API key.`}
+        body={
+          // Muse's own sign-in flow failed; no banner reports it, so this does on every surface.
+          error === null && auth?.phase === "failed" && auth.message ? (
+            <ProviderSignInFailureText
+              operation={{ status: "failed", message: auth.message }}
+              provider={provider}
+            >
+              {auth.message}
+            </ProviderSignInFailureText>
+          ) : (
+            (failure ?? gt`Use your Meta account or an API key.`)
+          )
+        }
         icon={
           failure ? (
             <TriangleAlertIcon className="size-5 text-destructive" />

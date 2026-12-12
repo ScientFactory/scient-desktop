@@ -128,6 +128,8 @@ export const SourceControlProviderAuth = Schema.Struct({
         account: TrimmedNonEmptyString,
         active: Schema.Boolean,
         authenticated: Schema.Boolean,
+        // SCIENT-FORK: gh's result for a login it could not use, such as `error` or `timeout`.
+        state: Schema.optionalKey(TrimmedNonEmptyString),
         error: Schema.optionalKey(TrimmedNonEmptyString),
         /** Set when the login comes from a token variable such as `GH_TOKEN`, which wins over Settings. */
         environmentVariable: Schema.optionalKey(TrimmedNonEmptyString),

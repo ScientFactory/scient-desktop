@@ -50,6 +50,27 @@ function makeHandle(input: {
   });
 }
 
+const pendingLogin = Effect.fn("ClaudeTest.pendingLogin")(function* () {
+  let killed = false;
+  const spawner = ChildProcessSpawner.make(() =>
+    Effect.succeed(
+      makeHandle({
+        all: "Open https://claude.com/cai/oauth/authorize?state=secure\n",
+        exitCode: Effect.never,
+        onKill: () => {
+          killed = true;
+        },
+      }),
+    ),
+  );
+  const actions = yield* makeClaudeConnectionActions(
+    claudeSettings,
+    { HOME: "/Users/test", PATH: "/usr/bin" },
+    spawner,
+  );
+  return { actions, wasKilled: () => killed };
+});
+
 describe("ClaudeConnectionActions", () => {
   it("accepts only official Claude and Anthropic HTTPS authorization pages", () => {
     assert.strictEqual(
@@ -285,29 +306,11 @@ describe("ClaudeConnectionActions", () => {
   it.effect("cancels the same concrete Claude login process without touching credentials", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const loginExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-        let killed = false;
-        const spawner = ChildProcessSpawner.make(() =>
-          Effect.succeed(
-            makeHandle({
-              all: "Open https://claude.com/cai/oauth/authorize?state=secure\n",
-              exitCode: Deferred.await(loginExit),
-              onKill: () => {
-                killed = true;
-              },
-            }),
-          ),
-        );
-        const actions = yield* makeClaudeConnectionActions(
-          claudeSettings,
-          { HOME: "/Users/test", PATH: "/usr/bin" },
-          spawner,
-        );
-
+        const { actions, wasKilled } = yield* pendingLogin();
         const attempt = yield* actions.start("claude_console");
         yield* attempt.cancel;
 
-        assert.strictEqual(killed, true);
+        assert.strictEqual(wasKilled(), true);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -315,24 +318,7 @@ describe("ClaudeConnectionActions", () => {
   it.effect("bounds an unfinished login and terminates only that concrete process", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        let killed = false;
-        const spawner = ChildProcessSpawner.make(() =>
-          Effect.succeed(
-            makeHandle({
-              all: "Open https://claude.com/cai/oauth/authorize?state=secure\n",
-              exitCode: Effect.never,
-              onKill: () => {
-                killed = true;
-              },
-            }),
-          ),
-        );
-        const actions = yield* makeClaudeConnectionActions(
-          claudeSettings,
-          { HOME: "/Users/test", PATH: "/usr/bin" },
-          spawner,
-        );
-
+        const { actions, wasKilled } = yield* pendingLogin();
         const attempt = yield* actions.start("claude_subscription");
         const completion = yield* attempt.waitForCompletion.pipe(Effect.forkChild);
         yield* TestClock.adjust("10 minutes");
@@ -340,7 +326,7 @@ describe("ClaudeConnectionActions", () => {
 
         assert.match(failure.message, /took too long/iu);
         assert.strictEqual(failure.failureReason, "timeout");
-        assert.strictEqual(killed, true);
+        assert.strictEqual(wasKilled(), true);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -348,28 +334,11 @@ describe("ClaudeConnectionActions", () => {
   it.effect("stops a login still running once Claude reports the account connected", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        let killed = false;
-        const spawner = ChildProcessSpawner.make(() =>
-          Effect.succeed(
-            makeHandle({
-              all: "Open https://claude.com/cai/oauth/authorize?state=secure\n",
-              exitCode: Effect.never,
-              onKill: () => {
-                killed = true;
-              },
-            }),
-          ),
-        );
-        const actions = yield* makeClaudeConnectionActions(
-          claudeSettings,
-          { HOME: "/Users/test", PATH: "/usr/bin" },
-          spawner,
-        );
-
+        const { actions, wasKilled } = yield* pendingLogin();
         const attempt = yield* actions.start("claude_subscription");
         assert.ok(attempt.finishWhenAccountConnected);
         yield* attempt.finishWhenAccountConnected;
-        assert.strictEqual(killed, true);
+        assert.strictEqual(wasKilled(), true);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

@@ -58,7 +58,9 @@ back.
 A key's row names each place that uses it: Custom models, Voice, [text generators](text-generation.md),
 connectors, agent variables and the Library, and a file such as `.env` that has its own copy. A
 use whose service refused the key says so; the key shows **Key refused** once two uses refuse
-it, and the next use that works clears it. In the key's editor each use is a link to that
+it, and the next use that works clears it. A key refused that way is listed once in **Needs you**
+with **Replace key**, whether or not you were watching the work that used it; it goes when you
+replace the key or it works again. In the key's editor each use is a link to that
 connector, agent, connection or engine. A link to Accounts from those places opens that key.
 Every place that picks a key uses the same picker, which shows the keys that fit it, with their
 last four characters, projects and state, and one entry for keys saved twice with the same value.
@@ -157,7 +159,8 @@ You stay signed in across restarts and updates, on this computer and on remote o
 looks at one sign-in every ten minutes, each about once a day, in its own profile, and signs back in
 with the saved password and 2FA key when it finds you signed out. It runs with no window open,
 never makes a burst of visits, never signs back in where you used **Sign out**, and stops at the
-first lockout, rate-limit or CAPTCHA page. It ticks "Remember me" beside saved sign-ins, so codes
+first lockout, rate-limit or CAPTCHA page. A login saved in several profiles is paused in all of
+them when a sign-in in one fails, until that clears. It ticks "Remember me" beside saved sign-ins, so codes
 come back less often. While you're away from every Scient window, it signs back in by itself
 where nothing reaches you: sites that asked for no code last time, or whose only code comes from
 the saved 2FA key. Sites that text, mail or push a code only get a look while you're away, and
@@ -166,7 +169,8 @@ says "Signing in · a code is coming". If a site sends a code anyway, **Needs yo
 is Scient signing in to _site_" at once, and Scient tries the code it can read itself. To keep
 Scient from signing in by itself at all, turn off **Renew sign-ins automatically** in Settings →
 Accounts; it then only looks. Only your own **Sign in** and **Check** sign in then; a scheduled task, or
-an agent's request, that needs a sign-in waits for you in **Needs you**. Connectors' own sign-ins are refreshed ahead once a day, so one that has
+an agent's request, that needs a sign-in waits for you in **Needs you**, and a sign-in page in a
+tab is filled but left for you to submit. Connectors' own sign-ins are refreshed ahead once a day, so one that has
 ended says **Sign in** before an agent needs it.
 
 Microsoft work, school and personal accounts stay signed in the same way: Scient answers "Stay
@@ -177,13 +181,29 @@ in in Microsoft Edge**: only Edge on an enrolled computer can pass that check.
 Some sites keep one session per account, so signing in anywhere signs you out everywhere else.
 Turn on **Sign in only when I ask** in the row's menu (or ask an agent to) and Scient never signs in
 there by itself: when its session ends, it asks you in **Needs you** instead of signing you out of
-your own browser.
+your own browser. A sign-in page for it in a Scient tab, in any profile, is filled but not
+submitted, so a session in another profile keeps going until you press the button.
+
+A row that's signed out, or whose last sign-in didn't go through, shows **Sign in** whenever
+Scient won't sign it back in by itself; point at its status to see why, such as "Scient waits for
+a password that works" or when it tries again.
 
 A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
 computer. Before each run Scient checks the sign-in still works there, signing back in by itself
-when it can. A run it can't make says why in the task: signed out, not allowed, or couldn't reach
-the site. A signed-out run asks you once in **Needs you** and waits; nothing retries it in a loop.
-Sign in from **Needs you**, on the computer or the phone, and the task runs at once.
+when it can. A run it can't make says why in the task: signed out, not allowed, couldn't reach the
+site, or couldn't check. A signed-out run asks you once in **Needs you** and waits. Sign in from
+**Needs you**, on the computer or the phone, and the task runs at once, once for that sign-in. A run
+that couldn't reach the site or couldn't check waits too, with the task named once in **Needs you**;
+its **Sign in** tries the site from here. Scient looks at the site again, usually within about
+twenty minutes, then about every hour while the task waits, and runs the task once as soon as it
+sees the sign-in working on this computer. With several tasks waiting it looks at one site at a
+time, so a look can come later, and once a few looks in a row couldn't reach the site, the next
+comes about an hour later. If that run still can't reach the site, the task keeps waiting for the
+next time Scient sees the sign-in work. A run that went through settles the wait, so nothing
+replays it after that. A paused task waits, even one you pause just as it was about to run; turned
+back on, it runs at once if its sign-in was seen working meanwhile. If Scient can't open your saved
+sign-ins at all, tasks still run, but none of them can use a saved sign-in or browser profile until
+it can.
 
 Saved sign-ins fill login forms as they appear, without replacing what you type, and submit by
 themselves only to sign you back in where they worked before. The toolbar chip picks another.
@@ -196,16 +216,24 @@ save again**. A sign-in waiting for you offers **Use saved** when Scient didn't 
 On the phone, each computer's settings have **Accounts & secrets**: the agent switch, your saved
 logins and keys, each with **Check** and **Turn on/off for agents**.
 
-**When a sign-in doesn't go through**, Scient waits before trying that site by itself again: half
-an hour after a failure, then a day; an hour after the site limits it; until you're back when it
-needs you. A refused password, or a refused code from the saved 2FA key, waits for a new value, so
-Scient never repeats it. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
+**When a sign-in doesn't go through**, Scient waits before trying that login by itself again: an
+hour after a failure, then a day; an hour after the site limits access from your network, for every
+login there; until you're back when it needs you. Scient's own sign-ins to other logins on the same
+site go on, but for that hour a sign-in page on the site in a tab is filled for any of them and left
+for you to submit. A refused password, or a refused code from the saved 2FA key, waits for a new
+value, so Scient never repeats it. A password that worked in the last 30 days and is refused once,
+without the page saying so, counts as an ordinary failure, since the site may have been at fault or
+Scient may have misread the page; the next refusal waits for a new value, in whichever profile's
+copy of that login it comes. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
 **Code rejected**, with a **Sign in** button; a sign-in that waited for you when Scient quit, or
 whose Needs you entry you dismissed, says **Interrupted**. **Can't reach** means Scient couldn't
 reach the site from this computer (the network, a VPN, the site down): it says nothing about the
 sign-in, and Scient doesn't sign in again because of it. Papers waiting on it show "N papers
 wait for you to sign in to …" in the Library. Your own **Sign in** or **Check my accounts** always runs, and
-saving a new password lets Scient try again.
+saving a new password lets Scient try again. Each failed sign-in in the row's Activity names the
+page it ended on and what that page said on screen, with long numbers, email addresses and your
+username blanked out. Those words are kept by the computer that ran the sign-in and shown only in
+your own Scient windows, never to agents or telemetry: agents see only the site.
 
 **Needs you** at the top of Accounts lists every approval and sign-in waiting for you, each with
 **Open chat**, and the Accounts & secrets item in Settings shows a dot. A sign-in waiting for you
@@ -216,7 +244,9 @@ with no chat opens Accounts. On the phone, what waits with no chat shows at the 
 list and of Accounts & secrets, and a sign-in there has **Sign in**: Scient types what it may, and
 you approve the push or pick the code on the phone. When an agent's question goes unanswered, it waits here instead of
 holding up the agent: a sign-in with **Sign in**, an approval or a key or password an agent asked you
-to save with **Open chat**, where you can answer the agent again.
+to save with **Open chat**, where you can answer the agent again. A refused key and a connected
+service that lost its sign-in or key are listed here too, once each, with **Replace key**,
+**Sign in** or **Manage**; the work that met them carries on without waiting.
 
 **Sign in** opens the site's own sign-in beside your work. Scient types what it may and you finish
 the rest: a push, a CAPTCHA or a passkey. The password you type is kept once the site lets you in.
@@ -233,10 +263,35 @@ when you come back it says **Enabled**, with no restart. Elsewhere it names the 
 Scient on. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
 
+Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
+WhatsApp linked in Scient, on any computer. Each has its own switch in **Sign-in codes**, off until
+you turn it on: **Use this mailbox for sign-in codes**, **Use WhatsApp for sign-in codes**. This is
+separate from what agents may use: Scient reads only the code, agents never see the mail or the
+code, and the message's text stays on the computer that read it. For a mailbox Scient asks only for
+mail from the site's own domain, sent to your login's address, since the sign-in asked. Codes are
+matched to the login's own sites: a university login's code sent from a shared provider's domain,
+such as `microsoft.com`, isn't offered. From WhatsApp it reads only recent one-to-one chats, and
+only codes whose message names the service, showing who sent each. Codes from WhatsApp and from
+Outlook are always one click, never typed by Scient alone: neither says which address a message
+was sent to. Turning a source off stops its codes, including one already shown in a sign-in.
+
+Scient reads codes from an Outlook connector that has Outlook's mail search, such as Outlook MCP.
+It searches every folder, Junk Email included. Other connected mailboxes, and Outlook connectors
+without that search, show **Scient can't read codes from this mailbox yet**; if you had turned one
+on, its switch stays until you turn it off. Gmail can't be reached
+this way: the Gmail an AI app offers belongs to that app, not to Scient, so Scient can't read it. Reading Gmail would need a Gmail
+connector added to Scient itself, or IMAP access with an app password. On a Mac, Mail with your
+Gmail account already counts under **Codes from this Mac**.
+
 A code goes into the page by itself, for your own sign-ins, agents' and Scient's own, only when
-Scient is sure: the one code mailed to your login's address after the sign-in asked, from a sender
-whose code the site accepted before, with no other sign-in on that site under way. A texted code,
-and the first code from a sender, is always one click. Otherwise
+Scient is sure: the one new code that arrived after the sign-in asked, with no other sign-in on
+that site under way, and either a text that ends with the page's own address (`@example.com
+#123456`), or a message that names that service alone, from a sender whose code the site accepted
+before (remembered across restarts), mailed to your login's address when it is mail. The first
+code from a sender, and one
+from a sender many services share, is one click. A text bound to another site, or a card
+payment's code, is never offered for a sign-in.
+Otherwise
 **Insert code** appears on the chat card, in the browser toolbar for that tab, in **Needs you** and
 on the phone: one click, and the server types it, so the code never reaches that device. A code
 mailed to another of your addresses is never offered. Scient types at most one found code by
@@ -244,6 +299,37 @@ itself for each code the site asks for; if the site refuses it, the next one wai
 If a code Scient typed can't be cleared from the page, the tab stays with you, out of agents'
 reach, until you clear it or the tab closes. Scient never types a code while the site shows a limit or a CAPTCHA. Where nothing arrives, a private card asks you on
 any of your devices, phone included; agents never see a code Scient found.
+
+The same holds when you sign in by hand in any Scient tab, or autofill signs you in, on a site with
+one saved login: when the site asks for a sign-in code, **Insert code** shows in that tab's toolbar,
+in **Needs you** and on the phone, and a code Scient is sure of goes in by itself, unless you've
+started typing in the box, the login keeps one session, you signed out of it on purpose or
+**Renew sign-ins automatically** is off; then it waits for your click. Scient types nothing else
+there and leaves the page where it is. While
+it waits for the code, agents can't see that tab. A checkout's ZIP, card security code, promo or
+gift card box is not a sign-in code, and Scient leaves it alone.
+When the login has a saved two-factor key and the page asks for an authenticator's code,
+**Insert authenticator code** shows there too; it types the key's current code into that box, and
+never into one that says the code was texted or mailed. In your own tab, after Scient types any
+code there, the tab goes back to agents only once nothing on the page shows that code, in any form
+or frame; if the page still shows it, or Scient can't tell, the tab stays with you, out of agents'
+reach, until it doesn't. Scient never closes that tab: going on to a page that doesn't show the
+code, or closing the tab yourself, ends the wait. Two numbers that happen to read as the code side
+by side hold it the same way. Going **Back** to that page later counts too: the browser may show
+it again with the code in the box, so the tab is out of agents' reach again until Scient has
+cleared the code there or sees the page doesn't show it. A code a site shows only as a picture
+(an image, a video or a drawing on the page) isn't covered.
+
+On an Android phone, the Scient app reads a texted code for you, whatever computer Scient's server
+runs on, Windows and Linux included. While a sign-in waits for a code and the app is open, Android
+shows the next text that holds a code and asks whether Scient may read that one message; **Allow**
+sends its code to that sign-in, and the text stays on the phone. The app needs no permission to
+read your texts. It listens unasked only when one sign-in, on any of your computers, waits for a code
+sent by text and the app can see every one of your computers; otherwise tap **Read code from text**
+on the one the text is for. A text that arrived before the app started listening
+isn't offered: send a new code from the site. A text that says its code is for another site, or for
+a payment (a bank's card check), never goes into a sign-in: the app says so, and you can still type
+the code on the computer.
 
 A sign-in waiting for you names the step, on the chat card, in **Needs you**, in notices and on
 the phone: **Approve on your phone · 42**, **Use your passkey**, **Touch your security key**,
@@ -263,10 +349,12 @@ profile is used; for Google it offers **Copy from** that profile.
 
 **Apps and connectors** lists connections you sign in to or give a key: Claude, Codex, Droid,
 Source Control, [Extensions](extensions.md), Overleaf and ChatGPT dictation. An agent you turned on
-that reports no sign-in shows as **Signed out** with **Reconnect**. One that stopped working stays,
-with **Reconnect** and what it needs, and opens where it is repaired. A
+that reports no sign-in shows as **Signed out** with **Reconnect**, which opens its sign-in right
+there. One that stopped working stays, with **Reconnect** and what it needs, and opens where it is
+repaired. Signed-out ChatGPT dictation offers **Reconnect** for the agent it uses. A
 connector reported by two agents signed in to the same account is one row. Each GitHub login is one
-row, with its own chip for Source Control and for the GitHub connector.
+row, with its own chip for Source Control and for the GitHub connector. When GitHub no longer
+accepts a login the GitHub CLI still holds, its Source Control chip says **Sign in again**.
 
 ### Two-factor, new passwords and backup codes
 
@@ -355,11 +443,18 @@ The crest's menu lists each university once, however many ways in it has: an old
 its directory entry are one university with two routes, and a student and a staff username are two
 memberships of it. Each line says where the university stands, from the computer that runs it, on
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
-cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A small
+cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A
+university whose session has ended says **Ready** while Scient can sign you in again by itself the
+moment a paper needs it (its password is saved, **Renew sign-ins automatically** is on, nothing holds
+it and its last sign-in needed no texted code, or only a code from its saved 2FA key), with the
+session's state beside it, and **Sign in needed** only when it can't. A failed sign-in shows as
+failed until its wait is over; then the university says **Ready** again, with the failure beside it. Its row in Settings says the same. A small
 spinner shows while that look runs. **Sign in** goes through the way in that can sign you in (the
 one with a saved password, else the one signed in last), and each other way in has its own Sign in
 below it. The tab Scient opens for the sign-in closes when it ends, unless the university's own
-page still waits for you. When Google closes the connection during the
+page still waits for you, and the side panel goes back to the Library, or whichever tab you pressed
+Sign in from. A failed sign-in says under the university what its page said, or, when the page said
+nothing Scient could read, leaves the tab open so you can see it. When Google closes the connection during the
 sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 
 **Sign out** in the menu, or on the university's row in **Settings → Accounts & secrets**, signs
@@ -400,5 +495,10 @@ If you finish later, ask for the paper again to resume it.
 ## What Accounts doesn't protect against
 
 Hidden values stay out of agent conversations, but not away from a malicious program running as
-you. On Windows and Linux, other programs running as you can read keychain items. Without a usable
-keychain, Scient keeps its encryption key in a file only you can read.
+you. On Windows and Linux, other programs running as you can read keychain items.
+
+If no keychain was available when Accounts was first set up (common on Linux without GNOME Keyring
+or KWallet, over SSH or in WSL), Scient keeps the key that encrypts saved accounts in a file only you
+can read, and Accounts shows a notice saying so. Anyone who can read your user files can then
+decrypt your saved passwords. The key stays in that file even if a keychain becomes available
+later.

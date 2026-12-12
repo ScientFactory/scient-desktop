@@ -42,6 +42,24 @@ const decodeNoticeUpdate = Schema.decodeUnknownOption(
     _meta: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Json))),
   }),
 );
+// SCIENT-FORK:START — agent requests read the negotiated protocol generation when they run.
+/**
+ * `initialize` negotiates the protocol generation that picks each request's wire
+ * method. A caller may build a request before `initialize` completes and run it
+ * after, so every agent method builds its request only when the effect runs.
+ */
+const buildRequestsWhenRun = <
+  Methods extends Record<string, (...args: never[]) => Effect.Effect<unknown, AcpError.AcpError>>,
+>(
+  methods: Methods,
+): Methods =>
+  Object.fromEntries(
+    Object.entries(methods).map(([name, method]) => [
+      name,
+      (...args: never[]) => Effect.suspend(() => method(...args)),
+    ]),
+  ) as Methods;
+// SCIENT-FORK:END
 
 export interface AcpClientOptions {
   readonly logIncoming?: boolean;
@@ -1124,7 +1142,9 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
       request: transport.request,
       notify: transport.notify,
     },
-    agent: {
+    // SCIENT-FORK:START — see buildRequestsWhenRun.
+    agent: buildRequestsWhenRun<AcpClient["Service"]["agent"]>({
+      // SCIENT-FORK:END
       initialize: (payload) =>
         Effect.suspend(() => {
           advertisedClientCapabilities = payload.clientCapabilities ?? {};
@@ -1341,7 +1361,9 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
               );
             }),
       cancel: (payload) => transport.notify(AGENT_METHODS.session_cancel, payload),
-    },
+      // SCIENT-FORK:START
+    }),
+    // SCIENT-FORK:END
     handleRequestPermission: Effect.fn("AcpClient.handleRequestPermission")(function (handler) {
       return Effect.suspend(() => {
         coreHandlers.requestPermission = handler;

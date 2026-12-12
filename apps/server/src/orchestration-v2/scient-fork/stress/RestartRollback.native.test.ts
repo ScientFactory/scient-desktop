@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -216,7 +217,12 @@ it.live.each(["fork-first", "native-delete-first"] as const)(
           );
         }).pipe(Effect.provide(nativeImportRuntimeTestLayer(registry, runtimeOptions)));
       }).pipe(
-        Effect.provide(Layer.mergeAll(allocatorLayer, NodeServices.layer)),
+        Effect.provide(
+          Layer.mergeAll(
+            allocatorLayer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+            NodeServices.layer,
+          ),
+        ),
         Effect.timeout("30 seconds"),
       ),
     ),

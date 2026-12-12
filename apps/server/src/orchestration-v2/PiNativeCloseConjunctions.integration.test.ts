@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 // @effect-diagnostics nodeBuiltinImport:off - observes only the synthetic peer's owned PID.
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -38,7 +39,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 
 const fixtureServices = Layer.mergeAll(
   NodeServices.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   Config.layerTest(process.cwd(), { prefix: "pi-close-native-" }).pipe(
     Layer.provide(NodeServices.layer),
@@ -495,6 +496,7 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
             (stored) =>
               stored.event.type === "run.updated" &&
               stored.event.payload.id === run.id &&
+              stored.event.payload.checkpointId === null && // Only the terminal transition, before checkpoint capture.
               terminalStatuses.has(stored.event.payload.status),
           );
           assert.lengthOf(rootTerminals, 1);
@@ -538,7 +540,9 @@ rl.createInterface({ input: process.stdin }).on("close", () => shutDown("stdin_e
           );
           const siblingTerminals = siblingEvents.filter(
             (row) =>
-              row.event.type === "run.updated" && terminalStatuses.has(row.event.payload.status),
+              row.event.type === "run.updated" &&
+              row.event.payload.checkpointId === null &&
+              terminalStatuses.has(row.event.payload.status),
           );
           assert.lengthOf(siblingTerminals, 1);
           assert.exists(sibling.providerTurns[0]!.completedAt);

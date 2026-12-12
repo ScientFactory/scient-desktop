@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   ThreadId,
@@ -10,6 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { ComposerHandleContext } from "~/composerHandleContext";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { act, fakeTimers, render } from "../../../test/render";
 import { OfficeFileContext, openOfficeCitation } from "./officeQuote";
 import { ScientOfficeReader, type OfficeReaderDocument } from "./ScientOfficeReader";
@@ -93,6 +95,95 @@ it("quotes selected text with its page, and shows a quote opened from the chat o
     expect(document.querySelectorAll('[data-office-page="3"] [data-active]')).toHaveLength(1),
   );
   await expect.element(page.getByLabelText("Page number")).toHaveValue("3");
+});
+
+it("quotes a Hebrew passage across lines of a chat attachment and reopens the attachment at it", async () => {
+  const lines = [
+    ["מכתב נלווה", "לכבוד ועדת ההיגוי"],
+    ["השפעת השינה על הזיכרון", "נבדקה בקרב סטודנטים בשנה הראשונה"],
+    ["תוצאות המחקר", "השינה שיפרה את הזכירה"],
+  ];
+  const citeText = vi.fn<(citation: ComposerCitation) => boolean>(() => true);
+  const composerRef = { current: { citeText } as unknown as ChatComposerHandle };
+  const thread = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread") };
+  const attachment = {
+    id: "hebrew-attachment",
+    name: "סיכום מחקר.docx",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    sizeBytes: 4096,
+  };
+  await using _screen = await render(
+    <ComposerHandleContext value={composerRef as RefObject<ChatComposerHandle | null>}>
+      <OfficeFileContext value={{ citeThread: thread, attachment }}>
+        <div style={{ display: "flex", height: 600, width: 700 }}>
+          <ScientOfficeReader
+            document={{
+              ...fakeDocument(),
+              find: async (query) =>
+                lines.flatMap((page, index) => {
+                  const count = page.join("\n").split(query).length - 1;
+                  return count ? [{ index, count }] : [];
+                }),
+            }}
+            scrollRef={createRef()}
+            // As Word's text layer: each line a right-to-left span, broken by a line break.
+            overlay={(index) => (
+              <div className="absolute inset-0 select-text whitespace-pre text-[20px]">
+                <span dir="rtl">{lines[index]![0]}</span>
+                <br />
+                <span dir="rtl">{lines[index]![1]}</span>
+              </div>
+            )}
+            onError={(error) => {
+              throw error;
+            }}
+          />
+        </div>
+      </OfficeFileContext>
+    </ComposerHandleContext>,
+    { router: false },
+  );
+  const [first, second] = await vi.waitFor(() => {
+    const spans = [...document.querySelectorAll('[data-office-page="2"] span[dir="rtl"]')];
+    expect(spans).toHaveLength(2);
+    return spans;
+  });
+  // From "השינה" in the title to "בקרב" on the next line.
+  const range = document.createRange();
+  range.setStart(first!.firstChild!, 6);
+  range.setEnd(second!.firstChild!, 10);
+  const box = range.getBoundingClientRect();
+  const at = { clientX: box.left + 2, clientY: box.bottom - 2, button: 0, isPrimary: true };
+  await act(async () => {
+    first!.dispatchEvent(new PointerEvent("pointerdown", { ...at, bubbles: true }));
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    window.dispatchEvent(new PointerEvent("pointerup", at));
+    window.dispatchEvent(new MouseEvent("mouseup", { ...at, detail: 1 }));
+  });
+  await page.getByRole("button", { name: "Ask in chat", exact: true }).click();
+  expect(citeText).toHaveBeenCalledOnce();
+  const quote = citeText.mock.calls[0]![0] as OfficeCitation;
+  expect(quote).toEqual({
+    kind: "office",
+    version: 1,
+    environmentId: thread.environmentId,
+    threadId: thread.threadId,
+    attachment,
+    unit: "page",
+    page: 2,
+    text: "השינה על הזיכרון\nנבדקה בקרב",
+    prefix: expect.any(String),
+    suffix: expect.any(String),
+  });
+
+  await act(() => openOfficeCitation(quote, "/project", (_surface, run) => run()));
+  const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(thread)];
+  expect(panel?.activeSurfaceId).toBe("attachment:hebrew-attachment");
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll('[data-office-page="2"] [data-active]')).toHaveLength(1),
+  );
+  await expect.element(page.getByLabelText("Page number")).toHaveValue("2");
 });
 
 // regression: leaving a Word file and coming back opened it at its first page, at the default zoom.

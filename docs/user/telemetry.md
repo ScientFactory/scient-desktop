@@ -31,10 +31,30 @@ it.
 - For Scient's built-in browser, used by you or an agent: the name of each site
   a page loads from (for example `accounts.google.com`, never the rest of the
   address), whether it loaded, how long it took and the browser's error code
-  when it did not; how long each tab stayed open; and, for an agent's turn, how
-  many browser actions of each kind it took, how long they took, which failed,
-  why, and whether it got past them. Local addresses are reported only as
-  "local". Never page contents, titles, screenshots or what you type.
+  when it did not; how long each tab stayed open and, in ranges, how long each
+  site was on your screen; whether you or an agent opened a tab, whether you
+  took over an agent's tab, and whether a Scient feature such as paper fetching
+  opened it; which sites asked that feature for a sign-in, showed a bot check
+  or offered the paper for sale; and whether downloads finished, with their
+  size in ranges. For an agent's turn: how many browser actions of each kind it
+  took on each site, how long they took (also in ranges), which failed, why,
+  and whether it got past them. Never page contents, titles, file names,
+  screenshots or what you type.
+- For your sign-ins and keys (agent accounts, connectors, website and university
+  sign-ins, API keys, Source Control and dictation): when one stops working, what
+  noticed it and why (for example expired, or a code needed); when it works again
+  and how long that took; how long ago it last signed in, in ranges such as 1–7
+  days; whether Scient signed you in again by itself and how (for example with a
+  code from your email); which button you used to fix it; Needs you requests and
+  how they ended; scheduled tasks' sign-in checks and whether a task that waited
+  for a sign-in ran once it was back; sign-ins sent to your other
+  computers; and, once a day, how many of each kind still work. Events about a
+  website name its site (for example `idp.cc.huji.ac.il`), never the rest of the
+  address, your username, password or the page. A connector is named by its
+  public catalog name and its service's site; an agent, key or forge by its kind.
+  Here and in the browser, a numeric address is reported only as "ip", and a
+  local or private one, or a name with no public ending such as `server.corp`,
+  only as "local".
 - When something fails, whether the cause was Scient, the code or document being
   run, a missing package or program, or a network service. Never the error
   message.
@@ -59,7 +79,8 @@ it.
   restarts or signs in a connector: whether it worked, how long it took, what
   kind of thing it was added from (a Discover entry, an address or a file), its
   status, and how many connectors and tools there were. Never the connector's
-  name, folder, site, address, search words or what its tools return.
+  name, folder, site, address, search words or what its tools return, apart
+  from the public name and site its sign-in events carry.
 - How many threads and projects you have. Only the numbers, never their names.
 - Your app version, operating system, device type and how you connected.
 - A random identifier for this installation.
@@ -74,10 +95,13 @@ it.
   approximate country, region, city, time zone and network. Shared-IP download
   matches are tentative associations.
 
+The Scient team may review site names and other usage per person, linked to
+your sign-in email, including with AI tools, to improve Scient.
+
 ## What is never collected
 
 Prompts, responses, file contents, file names and paths, URLs (other than the
-public skill addresses and browser site names above), research results, passwords, API keys, access
+public skill addresses and the site names above), research results, passwords, API keys, access
 tokens, your skills' contents and raw provider events. Email is accepted
 only on the dedicated provider-account observation; ordinary usage events
 continue to reject email, paths and links. The Usage

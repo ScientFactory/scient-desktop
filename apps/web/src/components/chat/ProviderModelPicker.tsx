@@ -43,6 +43,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 // SCIENT-FORK:START — a model name too narrow to read leaves only the provider icon.
 import { MODEL_NAME_HIDDEN_TRIGGER_CLASS_NAME } from "../../scient/modelPicker/modelNameFit";
+import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
+// SCIENT-FORK:START
+import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
 // SCIENT-FORK:END
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
@@ -124,6 +128,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   triggerAriaLabel?: string;
   onOpenChange?: (open: boolean) => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
+  /** Shows a + under the provider rail; the picker closes before this runs. */
+  onAddProvider?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
   isProviderSetupAvailable?: (entry: ProviderInstanceEntry) => boolean;
   renderProviderSetup?: (entry: ProviderInstanceEntry) => ReactNode;
@@ -354,6 +360,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       props.isComposerOwned && "max-w-56",
     ),
     "data-chat-provider-model-picker-label": "true",
+    // SCIENT-FORK:START — a Latin name keeps its order right to left ("6 Luna", not "Luna 6").
+    ...ownDirectionProps(triggerText),
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — a model name too narrow to read leaves only the provider icon.
     "data-model-trigger-text": props.statusLabel ? undefined : "true",
     // SCIENT-FORK:END
@@ -382,6 +391,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       terminalOpen={props.terminalOpen ?? false}
       onRequestClose={() => setIsMenuOpen(false)}
       {...(props.onOpenProviderSetup ? { onOpenProviderSetup: props.onOpenProviderSetup } : {})}
+      {...(props.onAddProvider
+        ? {
+            onAddProvider: () => {
+              setIsMenuOpen(false);
+              props.onAddProvider?.();
+            },
+          }
+        : {})}
       getModelDisabledReason={(instanceId, model) =>
         props.disabled
           ? gt`Model picker is disabled`
@@ -534,7 +551,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                       props.instanceIndicatorBackground ?? "var(--contrast-input)"
                     }
                     badgeClassName={cn(
-                      "right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs",
+                      "end-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs",
                       size === "xs" && "shadow-none",
                     )}
                   />
@@ -631,10 +648,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                     {picker}
                     <div
                       data-model-picker-effort
-                      className="flex min-h-0 w-38 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-52 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+                      className="flex min-h-0 w-38 flex-col sm:shrink-0 border-s border-border/70 bg-muted/40 max-sm:h-52 max-sm:w-full max-sm:border-t max-sm:border-s-0"
                       onKeyDown={(event) => {
                         if (
-                          event.key !== "ArrowLeft" ||
+                          // SCIENT-FORK: the search field sits on the start side of the effort column.
+                          readingArrowKey(event.key, event.currentTarget) !== "ArrowLeft" ||
                           event.altKey ||
                           event.ctrlKey ||
                           event.metaKey

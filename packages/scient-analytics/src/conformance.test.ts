@@ -90,15 +90,15 @@ describe("analytics contract conformance corpus", () => {
   });
 
   it("enforces each event's consent threshold and records events without a normalizer", () => {
-    for (const entry of fixture.cases) {
+    for (const name of new Set(fixture.cases.map((entry) => entry.name))) {
       // An owner event needs a valid hash; contract.test.ts covers its rejection.
-      if (["install.owner_observed", "install.account_observed"].includes(entry.name)) continue;
+      if (["install.owner_observed", "install.account_observed"].includes(name)) continue;
       const result = normalizeInheritedEvent(
-        entry.name,
+        name,
         {},
         { appVersion: "0.6.8", buildChannel: "stable" },
       );
-      if (!result) throw new Error("Missing normalizer");
+      if (!result) throw new Error(`Missing normalizer for ${name}`);
       for (const reserved of [
         "source",
         "event_id",
@@ -110,7 +110,7 @@ describe("analytics contract conformance corpus", () => {
         "$session_id",
         "$insert_id",
       ]) {
-        expect(Object.hasOwn(result.properties, reserved)).toBe(false);
+        expect(Object.hasOwn(result.properties, reserved), `${name}: ${reserved}`).toBe(false);
       }
       expect(
         eventContractViolation({

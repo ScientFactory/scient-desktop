@@ -94,7 +94,7 @@ export function DeviceAndroidFoldControls(props: {
               <T>Fold device</T>
             </>
           }
-          side="left"
+          side="inline-start"
         >
           <DeviceDuoGlyph pose="closed" />
         </SharedTooltipTrigger>
@@ -114,7 +114,7 @@ export function DeviceAndroidFoldControls(props: {
               <T>Unfold device</T>
             </>
           }
-          side="left"
+          side="inline-start"
         >
           <DeviceDuoGlyph pose="open" />
         </SharedTooltipTrigger>
@@ -132,7 +132,7 @@ export function DeviceAndroidFoldControls(props: {
             </span>
           }
           label={error}
-          side="left"
+          side="inline-start"
         />
       ) : null}
     </div>

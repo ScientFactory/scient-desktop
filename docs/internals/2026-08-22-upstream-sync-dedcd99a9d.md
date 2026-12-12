@@ -14,7 +14,7 @@ Date: 2026-08-22
 - Official files changed: 99 (+2523/−323)
 - Merge commit: `e5669c1cbcab1c756c09ec97f8c013d03320e65d`
 - Worktree:
-  `/Users/yaacov/REPOs/ScientFactory-worktrees/scient-desktop-next-t3-sync-dedcd99a9d-20260822`
+  `scient-desktop-next-t3-sync-dedcd99a9d-20260822`
 - Branch: `agent/t3-sync-dedcd99a9d-20260822`
 
 The merge commit has the owned Scient parent first and the exact official T3

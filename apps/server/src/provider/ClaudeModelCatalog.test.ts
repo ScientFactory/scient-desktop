@@ -224,6 +224,29 @@ describe("Claude model catalog", () => {
     assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), []);
   });
 
+  it("lists a modelPicker model that the family aliases resolve to", () => {
+    // Claude Code 2.1.337 folds the picker row into opus/sonnet/haiku when ANTHROPIC_DEFAULT_*_MODEL names it.
+    const reported = [
+      { value: "default", resolvedModel: "codex-2/gpt-6.1-sol[1m]", displayName: "Default" },
+      { value: "opus", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "sonnet", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      { value: "haiku", resolvedModel: "codex-2/gpt-6.1-sol", displayName: "codex-2/gpt-6.1-sol" },
+      {
+        value: "codex-2/gpt-6-astra",
+        resolvedModel: "codex-2/gpt-6-astra",
+        displayName: "codex-2/gpt-6-astra",
+      },
+    ].map((model) => ({ ...model, description: "" }));
+
+    // SCIENT-FORK: Scient's claudeReportedModels returns the models directly (see above).
+    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).map(
+      (model) => model.slug,
+    );
+
+    assert.include(slugs, "codex-2/gpt-6-astra");
+    assert.include(slugs, "codex-2/gpt-6.1-sol");
+  });
+
   it.each([
     ["synthetic", "gateway/current", ["synthetic"], true],
     ["synthetic", "gateway/current", [], false],
@@ -235,9 +258,13 @@ describe("Claude model catalog", () => {
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
-      // SCIENT-FORK: Scient returns only the models to add (see above).
+      // SCIENT-FORK: Scient returns only the models to add (see above); a family alias that
+      // resolves to a gateway model adds that model's row.
       void hasNonCatalogModels;
-      assert.deepStrictEqual(claudeReportedModels(catalog, customModels, reported), []);
+      assert.deepStrictEqual(
+        claudeReportedModels(catalog, customModels, reported).map((model) => model.slug),
+        value === "sonnet" ? [resolvedModel] : [],
+      );
     },
   );
 

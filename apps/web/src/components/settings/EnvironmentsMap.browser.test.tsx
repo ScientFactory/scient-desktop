@@ -7,6 +7,10 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+// SCIENT-FORK:START — the map right to left.
+import { AppRouteModal } from "../AppRouteModal";
+import { EnvironmentsMap } from "./EnvironmentsMap";
+// SCIENT-FORK:END
 import { FleetDetails } from "./EnvironmentsMapDetails";
 import {
   buildFleetGraph,
@@ -121,3 +125,33 @@ describe("EnvironmentsMap", () => {
     });
   });
 });
+
+// SCIENT-FORK:START — the map is a drawing placed in left-to-right coordinates; it needs this file's mocks.
+it("keeps every machine inside the map in a right-to-left interface", async () => {
+  await page.viewport(1280, 800);
+  document.documentElement.dir = "rtl";
+  try {
+    await using screen = await render(
+      <AppRouteModal label="Settings">
+        <EnvironmentsMap
+          onAddEnvironment={() => {}}
+          renderSavedEnvironment={() => null}
+          renderConnectMachine={() => null}
+        />
+      </AppRouteModal>,
+      { router: "/settings/connections" },
+    );
+    await expect.element(page.getByRole("button", { name: /^Desk/ })).toBeInTheDocument();
+    const canvas = screen.container.ownerDocument
+      .querySelector("[data-fleet-scene]")!
+      .parentElement!.getBoundingClientRect();
+    for (const machine of document.querySelectorAll("button[data-fleet-item]")) {
+      const box = machine.getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(canvas.left - 1);
+      expect(box.right).toBeLessThanOrEqual(canvas.right + 1);
+    }
+  } finally {
+    document.documentElement.removeAttribute("dir");
+  }
+});
+// SCIENT-FORK:END

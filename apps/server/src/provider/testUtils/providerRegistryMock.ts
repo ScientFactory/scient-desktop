@@ -31,6 +31,7 @@ export const makeProviderRegistryMock = (
   reloadSecretsAndRefresh: () => Effect.succeed(providers),
   rebuildMissingAndRefresh: Effect.succeed(providers),
   applySecretAndRefresh: () => Effect.succeed(providers),
+  prepareUpdate: () => Effect.void,
   refreshAfterUpdate: () => Effect.succeed(providers),
   refreshWorkspaceSnapshot: () => Effect.succeed(providers),
   runtimeModeLimits: () => Effect.succeed([]),
@@ -52,6 +53,8 @@ export const makeProviderRegistryMock = (
   setProviderMaintenanceActionState: () => Effect.succeed(providers),
   setProviderConnectionOperation: () => Effect.succeed(providers),
   setProviderAuthenticationFailure: () => Effect.succeed(providers),
+  // SCIENT-FORK: a model account's sign-in proven again by a turn.
+  clearProviderAccountAuthenticationFailure: () => Effect.succeed(providers),
   streamChanges: Stream.empty,
 });
 

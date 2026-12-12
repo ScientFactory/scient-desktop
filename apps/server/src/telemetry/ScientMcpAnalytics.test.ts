@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  PreviewAutomationError,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { BROWSER_ERROR_CODES } from "@scientfactory/analytics";
 import { McpSchema } from "effect/ai";
 
 import {
@@ -77,6 +84,22 @@ describe("Scient MCP analytics input", () => {
         new McpSchema.CallToolResult({ structuredContent: { _tag: "Ready" }, content: [] }),
       ),
     ).toEqual({ outcome: "ok" });
+  });
+
+  it("names every failure a browser tool declares with a code the contract lets through", () => {
+    const codes = [
+      ...[
+        ...PreviewAutomationError.members.map((member) => member.identifier),
+        "AccountsError",
+        "PreviewAccountCheckTimeoutError",
+      ].map(closedErrorCode),
+      ...OrchestratorMcpFailure.fields.code.literals,
+      "invalid_params",
+      "cancelled",
+      "exception",
+      "unknown",
+    ];
+    expect(codes.filter((code) => !BROWSER_ERROR_CODES.has(code))).toEqual([]);
   });
 
   it("counts a thread's browser calls up to its turn's end and keeps later ones for the next", () => {
@@ -167,6 +190,12 @@ describe("Scient MCP analytics input", () => {
       actFailures: 1,
       navigateCalls: 1,
       sites: ["example.org", "local"],
+      // Per site and per action: calls, and failures among them.
+      siteCalls: [3, 1],
+      siteFailures: [1, 0],
+      actActions: ["click"],
+      actActionCalls: [2],
+      actActionFailures: [1],
       failedSites: ["example.org"],
       errorCodes: ["timeout"],
       loadErrors: 1,
@@ -175,6 +204,78 @@ describe("Scient MCP analytics input", () => {
       maxMs: 400,
     });
     expect(JSON.stringify(summary)).not.toContain("private");
+  });
+
+  it("counts calls per site, per action and in fixed time buckets per tool group", () => {
+    const entries = [
+      { tool: "preview_open", site: "example.org", durationMs: 100, failed: false },
+      { tool: "preview_act", action: "click", site: "example.org", durationMs: 400, failed: true },
+      {
+        tool: "preview_act",
+        action: "click",
+        site: "example.org",
+        durationMs: 1_500,
+        failed: false,
+      },
+      { tool: "preview_act", action: "type", site: "example.org", durationMs: 50, failed: false },
+      { tool: "preview_navigate", site: "local", durationMs: 12_000, failed: false },
+      { tool: "preview_snapshot", site: "scholar.test", durationMs: 70_000, failed: true },
+      {
+        tool: "preview_act",
+        action: "click",
+        site: "scholar.test",
+        durationMs: 300,
+        failed: false,
+      },
+    ].map((entry, index) => ({ ...entry, at: index }));
+    expect(browserTurnSummary(entries)).toMatchObject({
+      sites: ["example.org", "scholar.test", "local"],
+      siteCalls: [4, 2, 1],
+      siteFailures: [1, 1, 0],
+      failedSites: ["example.org", "scholar.test"],
+      actActions: ["click", "type"],
+      actActionCalls: [3, 1],
+      actActionFailures: [1, 0],
+      // Buckets: under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s, and slower.
+      openMsBuckets: [1, 0, 0, 0, 0, 0, 0],
+      actMsBuckets: [1, 2, 1, 0, 0, 0, 0],
+      navigateMsBuckets: [0, 0, 0, 0, 1, 0, 0],
+      snapshotMsBuckets: [0, 0, 0, 0, 0, 0, 1],
+    });
+  });
+
+  it("keeps a turn across every tool group and many sites within the event's size", () => {
+    const tools = [
+      "preview_open",
+      "preview_navigate",
+      "preview_snapshot",
+      "preview_act",
+      "preview_evaluate",
+      "preview_wait_for",
+      "preview_status",
+      "preview_close",
+    ];
+    const entries = Array.from({ length: 400 }, (_, index) => ({
+      at: index,
+      tool: tools[index % tools.length]!,
+      action: `action${Math.floor(index / 8) % 40}`.replace(
+        /\d/gu,
+        (digit) => "abcdefghij"[Number(digit)]!,
+      ),
+      site: `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.site${index % 40}.org`,
+      durationMs: index * 250,
+      failed: index % 3 === 0,
+      errorCode: `code_${index % 40}`,
+    }));
+    const summary = browserTurnSummary(entries);
+    expect(summary.sites).toHaveLength(16);
+    expect(summary.siteCalls).toHaveLength(16);
+    expect(summary.failedSites).toHaveLength(16);
+    expect(summary.actActions).toHaveLength(16);
+    expect(summary.errorCodes).toHaveLength(16);
+    // The turn event adds provider, model, run and outcome; the envelope adds three more.
+    expect(Object.keys(summary).length + 7).toBeLessThanOrEqual(64);
+    expect(new TextEncoder().encode(JSON.stringify(summary)).byteLength).toBeLessThan(15 * 1024);
   });
 
   it("reports a refused delegation's target as a driver and a reviewed model name only", () => {

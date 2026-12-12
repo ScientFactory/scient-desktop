@@ -113,3 +113,69 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
+
+it("keeps a held side popup in place when its trigger moves as the pointer enters the popup", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      {/* SCIENT-FORK:START — Scient's Tailwind skips test files, so the layout is inline and the hover push is a rule here. */}
+      <style>{"[data-held-badge-row]:hover [data-held-badge] { margin-right: 6rem; }"}</style>
+      <div
+        data-held-badge-row
+        style={{ display: "flex", width: 320, justifyContent: "flex-end", padding: 8 }}
+      >
+        {/* SCIENT-FORK:END */}
+        {/* Like a sidebar row whose hover actions push its badge aside, then hide when the row loses hover. */}
+        <SharedTooltipTrigger
+          label="Linked pull request"
+          side="right"
+          align="start"
+          sideOffset={0}
+          holdPositionOnExit
+          // SCIENT-FORK: the push comes from the rule above.
+          render={<button type="button" data-held-badge />}
+        >
+          Badge
+        </SharedTooltipTrigger>
+      </div>
+    </SharedTooltipProvider>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Badge" });
+  await userEvent.hover(trigger);
+  const label = page.getByText("Linked pull request");
+  await expect.element(label).toBeVisible();
+  const popup = label.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  const triggerLeft = trigger.element().getBoundingClientRect().left;
+  await vi.waitFor(() =>
+    expect(popup.getBoundingClientRect().left).toBeCloseTo(
+      trigger.element().getBoundingClientRect().right,
+      0,
+    ),
+  );
+  const popupLeft = popup.getBoundingClientRect().left;
+
+  await userEvent.hover(popup);
+  await vi.waitFor(() =>
+    expect(trigger.element().getBoundingClientRect().left).toBeGreaterThan(triggerLeft),
+  );
+  await expect.element(label).toBeVisible();
+  await vi.waitFor(() => expect(document.getAnimations()).toEqual([]));
+  expect(popup.getBoundingClientRect().left).toBeCloseTo(popupLeft, 0);
+});
+
+it("shows a disabled-reason tooltip on a disabled trigger that opts in", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label="Unavailable on another environment"
+        disabled={false}
+        render={<div role="option" aria-disabled="true" {...({ disabled: true } as object)} />}
+      >
+        Disabled item
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>,
+  );
+
+  await userEvent.hover(screen.getByRole("option", { name: "Disabled item" }));
+  await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
+});

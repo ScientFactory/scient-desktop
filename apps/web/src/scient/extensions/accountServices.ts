@@ -9,12 +9,14 @@ import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
+import type { ProviderInventoryView } from "./providerInventory";
 import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
 import {
   audienceReaches,
   providerAvailable,
   providerLabel,
   providerStoreAudience,
+  scientAgentLoadsCodexPlugin,
   storeInstallTarget,
 } from "./extensionsView";
 
@@ -176,7 +178,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     description: msg(
       "Codex and Scient Agent reach Microsoft Teams through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
-    categories: ["most-used", "communication"],
+    categories: ["communication"],
     websiteUrl: "https://teams.microsoft.com",
     chatgptAppId: "connector_246af0940da3457da0e751171dc1ce60",
     claude: claudeConnectorFor("Microsoft Teams"),
@@ -249,6 +251,18 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
     websiteUrl: "https://www.figma.com",
     chatgptAppId: "connector_68df038e0ba48191908c8434991bbac2",
     claude: claudeConnectorFor("Figma"),
+  },
+  {
+    id: "capture",
+    name: "Capture",
+    tagline: msg("Record videos and screenshots of what you built"),
+    description: msg(
+      "Codex and Scient Agent reach Capture through OpenAI’s Capture plugin for Codex. It records the app running on this computer as a screenshot or short video, adds captions and privacy masks, and can attach the result to a pull request.",
+    ),
+    categories: ["most-used", "code"],
+    websiteUrl:
+      "https://help.openai.com/en/articles/20001731-capturing-screenshots-and-videos-in-codex",
+    stores: { codex: "capture@openai-curated-remote" },
   },
   {
     id: "zotero",
@@ -464,7 +478,24 @@ export function installedAccountServices(
   );
 }
 
-/** Whether a service's page has a route for the agents reading `kind`'s store. */
+/** Only fold a machine installation when its service can link back to that exact plugin. */
+export function accountServicePlugin(provider: ServerProvider, service: AccountService) {
+  if (
+    provider.driver !== "codex" ||
+    !provider.enabled ||
+    !provider.installed ||
+    !service.chatgptAppId
+  )
+    return undefined;
+  const matches = provider.plugins?.filter(
+    (plugin) =>
+      plugin.apps?.length === 1 &&
+      plugin.apps[0]?.id === service.chatgptAppId &&
+      (plugin.displayName ?? plugin.name).toLowerCase() === service.name.toLowerCase(),
+  );
+  return matches?.length === 1 ? matches[0] : undefined;
+}
+
 function coversStore(service: AccountService, kind: ProviderStoreEntry["kind"]): boolean {
   return kind === "antigravity"
     ? service.stores?.antigravity !== undefined
@@ -478,15 +509,19 @@ function coversStore(service: AccountService, kind: ProviderStoreEntry["kind"]):
  * plugin the service names as its store route, or one with its name or app, but only when the
  * service's page reaches that store's agents some other way. Otherwise the entry stays listed.
  */
-export function isAccountServiceStoreEntry(entry: {
-  readonly id: string;
-  readonly name: string;
-  readonly displayName: string;
-  readonly kind: ProviderStoreEntry["kind"];
-  readonly apps: ReadonlyArray<{ readonly id?: string | undefined; readonly name: string }>;
-}): boolean {
+export function isAccountServiceStoreEntry(
+  entry: {
+    readonly id: string;
+    readonly name: string;
+    readonly displayName: string;
+    readonly kind: ProviderStoreEntry["kind"];
+    readonly apps: ReadonlyArray<{ readonly id?: string | undefined; readonly name: string }>;
+  },
+  services: readonly AccountService[] = ACCOUNT_SERVICES,
+): boolean {
+  if (entry.apps.length > 1) return false;
   const names = [entry.name, entry.displayName].map((name) => name.toLowerCase());
-  return ACCOUNT_SERVICES.some(
+  return services.some(
     (service) =>
       entry.id === service.stores?.claude ||
       entry.id === service.stores?.codex ||
@@ -504,7 +539,7 @@ interface RouteAgent {
   readonly driver: ServerProvider["driver"];
   readonly label: string;
   /** Why the agent does not have it yet. */
-  readonly reason?: string;
+  readonly reason?: string | undefined;
 }
 
 /** How one agent reaches a service through its own account, after the step it still needs. */
@@ -515,7 +550,14 @@ export interface AccountAppRoute extends RouteAgent {
    * `off`: the agent has it but the person turned it off there. `checking`: the agent's
    * inventory is not read yet, so nothing is claimed.
    */
-  readonly state: "connected" | "connect" | "sign-in" | "off" | "checking" | "update";
+  readonly state:
+    | "connected"
+    | "connect"
+    | "sign-in"
+    | "off"
+    | "checking"
+    | "unavailable"
+    | "update";
   /** The page that connects it, or manages it once connected. */
   readonly page: string;
 }
@@ -534,7 +576,7 @@ export interface StorePluginRoute extends RouteAgent {
    * `add`: not installed. `added`: installed and on. `off`: installed, turned off in the agent.
    * `checking`: the agent's inventory is not read yet. `update`: the agent's version cannot load it.
    */
-  readonly state: "add" | "added" | "off" | "checking" | "update";
+  readonly state: "add" | "added" | "off" | "checking" | "unavailable" | "update";
   /** The store entry that installs it. */
   readonly entry: Pick<ProviderStoreEntry, "kind" | "id">;
 }
@@ -578,6 +620,19 @@ function codexApp(provider: ServerProvider, service: AccountService): "on" | "of
   return apps.length > 0 ? "on" : undefined;
 }
 
+/** A completed project scan says nothing about a missing machine or account field. */
+export function serviceInventoryRead(phase: ProviderInventoryView["phase"]) {
+  return (provider: ServerProvider, route: AccountServiceRoute) => {
+    const received = isAccountRoute(route)
+      ? provider.mcpServers !== undefined &&
+        (provider.driver !== "codex" || provider.plugins !== undefined)
+      : provider.plugins !== undefined;
+    if (received && phase !== "error") return true;
+    if (phase === "checking" || phase === "unknown") return false;
+    return "unavailable" as const;
+  };
+}
+
 /**
  * Every agent that can reach `service` through an account, from the agents' own inventories.
  * Codex reports apps only through its plugins, so a Scient Agent signed in to the same ChatGPT
@@ -587,16 +642,24 @@ export function accountServiceRoutes(
   service: AccountService,
   providers: ReadonlyArray<ServerProvider>,
   /** Whether an agent's inventory has been read; one not read yet without evidence is `checking`. */
-  inventoryRead: (provider: ServerProvider) => boolean = () => true,
+  inventoryRead: (
+    provider: ServerProvider,
+    route: AccountServiceRoute,
+  ) => boolean | "unavailable" = () => true,
   resolve: MessageResolver = m,
 ): ReadonlyArray<AccountServiceRoute> {
   return accountServiceRoutesFromInventory(service, providers, resolve).map((route) => {
     const provider = providers.find((entry) => entry.instanceId === route.instanceId);
-    return (route.state === "connect" || route.state === "add") &&
-      provider &&
-      !inventoryRead(provider)
-      ? { ...route, state: "checking", reason: resolve(msg("Checking its account…")) }
-      : route;
+    if (!provider || (route.state !== "connect" && route.state !== "add")) return route;
+    const owner =
+      route.family === "codex-store" && provider.driver === "scient"
+        ? (storeInstallTarget(provider, "codex", providers) ?? provider)
+        : provider;
+    const read = inventoryRead(owner, route);
+    if (read === "unavailable") return { ...route, state: "unavailable", reason: undefined };
+    return read
+      ? route
+      : { ...route, state: "checking", reason: resolve(msg("Checking its account…")) };
   });
 }
 
@@ -722,10 +785,10 @@ function accountServiceRoutesFromInventory(
       if (appId === undefined) {
         if (service.stores?.claude) return fromStore("claude-store", service.stores.claude);
         // A Codex plugin reaches a Scient Agent that loads Codex's plugins from the same home,
-        // installed through that home's Codex; OpenAI's host-coupled ones never do.
+        // installed through that home's Codex, when that agent loads it at all.
         const codexId = service.stores?.codex;
         const codex =
-          codexId && provider.usesCodexPlugins && !codexId.endsWith("@openai-bundled")
+          codexId && scientAgentLoadsCodexPlugin(provider, codexId)
             ? storeInstallTarget(provider, "codex", providers)
             : undefined;
         return codex && codexId

@@ -191,6 +191,9 @@ import Migration0136 from "./Migrations/136_WorkflowRunResultPreviews.ts";
 // T3's migrations 132 and 133 are renumbered to 137 and 138 because Scient's migration IDs are immutable.
 import Migration0137 from "./Migrations/137_DropCommandReceiptSequenceIndex.ts";
 import Migration0138 from "./Migrations/138_StripStoredToolOutputImageBytes.ts";
+// T3's migration 134 is renumbered to 139 because Scient's migration IDs are immutable.
+import Migration0139 from "./Migrations/139_RefreshLinkLabelSearchText.ts";
+import Migration0140 from "./Migrations/140_ScheduledTaskGateScript.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — immutable owned migration identities.
 import { validateScientMigrationLedger } from "./scientMigrationLedger.ts";
@@ -375,6 +378,9 @@ export const migrationEntries = [
   [136, "WorkflowRunResultPreviews", Migration0136],
   [137, "DropCommandReceiptSequenceIndex", Migration0137],
   [138, "StripStoredToolOutputImageBytes", Migration0138],
+  // T3's migration 134 follows Scient's immutable migration sequence.
+  [139, "RefreshLinkLabelSearchText", Migration0139],
+  [140, "ScheduledTaskGateScript", Migration0140],
   // SCIENT-FORK:END
 ] as const;
 

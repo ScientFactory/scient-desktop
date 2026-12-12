@@ -105,7 +105,7 @@ export function markdownWikiTargetForPath(
 /**
  * The absolute host path a Markdown link names when it leaves the workspace:
  * an absolute path, a `file:` URL, or a relative path that climbs above the
- * workspace root. Such a file opens read-only like any other host file.
+ * workspace root. The host decides whether that file is writable.
  * Returns null for web and other URL schemes, fragments, and empty links.
  */
 export function resolveMarkdownHostLinkPath(

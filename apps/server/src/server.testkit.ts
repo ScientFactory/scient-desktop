@@ -149,6 +149,7 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import * as ProcessRunner from "./processRunner.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { ScientServerSettings } from "./scientServerSettings.ts";
@@ -665,7 +666,7 @@ export const buildAppUnderTest = (options?: {
         plan: () => Effect.succeed(null),
         find: () => Effect.succeed(null),
         createForProjectFolder: () => Effect.succeed(null),
-        removeIfTaskFolder: () => Effect.succeed(false),
+        removeWorktree: () => Effect.void,
       }),
       Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
       Layer.mock(WorkspaceFolders.WorkspaceFolders)({
@@ -706,6 +707,8 @@ export const buildAppUnderTest = (options?: {
     );
     const serviceLauncherClientLayer = ServiceLauncherClient.layer.pipe(
       Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+      // As the server's layer graph does: a protocol-3 launcher caps its log through it.
+      Layer.provide(ProcessRunner.layer),
     );
     const workspaceBindingResolverLayer = Layer.succeed(
       WorkspaceBindingResolver.WorkspaceBindingResolver,
@@ -832,6 +835,7 @@ export const buildAppUnderTest = (options?: {
             }),
             Layer.mock(UsageLimitSources.UsageLimitSources)({
               current: Effect.succeed([]),
+              resetActivity: Stream.make([]), // SCIENT-FORK
               streamChanges: Stream.make([]),
               refresh: Effect.void,
               ...options?.layers?.usageLimitSources,
@@ -908,6 +912,8 @@ export const buildAppUnderTest = (options?: {
               setProviderMaintenanceActionState: () => Effect.succeed([]),
               setProviderConnectionOperation: () => Effect.succeed([]),
               setProviderAuthenticationFailure: () => Effect.succeed([]),
+              // SCIENT-FORK: a model account's sign-in proven again by a turn.
+              clearProviderAccountAuthenticationFailure: () => Effect.succeed([]),
               streamChanges: Stream.empty,
               ...options?.layers?.providerRegistry,
             }),
@@ -1156,7 +1162,7 @@ export const buildAppUnderTest = (options?: {
         Layer.provide(CloudLink.layer),
         Layer.provide(
           Layer.mock(ConnectReachability.ConnectReachability)({
-            latest: Effect.succeedNone,
+            latest: () => Effect.succeedNone,
           }),
         ),
         Layer.provide(DirectEndpoints.layer),

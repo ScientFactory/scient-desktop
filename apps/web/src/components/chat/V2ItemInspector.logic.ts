@@ -2,6 +2,9 @@ import type { OrchestrationV2FileChangeDetail, OrchestrationV2TurnItem } from "@
 import { turnItemHasDetail } from "@t3tools/client-runtime/work-log/item-detail";
 import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
+// SCIENT-FORK:START
+import { arrowSequence } from "~/scient/bidi/interfaceDirection";
+// SCIENT-FORK:END
 
 export function fileReadNotFoundText(
   item: OrchestrationV2TurnItem,
@@ -41,7 +44,9 @@ function formatFileChangeLine(
   const fileType = fileTypes ? ` (${fileTypes})` : "";
   const { operation, oldPath } = change;
   if (oldPath) {
-    return `${operation} ${editPath(oldPath, workspaceRoot)} → ${path}${fileType}`;
+    // SCIENT-FORK:START
+    return `${operation} ${arrowSequence([editPath(oldPath, workspaceRoot), `${path}${fileType}`])}`;
+    // SCIENT-FORK:END
   }
   return `${operation} ${path}${fileType}`;
 }
@@ -71,6 +76,13 @@ export function fileChangeInspectorPaths(
       text: formatFileChangeLine(change, workspaceRoot),
     })),
   };
+}
+
+/** The row label is the file's path or its workspace-relative tail, so the row names the file. */
+export function labelNamesFile(label: string, filePath: string): boolean {
+  const text = label.trim().replaceAll("\\", "/");
+  const path = filePath.replaceAll("\\", "/");
+  return text.length > 0 && (path === text || path.endsWith(`/${text}`));
 }
 
 export function inspectorRepeatsLabel(item: OrchestrationV2TurnItem, label: string): boolean {

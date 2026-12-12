@@ -276,7 +276,7 @@ function PdfAskInChat(props: {
   useEffect(() => {
     if (!container || !citable) return;
     const clear = () => setShown(null);
-    const update = () => {
+    const update = (releaseX: number | null) => {
       const captured = captureRef.current();
       if (!captured) {
         clear();
@@ -302,8 +302,9 @@ function PdfAskInChat(props: {
             top: Math.min(...lines.map((line) => line.top)),
             bottom: Math.max(...lines.map((line) => line.bottom)),
           },
-          // The page's own edge, so every selection on it shows the actions in one column.
-          anchorLeft: (startElement?.closest(".page") ?? container).getBoundingClientRect().left,
+          // Where the mouse let go; a keyboard selection uses the page's own edge.
+          anchorLeft:
+            releaseX ?? (startElement?.closest(".page") ?? container).getBoundingClientRect().left,
         },
       });
     };

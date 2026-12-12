@@ -46,6 +46,7 @@ import {
   needsManagedRuntimeRecovery,
   providerRuntimeComputerLabel,
 } from "./providerConnectionPresentation";
+import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import { browserSignInWaitingView, useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -91,6 +92,8 @@ export function CodexInlineSetup(props: {
   readonly displayName: string;
   readonly managedRuntimePresentedExternally?: boolean;
   readonly onRepairSucceeded?: () => void;
+  /** In the setup dialog no banner reports a failed sign-in, so this does. */
+  readonly reportsSignInFailure?: boolean;
 }) {
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -521,8 +524,13 @@ export function CodexInlineSetup(props: {
     <AssistedSetupFrame>
       <AssistedSetupStatus
         body={
-          signInError ??
-          gt`Sign in with your existing ChatGPT subscription. Scient never sees your password.`
+          <ProviderSignInStatusBody
+            localError={localError}
+            provider={props.provider}
+            reportsSignInFailure={props.reportsSignInFailure}
+          >
+            {gt`Sign in with your existing ChatGPT subscription. Scient never sees your password.`}
+          </ProviderSignInStatusBody>
         }
         icon={
           signInError ? (

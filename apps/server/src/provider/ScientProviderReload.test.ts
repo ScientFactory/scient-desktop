@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 
 import type { ProviderInstanceRegistryShape } from "./ProviderInstanceRegistry.ts";
 import { makeScientProviderReload } from "./ScientProviderReload.ts";
+import type { ProviderAuthenticationFailure } from "./ScientProviderTransientState.ts";
 
 const live = ProviderInstanceId.make("live");
 const parked = ProviderInstanceId.make("parked");
@@ -43,7 +44,7 @@ const makeReload = Effect.fn("ScientProviderReload.test.makeReload")(function* (
     readRefreshedSource: () => Effect.die("Reload does not verify accounts."),
     syncProvider: () => Effect.die("Reload does not publish verified providers."),
     authenticationFailuresRef: yield* Ref.make<
-      ReadonlyMap<ProviderInstanceId, { readonly message: string }>
+      ReadonlyMap<ProviderInstanceId, ProviderAuthenticationFailure>
     >(new Map()),
   });
   return { reload, rebuilt, refreshed };

@@ -164,8 +164,8 @@ it.each([false, true])(
     );
     await userEvent.click(screen.getByRole("button", { name: "Choose from Library" }));
     await userEvent.click(screen.getByRole("button", { name: /Existing study/u }));
-    await userEvent.click(page.getByRole("textbox", { name: "My note" }));
-    await userEvent.keyboard("My draft");
+    // One input per edit: a pause between typed keys on a slow runner autosaves a half-typed note.
+    await userEvent.fill(page.getByRole("textbox", { name: "My note" }), "My draft");
     await userEvent.tab();
     await vi.waitFor(() => expect(mocks.personalNote).toHaveBeenCalledTimes(1));
     stored = { ...stored, revision: 2, title: "Corrected title" };
@@ -180,7 +180,7 @@ it.each([false, true])(
     if (!leave) {
       // The editor took the saved note as its own: the next edit is saved against it.
       await userEvent.click(page.getByRole("button", { name: "Edit my note" }));
-      await userEvent.keyboard(", again");
+      await userEvent.fill(page.getByRole("textbox", { name: "My note" }), "My draft, again");
       await userEvent.tab();
       await vi.waitFor(() => expect(mocks.personalNote).toHaveBeenCalledTimes(2));
       expect(mocks.personalNote.mock.calls[1]?.[1]).toMatchObject({

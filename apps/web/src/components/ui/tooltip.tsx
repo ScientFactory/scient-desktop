@@ -11,6 +11,12 @@ import {
 
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
+// SCIENT-FORK: a tooltip shown from an English surface keeps its language and direction.
+import {
+  usePortalInterfaceProps,
+  type PortalInterfaceProps,
+} from "~/scient/bidi/EnglishInterfaceScope";
+import { usePortalContainer } from "./portal-container";
 
 // Base UI's default, restated because a padding object zeroes the sides it omits.
 const COLLISION_PADDING = 5;
@@ -120,7 +126,7 @@ function TooltipPositioner({
   return (
     <TooltipPrimitive.Positioner
       className={cn(
-        "pointer-events-none z-[140] max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none",
+        "pointer-events-none z-[140] max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none motion-reduce:transition-none",
         // Defer repositioning until the popup's fade finishes when its trigger scrolls away.
         holdPositionOnExit && "data-closed:delay-(--default-transition-duration)",
         instantPosition && "transition-none",
@@ -158,6 +164,7 @@ function TooltipPopup({
   size = "default",
   anchor,
   instantPosition = false,
+  interfaceProps,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props & {
@@ -169,9 +176,16 @@ function TooltipPopup({
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
   /** Move to a new anchor at once rather than sliding from the previous one. */
   instantPosition?: boolean;
+  // SCIENT-FORK: the trigger's surface, for a popup mounted elsewhere (the shared tooltip).
+  interfaceProps?: PortalInterfaceProps | undefined;
 }) {
+  const scopeInterfaceProps = usePortalInterfaceProps();
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal
+      container={usePortalContainer()}
+      // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
+      {...(interfaceProps ?? scopeInterfaceProps)}
+    >
       <TooltipPositioner
         align={align}
         anchor={anchor}
@@ -195,12 +209,14 @@ function TooltipPopup({
                   : "max-w-80",
             // Code dumps and paths use monospace text and break anywhere.
             variant === "code" || variant === "path"
-              ? "wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
+              ? "wrap-anywhere text-start font-mono text-[11px] leading-relaxed"
               : "wrap-anywhere whitespace-normal leading-snug",
             variant === "path" && "data-open:pointer-events-auto",
             className,
           )}
           data-slot="tooltip-popup"
+          // SCIENT-FORK: a code dump (path, id, version) reads left to right in every interface.
+          {...(variant === "code" ? { dir: "ltr" } : {})}
           {...props}
         >
           <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">

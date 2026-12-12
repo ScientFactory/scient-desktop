@@ -20,12 +20,14 @@ export const ExtensionAudience = Schema.Union([
   }),
   /**
    * A Codex plugin: its Codex instance, and Scient Agents that load Codex's installed plugins
-   * from the same Codex home (`pluginHome`, when known).
+   * from the same Codex home (`pluginHome`, when known). One from Codex's online catalogs
+   * (`remoteCatalog`) reaches only the Scient Agents that load those too.
    */
   Schema.Struct({
     layer: Schema.Literal("codex"),
     ownerInstanceId: Schema.optional(ProviderInstanceId),
     pluginHome: Schema.optional(TrimmedNonEmptyString),
+    remoteCatalog: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     layer: Schema.Literal("agent"),
@@ -65,4 +67,23 @@ export function supportsScientClaudePlugins(version: string | null | undefined):
       Number(match[2]) > 1 ||
       (Number(match[2]) === 1 && Number(match[3]) >= 3))
   );
+}
+
+/**
+ * The marketplaces Codex installs plugins into from OpenAI's online catalogs. Codex keeps those
+ * installs with the ChatGPT account rather than in its `config.toml`.
+ */
+const CODEX_REMOTE_CATALOG_MARKETPLACES: Readonly<Record<string, true>> = {
+  "openai-curated-remote": true,
+  "created-by-me-remote": true,
+  "workspace-directory": true,
+  "workspace-shared-with-me": true,
+  "workspace-shared-with-me-private": true,
+  "workspace-shared-with-me-unlisted": true,
+};
+
+/** Whether a Codex plugin id (`<name>@<marketplace>`) is from one of Codex's online catalogs. */
+export function isCodexRemoteCatalogPlugin(id: string): boolean {
+  const at = id.lastIndexOf("@");
+  return at > 0 && Object.hasOwn(CODEX_REMOTE_CATALOG_MARKETPLACES, id.slice(at + 1));
 }

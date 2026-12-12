@@ -153,7 +153,8 @@ export const ConversationInlineReference = Schema.Union([
     text: Schema.String,
     comment: Schema.NullOr(Schema.String),
   }),
-  /** A quote from Compute. `place` names the script, notebook cell or Console it came from. */
+  /** A quote placed in words: `place` names the Compute script, notebook cell or Console it came
+   * from, or a spreadsheet's cells. */
   Schema.TaggedStruct("compute-excerpt", {
     ...referenceBase,
     place: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),
@@ -656,7 +657,8 @@ export const DocumentCitation = Schema.Union([
     text: Schema.String,
     comment: Schema.NullOr(Schema.String),
   }),
-  /** A quote from Compute: the quotation plus the script, notebook cell or Console it came from. */
+  /** A quote placed in words: the quotation plus the Compute script, notebook cell or Console it
+   * came from, or a spreadsheet's cells. */
   Schema.TaggedStruct("compute-excerpt", {
     id: TrimmedNonEmptyString,
     place: TrimmedNonEmptyString.check(Schema.isMaxLength(4_096)),

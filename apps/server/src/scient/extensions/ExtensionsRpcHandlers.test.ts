@@ -1,18 +1,35 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  type ExtensionsChangedEvent,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 
+import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
+import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import {
+  changeFeedLayer,
+  ExtensionsChangeFeed,
   followProviderStoreChanges,
   providerSupportChanges,
   validateConnectorAgents,
   providerStoreEntryError,
 } from "./ExtensionsRpcHandlers.ts";
+import {
+  ConnectorRuntime,
+  ExtensionDeliveryReceipts,
+  ScientPluginRegistry,
+} from "./ExtensionsServices.ts";
 
 const provider = (
   instance: string,
@@ -104,6 +121,68 @@ it.effect("follows a replaced instance to its new store's changes", () =>
     yield* Effect.yieldNow;
     assert.equal(yield* Ref.get(oldReads), 1);
     assert.equal(yield* Ref.get(newReads), 1);
+
+    // Reopening (a reopened page, a second client) reads the generation again only once its last
+    // read is older than the freshness window: changes made outside Scient announce nothing.
+    const reopen = Effect.gen(function* () {
+      const attached = yield* Queue.unbounded<void>();
+      yield* followProviderStoreChanges({
+        providerRegistry: {
+          getProviders: Effect.succeed([provider("agy", "antigravity")]),
+          getProviderPluginActionsForInstance: () =>
+            Queue.offer(attached, undefined).pipe(Effect.as(current)),
+        },
+        generations: { subscribeChanges: PubSub.subscribe(generations) },
+        notify: Effect.void,
+      });
+      yield* Queue.take(attached);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+    });
+    yield* TestClock.adjust("59 seconds");
+    yield* reopen;
+    assert.equal(yield* Ref.get(newReads), 1);
+    yield* TestClock.adjust("1 second");
+    yield* reopen;
+    assert.equal(yield* Ref.get(newReads), 2);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("advances the provider-store revision for provider changes, not connector ones", () =>
+  Effect.gen(function* () {
+    const connectorChanges = yield* Queue.unbounded<ExtensionsChangedEvent>();
+    const providerSnapshots = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+    const context = yield* Layer.build(
+      changeFeedLayer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ConnectorRuntime)({ changes: Stream.fromQueue(connectorChanges) }),
+            Layer.mock(ScientPluginRegistry)({ changes: Stream.never }),
+            Layer.mock(ExtensionDeliveryReceipts)({ changes: Stream.never }),
+            Layer.mock(ProviderRegistry)({
+              getProviders: Effect.succeed([provider("work", "codex")]),
+              streamChanges: Stream.fromQueue(providerSnapshots),
+            }),
+            Layer.mock(ProviderInstanceRegistry)({ streamChanges: Stream.never }),
+          ),
+        ),
+      ),
+    );
+    const feed = Context.get(context, ExtensionsChangeFeed);
+    const seen = yield* Queue.unbounded<ExtensionsChangedEvent>();
+    yield* feed.changes.pipe(
+      Stream.runForEach((event) => Queue.offer(seen, event)),
+      Effect.forkScoped,
+    );
+    yield* Effect.yieldNow;
+
+    yield* Queue.offer(connectorChanges, { revision: 1 });
+    assert.deepEqual(yield* Queue.take(seen), { revision: 1, providerStoreRevision: 0 });
+    yield* feed.notifyProviderStores;
+    assert.deepEqual(yield* Queue.take(seen), { revision: 2, providerStoreRevision: 1 });
+    const installed = { id: "one", name: "One", source: "local" as const, enabled: true };
+    yield* Queue.offer(providerSnapshots, [provider("work", "codex", { plugins: [installed] })]);
+    assert.deepEqual(yield* Queue.take(seen), { revision: 3, providerStoreRevision: 2 });
   }).pipe(Effect.scoped),
 );
 

@@ -29,6 +29,13 @@ import type {
 import type { openCodexAppServerConnection } from "./CodexProvider.ts";
 
 export interface ScientProviderInstance extends ProviderInstance {
+  /** Automatic requests always address one expiring credit and share its retry key. */
+  readonly consumeExpiringReset?: (
+    attempt: import("./expiringReset.ts").ResetAttempt,
+  ) => Effect.Effect<
+    import("@t3tools/contracts").ProviderConsumeResetCreditOutcome,
+    ProviderDriverError
+  >;
   readonly connectionActions?: ProviderConnectionActions | undefined;
   readonly managedRuntimeActions?: ProviderManagedRuntimeActions | undefined;
   readonly skillActions?: ProviderSkillActions | undefined;
@@ -36,6 +43,11 @@ export interface ScientProviderInstance extends ProviderInstance {
   /** Inventory reported by live sessions or enrichment; the registry publishes it. */
   readonly nativeInventoryChanges?: Stream.Stream<ProviderNativeInventory> | undefined;
   readonly workspaceInventory?: ProviderWorkspaceInventory | undefined;
+  /**
+   * The provider's saved sign-in changed outside Scient, for example `codex login` in a terminal;
+   * `changedAt` is when it was saved, in epoch milliseconds.
+   */
+  readonly credentialChanges?: Stream.Stream<{ readonly changedAt: number }> | undefined;
   readonly voiceTranscriptCorrection?: ProviderVoiceTranscriptCorrection | undefined;
   readonly openCodexConnection?: (
     cwd: string,

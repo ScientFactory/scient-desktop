@@ -1,3 +1,5 @@
+import { withoutBidiControls } from "./textDirection.ts";
+
 export type RankedSearchResult<T> = {
   item: T;
   score: number;
@@ -13,7 +15,8 @@ export function normalizeSearchQuery(
     trimLeadingPattern?: RegExp;
   },
 ): string {
-  const trimmed = input.trim();
+  // Bidi isolates around a translated variable are layout: "ב־\u2068fixture" holds "ב־fixture".
+  const trimmed = withoutBidiControls(input).trim();
   if (!trimmed) {
     return "";
   }

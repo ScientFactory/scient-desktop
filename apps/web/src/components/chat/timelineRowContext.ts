@@ -94,6 +94,7 @@ export interface TimelineRowSharedState {
   renderHtmlRender: ((row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode) | undefined;
   /** Unset, expanded rows read detail and command output from the environment. */
   turnItemSource: TurnItemSource | undefined;
+  subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,
@@ -121,7 +122,7 @@ export interface TimelineRowSharedState {
   onToggleSpawnRow: (entryId: string, expanded: boolean, runId?: RunId) => void;
   agentPanelModel: AgentPanelModel;
   expandedSpawnEntryIds: ReadonlySet<string>;
-  onOpenAgents: () => void;
+  onOpenSubagents: (() => void) | undefined;
   // SCIENT-FORK:END
   workGroupViewState: WorkGroupViewState;
 }

@@ -2,11 +2,14 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import { TestClock } from "effect/testing";
 import type { ChildProcessSpawner } from "effect/process";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -51,6 +54,11 @@ interface Fixture {
   afterArchiveInstall?: () => Effect.Effect<void>;
   /** The named install times out even though agy installed the plugin. */
   namedTimesOut?: boolean;
+  /** Requests that answer only once their gate opens; each gate's `requested` opens on request. */
+  held?: Map<
+    string,
+    { readonly requested: Deferred.Deferred<void>; readonly open: Deferred.Deferred<void> }
+  >;
 }
 
 const GMAIL_DESCRIPTION = "Search, read, draft, and send emails in Gmail.";
@@ -129,7 +137,14 @@ const setup = (configure?: (fixture: Fixture, zips: { gmail: Buffer; canva: Buff
         return Effect.succeed(
           HttpClientResponse.fromWeb(request, new Response("missing", { status: 404 })),
         );
-      return Effect.succeed(HttpClientResponse.fromWeb(request, route()));
+      const gate = fixture.held?.get(request.url);
+      return (
+        gate
+          ? Deferred.succeed(gate.requested, undefined).pipe(
+              Effect.andThen(Deferred.await(gate.open)),
+            )
+          : Effect.void
+      ).pipe(Effect.map(() => HttpClientResponse.fromWeb(request, route())));
     });
     const pluginPath = (name: string) => path.join(home, ".gemini", "config", "plugins", name);
     const run = (args: ReadonlyArray<string>) =>
@@ -214,6 +229,48 @@ const provide = <A, E>(
 ) => Effect.scoped(effect).pipe(Effect.provide(NodeServices.layer));
 
 describe("AntigravityProviderStore", () => {
+  it.effect(
+    "promotes Discover picks only on the shelf and pages both feeds in provider order",
+    () =>
+      provide(
+        Effect.gen(function* () {
+          const { store, fixture: inventory } = yield* setup((fixture, { gmail }) => {
+            const feed = officialFeed(gmail);
+            fixture.routes.set(OFFICIAL.url, () =>
+              Response.json({
+                ...feed,
+                plugins: ["alpha", "gsheets", "scientific-literature"].map((name) => ({
+                  ...feed.plugins[0],
+                  name,
+                  displayName: name,
+                  description: "common",
+                })),
+              }),
+            );
+          });
+          for (const preview of [true, false]) {
+            const first = yield* store.search({ preview, limit: 1 });
+            expect(first.entries[0]?.name).toBe(preview ? "gsheets" : "alpha");
+            inventory.listOutput = "unreadable";
+            expect(
+              (yield* store.search({ preview, cursor: first.nextCursor! })).entries.map(
+                (x) => x.name,
+              ),
+            ).toEqual(
+              preview
+                ? ["scientific-literature", "alpha", "canva"]
+                : ["gsheets", "scientific-literature", "canva"],
+            );
+            inventory.listOutput = "[]";
+          }
+          expect((yield* store.search({ query: "common" })).entries.map((x) => x.name)).toEqual([
+            "alpha",
+            "gsheets",
+            "scientific-literature",
+          ]);
+        }),
+      ),
+  );
   it.effect("lists both catalogs in order with their publishers, skipping malformed entries", () =>
     provide(
       Effect.gen(function* () {
@@ -243,6 +300,34 @@ describe("AntigravityProviderStore", () => {
         const detail = yield* store.contents!("canva@antigravity-plugins-partners");
         expect(detail.deferred).toBe(true);
         expect(detail.skills.map((skill) => skill.name)).toEqual(["edit-design"]);
+      }),
+    ),
+  );
+
+  it.effect("shows a row without waiting for a slow icon, and the icon on the next read", () =>
+    provide(
+      Effect.gen(function* () {
+        const icon = "https://www.gstatic.com/images/gmail.svg";
+        const gate = {
+          requested: yield* Deferred.make<void>(),
+          open: yield* Deferred.make<void>(),
+        };
+        const { store } = yield* setup((fixture) => {
+          fixture.routes.set(icon, () => new Response('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+          fixture.held = new Map([[icon, gate]]);
+        });
+        const searching = yield* store.search({ query: "gmail" }).pipe(Effect.forkChild);
+        yield* Deferred.await(gate.requested);
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("1 second");
+        const first = yield* Fiber.join(searching);
+        expect(first.entries.map((entry) => entry.name)).toEqual(["gmail"]);
+        // The bundled brand icon stands in until the catalog's own icon arrives.
+        expect(first.entries[0]?.iconUrl).not.toMatch(/^data:image\/svg\+xml/);
+
+        yield* Deferred.succeed(gate.open, undefined);
+        const next = yield* store.search({ query: "gmail" });
+        expect(next.entries[0]?.iconUrl).toMatch(/^data:image\/svg\+xml;base64,/);
       }),
     ),
   );

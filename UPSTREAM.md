@@ -746,6 +746,61 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`7f400a70bd29b430b6170047a4bbbb67192d9293` is recorded in
+[the 2026-12-12 7f400a70bd2 receipt](docs/internals/t3-upstream-sync-20261212-7f400a70bd2.md), Scient PR #1339.
+Literal merge `a0cdbaa776323d3c731b85e68590e14c4db793cf` retains the 139 official commits after
+`90e275a07a0` from owned base `2c08a3d83e96987fd69d288a2b94f789b6befff9`.
+It adds panels in thread windows, image sizing controls and rollback points after failed runs.
+
+The previous committed alignment through
+`90e275a07a0a19b55e5340ef1e17333d08b59e3e` is recorded in
+[the 2026-12-12 90e275a07a0 receipt](docs/internals/t3-upstream-sync-20261212-90e275a07a0.md), Scient PR #1326.
+Literal merge `5d5ae15c72b2426c15558b140003d63621612dec` retains the 23 official commits after
+`02860cd9754` from owned base `d68c43deaeb03daf06a1da8b33eed06051ce3ae9`.
+It adds opt-in background compaction, terminal search and saved changes-panel scope.
+
+The previous committed alignment through
+`02860cd9754da941d55bad6a694a1d845a56feaf` is recorded in
+[the 2026-12-12 receipt](docs/internals/t3-upstream-sync-20261212-02860cd9754.md), Scient PR #1323.
+Literal merge `6756bbc13f7c9b2256f2a113cde55ae86ccd64bb` retains 132 official commits after
+`684a53a795f` from owned base `c65ca226c15141cf92fe66ccf415d4e1098fb3e1`.
+Literal merge `15a299ec5ea8af9a09ed7e57ee9be83b783ab7ad` retains the remaining 250 commits.
+Scheduled tasks gain gate scripts. T3 migration 135 is Scient migration 140.
+
+The previous committed alignment through
+`684a53a795febfc62e030508472780315c880827` is recorded in
+[the 2026-12-11 684a53a795f receipt](docs/internals/t3-upstream-sync-20261211-684a53a795f.md), Scient PR #1320.
+Literal merge `c87030ae10d748f54add458e032e5ad0352a7c41` retains the 374 official commits after
+`c629d6ab657`, starting from owned base `e91550b4c18ee1be75eb136491b1bc675f465b63`.
+Linked environments leave Labs and are always on, with T3's managed-policy key to turn them off.
+It adds turning an agent's MCP server off from its sign-in notice and about 360 fixes. T3's
+migration 134 is Scient's 139.
+
+The previous committed alignment through
+`c629d6ab6571c318e66ddccbbca552226a9f7e00` is recorded in
+[the 2026-12-10 c629d6ab657 receipt](docs/internals/t3-upstream-sync-20261210-c629d6ab657.md), Scient PR #1311.
+Literal merge `4d99c1bb80d8b9ffe58a5ceb5e3391a0430d5c58` retains the 223 official commits after
+`bbe358e01e9`, starting from owned base `895ff50ec99ae2a69af08f03187f521375d7650f`.
+It adds T3's Subagents tab beside Scient's Agents panel, 2 GiB direct attachments, question-blocked
+steering and about 200 fixes. Scient's install-outcome report waits for T3's Windows install grace.
+
+An earlier committed alignment through
+`bbe358e01e99bf0c8ee6a817f62462c11f713698` is recorded in
+[the 2026-12-09 bbe358e01e9 receipt](docs/internals/t3-upstream-sync-20261209-bbe358e01e9.md), Scient PR #1292.
+Literal merge `db311ae3ff01454cc8a5e7587617a3b0d07fe8aa` retains the 105 official commits after
+`42ac72efe7d`, starting from owned base `47b884ce2a1d574ef23d1c4bb60bff56c0a8d069`.
+It adds thread pop-out windows (Labs, off), pinned thread groups and about 100 fixes. Scient's
+awareness stays the single owner of agent browser guidance.
+
+The previous committed alignment through
+`42ac72efe7d45260efdf1fa31e528ebb5a990a4b` is recorded in
+[the 2026-12-08 42ac72efe7d receipt](docs/internals/t3-upstream-sync-20261208-42ac72efe7d.md), Scient PR #1283.
+Literal merge `c192bdbfa92dee320fa7cbf83f6ba179469fe624` retains the 171 official commits after
+`6e864a17b24`, starting from owned base `166d3da93f13b1fd3c27cbd999da958f76b14ae6`.
+It adds thread groups (Labs, off), a custom desktop frontend, Pair directly for Scient Connect
+routes and about 150 fixes. The relay keeps a 40-connection Hyperdrive limit for Scient's PS_5 node.
+
+The previous committed alignment through
 `6e864a17b24898fb91aee5dcb0ef145659c26111` is recorded in
 [the 2026-12-08 6e864a17b24 receipt](docs/internals/t3-upstream-sync-20261208-6e864a17b24.md), Scient PR #1273.
 Literal merge `166d4e6810192dc09c46fc9b09c858c188d199c1` retains the 10 official commits after
@@ -1400,6 +1455,10 @@ updater, mobile publication and release controls remain.
 
 ## Receiving T3 updates
 
+Scient owns [contribution policy](CONTRIBUTING.md). Keep T3’s
+`.agents/skills/contribution-triage/` out of the fork. It uses T3’s live rules
+and exemptions to decide which pull requests to close.
+
 The local alignment through `1ab2dfb5` is documented in the
 [2026-09-17 review](docs/internals/2026-09-17-upstream-sync-dd9528a9.md). It adds the rich-text
 composer default, multi-model thread creation in separate worktrees, automatic storage cleanup,
@@ -1434,9 +1493,9 @@ The canonical procedure and stop conditions live in the
    OTLP, cloud/relay, service/updater/signing/publication, and workflow guards.
 5. Resolve conflicts consciously, audit auto-merged overlaps, and document any
    changed Scient-owned seam. Keep feature work out of the merge.
-6. Verify cross-client and persisted-state compatibility, run the focused and
-   complete gates, and test user-facing behavior in an isolated candidate app.
-   Then use a reviewed draft pull request.
+6. Open a draft PR to start CI. Verify cross-client and persisted-state
+   compatibility, check affected seams and test user-facing behavior in an
+   isolated candidate app. Cover gaps in CI locally and get independent review.
 7. Advance `integrationBase` only when the exact upstream ancestry is actually
    present in owned history and the resulting owned head has passed its gate.
 
@@ -1800,6 +1859,15 @@ attach Scient's thread-scoped MCP session. Omission fails closed: the service
 does not mint a credential or advertise MCP-delivered Skills. Managed OpenCode
 opts in; an externally managed OpenCode server does not.
 See [workspace authority and agent capabilities](docs/internals/scient-workspace-binding.md).
+
+Keep T3's PR linking, watch lifecycle and child handoff in
+`packages/provider-core/src/server/runtimeInstructions.ts`. Scient prefers its
+PR and CI tools and allows alternatives such as `gh` for ordinary work. When
+waiting on a PR, including its CI, use the Desktop watch and end the turn.
+This keeps monitoring visible and the thread free. An active watch survives a
+wake. A standalone workflow has no PR to watch. Preserve this distinction in
+the shared constant because some providers consume it directly. See
+[Scient awareness](docs/internals/scient-providers.md#scient-awareness).
 
 Scient's injected MCP connection is named `scient`, and the omitted-history
 reader is `scient_thread_inspect` (upstream `t3_thread_read`). Scient's own
@@ -2281,6 +2349,12 @@ and contract export points. Rendering, readiness, request policy, capture,
 validation, and publication must stay outside inherited T3 files. See
 [Scient document PDF export](docs/internals/scient-document-pdf-export.md).
 
+Files keeps the project boundary for workspace mutations. Preserve Scient's
+viewer-only external text saves in `ws.ts` and `WorkspaceFileSystem.ts`, the
+explicit host admission in `FilePreviewPanel.tsx`, and Markdown quoting on
+both writable and read-only files. The connection and path rules live in
+`docs/internals/scient-universal-file-opening.md`.
+
 The rich Markdown editor is isolated under `packages/scient-markdown`,
 `packages/scient-document` (its format-neutral session and persistence coordinator),
 `apps/web/src/scient/markdownEditor`, `apps/web/src/scient/presentation`, and
@@ -2454,6 +2528,20 @@ or remove the patch only after its replacement keeps the same geometry,
 truncation and selection in a real browser. Reversing filenames or
 setting the whole tree RTL is not a substitute for preserving each name's bidi
 paragraph.
+
+## Selection action placement
+
+T3 #50871 places the selection actions (Ask in chat, Ask in side chat, Read from here)
+above the selection at the source's left edge. Scient places them below the selection,
+starting where the mouse let go, and above only when there is no room below. The
+actions then open next to the hand that made the selection, and in the Markdown editor
+they stay clear of the formatting bar, which sits above the selection. Within a bar's
+height of the window's top or bottom edge, both bars take the same side and can overlap;
+this is accepted to keep one shared rule. A keyboard selection keeps T3's left edge.
+`observeSelectionActions` reports the release point to `onSelection`;
+`resolveSelectionToolbarPosition` prefers below. The chat, file, Office,
+LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
+the PDF reader through `PdfQuoteLayer`.
 
 ## Typing beside an open PDF
 
@@ -2968,3 +3056,34 @@ the default on and the hub switch independent. Tests: the device default cases i
 `.github/SECURITY.md` is Scient's: reports go to Scient's address or a private advisory on
 `ScientFactory/scient-desktop`, not to T3's security address or policy page. Upstream edits to that
 file do not replace it; review them and keep Scient's contact.
+
+## Right-to-left interface
+
+Scient lays the whole interface out right to left for a right-to-left language (Hebrew first).
+T3's own app-wide right-to-left work (#43108) was still open when this landed; Scient did not port
+it. When T3 merges right-to-left support, Scient's side wins at these points, and T3's version of
+each is reviewed against them rather than taken:
+
+- One direction rule: `localeDirection` in `packages/shared/src/localeDirection.ts`, used by
+  `interfaceDirection.ts` and the catalog script. `I18nProvider.tsx` writes `<html dir>` after GT
+  and feeds Base UI's `DirectionProvider`; a failed catalog load keeps the current language.
+- Logical classes (`ms-`/`me-`, `ps-`/`pe-`, `start-`/`end-`, `text-start`) replace physical ones
+  across about 280 T3-owned web files, enforced by the oxlint rule
+  `no-physical-direction-classes`. Upstream code that reintroduces physical classes is converted
+  on merge, not exempted.
+- macOS title bar: `titleBarOverlay: true` in `DesktopWindow.ts` drives the window-controls inset
+  through the Window Controls Overlay (`windowControlsOverlay.ts`, `data-window-controls-side`), so
+  T3's fullscreen IPC bridge (`getWindowFullscreenState`, `onWindowFullscreenStateChange`, both
+  channels in `ipc/channels.ts`, the preload methods and the `packages/contracts/src/ipc.ts`
+  fields) is removed. T3's `wco:` reserves became `window-controls-end:` (`index.css`), which
+  follows the side the buttons are on in either direction. Do not restore the bridge alongside it.
+- Content keeps its own direction. Code, terminals, diffs and editors stay left to right through
+  one scoped rule in `scient/bidi/scient-interface-direction.css`
+  (`:root[dir="rtl"] :is(pre, code, …):not([dir], body [dir] *)`); #43108's global `pre, code`
+  rule is rejected because it overrides content that sets its own direction. The data grid stays
+  left to right; the LaTeX and Compute surfaces stay in English, left to right.
+- Arrow keys that move along a line go through `readingArrowKey`; catalog variables in
+  right-to-left languages carry first-strong isolates written by `scripts/lib/i18n-isolate.ts`.
+
+Tests: `apps/web/src/scient/bidi/`, `apps/web/src/i18n/runtime.scient.test.ts`,
+`scripts/lib/i18n-isolate.test.ts` and the rule's tests in `oxlint-plugin-t3code`.

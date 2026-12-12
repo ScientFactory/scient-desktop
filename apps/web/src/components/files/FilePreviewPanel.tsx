@@ -50,7 +50,7 @@ import { editorCompositions } from "~/scient/editorFlush/editorComposition";
 // SCIENT-FORK:END
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
-import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
+import { CopyIcon, CheckIcon, Code2Icon, EyeIcon, QuoteIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -261,7 +261,7 @@ import {
   remapFileCommentAnnotations,
   promptFileCommentEntries,
 } from "./fileCommentAnnotations";
-import { installFileEditorDismissal } from "./fileEditorDismissal";
+import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
   FILE_LINK_REVEAL_ATTRIBUTE,
   FILE_SURFACE_SUBHEADER_CLASS,
@@ -269,6 +269,16 @@ import {
   FileSurfaceFailure,
   FileSurfaceLoading,
 } from "./fileSurfaceChrome";
+import { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
+import {
+  type FileLineSelectionRange,
+  FileSelectionToolbar,
+  hasNonCollapsedEditorSelection,
+  type ResolvedFileSelection,
+  resolveEditorSelectedLineRange,
+  resolveMountedLineSelectionPlacement,
+  resolveVisibleSelectionPlacement,
+} from "./FileSelectionToolbar";
 import LargeFilePreview from "./LargeFilePreview";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop, resolveFileRevealLine } from "./fileLineReveal";
@@ -1184,6 +1194,7 @@ export function EditableFileEditor({
   editingBlocked?: boolean;
 }) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
+  const gt = useGT();
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
@@ -1207,10 +1218,15 @@ export function EditableFileEditor({
   };
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
+  const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const attachSurface = useStableCallback((element: HTMLDivElement | null) => {
     surfaceRef.current = element;
     setSurface(element);
+    setScrollContainer(element?.querySelector<HTMLElement>(".file-preview-virtualizer") ?? null);
   });
+  const toolbarElementRef = useRef<HTMLDivElement | null>(null);
+  const [citationToolbar, setCitationToolbar] = useState<HTMLDivElement | null>(null);
+  const [selectionDismissRevision, setSelectionDismissRevision] = useState(0);
   const selectionFrameRef = useRef<number | null>(null);
   const editorSelectionFrameRef = useRef<number | null>(null);
   const reportEditorSelectionRef = useRef<() => void>(() => undefined);
@@ -1469,6 +1485,9 @@ export function EditableFileEditor({
     });
   };
 
+  const currentContents = () =>
+    editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
+
   const submitAnnotationEntry = (entryId: string, text: string) => {
     setSelectedRange(null);
     const entry = lineAnnotations
@@ -1483,7 +1502,7 @@ export function EditableFileEditor({
           startLine: entry.startLine,
           endLine: entry.endLine,
           text,
-          contents,
+          contents: currentContents(),
         }),
       );
     }
@@ -1501,9 +1520,42 @@ export function EditableFileEditor({
     );
   };
 
+  const quoteAnnotationEntry = (entryId: string, text: string) => {
+    if (text.trim().length > 0) {
+      submitAnnotationEntry(entryId, text);
+      return;
+    }
+    setSelectedRange(null);
+    const entry = lineAnnotations
+      .flatMap((annotation) => annotation.metadata.entries)
+      .find((candidate) => candidate.id === entryId);
+    if (entry) {
+      addReviewComment(
+        composerDraftTarget,
+        buildFileReviewComment({
+          id: entry.id,
+          filePath: relativePath,
+          startLine: entry.startLine,
+          endLine: entry.endLine,
+          text: "",
+          contents: currentContents(),
+        }),
+      );
+    }
+    setLineAnnotations((current) =>
+      current.flatMap((annotation) => {
+        const entries = annotation.metadata.entries.filter(
+          (annotationEntry) => annotationEntry.id !== entryId,
+        );
+        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
+      }),
+    );
+  };
+
   const beginComment = (range: SelectedLineRange) => {
     editorRef.current?.setSelections([]);
     editorRef.current?.blur();
+    clearFileEditorNativeSelection(surfaceRef.current);
     const { startLine, endLine } = normalizeFileCommentRange(range);
     const draftEntry: FileCommentAnnotationEntry = {
       id: nextFileCommentId(),
@@ -1554,9 +1606,63 @@ export function EditableFileEditor({
       },
       isBlocked: () => hasOpenCommentForm,
       retainSelectionOnBlur,
-      onDismiss: () => setSelectedRange(null),
+      isIgnoredTarget: (event) =>
+        (toolbarElementRef.current !== null &&
+          event.composedPath().includes(toolbarElementRef.current)) ||
+        (citationToolbar !== null && event.composedPath().includes(citationToolbar)),
+      onDismiss: () => {
+        setSelectedRange(null);
+        if (
+          toolbarElementRef.current !== null ||
+          hasNonCollapsedEditorSelection(editorRef.current?.getViewState().selections)
+        ) {
+          setSelectionDismissRevision((value) => value + 1);
+        }
+      },
     });
-  }, [hasOpenCommentForm, setSelectedRange, retainSelectionOnBlur]);
+  }, [hasOpenCommentForm, setSelectedRange, retainSelectionOnBlur, citationToolbar]);
+  const resolveEditorSelection = (): ResolvedFileSelection | null => {
+    const editor = editorRef.current;
+    if (!editor || !scrollContainer) return null;
+    const selections = editor.getViewState().selections;
+    if (!hasNonCollapsedEditorSelection(selections)) return null;
+    const text = currentContents();
+    const lineCount = text.split(/\r\n|\r|\n/).length;
+    const range = resolveEditorSelectedLineRange(selections, lineCount);
+    if (!range) return null;
+    const shadowRoot = scrollContainer.querySelector("diffs-container")?.shadowRoot;
+    if (!shadowRoot) return null;
+    const bounds = scrollContainer.getBoundingClientRect();
+    const overlayRects = Array.from(
+      shadowRoot.querySelectorAll<HTMLElement>("[data-selection-range]"),
+    ).map((element) => element.getBoundingClientRect());
+    const placement =
+      resolveVisibleSelectionPlacement(bounds, overlayRects) ??
+      resolveMountedLineSelectionPlacement(shadowRoot, bounds, range);
+    return placement ? { range, placement } : null;
+  };
+  const quoteSelectedRange = ({ startLine, endLine }: FileLineSelectionRange) => {
+    addReviewComment(
+      composerDraftTarget,
+      buildFileReviewComment({
+        id: nextFileCommentId(),
+        filePath: relativePath,
+        startLine,
+        endLine,
+        text: "",
+        contents: currentContents(),
+      }),
+    );
+    // The fallback toolbar also observed the selection before the citation bar took over.
+    setSelectionDismissRevision((revision) => revision + 1);
+    editorRef.current?.setSelections([]);
+    surfaceRef.current?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
+  };
+  const commentSelectedRange = ({ startLine, endLine }: FileLineSelectionRange) => {
+    const range: SelectedLineRange = { start: startLine, end: endLine };
+    setSelectedRange(range);
+    beginComment(range);
+  };
   const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
     setSelectedRange(range);
     if (range && onSelectionChange === undefined && enableFileComments) {
@@ -1613,6 +1719,23 @@ export function EditableFileEditor({
             baseline={readCitationBaseline}
             ready={citationReady}
             onCite={onCite}
+            fileActions={
+              hasOpenCommentForm || outsideChange
+                ? undefined
+                : {
+                    setToolbar: setCitationToolbar,
+                    quote: () => {
+                      const range = resolveEditorSelection()?.range;
+                      if (range) quoteSelectedRange(range);
+                    },
+                    comment: enableFileComments
+                      ? () => {
+                          const range = resolveEditorSelection()?.range;
+                          if (range) commentSelectedRange(range);
+                        }
+                      : undefined,
+                  }
+            }
             reveal={citationReveal}
             revealId={revealRequestId}
             // SCIENT-FORK:START — what a clicked caret stands for, while no lines are picked.
@@ -1702,6 +1825,18 @@ export function EditableFileEditor({
                       onCancel={() => removeAnnotationEntry(entry.id)}
                       onComment={(text) => submitAnnotationEntry(entry.id, text)}
                       onDelete={() => removeAnnotationEntry(entry.id)}
+                      {...(entry.kind === "draft"
+                        ? {
+                            secondaryAction: {
+                              label: gt({
+                                context: "verb, quotes selected code into the prompt",
+                              })`Quote`,
+                              icon: <QuoteIcon className="size-3" aria-hidden="true" />,
+                              allowEmpty: true,
+                              onAction: (text: string) => quoteAnnotationEntry(entry.id, text),
+                            },
+                          }
+                        : {})}
                     />
                   ))}
                 </div>
@@ -1717,6 +1852,18 @@ export function EditableFileEditor({
             className="min-h-full"
           />
         </Virtualizer>
+        <FileSelectionToolbar
+          container={scrollContainer}
+          // SCIENT-FORK: the citation bar above hosts both sets of actions when available.
+          disabled={hasOpenCommentForm || outsideChange}
+          hidden={citationToolbar !== null}
+          resetKey={`${externalFile.cacheKey}:${selectionDismissRevision}`}
+          watchKeyboard
+          toolbarElementRef={toolbarElementRef}
+          resolveSelection={resolveEditorSelection}
+          onQuote={quoteSelectedRange}
+          {...(enableFileComments ? { onComment: commentSelectedRange } : {})}
+        />
       </div>
     </EditProvider>
   );
@@ -1795,7 +1942,7 @@ function RenderedMarkdownSurface({
   return (
     <ChunkedMarkdown
       // SCIENT-FORK:START
-      {...splitScientFileMarkdown(contents, { math })}
+      {...splitScientFileMarkdown(contents, { math, mathHtmlBlocks: true })}
       // SCIENT-FORK:END
       cwd={cwd}
       relativePath={relativePath}
@@ -1877,6 +2024,20 @@ function FilePreviewPanelContent({
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
+  const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+  const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
+    addReviewComment(
+      composerDraftTarget,
+      buildFileReviewComment({
+        id: nextFileCommentId(),
+        filePath,
+        startLine: selection.startLine,
+        endLine: selection.endLine,
+        text: "",
+        contents: selection.contents,
+      }),
+    );
+  };
   const gt = useGT();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
@@ -1912,8 +2073,7 @@ function FilePreviewPanelContent({
       officePreviewKind({ name: relativePath }) !== null ||
       isWorkspaceFontPreviewPath(relativePath));
   const isHtml = relativePath !== null && !isPdf && isBrowserPreviewFile(relativePath);
-  // Attachments and absolute host paths are preview-only and never enter the
-  // workspace editor or explorer.
+  // Host files do not belong to the workspace tree, even when editable.
   const isHostFile =
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
   const fileAccess = useFilesystemReadAccess(environmentId, m);
@@ -1936,17 +2096,9 @@ function FilePreviewPanelContent({
   const isMarkdownPreview = relativePath ? isMarkdownPreviewFile(relativePath) : false;
   const isRichMarkdown = relativePath ? isScientMarkdownDocumentPath(relativePath) : false;
   const isMarkdownDocument = isMarkdownPreview || isRichMarkdown;
-  // SCIENT-FORK:START — attachments and files outside the project keep the read-only preview.
+  // SCIENT-FORK:START — only a project notebook can use the cell editor.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
   // SCIENT-FORK:END
-  // Files whose saving belongs to a document session, not to this panel's
-  // generic saver: one owner per file for every view of it.
-  const usesDocumentSession =
-    !isHostFile &&
-    relativePath !== null &&
-    (isRichMarkdown ||
-      (documentSessionIsCurrent &&
-        (isLatexPreviewFile(relativePath) || /\.bib$/i.test(relativePath))));
   const {
     automaticRefreshUnavailable,
     cancelReloadNotice,
@@ -1975,10 +2127,24 @@ function FilePreviewPanelContent({
     // SCIENT-FORK:END
     sourcePending: effectiveSourcePending,
     workspaceMutationId,
-    // Host files outside the workspace are watched too: they stay read-only,
-    // but an agent or another app can still change them while they are open.
     watchChanges: attachment === undefined && !quietMarkdownPaths.has(relativePath ?? ""),
   });
+  // SCIENT-FORK:START — require explicit admission from the host, including on older servers.
+  const externalEditor =
+    isHostFile &&
+    attachment === undefined &&
+    // Keep an admitted draft and its conflict UI mounted through deletion or lost access.
+    (sourcePending ||
+      (canWriteFiles &&
+        queriedFile.authoritativeData?.outsideWorkspace === true &&
+        queriedFile.authoritativeData.readOnly === false));
+  const usesDocumentSession =
+    relativePath !== null &&
+    ((isRichMarkdown && (!isHostFile || externalEditor)) ||
+      (!isHostFile &&
+        documentSessionIsCurrent &&
+        (isLatexPreviewFile(relativePath) || /\.bib$/i.test(relativePath))));
+  // SCIENT-FORK:END
   const sessionWatch = useSessionFileWatch(
     environmentId,
     cwd,
@@ -2271,7 +2437,8 @@ function FilePreviewPanelContent({
   const fileEditorRef = useRef<FileEditor | null>(null);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
-    if (!editor || document.activeElement !== contentFocusRef.current) return;
+    const content = contentFocusRef.current;
+    if (!editor || content === null || content.ownerDocument.activeElement !== content) return;
     // Without a caret the editor focuses with no selection, so no caret shows and typing
     // lands on whatever the browser selection held.
     const hasCaret = Boolean(editor.getViewState().selections?.length);
@@ -2336,7 +2503,10 @@ function FilePreviewPanelContent({
       );
     const path = row?.getAttribute("data-item-path");
     if (!path || path.endsWith("/")) return;
-    requestWorkspaceFocus({ area: "panel", selector: "[data-file-content-focus]" });
+    requestWorkspaceFocus(
+      { area: "panel", selector: "[data-file-content-focus]" },
+      row?.ownerDocument,
+    );
   };
   const handleRenderedChange = (pressed: boolean) => {
     if (isMermaid) {
@@ -2607,13 +2777,14 @@ function FilePreviewPanelContent({
   const genericSaveEnabled =
     !usesDocumentSession &&
     !isDocument &&
-    !isHostFile &&
+    (!isHostFile || externalEditor) &&
     !isFolder &&
     attachment === undefined &&
     relativePath !== null &&
-    ((queriedFile.authoritativeData !== null &&
-      !queriedFile.authoritativeData.truncated &&
-      !queriedFile.authoritativeData.readOnly) ||
+    ((isHostFile && sourcePending) ||
+      (queriedFile.authoritativeData !== null &&
+        !queriedFile.authoritativeData.truncated &&
+        !queriedFile.authoritativeData.readOnly) ||
       queriedFile.failureReason === "not_found");
   const genericSaveCoordinator = useFileSaveCoordinator({
     enabled: genericSaveEnabled,
@@ -2652,14 +2823,16 @@ function FilePreviewPanelContent({
       const bounds = breadcrumbs.getBoundingClientRect();
       const element = current();
       const crumb = element?.getBoundingClientRect();
-      if (
-        crumb &&
-        bounds.width < width &&
-        crumb.left >= bounds.left - 1 &&
-        crumb.right <= bounds.left + width + 1 &&
-        crumb.right > bounds.right + 1
-      ) {
-        element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (crumb && bounds.width < width) {
+        // SCIENT-FORK:START — measured from the strip's start edge, which stays put as the strip
+        // narrows: the right one right to left.
+        const rtl = breadcrumbs.matches(":dir(rtl)");
+        const crumbStart = rtl ? bounds.right - crumb.right : crumb.left - bounds.left;
+        const crumbEnd = rtl ? bounds.right - crumb.left : crumb.right - bounds.left;
+        if (crumbStart >= -1 && crumbEnd <= width + 1 && crumbEnd > bounds.width + 1) {
+          // SCIENT-FORK:END
+          element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
       }
       width = bounds.width;
     });
@@ -2759,7 +2932,8 @@ function FilePreviewPanelContent({
             ref={breadcrumbRef}
             hideScrollbars
             scrollFade
-            className="min-w-0 flex-1"
+            // SCIENT-FORK: the current crumb's width is capped by the strip's (`cqw`).
+            className="@container min-w-0 flex-1"
             data-file-breadcrumbs
           >
             {/* SCIENT-FORK:START — a workspace file's crumbs browse with Scient's picker and carry the rename control; host paths and folders walked up by crumbs keep upstream's navigating crumbs */}
@@ -3005,7 +3179,7 @@ function FilePreviewPanelContent({
               }
             />
           ) : null}
-          {canSaveCopy && isRichMarkdown && markdownLease && relativePath ? (
+          {canSaveCopy && !isHostFile && isRichMarkdown && markdownLease && relativePath ? (
             // A Markdown file downloads as itself, or as a PDF or Word document.
             <MarkdownDownloadMenu
               environmentId={environmentId}
@@ -3059,7 +3233,7 @@ function FilePreviewPanelContent({
             ? { missingFileChoices: missingFile.paths }
             : {})}
         />
-      ) : attachment === undefined && relativePath && isLatexPreviewFile(relativePath) ? null : (
+      ) : !isHostFile && relativePath && isLatexPreviewFile(relativePath) ? null : (
         <ScientFileFreshnessNotices {...freshnessNoticeProps} />
       )}
       {!markdownLease && genericSaveCoordinator.currentMissing ? (
@@ -3093,7 +3267,7 @@ function FilePreviewPanelContent({
       {relativePath && !markdownLease && !isPdf && file.data?.readOnly ? (
         <div className="shrink-0 border-b border-border/50 bg-muted/35 px-3 py-1.5 scient-reading-micro text-muted-foreground">
           {/* SCIENT-FORK: the read-only notice in the active language. */}
-          {readOnlyNotice(file.data.outsideWorkspace === true, m)}
+          {readOnlyNotice(m)}
         </div>
       ) : null}
       {/* SCIENT-FORK:START — only the source text preview uses the byte-limit notice. */}
@@ -3279,6 +3453,7 @@ function FilePreviewPanelContent({
               revealLine={currentRevealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
+              onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
           ) : relativePath &&
             absolutePath &&
@@ -3329,7 +3504,7 @@ function FilePreviewPanelContent({
               <Suspense fallback={<FileSurfaceLoading />}>
                 <MermaidFilePreview text={file.data.contents} />
               </Suspense>
-            ) : file.data.readOnly || !canWriteFiles ? (
+            ) : file.data.readOnly || !canWriteFiles || (isHostFile && !externalEditor) ? (
               tableDelimiter && renderTable ? (
                 <DelimitedTablePreview
                   key={relativePath}
@@ -3338,6 +3513,27 @@ function FilePreviewPanelContent({
                   delimiter={tableDelimiter}
                   truncated={file.data.truncated}
                 />
+              ) : isRichMarkdown &&
+                renderMarkdown &&
+                !file.data.truncated &&
+                onCiteFile &&
+                !attachment ? (
+                <ScientSurfaceSuspense>
+                  <ScientMarkdownFileSurface
+                    key={JSON.stringify([documentSurfaceKey, file.data.revision, resolvedTheme])}
+                    environmentId={environmentId}
+                    cwd={cwd}
+                    relativePath={relativePath}
+                    threadRef={threadRef}
+                    persistence={null}
+                    readOnlyFile={file.data}
+                    onCite={onCiteFile}
+                    citationReveal={citationRevealActive ? fileCitation : undefined}
+                    citationRevealId={revealRequestId}
+                    resolvedTheme={resolvedTheme}
+                    onOpenFile={onOpenFile}
+                  />
+                </ScientSurfaceSuspense>
               ) : isMarkdownDocument && renderMarkdown ? (
                 <RenderedMarkdownSurface
                   key={relativePath}
@@ -3380,7 +3576,7 @@ function FilePreviewPanelContent({
                 />
                 // SCIENT-FORK:END
               )
-            ) : isLatexPreviewFile(relativePath) ? (
+            ) : !isHostFile && isLatexPreviewFile(relativePath) ? (
               <ScientSurfaceSuspense fallback={<LatexDocumentPreparation />}>
                 <ScientLatexSurface
                   key={`${documentSurfaceKey}:${resolvedTheme}`}
@@ -3411,7 +3607,7 @@ function FilePreviewPanelContent({
                   onLatexPresentationRequestHandled={onLatexPresentationRequestHandled}
                 />
               </ScientSurfaceSuspense>
-            ) : computeSourceLanguage !== null && !file.data.truncated ? (
+            ) : !isHostFile && computeSourceLanguage !== null && !file.data.truncated ? (
               withContentFocus(
                 <ScientSurfaceSuspense>
                   <ScientComputeFileSurface
@@ -3532,7 +3728,7 @@ function FilePreviewPanelContent({
                 onPostRender={fileLineReveal("virtualizer")}
               />
             ) : // SCIENT-FORK:END
-            isHostFile || !canWriteFiles ? (
+            (isHostFile && !externalEditor) || !canWriteFiles ? (
               <StaticTextFileSurface
                 key={previewPositionKey(environmentId, threadRef.threadId, cwd, relativePath)}
                 threadRef={threadRef}
@@ -3740,6 +3936,7 @@ export function WorkspaceLargeTextPreview(props: {
   revealLine: number | null;
   revealRequestId: number;
   wordWrap: boolean;
+  onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
@@ -3809,6 +4006,7 @@ export function WorkspaceLargeTextPreview(props: {
       revealLine={props.revealLine}
       revealRequestId={props.revealRequestId}
       wordWrap={props.wordWrap}
+      {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
     />
   );
 }

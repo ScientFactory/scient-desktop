@@ -19,6 +19,7 @@ import { expect } from "vite-plus/test";
 import { BackgroundPolicy } from "../../background/BackgroundPolicy.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
+import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.ts";
 import { fakeAccounts } from "./Accounts.testkit.ts";
 import { AccountsService } from "./AccountsService.ts";
 import { accountRenewalLayer } from "./renewal.ts";
@@ -288,6 +289,7 @@ const world = Effect.fn("renewalWorld")(function* (options: {
             () => ({ activeForegroundLeaseCount: people.active ? 1 : 0 }) as never,
           ),
         }),
+        Layer.mock(ScheduledTaskService)({ list: () => Effect.succeed({ tasks: [] }) }),
       ),
     ),
   );

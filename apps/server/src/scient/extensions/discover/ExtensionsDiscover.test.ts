@@ -53,7 +53,8 @@ const listOnlyConnectorRuntime = (
   installed: () => ReadonlyArray<ConnectorSummary>,
 ): ConnectorRuntimeShape =>
   ({
-    list: () => Effect.sync(() => ({ revision: 1, connectors: installed(), diagnostics: [] })),
+    listStored: () =>
+      Effect.sync(() => ({ revision: 1, connectors: installed(), diagnostics: [] })),
     changes: unused,
     add: () => unused,
     addFromPlugin: () => unused,

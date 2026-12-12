@@ -213,11 +213,11 @@ function AttachmentAnnotations(props: {
           <li key={annotation.annotationId} className="group/row flex items-start gap-1">
             <button
               type="button"
-              className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+              className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-start hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
               onClick={() => open(annotation)}
             >
               <span
-                className="line-clamp-3 border-l-2 border-warning/60 pl-2 text-sm"
+                className="line-clamp-3 border-s-2 border-warning/60 ps-2 text-sm"
                 style={annotation.color ? { borderColor: annotation.color } : undefined}
               >
                 {isScientRegionAnchor(annotation.anchor)
@@ -284,12 +284,12 @@ function AttachmentAnnotations(props: {
               <li key={entry.annotationId} className="group/row flex items-start gap-1">
                 <button
                   type="button"
-                  className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                  className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-start hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
                   onClick={openPdf}
                 >
                   {entry.quote ? (
                     <span
-                      className="line-clamp-3 border-l-2 border-warning/60 pl-2 text-sm"
+                      className="line-clamp-3 border-s-2 border-warning/60 ps-2 text-sm"
                       style={entry.color ? { borderColor: entry.color } : undefined}
                     >
                       {entry.quote}

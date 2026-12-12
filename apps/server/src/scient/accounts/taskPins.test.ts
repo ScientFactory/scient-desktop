@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { AccountSummary, ProjectId } from "@t3tools/contracts";
 
-import { lookClass, pinFor, pinVerdict } from "./taskPins.ts";
+import { AWAITS_PERSON, lookClass, pinCheckFields, pinFor, pinVerdict } from "./taskPins.ts";
 
 const NOW = Date.parse("2026-11-26T12:00:00.000Z");
 const PROJECT = "project-a" as ProjectId;
@@ -95,5 +95,30 @@ describe("lookClass", () => {
     expect(lookClass("limited", false)).toBe("not-allowed");
     expect(lookClass("failed", false)).toBe("unreachable");
     expect(lookClass("needs-you", false)).toBe("signed-out");
+  });
+});
+
+describe("pinCheckFields", () => {
+  it("says nothing for a task with no pin", () => {
+    expect(pinCheckFields({}, true)).toBeUndefined();
+  });
+
+  it.each([
+    [{ found: "worked", looked: true }, true, { outcome: "pass", verdict: "worked", looked: true }],
+    [{ found: "signed-out" }, false, { outcome: "fail", verdict: "signed_out", looked: false }],
+    [{ found: "not-allowed" }, false, { outcome: "fail", verdict: "not_allowed", looked: false }],
+    [{ found: "unreachable" }, true, { outcome: "fail", verdict: "unreachable", looked: false }],
+    [{ found: AWAITS_PERSON }, false, { outcome: "fail", verdict: "awaits_person", looked: false }],
+    [{ found: "unreadable" }, false, { outcome: "fail", verdict: "unreadable", looked: false }],
+    // Pinned in another project: the run goes ahead unpinned.
+    [{ found: "unbound" }, true, { outcome: "skipped", verdict: "not_allowed", looked: false }],
+    // A failed check lets the run go as if unpinned, whatever it found before failing.
+    [
+      { found: "worked", errored: true },
+      true,
+      { outcome: "error", verdict: "internal_error", looked: false },
+    ],
+  ] as const)("reads %o (run goes: %s) as %o", (check, runProceeds, expected) => {
+    expect(pinCheckFields(check, runProceeds)).toEqual({ ...expected, runProceeds });
   });
 });

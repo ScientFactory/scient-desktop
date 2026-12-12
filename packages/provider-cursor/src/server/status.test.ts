@@ -155,6 +155,29 @@ describe("checkCursorProviderStatus", () => {
     }),
   );
 
+  it.effect("reports the bundled Cursor SDK version once the SDK answers", () =>
+    Effect.gen(function* () {
+      const provider = yield* checkCursorProviderStatus(baseCursorSettings, {
+        CURSOR_API_KEY: "test-cursor-key",
+      }).pipe(
+        Effect.provide(
+          CursorSdkCatalog.layerTest(() =>
+            Effect.succeed({
+              user: {
+                apiKeyName: "test-key",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+              models: [sdkParameterizedModel],
+            }),
+          ),
+        ),
+      );
+
+      expect(provider.status).toBe("ready");
+      expect(provider.version).toMatch(/^\d+\.\d+\.\d+/);
+    }),
+  );
+
   it.effect("surfaces SDK authentication failures", () =>
     Effect.gen(function* () {
       const provider = yield* checkCursorProviderStatus(baseCursorSettings, {
@@ -174,7 +197,8 @@ describe("checkCursorProviderStatus", () => {
 
       expect(provider).toMatchObject({
         status: "error",
-        auth: { status: "unauthenticated" },
+        // SCIENT-FORK: a 401 says the saved key was refused, so Reconnect is a repair.
+        auth: { status: "unauthenticated", rejected: true },
         message: "Cursor SDK authentication failed. Check CURSOR_API_KEY.",
       });
     }),

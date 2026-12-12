@@ -1,11 +1,27 @@
 import Constants from "expo-constants";
-import { Observe } from "expo-observe";
+import type * as ExpoObserve from "expo-observe";
 
-// Importing expo-observe installs its global JS error handler; reports leave only through the relay.
 const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
 const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
+const easProjectId: unknown = Constants.expoConfig?.extra?.eas?.projectId;
 
-export const crashReportingAvailable = typeof relayUrl === "string" && relayUrl.trim() !== "";
+// Observe's Android module throws on creation without an EAS project ID, so it loads only with one.
+// Importing expo-observe installs its global JS error handler; reports leave only through the relay.
+function loadObserve() {
+  if (typeof easProjectId !== "string") return undefined;
+  const expoObserve: typeof ExpoObserve = require("expo-observe");
+  return expoObserve.Observe;
+}
+
+const Observe = loadObserve();
+if (!Observe) console.info("[observe] Crash reporting is off: T3CODE_EAS_PROJECT_ID is unset.");
+
+export const crashReportingAvailable =
+  Observe !== undefined && typeof relayUrl === "string" && relayUrl.trim() !== "";
+
+export function reportError(error: unknown) {
+  Observe?.reportError(error);
+}
 
 interface PromiseRejectionTracker {
   readonly enablePromiseRejectionTracker?: (options: {
@@ -15,7 +31,7 @@ interface PromiseRejectionTracker {
 }
 
 // React Native tracks unhandled rejections only in development, for LogBox; Observe has no hook.
-if (!__DEV__) {
+if (!__DEV__ && Observe) {
   const hermes: PromiseRejectionTracker | undefined = Reflect.get(globalThis, "HermesInternal");
   hermes?.enablePromiseRejectionTracker?.({
     allRejections: true,
@@ -28,6 +44,7 @@ let latestConfiguration = 0;
 // While sending is off, a dispatch pass drops what it finds, so one runs before turning it back on.
 // Best effort: Observe skips the pass while it is backing off from a failed send.
 export async function setCrashReportsEnabled(enabled: boolean) {
+  if (!Observe) return;
   const configuration = ++latestConfiguration;
   const dispatchingEnabled = crashReportingAvailable && enabled;
   if (dispatchingEnabled) {

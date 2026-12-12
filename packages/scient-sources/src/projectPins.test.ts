@@ -866,8 +866,9 @@ describe("project pins", () => {
       "publisher-place": "London",
     });
     await refreshScientProjectPinSnapshots({ projectRoot, library: other.library });
-    expect((await readScientProjectPins(projectRoot))[0]?.work.issuedRaw).toBe("2021-03-04");
-    expect((await readScientProjectPins(projectRoot))[0]?.work.more).toEqual({
+    const [refreshedPin] = await readScientProjectPins(projectRoot);
+    expect(refreshedPin?.work.issuedRaw).toBe("2021-03-04");
+    expect(refreshedPin?.work.more).toEqual({
       number: "local",
       edition: "2",
       "publisher-place": "London",

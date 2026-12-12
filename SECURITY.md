@@ -67,7 +67,11 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 8. **Client-side code execution.** Untrusted content running script in the web
    origin, the desktop renderer, or with access to preload or IPC.
 9. **Filesystem writes escaping workspace path rules.** Reads are separate:
-   `filesystem:read` intentionally covers the whole OS account.
+   `filesystem:read` intentionally covers the whole OS account. Files can also
+   save an existing external text file at a known revision when the session
+   already holds both filesystem scopes and host command authority
+   (`terminal:operate` or `orchestration:operate`). A filesystem-only grant
+   still cannot write outside a workspace.
 
 ## Intended, not vulnerabilities
 
@@ -120,6 +124,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   the setting and the value still applies, or when the value leaks (see 6).
   Choosing a host does not make it trusted: what a configured endpoint can do
   to the server or its clients stays in scope.
+- A custom frontend explicitly selected in the native desktop menu is trusted
+  app code, including future edits, until the user clears or replaces it.
+  Loading a frontend without that choice, or accepting a different server
+  identity at a saved address without approval, crosses that boundary.
 - An attacker already running code as the same OS user. That includes one whose
   only move is to rewrite files that user owns outside a workspace: T3 Code's
   data directory, its installed helpers, the user's own config. Another OS

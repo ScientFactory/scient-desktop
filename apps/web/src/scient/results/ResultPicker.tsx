@@ -49,7 +49,7 @@ export type ResultChoice =
   | { readonly kind: "table"; readonly script: ComputeResultScript; readonly output: string };
 
 const ROW_CLASS =
-  "flex w-full flex-col items-start gap-0.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
+  "flex w-full flex-col items-start gap-0.5 rounded-md px-2.5 py-2 text-start text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
 
 /**
  * The project's latest results, one row per value, figure and table. The editor decides which

@@ -125,6 +125,14 @@ export type NativeToolRow = NativeToolRowItem extends infer Item
 
 const providerGoalsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderGoal));
 
+/** Background work a native agent waits on: its end starts the agent's next turn. */
+export interface NativeBackgroundJob {
+  readonly kind: "command" | "background_task";
+  readonly taskId: string;
+  readonly command?: string;
+  readonly description?: string;
+}
+
 /** Native process events, before either orchestration version's presentation mapping. */
 export type NativeSessionUpdate =
   | {
@@ -235,12 +243,21 @@ export type NativeSessionUpdate =
   | { readonly type: "question-resolved"; readonly id: string }
   | { readonly type: "native-thread"; readonly id: string; readonly resumeCursor?: unknown }
   | { readonly type: "model"; readonly model: string }
-  | { readonly type: "background"; readonly pending: boolean }
+  | {
+      readonly type: "background";
+      readonly pending: boolean;
+      /** The named work whose end wakes the agent; absent when the provider did not say, which keeps the last list. */
+      readonly jobs?: ReadonlyArray<NativeBackgroundJob>;
+    }
   /** SCIENT-FORK: the native goal changed; null when none is set. */
   | { readonly type: "goal"; readonly goal: OrchestrationV2ProviderGoal | null }
   /** SCIENT-FORK: the native agent turned plan mode on or off. */
   | { readonly type: "plan-mode"; readonly enabled: boolean }
   | { readonly type: "continuation-started" }
+  /** SCIENT-FORK: a model account's sign-in no longer works; the composer offers Reconnect for it. */
+  | { readonly type: "account-signed-out"; readonly account: string; readonly message: string }
+  /** SCIENT-FORK: a turn on a model account succeeded, so a Reconnect it showed is no longer needed. */
+  | { readonly type: "account-signed-in"; readonly account: string }
   | {
       readonly type: "terminal";
       readonly status: "completed" | "failed" | "cancelled";
@@ -415,6 +432,7 @@ export function makeNativeSessionAdapterV2(
           readonly afterWake: number;
         }[] = [];
         let backgroundPending = false;
+        let backgroundJobs: ReadonlyArray<NativeBackgroundJob> = [];
         // SCIENT-FORK: a native turn has started and not yet ended (OMP reports both).
         let nativeTurnOpen = false;
         let wakeOffered = false;
@@ -687,7 +705,8 @@ export function makeNativeSessionAdapterV2(
                   ...(task.title ? { description: task.title } : {}),
                   ...(task.childThreadId ? { childThreadId: task.childThreadId } : {}),
                 })),
-                ...(backgroundPending && children.length === 0
+                ...backgroundJobs.map((job) => ({ ...job, awaited: true as const })),
+                ...(backgroundPending && children.length === 0 && backgroundJobs.length === 0
                   ? [
                       {
                         kind: "monitor" as const,
@@ -712,6 +731,7 @@ export function makeNativeSessionAdapterV2(
             settleSubagentSteps: "all" | "stopped" | "none" = "all",
           ) {
             backgroundPending = false;
+            backgroundJobs = [];
             if (clearWake) {
               for (const buffered of wake) buffered.charge.release();
               wake.length = 0;
@@ -904,6 +924,24 @@ export function makeNativeSessionAdapterV2(
           eventPermit.withPermit(
             Effect.gen(function* () {
               if (budget.closed) return;
+              // SCIENT-FORK: for the session manager to mark the account; never run history.
+              if (update.type === "account-signed-out")
+                return yield* emitBatch(
+                  [
+                    {
+                      type: "authentication.invalidated",
+                      driver,
+                      message: update.message,
+                      account: update.account,
+                    },
+                  ],
+                  true,
+                );
+              if (update.type === "account-signed-in")
+                return yield* emitBatch(
+                  [{ type: "authentication.verified", driver, account: update.account }],
+                  true,
+                );
               // SCIENT-FORK: a native turn has started and not yet ended (OMP reports both).
               if (update.type === "continuation-started") nativeTurnOpen = true;
               else if (update.type === "terminal") nativeTurnOpen = false;
@@ -1041,6 +1079,7 @@ export function makeNativeSessionAdapterV2(
                 if (update.type === "background") {
                   if (update.pending) {
                     backgroundPending = true;
+                    if (update.jobs) backgroundJobs = update.jobs;
                     // Capture pending ownership before the native terminal. Budget the
                     // idle monitor after that outcome, so overflow cannot rewrite it.
                     yield* publishBackgroundRoster(

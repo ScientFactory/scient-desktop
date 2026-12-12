@@ -29,7 +29,7 @@ export function SidebarSectionsToggle(props: {
             isActive={props.active}
             data-testid="sidebar-sections-toggle"
             onClick={() => props.onActiveChange(!props.active)}
-            className="relative size-7 shrink-0"
+            className="relative size-7 shrink-0 not-pointer-fine:overflow-visible"
           />
         }
       >
@@ -45,7 +45,7 @@ export function SidebarSectionsToggle(props: {
         {/* Coarse-pointer hit area, matching the rest of the sidebar chrome. */}
         <span
           aria-hidden
-          className="pointer-events-none absolute left-1/2 top-1/2 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
+          className="absolute left-1/2 top-1/2 -z-10 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
         />
       </TooltipTrigger>
       <TooltipPopup side="top">{label}</TooltipPopup>

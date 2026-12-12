@@ -23,6 +23,8 @@ export interface GitHubAuthStatusAccount {
   readonly host: string;
   readonly account: string;
   readonly authenticated: boolean;
+  /** SCIENT-FORK: gh's own result, such as `success`, `error` or `timeout`. */
+  readonly state: string;
   readonly active: boolean;
   readonly error: string | null;
   readonly environmentVariable: string | null;
@@ -57,6 +59,8 @@ export function parseGitHubAuthStatus(text: string): GitHubAuthStatus {
                 host: host.toLowerCase(),
                 account: login,
                 authenticated: account.state === "success",
+                // SCIENT-FORK: kept so a refused sign-in is told apart from an unreachable GitHub.
+                state: account.state,
                 active: account.active,
                 error: account.error?.trim() || null,
                 environmentVariable: ENVIRONMENT_TOKEN_SOURCE.test(account.tokenSource ?? "")

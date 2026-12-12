@@ -157,7 +157,7 @@
 }
 
 .scient-markdown-document.is-write.is-empty > p:only-child::before {
-  content: "Start writing…";
+  content: var(--scient-markdown-placeholder);
   float: inline-start;
   height: 0;
   color: var(--muted-foreground);

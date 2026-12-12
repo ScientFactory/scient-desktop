@@ -493,3 +493,53 @@ it("sanitizes executable HTML while preserving supported assistant markup", asyn
   expect(screen.container.querySelector("script")).toBeNull();
   expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
 });
+// SCIENT-FORK:START — a command reads left to right in a right-to-left interface, even with a
+// Hebrew file name in it.
+it("keeps an agent's command left to right in a right-to-left interface", async () => {
+  document.documentElement.dir = "rtl";
+  using _direction = {
+    [Symbol.dispose]: () => document.documentElement.removeAttribute("dir"),
+  };
+  const command = "ls -la && head -n 8 'שלום.md'";
+  await using screen = await renderTimeline([
+    work("work-1", {
+      runId: RunId.make("run-1"),
+      label: "Ran command",
+      command,
+      tone: "tool",
+      itemType: "command_execution",
+      toolLifecycleStatus: "completed",
+    }),
+  ]);
+  // The finished turn folds its work; open it.
+  await click(await vi.waitFor(() => screen.button(/^Worked for/)));
+  const node = await vi.waitFor(() => {
+    const walker = document.createTreeWalker(screen.container, NodeFilter.SHOW_TEXT);
+    for (let next = walker.nextNode(); next; next = walker.nextNode()) {
+      if (next.textContent === command) return next;
+    }
+    throw new Error("command not shown");
+  });
+  const left = (offset: number) => {
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.setEnd(node, offset + 1);
+    return range.getBoundingClientRect().left;
+  };
+  // "ls" comes first, on the left of the quoted Hebrew name.
+  expect(left(0)).toBeLessThan(left(command.indexOf("ש")));
+});
+// SCIENT-FORK:END
+
+function work(id: string, entry: Record<string, unknown>): Entry {
+  return {
+    id,
+    kind: "work",
+    createdAt: CREATED_AT,
+    entry: {
+      id,
+      createdAt: CREATED_AT,
+      ...entry,
+    },
+  } as Entry;
+}

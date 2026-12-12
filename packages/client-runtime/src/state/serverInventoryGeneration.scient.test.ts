@@ -142,6 +142,7 @@ const makeInventoryHarness = Effect.fn("TestInventory.makeHarness")(function* (
   const initialConfig = Atom.make(initial);
   const server = createServerEnvironmentAtoms(runtime, {
     initialConfigValueAtom: () => initialConfig,
+    omitRefreshedProviders: true,
   });
   const presentation = createEnvironmentPresentationAtoms({
     catalogValueAtom: Atom.make<EnvironmentCatalogState>({
@@ -214,6 +215,31 @@ const makeInventoryHarness = Effect.fn("TestInventory.makeHarness")(function* (
     read: () => registry.get(presentation.providersByEnvironmentAtom).get(TARGET.environmentId)!,
   };
 });
+
+it.effect(
+  "requests the provider list for Extensions while ordinary refreshes use the config stream",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const providers = [inventoryProvider("A")];
+        const h = yield* makeInventoryHarness(providers);
+        const ordinary = h.start({});
+        const full = h.start({
+          workspaceSnapshotsOnDemand: false,
+          refreshModels: false,
+          refreshManagedRuntimeCatalog: false,
+        });
+        // Match the server's machine-refresh response for each in-flight request.
+        for (let i = 0; i < 2; i++) {
+          const { input, reply } = yield* Queue.take(h.requests);
+          yield* Deferred.succeed(reply, { providers: input.omitProviders ? [] : providers });
+        }
+        const [status, inventory] = yield* Effect.promise(() => Promise.all([ordinary, full]));
+        expect(status).toMatchObject({ _tag: "Success", value: { providers: [] } });
+        expect(inventory).toMatchObject({ _tag: "Success", value: { providers } });
+      }),
+    ),
+);
 
 it.effect.each(["full", "fresh cwd"] as const)(
   "rejects a held A %s command after B publication and page unmount, then admits B",

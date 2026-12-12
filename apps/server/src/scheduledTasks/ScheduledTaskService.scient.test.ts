@@ -1,9 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, expect, it } from "@effect/vitest";
 import {
+  type AccountId,
+  AccountsError,
+  type AccountsSnapshot,
   BrowserProfileId,
   CommandId,
   EnvironmentId,
+  PreviewAutomationNoAvailableHostError,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -15,7 +19,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
@@ -38,24 +44,34 @@ import {
 } from "../scient/accounts/Accounts.testkit.ts";
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
 import {
+  CHECK_FAILED,
   PINNED_WEBHOOK,
   ScheduledRunGate,
   scheduledRunGateLayer,
 } from "../scient/accounts/taskPins.ts";
 import { UNREADABLE_PIN } from "../scient/accounts/taskPinRules.ts";
+import { taskResumeLayer } from "../scient/accounts/taskResume.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const projectId = ProjectId.make("project:test");
 
-const scheduler = (gate: Layer.Layer<ScheduledRunGate>, sent: Ref.Ref<number>) =>
+const scheduler = (
+  gate: Layer.Layer<ScheduledRunGate>,
+  sent: Ref.Ref<number>,
+  onSend: Effect.Effect<void> = Effect.void,
+) =>
   ScheduledTaskService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         ManagedPolicy.layerTest(),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          sendToThread: () => Ref.update(sent, (count) => count + 1).pipe(Effect.as({} as never)),
+          sendToThread: () =>
+            Ref.update(sent, (count) => count + 1).pipe(
+              Effect.andThen(onSend),
+              Effect.as({} as never),
+            ),
           getThreadShell: () =>
             Effect.succeed({ projectId, archivedAt: null, deletedAt: null } as never),
           // A scheduled occurrence first looks for an earlier one still queued.
@@ -87,6 +103,15 @@ const hourly = {
   interactionMode: "default" as const,
 };
 
+const taskPin = (accountId: AccountId, scheduledTaskId = hourly.id) => ({
+  scheduledTaskId,
+  accountId,
+  profileId: BrowserProfileId.make("default"),
+  environmentId: "env-here",
+  username: "synthetic-user",
+  projectId,
+});
+
 it.effect("a run its pinned sign-in blocks sends nothing and keeps the task's schedule", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
@@ -109,7 +134,10 @@ it.effect("a run its pinned sign-in blocks sends nothing and keeps the task's sc
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-const realGate = (accounts: AccountsService["Service"]) =>
+const realGate = (
+  accounts: AccountsService["Service"],
+  broker = {} as PreviewAutomationBroker["Service"],
+) =>
   scheduledRunGateLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -117,7 +145,7 @@ const realGate = (accounts: AccountsService["Service"]) =>
         Layer.succeed(ServerEnvironment, {
           getEnvironmentId: Effect.succeed(EnvironmentId.make("env-here")),
         } as unknown as ServerEnvironment["Service"]),
-        Layer.succeed(PreviewAutomationBroker, {} as PreviewAutomationBroker["Service"]),
+        Layer.succeed(PreviewAutomationBroker, broker),
       ),
     ),
   );
@@ -136,14 +164,7 @@ const savedPin = (
       // Signed in just now: the run's look is fresh.
       yield* service.recordCheck(accountId, { state: "signed-in" });
       yield* service.setControls({ target: { type: "account", accountId }, access: "allowed" });
-      yield* service.updateTaskPin(taskId, () => ({
-        scheduledTaskId: taskId,
-        accountId,
-        profileId: BrowserProfileId.make("default"),
-        environmentId: "env-here",
-        username: "synthetic-user",
-        projectId,
-      }));
+      yield* service.updateTaskPin(taskId, () => taskPin(accountId, taskId));
       return accountId;
     }),
   );
@@ -157,12 +178,7 @@ it.effect("a run that goes through settles the wait an earlier signed-out run le
     yield* accounts.setControls({ target: { type: "account", accountId }, access: "allowed" });
     yield* accounts.recordCheck(accountId, { state: "signed-in" });
     yield* accounts.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
+      ...taskPin(accountId),
       waiting: "2026-11-01T06:00:00.000Z",
     }));
     yield* Effect.gen(function* () {
@@ -182,14 +198,7 @@ it.effect("the real gate refuses a run whose pinned sign-in was removed", () =>
     const sent = yield* Ref.make(0);
     const { service: accounts } = yield* makeHarness();
     const { accountId } = yield* accounts.save(website());
-    yield* accounts.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
-    }));
+    yield* accounts.updateTaskPin(hourly.id, () => taskPin(accountId));
     // regression: removing the row hid its pin, so the task ran unpinned.
     yield* accounts.remove(accountId);
     const gate = realGate(accounts);
@@ -201,6 +210,695 @@ it.effect("the real gate refuses a run whose pinned sign-in was removed", () =>
       assert.equal(yield* Ref.get(sent), 0);
       assert.equal(after?.lastRunError, "Its sign-in was removed.");
     }).pipe(Effect.provide(scheduler(gate, sent)));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a check that fails or dies stops the run with its reason, never lets it through", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const { service: real } = yield* makeHarness();
+    const { accountId } = yield* real.save(website());
+    yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
+    const broken = [
+      Effect.fail(new AccountsError({ reason: "unavailable", message: "Store read failed." })),
+      Effect.die(new Error("Snapshot defect.")),
+    ];
+    for (const snapshot of broken) {
+      const sent = yield* Ref.make(0);
+      const accounts = AccountsService.of({ ...real, snapshot });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(hourly);
+        yield* service.runNow({ id: hourly.id });
+        // regression: the gate answered "continue" on its own failure, and the run went out.
+        assert.equal(yield* Ref.get(sent), 0);
+        assert.equal(
+          (yield* service.list()).tasks.find((task) => task.id === hourly.id)?.lastRunError,
+          CHECK_FAILED,
+        );
+      }).pipe(
+        Effect.provide(
+          scheduler(realGate(accounts), sent).pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ),
+      );
+    }
+    // It waits for a sign-in seen working, which replays it once, and says so once.
+    expect((yield* real.taskPins)[0]).toMatchObject({
+      waiting: "2026-11-01T07:00:00.000Z",
+      waitingFor: "check",
+    });
+    expect((yield* real.snapshot).needsYou).toEqual([
+      expect.objectContaining({
+        needId: `scheduled-task:${hourly.id}`,
+        action: "sign-in",
+        accountId,
+      }),
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("Accounts that can't be read let a run go: its sign-ins are refused at use", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const { service: real } = yield* makeHarness();
+    // The keychain refused, or the store couldn't be decrypted: no pin can be read at all.
+    const unread = [
+      Effect.fail(new AccountsError({ reason: "unavailable", message: "Keychain denied." })),
+      Effect.die(new Error("Decrypt defect.")),
+    ];
+    for (const taskPinOf of unread) {
+      const sent = yield* Ref.make(0);
+      const accounts = AccountsService.of({ ...real, taskPinOf: () => taskPinOf });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(hourly);
+        yield* service.runNow({ id: hourly.id });
+        // regression: every task, pinned or not, stopped with CHECK_FAILED, Run now included.
+        assert.equal(yield* Ref.get(sent), 1);
+        assert.notEqual(
+          (yield* service.list()).tasks.find((task) => task.id === hourly.id)?.lastRunError,
+          CHECK_FAILED,
+        );
+      }).pipe(
+        Effect.provide(
+          scheduler(realGate(accounts), sent).pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        ),
+      );
+    }
+  }).pipe(Effect.scoped),
+);
+
+/** No browser host answers: every look before a run reaches nothing, as with the computer away. */
+const awayBroker = PreviewAutomationBroker.of({
+  connect: () => Effect.succeed(Stream.empty),
+  focusHost: () => Effect.void,
+  respond: () => Effect.void,
+  invoke: (request) =>
+    Effect.fail(
+      new PreviewAutomationNoAvailableHostError({
+        operation: request.operation,
+        environmentId: EnvironmentId.make("env-here"),
+        threadId: ThreadId.make("scient-accounts-renewal"),
+      }),
+    ),
+});
+
+it.effect("a run away from its site waits, then runs once when this computer reaches it", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const { service: real } = yield* makeHarness();
+    const { accountId } = yield* real.save(website());
+    yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
+    yield* real.recordCheck(accountId, { state: "signed-in" });
+    yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
+    // Seen an hour ago, so the run looks first.
+    yield* TestClock.adjust("1 hour");
+    const sent = yield* Ref.make(0);
+    const ran = yield* Queue.unbounded<void>();
+    const changed = yield* Queue.unbounded<AccountsSnapshot>();
+    const accounts = AccountsService.of({ ...real, changes: Stream.fromQueue(changed) });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(hourly);
+      yield* service.runNow({ id: hourly.id });
+      assert.equal(yield* Ref.get(sent), 0);
+      expect((yield* real.taskPins)[0]).toMatchObject({
+        last: "unreachable",
+        waiting: "2026-11-01T08:00:00.000Z",
+        waitingFor: "computer",
+      });
+      // One Needs you for the task, whose Sign in is the repair; no sign-in entry besides it.
+      const taskNeed = { needId: `scheduled-task:${hourly.id}`, action: "sign-in", accountId };
+      expect((yield* real.snapshot).needsYou).toEqual([
+        expect.objectContaining({ ...taskNeed, name: hourly.title, threadId: hourly.threadId }),
+      ]);
+      yield* service.runNow({ id: hourly.id });
+      expect((yield* real.snapshot).needsYou).toEqual([expect.objectContaining(taskNeed)]);
+      yield* Layer.build(taskResumeLayer);
+      // The computer is back: a look reaches the site, signed in.
+      yield* TestClock.adjust("1 minute");
+      yield* real.recordCheck(accountId, { state: "signed-in" });
+      yield* Queue.offer(changed, yield* real.snapshot);
+      yield* Queue.take(ran);
+      assert.equal(yield* Ref.get(sent), 1);
+      // The run that answered the wait settled it: no later sign-in replays it again.
+      const [pin] = yield* real.taskPins;
+      expect(pin).toMatchObject({ last: "worked" });
+      expect(pin?.waiting).toBeUndefined();
+      expect(pin?.waitingFor).toBeUndefined();
+      expect((yield* real.snapshot).needsYou ?? []).toEqual([]);
+    }).pipe(
+      Effect.provideService(AccountsService, accounts),
+      Effect.provide(scheduler(realGate(accounts, awayBroker), sent, Queue.offer(ran, undefined))),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
+it.effect("a replay that finds the site out of reach again keeps its wait and asks once", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const { service: real } = yield* makeHarness();
+    const { accountId } = yield* real.save(website());
+    yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
+    yield* real.recordCheck(accountId, { state: "signed-in" });
+    yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
+    yield* TestClock.adjust("1 hour");
+    const sent = yield* Ref.make(0);
+    const counts = { looks: 0, writes: 0, replays: 0 };
+    /** Each resume pass reads the pins first: a pass begun means the one before it ended. */
+    const passes = yield* Queue.unbounded<void>();
+    const replayed = yield* Queue.unbounded<void>();
+    const changed = yield* Queue.unbounded<AccountsSnapshot>();
+    const accounts = AccountsService.of({
+      ...real,
+      changes: Stream.fromQueue(changed),
+      taskPins: real.taskPins.pipe(Effect.tap(() => Queue.offer(passes, undefined))),
+      // Counts only writes that change the pin: each one publishes an Accounts change.
+      updateTaskPin: (id, update, options) =>
+        real.updateTaskPin(
+          id,
+          (current) => {
+            const next = update(current);
+            if (next !== current) counts.writes++;
+            return next;
+          },
+          options,
+        ),
+    });
+    const broker = PreviewAutomationBroker.of({
+      ...awayBroker,
+      invoke: (request) =>
+        Effect.suspend(() => {
+          counts.looks++;
+          return awayBroker.invoke(request);
+        }),
+    });
+    const taskNeed = { needId: `scheduled-task:${hourly.id}`, accountId };
+    const stillWaiting = { waiting: "2026-11-01T08:00:00.000Z", waitingFor: "computer" };
+    /** The resume as the server runs it, counting its replays, until the scope closes: a restart. */
+    const resume = Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* Layer.build(
+        taskResumeLayer.pipe(
+          Layer.provide(
+            Layer.succeed(ScheduledTaskService.ScheduledTaskService, {
+              ...service,
+              replay: (id, whenPaused) =>
+                service
+                  .replay(id, whenPaused)
+                  .pipe(
+                    Effect.ensuring(
+                      Effect.sync(() => counts.replays++).pipe(
+                        Effect.andThen(Queue.offer(replayed, undefined)),
+                      ),
+                    ),
+                  ),
+            }),
+          ),
+        ),
+      );
+    });
+    /** One change with Accounts as it is now, then one more, whose pass begun means it is done. */
+    const settleOn = Effect.gen(function* () {
+      yield* Queue.clear(passes);
+      yield* Queue.offer(changed, yield* real.snapshot);
+      yield* Queue.offer(changed, yield* real.snapshot);
+      yield* Queue.take(passes);
+      yield* Queue.take(passes);
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(hourly);
+      yield* service.runNow({ id: hourly.id });
+      expect(counts.looks).toBeGreaterThan(0);
+      const firstLook = counts.looks;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* resume;
+          // A look reached the site signed in; by the replay, that look is no longer fresh.
+          yield* TestClock.adjust("1 minute");
+          yield* real.recordCheck(accountId, { state: "signed-in" });
+          yield* TestClock.adjust("40 minutes");
+          const before = counts.writes;
+          yield* Queue.offer(changed, yield* real.snapshot);
+          yield* Queue.take(replayed);
+          assert.equal(yield* Ref.get(sent), 0);
+          assert.equal(counts.looks, firstLook * 2);
+          // The sign-in is marked used; the gate, finding the same wait, writes nothing more.
+          assert.equal(counts.writes, before + 1);
+          // regression: the replay cleared the wait its gate had kept, so nothing resumed it again.
+          expect((yield* real.taskPins)[0]).toMatchObject({ ...stillWaiting, last: "unreachable" });
+          expect((yield* real.snapshot).needsYou).toEqual([expect.objectContaining(taskNeed)]);
+          // regression: the gate's write woke the resume, which replayed on the same sign-in: a
+          // run and a site visit on every Accounts change until the site answered.
+          yield* settleOn;
+          assert.equal(counts.replays, 1);
+          assert.equal(counts.looks, firstLook * 2);
+        }),
+      );
+      // A restart reads that sign-in as used: it replays nothing.
+      yield* Effect.scoped(Effect.andThen(resume, settleOn));
+      assert.equal(counts.replays, 1);
+      assert.equal(counts.looks, firstLook * 2);
+      // Dismissed, it stays dismissed while the same wait lasts.
+      yield* real.clearNeedsYou(taskNeed.needId);
+      const before = counts.writes;
+      yield* service.runNow({ id: hourly.id });
+      assert.equal(yield* Ref.get(sent), 0);
+      expect((yield* real.taskPins)[0]).toMatchObject(stillWaiting);
+      // A blocked run of the same wait changes nothing, so it publishes nothing.
+      assert.equal(counts.writes, before);
+      // regression: every blocked run of the same wait brought the entry back.
+      expect((yield* real.snapshot).needsYou ?? []).toEqual([]);
+    }).pipe(
+      Effect.provideService(AccountsService, accounts),
+      Effect.provide(scheduler(realGate(accounts, broker), sent)),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
+it.effect("a signed-out wait asks once; a sign-in its replay found gone again asks anew", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const { service: real } = yield* makeHarness();
+    const { accountId } = yield* real.save(website());
+    yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
+    yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
+    // The person signed out of it here: every run is signed out without a visit.
+    const accounts = AccountsService.of({
+      ...real,
+      snapshot: real.snapshot.pipe(
+        Effect.map((snapshot) => ({
+          ...snapshot,
+          accounts: snapshot.accounts.map((row) => ({
+            ...row,
+            signIn: {
+              state: "signed-out" as const,
+              by: "action" as const,
+              at: "2026-11-01T06:00:00.000Z",
+            },
+          })),
+        })),
+      ),
+    });
+    const sent = yield* Ref.make(0);
+    const signInNeed = `sign-in:${accountId}`;
+    const needs = real.snapshot.pipe(
+      Effect.map((snapshot) => (snapshot.needsYou ?? []).map((need) => need.needId)),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(hourly);
+      yield* service.runNow({ id: hourly.id });
+      assert.equal(yield* Ref.get(sent), 0);
+      expect(yield* needs).toEqual([signInNeed]);
+      yield* real.clearNeedsYou(signInNeed);
+      yield* TestClock.adjust("1 hour");
+      yield* service.runNow({ id: hourly.id });
+      // regression: every blocked run of a sign-in wait brought a dismissed entry back.
+      expect(yield* needs).toEqual([]);
+      expect((yield* real.taskPins)[0]).toMatchObject({
+        waiting: "2026-11-01T07:00:00.000Z",
+        waitingFor: "sign-in",
+      });
+      // A sign-in answered the wait and its replay found the row signed out again: a new wait.
+      yield* real.updateTaskPin(hourly.id, (current) =>
+        current === undefined ? current : { ...current, replayedFor: "2026-11-01T07:30:00.000Z" },
+      );
+      yield* service.runNow({ id: hourly.id });
+      expect(yield* needs).toEqual([signInNeed]);
+      const [pin] = yield* real.taskPins;
+      expect(pin).toMatchObject({
+        waiting: "2026-11-01T08:00:00.000Z",
+        waitingFor: "sign-in",
+      });
+      expect(pin?.replayedFor).toBeUndefined();
+      // Once: dismissed, the new wait's later runs leave it dismissed.
+      yield* real.clearNeedsYou(signInNeed);
+      yield* service.runNow({ id: hourly.id });
+      expect(yield* needs).toEqual([]);
+    }).pipe(Effect.provide(scheduler(realGate(accounts), sent)));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
+it.effect(
+  "a replay refused while a run is in its gate runs once that run ends, asking nothing",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const { service: real } = yield* makeHarness();
+      const { accountId } = yield* real.save(website());
+      yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
+      yield* real.recordCheck(accountId, { state: "signed-out" });
+      yield* real.updateTaskPin(hourly.id, () => ({
+        ...taskPin(accountId),
+        last: "signed-out",
+        waiting: "2026-11-01T07:00:00.000Z",
+        waitingFor: "sign-in",
+      }));
+      yield* TestClock.adjust("10 minutes");
+      /** Accounts as a run that read them before the sign-in saw them: signed out, no visit. */
+      const before = yield* real.snapshot.pipe(
+        Effect.map((snapshot) => ({
+          ...snapshot,
+          accounts: snapshot.accounts.map((row) => ({
+            ...row,
+            signIn: {
+              state: "signed-out" as const,
+              by: "action" as const,
+              at: "2026-11-01T06:00:00.000Z",
+            },
+          })),
+        })),
+      );
+      let hold:
+        | { readonly entered: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
+        | undefined;
+      const signInAsks = { count: 0 };
+      const passes = yield* Queue.unbounded<void>();
+      const changed = yield* Queue.unbounded<AccountsSnapshot>();
+      const accounts = AccountsService.of({
+        ...real,
+        changes: Stream.fromQueue(changed),
+        taskPins: real.taskPins.pipe(Effect.tap(() => Queue.offer(passes, undefined))),
+        snapshot: Effect.suspend(() => {
+          const held = hold;
+          if (held === undefined) return real.snapshot;
+          hold = undefined;
+          return Deferred.succeed(held.entered, undefined).pipe(
+            Effect.andThen(Deferred.await(held.release)),
+            Effect.as(before),
+          );
+        }),
+        setNeedsYou: (need) =>
+          Effect.suspend(() => {
+            if (need.needId === `sign-in:${accountId}`) signInAsks.count++;
+            return real.setNeedsYou(need);
+          }),
+      });
+      const sent = yield* Ref.make(0);
+      const delivered = yield* Queue.unbounded<void>();
+      const outcomes: string[] = [];
+      /** Runs when the scheduler refuses the replay, before the resume sees the refusal. */
+      let onBusy: Effect.Effect<void> = Effect.void;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(hourly);
+        yield* Layer.build(
+          taskResumeLayer.pipe(
+            Layer.provide(
+              Layer.succeed(ScheduledTaskService.ScheduledTaskService, {
+                ...service,
+                replay: (id, whenPaused) =>
+                  service.replay(id, whenPaused).pipe(
+                    Effect.tap((outcome) =>
+                      Effect.suspend(() => {
+                        outcomes.push(outcome);
+                        if (outcome !== "busy") return Effect.void;
+                        const then = onBusy;
+                        onBusy = Effect.void;
+                        return then;
+                      }),
+                    ),
+                  ),
+              }),
+            ),
+          ),
+        );
+        // The resume's first pass, on the scheduler's list, finds nothing to replay.
+        yield* Queue.take(passes);
+        yield* Queue.offer(changed, before);
+        yield* Queue.take(passes);
+        // A run starts and is held in its gate, reading Accounts from before the sign-in.
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        hold = { entered, release };
+        const running = yield* Effect.forkChild(service.runNow({ id: hourly.id }));
+        yield* Deferred.await(entered);
+        // The person signs in; the resume claims it and the scheduler refuses the run as running.
+        // While the claim stands, the held run decides "signed out" from what it read, and ends.
+        onBusy = Deferred.succeed(release, undefined).pipe(
+          Effect.andThen(Fiber.join(running)),
+          Effect.andThen(real.taskPins),
+          Effect.map((pins) => void outcomes.push(`held run: ${pins[0]?.last}`)),
+          Effect.orDie,
+        );
+        yield* real.recordCheck(accountId, { state: "signed-in" });
+        yield* Queue.offer(changed, yield* real.snapshot);
+        // regression: that run took the claimed sign-in for an answer, started a new wait and
+        // asked the person to sign in again; the replay never happened.
+        yield* Queue.take(delivered);
+        assert.equal(yield* Ref.get(sent), 1);
+        // The run's own reschedule is a scheduler change too, which may find it still holding the
+        // task: a refusal more, then the replay.
+        expect(outcomes.slice(0, 2)).toEqual(["busy", "held run: signed-out"]);
+        expect(outcomes.at(-1)).toBe("ran");
+        expect(outcomes.filter((outcome) => outcome === "ran")).toHaveLength(1);
+        expect((yield* real.taskPins)[0]?.waiting).toBeUndefined();
+        assert.equal(signInAsks.count, 0);
+        // Settled: later changes replay nothing.
+        yield* Queue.clear(passes);
+        yield* Queue.offer(changed, yield* real.snapshot);
+        yield* Queue.offer(changed, yield* real.snapshot);
+        yield* Queue.take(passes);
+        yield* Queue.take(passes);
+        assert.equal(yield* Ref.get(sent), 1);
+        expect(outcomes.filter((outcome) => outcome === "ran")).toHaveLength(1);
+      }).pipe(
+        Effect.provideService(AccountsService, accounts),
+        Effect.provide(scheduler(realGate(accounts), sent, Queue.offer(delivered, undefined))),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
+it.effect.each(["listed", "in its gate"] as const)(
+  "a replay paused once %s sends nothing; turned back on, it replays once",
+  (pauseAt) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const { service: real } = yield* makeHarness();
+      const { accountId } = yield* real.save(website());
+      yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
+      yield* real.recordCheck(accountId, { state: "signed-in" });
+      yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
+      // Seen an hour ago, so the run looks first, and the computer is away.
+      yield* TestClock.adjust("1 hour");
+      const waiting = { waiting: "2026-11-01T08:00:00.000Z", waitingFor: "computer" };
+      /** The person's Pause, made once where this case puts it. */
+      let pause: Effect.Effect<void> | undefined;
+      const pausedHere = Effect.suspend(() => {
+        const then = pause;
+        pause = undefined;
+        return then ?? Effect.void;
+      });
+      const passes = yield* Queue.unbounded<void>();
+      const changed = yield* Queue.unbounded<AccountsSnapshot>();
+      const accounts = AccountsService.of({
+        ...real,
+        changes: Stream.fromQueue(changed),
+        taskPins: real.taskPins.pipe(Effect.tap(() => Queue.offer(passes, undefined))),
+        // The gate's read of Accounts, after the replay found the task on.
+        snapshot:
+          pauseAt === "in its gate" ? Effect.andThen(pausedHere, real.snapshot) : real.snapshot,
+      });
+      const sent = yield* Ref.make(0);
+      const delivered = yield* Queue.unbounded<void>();
+      const outcomes = yield* Queue.unbounded<string>();
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(hourly);
+        yield* service.runNow({ id: hourly.id });
+        expect((yield* real.taskPins)[0]).toMatchObject(waiting);
+        yield* Layer.build(
+          taskResumeLayer.pipe(
+            Layer.provide(
+              Layer.succeed(ScheduledTaskService.ScheduledTaskService, {
+                ...service,
+                // The resume's snapshot of the tasks, which still shows this one on.
+                list: () =>
+                  service
+                    .list()
+                    .pipe(Effect.tap(() => (pauseAt === "listed" ? pausedHere : Effect.void))),
+                replay: (id, whenPaused) =>
+                  service
+                    .replay(id, whenPaused)
+                    .pipe(Effect.tap((outcome) => Queue.offer(outcomes, outcome))),
+              }),
+            ),
+          ),
+        );
+        // The resume's first pass, on the scheduler's list, finds nothing to replay.
+        yield* Queue.take(passes);
+        // A look reaches the site signed in; the person pauses the task as its replay starts.
+        yield* TestClock.adjust("1 minute");
+        yield* real.recordCheck(accountId, { state: "signed-in" });
+        pause = service
+          .setEnabled({ id: hourly.id, enabled: false })
+          .pipe(Effect.asVoid, Effect.orDie);
+        yield* Queue.offer(changed, yield* real.snapshot);
+        expect(yield* Queue.take(outcomes)).toBe("paused");
+        // regression: the replay ran as a Run now, which runs a paused task: the prompt went out.
+        assert.equal(yield* Ref.get(sent), 0);
+        // The wait and its sign-in are back as they were, the claim undone. Paused before its
+        // gate, the gate never ran: it records no verdict and looks at no site for a paused task.
+        const [pin] = yield* real.taskPins;
+        expect(pin).toMatchObject({
+          ...waiting,
+          last: pauseAt === "listed" ? "unreachable" : "worked",
+        });
+        expect(pin?.replayedFor).toBeUndefined();
+        yield* service.setEnabled({ id: hourly.id, enabled: true });
+        yield* Queue.take(delivered);
+        expect(yield* Queue.take(outcomes)).toBe("ran");
+        expect((yield* real.taskPins)[0]?.waiting).toBeUndefined();
+        // Settled: later changes replay nothing.
+        yield* Queue.clear(passes);
+        yield* Queue.offer(changed, yield* real.snapshot);
+        yield* Queue.offer(changed, yield* real.snapshot);
+        yield* Queue.take(passes);
+        yield* Queue.take(passes);
+        assert.equal(yield* Ref.get(sent), 1);
+      }).pipe(
+        Effect.provideService(AccountsService, accounts),
+        Effect.provide(
+          scheduler(realGate(accounts, awayBroker), sent, Queue.offer(delivered, undefined)),
+        ),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
+it.effect(
+  "a scheduled run paused in its gate sends nothing and keeps its wait for when it's back on",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+      const { service: real } = yield* makeHarness();
+      const { accountId } = yield* real.save(website());
+      yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
+      // Seen working just now, after the wait began: the run goes through without a look.
+      yield* real.recordCheck(accountId, { state: "signed-in" });
+      const waiting = { waiting: "2026-11-01T06:30:00.000Z", waitingFor: "computer" } as const;
+      yield* real.updateTaskPin(hourly.id, () => ({
+        ...taskPin(accountId),
+        ...waiting,
+      }));
+      /** The person's Pause, made once, as the gate reads Accounts. */
+      let pause: Effect.Effect<void> | undefined;
+      const accounts = AccountsService.of({
+        ...real,
+        changes: Stream.never,
+        snapshot: Effect.suspend(() => {
+          const then = pause;
+          pause = undefined;
+          return then ?? Effect.void;
+        }).pipe(Effect.andThen(real.snapshot)),
+      });
+      const sent = yield* Ref.make(0);
+      const delivered = yield* Queue.unbounded<void>();
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert({ ...hourly, schedule: { type: "interval", everyMs: 60_000 } });
+        pause = service
+          .setEnabled({ id: hourly.id, enabled: false })
+          .pipe(Effect.asVoid, Effect.orDie);
+        yield* TestClock.adjust("61 seconds");
+        assert.isUndefined(pause);
+        // regression: the gate let it through, so it started anyway and the prompt went out.
+        assert.equal(yield* Ref.get(sent), 0);
+        const paused = (yield* service.list()).tasks.find((task) => task.id === hourly.id);
+        assert.isFalse(paused?.enabled);
+        assert.notEqual(paused?.lastRunStatus, "running");
+        // The wait the gate settled for the run that didn't start is back.
+        expect((yield* real.taskPins)[0]).toMatchObject({ ...waiting, last: "worked" });
+        yield* Layer.build(
+          taskResumeLayer.pipe(
+            Layer.provide(Layer.succeed(ScheduledTaskService.ScheduledTaskService, service)),
+          ),
+        );
+        // Turned back on, it runs at once on the sign-in seen meanwhile, then keeps its schedule.
+        yield* service.setEnabled({ id: hourly.id, enabled: true });
+        yield* Queue.take(delivered);
+        assert.equal(yield* Ref.get(sent), 1);
+        expect((yield* real.taskPins)[0]?.waiting).toBeUndefined();
+        // The scheduler's next five-second poll after the minute.
+        yield* TestClock.adjust("65 seconds");
+        yield* Queue.take(delivered);
+        assert.equal(yield* Ref.get(sent), 2);
+      }).pipe(
+        Effect.provideService(AccountsService, accounts),
+        Effect.provide(scheduler(realGate(accounts), sent, Queue.offer(delivered, undefined))),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
+it.effect("a deleted task's pin and its Needs you go on the next resume pass", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const { service: real } = yield* makeHarness();
+    const { accountId } = yield* real.save(website());
+    const gone = ScheduledTaskId.make("task:gone");
+    yield* real.updateTaskPin(gone, () => ({
+      ...taskPin(accountId, gone),
+      waiting: "2026-11-01T06:00:00.000Z",
+      waitingFor: "computer",
+    }));
+    yield* real.setNeedsYou({
+      needId: `scheduled-task:${gone}`,
+      name: "Gone",
+      detail: "Waiting to reach its site",
+      action: "sign-in",
+      accountId,
+    });
+    const sent = yield* Ref.make(0);
+    const wrote = yield* Queue.unbounded<void>();
+    const changed = yield* Queue.unbounded<AccountsSnapshot>();
+    const accounts = AccountsService.of({
+      ...real,
+      changes: Stream.fromQueue(changed),
+      updateTaskPin: (id, update) =>
+        real.updateTaskPin(id, update).pipe(Effect.andThen(Queue.offer(wrote, undefined))),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(hourly);
+      yield* Layer.build(taskResumeLayer);
+      // Any change, the row not even seen signed in: the pass still drops what has no task.
+      yield* Queue.offer(changed, yield* real.snapshot);
+      yield* Queue.take(wrote);
+      // regression: only a pin ready to replay was dropped, so a deleted task's entry stayed.
+      expect(yield* real.taskPins).toEqual([]);
+      expect((yield* real.snapshot).needsYou ?? []).toEqual([]);
+    }).pipe(
+      Effect.provideService(AccountsService, accounts),
+      Effect.provide(scheduler(realGate(accounts), sent)),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory), Effect.scoped),
+);
+
+it.effect("a run refused as someone else leaves no wait, so no sign-in replays it", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sent = yield* Ref.make(0);
+    const { service: accounts } = yield* makeHarness();
+    const { accountId } = yield* accounts.save(website());
+    yield* accounts.setControls({ target: { type: "account", accountId }, access: "allowed" });
+    yield* accounts.recordCheck(accountId, { state: "signed-in" });
+    // It waited for a sign-in; the row now signs in as another person.
+    yield* accounts.updateTaskPin(hourly.id, () => ({
+      ...taskPin(accountId),
+      username: "someone-else",
+      waiting: "2026-11-01T06:00:00.000Z",
+      waitingFor: "sign-in",
+    }));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(hourly);
+      yield* service.runNow({ id: hourly.id });
+      assert.equal(yield* Ref.get(sent), 0);
+      const [pin] = yield* accounts.taskPins;
+      expect(pin).toMatchObject({ last: "not-allowed" });
+      expect(pin?.waiting).toBeUndefined();
+    }).pipe(Effect.provide(scheduler(realGate(accounts), sent)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -433,14 +1131,7 @@ it.effect(
       const storage = memoryStore();
       const first = yield* makeHarness({ storage });
       const { accountId } = yield* first.service.save(website());
-      yield* first.service.updateTaskPin(hourly.id, () => ({
-        scheduledTaskId: hourly.id,
-        accountId,
-        profileId: BrowserProfileId.make("default"),
-        environmentId: "env-here",
-        username: "synthetic-user",
-        projectId,
-      }));
+      yield* first.service.updateTaskPin(hourly.id, () => taskPin(accountId));
       // The shapes an earlier build wrote: no username, and `waiting: true`.
       const sealed = storage.blobs.get("accounts-state")!;
       const text = new TextDecoder().decode(
@@ -551,13 +1242,7 @@ it.effect("a verdict reached on one pin is never written onto the pin that repla
   Effect.gen(function* () {
     const { service: real } = yield* makeHarness();
     const { accountId } = yield* real.save(website());
-    const pinned = {
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      username: "synthetic-user",
-      projectId,
-    };
+    const pinned = taskPin(accountId);
     // Pinned to a sign-in on another computer: the gate refuses it.
     yield* real.updateTaskPin(hourly.id, () => ({ ...pinned, environmentId: "env-elsewhere" }));
     let repinned = false;
@@ -570,10 +1255,7 @@ it.effect("a verdict reached on one pin is never written onto the pin that repla
             ? Effect.void
             : Effect.suspend(() => {
                 repinned = true;
-                return real.updateTaskPin(hourly.id, () => ({
-                  ...pinned,
-                  environmentId: "env-here",
-                }));
+                return real.updateTaskPin(hourly.id, () => pinned);
               }),
         ),
       ),
@@ -581,10 +1263,11 @@ it.effect("a verdict reached on one pin is never written onto the pin that repla
     const gate = yield* Layer.build(realGate(accounts)).pipe(
       Effect.map((context) => Context.get(context, ScheduledRunGate)),
     );
-    yield* gate.beforeRun({ id: hourly.id, projectId, threadId: null });
+    yield* gate.beforeRun({ id: hourly.id, projectId, threadId: null, title: hourly.title });
     // regression: the replacement took the old pin's "not allowed" as its own last run.
-    expect((yield* real.taskPins)[0]).toMatchObject({ environmentId: "env-here" });
-    expect((yield* real.taskPins)[0]?.last).toBeUndefined();
+    const [pin] = yield* real.taskPins;
+    expect(pin).toMatchObject({ environmentId: "env-here" });
+    expect(pin?.last).toBeUndefined();
   }).pipe(Effect.scoped),
 );
 
@@ -594,14 +1277,7 @@ it.effect("a pinned task can't be turned into a webhook task", () =>
     const sent = yield* Ref.make(0);
     const { service: accounts } = yield* makeHarness();
     const { accountId } = yield* accounts.save(website());
-    yield* accounts.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
-    }));
+    yield* accounts.updateTaskPin(hourly.id, () => taskPin(accountId));
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       yield* service.upsert(hourly);
@@ -641,14 +1317,7 @@ it.effect("a trigger edit waits for a pin of the same task, then sees it", () =>
           Effect.gen(function* () {
             yield* Deferred.succeed(holding, undefined);
             yield* Deferred.await(release);
-            yield* accounts.updateTaskPin(hourly.id, () => ({
-              scheduledTaskId: hourly.id,
-              accountId,
-              profileId: BrowserProfileId.make("default"),
-              environmentId: "env-here",
-              username: "synthetic-user",
-              projectId,
-            }));
+            yield* accounts.updateTaskPin(hourly.id, () => taskPin(accountId));
           }),
         )
         .pipe(Effect.forkChild);

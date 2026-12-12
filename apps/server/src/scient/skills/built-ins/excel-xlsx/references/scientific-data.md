@@ -1,7 +1,9 @@
 # Scientific data in workbooks
 
-Read when: the workbook holds measurements, samples, participants,
-observations, instrument output, or any table a paper/report will cite.
+Use this guidance for measurements, samples, observations, instrument
+output and tables a paper will cite. Apply the layout conventions to new
+tables. In a scoped edit, preserve the existing structure and flag any
+consequential problems outside the request.
 
 ## Raw stays raw
 
@@ -88,8 +90,9 @@ Those cells count as errors in the recalc gate.
 
 ## Provenance
 
-Every data workbook ships with a `Data Sources` note (a sheet, or a
-labeled block on the first sheet if the user forbids extra tabs):
+Give a new data workbook a `Data Sources` sheet or a labeled block.
+For a fixed template or narrow edit, give provenance in the handoff
+if it would require changing unrelated cells.
 
 ```text
 Source file/query:  extracts/cohort_export_2026-11-02.csv  (REDCap report 114)
@@ -98,8 +101,8 @@ Workbook built:     2026-11-22, script build_workbook.py
 Exclusions:         17 rows flagged in Processed!B (rule: consent withdrawn)
 ```
 
-Per-column or per-table source notes follow the SKILL-wide rule:
-`Source: <origin>, <date>`; user-supplied numbers say `user-provided`.
+Use `Source: <origin>, <date>` for each column or table. Label user-supplied
+numbers `user-provided`.
 Record source and output record counts before and after filtering. Reopen
 the workbook and count within the declared data range or by the record
 key, excluding headers and totals. Styled cells can inflate `max_row`.

@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { piModelSettings } from "./PiCustomModelsTestHelpers.ts";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeHttp from "node:http";
@@ -30,7 +31,7 @@ const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePiSettings = Schema.decodeSync(PiSettings);
 const piDriverTestLayer = Layer.mergeAll(
   TestProviderHost.layer({ runBackgroundWork: false }),
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
   Layer.succeed(

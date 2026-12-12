@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -52,6 +52,9 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+// SCIENT-FORK:START — tab sorting reads the interface direction.
+import { useDirection } from "@base-ui/react/direction-provider";
+// SCIENT-FORK:END
 import {
   Bot,
   CircleDotIcon,
@@ -96,7 +99,11 @@ import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore"
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
-import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  type ShortcutMatchContext,
+} from "~/keybindings";
 import { readLocalApi } from "~/localApi";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -160,8 +167,13 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+// SCIENT-FORK:START
+import { horizontalScrollRoom } from "~/scient/bidi/horizontalScrollRoom";
+// SCIENT-FORK:END
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -222,13 +234,14 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
-  onAddAgents: () => void;
   onAddSources: () => void;
   onAddRecordings?: (() => void) | undefined;
   onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   onAddCompute: () => void;
 
   onAddDevice: () => void;
+  /** Absent where subagents are not offered (e.g. non-thread pages). */
+  onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -237,13 +250,13 @@ export interface RightPanelTabsProps {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
-  agentsAvailable: boolean;
-  liveAgentCount?: number;
   sourcesAvailable: boolean;
   documentsAvailable?: boolean | undefined;
   computeAvailable: boolean;
 
   deviceAvailable: boolean;
+  subagentsAvailable?: boolean;
+  subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -278,6 +291,7 @@ const SURFACE_DISABLED_REASONS = {
   compute: msg("Compute is only available inside a project workspace."),
 
   device: msg("Devices are only available from a thread."),
+  subagents: msg("This thread has no subagents yet."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
@@ -304,6 +318,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
+  subagents: msg("No subagents in this thread yet."),
   sideChat: msg("Available after the first message."),
 } as const;
 
@@ -437,7 +452,7 @@ export function buildTabContextMenuItems(
 }
 
 function DisabledReasonTooltip(props: { reason: string; trigger: ReactElement }) {
-  return <SharedTooltipTrigger render={props.trigger} label={props.reason} />;
+  return <SharedTooltipTrigger render={props.trigger} label={props.reason} disabled={false} />;
 }
 
 function SurfaceMenuItem(props: {
@@ -507,13 +522,14 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
-  onAddAgents: () => void;
   onAddSources: () => void;
   onAddRecordings?: (() => void) | undefined;
   onAddDocuments?: ((format: NewDocumentChoice) => void) | undefined;
   onAddCompute: () => void;
 
   onAddDevice: () => void;
+  /** Absent where subagents are not offered. */
+  onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -522,12 +538,12 @@ function RightPanelEmptyState(props: {
   filesAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
-  agentsAvailable: boolean;
   sourcesAvailable: boolean;
   documentsAvailable?: boolean | undefined;
   computeAvailable: boolean;
 
   deviceAvailable: boolean;
+  subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
 }) {
@@ -629,6 +645,21 @@ function RightPanelEmptyState(props: {
       onClick: () => setDocumentsMenuOpen(true),
       badgeCount: 0,
     },
+    ...(props.onAddSubagents
+      ? [
+          {
+            label: msg("Subagents"),
+            description: msg("Watch and open subagents running for this thread."),
+            icon: Bot,
+            // SCIENT-FORK:START — A opens Side chat in Scient.
+            shortcut: "U",
+            // SCIENT-FORK:END
+            available: props.subagentsAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
+            onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -653,13 +684,15 @@ function RightPanelEmptyState(props: {
   const highlightIndex =
     availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
 
+  // The panel's own window: a thread pop-out's panel must not take the main window's keys.
+  const view = useOwnerWindow();
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!props.open) return;
     const action = surfaceShortcutActionForKey(availableActions, event);
     if (!action) return;
-    if (document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
+    if (view.document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
     const target = event.composedPath()[0] ?? event.target;
-    if (target instanceof Element && surfaceShortcutTargetsTypingContext(target)) return;
+    if (isElementOfAnyWindow(target) && surfaceShortcutTargetsTypingContext(target)) return;
     event.preventDefault();
     event.stopPropagation();
     action.onClick();
@@ -667,9 +700,9 @@ function RightPanelEmptyState(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for surface shortcuts while the menu is mounted
   useEffect(() => {
     const handler = (event: KeyboardEvent) => handleShortcut(event);
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
-  }, []);
+    view.addEventListener("keydown", handler, true);
+    return () => view.removeEventListener("keydown", handler, true);
+  }, [view]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -747,8 +780,9 @@ function RightPanelEmptyState(props: {
                         <button
                           type="button"
                           className={cn(
-                            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
-                            (isHighlighted(action) || documentsMenuOpen) && "bg-accent/60",
+                            "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm transition-colors group-hover:bg-accent/60",
+                            (isHighlighted(action) || documentsMenuOpen) &&
+                              "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                           )}
                         />
                       }
@@ -768,15 +802,16 @@ function RightPanelEmptyState(props: {
                     onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
                     onFocus={"onPreload" in action ? action.onPreload : undefined}
                     className={cn(
-                      "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
-                      isHighlighted(action) && "bg-accent/60",
+                      "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm transition-colors group-hover:bg-accent/60",
+                      isHighlighted(action) &&
+                        "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                     )}
                   >
                     {actionIcon(action, "size-4")}
                     <span
                       className={cn(
                         "min-w-0 flex-1 truncate",
-                        action.label === "Browser" && props.browserProfiles.length > 1 && "pr-7",
+                        action.label === "Browser" && props.browserProfiles.length > 1 && "pe-7",
                       )}
                     >
                       {messages(action.label)}
@@ -795,7 +830,7 @@ function RightPanelEmptyState(props: {
                       render={
                         <Button
                           aria-label={gt`Open browser in a profile`}
-                          className="absolute top-1/2 right-8 -translate-y-1/2"
+                          className="absolute top-1/2 end-8 -translate-y-1/2"
                           size="icon-xs"
                           variant="ghost-muted"
                         />
@@ -824,7 +859,7 @@ function RightPanelEmptyState(props: {
                   <div
                     tabIndex={0}
                     aria-disabled="true"
-                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
+                    className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm opacity-50"
                   >
                     {actionIcon(action, "size-4")}
                     <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
@@ -890,11 +925,11 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "subagents":
+      return resolve(msg("Subagents"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
-    case "agents":
-      return resolve(msg("Agents"));
     case "scient":
       // SCIENT-FORK: Scient panel titles in the active language.
       return scientRightPanelSurfaceTitle(surface, resolve);
@@ -975,6 +1010,7 @@ function SurfaceIcon({
   theme,
   environmentId,
   pullRequestStatusSeed,
+  subagentsStatus,
 }: {
   surface: RightPanelSurface;
   previewUrl: string | null;
@@ -982,6 +1018,7 @@ function SurfaceIcon({
   theme: "light" | "dark";
   environmentId: EnvironmentId | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
+  subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
 }) {
   switch (surface.kind) {
     case "preview":
@@ -1013,10 +1050,23 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "subagents":
+      return (
+        <>
+          <Bot className="size-3 shrink-0" />
+          {subagentsStatus ? (
+            <span
+              className={cn(
+                "absolute -top-0.5 -end-0.5 size-1.5 rounded-full",
+                subagentsStatus === "running" ? "bg-muted-foreground" : "bg-info",
+              )}
+              aria-hidden
+            />
+          ) : null}
+        </>
+      );
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
-    case "agents":
-      return <Bot className="size-3 shrink-0" />;
     case "scient":
       return <ScientRightPanelSurfaceIcon surface={surface} />;
 
@@ -1068,7 +1118,7 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
       {state === null ? null : (
         <span
           className={cn(
-            "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
+            "absolute -top-0.5 -end-0.5 size-1.5 rounded-full",
             state === "running" ? "bg-muted-foreground" : "bg-info",
           )}
           aria-hidden
@@ -1244,11 +1294,15 @@ function SortableTabList(props: {
     };
   }, []);
   const surfaceIds = props.surfaces.map((surface) => surface.id);
+  // SCIENT-FORK:START — dnd-kit's sorting reads its items from left to right; right to left the
+  // first tab is the rightmost, so it gets the tabs in reverse.
+  const sortableIds = useDirection() === "rtl" ? surfaceIds.toReversed() : surfaceIds;
   const { onMove, selectedIds } = props;
   const strategy = tabSortingStrategy(
-    surfaceIds.findIndex((id) => id === selectedIds[0]),
+    sortableIds.findIndex((id) => selectedIds.includes(id)),
     selectedIds.length,
   );
+  // SCIENT-FORK:END
   // SCIENT-FORK:START
   const dragOut = useTabDragOut(props.surfaces, props.onOpenInNewWindow);
   // SCIENT-FORK:END
@@ -1277,7 +1331,8 @@ function SortableTabList(props: {
       }}
       // SCIENT-FORK:END
     >
-      <SortableContext items={surfaceIds} strategy={strategy}>
+      {/* SCIENT-FORK: sortableIds, see above */}
+      <SortableContext items={sortableIds} strategy={strategy}>
         {props.children}
       </SortableContext>
     </DndContext>
@@ -1309,9 +1364,8 @@ function RightPanelTab(
     selected: boolean;
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
-    // SCIENT-FORK:START — file persistence attention and delegated-agent activity.
+    // SCIENT-FORK:START — file persistence attention.
     attention: boolean;
-    liveAgentCount: number;
     // SCIENT-FORK:END
     title: string;
     audio: TabAudioState;
@@ -1326,6 +1380,7 @@ function RightPanelTab(
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
+    subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -1376,6 +1431,17 @@ function RightPanelTab(
         ? sideChatShell.title
         : formatSubagentDisplayTitle(sideChatShell.title);
   const sideChatState = sideChatTabState(sideChatShell);
+  const subagentsTabState =
+    surface.kind !== "subagents" ||
+    props.subagentsStatus === null ||
+    props.subagentsStatus === undefined
+      ? null
+      : props.subagentsStatus === "approval"
+        ? "needs approval"
+        : props.subagentsStatus === "user_input"
+          ? "needs input"
+          : "running";
+  const tabActivityState = sideChatState ?? subagentsTabState;
   // SCIENT-FORK:START — the tab's title button, shared by the tooltip and the
   // browser-tab hover card below.
   const titleButton = (
@@ -1394,9 +1460,9 @@ function RightPanelTab(
       aria-label={
         props.attention
           ? gt`${{ title }}: changes need attention`
-          : sideChatState === null
+          : tabActivityState === null
             ? undefined
-            : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]) }}`
+            : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[tabActivityState]) }}`
       }
       onPointerEnter={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
       onFocus={props.active ? undefined : () => preloadRightPanelSurface(surface.kind)}
@@ -1407,13 +1473,13 @@ function RightPanelTab(
           "min-w-0 flex-1 truncate text-start",
           isPreviewFileSurface(surface) && "italic",
         )}
-        dir="auto"
+        dir={textDirection(title)}
       >
         {title}
       </span>
       {props.attention ? (
         <TriangleAlert
-          className="ml-1 size-3 shrink-0 text-warning dark:text-warning"
+          className="ms-1 size-3 shrink-0 text-warning dark:text-warning"
           aria-hidden
         />
       ) : null}
@@ -1438,7 +1504,7 @@ function RightPanelTab(
         render={titleButton}
         className="text-start"
         label={
-          <span dir="auto">
+          <span dir={textDirection(title)}>
             {surface.kind === "device" ? (
               <DeviceTabTooltip
                 surface={surface}
@@ -1463,24 +1529,15 @@ function RightPanelTab(
           theme={props.theme}
           environmentId={props.environmentId}
           pullRequestStatusSeed={props.pullRequestStatusSeed}
+          subagentsStatus={props.subagentsStatus}
         />
         {props.pending ? (
           <span
-            className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
+            className="absolute -end-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
             aria-hidden
           />
         ) : null}
       </PanelTabCloseButton>
-      {/* SCIENT-FORK:START — show background agent work on its tab */}
-      {surface.kind === "agents" && !props.active && props.liveAgentCount > 0 ? (
-        <span
-          className="text-3xs tabular-nums text-info"
-          aria-label={gt`${plural({ count: props.liveAgentCount }, { one: part`${{ count: props.liveAgentCount }} agent working`, other: part`${{ count: props.liveAgentCount }} agents working` })}`}
-        >
-          {props.liveAgentCount}
-        </span>
-      ) : null}
-      {/* SCIENT-FORK:END */}
       {audio === "none" || !audioRuntimeTabId ? null : (
         <SharedTooltipTrigger
           render={
@@ -1546,7 +1603,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pe-2 ps-1.5 text-xs",
         // SCIENT-FORK:START — Scient's tab look (scient/rightPanel/tabStrip)
         SCIENT_PANEL_TAB_CLASS,
         // SCIENT-FORK:END
@@ -1639,10 +1696,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const updateTabScrollState = (viewport: HTMLDivElement, availableWidth: number) => {
     // The arrows take up space in the strip only while the tabs overflow.
     const hasOverflow = viewport.scrollWidth - availableWidth > TAB_SCROLL_EDGE_TOLERANCE;
-    const canScrollLeft = hasOverflow && viewport.scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
-    const canScrollRight =
-      hasOverflow &&
-      viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - TAB_SCROLL_EDGE_TOLERANCE;
+    // SCIENT-FORK:START — right to left, scrollLeft starts at 0 and goes negative.
+    const room = horizontalScrollRoom(viewport);
+    const canScrollLeft = hasOverflow && room.left > TAB_SCROLL_EDGE_TOLERANCE;
+    const canScrollRight = hasOverflow && room.right > TAB_SCROLL_EDGE_TOLERANCE;
+    // SCIENT-FORK:END
     setTabScrollState((current) => {
       if (
         current.hasOverflow === hasOverflow &&
@@ -1755,6 +1813,20 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onClick: () => setDocumentsSubmenuOpen(true),
       badgeCount: 0,
     },
+    ...(props.onAddSubagents
+      ? [
+          {
+            label: msg("Subagents"),
+            icon: Bot,
+            // SCIENT-FORK:START — A opens Side chat in Scient.
+            shortcut: "U",
+            // SCIENT-FORK:END
+            available: props.subagentsAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.subagents),
+            onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -1775,8 +1847,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
+  // The panel is open whenever this button shows, so the label resolves the binding as open.
+  const addSurfaceShortcutLabel = shortcutLabelForCommand(props.keybindings, "rightPanel.new", {
+    context: { rightPanelOpen: true, terminalFocus: false },
+  });
+
+  // The panel's own window: a thread pop-out's panel must not take the main window's keys.
+  const view = useOwnerWindow();
   const addSurfaceMenuBlocked = () =>
-    !addSurfaceMenuOpen && document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
+    !addSurfaceMenuOpen && view.document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
     if (
@@ -1815,13 +1894,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
     if (props.open === false || !canAddSurface) return;
-    document.addEventListener("keydown", onNewSurfaceKeyDown, true);
-    const unsubscribe = window.desktopBridge?.onMenuAction(onMenuAction);
+    view.document.addEventListener("keydown", onNewSurfaceKeyDown, true);
+    // The browser page that forwards the action is in the main window.
+    const unsubscribe =
+      view === window ? window.desktopBridge?.onMenuAction(onMenuAction) : undefined;
     return () => {
-      document.removeEventListener("keydown", onNewSurfaceKeyDown, true);
+      view.document.removeEventListener("keydown", onNewSurfaceKeyDown, true);
       unsubscribe?.();
     };
-  }, [props.open, canAddSurface]);
+  }, [props.open, canAddSurface, view]);
 
   const extraSessionAction = {
     label: msg("Scientific computing"),
@@ -2023,7 +2104,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= viewport.clientWidth;
 
       const previousScrollLeft = viewport.scrollLeft;
-      viewport.scrollLeft += delta;
+      // SCIENT-FORK:START — the wheel moves toward the strip's end, which is left right to left.
+      viewport.scrollLeft += viewport.matches(":dir(rtl)") ? -delta : delta;
+      // SCIENT-FORK:END
       if (viewport.scrollLeft === previousScrollLeft) return;
       event.preventDefault();
       update();
@@ -2075,22 +2158,27 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onMouseUp={(event) =>
         takeThumbButtonNavigation(
           event,
-          focusedSurface?.kind === "preview" ? dispatchPreviewAction : undefined,
+          focusedSurface?.kind === "preview"
+            ? (action) => dispatchPreviewAction(action, view)
+            : undefined,
         )
       }
     >
       <div
         className={cn(
-          "scient-reading-ui flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          "scient-reading-ui flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 ps-2",
+          // SCIENT-FORK: the controls' room counts from the window's end edge, past its buttons.
+          props.mode === "inline" && !props.layoutControls
+            ? "pe-(--workspace-panel-controls-room)"
+            : "pe-3",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar &&
             (props.layoutControls
-              ? "wco:pr-(--workspace-native-controls-inset)"
-              : "wco:pr-(--workspace-native-controls-inset-wide)"),
+              ? "window-controls-end:pe-(--workspace-native-controls-inset)"
+              : "window-controls-end:pe-(--workspace-native-controls-inset-wide)"),
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
           // SCIENT-FORK:START — a grey tab strip; the open tab rests on its lower edge
-          props.onAddNewTab && "bg-sidebar pl-0",
+          props.onAddNewTab && "bg-sidebar ps-0",
           // SCIENT-FORK:END
         )}
         // SCIENT-FORK:START
@@ -2169,7 +2257,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         surface.id !== props.activeSurfaceId &&
                         (props.attentionSurfaceIds?.has(surface.id) ?? false)
                       }
-                      liveAgentCount={props.liveAgentCount ?? 0}
                       // SCIENT-FORK:END
                       audio={tabAudioState(
                         previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
@@ -2193,6 +2280,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       theme={resolvedTheme}
                       environmentId={props.environmentId}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
+                      subagentsStatus={props.subagentsStatus}
                       renaming={renamingDevice === surface.id}
                       canRename={props.onRenameDevice !== undefined}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
@@ -2211,19 +2299,30 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               {props.open !== false && canAddSurface && !props.onAddNewTab ? (
                 /* SCIENT-FORK:END */
                 <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
-                  <MenuTrigger
-                    ref={addSurfaceTriggerRef}
+                  <SharedTooltipTrigger
                     render={
-                      <Button
-                        aria-label={gt`Add panel surface`}
-                        className="shrink-0"
-                        size="icon-xs"
-                        variant="ghost-muted"
+                      <MenuTrigger
+                        ref={addSurfaceTriggerRef}
+                        render={
+                          <Button
+                            aria-label={gt`Add panel surface`}
+                            className="shrink-0"
+                            size="icon-xs"
+                            variant="ghost-muted"
+                          />
+                        }
                       />
                     }
+                    label={
+                      addSurfaceShortcutLabel
+                        ? gt`Add panel surface (${{ shortcut: addSurfaceShortcutLabel }})`
+                        : gt`Add panel surface`
+                    }
+                    side="bottom"
+                    disabled={addSurfaceMenuOpen}
                   >
                     <Plus className="size-3.5" />
-                  </MenuTrigger>
+                  </SharedTooltipTrigger>
                   <MenuPopup
                     align="start"
                     side="bottom"
@@ -2348,6 +2447,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             <div
               className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
               role="group"
+              // SCIENT-FORK:START — "left" and "right" buttons keep their physical order and arrows.
+              dir="ltr"
+              // SCIENT-FORK:END
               data-panel-tabs-scroll=""
               aria-label={gt`Scroll panel tabs`}
             >
@@ -2403,7 +2505,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {ownsDesktopTitleBar ? (
           <span
             aria-hidden
-            className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+            className="pointer-events-none fixed top-[var(--workspace-controls-top)] end-[var(--workspace-controls-end)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
           />
         ) : null}
       </div>
@@ -2433,13 +2535,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddFiles={props.onAddFiles}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
-            onAddAgents={props.onAddAgents}
             onAddSources={props.onAddSources}
             onAddRecordings={props.onAddRecordings}
             onAddDocuments={props.onAddDocuments}
             onAddCompute={props.onAddCompute}
 
             onAddDevice={props.onAddDevice}
+            onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
@@ -2447,12 +2549,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             filesAvailable={props.filesAvailable}
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
-            agentsAvailable={props.agentsAvailable}
             sourcesAvailable={props.sourcesAvailable}
             documentsAvailable={props.documentsAvailable}
             computeAvailable={props.computeAvailable}
 
             deviceAvailable={props.deviceAvailable}
+            subagentsAvailable={props.subagentsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />

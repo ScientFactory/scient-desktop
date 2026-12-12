@@ -340,6 +340,7 @@ describe("DesktopSettings (Scient)", () => {
           wslDistro: null,
           voiceSelectedModelId: null,
           keepRunningInBackground: null,
+          customFrontend: null,
         } satisfies DesktopAppSettings.DesktopSettings);
 
         assert.deepEqual(

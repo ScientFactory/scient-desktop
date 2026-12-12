@@ -6,7 +6,7 @@ import { mathFromMarkdown } from "mdast-util-math";
 import { frontmatter } from "micromark-extension-frontmatter";
 import { gfm } from "micromark-extension-gfm";
 import { math } from "micromark-extension-math";
-import { MARKDOWN_FONT_SPAN_CLOSE, parseMarkdownFontSpanOpen } from "./fontSpans.ts";
+import { readMarkdownStyleTags } from "./styleTags.ts";
 
 export interface MarkdownSourceBlock {
   /** Stable only for the lifetime of this parsed ledger. */
@@ -31,6 +31,11 @@ export interface MarkdownSourceBlock {
    * inside containers.
    */
   readonly nestedBlockKinds: ReadonlyArray<string>;
+  /**
+   * The style tag pairs of the block's inline content (`markdownStyleTagPairKey`), in source
+   * order, or "unreadable" when one cannot become marks without changing what the source means.
+   */
+  readonly styleTags: ReadonlyArray<string> | "unreadable";
   /** For a merged `<div dir>` region holding exactly one block, that block's kind. */
   readonly directionWrappedKind?: RootContent["type"];
 }
@@ -130,45 +135,23 @@ function directionWrapperIndexes(children: ReadonlyArray<MdastValueNode>): Set<n
   return indexes;
 }
 
-/**
- * Indexes of inline HTML nodes that form a recognised font span: an opening
- * tag of a listed form and the `</span>` that closes it among its siblings.
- */
-function fontSpanIndexes(children: ReadonlyArray<MdastValueNode>): Set<number> {
-  const indexes = new Set<number>();
-  const html = (node: MdastValueNode | undefined) =>
-    node?.type === "html" && typeof node.value === "string" ? node.value : null;
-  children.forEach((child, index) => {
-    const opening = html(child);
-    if (opening === null || parseMarkdownFontSpanOpen(opening) === null) return;
-    let depth = 1;
-    for (let next = index + 1; next < children.length; next += 1) {
-      const value = html(children[next]);
-      if (value === null) continue;
-      if (value === MARKDOWN_FONT_SPAN_CLOSE) depth -= 1;
-      else if (/^<span\b/u.test(value)) depth += 1;
-      if (depth === 0) {
-        indexes.add(index);
-        indexes.add(next);
-        return;
-      }
-    }
-  });
-  return indexes;
+const PHRASING_NODE_KINDS = new Set(["paragraph", "heading", "tableCell"]);
+
+function phrasingNodes(node: MdastValueNode): MdastValueNode[] {
+  if (PHRASING_NODE_KINDS.has(node.type)) return [node];
+  return node.children?.flatMap(phrasingNodes) ?? [];
 }
 
-function nestedBlockKinds(node: MdastValueNode): string[] {
+function nestedBlockKinds(node: MdastValueNode, styleTags: ReadonlySet<unknown>): string[] {
   const kinds = new Set<string>();
   // Inline HTML inside a nested paragraph, heading or table is source the
-  // rich document shows as literal text, except recognised font spans;
+  // rich document shows as literal text, except recognised style tags;
   // report it like an HTML block.
   const visitInline = (parent: MdastValueNode): void => {
-    const children = parent.children ?? [];
-    const fontSpans = fontSpanIndexes(children);
-    children.forEach((child, index) => {
-      if (child.type === "html" && !fontSpans.has(index)) kinds.add(child.type);
+    for (const child of parent.children ?? []) {
+      if (child.type === "html" && !styleTags.has(child)) kinds.add(child.type);
       visitInline(child);
-    });
+    }
   };
   const visit = (container: MdastValueNode): void => {
     if (!CONTAINER_NODE_KINDS.has(container.type)) return;
@@ -331,6 +314,9 @@ function mergeDirectionRegions(
       logicalText,
       textSpans,
       nestedBlockKinds: [...innerKinds],
+      styleTags: inner.some((block) => block.styleTags === "unreadable")
+        ? "unreadable"
+        : inner.flatMap((block) => block.styleTags),
       ...(onlyInner ? { directionWrappedKind: onlyInner.kind } : {}),
     });
     index = closeIndex + 1;
@@ -370,6 +356,14 @@ export function createMarkdownSourceLedger(source: string): MarkdownSourceLedger
         throw new Error(`Invalid Markdown source range for top-level ${node.type} block.`);
       }
       const text = markdownLogicalText(node as MdastValueNode, source, parserOffset);
+      const styleTags = readMarkdownStyleTags(
+        phrasingNodes(node as MdastValueNode),
+        (open, close) =>
+          source.slice(
+            requiredOffset(open.position?.end, "end") + parserOffset,
+            requiredOffset(close.position?.start, "start") + parserOffset,
+          ),
+      );
       return {
         // Position is deliberately excluded: ordinary text edits can move every
         // later block offset, while their session identities must remain stable.
@@ -382,7 +376,11 @@ export function createMarkdownSourceLedger(source: string): MarkdownSourceLedger
         trailing: source.slice(contentEnd, end),
         logicalText: text.logicalText,
         textSpans: text.textSpans,
-        nestedBlockKinds: nestedBlockKinds(node as MdastValueNode),
+        nestedBlockKinds: nestedBlockKinds(
+          node as MdastValueNode,
+          styleTags === "unreadable" ? new Set() : styleTags.tags,
+        ),
+        styleTags: styleTags === "unreadable" ? styleTags : styleTags.pairs,
       };
     }),
   );

@@ -17,7 +17,9 @@ import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
+import { recordCredentialRepair } from "../analytics/accountBrowserAnalytics";
 import { accountsState } from "./accountsState";
+import { accountRepairPrompt } from "./credentialRepair";
 import { runQuietly } from "./quietCommands";
 
 const isAccountsError = Schema.is(AccountsError);
@@ -56,6 +58,8 @@ export interface AccountNotice {
   readonly action?: AccountNoticeButton;
   /** A second button, in the app's own notice only. */
   readonly secondary?: AccountNoticeButton;
+  /** Called when the person opens the notice or presses one of its buttons. */
+  readonly opened?: () => void;
 }
 
 /** Runs a pending secret's answer; a refusal (the login changed meanwhile) says why. */
@@ -216,14 +220,27 @@ export function watchAccountNotifications(
             : {}),
         });
       }
-      for (const entry of result.value.needsYou ?? [])
+      for (const entry of result.value.needsYou ?? []) {
+        // A sign-in it asks for is a prompt to repair that login; the notice only leads there.
+        const repair =
+          entry.action === "sign-in"
+            ? accountRepairPrompt(
+                result.value.accounts.find((account) => account.accountId === entry.accountId),
+                "notification",
+                entry.since,
+              )
+            : undefined;
         notices.push({
           waitId: entry.needId,
           version: `:${entry.detail}`,
           threadId: entry.threadId,
           title: entry.name,
           body: entry.detail,
+          ...(repair
+            ? { opened: () => recordCredentialRepair(environmentId, repair, "opened") }
+            : {}),
         });
+      }
       for (const entry of result.value.approvals)
         notices.push({
           waitId: entry.approvalId,

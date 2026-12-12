@@ -50,7 +50,7 @@ function setup(noticeVisible = true, enabled?: () => boolean) {
       return undo;
     },
     openModelPicker() {
-      stack.defer(registerModelPickerContent());
+      stack.defer(registerModelPickerContent(document));
     },
     remount() {
       uninstall();

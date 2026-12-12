@@ -21,6 +21,8 @@ const FENCED_FEATURES: ReadonlySet<string> = new Set([
   "accounts.google_copy.checked",
   "accounts.google_copy.ended",
 ]);
+// A person's answer to a prompt to repair a sign-in, recorded once the action settles.
+const FENCED_EVENTS: ReadonlySet<string> = new Set(["credential.repair"]);
 
 /** Fence delayed UI outcomes across server restarts.
  * The random context never reaches the event contract, queue or gateway.
@@ -55,6 +57,8 @@ export function makeAnalyticsUiAdapter(
       event.name === "latex.visual.opened" ||
       event.name === "latex.visual.source-fallback" ||
       event.name === "usage.availability" ||
+      event.name === "browser.site.viewed" ||
+      FENCED_EVENTS.has(event.name) ||
       (event.name === "feature.used" && FENCED_FEATURES.has(String(event.properties.feature)))
     ) {
       const current = yield* status;
