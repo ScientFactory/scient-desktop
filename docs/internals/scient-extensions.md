@@ -1019,10 +1019,16 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   Icon downloads do not serialize plugin and skill reads.
   Local logos and skill documents stay inside the real plugin source directory
   and are capped at 256 KB. Skill reads fail visibly after 15 seconds.
-  Antigravity preserves Google’s official and partner feed order in the full store.
-  Only Discover promotes its picks. Claude Code puts official picks first. Only home shelves adjust for installed or unavailable plugins so that
-  inventory changes cannot move full directory page boundaries. Searches bypass
-  curation. Uncloned shared plugins show inline declarations
+  Antigravity preserves Google's official and partner feed order in the full store.
+  Discover alone promotes Scient's picks. When browsing the full Claude Code
+  store, the server orders official plugins by Anthropic's public unique install
+  counts. Other sources keep their positions. Only the fixed public statistics
+  file is requested, with no account data, query or plugin names. A missing
+  count leaves that plugin after counted entries in manifest order. If the
+  file fails to load within two seconds, use the last counts or manifest order.
+  The first page rechecks after an hour. Continuations use the current snapshot.
+  Searches and category filters skip the statistics read.
+  Uncloned shared plugins show inline declarations
   until installation makes their remaining contents available. Uninstall and
   MCP OAuth retain the existing admit/mutate/verify path.
 - **Claude**: live session plugins/MCP status are combined with an on-demand,

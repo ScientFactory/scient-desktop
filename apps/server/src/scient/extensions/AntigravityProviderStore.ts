@@ -562,7 +562,6 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
     if (input.preview && !terms.length)
       prioritizeStorePicks(
         matching,
-        true,
         antigravityPicks,
         ({ plugin }) =>
           plugin.marketplace === "antigravity-plugins-official" && plugin.archive !== undefined,

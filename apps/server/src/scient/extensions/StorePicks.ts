@@ -33,17 +33,14 @@ export const antigravityPicks = [
  * copy before paging so equal ranks keep the marketplace's order. */
 export function prioritizeStorePicks<T extends { readonly entry: ProviderStoreEntry }>(
   rows: T[],
-  preview: boolean,
   picks: readonly string[],
   official: (row: T) => boolean,
 ) {
-  // A failed inventory read marks the whole store unavailable. That must not
-  // reshuffle a paged directory or hide its picks while setup is pending.
-  const hasAvailable = preview && rows.some(({ entry }) => !entry.disabledReason);
+  // When the entire store is unavailable, keep its picks visible.
+  const hasAvailable = rows.some(({ entry }) => !entry.disabledReason);
   const rank = (row: T) => {
     const { entry } = row;
-    if ((preview && entry.installed) || (hasAvailable && entry.disabledReason))
-      return picks.length + 1;
+    if (entry.installed || (hasAvailable && entry.disabledReason)) return picks.length + 1;
     const position = official(row) ? picks.indexOf(entry.name) : -1;
     return position < 0 ? picks.length : position;
   };
