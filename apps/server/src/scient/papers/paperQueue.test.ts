@@ -317,7 +317,7 @@ it.effect.each(["institution", "PDF"])("resumes only the matching check after %s
       };
       const openUrl = "https://www.sciencedirect.com/science/article/pii/S0140673624007694";
       const shown = {
-        url: openUrl,
+        url: end === "PDF" ? `${openUrl}/pdfft?crasolve=1` : openUrl,
         title: "Article",
         status: 200,
         pdf: false,
@@ -405,7 +405,7 @@ it.effect.each(["institution", "PDF"])("resumes only the matching check after %s
         expect(fetched.calls).toEqual([]);
         expect(operations).not.toContain("close");
         shown.url =
-          "https://pdf.sciencedirectassets.com/271074/1-s2.0-S0140673624007694/main.pdf?temporary=1";
+          "https://pdf.sciencedirectassets.com/271074/1-s2.0-S0140673624X00203/1-s2.0-S0140673624007694/main.pdf?temporary=1";
       } else {
         shown.url = openUrl;
         shown.institutionUrl = openUrl + "/access";
