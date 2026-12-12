@@ -49,7 +49,8 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
       if (target && (yield* visibleSessions([target])).length === 0)
         return yield* profileUnavailable();
       // SCIENT-FORK:END
-      if (target?.runtime === "server") {
+      // SCIENT-FORK: Release borrowed Chrome tabs through their owning broker.
+      if (target?.runtime === "server" || input.tabId.startsWith("chrome:")) {
         const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
         yield* broker.invoke({
           scope: scientInvocationForMcp(scope),

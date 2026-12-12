@@ -130,7 +130,8 @@ const refsFor = (page: Page) => {
   return state;
 };
 
-const targetLocator = (
+// SCIENT-FORK: Chrome uploads use the same strict locator and snapshot references.
+export const targetLocator = (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
 ): Locator | null => {

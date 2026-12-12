@@ -69,9 +69,14 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
   safeBrowserTool(tool).annotate(Tool.Readonly, true).annotate(Tool.Idempotent, true) as T;
 
 const PreviewStatusTool = Tool.make("preview_status", {
+  // SCIENT-FORK:START — Only discover external profiles on request.
   description:
-    "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: thread tabs; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
-  parameters: PreviewAutomationTabTargetInput,
+    "Scient tabs, profiles, owner and dialogs. Use browser=chrome only when the user requests installed Chrome. Borrow a listed tab via preview_open(tabId).",
+  parameters: Schema.Struct({
+    ...PreviewAutomationTabTargetInput.fields,
+    browser: Schema.optional(Schema.Literal("chrome")),
+  }),
+  // SCIENT-FORK:END
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,
   dependencies,
@@ -88,7 +93,8 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
-      "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
+      // SCIENT-FORK: Keep the built-in browser the default.
+      "Open in Scient. Use target for dev servers, open=false for background. Reuses current tab unless tabId or reuseExistingTab=false. Parallel agents each need reuseExistingTab=false then their returned tabId.",
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },

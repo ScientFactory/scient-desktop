@@ -158,6 +158,26 @@ To check a page in specific profiles, ask the agent to try them in order, for ex
 check up to eight Allowed profiles per call. A page can open for several accounts, so
 check the signed-in identity before making changes.
 
+## Use a tab already open in Chrome
+
+Scient uses its own browser by default. To let agents work in an existing Chrome
+profile, install the matching Scient Agent browser relay and open its extension
+options in that profile. Under **Share this Chrome profile**, give it a name and
+choose **Allow access**. Repeat in each profile you want to share.
+
+Ask for Chrome explicitly, for example “Use my University Chrome tab to download
+the report.” Agents can see the titles and addresses of open web tabs in shared
+profiles. They can use your sign-ins, change pages and transfer files. Private
+windows and discarded tabs are excluded. This uses the local relay on the
+computer running the Scient server. A relay attached to another computer won't appear.
+
+Borrowing normally brings the chosen tab forward. Releasing it leaves it open.
+If a different agent holds the debugger, finish that session first. To stop
+control, cancel debugging in Chrome. To revoke sharing, choose **Turn off access**
+in extension options. Sharing persists until you turn it off. Share again to let
+an agent borrow a stopped tab. These controls apply to this Desktop feature.
+The standalone Agent relay retains its own access.
+
 ## Staying signed in
 
 You stay signed in across restarts and updates, on this computer and on remote ones. The server
