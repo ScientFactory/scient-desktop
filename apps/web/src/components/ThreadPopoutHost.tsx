@@ -1,3 +1,8 @@
+import {
+  selectFileCitationHref,
+  selectFileCitationKey,
+} from "~/scient/markdownEditor/fileCitationNavigation";
+import { randomUUID } from "~/lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
@@ -26,6 +31,7 @@ import {
 } from "../threadRoutes";
 import {
   closeAllThreadPopouts,
+  showThreadPopoutCitation,
   closeThreadPopout,
   revealThreadPopout,
   useThreadPopoutStore,
@@ -53,6 +59,14 @@ function createPopoutRouter(router: AppRouter): AppRouter {
     if (target === undefined) {
       void window.desktopBridge?.revealWindow();
       return router.navigate(options);
+    }
+    const documentHref = selectFileCitationHref(location);
+    if (documentHref !== null) {
+      showThreadPopoutCitation(target.threadRef, {
+        citation: null,
+        documentHref,
+        activation: selectFileCitationKey(location) ?? randomUUID(),
+      });
     }
     revealThreadPopout(target.threadRef);
     return Promise.resolve();

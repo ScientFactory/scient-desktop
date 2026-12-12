@@ -253,6 +253,11 @@ describe("source citation actions", () => {
       await userEvent.click(textbox);
       const nativeEditor = textbox.element();
       await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+      await expect
+        .element(page.getByRole("button", { name: "Comment", exact: true }))
+        .toBeVisible();
+      await expect.element(page.getByRole("button", { name: "Quote", exact: true })).toBeVisible();
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
       await userEvent.click(page.getByRole("button", { name: "Ask in chat", exact: true }));
       expect(onCite).toHaveBeenCalledOnce();
       expect(onCite.mock.calls[0]![0]).toMatchObject({

@@ -2073,7 +2073,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             IdAllocator.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               capturesSoFar: () => Effect.succeed(0),
-              repositoryScopes: () => Effect.succeed([]),
+              // SCIENT-FORK: no extra repositories in this workspace.
+              repositoryScopesIfReadable: () => Effect.succeed([]),
               materializeBaselineCheckpoint: (input) =>
                 Effect.succeed(checkpoint(input.ordinalWithinScope)),
               capture: () => Effect.succeed(checkpoint(1)),

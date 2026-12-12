@@ -31,7 +31,7 @@ import {
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { CitationActionBar } from "~/scient/chat/CitationActionBar";
+import { CitationActionBar, type FileSelectionActions } from "~/scient/chat/CitationActionBar";
 import { SideChatCitationContext, type CitationDestination } from "~/scient/chat/sideChatCitation";
 import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
@@ -46,7 +46,9 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   selectionOwnerId,
   preserveSelection = false,
   readFromHere,
+  fileActions,
 }: {
+  fileActions?: FileSelectionActions | undefined;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   viewport: HTMLElement | null;
   capture: () => { citation: T; sourceAnchor: AssistantCitationSourceAnchor } | null;
@@ -294,6 +296,20 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
         : {})}
       onAskInChat={onCite ? () => cite("chat") : undefined}
       onAskInSideChat={onCite && sideChatOffered && !tooLong ? () => cite("side-chat") : undefined}
+      fileActions={
+        fileActions && {
+          quote: () => {
+            fileActions.quote();
+            dismiss();
+          },
+          comment:
+            fileActions.comment &&
+            (() => {
+              fileActions.comment?.();
+              dismiss();
+            }),
+        }
+      }
       onReadFromHere={read}
       onKeyDown={dismissOnEscape}
     />,

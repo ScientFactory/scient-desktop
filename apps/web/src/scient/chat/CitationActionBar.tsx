@@ -6,6 +6,11 @@ import { cn } from "~/lib/utils";
 const SEGMENT_CLASS =
   "flex h-7 cursor-pointer items-center whitespace-nowrap px-2.5 font-medium text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:text-xs";
 
+export interface FileSelectionActions {
+  quote: () => void;
+  comment?: (() => void) | undefined;
+}
+
 /**
  * What a selection can do: Ask in chat and Ask in side chat where the
  * conversation has them, and Highlight and Note where the document keeps annotations.
@@ -30,6 +35,7 @@ export function CitationActionBar({
   /** Absent when only the annotation actions apply. */
   readonly onAskInChat?: (() => void) | undefined;
   readonly onAskInSideChat?: (() => void) | undefined;
+  readonly fileActions?: FileSelectionActions | undefined;
   readonly onHighlight?: (() => void) | undefined;
   readonly onNote?: (() => void) | undefined;
   /** Reads the reply aloud from the selection's start. */
@@ -47,6 +53,14 @@ export function CitationActionBar({
     {
       label: gt({ context: "verb, adds a note to the selection" })`Note`,
       onClick: props.onNote,
+    },
+    {
+      label: gt({ context: "verb, quotes selected code into the prompt" })`Quote`,
+      onClick: props.fileActions?.quote,
+    },
+    {
+      label: gt({ context: "verb, adds a comment on selected code" })`Comment`,
+      onClick: props.fileActions?.comment,
     },
     { label: gt`Read from here`, onClick: props.onReadFromHere },
   ].flatMap((segment) => (segment.onClick ? [{ ...segment, onClick: segment.onClick }] : []));

@@ -1715,6 +1715,22 @@ export function EditableFileEditor({
             baseline={readCitationBaseline}
             ready={citationReady}
             onCite={onCite}
+            fileActions={
+              hasOpenCommentForm || outsideChange
+                ? undefined
+                : {
+                    quote: () => {
+                      const range = resolveEditorSelection()?.range;
+                      if (range) quoteSelectedRange(range);
+                    },
+                    comment: enableFileComments
+                      ? () => {
+                          const range = resolveEditorSelection()?.range;
+                          if (range) commentSelectedRange(range);
+                        }
+                      : undefined,
+                  }
+            }
             reveal={citationReveal}
             revealId={revealRequestId}
             // SCIENT-FORK:START — what a clicked caret stands for, while no lines are picked.
@@ -1833,13 +1849,14 @@ export function EditableFileEditor({
         </Virtualizer>
         <FileSelectionToolbar
           container={scrollContainer}
-          disabled={hasOpenCommentForm}
+          // SCIENT-FORK: the citation bar above hosts both sets of actions when available.
+          disabled={hasOpenCommentForm || outsideChange || Boolean(threadRef && onCite)}
           resetKey={`${externalFile.cacheKey}:${selectionDismissRevision}`}
           watchKeyboard
           toolbarElementRef={toolbarElementRef}
           resolveSelection={resolveEditorSelection}
           onQuote={quoteSelectedRange}
-          onComment={commentSelectedRange}
+          {...(enableFileComments ? { onComment: commentSelectedRange } : {})}
         />
       </div>
     </EditProvider>

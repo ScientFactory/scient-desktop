@@ -959,7 +959,9 @@ function ChatViewContent(props: ChatViewProps) {
   // SCIENT-FORK:START — file, PDF, Compute and Office citation links select their own location.
   const fileCitationHref = useLocation({ select: selectFileCitationHref });
   const fileCitationKey = useLocation({ select: selectFileCitationKey });
-  const citationLocation = { href: fileCitationHref ?? "", key: fileCitationKey ?? undefined };
+  const citationLocation = poppedOut
+    ? { href: popoutCitation?.documentHref ?? "", key: popoutCitation?.activation }
+    : { href: fileCitationHref ?? "", key: fileCitationKey ?? undefined };
   // SCIENT-FORK:END
   const citationRequest = (
     locationCitation &&

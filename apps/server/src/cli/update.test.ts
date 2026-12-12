@@ -395,8 +395,17 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         }).pipe(Effect.provideService(HostProcess.Environment, { PATH: path.dirname(shim) }));
 
         assert.equal(Option.getOrUndefined(repointed), shim);
-        assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
-      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+        // SCIENT-FORK: Scient's launcher runs the entry through its own Node.
+        assert.equal(
+          yield* fs.readFileString(shim),
+          `@echo off\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"C:\\Scient\\node.exe" "${targetEntryPath}" %*`,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.Platform, "win32"),
+        // SCIENT-FORK: the Node that runs Scient's entry.
+        Effect.provideService(HostProcess.ExecutablePath, "C:\\Scient\\node.exe"),
+      ),
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(

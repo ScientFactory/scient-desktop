@@ -776,7 +776,22 @@ describe("orchestration v2 provider switching", () => {
             yield* worker.drain();
           });
           const original = "retain my blue notebook";
-          yield* send(original, source);
+          // SCIENT-FORK:START — reproduce older failed runs with no checkpoint receipt.
+          const sink = yield* EventSink.EventSinkV2;
+          const write = sink.writeIfRunCurrent;
+          const capture = vi.spyOn(sink, "writeIfRunCurrent").mockImplementation((input) =>
+            write({
+              ...input,
+              effects:
+                input.effects?.filter(({ request }) => request.type !== "checkpoint.capture") ?? [],
+            }),
+          );
+          try {
+            yield* send(original, source);
+          } finally {
+            capture.mockRestore();
+          }
+          // SCIENT-FORK:END
           yield* send("original destination", target);
           yield* send("discard later prompt", target);
           const before = yield* orchestrator.getThreadProjection(threadId);

@@ -2050,8 +2050,29 @@ function ComposerPromptEditorTiptapInner(
       return null;
     };
 
+    const applyFreshDraftState = () => {
+      editor.view.updateState(
+        // SCIENT-FORK:START — a new state keeps the thread's content direction.
+        withComposerContentDirection(
+          // SCIENT-FORK:END
+          EditorState.create({
+            doc: editor.schema.nodeFromJSON(
+              buildDocJson(value, skillLabelFor, {
+                styling: richText,
+                literalText,
+                isKnownModel,
+              }),
+            ),
+            plugins: editor.state.plugins,
+          }),
+          // SCIENT-FORK:START
+          editor.state,
+        ),
+        // SCIENT-FORK:END
+      );
+    };
     const applyRestoredHistoryState = (restoredState: EditorState) => {
-      editor.view.updateState(restoredState);
+      editor.view.updateState(withComposerContentDirection(restoredState, editor.state));
       // Edits from another draft or answer were grouped last, so the next edit starts its own step.
       editor.view.dispatch(closeHistory(editor.state.tr));
       const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
@@ -2084,59 +2105,15 @@ function ComposerPromptEditorTiptapInner(
       if (restoredState) {
         applyRestoredHistoryState(restoredState);
       } else {
-        editor.view.updateState(
-          EditorState.create({
-            doc: editor.schema.nodeFromJSON(
-              buildDocJson(value, skillLabelFor, {
-                styling: richText,
-                literalText,
-                isKnownModel,
-              }),
-            ),
-            plugins: editor.state.plugins,
-          }),
-        );
+        applyFreshDraftState();
       }
     } else if (initialSelection) {
       const restoredState = restoreSavedDraftState(null);
       if (restoredState) {
         applyRestoredHistoryState(restoredState);
       } else if (value.length > 0) {
-        // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
-        editor.view.updateState(
-          EditorState.create({
-            doc: editor.schema.nodeFromJSON(
-              buildDocJson(value, skillLabelFor, {
-                styling: richText,
-                literalText,
-                isKnownModel,
-              }),
-            ),
-            plugins: editor.state.plugins,
-          }),
-        );
+        applyFreshDraftState();
       }
-    } else if (initialSelection && value.length > 0) {
-      // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
-      editor.view.updateState(
-        // SCIENT-FORK:START — a new state keeps the thread's content direction.
-        withComposerContentDirection(
-          // SCIENT-FORK:END
-          EditorState.create({
-            doc: editor.schema.nodeFromJSON(
-              buildDocJson(value, skillLabelFor, {
-                styling: richText,
-                literalText,
-                isKnownModel,
-              }),
-            ),
-            plugins: editor.state.plugins,
-          }),
-          // SCIENT-FORK:START
-          editor.state,
-        ),
-        // SCIENT-FORK:END
-      );
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value, draftKey);
       editor.commands.setContent(

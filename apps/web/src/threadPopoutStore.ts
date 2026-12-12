@@ -41,11 +41,15 @@ export const useThreadPopoutStore = create<{
   readonly workingKey: string | null;
 }>(() => ({ popouts: [], citations: {}, workingKey: null }));
 
-export interface ThreadPopoutCitation {
-  readonly citation: AssistantCitation;
+// SCIENT-FORK:START — one activation holds either a reply quote or a document location.
+export type ThreadPopoutCitation = (
+  | { readonly citation: AssistantCitation; readonly documentHref?: never }
+  | { readonly citation: null; readonly documentHref: string }
+) & {
   /** Changes on every click, so the same quote can be revealed again. */
   readonly activation: string;
-}
+};
+// SCIENT-FORK:END
 
 export const threadPopoutsSupported = isElectron;
 

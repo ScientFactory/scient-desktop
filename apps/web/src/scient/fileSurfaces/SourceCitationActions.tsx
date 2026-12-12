@@ -1,3 +1,4 @@
+import type { FileSelectionActions } from "~/scient/chat/CitationActionBar";
 import { msg } from "gt-react";
 import { useLayoutEffect } from "react";
 import type { Editor } from "@pierre/diffs/edit";
@@ -39,7 +40,9 @@ export function SourceCitationActions<Annotation>({
   revealId,
   staticSource,
   caretQuote,
+  fileActions,
 }: {
+  fileActions?: FileSelectionActions | undefined;
   editor: Editor<"file", Annotation, undefined> | null;
   viewport: HTMLElement | null;
   target: SourceCitationTarget;
@@ -209,6 +212,7 @@ export function SourceCitationActions<Annotation>({
       <SelectionCitationToolbar
         viewport={viewport}
         capture={capture}
+        fileActions={fileActions}
         preserveSelection
         selectionOwnerId={ownerId}
         allowPreventedSelectionStart={allowSourceSelection}

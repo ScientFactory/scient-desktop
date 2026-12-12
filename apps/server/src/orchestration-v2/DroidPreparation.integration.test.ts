@@ -55,6 +55,7 @@ it.live(
               (stored) =>
                 stored.event.type === "run.updated" &&
                 stored.event.payload.id === owner.id &&
+                stored.event.payload.checkpointId === null && // Count the failure, not its checkpoint receipt.
                 stored.event.payload.status === "failed",
             ),
             1,

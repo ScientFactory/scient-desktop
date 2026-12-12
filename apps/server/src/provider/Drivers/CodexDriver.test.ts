@@ -431,7 +431,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
         canRemove: true,
         message: null,
       };
-      const instance = yield* CodexDriver.create({
+      // SCIENT-FORK: exercise the managed provider directly, as in the catalog test above.
+      const instance = yield* makeManagedCodexProvider({
         instanceId: ProviderInstanceId.make("outdated-managed"),
         displayName: "Codex (managed)",
         enabled: true,
