@@ -512,6 +512,8 @@ describe("Codex provider store", () => {
           expect(live).toBe(2);
           expect((yield* store.search({})).entries.map((e) => e.id)).toEqual(["old"]);
           expect((yield* store.entry("old")).installed).toBe(true);
+          // The browsing client can announce its initial account mid-download.
+          yield* shared.notify("account/updated", {});
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(first);
           yield* Fiber.join(second);
@@ -550,6 +552,59 @@ describe("Codex provider store", () => {
         expect(fixture.calls.filter((c) => c.method === "plugin/read")).toHaveLength(2);
       }),
     ),
+  );
+
+  it.effect.each(["plugin/install", "plugin/read"] as const)(
+    "checks the actual account when Codex announces startup during %s",
+    (methodToInterrupt) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = clientFixture([plugin("sample")]);
+          let switchAccount = false;
+          const client = {
+            ...fixture.client,
+            request: (method: string, params: unknown) =>
+              Effect.gen(function* () {
+                const response = yield* fixture.client.request(method as never, params as never);
+                if (method === methodToInterrupt) {
+                  if (switchAccount)
+                    fixture.state.account = {
+                      type: "chatgpt",
+                      email: "other@example.com",
+                      planType: "plus",
+                    };
+                  yield* fixture.notify("account/updated", {});
+                }
+                return response;
+              }),
+          } as typeof fixture.client;
+          const store = yield* makeCodexProviderStore(
+            () => Effect.succeed(client),
+            () => Effect.undefined,
+          );
+          if (methodToInterrupt === "plugin/install") {
+            fixture.state.reportApps = false;
+            yield* store.install("sample");
+            expect((yield* store.entry("sample")).apps).toHaveLength(1);
+            switchAccount = true;
+            expect((yield* store.install("sample").pipe(Effect.flip)).message).toContain(
+              "account changed",
+            );
+            expect((yield* store.entry("sample")).apps).toHaveLength(0);
+            expect(fixture.calls.filter((c) => c.method === "plugin/install")).toHaveLength(2);
+          } else {
+            fixture.state.installed.add("sample");
+            const installed = [
+              { id: "sample", name: "sample", source: "remote", enabled: true },
+            ] as const;
+            expect((yield* store.enrichInstalled(installed))[0]?.apps).toHaveLength(1);
+            switchAccount = true;
+            expect((yield* store.enrichInstalled(installed).pipe(Effect.flip)).message).toContain(
+              "account changed",
+            );
+          }
+        }),
+      ),
   );
 
   it.effect("drops a directory reply invalidated by an account change before it arrived", () =>

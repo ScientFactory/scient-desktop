@@ -247,6 +247,23 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   let accountRevision = 0;
   const changed = storeError("The Codex account changed. Refresh to try again.");
   const accountChanged = () => Effect.fail(changed);
+  // Startup can announce the same account while an operation is in flight.
+  // Verify the identity before accepting a result that cannot be replayed.
+  const verifyAccount = Effect.fn("CodexProviderStore.verifyAccount")(function* (
+    client: Client,
+    revision: number,
+    key: string,
+  ) {
+    if (revision === accountRevision) return;
+    const before = accountRevision;
+    const account = (yield* client.request("account/read", { refreshToken: false })).account;
+    if (
+      before !== accountRevision ||
+      account?.type !== "chatgpt" ||
+      encodeKey([account.email, account.planType]) !== key
+    )
+      return yield* accountChanged();
+  });
   const readApps = Effect.fn("CodexProviderStore.readApps")(function* (
     client: Client,
     references: ReadonlyArray<{ readonly id: string }>,
@@ -366,9 +383,10 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
     function* <A, Err>(run: (client: Client) => Effect.Effect<A, Err>, retryRead = true) {
       const client = yield* lock.withPermits(1)(getClient());
       yield* Ref.update(activeOperations, (count) => count + 1);
-      // Codex also announces the initial account during startup. Retry reads once
-      // from the new state, never an install or a caller-supplied inventory.
+      // Ordinary reads can start over on notification. Installs and supplied
+      // inventories verify their own account instead of replaying the operation.
       return yield* Effect.suspend(() => {
+        if (!retryRead) return run(client);
         const revision = accountRevision;
         return run(client).pipe(
           Effect.filterOrElse(() => revision === accountRevision, accountChanged),
@@ -475,7 +493,11 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           };
         }
         // A notification can invalidate the account while plugin/list is in flight.
-        if (revision !== accountRevision) return yield* accountChanged();
+        if (revision !== accountRevision) {
+          yield* verifyAccount(client, revision, key);
+          // Leave invalidated caches empty for the next ordinary read.
+          if (!refreshed) return store;
+        }
         yield* Ref.set(cache, store);
         return store;
       }),
@@ -486,7 +508,6 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   // until a complete replacement is available for the same account.
   const refreshCatalog = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
-      const revision = accountRevision;
       const client = yield* open(undefined);
       const account = (yield* client.request("account/read", { refreshToken: false })).account;
       if (account?.type !== "chatgpt") return;
@@ -494,7 +515,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
       const response = yield* client.request("plugin/list", { forceRefetch: true });
       if (response.marketplaceLoadErrors?.length)
         return yield* fail("Codex could not read all its marketplaces.");
-      if (revision !== accountRevision) return yield* accountChanged();
+      // state compares the download's key with the browsing client's live account.
       yield* withClient((shared) => state(shared, { key, response }).pipe(Effect.asVoid), false);
     }).pipe(
       Effect.scoped,
@@ -679,9 +700,10 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         if (!current || !item) return yield* fail("This Codex plugin is no longer available.");
         const reason = item.disabledReason;
         if (reason) return yield* fail(reason);
-        if (revision !== accountRevision) return yield* accountChanged();
+        yield* verifyAccount(client, revision, current.key);
+        const installing = accountRevision;
         const response = yield* client.request("plugin/install", pluginLocation(item));
-        if (revision !== accountRevision) return yield* accountChanged();
+        yield* verifyAccount(client, installing, current.key);
         yield* Ref.set(cache, undefined);
         pendingAuth.set(item.plugin.id, {
           key: current.key,
@@ -839,6 +861,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
   ) =>
     withClient(
       Effect.fn("CodexProviderStore.enrichInstalled")(function* (client: Client) {
+        const revision = accountRevision;
         const cached = yield* Ref.get(cache);
         if (cached && !installed) yield* Ref.set(cache, { ...cached, installedAt: -Infinity });
         const current = yield* state(client, undefined, true, installed);
@@ -858,6 +881,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           { concurrency: 4 },
         );
         const apps = yield* readApps(client, references.flat(), refresh);
+        yield* verifyAccount(client, revision, current.key);
         return plugins.map((plugin, index) => ({
           ...plugin,
           apps: apps
