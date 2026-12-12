@@ -1145,9 +1145,10 @@ number), and each is recorded in the source's History like any other edit. If
 the paper changes while you edit it (a PDF arrives, or an agent or another
 window edits it), the editor stays open: the fields you changed keep your text,
 the others show the latest version, and **Save** works as usual. Use **Refresh metadata** when you want
-Scient to recheck the existing PDF and exact DOI, PMID or arXiv ID. Refreshed
-fields replace what you edited by hand in them, and the PDF stays as it is;
-History keeps the version before. Scient blocks
+Scient to look up the saved identifier again. Without a supported identifier,
+Scient checks the attached PDF. Fields you or an agent edited or deliberately
+cleared stay as you left them. The PDF stays in place and History keeps the
+previous version. Scient blocks
 conflicting exact identifiers and asks before accepting a possible duplicate
 as a separate source. An agent can refresh a source's metadata the same way;
 the change is credited to the agent, and **History** can restore the earlier

@@ -1626,13 +1626,19 @@ export function ScientSourcesPanel(props: {
             if (!panelMounted.current || panelContextRef.current !== panelContext) return;
             sources.acceptSourceRecord(result.record);
             if (result.outcome === "refreshed") void sources.reloadOverview();
+            const verificationFailed =
+              result.outcome === "refreshed" &&
+              result.changedFields.length === 0 &&
+              result.record.verification?.state !== "verified";
             toastManager.add({
               type:
-                result.outcome === "refreshed" || result.outcome === "unchanged"
+                !verificationFailed &&
+                (result.outcome === "refreshed" || result.outcome === "unchanged")
                   ? "success"
                   : "warning",
-              title:
-                result.outcome === "refreshed"
+              title: verificationFailed
+                ? gt`Metadata refresh stopped`
+                : result.outcome === "refreshed"
                   ? gt`Metadata refreshed`
                   : result.outcome === "unchanged"
                     ? gt`Metadata is already up to date`

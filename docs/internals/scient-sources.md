@@ -2388,7 +2388,7 @@ Sources MCP toolkit:
   and records the verification and editorial status (below). With `refresh`
   it first does what **Refresh metadata** does, through the same
   `refreshAndCheckSourceMetadata` call credited to the agent: metadata from the
-  DOI or PMID registry, or from the PDF when there is neither, then the check,
+  saved identifier, or from the PDF when there is none, then the check,
   and it reports `changedFields`.
   `scient_sources_get` returns the kept revisions with who saved each and which
   fields changed.
@@ -2409,9 +2409,11 @@ shared identity assessment takes the paper for (see the merge engine's intake
 rule), rechecked under the store lock, at that source's current revision, or
 creates a source through the same resolver as an agent add (`origin.intake: "paper"`, credited to
 the agent, or to the user for their own queue). Its candidate holds only the
-asked identifier; OpenAlex's title and year are kept, with `openalex`
-provenance, only when no registry answers. The DOI in the PDF's own text is not
-used, since it can be a cited work. A not-found DOI adds nothing, and a possible
+asked identifier. OpenAlex supplies fallback title and year. A complete
+numeric page range for the same DOI can fill missing pages or extend a matching
+first page if the titles agree. A registry article number takes precedence.
+The range retains its OpenAlex provenance. The DOI in the PDF's own text
+is ignored, since it can be a cited work. A not-found DOI adds nothing, and a possible
 metadata match is reported for the agent to decide. Each downloaded attachment
 records `retrieval`: the route (`open-access`, `publisher`, `university`,
 `library`) and the version (`published`, `accepted`, `preprint`, or `unknown`
@@ -2542,13 +2544,16 @@ are independent of optional preview-browser control. The capability checks
 remain the server authorization boundary, and exact project/worktree
 resolution remains server-owned.
 
-Metadata refresh is an explicitly destructive operation guarded by a compact
-confirmation surface. The environment server re-runs the existing local-PDF
-and exact DOI/PMID resolvers, rechecks the record revision after asynchronous
-resolution, and writes only evidence-backed, non-empty candidate fields through
-the normal revisioned metadata-update path. The refresh may replace prior
-manual corrections, but it cannot change source identity, attachments, or the
-imported PDF.
+Refresh uses the stored identifier first. The PDF is a fallback for records
+without a supported identifier, since a DOI printed in a paper may be a citation.
+The metadata update and verification share an answer only within one refresh
+and only for the same canonical identifier. A mismatch leaves the metadata
+intact for the check to report. The revision guard still applies. Fields
+with a direct user or agent edit keep their value, including a deliberate
+removal. For ambiguous user or agent input, the retained revisions distinguish
+initial values from subsequent edits. If the initial revision has expired,
+Scient preserves ambiguous values. The type and its custom label stay
+together, as do a date and its year.
 
 Source removal uses the same canonical-root write lane as imports and metadata
 edits. It requires the revision the researcher reviewed and is idempotent when
