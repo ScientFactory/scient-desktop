@@ -5277,6 +5277,79 @@ describe("AccountsService and Main", () => {
     }),
   );
 
+  it.effect(
+    "updates a confirmed university password once with Undo, only for the known login",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness();
+        const input = website();
+        const origin = "https://idp.example.com";
+        const sites = [...input.details.sites, origin];
+        const { accountId } = yield* service.save({
+          ...input,
+          details: {
+            ...input.details,
+            sites,
+            institution: {
+              name: "Example",
+              domain: "example.com",
+              entityId: origin + "/entity",
+            },
+          },
+        });
+        const latest = Effect.map(service.snapshot, ({ accounts }) =>
+          accounts.find((item) => item.accountId === accountId)!,
+        );
+        const version = (yield* latest).updatedAt;
+        yield* service.recordUse(
+          {
+            target: { type: "account", accountId },
+            action: "sign-in",
+            outcome: "ok",
+            signInOutcome: "signed-in",
+            byPerson: true,
+            version,
+          },
+          undefined,
+          true,
+        );
+        const candidate = {
+          origin,
+          learnedSites: sites,
+          version,
+          username: input.details.username,
+          password: Redacted.make("correction"),
+        };
+        expect(
+          yield* service.keepTyped(accountId, {
+            ...candidate,
+            password: Redacted.make(input.secrets.password.value),
+          }),
+        ).toBe("dropped");
+        expect((yield* service.snapshot).passwordUpdates).toBeUndefined();
+        expect((yield* service.snapshot).pendingSecrets ?? []).toHaveLength(0);
+        expect(yield* service.keepTyped(accountId, { ...candidate, username: "another" })).toBe(
+          "dropped",
+        );
+        expect(
+          yield* service.keepTyped(accountId, { ...candidate, origin: "https://new.example.com" }),
+        ).toBe("offered");
+        expect((yield* service.snapshot).pendingSecrets).toHaveLength(1);
+        expect(yield* service.keepTyped(accountId, candidate)).toBe("kept");
+        const password = service.resolveSecrets(accountId, ["password"]);
+        expect(secretEquals((yield* password).password, "correction")).toBe(true);
+        expect((yield* latest).signIn?.state).toBe("signed-in");
+        const snapshot = yield* service.snapshot;
+        expect(snapshot.pendingSecrets ?? []).toHaveLength(0);
+        expect(snapshot.passwordUpdates).toHaveLength(1);
+        expect(yield* service.undoPasswordUpdate(snapshot.passwordUpdates![0]!.undoId)).toEqual({
+          restored: 1,
+          changed: 0,
+        });
+        expect(secretEquals((yield* password).password, input.secrets.password.value)).toBe(true);
+      }),
+  );
+
   it.effect("offers a confirmed university correction without displacing a newer login", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

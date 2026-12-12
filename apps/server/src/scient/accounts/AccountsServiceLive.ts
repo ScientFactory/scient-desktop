@@ -7308,7 +7308,8 @@ export const layer = Layer.effect(
               });
               return "linked" as const;
             }
-            if (universityDetails(summary.details)) {
+            const university = universityDetails(summary.details);
+            if (university) {
               if (
                 typed.version !== summary.updatedAt ||
                 summary.details.kind !== "website" ||
@@ -7319,24 +7320,43 @@ export const layer = Layer.effect(
                 return "dropped" as const;
               if (linked === "scient") {
                 if (!typed.origin?.startsWith("https://")) return "dropped" as const;
-                yield* holdPendingNow({
-                  kind: "password",
-                  universityCorrection: true,
-                  ...(typed.learnedSites
-                    ? {
-                        learnedIdentity: correctionIdentity({
-                          ...summary.details,
-                          sites: typed.learnedSites,
-                        }),
-                      }
-                    : {}),
-                  accountId,
-                  origin: typed.origin,
-                  profileId: summary.details.profileId,
-                  value: typed.password,
-                  label: typed.username,
-                });
-                return "offered" as const;
+                const current = row.values.password;
+                if (
+                  !current ||
+                  Redacted.value(yield* readValue(current)) === Redacted.value(typed.password)
+                )
+                  return "dropped" as const;
+                // Only a directory login has independent session evidence. A newly seen
+                // provider, an unnamed form or an external destination still needs a choice.
+                const sameLogin =
+                  summary.signIn?.state === "signed-in" &&
+                  university.institution !== undefined &&
+                  !!typed.username?.trim() &&
+                  !!university.username?.trim() &&
+                  university.sites.includes(typed.origin) &&
+                  typed.learnedSites?.every((site) => university.sites.includes(site)) &&
+                  !summary.secrets.password?.copies?.length &&
+                  !row.pendingCopies?.password?.length;
+                if (!sameLogin) {
+                  yield* holdPendingNow({
+                    kind: "password",
+                    universityCorrection: true,
+                    ...(typed.learnedSites
+                      ? {
+                          learnedIdentity: correctionIdentity({
+                            ...summary.details,
+                            sites: typed.learnedSites,
+                          }),
+                        }
+                      : {}),
+                    accountId,
+                    origin: typed.origin,
+                    profileId: summary.details.profileId,
+                    value: typed.password,
+                    label: typed.username,
+                  });
+                  return "offered" as const;
+                }
               }
             }
             const filled = namedAs(row, typed.username).summary.details;
@@ -7354,9 +7374,11 @@ export const layer = Layer.effect(
               undefined,
               true,
             );
-            yield* updateCopies(accountId, {
-              password: { type: "scient", value: Redacted.value(typed.password) },
-            });
+            // A university correction belongs to this membership alone.
+            if (!university)
+              yield* updateCopies(accountId, {
+                password: { type: "scient", value: Redacted.value(typed.password) },
+              });
             // The person is told, with Undo, as when they signed in themselves.
             yield* rememberPasswordUpdate(accountId, before);
             // The sign-in it came from stands. The password is not verified: nothing showed it was
@@ -7364,12 +7386,20 @@ export const layer = Layer.effect(
             const kept = findAccount(accountId);
             if (kept) {
               const { signIn: _, ...rest } = kept.summary;
-              yield* commit(
-                replaceAccount({
+              // A prior correction for this row is bound to the superseded password revision.
+              yield* commit({
+                ...replaceAccount({
                   ...kept,
                   summary: { ...rest, ...(summary.signIn ? { signIn: summary.signIn } : {}) },
                 }),
-              );
+                ...(university && state.pending
+                  ? {
+                      pending: state.pending.filter(
+                        (entry) => !entry.universityCorrection || entry.accountId !== accountId,
+                      ),
+                    }
+                  : {}),
+              });
             }
             yield* appendActivity({
               target,

@@ -473,13 +473,16 @@ session's state beside it, and **Sign in needed** only when it can't.
 Scient tries your saved password once. If the university asks again, the page stays open for you.
 Check your username and password there, submit the form yourself and finish any verification.
 **Continue sign-in** brings you back to the same tab. If you cancelled, choose **Sign in manually**
-or **Edit saved login**. When Scient can tell which password worked, choose **Update saved login** or
-**Just this time**. If you tried several passwords or switched sign-in pages, use **Edit saved
-login** to update it yourself. A password linked to an external store stays there.
+or **Edit saved login**. When the university confirms the sign-in for the same username on a
+known sign-in page, Scient updates its saved password. Choose **Undo** to restore the previous one.
+If the sign-in page is new or the username is missing, Scient may ask whether to update the login.
+If you tried several passwords, use **Edit saved login** to update it yourself. A password linked
+to an external store stays there.
 
 If the connection is unclear, **Check again** checks library access without submitting a password.
 A confirmed sign-in lets waiting papers continue. Your university may provide access to only some
-articles. Check the result beside **Get PDF** to see whether the PDF was saved.
+articles. Check the result beside **Get PDF** to see whether the PDF was saved. A publisher
+asking you to sign in affects that paper. You stay connected to your university.
 
 When Google closes the connection during sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 

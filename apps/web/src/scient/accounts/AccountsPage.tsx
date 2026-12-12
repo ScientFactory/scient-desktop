@@ -266,9 +266,9 @@ function AccountRow({
     if (!site) return;
     await openBrowser(site, details.kind === "website" ? details.profileId : undefined);
   };
-  const finding = snapshot?.passwordHealth?.find(
-    (entry) => entry.accountId === account.accountId,
-  )?.finding;
+  const finding = university
+    ? undefined
+    : snapshot?.passwordHealth?.find((entry) => entry.accountId === account.accountId)?.finding;
   // Fix fills the change page itself, which needs this desktop's own browser tabs, and a server
   // that holds the new password from before its fill (`reserve`).
   const canFix =
@@ -321,7 +321,7 @@ function AccountRow({
                 (details.kind === "website" && (university || !account.secrets.password)
                   ? [
                       university
-                        ? (university.institution?.domain ?? details.username ?? details.sites[0])
+                        ? (details.username ?? university.institution?.domain ?? details.sites[0])
                         : (details.username ?? gt`Browser sign-in`),
                       profiles.find(
                         (profile) =>

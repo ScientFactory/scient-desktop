@@ -2131,8 +2131,10 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   form in an interactive attempt enters the existing private handoff. Explicit rejection and
   silent return are recorded separately against the submitted version. Neither another press
   nor the handoff may refill the rejected value. A corrected sign-in can prove a session without
-  proving the saved password. A confirmed correction to a locally saved login uses a pending
-  password bound to that login and revision until the person chooses whether to update it.
+  proving the saved password. A confirmed directory sign-in with one correction, the same
+  username and an already known sign-in origin updates the local membership with Undo.
+  An unchanged value does nothing. An uncertain match, a new origin or a secondary store
+  keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues
   that login's waiting papers. Opening the menu only looks.
   Other failures may carry a redacted form notice to the person's press only. A failed page
@@ -2206,8 +2208,10 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   (`institutionLink`: Atypon, Shibboleth, Elsevier, Springer, IEEE and JSTOR hosts, each checked
   against OpenAthens' own routes). When the publisher's page shows an institutional sign-in button,
   `institutionLinkFromButton` builds the university's link from it (Atypon `ssostart`, a
-  Shibboleth SP's `Login`, or a discovery service's `return` with `entityID`) as a further route. The route that worked last at a publisher is kept in memory by the paper service, not
-  on the account, and a paper's result refreshes the university's last seen state. Reaching a page
+  Shibboleth SP's `Login`, or a discovery service's `return` with `entityID`) as a further route. The paper service remembers the last successful route per publisher in memory.
+  A PDF or publisher sign-in page leaves university session status alone. A shared wait needs
+  an independently observed sign-out or a failed or unfinished attempt for the identified login.
+  Reaching a page
   follows the browser profile; signing in follows the account. Publishers go one at a time with a
   10-20 s pause, and back off only when they refuse. A paper asked for the Library is filed on its
   Sources record after it is saved (see [Scient Sources](scient-sources.md)); the queue item then

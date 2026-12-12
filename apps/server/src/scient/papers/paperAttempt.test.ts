@@ -45,19 +45,17 @@ const tried = (
 
 beforeEach(() => clearHolds());
 
-it("asks for a sign-in once, so every paper behind it waits on the same request", () => {
+it("asks for the specific login that needs attention", () => {
   const first = nextMove(
     paper,
-    tried("a.org", { missed: [missed("university", "sign-in")], universities }),
+    tried("a.org", {
+      missed: [{ ...missed("university", "sign-in"), signInTo: university }],
+      universities,
+    }),
   );
   expect(first).toMatchObject({
     state: "needs-you",
     needed: { kind: "sign-in", site: "Hebrew University", accountId: university.accountId },
-  });
-  // The next paper tried no route at all: the first one's request covers it.
-  expect(nextMove(paper, tried("b.org", { missed: [], universities }))).toMatchObject({
-    state: "needs-you",
-    needed: { kind: "sign-in", accountId: university.accountId },
   });
 });
 

@@ -781,6 +781,9 @@ describe("account status", () => {
         institution: { name: "HUJI", entityId: "https://idp.huji.ac.il/openathens" },
       },
     } as unknown as Pick<AccountSummary, "details">;
+    expect(
+      accountStatusLabel({ ...university, signIn: { state: "signed-in", at } }, relative),
+    ).toBe("Signed in");
     const ended = { ...university, signIn: { state: "signed-out" as const, at } };
     expect(accountStatusLabel(ended, relative)).toBe("Sign in needed");
     expect(accountStatusLabel(ended, relative, undefined, false, true)).toBe("Ready · Signed out");

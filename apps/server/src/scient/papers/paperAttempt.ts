@@ -56,9 +56,6 @@ const LONGEST_REFUSAL_PAUSE_MS = 4 * 60 * 60 * 1000;
 /** How long a publisher stays known not to recognise this network. */
 const DIRECT_FAILURE_MEMORY_MS = 60 * 60 * 1000;
 
-/** How often a paper's success refreshes a university's "last seen". */
-const LAST_SEEN_GAP_MS = 60 * 60 * 1000;
-
 /**
  * Who asked for a paper. What it may use is decided as each attempt starts, never stored: a
  * change in Settings or an approval applies to papers already waiting.
@@ -266,24 +263,24 @@ const isThePaper = (paper: Paper, bytes: Uint8Array) =>
   );
 
 interface Reached extends Omit<RouteStep, "url"> {
+  readonly signInTo?: AccountSummary;
   readonly result: Exclude<FetchResult, { status: "saved" }>;
 }
 
 const profileOf = (account: AccountSummary | undefined) =>
   account && universityDetails(account.details)?.profileId;
 
-/** A paper is real evidence of the session, so it keeps the account's status honest. */
-const noteSession = Effect.fn("Papers.noteSession")(function* (
-  account: AccountSummary | undefined,
-  state: "signed-in" | "signed-out",
-) {
-  if (!account) return;
-  const last = account.signIn;
-  const age = (yield* Clock.currentTimeMillis) - (last ? Date.parse(last.at) : 0);
-  if (last?.state === state && (state === "signed-out" || age < LAST_SEEN_GAP_MS)) return;
-  const accounts = yield* AccountsService;
-  yield* accounts.recordCheck(account.accountId, { state }).pipe(Effect.ignore);
-});
+/** A publisher form alone says nothing about the university session. */
+const signInTarget = (account: AccountSummary | undefined, identified: boolean) => {
+  if (!account || signedOutOnPurpose(account.signIn)) return undefined;
+  if (!universityDetails(account.details)) return identified ? account : undefined;
+  const state = account.signIn?.state;
+  if (state === "signed-out") return account;
+  return identified &&
+    (state === "needs-you" || state === "failed" || state === "password-rejected")
+    ? account
+    : undefined;
+};
 
 /** Every route this request may use now, in the order most likely to work. */
 const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
@@ -419,12 +416,17 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
           : Option.some(yield* load);
         if (Option.isNone(ran)) return { withdrawn: true } as const;
         const fetched = ran.value;
+        let signInTo: AccountSummary | undefined;
         // Held before the lane is let go, so the next paper doesn't meet the same wall.
         if (Option.isSome(fetched) && fetched.value.status !== "saved") {
           const met = fetched.value;
-          const signInTo =
-            step.account ?? known.find(({ accountId }) => accountId === met.signInAccountId);
-          if (met.reason === "sign-in" && signInTo)
+          const id = met.signInAccountId ?? step.account?.accountId;
+          if (met.reason === "sign-in" && id)
+            signInTo = signInTarget(
+              (yield* accounts.snapshot).accounts.find((row) => row.accountId === id),
+              met.signInAccountId !== undefined,
+            );
+          if (signInTo)
             signInHolds.set(signInTo.accountId, {
               kind: "sign-in",
               site: signInTo.name,
@@ -439,7 +441,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
               ...(met.tabId ? { tabId: met.tabId } : {}),
             });
         }
-        return { fetched } as const;
+        return { fetched, signInTo } as const;
       }),
     );
     if ("held" in turn) {
@@ -482,7 +484,6 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       lane.refusals = 0;
       if (step.route === "publisher") lane.directFailedAt = 0;
       lane.worked = { route: step.route, accountId: step.account?.accountId };
-      yield* noteSession(step.account, "signed-in");
       const through = step.account && groupOf(groups, step.account.accountId);
       return { saved: result, route: step.route, ...(through ? { through: through.name } : {}) };
     }
@@ -490,7 +491,6 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       missed.push({ ...step, result });
       continue;
     }
-    if (result.reason === "sign-in") yield* noteSession(step.account, "signed-out");
     // A journal no rule knows still shows its own way in, and the university goes next.
     if (result.institutionUrl)
       steps.splice(
@@ -509,12 +509,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       result.reason !== "terms"
     )
       lane.directFailedAt = yield* Clock.currentTimeMillis;
-    const signedInTo = known.find((account) => account.accountId === result.signInAccountId);
-    missed.push({
-      ...step,
-      ...(step.account || !signedInTo ? {} : { account: signedInTo }),
-      result,
-    });
+    missed.push({ ...step, ...(turn.signInTo ? { signInTo: turn.signInTo } : {}), result });
   }
   return {
     saved: undefined,
@@ -571,15 +566,14 @@ export const nextMove = (
     if (terms) lane.checks.set(terms.result.profileId, needed);
     return waitsFor(paper, needed, `${site} needs the user to review and accept its terms.`);
   }
-  const signIn = missed.find(({ account, result }) => account && result.reason === "sign-in");
+  const signIn = missed.find(({ signInTo }) => signInTo)?.signInTo;
   const held = universities.flatMap(({ accountId }) => signInHolds.get(accountId) ?? [])[0];
-  if (signIn?.account || held) {
+  if (signIn || held) {
     const needed: Needed = held ?? {
       kind: "sign-in",
-      site: signIn?.account?.name,
-      accountId: signIn?.account?.accountId,
+      site: signIn?.name,
+      accountId: signIn?.accountId,
     };
-    if (signIn?.account) signInHolds.set(signIn.account.accountId, needed);
     return waitsFor(paper, needed, `Waiting for the user to sign in to ${needed.site}.`);
   }
   const check = missed.find(({ result }) => result.reason === "bot-check");
@@ -610,6 +604,12 @@ export const nextMove = (
           "No free copy. Waiting for the user to connect their university.",
         );
   }
+  if (missed.some(({ account, result }) => account && result.reason === "sign-in"))
+    return {
+      state: "no-access",
+      paper,
+      message: "The publisher asked for a sign-in. Couldn't verify access to this article.",
+    };
   const reached = missed.find(({ account, result }) => account && result.reason !== "timed-out");
   return {
     state: "no-access" as const,

@@ -23,6 +23,7 @@ import type * as PaperRoutes from "./paperRoutes.ts";
 import { clearHolds, fetchOnePaper, type PaperRequester } from "./paperAttempt.ts";
 
 const opened = vi.hoisted(() => [] as Array<{ url: string; profileId: string }>);
+const prompt = vi.hoisted(() => ({ active: false }));
 /** Runs as each page opens, before it answers. */
 const onOpen = vi.hoisted(() => ({ current: undefined as ((url: string) => void) | undefined }));
 /** Each fallback the attempt budget is asked for: the route that would give it up. */
@@ -48,15 +49,23 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
     opened.push({ url, profileId });
     onOpen.current?.(url);
     return succeed(
-      url.includes("openathens") && !url.includes("paywalled.edu")
-        ? { status: "saved" as const, bytes: new Uint8Array([1]) }
-        : {
-            status: "no-access" as const,
-            reason: "paywall" as const,
-            message: "Paywall.",
+      prompt.active && url.includes("openathens")
+        ? {
+            status: "needs-sign-in" as const,
+            reason: "sign-in" as const,
+            message: "Sign in",
             openUrl: url,
             profileId,
-          },
+          }
+        : url.includes("openathens") && !url.includes("paywalled.edu")
+          ? { status: "saved" as const, bytes: new Uint8Array([1]) }
+          : {
+              status: "no-access" as const,
+              reason: "paywall" as const,
+              message: "Paywall.",
+              openUrl: url,
+              profileId,
+            },
     );
   };
   return { ...actual, fetchFromPage, defaultPaperProfile: succeed("main") };
@@ -146,7 +155,7 @@ const fetchAs = (
     );
     // Publishers are paced at a reader's speed.
     for (let turn = 0; turn < 2; turn += 1) yield* TestClock.adjust("20 seconds");
-    return { outcome: yield* Fiber.join(fiber), opened: [...opened] };
+    return { outcome: yield* Fiber.join(fiber), opened: [...opened], checks: fake.checks };
   });
 
 it.effect("asks for a pinned scheduled task's run, so its pin decides the university", () =>
@@ -362,5 +371,64 @@ it.effect("never charges a fallback for a university turned off while the paper 
       Effect.ensuring(Effect.sync(() => void (onOpen.current = undefined))),
     );
     expect(fallbacks).toEqual([]);
+  }),
+);
+
+it.effect("keeps a publisher sign-in local to one paper and tries the next publisher", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    const connected = [
+      { ...university, signIn: { state: "signed-in" as const, at: "2026-12-01T00:00:00.000Z" } },
+    ];
+    prompt.active = true;
+    try {
+      const first = yield* fetchAs("10.1/asks", () => false, undefined, connected);
+      expect(first.checks).toEqual([]);
+      expect(first.outcome).toMatchObject({
+        state: "no-access",
+        message: expect.stringContaining("publisher"),
+      });
+      prompt.active = false;
+      const next = yield* fetchAs("10.1/other-journal", () => false, undefined, connected);
+      expect(next.checks).toEqual([]);
+      expect(next.outcome).toMatchObject({ state: "saved", route: "university" });
+    } finally {
+      prompt.active = false;
+      clearHolds();
+    }
+  }),
+);
+
+it.effect("one confirmed expired university session holds subsequent papers until sign-in", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    const expired = [
+      {
+        ...university,
+        signIn: {
+          state: "signed-out" as const,
+          at: "2026-12-01T00:00:00.000Z",
+          by: "look" as const,
+        },
+      },
+    ];
+    prompt.active = true;
+    try {
+      const first = yield* fetchAs("10.1/expired", () => false, undefined, expired);
+      const need = {
+        state: "needs-you",
+        needed: { kind: "sign-in", accountId: university.accountId },
+      };
+      expect(first.outcome).toMatchObject(need);
+      prompt.active = false;
+      const next = yield* fetchAs("10.1/blocked", () => false, undefined, expired);
+      expect(next.outcome).toMatchObject(need);
+      expect(next.opened.some(({ url }) => url.includes("openathens"))).toBe(false);
+      clearHolds(university.accountId);
+      expect((yield* fetchAs("10.1/continued", () => false)).outcome.state).toBe("saved");
+    } finally {
+      prompt.active = false;
+      clearHolds();
+    }
   }),
 );
