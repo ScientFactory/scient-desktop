@@ -31,6 +31,7 @@ import {
   type AccountService,
   type AccountServiceRoute,
   accountServiceAudience,
+  accountServicePlugin,
   accountServiceRoutes,
   serviceInventoryRead,
   isAccountRoute,
@@ -509,7 +510,13 @@ function AntigravityServiceRow({
 }
 
 /** Each agent's place for a service, with its action, as on Gmail's page and plugin pages. */
-export function ServiceAgents({ service }: { readonly service: AccountService }) {
+export function ServiceAgents({
+  service,
+  showPluginLink = false,
+}: {
+  readonly service: AccountService;
+  readonly showPluginLink?: boolean;
+}) {
   const gt = useGT();
   const { routes, open, environmentId, providers, expectReturn, reread, blocked, readDenied } =
     useAccountService(service);
@@ -561,6 +568,8 @@ export function ServiceAgents({ service }: { readonly service: AccountService })
               <AntigravityServiceRow key={route.instanceId} route={route} provider={provider} />
             ) : null;
           // Scient Agent signs in to ChatGPT right here; the agent runs the sign-in.
+          const plugin =
+            showPluginLink && provider ? accountServicePlugin(provider, service) : undefined;
           const inline = route.driver === "scient" && provider?.connection?.accounts;
           return (
             <div key={route.instanceId}>
@@ -574,6 +583,15 @@ export function ServiceAgents({ service }: { readonly service: AccountService })
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{route.label}</span>
+                  {plugin ? (
+                    <Link
+                      className="block truncate text-xs text-primary hover:underline"
+                      to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
+                      params={{ instanceId: route.instanceId, pluginId: plugin.id }}
+                    >
+                      <T>Manage plugin</T>
+                    </Link>
+                  ) : null}
                   {note(route) ? (
                     <span className="block truncate text-xs text-muted-foreground">
                       {note(route)}

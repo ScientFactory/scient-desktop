@@ -5,6 +5,7 @@ import {
   ACCOUNT_SERVICES,
   accountServiceAudience,
   accountServiceForApp,
+  accountServicePlugin,
   installedAccountServices,
   accountServiceRoutes,
   serviceInventoryRead,
@@ -478,4 +479,32 @@ it("requires evidence from the relevant field before offering setup", () => {
       serviceInventoryRead("partial"),
     )[0]?.state,
   ).toBe("connect");
+});
+
+it("folds only an unambiguous account wrapper whose exact plugin is reachable", () => {
+  const app = { id: gmail.chatgptAppId!, name: "Gmail", connected: true, enabled: true };
+  const plugin = {
+    name: "gmail",
+    id: "gmail@store",
+    source: "remote" as const,
+    enabled: true,
+    apps: [app],
+  };
+  const locate = (...plugins: NonNullable<ServerProvider["plugins"]>) =>
+    accountServicePlugin({ ...codex, plugins }, gmail);
+  expect(locate(plugin)?.id).toBe(plugin.id);
+  expect(locate({ ...plugin, displayName: "Mail tools" })).toBeUndefined();
+  expect(locate({ ...plugin, apps: [app, { ...app, id: "another" }] })).toBeUndefined();
+  expect(locate({ ...plugin, apps: [{ ...app, id: "unrelated" }] })).toBeUndefined();
+  expect(locate(plugin, { ...plugin, id: "gmail@other" })).toBeUndefined();
+  expect(locate()).toBeUndefined();
+  expect(
+    isAccountServiceStoreEntry({
+      ...plugin,
+      kind: "codex",
+      displayName: "Mail tools",
+      name: "tools",
+      apps: [app, { ...app, id: "another" }],
+    }),
+  ).toBe(false);
 });

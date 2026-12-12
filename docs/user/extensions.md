@@ -263,6 +263,9 @@ them. When a plugin needs you to sign in, look for **Sign in** beside its server
 on the plugin page or in **Installed**.
 If the agent leaves out which plugin owns a server, use the server row in **Installed**.
 
+If a service and its Codex plugin share a row, open the service and choose
+**Manage plugin** under Codex to see its skills and settings.
+
 ## Plugins for Claude and Scient Agent
 
 Discover lists plugins from Claude Code's locally available stores and stores

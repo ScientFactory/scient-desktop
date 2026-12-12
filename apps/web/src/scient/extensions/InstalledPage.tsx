@@ -58,7 +58,7 @@ import { AccountServiceItem } from "./AccountServicePages";
 import {
   ACCOUNT_SERVICES,
   type AccountService,
-  accountServiceForApp,
+  accountServicePlugin,
   accountServiceOfServer,
   installedAccountServices,
 } from "./accountServices";
@@ -77,20 +77,24 @@ const isAppGateway = (group: ProviderExtensionGroup, server: ServerProviderMcpSe
 
 /**
  * Each agent's own plugins and servers, one row per installation. No row for a plugin another
- * agent shares, a project merely echoes, or whose app is listed; nor for a server a listed app,
+ * agent shares, a project merely echoes, or a single service can manage directly. Skip a server a listed app,
  * its plugin or Codex's apps stand for, unless only its row offers a needed sign-in.
  */
 function agentRows(
   groups: ReadonlyArray<ProviderExtensionGroup>,
   services: ReadonlyArray<AccountService>,
 ) {
-  const listed = new Set(services.map((service) => service.id));
   const providers = groups.map((group) => group.provider);
   const installations = new Set<string>();
   const rows: ReactNode[] = [];
-  for (const group of groups)
+  for (const group of groups) {
+    const folded = new Set(
+      services.flatMap((service) => {
+        const wrapper = accountServicePlugin(group.provider, service);
+        return wrapper ? [wrapper.id] : [];
+      }),
+    );
     for (const { plugin, cwd } of group.plugins) {
-      if (plugin.apps?.some((app) => listed.has(accountServiceForApp(app)?.id ?? ""))) continue;
       // Two agents that load the same plugin share its id; each agent's own plugins do not.
       const owner =
         providerExtensionAudience(group.provider, plugin, providers).layer === "shared"
@@ -102,6 +106,7 @@ function agentRows(
       const id = cwd === undefined ? everywhere : `${everywhere}:${cwd}`;
       if (installations.has(id) || installations.has(everywhere)) continue;
       installations.add(id);
+      if (cwd === undefined && folded.has(plugin.id)) continue;
       rows.push(
         <ProviderPluginItem
           key={`${group.provider.instanceId}:plugin:${plugin.id}:${cwd ?? ""}`}
@@ -112,6 +117,7 @@ function agentRows(
         />,
       );
     }
+  }
   for (const group of groups)
     for (const server of group.mcpServers) {
       const ofPlugin =

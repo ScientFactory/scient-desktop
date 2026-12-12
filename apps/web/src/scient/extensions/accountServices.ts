@@ -478,7 +478,24 @@ export function installedAccountServices(
   );
 }
 
-/** Whether a service's page has a route for the agents reading `kind`'s store. */
+/** Only fold a machine installation when its service can link back to that exact plugin. */
+export function accountServicePlugin(provider: ServerProvider, service: AccountService) {
+  if (
+    provider.driver !== "codex" ||
+    !provider.enabled ||
+    !provider.installed ||
+    !service.chatgptAppId
+  )
+    return undefined;
+  const matches = provider.plugins?.filter(
+    (plugin) =>
+      plugin.apps?.length === 1 &&
+      plugin.apps[0]?.id === service.chatgptAppId &&
+      (plugin.displayName ?? plugin.name).toLowerCase() === service.name.toLowerCase(),
+  );
+  return matches?.length === 1 ? matches[0] : undefined;
+}
+
 function coversStore(service: AccountService, kind: ProviderStoreEntry["kind"]): boolean {
   return kind === "antigravity"
     ? service.stores?.antigravity !== undefined
@@ -499,6 +516,7 @@ export function isAccountServiceStoreEntry(entry: {
   readonly kind: ProviderStoreEntry["kind"];
   readonly apps: ReadonlyArray<{ readonly id?: string | undefined; readonly name: string }>;
 }): boolean {
+  if (entry.apps.length > 1) return false;
   const names = [entry.name, entry.displayName].map((name) => name.toLowerCase());
   return ACCOUNT_SERVICES.some(
     (service) =>

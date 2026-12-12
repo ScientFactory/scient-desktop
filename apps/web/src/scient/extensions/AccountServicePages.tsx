@@ -87,7 +87,7 @@ function AgentAccountServiceSetup({ service }: { readonly service: AccountServic
   const claudePage = accountRoutes.find((route) => route.family === "claude")?.page;
   return (
     <DetailSection title={gt`Your agents`}>
-      <ServiceAgents service={service} />
+      <ServiceAgents service={service} showPluginLink />
       <div className="flex flex-wrap gap-2">
         {chatgptPage ? (
           <Button variant="ghost-muted" size="sm" onClick={() => open(chatgptPage)}>
