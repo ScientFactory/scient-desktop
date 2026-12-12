@@ -1,5 +1,6 @@
 import {
   ACCOUNTS_PROTOCOL_4,
+  ACCOUNTS_PROTOCOL_6,
   INCOGNITO_BROWSER_PROFILE_ID,
   ThreadId,
   type AccountId,
@@ -379,7 +380,7 @@ export function watchAccountAutofill(
   /** Each tab's submitted sign-in until its result, and that result's promise. */
   const sent = new Map<string, { entry: Sent; settled: Promise<void> }>();
   const register = (entry: Sent) => sent.set(entry.form.tabId, { entry, settled: answer(entry) });
-  const seen = (entry: Sent, outcome: "signed-in" | "password-rejected" | "limited") =>
+  const seen = (entry: Sent, outcome: "signed-in" | "password-rejected" | "limited" | "failed") =>
     runQuietly(registry, accountsState.signInSeen, environmentId, {
       accountId: entry.accountId,
       outcome,
@@ -396,7 +397,7 @@ export function watchAccountAutofill(
    * A submit's result, by its attempt and the desktop's answer to its own request. Signed in:
    * answered below 400 without refusal, page past every box and loaded, the site's session
    * cookie (`signInEvidence`). Limited: a 429, or the page says so. Refused: the form still there
-   * saying the password failed, or back in a new document with no new cookie. Else: nothing.
+   * saying the password failed. A silent return says only that the sign-in didn't finish.
    */
   const answer = async (entry: Sent) => {
     const tabId = entry.form.tabId;
@@ -427,9 +428,10 @@ export function watchAccountAutofill(
         still?.hasPassword &&
         still.url === entry.form.url &&
         still.documentId !== entry.form.documentId &&
-        (await newSession(entry)) === "none"
+        (await newSession(entry)) === "none" &&
+        ((await snapshot())?.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_6
       )
-        await seen(entry, "password-rejected");
+        await seen(entry, "failed");
     } finally {
       if (sent.get(tabId)?.entry === entry) sent.delete(tabId);
     }

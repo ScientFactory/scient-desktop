@@ -819,7 +819,9 @@ Open in browser) until the page paints. Scient fills only when the
 page's origin matches one of the account's sites (a bare domain matches its subdomains), so a
 look-alike page never receives the password. It types with `clear`, submits, waits for the
 navigation, and repeats for multi-step SSO up to ten steps. A password field returning on
-the same origin after password submission returns `password-rejected` without resubmitting; a
+the same origin after password submission stops further submission. An explicit refusal gives
+`password-rejected`. A silent return gives `failed` after settling, including on the person's
+own tab from Accounts protocol 6 (older servers receive no verdict for a silent return). A
 CAPTCHA, passkey or push prompt is a hand-off, not a rejection. A returning code field returns
 `code-rejected`; generated TOTP may retry once only after a new period starts. Static codes never
 retry. Rejected, failed and interrupted sign-ins clear the fields of the last submission, using
@@ -1661,7 +1663,7 @@ engine read (`SignInOptions.onPage`), and `lastPage` the detector's verdict (`re
 it refused the password) and the page's own words (`said`, from `SignInDetection.notice`: its alert
 and error boxes, else the line that says it refused; the detector reads up to 400 characters, and
 the words are cut to 200 after redaction). A password form back
-with no such words is the engine's reading alone. The words stay in Accounts and its clients:
+without a refusal says nothing about the saved password. The words stay in Accounts and its clients:
 `scient_account_manage activity` gives agents the closed outcome (`signInOutcome`) and `detail`,
 never `lastPage`.
 

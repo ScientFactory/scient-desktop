@@ -698,7 +698,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       for (
         let wait = 0;
         wait < REJECTION_SETTLE_CHECKS &&
-        (continuation.type === "password-rejected" || continuation.type === "code-rejected") &&
+        (continuation.type === "password-returned" ||
+          continuation.type === "password-rejected" ||
+          continuation.type === "code-rejected") &&
         !page.signedIn &&
         !page.limited;
         wait++
@@ -721,7 +723,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
       if (continuation.type !== "continue" && !page.signedIn && !page.limited)
         return {
           outcome:
-            continuation.type === "code-rejected" && !continuation.saved
+            continuation.type === "password-returned" ||
+            (continuation.type === "code-rejected" && !continuation.saved)
               ? ("failed" as const)
               : continuation.type,
           message: continuation.message,

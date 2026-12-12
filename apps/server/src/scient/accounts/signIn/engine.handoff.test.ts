@@ -314,7 +314,7 @@ it.effect("resume: continues in the kept tab and never submits the password twic
       submittedAt: 0,
     };
     // The password field is back on the origin that already took the password: a refusal.
-    const { broker, seen } = personBrowser({ password: "#password" });
+    const { broker, seen } = personBrowser({ password: "#password", refused: true });
     const result = yield* personRun(
       broker,
       fake,

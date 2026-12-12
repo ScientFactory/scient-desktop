@@ -221,10 +221,8 @@ hour after a failure, then a day; an hour after the site limits access from your
 login there; until you're back when it needs you. Scient's own sign-ins to other logins on the same
 site go on, but for that hour a sign-in page on the site in a tab is filled for any of them and left
 for you to submit. A refused password, or a refused code from the saved 2FA key, waits for a new
-value, so Scient never repeats it. A password that worked in the last 30 days and is refused once,
-without the page saying so, counts as an ordinary failure, since the site may have been at fault or
-Scient may have misread the page; the next refusal waits for a new value, in whichever profile's
-copy of that login it comes. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
+value, so Scient never repeats it. If the password form comes back without saying the password was wrong, Scient stops
+and shows **Sign-in failed**. It keeps your saved password and doesn't try another copy. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
 **Code rejected**, with a **Sign in** button; a sign-in that waited for you when Scient quit, or
 whose Needs you entry you dismissed, says **Interrupted**. **Can't reach** means Scient couldn't
 reach the site from this computer (the network, a VPN, the site down): it says nothing about the

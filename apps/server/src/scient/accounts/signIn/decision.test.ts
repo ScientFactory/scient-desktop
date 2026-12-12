@@ -195,8 +195,12 @@ describe("sign-in submission guard", () => {
   });
   it("stops a repeated password but permits the first password after a username step", () => {
     expect(decideSignInContinuation(page, [submitted(["password"])], 1, undefined).type).toBe(
-      "password-rejected",
+      "password-returned",
     );
+    expect(
+      decideSignInContinuation({ ...page, refused: true }, [submitted(["password"])], 1, undefined)
+        .type,
+    ).toBe("password-rejected");
     expect(decideSignInContinuation(page, [submitted(["username"])], 1, undefined).type).toBe(
       "continue",
     );

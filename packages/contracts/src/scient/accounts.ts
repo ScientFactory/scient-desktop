@@ -1857,7 +1857,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; 4
  * and 5 are `ACCOUNTS_PROTOCOL_4` and `ACCOUNTS_PROTOCOL_5`.
  */
-export const ACCOUNTS_PROTOCOL = 5;
+export const ACCOUNTS_PROTOCOL = 6;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1878,6 +1878,8 @@ export const ACCOUNTS_PROTOCOL_2 = 2;
 export const ACCOUNTS_PROTOCOL_4 = 4;
 /** 5: Insert takes a code the phone read from a text (`AccountHandoffInsertCodeInput.code`). */
 export const ACCOUNTS_PROTOCOL_5 = 5;
+/** 6: a tab can report a failed sign-in without marking its password refused. */
+export const ACCOUNTS_PROTOCOL_6 = 6;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2622,7 +2624,7 @@ export type AccountTabCodeInput = typeof AccountTabCodeInput.Type;
  */
 export const AccountSignInSeenInput = Schema.Struct({
   accountId: AccountId,
-  outcome: Schema.Literals(["signed-in", "password-rejected", "limited"]),
+  outcome: Schema.Literals(["signed-in", "password-rejected", "limited", "failed"]),
   attempt: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 export type AccountSignInSeenInput = typeof AccountSignInSeenInput.Type;
