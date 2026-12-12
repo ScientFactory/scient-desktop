@@ -496,39 +496,16 @@ Use an existing generic variant when it preserves behavior. Put genuinely reusab
 small shared variant or size; keep feature-specific composition feature-owned. Check focus,
 disabled, responsive, pointer, and dark/light behavior when visuals change.
 
-After the upstream merge, expected owned-main catch-up, and code composition stabilize, run the
-complete local gate once using the repository versions of Node and pnpm:
+Follow [Verification](../../AGENTS.md#verification) and run `pnpm brand:check`.
+Use hosted CI for equivalent coverage. Choose additional local checks for risks the
+merge introduces or coverage CI lacks, such as native startup on the affected OS.
+For a broader local run, [`pnpm alignment:gates`](./scripts.md#alignment-gates-and-receipt-facts)
+isolates the checks from live profiles. Use `--only` to select a subset.
 
-```text
-pnpm exec vp fmt --check
-pnpm exec vp lint --report-unused-disable-directives
-pnpm run knip:check
-pnpm run typecheck
-pnpm run test
-pnpm run build
-pnpm run test:desktop-smoke
-pnpm run brand:check
-git diff --cached --check
-git diff --check
-```
-
-`pnpm alignment:gates` runs this list without the desktop host's live-profile variables,
-continues past failures and prints the receipt table. Its test gate runs every package even
-when one fails and runs the server files in parallel, then reruns a few failed server files
-alone as a diagnostic. Full runs from different worktrees queue behind one lock. Its typecheck includes workspace Vite
-tasks, but a failed aggregate can leave packages unscheduled; record task coverage and qualify
-missing packages separately ([details](./scripts.md#alignment-gates-and-receipt-facts)). On Windows,
-where the repository-wide aggregate is not yet a supported local lane, record the test row as
-"not run — hosted test qualification pending" and cite the hosted result for the pushed
-candidate; that result does not establish Windows-wide test compatibility.
-
-Record the checked revision and results. If later edits change only maintainer documentation or
-formatting, reuse unaffected runtime-test evidence after inspecting the exact diff. For code,
-fixtures, generated inputs, contracts, or dependencies, rerun the checks those edits can affect;
-shared contracts and test setup commonly require wider requalification. Diagnose a single failed
-or load-sensitive lane before rerunning the entire matrix, and report a partial aggregate result
-honestly. Hosted CI still checks the final pushed revision. This ordering does not remove any final
-gate or replace behavioral, visual, or protected-seam review.
+Investigate failures. Record the revision, results and gaps, including skipped packages
+or platforms. After a fix, repeat the checks it could affect. Shared contracts, test
+setup and dependency changes can warrant a wider run. Required CI checks must pass
+on the final candidate.
 
 The four Scient seam commands now share one snapshot/diff implementation and their existing
 manifests. During composition, run

@@ -43,8 +43,9 @@ shared component. A new composer banner or notice uses the `ComposerBanner` slot
 
 Check each changed screen against this list, in light and dark, at a normal window size and at the
 narrowest width it supports. The PR shows before and after, light and dark, at the normal size
-([AGENTS.md](../../AGENTS.md#verification)); add the narrow width when it looks different. A new
-screen has no before. An item the change inherits and cannot fix in its scope is marked in the PR as
+([UI changes](../../AGENTS.md#ui-changes)); add the narrow width when it looks different. A new
+screen has no before, and a wording-only change needs no screenshots. An item the change inherits
+and cannot fix in its scope is marked in the PR as
 inherited, with the reason.
 
 - **Made of the screen's own parts.** New states are variants of the components the screen already

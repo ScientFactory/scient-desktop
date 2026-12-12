@@ -16,7 +16,7 @@ a release, enable cloud or mobile publication, or modify `release/stable`.
   `b79aaa89747616a36d3ccc0e89bf44b7029794df`
 - Integration branch: `agent/t3-sync-bab4b6f02b-20260816`
 - Isolated worktree:
-  `/Users/yaacov/REPOs/ScientFactory-worktrees/scient-desktop-next-t3-sync-bab4b6f02b-20260816`
+  `scient-desktop-next-t3-sync-bab4b6f02b-20260816`
 - Donor write boundary: the `upstream` push URL remains `DISABLED`
 
 The merge has the exact owned base and official target as parents. No

@@ -70,3 +70,14 @@ Gradle auto-downloads any additional pinned SDK packages on demand.
 
 - `apps/server/src/git/GitManager.test.ts` (cross-repo PR metadata, can time out at 12s).
 - `apps/server/src/provider/ProviderRegistry.test.ts` (codex binaryPath re-probe ordering).
+
+## Scient overrides
+
+The T3 VM notes above describe upstream only. For this fork, follow `AGENTS.md` and
+[Scient setup](../../docs/operations/00_development.md#scient). Check the Node and pnpm
+versions in `package.json` and the tools actually available on the VM.
+
+Use `vp i` and `vp run dev`. Leave `VITE_HTTP_URL` and `VITE_WS_URL` unset and open
+the printed pairing URL. Keep the token private. Use synthetic state and the checks in
+[Verification](../../AGENTS.md#verification). Investigate failures against the current
+[flake register](../../docs/operations/ci-flakes.md).

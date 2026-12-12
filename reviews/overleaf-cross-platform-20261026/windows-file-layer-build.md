@@ -2,7 +2,7 @@
 
 Branch: `claude/overleaf-xplatwin-20261026`, based on Foundation `e223a52980`.
 Code head: `d58fc791296f594b96911b2af3c1e72b55489fd9`.
-Worktree: `/Users/yaacov/REPOs/ScientFactory-worktrees/scient-desktop-xplatwin-20261026`.
+Worktree: `scient-desktop-xplatwin-20261026`.
 
 The Windows file layer is implemented and pushed. Focused native qualification passes on GitHub Windows, and the shared coordinator, sync and crash suites have passed at the revisions below. This is implementation evidence, not installed-application or combined-build release qualification. Shared cloud-root selection remains an integration dependency owned by the Linux builder.
 
