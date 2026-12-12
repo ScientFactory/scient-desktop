@@ -24,6 +24,7 @@ import * as Semaphore from "effect/Semaphore";
 import { AccountsService, type AccountSessionScope } from "../accounts/AccountsService.ts";
 import { defaultPaperProfile, fetchFromPage, type FetchResult } from "./paperFetch.ts";
 import {
+  additionalCopies,
   articleAddress,
   registeredPdf,
   lookUpPaper,
@@ -101,7 +102,9 @@ interface Lane {
   pausedUntil: number;
   /** Human-only publisher gates, per browser profile: each profile keeps its own cookies. */
   readonly checks: Map<string, Needed>;
-  worked: WorkedRoute | undefined;
+  worked:
+    | (WorkedRoute & { session?: { profileId: string; environmentId: EnvironmentId } })
+    | undefined;
 }
 const lanes = new Map<string, Lane>();
 export const laneFor = (site: string) => {
@@ -349,9 +352,16 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       return chosen;
     }
     let chosen: string | undefined;
-    for (const account of connected)
-      if (yield* opens(profileFor(account))) {
-        chosen = profileFor(account);
+    // Direct publisher sessions belong to a profile even when no university route was needed.
+    const last =
+      lane.worked?.session?.environmentId === requester.environmentId
+        ? lane.worked.session.profileId
+        : undefined;
+    const profiles = new Set(connected.map(profileFor));
+    if (last && profiles.has(last) && (yield* opens(last))) chosen = last;
+    for (const profile of profiles)
+      if (!chosen && (yield* opens(profile))) {
+        chosen = profile;
         break;
       }
     if (chosen === undefined && (yield* opens(fallback))) chosen = fallback;
@@ -542,7 +552,13 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
       });
     if (result.status === "saved") {
       lane.refusals = 0;
-      lane.worked = { route: step.route, accountId: step.account?.accountId };
+      lane.worked = {
+        route: step.route,
+        accountId: step.account?.accountId,
+        ...(step.route === "publisher"
+          ? { session: { profileId, environmentId: requester.environmentId } }
+          : {}),
+      };
       const through = step.account && groupOf(groups, step.account.accountId);
       return { saved: result, route: step.route, ...(through ? { through: through.name } : {}) };
     }
@@ -734,8 +750,9 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
     paper: Paper,
   ) => Effect.Effect<{ readonly path: string; readonly version: PaperVersion } | undefined>,
 ) {
+  const keys = yield* readResearchKeys().pipe(lookups.withPermits(1));
   const found = yield* Effect.gen(function* () {
-    const paper = yield* lookUpPaper(asked, yield* readResearchKeys());
+    const paper = yield* lookUpPaper(asked, keys);
     // Library records and agent links often supply the resolver itself, which is
     // neither the article for the proxy nor the publisher to pace.
     const host = asked.url && parseUrl(asked.url)?.hostname;
@@ -759,10 +776,20 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       published: before.version === "published",
       version: before.version,
     } satisfies PaperOutcome;
-  const free = yield* firstPdf(
-    paper,
-    paper.openAccess.filter((copy) => copy.version === "published"),
-  ).pipe(lookups.withPermits(1));
+  const { free, otherCopies } = yield* Effect.gen(function* () {
+    const published = (copies: Paper["openAccess"]) =>
+      firstPdf(
+        paper,
+        copies.filter((copy) => copy.version === "published"),
+      );
+    const listed = yield* published(paper.openAccess);
+    if (listed) return { free: listed, otherCopies: [] };
+    const more = yield* additionalCopies(paper, keys);
+    return {
+      free: yield* published(more),
+      otherCopies: [...paper.openAccess, ...more].filter((copy) => copy.version !== "published"),
+    };
+  }).pipe(lookups.withPermits(1));
   if (free)
     return {
       state: "saved" as const,
@@ -779,7 +806,12 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       lookups.withPermits(1),
     );
     if (pdf) {
-      const alternate = yield* tryRoutes({ ...paper, articleUrl: pdf }, requester, undefined, true);
+      const alternate = yield* tryRoutes(
+        { ...paper, articleUrl: pdf },
+        requester,
+        asked.needed,
+        true,
+      );
       if (
         alternate.saved ||
         alternate.tried.checked ||
@@ -801,10 +833,7 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       version: "published",
       ...("through" in reached && reached.through ? { through: reached.through } : {}),
     } satisfies PaperOutcome;
-  const other = yield* firstPdf(
-    paper,
-    paper.openAccess.filter((copy) => copy.version !== "published"),
-  ).pipe(lookups.withPermits(1));
+  const other = yield* firstPdf(paper, otherCopies).pipe(lookups.withPermits(1));
   if (other)
     return {
       state: "saved" as const,

@@ -5,6 +5,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as Redacted from "effect/Redacted";
 import {
+  additionalCopies,
   citationPdfUrl,
   doiIn,
   isPdf,
@@ -155,10 +156,12 @@ describe("lookUpPaper", () => {
   it.effect("sends the user's OpenAlex key and asks Unpaywall only for a free copy it lacks", () =>
     Effect.gen(function* () {
       const { asked, layer } = registries(new Response(JSON.stringify(work)));
-      const paper = yield* lookUpPaper(
-        { doi },
-        { openAlex: Redacted.make("oa-key"), unpaywallEmail: Redacted.make("me@example.org") },
-      ).pipe(Effect.provide(layer));
+      const keys = {
+        openAlex: Redacted.make("oa-key"),
+        unpaywallEmail: Redacted.make("me@example.org"),
+      };
+      const paper = yield* lookUpPaper({ doi }, keys).pipe(Effect.provide(layer));
+      const copies = yield* additionalCopies(paper!, keys).pipe(Effect.provide(layer));
       expect(asked[0]).toEqual({
         url: `https://api.openalex.org/works/doi:${doi}`,
         params: { api_key: "redacted:oa-key" },
@@ -167,7 +170,7 @@ describe("lookUpPaper", () => {
         url: `https://api.unpaywall.org/v2/${doi}`,
         params: { email: "redacted:me@example.org" },
       });
-      expect(paper?.openAccess).toEqual([
+      expect(copies).toEqual([
         { pageUrl: "https://journal.example/x", version: "published" },
         { pdfUrl: "https://repo.example/accepted.pdf", version: "accepted" },
       ]);
@@ -180,7 +183,8 @@ describe("lookUpPaper", () => {
       Effect.gen(function* () {
         setRegistryContactEmail("lab@example.org");
         const { asked, layer } = registries(new Response(null, { status: 503 }));
-        yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+        const paper = yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+        yield* additionalCopies(paper!, {}).pipe(Effect.provide(layer));
         expect(asked.map(({ params }) => params)).toEqual([
           { mailto: "redacted:lab@example.org" },
           { email: "redacted:lab@example.org" },
@@ -188,10 +192,37 @@ describe("lookUpPaper", () => {
       }).pipe(Effect.ensuring(Effect.sync(() => setRegistryContactEmail(null)))),
   );
 
+  it.effect("keeps a second repository when the journal link already failed", () =>
+    Effect.gen(function* () {
+      const { layer } = registries(
+        new Response(
+          JSON.stringify({
+            ...work,
+            locations: [
+              {
+                is_oa: true,
+                landing_page_url: "https://journal.example/x",
+                version: "publishedVersion",
+              },
+            ],
+          }),
+        ),
+      );
+      const paper = yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+      const copies = yield* additionalCopies(paper!, {
+        unpaywallEmail: Redacted.make("me@example.org"),
+      }).pipe(Effect.provide(layer));
+      expect(copies).toEqual([
+        { pdfUrl: "https://repo.example/accepted.pdf", version: "accepted" },
+      ]);
+    }),
+  );
+
   it.effect("asks no one else without an Unpaywall email", () =>
     Effect.gen(function* () {
       const { asked, layer } = registries(new Response(null, { status: 503 }));
       const paper = yield* lookUpPaper({ doi }).pipe(Effect.provide(layer));
+      expect(yield* additionalCopies(paper!, {}).pipe(Effect.provide(layer))).toEqual([]);
       expect(asked.map(({ url, params }) => [url, params])).toEqual([
         [`https://api.openalex.org/works/doi:${doi}`, {}],
       ]);

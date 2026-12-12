@@ -267,24 +267,28 @@ const load = Effect.fn("Papers.queue.load")(function* (root: string, requester: 
 const isUnreached = (item: PaperItem) =>
   (item.state === "no-access" || item.state === "not-found") && item.dismissed !== true;
 
+const livePublisherTab = (need: Need, environmentId: EnvironmentId) =>
+  need.tabId &&
+  need.profileId &&
+  (need.kind === "check" || need.kind === "terms") &&
+  ownsPublisherTab(need.tabId, environmentId, need.profileId, need.kind, need.openUrl)
+    ? need.tabId
+    : undefined;
+
 const summary = (queue: Queue, now: number): PaperQueueSummary => {
   const items = [...queue.items.values()];
   const requests = new Map<string, PaperRequest>();
   for (const { needed, state } of items) {
     if (state !== "needs-you" || !needed) continue;
-    const key = `${needed.kind}|${needed.accountId ?? ""}|${needed.site ?? ""}|${needed.profileId ?? ""}`;
     const { tabId, ...request } = needed;
-    const live =
-      tabId &&
-      needed.profileId &&
-      (needed.kind === "check" || needed.kind === "terms") &&
-      ownsPublisherTab(
-        tabId,
-        queue.requester.environmentId,
-        needed.profileId,
-        needed.kind,
-        needed.openUrl,
-      );
+    const live = livePublisherTab(needed, queue.requester.environmentId);
+    const key = JSON.stringify([
+      needed.kind,
+      needed.accountId,
+      needed.site,
+      needed.profileId,
+      live,
+    ]);
     requests.set(key, {
       ...request,
       ...(live ? { tabId } : {}),
@@ -688,8 +692,10 @@ export const requestPapers = Effect.fn("Papers.queue.request")(function* (
     const addsLibrary = asked.library === true && !existing?.library;
     if (existing) {
       const joins = existing.state !== "saved" && (addsSource || addsLibrary);
-      // Asked again, a paper that waited for the person tries again.
-      const retries = existing.state === "needs-you";
+      // A second Get PDF rejoins the original check, including a new request to file its PDF.
+      const retries =
+        existing.state === "needs-you" &&
+        !(existing.needed && livePublisherTab(existing.needed, requester.environmentId));
       const before = queue.requesters.get(existing.itemId);
       // The user's own request for an agent's unfinished paper makes it theirs; one already
       // underway goes again as theirs if it comes back waiting on them.
@@ -765,19 +771,24 @@ const watchPublisher = Effect.fn("Papers.queue.watchPublisher")(function* (
   target: Publisher,
   legacyTerms = false,
 ) {
-  const item = [...queue.items.values()].find(
+  const environmentId = queue.requester.environmentId;
+  const owned = (need: Need) => livePublisherTab(need, environmentId);
+  const matching = [...queue.items.values()].filter(
     (item) => item.state === "needs-you" && matchesPublisher(item.needed, target),
   );
+  const item =
+    target.tabId || legacyTerms
+      ? matching[0]
+      : (matching.find((row) => row.needed && !owned(row.needed)) ?? matching[0]);
   if (!item?.needed) return;
-  const environmentId = queue.requester.environmentId;
   const scope = userRunInvocation(PAPERS_THREAD, environmentId);
-  const owned = (need: Need) =>
-    need.tabId &&
-    ownsPublisherTab(need.tabId, environmentId, target.profileId, target.kind, need.openUrl);
   let need = item.needed;
   if (!owned(need)) {
     // After a restart rebuild this route once and return its new tab to the original press.
-    yield* release(queue, new Set([needKey(need)]));
+    const stale = matching.flatMap((row) =>
+      row.needed && !owned(row.needed) ? [needKey(row.needed)] : [],
+    );
+    yield* release(queue, new Set(stale));
     const replacement = yield* waitForPaper(queue.root, item.itemId, "150 seconds");
     if (
       replacement?.state !== "needs-you" ||

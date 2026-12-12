@@ -274,9 +274,20 @@ export const getPaperForSource = Effect.fn("Papers.getForSource")(function* (
     });
     return {
       status: "needs-you" as const,
-      message: done.message ?? "",
+      message: `${site} requires verification. The download resumes automatically afterward.`,
       publisherTab: { tabId, site },
     };
+  }
+  if (done?.state === "needs-you" && need) {
+    const site = need.site ?? "the publisher";
+    const messages = {
+      check: `Verify on ${site} in Library Activity to resume the download.`,
+      terms: `Review the terms from ${site} in Library Activity.`,
+      "sign-in": `Sign in to ${site} to resume the download.`,
+      university: "Connect your university to check for access.",
+      access: "Review account access in Library Activity.",
+    };
+    return { status: "needs-you" as const, message: messages[need.kind] };
   }
   return {
     status: done?.state ?? ("waiting" as const),

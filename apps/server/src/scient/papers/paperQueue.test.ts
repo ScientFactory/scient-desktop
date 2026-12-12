@@ -376,19 +376,27 @@ it.effect.each(["institution", "PDF"])("resumes only the matching check after %s
             needed: { ...publisher, openUrl },
           },
           {
+            itemId: "also",
+            doi: "10.1/also",
+            state: "needs-you",
+            needed: { ...publisher, openUrl },
+          },
+          {
             itemId: "two",
             doi: "10.1/two",
             state: "needs-you",
             needed: { ...publisher, openUrl, profileId: "work", tabId: "publisher-2" },
           },
         ],
-        requesters: { one: agent, two: otherAgent },
+        requesters: { one: agent, also: otherAgent, two: otherAgent },
       });
       fetched.calls.length = 0;
       const open = continuePapers(root, user, { publisher }).pipe(
         Effect.provideService(PreviewAutomationBroker, broker),
       );
       yield* open;
+      const [duplicate] = yield* requestPapers(root, [{ doi: "10.1/one", library: true }], agent);
+      expect(duplicate).toMatchObject({ state: "needs-you", library: true, needed: { tabId } });
       yield* open;
       yield* TestClock.adjust("6 seconds");
       shown.challenge = false;
@@ -413,7 +421,10 @@ it.effect.each(["institution", "PDF"])("resumes only the matching check after %s
       yield* TestClock.adjust("6 seconds");
       expect(operations.filter((op) => op === "close" || op === "open")).toEqual(["open", "close"]);
       yield* settled(root);
-      expect(fetched.calls).toEqual([{ doi: "10.1/one", requester: agent }]);
+      expect(fetched.calls.toSorted((a, b) => a.doi!.localeCompare(b.doi!))).toEqual([
+        { doi: "10.1/also", requester: otherAgent },
+        { doi: "10.1/one", requester: agent },
+      ]);
     }),
   ),
 );

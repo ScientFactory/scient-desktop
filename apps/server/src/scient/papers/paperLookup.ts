@@ -257,6 +257,30 @@ export const registeredPdf = Effect.fn("Papers.registeredPdf")(function* (
   return undefined;
 });
 
+/** Try Unpaywall after the listed published copies fail, without requesting the same link twice. */
+export const additionalCopies = Effect.fn("Papers.additionalCopies")(function* (
+  paper: Paper,
+  keys: ResearchKeys,
+) {
+  const contact = registryContactEmail();
+  const email = keys.unpaywallEmail ?? (contact ? Redacted.make(contact) : undefined);
+  if (!paper.doi || !email) return [];
+  const more = yield* unpaywallCopies(
+    yield* HttpClient.HttpClient,
+    paper.doi,
+    email,
+    keys.beforeSend,
+  );
+  const address = (copy: Paper["openAccess"][number]) => copy.pdfUrl ?? copy.pageUrl;
+  const tried = new Set(paper.openAccess.map(address));
+  return publishedFirst(more).filter((copy) => {
+    const url = address(copy);
+    if (!url || tried.has(url)) return false;
+    tried.add(url);
+    return true;
+  });
+});
+
 /** What OpenAlex knows about the paper a DOI or link names. */
 export const lookUpPaper = Effect.fn("Papers.lookUp")(function* (
   input: {
@@ -288,14 +312,7 @@ export const lookUpPaper = Effect.fn("Papers.lookUp")(function* (
           // A resolver link alone is no evidence of an open-access copy.
           openAccess: [],
         } satisfies Paper);
-    // OpenAlex is unreachable, or knows no free copy: Unpaywall may still have one.
-    const missingCopies = Option.isNone(work) || paper.openAccess.length === 0;
-    const email = keys.unpaywallEmail ?? (contact ? Redacted.make(contact) : undefined);
-    if (!missingCopies || !email) return paper;
-    const more = yield* unpaywallCopies(http, doi, email, keys.beforeSend);
-    return more.length === 0
-      ? paper
-      : { ...paper, openAccess: publishedFirst([...more, ...paper.openAccess]) };
+    return paper;
   }
   const arxiv = arxivIn(input.url);
   if (arxiv)

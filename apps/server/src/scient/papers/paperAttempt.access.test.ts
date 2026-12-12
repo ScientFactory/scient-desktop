@@ -71,6 +71,8 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
       );
     opened.push({ url, profileId });
     onOpen.current?.(url);
+    if (url.includes("verified-session") && profileId === "work")
+      return succeed({ status: "saved", bytes: new Uint8Array([1]) });
     if (url.includes("registered-check.pdf"))
       return succeed({
         status: "blocked",
@@ -151,11 +153,11 @@ vi.mock("./paperLookup.ts", async (importOriginal) => {
   const { succeed } = await import("effect/Effect");
   return {
     ...actual,
-    lookUpPaper: (asked: { readonly doi?: string }) =>
+    lookUpPaper: (asked: { readonly doi?: string; readonly url?: string }) =>
       succeed({
         doi: asked.doi,
         landingUrl: `https://doi.org/${asked.doi}`,
-        articleUrl: `https://${asked.doi?.replace("/", ".")}.example.org/article`,
+        articleUrl: asked.url ?? `https://${asked.doi?.replace("/", ".")}.example.org/article`,
         openAccess: [],
       }),
     registeredPdf: (doi: string) =>
@@ -757,5 +759,36 @@ it.effect("a registered PDF asking for a human check pauses that profile at the 
     } finally {
       clearHolds();
     }
+  }),
+);
+
+it.effect("uses the profile that delivered after verification while it is still eligible", () =>
+  Effect.gen(function* () {
+    const other = {
+      ...university,
+      accountId: AccountId.make("acc_other_profile"),
+      details: { ...university.details, profileId: "other" },
+    } as AccountSummary;
+    const run = (id: string, deny = false, needed?: PaperItem["needed"]) =>
+      fetchAs(
+        "10.1000/" + id,
+        (target) => deny && target.type === "profile" && target.profileId === "work",
+        agent(id),
+        [other, university],
+        true,
+        true,
+        needed,
+        "https://reader.example.net/verified-session/" + id,
+      );
+    const first = yield* run("first", false, {
+      kind: "check",
+      site: "reader.example.net",
+      profileId: "work",
+    });
+    expect(first.outcome).toMatchObject({ state: "saved", route: "publisher" });
+    const next = yield* run("next");
+    expect(next.opened[0]?.profileId).toBe("work");
+    const denied = yield* run("denied", true);
+    expect(denied.opened.map((step) => step.profileId)).not.toContain("work");
   }),
 );
