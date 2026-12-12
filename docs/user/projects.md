@@ -82,29 +82,29 @@ folder, such as `paper/`; code, data and analysis stay outside it. See
 
 To start from an Overleaf project, open **Add project** and choose **Overleaf
 project**. Scient makes a new project with the paper in a `paper/` subfolder
-(you can rename it), links it and runs the first sync.
+(you can rename it), links it and runs the first sync. For a new project, Scient
+tries to set up the project folder before linking. The setup files stay outside
+the paper folder.
 
 ## Optional Scient project setup
 
-Before a local or remote folder is registered, Scient checks only its small
-project foundation. An ordinary folder offers two choices:
+When you add a folder, you can choose **Open without setup**. You can still
+work with files and run commands. To set up the folder later, open its
+[Library](sources.md#open-the-library) and choose **Set up Scient project**.
 
-- **Set up a Scient project** creates missing `PROJECT.md`, `AGENTS.md`, and a
-  local `.scient/project.json` identity; or
-- **Open without setup** registers and opens the folder without changing it.
+To set it up now, choose **Set up a Scient project** in **Add project**.
+Scient creates only the files you're missing.
 
-Both choices let Scient work inside the folder. The optional setup adds a
-small, project-owned foundation so people and agents can record project context
-and instructions; it is not required for ordinary file access or command
-execution.
+- Use `PROJECT.md` for the project's purpose, current focus, decisions and open questions.
+- Use `AGENTS.md` for instructions that apply across tasks, such as which
+  data files to leave untouched.
+- Scient stores the project's local identity in `.scient/project.json`.
 
-Scient never replaces an existing `PROJECT.md` or `AGENTS.md`. If an earlier
-setup was interrupted, Scient can continue only while the recorded files are
-unchanged. Conflicting or invalid state is shown for attention, but the folder
-can still be opened normally.
+You can edit both Markdown files. Setup preserves existing copies and leaves
+your software and Git settings alone. Once setup is complete, you can remove
+either Markdown file without Scient recreating it when you reopen the folder.
 
-If setup fails after project registration, the project remains usable and the
-notification offers **Retry setup**.
-
-Project setup adds only the project foundation described above. It does not
-install software or change the project's source-control configuration.
+In **Add project**, choose **Finish setup** to resume an interrupted setup
+when the files still match the setup record. If there's a conflict, choose
+**Open without setup** to keep working without overwriting your changes.
+If setup fails after the folder opens, choose **Retry setup** in the notification.
