@@ -26,7 +26,6 @@ import {
   type ServerSettings,
   type StorageCleanupReport,
   type StorageCleanupSettings,
-  type TerminalSummary,
   type WorktreeKeepWhen,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -132,8 +131,6 @@ const cleanupFixture = (
     const path = yield* Path.Path;
     const configured = yield* ServerConfig.ServerConfig;
     yield* fs.makeDirectory(configured.browserArtifactsDir, { recursive: true });
-    yield* fs.makeDirectory(configured.logsDir, { recursive: true });
-    yield* fs.makeDirectory(configured.worktreesDir, { recursive: true });
     const config = {
       ...configured,
       browserArtifactsDir: yield* fs.realPath(configured.browserArtifactsDir),
@@ -157,7 +154,6 @@ const cleanupFixture = (
     yield* fs.writeFileString(`${repo}/.gitignore`, ".env\ndist/\nnode_modules/\n");
     yield* command(repo, ["add", "."]);
     yield* command(repo, ["commit", "-m", "initial"]);
-    yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
     const worktree = `${config.worktreesDir}/feature`;
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
     let settings: ServerSettings = {
@@ -168,29 +164,16 @@ const cleanupFixture = (
     let archivedThreads: Array<OrchestrationV2ThreadShell> = [];
     let queuedThreadIds: Array<string> = [];
     let deletedThreads: OrchestrationV2ThreadShell[] = [];
-    let storedWorktreePaths: string[] = [worktree];
-    let projectRoots = [repo];
+    const projectRoots = [repo];
     let editBeforeRemoval = false;
     let ignoredBeforeIsolation: string | undefined;
     let recreateOriginal = false;
     let isolatedPath: string | undefined;
-    let pendingSettleThreadIds: ReadonlyArray<string> = [];
     let openSessionCwd: string | null = null;
     let sessionLive = true;
     let openSessionStatus: OrchestrationV2ProviderSession["status"] = "ready";
     const sessionQueries: Array<string> = [];
-    let sessionLiveChecks = 0;
-    let onLiveCheck: Effect.Effect<void> = Effect.void;
-    let outboxStatus: string | null = null;
-    let scheduledThreadIds: string[] = [];
-    let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
-    let fullStatusCalls = 0;
-    let statusCommands = 0;
-    let gitInspections = 0;
-    const worktreeListCalls: Array<string> = [];
-    let snapshotReads = 0;
     let onSnapshotRead: Effect.Effect<void> = Effect.void;
-    let terminals: TerminalSummary[] = [];
     let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> = {
       find: () => Effect.succeed(null),
       remove: () => Effect.succeed({ removed: [], kept: [] }),
@@ -204,8 +187,6 @@ const cleanupFixture = (
         ...git,
         execute: (input) =>
           Effect.gen(function* () {
-            gitInspections++;
-            if (input.args[0] === "status") statusCommands++;
             const worktreeArg = input.args.indexOf("worktree");
             if (
               worktreeArg !== -1 &&
@@ -239,14 +220,6 @@ const cleanupFixture = (
             }
             return yield* git.execute(input);
           }),
-        statusDetailsLocal: (...args) => {
-          fullStatusCalls++;
-          return git.statusDetailsLocal(...args);
-        },
-        listWorktreePaths: (cwd) => {
-          worktreeListCalls.push(cwd);
-          return git.listWorktreePaths(cwd);
-        },
       }),
       Effect.provideService(Settings.ServerSettingsService, {
         getSettings: Effect.sync(() => settings),
@@ -267,7 +240,6 @@ const cleanupFixture = (
           Effect.andThen(
             Effect.suspend(() => onSnapshotRead),
             Effect.sync(() => {
-              snapshotReads++;
               const visible = [...threads, ...archivedThreads].filter(
                 (thread) => thread.deletedAt === null,
               );
@@ -324,11 +296,7 @@ const cleanupFixture = (
           ),
       } as unknown as GitWorkflowService.GitWorkflowService["Service"]),
       Effect.provideService(ProviderSessionManager.ProviderSessionManagerV2, {
-        isLive: () =>
-          Effect.sync(() => {
-            sessionLiveChecks++;
-            return sessionLive;
-          }).pipe(Effect.tap(() => Effect.suspend(() => onLiveCheck))),
+        isLive: () => Effect.sync(() => sessionLive),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamDomainEvents: Stream.suspend(() => events),
@@ -390,36 +358,30 @@ const cleanupFixture = (
                           }),
                         },
                       ]
-                    : outboxStatus !== null &&
-                        strings.join("").includes("orchestration_v2_effect_outbox")
-                      ? [{ status: outboxStatus }]
-                      : strings.join("").includes("deleted_at IS NOT NULL")
-                        ? deletedThreads.map((thread) => ({
-                            payload_json: JSON.stringify(thread),
-                            workspaceRoot: repo,
-                          }))
-                        : strings.join("").includes('AS "worktreePath"')
-                          ? [
-                              ...[...threads, ...archivedThreads].flatMap(
-                                (thread) => thread.worktreePath ?? [],
-                              ),
-                              ...storedWorktreePaths,
-                            ].map((worktreePath) => ({ worktreePath }))
-                          : strings.join("").includes("scheduled_tasks")
-                            ? scheduledThreadIds.map((threadId) => ({ threadId }))
-                            : [],
+                    : strings.join("").includes("deleted_at IS NOT NULL")
+                      ? deletedThreads.map((thread) => ({
+                          payload_json: JSON.stringify(thread),
+                          workspaceRoot: repo,
+                        }))
+                      : strings.join("").includes('AS "worktreePath"')
+                        ? [
+                            ...[...threads, ...archivedThreads].flatMap(
+                              (thread) => thread.worktreePath ?? [],
+                            ),
+                            worktree,
+                          ].map((worktreePath) => ({ worktreePath }))
+                        : [],
             )) as unknown as SqlClient.SqlClient),
       ),
       Effect.provideService(GitManager.GitManager, {
         invalidateStatus: () => Effect.void,
-        branchPullRequest: (input: { branch: string }) =>
-          Effect.sync(() => branchPullRequests[input.branch] ?? null),
+        branchPullRequest: () => Effect.succeed(null),
       } as unknown as GitManager.GitManager["Service"]),
       Effect.provideService(TerminalManager.TerminalManager, {
-        listMetadata: Effect.sync(() => terminals),
+        listMetadata: Effect.succeed([]),
       } as unknown as TerminalManager.TerminalManager["Service"]),
       Effect.provideService(PendingSettleScripts.PendingSettleScripts, {
-        has: (threadId) => pendingSettleThreadIds.includes(threadId),
+        has: () => false,
         track: () => (effect) => effect,
         unstarted: [],
         enqueue: () => Effect.void,
@@ -437,10 +399,6 @@ const cleanupFixture = (
       setTaskFolders: (service: typeof taskFolders) => {
         taskFolders = service;
       },
-      setTerminals: (next: TerminalSummary[]) =>
-        Effect.sync(() => {
-          terminals = next;
-        }),
       editBeforeRemoval: () => {
         editBeforeRemoval = true;
       },
@@ -449,42 +407,16 @@ const cleanupFixture = (
         recreateOriginal = obstructRollback;
       },
       isolatedPath: () => isolatedPath,
-      setPendingSettleScripts: (threadIds: ReadonlyArray<string>) => {
-        pendingSettleThreadIds = threadIds;
-      },
       fs,
       path,
       worktree,
       repo,
       config,
       command,
-      enableFiles: () => {
-        settings = {
-          ...settings,
-          storageCleanup: {
-            ...settings.storageCleanup,
-            browserArtifactsAfterDays: 8,
-            logsAfterDays: 8,
-          },
-        };
-      },
-      setSettings: (next: Partial<typeof settings>) => {
-        settings = { ...settings, ...next };
-      },
       setPolicy: (worktreeKeepWhen: WorktreeKeepWhen) => {
         settings = {
           ...settings,
           storageCleanup: { ...settings.storageCleanup, worktreeKeepWhen },
-        };
-      },
-      disable: () => {
-        settings = {
-          ...settings,
-          storageCleanup: {
-            ...settings.storageCleanup,
-            worktreeAfterDays: null,
-            worktreeOnDelete: false,
-          },
         };
       },
       setThreads: (next: typeof threads) => {
@@ -496,27 +428,8 @@ const cleanupFixture = (
       setQueuedThreadIds: (next: Array<string>) => {
         queuedThreadIds = next;
       },
-      setBranchPullRequests: (next: typeof branchPullRequests) => {
-        branchPullRequests = next;
-      },
-      threadBranches: () => threads.map((thread) => thread.branch),
-      setOnLiveCheck: (hook: Effect.Effect<void>) => {
-        onLiveCheck = hook;
-      },
-      setOutboxStatus: (status: string | null) => {
-        outboxStatus = status;
-      },
-      setScheduledThreadIds: (next: string[]) => {
-        scheduledThreadIds = next;
-      },
       setDeletedThreads: (next: OrchestrationV2ThreadShell[]) => {
         deletedThreads = next;
-      },
-      setStoredWorktreePaths: (paths: string[]) => {
-        storedWorktreePaths = paths;
-      },
-      setProjectRoots: (roots: string[]) => {
-        projectRoots = roots;
       },
       setSessionLive: (live: boolean) => {
         sessionLive = live;
@@ -528,37 +441,9 @@ const cleanupFixture = (
         openSessionStatus = status;
       },
       sessionQueries: () => sessionQueries,
-      openTerminal: (paths: { cwd: string; worktreePath: string | null }) =>
-        Effect.sync(() => {
-          const terminal: TerminalSummary = {
-            threadId: "thread-1",
-            terminalId: "terminal-1",
-            status: "running",
-            pid: 1,
-            exitCode: null,
-            exitSignal: null,
-            hasRunningSubprocess: false,
-            label: "Terminal",
-            updatedAt: "2026-06-10T12:00:00.000Z",
-            ...paths,
-          };
-          terminals = [
-            ...terminals.filter(
-              (entry) =>
-                entry.threadId !== terminal.threadId || entry.terminalId !== terminal.terminalId,
-            ),
-            terminal,
-          ];
-        }),
-      gitInspections: () => gitInspections,
-      worktreeListCalls: () => [...worktreeListCalls],
-      fullStatusCalls: () => fullStatusCalls,
-      statusCommands: () => statusCommands,
-      snapshotReads: () => snapshotReads,
       setOnSnapshotRead: (hook: Effect.Effect<void>) => {
         onSnapshotRead = hook;
       },
-      sessionLiveChecks: () => sessionLiveChecks,
       activate: (
         domainEvents: Stream.Stream<OrchestrationV2DomainEvent>,
         outboxCompletions: Stream.Stream<void> = Stream.empty,

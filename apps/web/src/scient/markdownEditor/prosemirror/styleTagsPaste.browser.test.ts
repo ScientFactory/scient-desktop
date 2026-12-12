@@ -54,9 +54,11 @@ describe("pasted underline", () => {
     html.append(DOMSerializer.fromSchema(scientMarkdownSchema).serializeFragment(doc.content));
     const host = document.createElement("div");
     document.body.append(host);
+    using _host = { [Symbol.dispose]: () => host.remove() };
     const view = new EditorView(host, {
       state: EditorState.create({ schema: scientMarkdownSchema }),
     });
+    using _editor = { [Symbol.dispose]: () => view.destroy() };
     const data = new DataTransfer();
     data.setData("text/html", html.innerHTML);
     data.setData("text/plain", "the guide");
@@ -65,8 +67,6 @@ describe("pasted underline", () => {
     view.state.doc.descendants((node) => {
       if (node.isText) marks.push(...node.marks.map((mark) => mark.type.name));
     });
-    view.destroy();
-    host.remove();
     expect(html.innerHTML).toContain("<u>the guide</u>");
     expect(marks.sort()).toEqual(["link", "underline"]);
   });

@@ -1,10 +1,8 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, assert } from "@effect/vitest";
@@ -26,6 +24,28 @@ const PromptResponse = jsonRpcResponse(AcpSchema.PromptResponse);
 const decodePromptRequestLine = Schema.decodeEffect(Schema.fromJsonString(PromptRequest));
 const encodeUnknownJsonString = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encoder = new TextEncoder();
+
+const v1Client = Effect.gen(function* () {
+  const { stdio, input, output } = yield* makeInMemoryStdio();
+  const acp = yield* AcpClient.make(stdio);
+  const handshake = Effect.gen(function* () {
+    const initialize = yield* acp.agent.initialize({ protocolVersion: 1 }).pipe(Effect.forkScoped);
+    const initializeRequest = yield* Queue.take(output).pipe(
+      Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(InitializeRequestV1))),
+    );
+    yield* Queue.offer(
+      input,
+      yield* encodeJsonl(InitializeResponseV1, {
+        jsonrpc: "2.0",
+        id: initializeRequest.id,
+        result: { ...antigravityInitialize, protocolVersion: 1 },
+      }),
+    );
+    yield* Fiber.join(initialize);
+    assert.equal(yield* acp.getProtocolGeneration, 1);
+  });
+  return { acp, input, output, handshake };
+});
 
 it.layer(NodeServices.layer)("effect-acp client (Scient)", (it) => {
   it.effect.each(
@@ -65,28 +85,8 @@ it.layer(NodeServices.layer)("effect-acp client (Scient)", (it) => {
 
   it.effect("normalizes v1 grouped config options and keeps response errors typed", () =>
     Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const scope = yield* Scope.make();
-      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
-      // The client only picks a wire generation during initialize; without the
-      // handshake it sends v2 requests, so negotiate v1 explicitly to match the
-      // v1 request/response schemas this test drives.
-      const initialize = yield* acp.agent
-        .initialize({ protocolVersion: 1 })
-        .pipe(Effect.forkScoped);
-      const initializeRequest = yield* Queue.take(output).pipe(
-        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(InitializeRequestV1))),
-      );
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(InitializeResponseV1, {
-          jsonrpc: "2.0",
-          id: initializeRequest.id,
-          result: { ...antigravityInitialize, protocolVersion: 1 },
-        }),
-      );
-      yield* Fiber.join(initialize);
-      assert.equal(yield* acp.getProtocolGeneration, 1);
+      const { acp, input, output, handshake } = yield* v1Client;
+      yield* handshake;
 
       // v1 agents name an option group `group`; the client hands it on as `groupId`.
       const option = {
@@ -191,33 +191,17 @@ it.layer(NodeServices.layer)("effect-acp client (Scient)", (it) => {
         }),
       );
       assert.deepEqual(yield* Fiber.join(nextPrompt), { stopReason: "end_turn" });
-      yield* Scope.close(scope, Exit.void);
     }),
   );
+
   it.effect("sends the negotiated method for requests built before initialize", () =>
     Effect.gen(function* () {
-      const { stdio, input, output } = yield* makeInMemoryStdio();
-      const scope = yield* Scope.make();
-      const acp = yield* AcpClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope));
+      const { acp, input, output, handshake } = yield* v1Client;
       // A runtime builds its logout request when it is created, before any initialize.
       const logout = acp.agent.logout({});
       const authenticate = acp.agent.authenticate({ methodId: "oauth-personal" });
 
-      const initializeFiber = yield* acp.agent
-        .initialize({ protocolVersion: 1 })
-        .pipe(Effect.forkScoped);
-      const initializeRequest = yield* Queue.take(output).pipe(
-        Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(InitializeRequestV1))),
-      );
-      yield* Queue.offer(
-        input,
-        yield* encodeJsonl(InitializeResponseV1, {
-          jsonrpc: "2.0",
-          id: initializeRequest.id,
-          result: { ...antigravityInitialize, protocolVersion: 1 },
-        }),
-      );
-      yield* Fiber.join(initializeFiber);
+      yield* handshake;
 
       const sentMethod = <A, E>(effect: Effect.Effect<A, E>) =>
         Effect.gen(function* () {
@@ -242,7 +226,6 @@ it.layer(NodeServices.layer)("effect-acp client (Scient)", (it) => {
         });
       assert.equal(yield* sentMethod(logout), "logout");
       assert.equal(yield* sentMethod(authenticate), "authenticate");
-      yield* Scope.close(scope, Exit.void);
     }),
   );
 });

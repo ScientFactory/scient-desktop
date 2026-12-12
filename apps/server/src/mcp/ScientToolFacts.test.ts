@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -306,7 +306,7 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };
 
-describe("ScientToolFacts", () => {
+it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
   it.effect("pins the Codex Auto approval prompt set against unreviewed changes", () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
@@ -342,7 +342,7 @@ describe("ScientToolFacts", () => {
           deriveMcpAnnotations(SCIENT_TOOL_FACTS.get("scient_docx_tracked_replace")!),
         ),
       ).toBe(true);
-    }).pipe(Effect.provide(layerAllRegisteredTools)),
+    }),
   );
 
   // Regenerate with `vp test run apps/server/src/mcp/ScientToolFacts.test.ts -u`, then review the diff.
@@ -365,7 +365,7 @@ describe("ScientToolFacts", () => {
           "./scientToolFacts.snapshot.json",
         ),
       );
-    }).pipe(Effect.provide(layerAllRegisteredTools)),
+    }),
   );
 
   it.effect(
@@ -498,7 +498,7 @@ describe("ScientToolFacts", () => {
         expect([...ClaudeAdapterV2.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].toSorted()).toEqual(
           expectedClaudeReadOnly,
         );
-      }).pipe(Effect.provide(layerAllRegisteredTools)),
+      }),
   );
 
   it("rejects undeclared ambiguous wrappers and contradictory tool facts", () => {

@@ -25,19 +25,12 @@ const target = {
   relativePath: "main.tex",
 };
 const revision = (source: string) => `revision:${source}`;
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 function setup(initial: Record<string, string>) {
   const disk = new Map(Object.entries(initial));
   const writes: string[] = [];
   const fail = new Set<string>();
   const readGate = new Map<string, Promise<void>>();
-  const writeGate = new Map<string, Promise<void>>();
+  const writeGate = new Map<string, () => Promise<void>>();
   const read = async (file: MarkdownPersistenceTarget) => {
     await readGate.get(file.relativePath);
     const source = disk.get(file.relativePath);
@@ -51,7 +44,7 @@ function setup(initial: Record<string, string>) {
     createTransport: (file) => ({
       read: () => read(file),
       write: async (intent) => {
-        await writeGate.get(file.relativePath);
+        await writeGate.get(file.relativePath)?.();
         if (fail.has(file.relativePath)) throw new Error("Write refused");
         if (revision(disk.get(file.relativePath)!) !== intent.expectedRevision) throw "conflict";
         disk.set(file.relativePath, intent.source);
@@ -138,7 +131,7 @@ describe("document preparation without a mounted Visual editor", () => {
 
   it("waits for a chapter's admission already in flight", async () => {
     const h = setup({ "main.tex": "\\input{chapter}", "chapter.tex": "old" });
-    const gate = deferred<void>();
+    const gate = Promise.withResolvers<void>();
     h.readGate.set("chapter.tex", gate.promise);
     const opening = h.open("chapter.tex").then((lease) => {
       lease.change("new", lease.getSnapshot().editVersion);
@@ -149,8 +142,7 @@ describe("document preparation without a mounted Visual editor", () => {
       done = true;
       return result;
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
     expect(done).toBe(false);
     gate.resolve();
     const lease = await opening;
@@ -213,12 +205,15 @@ describe("document preparation without a mounted Visual editor", () => {
     const root = await h.open("main.tex");
     const chapter = await h.open("chapter.tex");
     root.change("\\input{\\chapter}\nEdited root", root.getSnapshot().editVersion);
-    const gate = deferred<void>();
-    h.writeGate.set("main.tex", gate.promise);
+    const gate = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    h.writeGate.set("main.tex", () => {
+      started.resolve();
+      return gate.promise;
+    });
     const writing = root.flushNow();
     const preparation = prepareLatexDocument(target, h.options);
-    await Promise.resolve();
-    await Promise.resolve();
+    await started.promise;
     chapter.change("new", chapter.getSnapshot().editVersion);
     gate.resolve();
     await writing;

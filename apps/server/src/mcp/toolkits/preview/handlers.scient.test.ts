@@ -31,6 +31,14 @@ import {
 import { layerStandard, layerSnapshot } from "./handlers.ts";
 import { PreviewStandardToolkit, PreviewSnapshotToolkit } from "./tools.ts";
 
+// Reuse the scoped server directory across calls in one test, including its denied actions.
+const previewServer = (prefix: string) =>
+  ServerConfig.layerTest(process.cwd(), { prefix }).pipe(
+    Layer.provideMerge(NodeServices.layer),
+    Layer.build,
+    Effect.map(Layer.succeedContext),
+  );
+
 it.effect(
   "revoking an open tab blocks every preview action and hides its current-page metadata without prompting",
   () =>
@@ -69,10 +77,7 @@ it.effect(
       const targets: Array<string | undefined> = [];
       const base = Layer.mergeAll(
         liveThreadsLayer,
-        NodeServices.layer,
-        ServerConfig.layerTest(process.cwd(), { prefix: "accounts-preview-test-" }).pipe(
-          Layer.provide(NodeServices.layer),
-        ),
+        yield* previewServer("accounts-preview-test-"),
         Layer.succeed(McpInvocationContext, {
           environmentId: EnvironmentId.make("accounts-preview-environment"),
           requestNamespace: "accounts-preview",
@@ -245,10 +250,7 @@ it.effect(
       const reached: string[] = [];
       const dependencies = Layer.mergeAll(
         liveThreadsLayer,
-        NodeServices.layer,
-        ServerConfig.layerTest(process.cwd(), { prefix: "accounts-signing-test-" }).pipe(
-          Layer.provide(NodeServices.layer),
-        ),
+        yield* previewServer("accounts-signing-test-"),
         Layer.succeed(McpInvocationContext, {
           environmentId: EnvironmentId.make("accounts-signing-environment"),
           requestNamespace: "accounts-signing",
@@ -406,10 +408,7 @@ it.effect("the account check before an action spends the action's budget, not it
     let statusChecks = 0;
     const dependencies = Layer.mergeAll(
       liveThreadsLayer,
-      NodeServices.layer,
-      ServerConfig.layerTest(process.cwd(), { prefix: "accounts-budget-test-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
+      yield* previewServer("accounts-budget-test-"),
       Layer.succeed(McpInvocationContext, {
         environmentId,
         requestNamespace: "accounts-budget",

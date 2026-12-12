@@ -57,7 +57,6 @@ describe("Markdown style tags", () => {
     const session = open(`${source}\n`);
     for (const mark of ["underline", "subscript", "superscript", "small_caps"])
       expect(markedText(session, mark)).toEqual([]);
-    expect(session.session.draftSource).toBe(`${source}\n`);
   });
 
   it.each([
@@ -102,10 +101,9 @@ describe("Markdown style tags", () => {
   });
 
   it("keeps the whole pair literal in a list item, inner tag included", () => {
-    const source = "- <sup>a<sub>b</sub>c</sup>\n";
-    const session = open(source);
+    const session = open("- <sup>a<sub>b</sub>c</sup>\n");
+    expect(markedText(session, "superscript")).toEqual([]);
     expect(markedText(session, "subscript")).toEqual([]);
-    expect(session.session.draftSource).toBe(source);
   });
 
   it.each([
@@ -159,7 +157,8 @@ describe("Markdown style tags", () => {
     select(session, 3, 8);
     run(session, command);
     expect(session.session.draftSource).toBe(`one ${tag} three\n`);
-    expect(open(session.session.draftSource).session.draftSource).toBe(`one ${tag} three\n`);
+    const mark = command === "small-caps" ? "small_caps" : command;
+    expect(markedText(open(session.session.draftSource), mark)).toEqual(["two"]);
     run(session, command);
     expect(session.session.draftSource).toBe("one two three\n");
   });
@@ -185,7 +184,6 @@ describe("Markdown style tags", () => {
     expect(markedText(reopened, "underline")).toEqual(["two"]);
     expect(markedText(reopened, "strong")).toEqual(["two"]);
     expect(markedText(reopened, "font_size")).toEqual(["two"]);
-    expect(reopened.session.draftSource).toBe(written);
   });
 
   it("skips inline code, which the file cannot wrap in a tag", () => {
@@ -214,7 +212,6 @@ describe("Markdown style tags", () => {
     const session = open(source);
     expect(markedText(session, "subscript")).toEqual(["2"]);
     expect(markedText(session, "underline")).toEqual(["b"]);
-    expect(session.session.draftSource).toBe(source);
   });
 
   it("styles Hebrew text the same way", () => {

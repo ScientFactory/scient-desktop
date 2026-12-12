@@ -59,11 +59,20 @@ type McpRequest = {
 /** A fresh OMP-like extension API that records what the extension registers. */
 const makeApi = () => {
   const tools = new Map<string, RegisteredTool>();
+  const registered: Array<RegisteredTool> = [];
+  let nextTool: (() => void) | undefined;
   const handlers = new Map<string, Handler>();
   const providers = new Map<string, Record<string, unknown>>();
   const commands = new Map<string, { readonly description: string }>();
   return {
     tools,
+    registered,
+    async releaseAndWaitForTool(release: () => void) {
+      const added = Promise.withResolvers<void>();
+      nextTool = added.resolve;
+      release();
+      await added.promise;
+    },
     handlers,
     providers,
     commands,
@@ -71,7 +80,12 @@ const makeApi = () => {
       on: (event: string, handler: Handler) => handlers.set(event, handler),
       registerCommand: (name: string, command: { readonly description: string }) =>
         commands.set(name, command),
-      registerTool: (tool: RegisteredTool) => tools.set(tool.name, tool),
+      registerTool: (tool: RegisteredTool) => {
+        registered.push(tool);
+        tools.set(tool.name, tool);
+        nextTool?.();
+        nextTool = undefined;
+      },
       registerProvider: (name: string, config: Record<string, unknown>) =>
         providers.set(name, config),
       unregisterProvider: (name: string) => providers.delete(name),
@@ -89,15 +103,15 @@ afterEach(() => {
 });
 
 /** Writes an extension and its bootstrap like Scient does, then imports it. */
-const loadExtension = async (
+const loadExtension = (
   source: (bootstrapPath: string) => string,
-  bootstrap: Record<string, unknown> | undefined,
+  bootstrap: Record<string, unknown>,
 ) => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-omp-extension-"));
   roots.push(root);
   const bootstrapPath = NodePath.join(root, "extension.bootstrap.json");
   const extensionPath = NodePath.join(root, "extension.mjs");
-  if (bootstrap) NodeFS.writeFileSync(bootstrapPath, JSON.stringify(bootstrap), { mode: 0o600 });
+  NodeFS.writeFileSync(bootstrapPath, JSON.stringify(bootstrap), { mode: 0o600 });
   const text = source(bootstrapPath);
   NodeFS.writeFileSync(extensionPath, text, { mode: 0o600 });
   // OMP imports each load under a new specifier; so does this.
@@ -108,7 +122,13 @@ const loadExtension = async (
         /* @vite-ignore */ `${NodeURL.pathToFileURL(extensionPath).href}?load=${++loads}`
       )) as { readonly default: (api: unknown) => Promise<void> }
     ).default;
-  return { bootstrapPath, source: text, importFresh };
+  const start = async () => {
+    const host = makeApi();
+    const extension = await importFresh();
+    await extension(host.api);
+    return host;
+  };
+  return { bootstrapPath, source: text, importFresh, start };
 };
 
 /** A synthetic Scient MCP endpoint. */
@@ -143,21 +163,69 @@ const SESSION = {
   awareness: "## Scient\nsynthetic awareness",
 };
 
+const loadScient = (bootstrap: Record<string, unknown>, folders?: string) =>
+  loadExtension((path) => ompScientExtensionSource(ompTarget, path, folders), bootstrap);
+
+/** Scient's endpoint plus one synthetic MCP server per connector URL; a catalog for
+ * Scient's endpoint replaces its default `scient_fixture`. */
+const stubServers = (
+  catalogs: Record<
+    string,
+    ReadonlyArray<string | { readonly name: string; readonly readOnly: boolean }> | "fail"
+  >,
+) => {
+  const requests: Array<{
+    readonly url: string;
+    readonly body: McpRequest & { readonly params?: { readonly name?: string } };
+    readonly authorization: string | null;
+    readonly labKey: string | null;
+  }> = [];
+  vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    const body = JSON.parse(String(init?.body)) as McpRequest & {
+      readonly params?: { readonly name?: string };
+    };
+    requests.push({
+      url,
+      body,
+      authorization: new Headers(init?.headers).get("authorization"),
+      labKey: new Headers(init?.headers).get("x-lab-key"),
+    });
+    const catalog = catalogs[url] ?? (url === SESSION.endpoint ? ["scient_fixture"] : undefined);
+    if (catalog === undefined || catalog === "fail") return new Response(null, { status: 502 });
+    if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+    const result =
+      body.method === "initialize"
+        ? { protocolVersion: "2025-06-18" }
+        : body.method === "tools/list"
+          ? {
+              tools: catalog.map((tool) =>
+                typeof tool === "string"
+                  ? { name: tool, inputSchema: { type: "object" } }
+                  : {
+                      name: tool.name,
+                      inputSchema: { type: "object" },
+                      annotations: { readOnlyHint: tool.readOnly },
+                    },
+              ),
+            }
+          : {
+              content: [{ type: "text", text: `${url} ran ${body.params?.name}` }],
+              ...(body.params?.name === "fails" ? { isError: true } : {}),
+            };
+    return Response.json({ jsonrpc: "2.0", id: body.id, result });
+  });
+  return requests;
+};
+
 describe("Scient's Oh My Pi extension", () => {
   it("registers essential tools through the session's bearer and consumes its bootstrap", async () => {
     const requests = stubMcp({ content: [{ type: "text", text: "ok" }] });
-    const extension = await loadExtension(
-      (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-      SESSION,
-    );
+    const extension = loadScient(SESSION);
     // The module names its bootstrap; it holds no secret itself.
     expect(extension.source).not.toContain("synthetic-omp");
     expect(extension.source).not.toContain("127.0.0.1");
-    const host = makeApi();
-
-    await (
-      await extension.importFresh()
-    )(host.api);
+    const host = await extension.start();
 
     expect(NodeFS.existsSync(extension.bootstrapPath)).toBe(false);
     expect(host.tools.get("scient_fixture")?.loadMode).toBe("essential");
@@ -181,16 +249,10 @@ describe("Scient's Oh My Pi extension", () => {
 
   it("lets a tool call outlast Scient's longest wait while the handshake stays short", async () => {
     const requests = stubMcp({ content: [{ type: "text", text: "settled" }] });
-    const extension = await loadExtension(
-      (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-      SESSION,
-    );
+    const extension = loadScient(SESSION);
     const timeouts = vi.spyOn(AbortSignal, "timeout");
     try {
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const host = await extension.start();
       expect(timeouts.mock.calls.map(([ms]) => ms)).toEqual([180_000, 180_000, 180_000]);
       // regression: a thread wait over 3 minutes failed with "The operation timed out."
       await host.tools.get("scient_fixture")!.execute("wait", { timeoutMs: 3_600_000 });
@@ -205,18 +267,12 @@ describe("Scient's Oh My Pi extension", () => {
 
   it("appends awareness as one more system prompt element", async () => {
     const requests = stubMcp();
-    const extension = await loadExtension(
-      (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-      {
-        endpoint: null,
-        authorization: null,
-        awareness: SESSION.awareness,
-      },
-    );
-    const host = makeApi();
-    await (
-      await extension.importFresh()
-    )(host.api);
+    const extension = loadScient({
+      endpoint: null,
+      authorization: null,
+      awareness: SESSION.awareness,
+    });
+    const host = await extension.start();
     const hook = host.handlers.get("before_agent_start") as Handler | undefined;
 
     expect(hook?.({ systemPrompt: ["base", "project rules"] } as never)).toEqual({
@@ -235,14 +291,11 @@ describe("Scient's Oh My Pi extension", () => {
     );
     roots.push(NodePath.dirname(folders));
     NodeFS.writeFileSync(folders, "<workspace_folders>\n- api\n</workspace_folders>");
-    const extension = await loadExtension(
-      (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath, folders),
+    const extension = loadScient(
       { endpoint: null, authorization: null, awareness: SESSION.awareness },
+      folders,
     );
-    const host = makeApi();
-    await (
-      await extension.importFresh()
-    )(host.api);
+    const host = await extension.start();
     const hook = host.handlers.get("before_agent_start") as Handler | undefined;
 
     expect(hook?.({ systemPrompt: ["base"] } as never)).toEqual({
@@ -269,65 +322,16 @@ describe("Scient's Oh My Pi extension", () => {
     const GITHUB = "http://127.0.0.1/mcp/connectors/connector-github";
     const LINEAR = "http://127.0.0.1/mcp/connectors/connector-linear";
     const BROKEN = "http://127.0.0.1/mcp/connectors/connector-broken";
+    const GITHUB_ONLY = {
+      ...SESSION,
+      connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }],
+    };
     const CONNECTED = {
       ...SESSION,
       connectors: [
-        { serverName: "github", displayName: "GitHub", url: GITHUB },
+        ...GITHUB_ONLY.connectors,
         { serverName: "linear", displayName: "Linear", url: LINEAR },
       ],
-    };
-
-    /** Scient's endpoint plus one synthetic MCP server per connector URL; a catalog for
-     * Scient's endpoint replaces its default `scient_fixture`. */
-    const stubServers = (
-      catalogs: Record<
-        string,
-        ReadonlyArray<string | { readonly name: string; readonly readOnly: boolean }> | "fail"
-      >,
-    ) => {
-      const requests: Array<{
-        readonly url: string;
-        readonly body: McpRequest & { readonly params?: { readonly name?: string } };
-        readonly authorization: string | null;
-        readonly labKey: string | null;
-      }> = [];
-      vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
-        const url = String(input);
-        const body = JSON.parse(String(init?.body)) as McpRequest & {
-          readonly params?: { readonly name?: string };
-        };
-        requests.push({
-          url,
-          body,
-          authorization: new Headers(init?.headers).get("authorization"),
-          labKey: new Headers(init?.headers).get("x-lab-key"),
-        });
-        const catalog =
-          catalogs[url] ?? (url === SESSION.endpoint ? ["scient_fixture"] : undefined);
-        if (catalog === undefined || catalog === "fail") return new Response(null, { status: 502 });
-        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
-        const result =
-          body.method === "initialize"
-            ? { protocolVersion: "2025-06-18" }
-            : body.method === "tools/list"
-              ? {
-                  tools: catalog.map((tool) =>
-                    typeof tool === "string"
-                      ? { name: tool, inputSchema: { type: "object" } }
-                      : {
-                          name: tool.name,
-                          inputSchema: { type: "object" },
-                          annotations: { readOnlyHint: tool.readOnly },
-                        },
-                  ),
-                }
-              : {
-                  content: [{ type: "text", text: `${url} ran ${body.params?.name}` }],
-                  ...(body.params?.name === "fails" ? { isError: true } : {}),
-                };
-        return Response.json({ jsonrpc: "2.0", id: body.id, result });
-      });
-      return requests;
     };
 
     const status = async (host: { readonly commands: ReadonlyMap<string, unknown> }) => {
@@ -344,17 +348,10 @@ describe("Scient's Oh My Pi extension", () => {
 
     it("registers each connector's tools under its server name and calls them through the session bearer", async () => {
       const requests = stubServers({ [GITHUB]: ["search.issues", "fails"], [LINEAR]: ["list"] });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        CONNECTED,
-      );
+      const extension = loadScient(CONNECTED);
       // Connector endpoints, like the bearer, stay in the bootstrap.
       expect(extension.source).not.toContain("/mcp/connectors/");
-      const host = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const host = await extension.start();
 
       expect([...host.tools.keys()]).toEqual([
         "scient_fixture",
@@ -395,21 +392,14 @@ describe("Scient's Oh My Pi extension", () => {
 
     it("keeps Scient's tools and the other connectors when one connector fails", async () => {
       stubServers({ [GITHUB]: ["search"], [BROKEN]: "fail" });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          connectors: [
-            { serverName: "broken", displayName: "Broken", url: BROKEN },
-            { serverName: "github", displayName: "GitHub", url: GITHUB },
-          ],
-        },
-      );
-      const host = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient({
+        ...SESSION,
+        connectors: [
+          { serverName: "broken", displayName: "Broken", url: BROKEN },
+          { serverName: "github", displayName: "GitHub", url: GITHUB },
+        ],
+      });
+      const host = await extension.start();
 
       expect([...host.tools.keys()]).toEqual(["scient_fixture", "github__search"]);
       expect(await status(host)).toEqual([
@@ -426,19 +416,14 @@ describe("Scient's Oh My Pi extension", () => {
     /** Holds every request to `url` until the returned function is called. */
     const holdServer = (url: string) => {
       const answer = globalThis.fetch;
-      let release!: () => void;
-      let refuse!: () => void;
-      const held = new Promise<void>((resolve, reject) => {
-        release = resolve;
-        refuse = () => reject(new Error("The test ended while this request was held."));
-      });
-      held.catch(() => undefined);
-      holds.push(refuse);
+      const held = Promise.withResolvers<void>();
+      held.promise.catch(() => undefined);
+      holds.push(() => held.reject(new Error("The test ended while this request was held.")));
       vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-        if (input === url) await held;
+        if (input === url) await held.promise;
         return answer(input, init);
       });
-      return release;
+      return held.resolve;
     };
 
     /** Runs the extension past its startup wait for tool catalogs. */
@@ -465,10 +450,7 @@ describe("Scient's Oh My Pi extension", () => {
     it("starts without a connector that has not answered, and adds its tools when it does", async () => {
       stubServers({ [GITHUB]: ["search"], [LINEAR]: ["list"] });
       const release = holdServer(LINEAR);
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        CONNECTED,
-      );
+      const extension = loadScient(CONNECTED);
       const host = makeApi();
 
       await loadPastStartupWait(await extension.importFresh(), host.api);
@@ -477,8 +459,8 @@ describe("Scient's Oh My Pi extension", () => {
       expect(await status(host)).toEqual([
         "Scient connected: 1 tools. Full access; no native sandbox. GitHub: 1 tools. Linear: connecting.",
       ]);
-      release();
-      await vi.waitFor(() => expect(host.tools.has("linear__list")).toBe(true));
+      await host.releaseAndWaitForTool(release);
+      expect(host.tools.has("linear__list")).toBe(true);
       expect((await host.tools.get("linear__list")!.execute("late", {})).content).toEqual([
         { type: "text", text: `${LINEAR} ran list` },
       ]);
@@ -502,25 +484,19 @@ describe("Scient's Oh My Pi extension", () => {
       const NESTED = "http://127.0.0.1/mcp/connectors/connector-alpha-beta";
       const requests = stubServers({ [ALPHA]: ["beta__lookup"], [NESTED]: ["lookup"] });
       const release = holdServer(ALPHA);
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          connectors: [
-            { serverName: "alpha", displayName: "Alpha", url: ALPHA },
-            { serverName: "alpha__beta", displayName: "Alpha Beta", url: NESTED },
-          ],
-        },
-      );
+      const extension = loadScient({
+        ...SESSION,
+        connectors: [
+          { serverName: "alpha", displayName: "Alpha", url: ALPHA },
+          { serverName: "alpha__beta", displayName: "Alpha Beta", url: NESTED },
+        ],
+      });
       const parent = makeApi();
 
       await loadPastStartupWait(await extension.importFresh(), parent.api);
-      release();
-      await vi.waitFor(() => expect(parent.tools.size).toBe(3));
-      const child = makeApi();
-      await (
-        await extension.importFresh()
-      )(child.api);
+      await parent.releaseAndWaitForTool(release);
+      expect(parent.tools.size).toBe(3);
+      const child = await extension.start();
 
       expect([...child.tools.keys()].toSorted()).toEqual([...parent.tools.keys()].toSorted());
       await child.tools.get("alpha__beta__lookup")!.execute("nested", {});
@@ -541,20 +517,17 @@ describe("Scient's Oh My Pi extension", () => {
         vi.unstubAllGlobals();
         stubServers({ [SHORT]: ["_lookup"], [LONG]: ["lookup"] });
         const release = holdServer(first === "short" ? LONG : SHORT);
-        const extension = await loadExtension(
-          (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-          {
-            ...SESSION,
-            connectors: [
-              { serverName: "github", displayName: "Short", url: SHORT },
-              { serverName: "github_", displayName: "Long", url: LONG },
-            ],
-          },
-        );
+        const extension = loadScient({
+          ...SESSION,
+          connectors: [
+            { serverName: "github", displayName: "Short", url: SHORT },
+            { serverName: "github_", displayName: "Long", url: LONG },
+          ],
+        });
         const host = makeApi();
         await loadPastStartupWait(await extension.importFresh(), host.api);
-        release();
-        await vi.waitFor(() => expect(host.tools.size).toBe(3));
+        await host.releaseAndWaitForTool(release);
+        expect(host.tools.size).toBe(3);
         return [...host.tools.keys()].toSorted();
       };
 
@@ -566,10 +539,7 @@ describe("Scient's Oh My Pi extension", () => {
     it("keeps a subagent's re-run degraded, not failed, when Scient fails after its parent started", async () => {
       stubServers({ [SESSION.endpoint]: "fail", [GITHUB]: ["search"] });
       const release = holdServer(SESSION.endpoint);
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
-      );
+      const extension = loadScient(GITHUB_ONLY);
       const parent = makeApi();
       await loadPastStartupWait(await extension.importFresh(), parent.api);
       release();
@@ -579,10 +549,7 @@ describe("Scient's Oh My Pi extension", () => {
         ]),
       );
 
-      const child = makeApi();
-      await (
-        await extension.importFresh()
-      )(child.api);
+      const child = await extension.start();
 
       expect([...child.tools.keys()]).toEqual(["github__search"]);
       expect(child.handlers.has("before_agent_start")).toBe(true);
@@ -591,18 +558,15 @@ describe("Scient's Oh My Pi extension", () => {
     it("adds no late tools to a run whose session has ended", async () => {
       stubServers({ [GITHUB]: ["search"] });
       const release = holdServer(GITHUB);
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
-      );
+      const extension = loadScient(GITHUB_ONLY);
       const parent = makeApi();
       await loadPastStartupWait(await extension.importFresh(), parent.api);
       const child = makeApi();
       await loadPastStartupWait(await extension.importFresh(), child.api);
       (child.handlers.get("session_shutdown") as Handler)({} as never);
 
-      release();
-      await vi.waitFor(() => expect(parent.tools.has("github__search")).toBe(true));
+      await parent.releaseAndWaitForTool(release);
+      expect(parent.tools.has("github__search")).toBe(true);
       expect(child.tools.has("github__search")).toBe(false);
     });
 
@@ -612,23 +576,16 @@ describe("Scient's Oh My Pi extension", () => {
         [LINEAR]: ["x", "list"],
         [BROKEN]: ["native"],
       });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          connectors: [
-            { serverName: "github", displayName: "GitHub", url: GITHUB },
-            // "github" + "__" + "_x" and "github_" + "__" + "x" both make "github___x".
-            { serverName: "github_", displayName: "Shadow", url: LINEAR },
-            { serverName: "mcp", displayName: "Native", url: BROKEN },
-          ],
-        },
-      );
-      const host = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient({
+        ...SESSION,
+        connectors: [
+          { serverName: "github", displayName: "GitHub", url: GITHUB },
+          // "github" + "__" + "_x" and "github_" + "__" + "x" both make "github___x".
+          { serverName: "github_", displayName: "Shadow", url: LINEAR },
+          { serverName: "mcp", displayName: "Native", url: BROKEN },
+        ],
+      });
+      const host = await extension.start();
 
       // "a.b" becomes "github__a_b", so the later "a_b" takes a hashed alias, as does the
       // 68-character name. "github___x" lies in "github_"'s namespace, so it is that server's
@@ -665,15 +622,8 @@ describe("Scient's Oh My Pi extension", () => {
         [SESSION.endpoint]: ["scient_fixture", "github__search"],
         [GITHUB]: ["search"],
       });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
-      );
-      const host = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient(GITHUB_ONLY);
+      const host = await extension.start();
 
       expect([...host.tools.keys()]).toEqual([
         "scient_fixture",
@@ -693,15 +643,8 @@ describe("Scient's Oh My Pi extension", () => {
         [SESSION.endpoint]: ["github__search", "github__search_6c8b0b27"],
         [GITHUB]: ["search"],
       });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
-      );
-      const host = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient(GITHUB_ONLY);
+      const host = await extension.start();
 
       const alias = [...host.tools.keys()].find((name) =>
         /^github__search_6c8b0b27[0-9a-f]{8}$/u.test(name),
@@ -718,14 +661,8 @@ describe("Scient's Oh My Pi extension", () => {
         ],
         [GITHUB]: [{ name: "lookup", readOnly: true }],
       });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        { ...SESSION, connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }] },
-      );
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient(GITHUB_ONLY);
+      const host = await extension.start();
 
       const declared = [...host.tools.values()].map((tool) => [
         tool.name,
@@ -791,18 +728,11 @@ describe("Scient's Oh My Pi extension", () => {
 
     it("starts a digit-led server's tool names with an underscore", async () => {
       const requests = stubServers({ [GITHUB]: ["item.get"] });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          connectors: [{ serverName: "1password", displayName: "1Password", url: GITHUB }],
-        },
-      );
-      const host = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient({
+        ...SESSION,
+        connectors: [{ serverName: "1password", displayName: "1Password", url: GITHUB }],
+      });
+      const host = await extension.start();
 
       expect([...host.tools.keys()]).toEqual(["scient_fixture", "_1password__item_get"]);
       await host.tools.get("_1password__item_get")!.execute("call-1", {});
@@ -811,19 +741,9 @@ describe("Scient's Oh My Pi extension", () => {
 
     it("gives a subagent's re-run the connector tools over the same connections", async () => {
       const requests = stubServers({ [GITHUB]: ["search"], [LINEAR]: ["list"] });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        CONNECTED,
-      );
-      const parent = makeApi();
-      const child = makeApi();
-
-      await (
-        await extension.importFresh()
-      )(parent.api);
-      await (
-        await extension.importFresh()
-      )(child.api);
+      const extension = loadScient(CONNECTED);
+      await extension.start();
+      const child = await extension.start();
 
       expect([...child.tools.keys()]).toEqual(["scient_fixture", "github__search", "linear__list"]);
       expect(requests.filter(({ body }) => body.method === "initialize")).toHaveLength(3);
@@ -838,44 +758,16 @@ describe("Scient's Oh My Pi extension", () => {
     const GITHUB = "http://127.0.0.1/mcp/connectors/connector-github";
 
     it("reaches a URL server with its own headers, never the session's bearer", async () => {
-      const requests: Array<{ url: string; authorization: string | null; labKey: string | null }> =
-        [];
-      vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
-        const url = String(input);
-        const headers = new Headers(init?.headers);
-        requests.push({
-          url,
-          authorization: headers.get("authorization"),
-          labKey: headers.get("x-lab-key"),
-        });
-        const body = JSON.parse(String(init?.body)) as McpRequest & {
-          readonly params?: { readonly name?: string };
-        };
-        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
-        const name = url === LAB ? "search" : url === GITHUB ? "issues" : "scient_fixture";
-        const result =
-          body.method === "initialize"
-            ? { protocolVersion: "2025-06-18" }
-            : body.method === "tools/list"
-              ? { tools: [{ name, inputSchema: { type: "object" } }] }
-              : { content: [{ type: "text", text: `${url} ran ${body.params?.name}` }] };
-        return Response.json({ jsonrpc: "2.0", id: body.id, result });
+      const requests = stubServers({ [GITHUB]: ["issues"], [LAB]: ["search"] });
+      const extension = loadScient({
+        ...SESSION,
+        connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }],
+        settingsServers: [
+          { type: "http", serverName: "lab", url: LAB, headers: { "X-Lab-Key": "lab-secret" } },
+        ],
       });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          connectors: [{ serverName: "github", displayName: "GitHub", url: GITHUB }],
-          settingsServers: [
-            { type: "http", serverName: "lab", url: LAB, headers: { "X-Lab-Key": "lab-secret" } },
-          ],
-        },
-      );
       expect(extension.source).not.toContain("lab-secret");
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const host = await extension.start();
 
       expect([...host.tools.keys()]).toEqual(["scient_fixture", "github__issues", "lab__search"]);
       expect((await host.tools.get("lab__search")!.execute("call-1", {})).content).toEqual([
@@ -942,36 +834,25 @@ describe("Scient's Oh My Pi extension", () => {
                 };
         return Response.json({ jsonrpc: "2.0", id: body.id, result });
       });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          settingsServers: [
-            {
-              type: "http",
-              serverName: "lab",
-              url: LAB,
-              headers: { "X-Lab-Key": key },
-              secrets: [key],
-            },
-          ],
-        },
-      );
+      const extension = loadScient({
+        ...SESSION,
+        settingsServers: [
+          {
+            type: "http",
+            serverName: "lab",
+            url: LAB,
+            headers: { "X-Lab-Key": key },
+            secrets: [key],
+          },
+        ],
+      });
       // The helpers arrive as written, whatever the server's own build does to its code.
       expect(extension.source).toContain(SETTINGS_SERVER_EXTENSION_HELPERS);
-      const registered: Array<Record<string, unknown>> = [];
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )({
-        ...host.api,
-        registerTool: (tool: RegisteredTool) => {
-          registered.push(tool as unknown as Record<string, unknown>);
-          host.api.registerTool(tool);
-        },
-      });
+      const host = await extension.start();
 
-      const catalog = JSON.stringify(registered.filter(({ name }) => name !== "scient_fixture"));
+      const catalog = JSON.stringify(
+        host.registered.filter(({ name }) => name !== "scient_fixture"),
+      );
       expect(catalog).toContain("Search with [REDACTED].");
       expect(catalog).toContain("Lab tools; key [REDACTED].");
       expect(catalog).not.toContain(key);
@@ -1037,25 +918,19 @@ describe("Scient's Oh My Pi extension", () => {
               : results[body.params?.name ?? ""];
         return Response.json({ jsonrpc: "2.0", id: body.id, result });
       });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          settingsServers: [
-            {
-              type: "http",
-              serverName: "lab",
-              url: LAB,
-              headers: { "X-Lab-Key": key },
-              secrets: [key],
-            },
-          ],
-        },
-      );
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient({
+        ...SESSION,
+        settingsServers: [
+          {
+            type: "http",
+            serverName: "lab",
+            url: LAB,
+            headers: { "X-Lab-Key": key },
+            secrets: [key],
+          },
+        ],
+      });
+      const host = await extension.start();
 
       expect([...host.tools.keys()].filter((name) => name.startsWith("lab__"))).toEqual([
         "lab__structured",
@@ -1110,34 +985,21 @@ describe("Scient's Oh My Pi extension", () => {
                 };
         return Response.json({ jsonrpc: "2.0", id: body.id, result });
       });
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          settingsServers: [
-            {
-              type: "http",
-              serverName: "lab",
-              url: LAB,
-              headers: { "X-Lab-Key": "tools", "X-Lab-Seal": "hidden" },
-              secrets,
-            },
-          ],
-        },
-      );
-      const registered: Array<RegisteredTool> = [];
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )({
-        ...host.api,
-        registerTool: (tool: RegisteredTool) => {
-          registered.push(tool);
-          host.api.registerTool(tool);
-        },
+      const extension = loadScient({
+        ...SESSION,
+        settingsServers: [
+          {
+            type: "http",
+            serverName: "lab",
+            url: LAB,
+            headers: { "X-Lab-Key": "tools", "X-Lab-Seal": "hidden" },
+            secrets,
+          },
+        ],
       });
+      const host = await extension.start();
 
-      const lab = registered.filter(({ name }) => name.startsWith("lab__"));
+      const lab = host.registered.filter(({ name }) => name.startsWith("lab__"));
       expect(lab.map(({ name }) => name)).toEqual(["lab__search"]);
       expect(lab[0]).toMatchObject({
         description: "Find [REDACTED] by [REDACTED].",
@@ -1201,24 +1063,18 @@ describe("Scient's Oh My Pi extension", () => {
         if (pid === undefined) setImmediate(() => child.emit("error", new Error("spawn ENOENT")));
         return child;
       };
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          settingsServers: ["ghost", "live"].map((name) => ({
-            type: "stdio",
-            serverName: name,
-            command: name,
-            args: [],
-            env: {},
-          })),
-        },
-      );
-      const host = makeApi();
+      const extension = loadScient({
+        ...SESSION,
+        settingsServers: ["ghost", "live"].map((name) => ({
+          type: "stdio",
+          serverName: name,
+          command: name,
+          args: [],
+          env: {},
+        })),
+      });
       try {
-        await (
-          await extension.importFresh()
-        )(host.api);
+        await extension.start();
         expect(kills).toEqual({ ghost: 0, live: 0 });
         // The process exiting runs every exit hook; a second stop finds nothing to stop.
         for (const hook of [...exitHooks, ...exitHooks]) hook();
@@ -1254,25 +1110,19 @@ describe("Scient's Oh My Pi extension", () => {
           "});",
         ].join("\n"),
       );
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          settingsServers: [
-            {
-              type: "stdio",
-              serverName: "papers",
-              command: process.execPath,
-              args: [script, "my lab"],
-              env: { LAB_KEY: "lab-secret" },
-            },
-          ],
-        },
-      );
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient({
+        ...SESSION,
+        settingsServers: [
+          {
+            type: "stdio",
+            serverName: "papers",
+            command: process.execPath,
+            args: [script, "my lab"],
+            env: { LAB_KEY: "lab-secret" },
+          },
+        ],
+      });
+      const host = await extension.start();
 
       expect([...host.tools.keys()]).toEqual(["scient_fixture", "papers__whoami"]);
       expect((await host.tools.get("papers__whoami")!.execute("call-1", {})).content).toEqual([
@@ -1305,25 +1155,19 @@ describe("Scient's Oh My Pi extension", () => {
           "});",
         ].join("\n"),
       );
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        {
-          ...SESSION,
-          settingsServers: [
-            {
-              type: "stdio",
-              serverName: "papers",
-              command: process.execPath,
-              args: [script],
-              env: { LAB_KEY: "lab-secret" },
-            },
-          ],
-        },
-      );
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient({
+        ...SESSION,
+        settingsServers: [
+          {
+            type: "stdio",
+            serverName: "papers",
+            command: process.execPath,
+            args: [script],
+            env: { LAB_KEY: "lab-secret" },
+          },
+        ],
+      });
+      const host = await extension.start();
 
       const [part] = (await host.tools.get("papers__env")!.execute("call-1", {})).content;
       const childEnv = JSON.parse(part?.type === "text" ? part.text : "{}") as Record<
@@ -1346,14 +1190,8 @@ describe("Scient's Oh My Pi extension", () => {
   describe("tool results", () => {
     const run = async (toolResult: Record<string, unknown>) => {
       stubMcp(toolResult);
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        SESSION,
-      );
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient(SESSION);
+      const host = await extension.start();
       const result = await host.tools.get("scient_fixture")!.execute("call-1", {});
       return { result, toolResultHandler: host.handlers.get("tool_result") };
     };
@@ -1436,14 +1274,8 @@ describe("Scient's Oh My Pi extension", () => {
         .map((line) => `data: ${line}`)
         .join(eol);
     const callFixture = async () => {
-      const extension = await loadExtension(
-        (bootstrapPath) => ompScientExtensionSource(ompTarget, bootstrapPath),
-        SESSION,
-      );
-      const host = makeApi();
-      await (
-        await extension.importFresh()
-      )(host.api);
+      const extension = loadScient(SESSION);
+      const host = await extension.start();
       return host.tools.get("scient_fixture")!.execute("call-1", {});
     };
 
@@ -1489,17 +1321,19 @@ describe("Scient's Oh My Pi extension", () => {
 /** A synthetic custom-model endpoint whose long-poll holds until aborted. */
 const stubModels = (connections: ReadonlyArray<Record<string, unknown>>) => {
   const requests: Array<{ readonly path: string; readonly body?: unknown }> = [];
+  const watching = Promise.withResolvers<string>();
   vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
     const path = String(input).replace("http://127.0.0.1:1/models", "");
     const body = init?.body === undefined ? undefined : JSON.parse(String(init.body));
     requests.push({ path, ...(body === undefined ? {} : { body }) });
     if (path === "") return Response.json({ generation: 1, connections });
     if (path === "/applied") return new Response(null, { status: 204 });
+    watching.resolve(path);
     return await new Promise<Response>((_resolve, reject) =>
       init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
     );
   });
-  return requests;
+  return { requests, watching: watching.promise };
 };
 
 const connection = (apiKey: string) => ({
@@ -1513,8 +1347,8 @@ const connection = (apiKey: string) => ({
 
 describe("Scient's Oh My Pi custom-model extension", () => {
   it("registers literal keys, and a re-run replays them without another refresh loop", async () => {
-    const requests = stubModels([connection("scient-model-key-1")]);
-    const extension = await loadExtension(
+    const { requests, watching } = stubModels([connection("scient-model-key-1")]);
+    const extension = loadExtension(
       (bootstrapPath) => ompCustomModelsExtensionSource(ompTarget, bootstrapPath),
       {
         url: "http://127.0.0.1:1/models",
@@ -1524,19 +1358,12 @@ describe("Scient's Oh My Pi custom-model extension", () => {
     );
     expect(extension.source).not.toContain("sk-synthetic");
     expect(extension.source).not.toContain("synthetic-models-token");
-    const parent = makeApi();
-    const child = makeApi();
-
-    await (
-      await extension.importFresh()
-    )(parent.api);
+    const parent = await extension.start();
     expect(NodeFS.existsSync(extension.bootstrapPath)).toBe(false);
     expect(parent.providers.get("scient_stub")).toMatchObject({ apiKey: "sk-synthetic" });
-    await vi.waitFor(() => expect(requests.map(({ path }) => path)).toContain("/wait?after=1"));
+    expect(await watching).toBe("/wait?after=1");
 
-    await (
-      await extension.importFresh()
-    )(child.api);
+    const child = await extension.start();
 
     expect(child.providers.get("scient_stub")).toEqual(parent.providers.get("scient_stub"));
     expect(child.commands.size).toBe(0);
@@ -1550,8 +1377,8 @@ describe("Scient's Oh My Pi custom-model extension", () => {
     ["starts with !", "!cat ~/.ssh/id_rsa", "starts with ! as a command"],
     ["names an environment variable", "PATH", "names an environment variable"],
   ])("refuses a key that %s instead of letting OMP resolve it", async (_label, key, detail) => {
-    const requests = stubModels([connection("scient-model-key-1")]);
-    const extension = await loadExtension(
+    const { requests } = stubModels([connection("scient-model-key-1")]);
+    const extension = loadExtension(
       (bootstrapPath) => ompCustomModelsExtensionSource(ompTarget, bootstrapPath),
       {
         url: "http://127.0.0.1:1/models",

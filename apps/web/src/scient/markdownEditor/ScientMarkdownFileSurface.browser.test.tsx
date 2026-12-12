@@ -1,13 +1,19 @@
 import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import * as localApi from "~/localApi";
 
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { render } from "../../../test/render";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import { StrictMode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+
+type WorkspaceLinks = {
+  onOpenLink: (target: string, anchor: HTMLElement) => Promise<void> | void;
+  onOpenWikiLink: (target: string, anchor: HTMLElement) => void;
+  onLocalHeadingOpened: () => void;
+};
 
 const mocks = vi.hoisted(() => ({
   anchoredAdd: vi.fn(),
@@ -20,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   resolveFileLinkQuery: Symbol("resolve-file-link"),
   setRecentWikiLinks: vi.fn(),
   toastAdd: vi.fn(),
-  workspaceProps: null as Record<string, unknown> | null,
+  workspaceProps: null as WorkspaceLinks | null,
   writeFile: vi.fn(),
   listDirectoryCommand: Symbol("list-directory"),
   writeFileCommand: Symbol("write-file"),
@@ -74,7 +80,7 @@ vi.mock("~/scient/fileOpening/environmentFileState", () => ({
   environmentFileLinkResolution: mocks.resolveFileLinkQuery,
 }));
 vi.mock("./ScientMarkdownWorkspaceSurface", () => ({
-  ScientMarkdownWorkspaceSurface: (props: Record<string, unknown>) => {
+  ScientMarkdownWorkspaceSurface: (props: WorkspaceLinks) => {
     mocks.workspaceProps = props;
     return null;
   },
@@ -91,14 +97,6 @@ const threadRef = {
   environmentId,
   threadId: ThreadId.make("thread-1"),
 };
-
-function deferred<A>() {
-  let resolve!: (value: A) => void;
-  const promise = new Promise<A>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-}
 
 function success(
   ...entries: ReadonlyArray<{
@@ -117,11 +115,11 @@ function success(
 }
 
 describe("ScientMarkdownFileSurface", () => {
-  async function _setupFixture0(_fixture: _Fixture) {
+  function setup(resources: AsyncDisposableStack) {
     const api = localApi.createLocalApi();
     const readApi = vi.mocked(localApi.readLocalApi);
     readApi.mockReturnValue({ ...api, shell: { ...api.shell, openExternal: mocks.openExternal } });
-    _fixture.stack.defer(() => {
+    resources.defer(() => {
       readApi.mockReset();
     });
     let toast = 0;
@@ -141,16 +139,8 @@ describe("ScientMarkdownFileSurface", () => {
     mocks.writeFile.mockReset();
   }
 
-  async function _cleanupFixture1(_fixture: _Fixture) {
-    while (_fixture.root0.length > 0) {
-      const root = _fixture.root0.pop();
-      if (root) await act(async () => await root.unmount());
-    }
-    _clearOwnedDOM(_fixture);
-    vi.unstubAllGlobals();
-  }
-
-  async function mount(_fixture: _Fixture, relativePath = "notes/current.md") {
+  async function mount(resources: AsyncDisposableStack) {
+    const relativePath = "notes/current.md";
     const coordinator = new DocumentPersistenceCoordinator({
       reconcile: reconcileMarkdown,
       source: "Body",
@@ -196,64 +186,43 @@ describe("ScientMarkdownFileSurface", () => {
       release: () => {},
     };
     const onOpenFile = vi.fn();
-    const host = document.createElement("div");
-    document.body.append(_ownDOM(_fixture, host));
-    const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
-    _fixture.root0.push(root);
-    await act(
-      async () =>
-        await root.rerender(
-          <StrictMode>
-            <ScientMarkdownFileSurface
-              environmentId={environmentId}
-              cwd="/workspace"
-              relativePath={relativePath}
-              threadRef={threadRef}
-              persistence={persistence}
-              resolvedTheme="light"
-              onOpenFile={onOpenFile}
-            />
-          </StrictMode>,
-        ),
+    // File navigation goes through onOpenFile, independent of the router.
+    const root = resources.use(
+      await render(
+        <StrictMode>
+          <ScientMarkdownFileSurface
+            environmentId={environmentId}
+            cwd="/workspace"
+            relativePath={relativePath}
+            threadRef={threadRef}
+            persistence={persistence}
+            resolvedTheme="light"
+            onOpenFile={onOpenFile}
+          />
+        </StrictMode>,
+        { router: false },
+      ),
     );
-    return { host, onOpenFile, root };
+    return { onOpenFile, root };
   }
 
-  function attachedAnchor(_fixture: _Fixture): HTMLAnchorElement {
+  function attachedAnchor(resources: AsyncDisposableStack): HTMLAnchorElement {
     const anchor = document.createElement("a");
-    document.body.append(_ownDOM(_fixture, anchor));
+    document.body.append(anchor);
+    resources.defer(() => anchor.remove());
     return anchor;
   }
 
-  function openLink(target: string, anchor: HTMLElement): Promise<void> | void {
-    const callback = mocks.workspaceProps?.onOpenLink as
-      | ((target: string, anchor: HTMLElement) => Promise<void> | void)
-      | undefined;
-    expect(callback).toBeTypeOf("function");
-    return callback?.(target, anchor);
-  }
-
-  function openWikiLink(target: string, anchor: HTMLElement): void {
-    const callback = mocks.workspaceProps?.onOpenWikiLink as
-      | ((target: string, anchor: HTMLElement) => void)
-      | undefined;
-    expect(callback).toBeTypeOf("function");
-    callback?.(target, anchor);
-  }
-
-  function localHeadingOpened(): void {
-    const callback = mocks.workspaceProps?.onLocalHeadingOpened as (() => void) | undefined;
-    expect(callback).toBeTypeOf("function");
-    callback?.();
+  function openLink(target: string, anchor: HTMLElement) {
+    return mocks.workspaceProps!.onOpenLink(target, anchor);
   }
 
   it("opens an exactly verified workspace file and preserves binary and symlink targets", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using resources = new AsyncDisposableStack();
+    setup(resources);
 
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
+    const { onOpenFile } = await mount(resources);
+    const anchor = attachedAnchor(resources);
     mocks.listDirectory
       .mockResolvedValueOnce(
         success({ kind: "file", name: "guide.pdf", relativePath: "guide.pdf" }),
@@ -273,7 +242,7 @@ describe("ScientMarkdownFileSurface", () => {
       input: { cwd: "/workspace", relativeDirectory: "", view: "with-internals" },
     });
 
-    openWikiLink("Methods/Protocol#setup", anchor);
+    mocks.workspaceProps!.onOpenWikiLink("Methods/Protocol#setup", anchor);
     await vi.waitFor(() =>
       expect(onOpenFile).toHaveBeenLastCalledWith("notes/Methods/Protocol.md"),
     );
@@ -289,12 +258,11 @@ describe("ScientMarkdownFileSurface", () => {
   });
 
   it("repairs a link to a missing location the way a chat link is repaired", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using resources = new AsyncDisposableStack();
+    setup(resources);
 
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
+    const { onOpenFile } = await mount(resources);
+    const anchor = attachedAnchor(resources);
     mocks.listDirectory.mockResolvedValue(success());
     const answer = (value: unknown) => ({ _tag: "Success" as const, value });
 
@@ -341,12 +309,11 @@ describe("ScientMarkdownFileSurface", () => {
   });
 
   it("opens a home-relative link where the environment says its home folder is", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using resources = new AsyncDisposableStack();
+    setup(resources);
 
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
+    const { onOpenFile } = await mount(resources);
+    const anchor = attachedAnchor(resources);
     mocks.resolveFileLink.mockResolvedValueOnce({
       _tag: "Success",
       value: { _tag: "literal", path: "/home/ada/notes/today.md" },
@@ -366,13 +333,12 @@ describe("ScientMarkdownFileSurface", () => {
   });
 
   it("asks about a workspace folder named ~ as that folder, not as the home folder", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using resources = new AsyncDisposableStack();
+    setup(resources);
 
     // From notes/current.md, `../~/guide.md` is the workspace location ~/guide.md.
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
+    const { onOpenFile } = await mount(resources);
+    const anchor = attachedAnchor(resources);
     mocks.listDirectory.mockResolvedValue(success());
 
     openLink("../~/guide.md", anchor);
@@ -394,84 +360,58 @@ describe("ScientMarkdownFileSurface", () => {
         missingPath: "/workspace/notes/guide.md",
       },
     };
-    const name = "a missing workspace link";
-    const target = "guide.md";
-
     it.each([
       {
-        caseTitle: `never acts for ${name} after the editor is gone`,
-        run: async (_fixture: _Fixture) => {
-          const pending = deferred<typeof recovered>();
-          mocks.listDirectory.mockResolvedValue(success());
-          mocks.resolveFileLink.mockReturnValue(pending.promise);
-          const { onOpenFile, root } = await mount(_fixture);
-
-          const opening = openLink(target, attachedAnchor(_fixture));
-          await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
-          await act(async () => await root.unmount());
-          _fixture.root0.splice(_fixture.root0.indexOf(root), 1);
-          pending.resolve(recovered);
-          await opening;
-          expect(onOpenFile).not.toHaveBeenCalled();
-          expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-        },
+        caseTitle: "never acts for a missing workspace link after the editor is gone",
+        action: "unmount",
       },
       {
-        caseTitle: `never acts for ${name} once its link has left the document`,
-        run: async (_fixture: _Fixture) => {
-          const pending = deferred<typeof recovered>();
-          mocks.listDirectory.mockResolvedValue(success());
-          mocks.resolveFileLink.mockReturnValue(pending.promise);
-          const { onOpenFile } = await mount(_fixture);
-          const anchor = attachedAnchor(_fixture);
-
-          const opening = openLink(target, anchor);
-          await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
-          anchor.remove();
-          pending.resolve(recovered);
-          await opening;
-          expect(onOpenFile).not.toHaveBeenCalled();
-          expect(mocks.anchoredAdd).not.toHaveBeenCalled();
-        },
+        caseTitle: "never acts for a missing workspace link once its link has left the document",
+        action: "detach",
       },
       {
-        caseTitle: `never lets ${name} override a newer click`,
-        run: async (_fixture: _Fixture) => {
-          const pending = deferred<typeof recovered>();
-          mocks.listDirectory.mockResolvedValue(success());
-          mocks.resolveFileLink.mockReturnValueOnce(pending.promise);
-          const { onOpenFile } = await mount(_fixture);
-          const anchor = attachedAnchor(_fixture);
-
-          const opening = openLink(target, anchor);
-          await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
-          // The reader clicks another link, which opens at once.
-          openLink("/outside.md", anchor);
-          expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("/outside.md");
-          pending.resolve(recovered);
-          await opening;
-          expect(onOpenFile).toHaveBeenCalledOnce();
-        },
+        caseTitle: "never lets a missing workspace link override a newer click",
+        action: "replace",
       },
-    ])("$caseTitle", async ({ run }) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      return await run(_fixture);
+    ] as const)("$caseTitle", async ({ action }) => {
+      await using resources = new AsyncDisposableStack();
+      setup(resources);
+      const pending = Promise.withResolvers<typeof recovered>();
+      mocks.listDirectory.mockResolvedValue(success());
+      if (action === "replace") mocks.resolveFileLink.mockReturnValueOnce(pending.promise);
+      else mocks.resolveFileLink.mockReturnValue(pending.promise);
+      const { onOpenFile, root } = await mount(resources);
+      const anchor = attachedAnchor(resources);
+      const opening = openLink("guide.md", anchor);
+      await vi.waitFor(() => expect(mocks.resolveFileLink).toHaveBeenCalledOnce());
+
+      if (action === "unmount") await root.unmount();
+      else if (action === "detach") anchor.remove();
+      else {
+        openLink("/outside.md", anchor);
+        expect(onOpenFile).toHaveBeenCalledExactlyOnceWith("/outside.md");
+      }
+
+      pending.resolve(recovered);
+      await opening;
+      if (action === "replace") expect(onOpenFile).toHaveBeenCalledOnce();
+      else {
+        expect(onOpenFile).not.toHaveBeenCalled();
+        expect(mocks.anchoredAdd).not.toHaveBeenCalled();
+      }
     });
   });
 
   it("keeps only the latest overlapping navigation request", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using resources = new AsyncDisposableStack();
+    setup(resources);
 
-    const first = deferred<ReturnType<typeof success>>();
-    const second = deferred<ReturnType<typeof success>>();
+    const first = Promise.withResolvers<ReturnType<typeof success>>();
+    const second = Promise.withResolvers<ReturnType<typeof success>>();
     mocks.listDirectory.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-    const { onOpenFile } = await mount(_fixture);
-    const firstAnchor = attachedAnchor(_fixture);
-    const secondAnchor = attachedAnchor(_fixture);
+    const { onOpenFile } = await mount(resources);
+    const firstAnchor = attachedAnchor(resources);
+    const secondAnchor = attachedAnchor(resources);
 
     const opening = openLink("first.md", firstAnchor);
     openLink("second.md", secondAnchor);
@@ -485,17 +425,16 @@ describe("ScientMarkdownFileSurface", () => {
   });
 
   it("cancels a pending file open when a same-document heading opens", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
+    await using resources = new AsyncDisposableStack();
+    setup(resources);
 
-    const pending = deferred<ReturnType<typeof success>>();
+    const pending = Promise.withResolvers<ReturnType<typeof success>>();
     mocks.listDirectory.mockReturnValue(pending.promise);
-    const { onOpenFile } = await mount(_fixture);
-    const anchor = attachedAnchor(_fixture);
+    const { onOpenFile } = await mount(resources);
+    const anchor = attachedAnchor(resources);
 
     const opening = openLink("other.md", anchor);
-    localHeadingOpened();
+    mocks.workspaceProps!.onLocalHeadingOpened();
     pending.resolve(success({ kind: "file", name: "other.md", relativePath: "notes/other.md" }));
     await opening;
 
@@ -503,34 +442,3 @@ describe("ScientMarkdownFileSurface", () => {
     expect(mocks.anchoredAdd).not.toHaveBeenCalled();
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    _ownedDOM: [] as Node[],
-
-    stack,
-    cleanup,
-    root0: [] as Screen[],
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;
-
-function _ownDOM<T extends Node>(_fixture: _Fixture, node: T): T {
-  _fixture._ownedDOM.push(node);
-  _fixture.stack.defer(() => {
-    node.parentNode?.removeChild(node);
-  });
-  return node;
-}
-function _clearOwnedDOM(_fixture: _Fixture) {
-  for (const node of _fixture._ownedDOM.splice(0)) node.parentNode?.removeChild(node);
-}

@@ -1281,16 +1281,23 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         assert.equal(terminal.failure?.class, "provider_error");
         assert.equal(terminal.failure?.code, expectedCode);
         assert.equal(terminal.failure?.httpStatus, status);
-        // A sign-in failure the agent names marks the selected model's account for Reconnect.
-        const invalidated = yield* h
-          .takeUntil((event) => event.type === "authentication.invalidated")
-          .pipe(
-            Effect.map((event) =>
-              event.type === "authentication.invalidated" ? event.account : undefined,
-            ),
-            Effect.orElseSucceed(() => undefined),
-          );
-        assert.equal(invalidated, signedOutAccount);
+        // A later model change passes through the same inbox after all turn-end account events.
+        peer.state.model = { provider: "test", id: "after-failure" };
+        yield* peer.emit([{ type: "model_changed" }]);
+        yield* h.takeUntil(
+          (event) =>
+            event.type === "provider_session.updated" &&
+            event.providerSession.model === "test/after-failure",
+        );
+        const invalidated = h.recorded.filter(
+          (event) => event.type === "authentication.invalidated",
+        );
+        assert.deepEqual(
+          invalidated.map((event) => event.account),
+          signedOutAccount === undefined ? [] : [signedOutAccount],
+        );
+        for (const event of invalidated)
+          assert.isAbove(h.recorded.indexOf(event), h.recorded.indexOf(terminal));
       }),
     ),
   );
@@ -1308,7 +1315,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         const verified = yield* h.takeUntil((event) => event.type === "authentication.verified");
         assert.deepEqual(verified, {
           type: "authentication.verified",
-          driver: verified.driver,
+          driver: scientAgentTarget.driverKind,
           account: "test",
         });
         const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
@@ -1577,8 +1584,8 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           assert.deepEqual(h.retries[0]?.retry, { attempt: 1, maxAttempts: 2, retryDelayMs: 100 });
         if ("error" in scenario) {
           const failure = h.terminal[0]?.failure;
-          assert.include(failure?.message ?? "", scenario.error);
-          if (scenario.name !== "auth-401") assert.equal(failure?.message, scenario.error);
+          if (scenario.name === "auth-401") assert.include(failure?.message ?? "", scenario.error);
+          else assert.equal(failure?.message, scenario.error);
           assert.equal(
             failure?.class,
             scenario.name === "retry-exhausted" ? "usage_limit" : "provider_error",
@@ -3792,10 +3799,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           ])
             assert.equal(encoded.includes(secret), false);
           yield* h.peer.finish();
-          assert.equal(
-            (yield* h.takeUntil((event) => event.type === "turn.terminal")).type,
-            "turn.terminal",
-          );
+          yield* h.takeUntil((event) => event.type === "turn.terminal");
         }),
       ),
   );
@@ -4118,33 +4122,30 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
               event.type === "provider_turn.updated" &&
               event.providerTurn.tokenUsage?.usedTokens === 65,
           );
-          assert.isTrue(usage.type === "provider_turn.updated");
-          if (usage.type === "provider_turn.updated")
-            assert.include(usage.providerTurn.tokenUsage, {
-              maxTokens: 200_000,
-              inputTokens: 60,
-              cachedInputTokens: 20,
-              outputTokens: 5,
-            });
+          if (usage.type !== "provider_turn.updated")
+            return yield* Effect.die("Missing turn usage");
+          assert.include(usage.providerTurn.tokenUsage, {
+            maxTokens: 200_000,
+            inputTokens: 60,
+            cachedInputTokens: 20,
+            outputTokens: 5,
+          });
           yield* peer.finish();
           yield* h.takeUntil((event) => event.type === "turn.terminal");
           const thread = h.recorded.findLast((event) => event.type === "provider_thread.updated");
-          assert.isTrue(thread?.type === "provider_thread.updated");
-          if (thread?.type === "provider_thread.updated")
-            assert.deepEqual(thread.providerThread.contextUsage?.cost, {
-              amount: 1.25,
-              currency: "USD",
-            });
+          assert.deepEqual(thread?.providerThread.contextUsage?.cost, {
+            amount: 1.25,
+            currency: "USD",
+          });
           cost = 1.5;
           yield* peer.emit([
             { type: "cache_warming_end", usage: { input: 1000, cost: { total: 0.25 } } },
           ]);
-          const warmed = yield* h.takeUntil(
+          yield* h.takeUntil(
             (event) =>
               event.type === "provider_thread.updated" &&
               event.providerThread.contextUsage?.cost?.amount === 1.5,
           );
-          assert.isTrue(warmed.type === "provider_thread.updated");
           assert.isFalse(peer.state.frames.some((frame) => frame.type === "set_cache_warming"));
           assert.equal(h.recorded.filter((event) => event.type === "turn.terminal").length, 1);
         }),
@@ -4184,8 +4185,8 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
           stopped({ tier: "short", touchedAt: stoppedAt - 60_000, ttlMs: 300_000 }),
         ]);
         const marked = yield* h.takeUntil(recorded);
-        assert.isTrue(marked.type === "provider_thread.updated");
-        if (marked.type !== "provider_thread.updated") return;
+        if (marked.type !== "provider_thread.updated")
+          return yield* Effect.die("Missing cache warming update");
         assert.isTrue(marked.sessionScoped);
         // Delivery was delayed; persistence must retain the agent's earlier stop time.
         assert.deepEqual(marked.providerThread.promptCacheWarmingStopped, {
@@ -4341,14 +4342,13 @@ it.layer(TestLayer)("OMP shared desktop presentation", (it) => {
         yield* peer.finish();
         yield* h.takeUntil((event) => event.type === "turn.terminal");
         yield* peer.emit([{ type: "auto_retry_end", success: true, attempt: 2 }]);
-        const recovered = yield* h.takeUntil(
+        yield* h.takeUntil(
           (event) =>
             event.type === "turn_item.updated" &&
             event.turnItem.type === "error" &&
             event.turnItem.retry?.attempt === 2 &&
             event.turnItem.status === "completed",
         );
-        assert.isTrue(recovered.type === "turn_item.updated");
         const items = h.recorded.flatMap((event) =>
           event.type === "turn_item.updated" ? [event.turnItem] : [],
         );

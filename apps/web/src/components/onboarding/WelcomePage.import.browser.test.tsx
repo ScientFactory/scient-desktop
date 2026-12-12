@@ -2,6 +2,8 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthRelayReadScope,
+  AuthRelayWriteScope,
   AuthTerminalOperateScope,
   EnvironmentId,
   ProjectId,
@@ -53,15 +55,6 @@ const state = vi.hoisted(() => ({
   closeTerminal: vi.fn(),
 }));
 
-// SCIENT-FORK:START — the phone section exists only once Scient's phone app ships; test it as shipped.
-vi.mock(import("@t3tools/shared/scientDesktopIdentity"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    SCIENT_DESKTOP_IDENTITY: { ...actual.SCIENT_DESKTOP_IDENTITY, mobileAppEnabled: true },
-  };
-});
-// SCIENT-FORK:END
 vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
@@ -386,6 +379,27 @@ function setup() {
   localStorage.removeItem(welcomeImportSelectionKey(primaryId));
   return now;
 }
+
+// SCIENT-FORK:START — exercise the shipped download prompt with the Welcome session fixture.
+it("offers Scient on the phone only when the user can share this computer", async () => {
+  using _now = setup();
+  state.cloud = true;
+  const scopes = [AuthOrchestrationOperateScope, AuthRelayReadScope];
+  appAtomRegistry.set(sessionAtom(primaryId), AsyncResult.success(session(scopes)));
+  await using _screen = await mountWelcome({ findProjects: false });
+  expect(pageText()).not.toContain("Use Scient on your phone");
+
+  await act(async () => {
+    appAtomRegistry.set(
+      sessionAtom(primaryId),
+      AsyncResult.success(session([...scopes, AuthRelayWriteScope])),
+    );
+  });
+  expect(pageText()).toContain("Use Scient on your phone");
+  await click("Set up");
+  expect(pageText()).toContain("Scan with your phone to get the app.");
+});
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — usage access is on by default, so only clearing the usage box saves an answer.
 it("reads no agent history until Find my projects is pressed and leaves usage access on", async () => {

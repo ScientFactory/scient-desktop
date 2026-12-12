@@ -4,11 +4,6 @@ import { userMessageLanguage } from "./UserMessageLanguage.ts";
 
 it("identifies prose without treating pasted code or links as the message language", () => {
   expect(
-    userMessageLanguage(
-      "Please analyze these results and explain the differences between the groups.",
-    ).messageLanguage,
-  ).toBe("en");
-  expect(
     userMessageLanguage("אני רוצה לבדוק את תוצאות המחקר ולהכין גרף של הנתונים").messageLanguage,
   ).toBe("he");
   expect(
@@ -50,11 +45,11 @@ it("counts substantial mixed prose while leaving incidental foreign identifiers 
 it("returns only bounded language categories", () => {
   const source = "Please analyze these results and explain the differences between the groups.";
   const properties = userMessageLanguage(source);
-  expect(Object.keys(properties).sort()).toEqual([
-    "messageLanguage",
-    "messageLanguageVersion",
-    "messageLanguages",
-  ]);
+  expect(properties).toStrictEqual({
+    messageLanguage: "en",
+    messageLanguages: ["en"],
+    messageLanguageVersion: 1,
+  });
   expect(JSON.stringify(properties)).not.toContain(source);
   expect(userMessageLanguage(undefined)).toEqual({
     messageLanguage: "unknown",

@@ -839,6 +839,13 @@ describe("Scient analytics contract", () => {
   });
 
   describe("built-in browser", () => {
+    const tabEvents = [
+      "browser.page.loaded",
+      "browser.tab.closed",
+      "browser.page.blocked",
+      "browser.download.finished",
+      "browser.site.viewed",
+    ];
     const groups = [
       "open",
       "navigate",
@@ -920,13 +927,7 @@ describe("Scient analytics contract", () => {
         openedFor: "secret words",
         profile: "/Users/someone/profile",
       };
-      for (const name of [
-        "browser.page.loaded",
-        "browser.tab.closed",
-        "browser.page.blocked",
-        "browser.download.finished",
-        "browser.site.viewed",
-      ]) {
+      for (const name of tabEvents) {
         const event = normalizeInheritedEvent(name, hostile, context)!;
         expect(JSON.stringify(event.properties), name).not.toMatch(/secret|someone|private/iu);
       }
@@ -994,13 +995,7 @@ describe("Scient analytics contract", () => {
           block: name,
           outcome: name,
         };
-        for (const event of [
-          "browser.page.loaded",
-          "browser.tab.closed",
-          "browser.page.blocked",
-          "browser.download.finished",
-          "browser.site.viewed",
-        ]) {
+        for (const event of tabEvents) {
           const properties = normalizeInheritedEvent(event, tabFields, context)!.properties;
           expect(JSON.stringify(properties), `${event} ${name}`).not.toContain(name);
         }

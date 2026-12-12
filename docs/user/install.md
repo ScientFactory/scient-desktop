@@ -15,6 +15,15 @@ public build from the official Scient release.
 | Windows             | [x64 installer](https://scientfactory.com/api/download/windowsX64) |
 | Linux               | [x64 AppImage](https://scientfactory.com/api/download/linuxX64)    |
 
+## Get the mobile app
+
+On your computer, open **Settings → About → Mobile app**. Choose **iPhone and iPad**
+or **Android**, then scan the QR code with your phone or tablet. You can also open
+[Scient for mobile](https://scientfactory.com/mobile/) on your device.
+
+If you see **Use Scient on your phone** on the Welcome page, choose **Set up**
+for the download code and instructions for connecting to this computer.
+
 ## First launch
 
 ### macOS

@@ -209,20 +209,24 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
     ),
   );
 
+  const expectDetailsSiblings = (xml: string) => {
+    expect(xml).toContain("Overview");
+    expect(xml).toContain("First body");
+    expect(xml).toContain("Findings");
+    expect(xml).toContain("Second body");
+  };
+
   it.live("keeps both contiguous raw HTML details siblings in the Word file", () =>
     withConverter(({ converter, directory }) =>
       Effect.gen(function* () {
         const { docx } = yield* convertTo(converter, directory, "details-siblings", {
           bundle: makeBundle({
             markdown:
-              "<details><summary>First</summary><p>First body</p></details>\n<details><summary>Second</summary><p>Second body</p></details>",
+              "<details><summary>Overview</summary><p>First body</p></details>\n<details><summary>Findings</summary><p>Second body</p></details>",
           }),
         });
         const xml = docx.text("word/document.xml");
-        expect(xml).toContain("First body");
-        expect(xml).toContain("Second body");
-        expect(xml).toContain("First");
-        expect(xml).toContain("Second");
+        expectDetailsSiblings(xml);
         expect(xml).not.toContain("&lt;details");
       }),
     ),
@@ -234,8 +238,8 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
         const { docx } = yield* convertTo(converter, directory, "details-mixed-siblings", {
           bundle: makeBundle({
             markdown: [
-              "<details><summary>First</summary><p>First body</p></details>",
-              "<details><summary>Second</summary><p>Second body</p>",
+              "<details><summary>Overview</summary><p>First body</p></details>",
+              "<details><summary>Findings</summary><p>Second body</p>",
               "",
               "Continuation",
               "",
@@ -244,10 +248,8 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
           }),
         });
         const xml = docx.text("word/document.xml");
-        expect(xml).toContain("First body");
-        expect(xml).toContain("Second body");
+        expectDetailsSiblings(xml);
         expect(xml).toContain("Continuation");
-        expect(xml).toContain("Second");
       }),
     ),
   );
@@ -258,13 +260,11 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
         const { docx } = yield* convertTo(converter, directory, "details-close-next-open", {
           bundle: makeBundle({
             markdown:
-              "<details><summary>First</summary>\n\nFirst body\n\n</details>\n<details><summary>Second</summary><p>Second body</p></details>",
+              "<details><summary>Overview</summary>\n\nFirst body\n\n</details>\n<details><summary>Findings</summary><p>Second body</p></details>",
           }),
         });
         const xml = docx.text("word/document.xml");
-        expect(xml).toContain("First body");
-        expect(xml).toContain("Second body");
-        expect(xml).toContain("Second");
+        expectDetailsSiblings(xml);
       }),
     ),
   );
@@ -747,9 +747,10 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
           new RegExp(`<w:r>(?:(?!</w:r>)[\\s\\S])*?<w:t[^>]*>${text}</w:t>`, "u").exec(
             document,
           )?.[0] ?? "";
-        expect(runOf("big")).toContain("Scient14pt");
-        expect(runOf("big")).toMatch(/<w:b\s*\/>/u);
-        expect(runOf("big")).toMatch(/<w:u w:val="single"\s*\/>/u);
+        const big = runOf("big");
+        expect(big).toContain("Scient14pt");
+        expect(big).toMatch(/<w:b\s*\/>/u);
+        expect(big).toMatch(/<w:u w:val="single"\s*\/>/u);
         expect(runOf("2")).toMatch(/<w:vertAlign w:val="subscript"\s*\/>/u);
         expect(runOf("3")).toMatch(/<w:vertAlign w:val="superscript"\s*\/>/u);
         expect(runOf("Smith")).toMatch(/<w:smallCaps\s*\/>/u);

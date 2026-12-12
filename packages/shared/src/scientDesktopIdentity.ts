@@ -30,7 +30,7 @@ export const SCIENT_DESKTOP_IDENTITY = {
   cloudApiUrl: "https://cloud.scientfactory.com",
   // Sync, share links and continuing elsewhere stay hidden until that service is deployed.
   scientCloudLive: false as boolean,
-  // The Scient phone app is not published yet; nothing offers it until it is.
+  // Controls mobile client management and activity publishing. Downloads are independent.
   mobileAppEnabled: false as boolean,
   autoUpdateEnabled: true,
   // SCIENT-FORK:START — Upstream T3 added two project-creation capabilities in

@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, expect, it } from "@effect/vitest";
 import {
+  type AccountId,
   AccountsError,
   type AccountsSnapshot,
   BrowserProfileId,
@@ -102,6 +103,15 @@ const hourly = {
   interactionMode: "default" as const,
 };
 
+const taskPin = (accountId: AccountId, scheduledTaskId = hourly.id) => ({
+  scheduledTaskId,
+  accountId,
+  profileId: BrowserProfileId.make("default"),
+  environmentId: "env-here",
+  username: "synthetic-user",
+  projectId,
+});
+
 it.effect("a run its pinned sign-in blocks sends nothing and keeps the task's schedule", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
@@ -173,14 +183,7 @@ const savedPin = (
       // Signed in just now: the run's look is fresh.
       yield* service.recordCheck(accountId, { state: "signed-in" });
       yield* service.setControls({ target: { type: "account", accountId }, access: "allowed" });
-      yield* service.updateTaskPin(taskId, () => ({
-        scheduledTaskId: taskId,
-        accountId,
-        profileId: BrowserProfileId.make("default"),
-        environmentId: "env-here",
-        username: "synthetic-user",
-        projectId,
-      }));
+      yield* service.updateTaskPin(taskId, () => taskPin(accountId, taskId));
       return accountId;
     }),
   );
@@ -218,12 +221,7 @@ it.effect("a run that goes through settles the wait an earlier signed-out run le
     yield* accounts.setControls({ target: { type: "account", accountId }, access: "allowed" });
     yield* accounts.recordCheck(accountId, { state: "signed-in" });
     yield* accounts.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
+      ...taskPin(accountId),
       waiting: "2026-11-01T06:00:00.000Z",
     }));
     yield* Effect.gen(function* () {
@@ -243,14 +241,7 @@ it.effect("the real gate refuses a run whose pinned sign-in was removed", () =>
     const sent = yield* Ref.make(0);
     const { service: accounts } = yield* makeHarness();
     const { accountId } = yield* accounts.save(website());
-    yield* accounts.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
-    }));
+    yield* accounts.updateTaskPin(hourly.id, () => taskPin(accountId));
     // regression: removing the row hid its pin, so the task ran unpinned.
     yield* accounts.remove(accountId);
     const gate = realGate(accounts);
@@ -270,14 +261,7 @@ it.effect("a check that fails or dies stops the run with its reason, never lets 
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
     const { service: real } = yield* makeHarness();
     const { accountId } = yield* real.save(website());
-    yield* real.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
-    }));
+    yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
     const broken = [
       Effect.fail(new AccountsError({ reason: "unavailable", message: "Store read failed." })),
       Effect.die(new Error("Snapshot defect.")),
@@ -384,14 +368,7 @@ it.effect("a run away from its site waits, then runs once when this computer rea
     const { accountId } = yield* real.save(website());
     yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
     yield* real.recordCheck(accountId, { state: "signed-in" });
-    yield* real.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
-    }));
+    yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
     const browser = returningBrowser();
     yield* TestClock.adjust("1 hour");
     const sent = yield* Ref.make(0);
@@ -423,9 +400,10 @@ it.effect("a run away from its site waits, then runs once when this computer rea
       yield* Queue.take(ran);
       assert.equal(yield* Ref.get(sent), 1);
       // The run that answered the wait settled it: no later sign-in replays it again.
-      expect((yield* real.taskPins)[0]).toMatchObject({ last: "worked" });
-      expect((yield* real.taskPins)[0]?.waiting).toBeUndefined();
-      expect((yield* real.taskPins)[0]?.waitingFor).toBeUndefined();
+      const [pin] = yield* real.taskPins;
+      expect(pin).toMatchObject({ last: "worked" });
+      expect(pin?.waiting).toBeUndefined();
+      expect(pin?.waitingFor).toBeUndefined();
       expect((yield* real.snapshot).needsYou ?? []).toEqual([]);
     }).pipe(
       Effect.provideService(AccountsService, accounts),
@@ -443,14 +421,7 @@ it.effect("a replay that finds the site out of reach again keeps its wait and as
     const { accountId } = yield* real.save(website());
     yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
     yield* real.recordCheck(accountId, { state: "signed-in" });
-    yield* real.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
-    }));
+    yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
     yield* TestClock.adjust("1 hour");
     const sent = yield* Ref.make(0);
     const counts = { looks: 0, writes: 0, replays: 0 };
@@ -572,14 +543,7 @@ it.effect("a signed-out wait asks once; a sign-in its replay found gone again as
     const { service: real } = yield* makeHarness();
     const { accountId } = yield* real.save(website());
     yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
-    yield* real.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
-    }));
+    yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
     // The person signed out of it here: every run is signed out without a visit.
     const accounts = AccountsService.of({
       ...real,
@@ -623,11 +587,12 @@ it.effect("a signed-out wait asks once; a sign-in its replay found gone again as
       );
       yield* service.runNow({ id: hourly.id });
       expect(yield* needs).toEqual([signInNeed]);
-      expect((yield* real.taskPins)[0]).toMatchObject({
+      const [pin] = yield* real.taskPins;
+      expect(pin).toMatchObject({
         waiting: "2026-11-01T08:00:00.000Z",
         waitingFor: "sign-in",
       });
-      expect((yield* real.taskPins)[0]?.replayedFor).toBeUndefined();
+      expect(pin?.replayedFor).toBeUndefined();
       // Once: dismissed, the new wait's later runs leave it dismissed.
       yield* real.clearNeedsYou(signInNeed);
       yield* service.runNow({ id: hourly.id });
@@ -646,12 +611,7 @@ it.effect(
       yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
       yield* real.recordCheck(accountId, { state: "signed-out" });
       yield* real.updateTaskPin(hourly.id, () => ({
-        scheduledTaskId: hourly.id,
-        accountId,
-        profileId: BrowserProfileId.make("default"),
-        environmentId: "env-here",
-        username: "synthetic-user",
-        projectId,
+        ...taskPin(accountId),
         last: "signed-out",
         waiting: "2026-11-01T07:00:00.000Z",
         waitingFor: "sign-in",
@@ -780,14 +740,7 @@ it.effect.each(["listed", "in its gate"] as const)(
       const { accountId } = yield* real.save(website());
       yield* real.setControls({ target: { type: "account", accountId }, access: "allowed" });
       yield* real.recordCheck(accountId, { state: "signed-in" });
-      yield* real.updateTaskPin(hourly.id, () => ({
-        scheduledTaskId: hourly.id,
-        accountId,
-        profileId: BrowserProfileId.make("default"),
-        environmentId: "env-here",
-        username: "synthetic-user",
-        projectId,
-      }));
+      yield* real.updateTaskPin(hourly.id, () => taskPin(accountId));
       const browser = returningBrowser();
       yield* TestClock.adjust("1 hour");
       const waiting = { waiting: "2026-11-01T08:00:00.000Z", waitingFor: "computer" };
@@ -848,11 +801,12 @@ it.effect.each(["listed", "in its gate"] as const)(
         assert.equal(yield* Ref.get(sent), 0);
         // The wait and its sign-in are back as they were, the claim undone. Paused before its
         // gate, the gate never ran: it records no verdict and looks at no site for a paused task.
-        expect((yield* real.taskPins)[0]).toMatchObject({
+        const [pin] = yield* real.taskPins;
+        expect(pin).toMatchObject({
           ...waiting,
           last: pauseAt === "listed" ? "unreachable" : "worked",
         });
-        expect((yield* real.taskPins)[0]?.replayedFor).toBeUndefined();
+        expect(pin?.replayedFor).toBeUndefined();
         yield* service.setEnabled({ id: hourly.id, enabled: true });
         yield* Queue.take(delivered);
         expect(yield* Queue.take(outcomes)).toBe("ran");
@@ -885,12 +839,7 @@ it.effect(
       yield* real.recordCheck(accountId, { state: "signed-in" });
       const waiting = { waiting: "2026-11-01T06:30:00.000Z", waitingFor: "computer" } as const;
       yield* real.updateTaskPin(hourly.id, () => ({
-        scheduledTaskId: hourly.id,
-        accountId,
-        profileId: BrowserProfileId.make("default"),
-        environmentId: "env-here",
-        username: "synthetic-user",
-        projectId,
+        ...taskPin(accountId),
         ...waiting,
       }));
       /** The person's Pause, made once, as the gate reads Accounts. */
@@ -949,12 +898,7 @@ it.effect("a deleted task's pin and its Needs you go on the next resume pass", (
     const { accountId } = yield* real.save(website());
     const gone = ScheduledTaskId.make("task:gone");
     yield* real.updateTaskPin(gone, () => ({
-      scheduledTaskId: gone,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
+      ...taskPin(accountId, gone),
       waiting: "2026-11-01T06:00:00.000Z",
       waitingFor: "computer",
     }));
@@ -1001,12 +945,8 @@ it.effect("a run refused as someone else leaves no wait, so no sign-in replays i
     yield* accounts.recordCheck(accountId, { state: "signed-in" });
     // It waited for a sign-in; the row now signs in as another person.
     yield* accounts.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
+      ...taskPin(accountId),
       username: "someone-else",
-      projectId,
       waiting: "2026-11-01T06:00:00.000Z",
       waitingFor: "sign-in",
     }));
@@ -1015,8 +955,9 @@ it.effect("a run refused as someone else leaves no wait, so no sign-in replays i
       yield* service.upsert(hourly);
       yield* service.runNow({ id: hourly.id });
       assert.equal(yield* Ref.get(sent), 0);
-      expect((yield* accounts.taskPins)[0]).toMatchObject({ last: "not-allowed" });
-      expect((yield* accounts.taskPins)[0]?.waiting).toBeUndefined();
+      const [pin] = yield* accounts.taskPins;
+      expect(pin).toMatchObject({ last: "not-allowed" });
+      expect(pin?.waiting).toBeUndefined();
     }).pipe(Effect.provide(scheduler(realGate(accounts), sent)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1250,14 +1191,7 @@ it.effect(
       const storage = memoryStore();
       const first = yield* makeHarness({ storage });
       const { accountId } = yield* first.service.save(website());
-      yield* first.service.updateTaskPin(hourly.id, () => ({
-        scheduledTaskId: hourly.id,
-        accountId,
-        profileId: BrowserProfileId.make("default"),
-        environmentId: "env-here",
-        username: "synthetic-user",
-        projectId,
-      }));
+      yield* first.service.updateTaskPin(hourly.id, () => taskPin(accountId));
       // The shapes an earlier build wrote: no username, and `waiting: true`.
       const sealed = storage.blobs.get("accounts-state")!;
       const text = new TextDecoder().decode(
@@ -1368,13 +1302,7 @@ it.effect("a verdict reached on one pin is never written onto the pin that repla
   Effect.gen(function* () {
     const { service: real } = yield* makeHarness();
     const { accountId } = yield* real.save(website());
-    const pinned = {
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      username: "synthetic-user",
-      projectId,
-    };
+    const pinned = taskPin(accountId);
     // Pinned to a sign-in on another computer: the gate refuses it.
     yield* real.updateTaskPin(hourly.id, () => ({ ...pinned, environmentId: "env-elsewhere" }));
     let repinned = false;
@@ -1387,10 +1315,7 @@ it.effect("a verdict reached on one pin is never written onto the pin that repla
             ? Effect.void
             : Effect.suspend(() => {
                 repinned = true;
-                return real.updateTaskPin(hourly.id, () => ({
-                  ...pinned,
-                  environmentId: "env-here",
-                }));
+                return real.updateTaskPin(hourly.id, () => pinned);
               }),
         ),
       ),
@@ -1402,8 +1327,9 @@ it.effect("a verdict reached on one pin is never written onto the pin that repla
       yield* gate.beforeRun({ id: hourly.id, projectId, threadId: null, title: hourly.title }),
     ).toContain("changed during");
     // regression: the replacement took the old pin's "not allowed" as its own last run.
-    expect((yield* real.taskPins)[0]).toMatchObject({ environmentId: "env-here" });
-    expect((yield* real.taskPins)[0]?.last).toBeUndefined();
+    const [pin] = yield* real.taskPins;
+    expect(pin).toMatchObject({ environmentId: "env-here" });
+    expect(pin?.last).toBeUndefined();
   }).pipe(Effect.scoped),
 );
 
@@ -1413,14 +1339,7 @@ it.effect("a pinned task can't be turned into a webhook task", () =>
     const sent = yield* Ref.make(0);
     const { service: accounts } = yield* makeHarness();
     const { accountId } = yield* accounts.save(website());
-    yield* accounts.updateTaskPin(hourly.id, () => ({
-      scheduledTaskId: hourly.id,
-      accountId,
-      profileId: BrowserProfileId.make("default"),
-      environmentId: "env-here",
-      username: "synthetic-user",
-      projectId,
-    }));
+    yield* accounts.updateTaskPin(hourly.id, () => taskPin(accountId));
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       yield* service.upsert(hourly);
@@ -1460,14 +1379,7 @@ it.effect("a trigger edit waits for a pin of the same task, then sees it", () =>
           Effect.gen(function* () {
             yield* Deferred.succeed(holding, undefined);
             yield* Deferred.await(release);
-            yield* accounts.updateTaskPin(hourly.id, () => ({
-              scheduledTaskId: hourly.id,
-              accountId,
-              profileId: BrowserProfileId.make("default"),
-              environmentId: "env-here",
-              username: "synthetic-user",
-              projectId,
-            }));
+            yield* accounts.updateTaskPin(hourly.id, () => taskPin(accountId));
           }),
         )
         .pipe(Effect.forkChild);

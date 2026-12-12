@@ -1,4 +1,4 @@
-import { render as _fixtureRender, type Screen } from "../../../test/render";
+import { render } from "../../../test/render";
 import "../../index.css";
 
 import {
@@ -12,26 +12,11 @@ import { page, userEvent } from "vitest/browser";
 
 import { ModelConnectionEditor } from "./ModelConnectionEditor";
 
-async function _cleanupFixture0(_fixture: _Fixture) {
-  await _fixture.root0?.unmount();
-  _fixture.host?.remove();
-  _fixture.root0 = undefined;
-  _fixture.host = undefined;
-}
-
 const droid = ProviderInstanceId.make("droid");
 
 it("adds a local endpoint model: its required limits are visible and submit", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
   const onSave = vi.fn(async (_input: CustomModelSaveInput) => {});
-  _fixture.host = document.createElement("div");
-  document.body.append(_fixture.host);
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(null, { container: _fixture.host, router: false }),
-  );
-  await _fixture.root0.rerender(
+  await using _screen = await render(
     <ModelConnectionEditor
       settings={{ revision: 4, connections: [] }}
       target={{}}
@@ -40,6 +25,8 @@ it("adds a local endpoint model: its required limits are visible and submit", as
       onSave={onSave}
       onClose={() => {}}
     />,
+    // The editor saves through onSave without routing.
+    { router: false },
   );
 
   await userEvent.selectOptions(
@@ -73,22 +60,3 @@ it("adds a local endpoint model: its required limits are visible and submit", as
     instanceIds: [droid],
   });
 });
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    host: undefined! as HTMLDivElement | undefined,
-    stack,
-    cleanup,
-    root0: undefined! as Screen | undefined,
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;
