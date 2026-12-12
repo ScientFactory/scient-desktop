@@ -1,3 +1,4 @@
+import { useListState, useRememberListPage } from "./extensionHistory";
 import { PluginContents } from "./PluginContents";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -7,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { useContext, useState } from "react";
+import { useContext } from "react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { Button } from "../../components/ui/button";
@@ -26,7 +27,6 @@ import {
   SECTION_TITLE_LINK_CLASS,
   SectionTitleChevron,
   useExtensionsEnvironment,
-  useRememberListPage,
 } from "./ExtensionsPage";
 import { ExtensionGrid, ExtensionRow } from "./ExtensionRow";
 import {
@@ -89,7 +89,11 @@ function StoreList({
   const lock = useActionLock(
     JSON.stringify(["store-source", ...providers.map((provider) => provider.instanceId)]),
   );
-  const [more, setMore] = useState<Readonly<Record<string, readonly string[]>>>({});
+  const [more, setMore] = useListState<Readonly<Record<string, readonly string[]>>>(
+    preview ? "shelf-" + providers[0]?.instanceId : "store",
+    {},
+    query,
+  );
   // Codex omits installed entries in preview responses. A search still uses the
   // compact shelf layout, but needs the same matches as the full store.
   const searching = query.trim() !== "";
@@ -296,7 +300,7 @@ function Store({ instanceId }: { readonly instanceId: string }) {
   const gt = useGT();
   const { providers } = useExtensionsEnvironment();
   const provider = providers.find((item) => item.instanceId === instanceId);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useListState("search", "");
   const query = useDebouncedValue(search.trim(), 300);
   const { environmentId } = useExtensionsEnvironment();
   const registry = useContext(RegistryContext);

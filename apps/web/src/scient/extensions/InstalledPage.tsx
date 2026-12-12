@@ -1,3 +1,4 @@
+import { useListState, useRememberListPage } from "./extensionHistory";
 import type {
   McpServerConfig,
   ProviderInstanceId,
@@ -36,7 +37,6 @@ import {
   SectionShowAllToggle,
   MutedLine,
   useExtensionsEnvironment,
-  useRememberListPage,
 } from "./ExtensionsPage";
 import { ExtensionRow, ExtensionTable } from "./ExtensionRow";
 import {
@@ -167,7 +167,7 @@ function YoursTable({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useListState("expanded", false);
   const [edited, setEdited] = useState<{
     readonly name: string;
     readonly server: McpServerConfig;
@@ -440,7 +440,7 @@ function Installed({ kind }: { readonly kind: ExtensionKind | undefined }) {
   useRememberListPage(gt`Installed`);
   const { environmentId, inventory, inventoryError, providers, providerInventory, canWrite } =
     useExtensionsEnvironment();
-  const [worksWith, setWorksWith] = useState<ProviderInstanceId | null>(null);
+  const [worksWith, setWorksWith] = useListState<ProviderInstanceId | null>("worksWith", null);
   // The agents this person has; ones Scient merely knows about are not worth filtering by.
   const options = worksWithOptions(inventory?.providerSupport ?? [], providers).filter((option) =>
     providers.some(

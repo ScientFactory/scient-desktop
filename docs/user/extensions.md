@@ -26,8 +26,9 @@ extensions.
 - **Installed** lists what this environment already has, grouped by who manages
   it.
 
-Select a service, plugin or app to open its page. Its back link returns to the list you opened it
-from.
+Select a service, plugin or app to open its page. Use the back link to return to
+the same place in the list, with your search, filters and expanded results intact.
+In **Installed**, choose **Show all** to see more than the first 24 items in **Yours**.
 
 To give your agents access to your messages, see [Link WhatsApp as a device](./whatsapp.md).
 
