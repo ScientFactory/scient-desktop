@@ -5,6 +5,7 @@ import type {
   ServerProviderMcpServer,
   ServerProviderPlugin,
 } from "@t3tools/contracts";
+import { codexPicks } from "./StorePicks.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import { storeCategories } from "@t3tools/contracts";
@@ -135,6 +136,32 @@ function lookup(index: Index, id: string) {
   // Resolve its native id only if the same remote listing still owns it.
   const item = index.get(id.slice(id.indexOf(":", "codex:".length) + 1));
   return item && remoteKey(item) === id ? item : undefined;
+}
+
+// Resolve the short list through the existing index. No second full catalog or
+// whole-directory sort on each keystroke. Picks and the remainder share a cursor.
+function* browsePlugins(index: Index, featured: ReadonlySet<string>, preview: boolean) {
+  const promoted = new Set<CachedPlugin>();
+  for (const [name, remoteId] of codexPicks) {
+    const id = name + "@openai-curated-remote";
+    const item = lookup(index, "codex:" + remoteId + ":" + id);
+    if (
+      !item ||
+      item.marketplace !== "openai-curated-remote" ||
+      item.plugin.remotePluginId !== remoteId ||
+      item.disabledReason ||
+      (preview && item.installed)
+    )
+      continue;
+    promoted.add(item);
+  }
+  yield* promoted;
+  for (const item of index.values()) {
+    if (promoted.has(item)) continue;
+    if (preview && (item.installed || item.disabledReason || !featured.has(item.plugin.id)))
+      continue;
+    yield item;
+  }
 }
 
 const encodeKey = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -610,10 +637,12 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         const limit = Math.min(input.limit ?? 30, 50);
         const page: CachedPlugin[] = [];
         let total = 0;
-        for (const item of current.index.values()) {
+        const listings = query
+          ? current.index.values()
+          : browsePlugins(current.index, current.featured, input.preview === true);
+        for (const item of listings) {
           const { plugin } = item;
-          if (input.preview && (item.installed || (!query && !current.featured.has(plugin.id))))
-            continue;
+          if (input.preview && item.installed) continue;
           if (
             input.category &&
             !shown(storeCategories(plugin.name, plugin.interface?.category ?? undefined)).some(

@@ -1198,10 +1198,12 @@ contents to provider snapshots. Store and detail routes are
 `/settings/extensions/item/store/<instanceId>/<entryId>`.
 
 Each Codex instance owns one server-side `plugin/list` cache, refreshed after
-one hour of use or on Refresh. The verified catalog is about 8,115 entries and
-23 MB; only filtered pages cross the client boundary. Home previews contain
-featured and installed entries, or search matches, with curated duplicates
-removed before fetching icons. The full store page remains complete. An API
+one hour of use or on Refresh. Only filtered pages cross the client boundary.
+The home preview starts with available, uninstalled picks from the OpenAI
+directory and fills remaining places with Codex's featured listings. Picks
+match both the native and remote IDs. The full store leads with those picks
+including installed ones, then keeps the rest in provider order. Text searches
+skip curation. An API
 key or other non-ChatGPT account receives a sign-in explanation instead.
 Account changes invalidate the catalog and pending app sign-ins. A partial
 marketplace response is refused rather than cached as complete.

@@ -45,3 +45,18 @@ export function prioritizeStorePicks<T extends { readonly entry: ProviderStoreEn
   };
   rows.sort((a, b) => rank(a) - rank(b));
 }
+
+// OpenAI can list multiple plugins with one name. Pin the remote listing as
+// well as the native ID so an unrelated publisher never inherits its spot.
+export const codexPicks = [
+  ["life-sciences-literature", "Plugin_3d180245a1a881918476af7b5061e1e4"],
+  ["data-analytics", "Plugin_fc9843a6fb34819195d6c7802398a8a7"],
+  ["zotero", "Plugin_a572ec6bf27481919ce6fa6e5651eb7b"],
+  ["scite", "plugin_asdk_app_6952b3a3f1e881918951582d59483c78"],
+  ["canva", "plugin_connector_68df33b1a2d081918778431a9cfca8ba"],
+  ["life-sciences-databases", "Plugin_054ff933a434819187c4f95db80afc7f"],
+  ["ngs-analysis-workbench", "Plugin_32edf73dc4f48191980d50e2cad2b3e4"],
+  ["granola", "plugin_asdk_app_697761cab6f48191b5ed345919a3ce8b"],
+  ["notion", "plugin_asdk_app_69c18c28f1188191bf5b8445c4ab0a2e"],
+  ["figma", "plugin_connector_68df038e0ba48191908c8434991bbac2"],
+] as const;

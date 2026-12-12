@@ -45,6 +45,7 @@ const plugin = (id: string, overrides: Partial<Plugin> = {}): Plugin => ({
 function clientFixture(plugins: ReadonlyArray<Plugin>) {
   const state = {
     plugins,
+    marketplace: "remote",
     account: {
       type: "chatgpt",
       email: "test@example.com",
@@ -90,7 +91,7 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
           case "plugin/list":
             return Effect.succeed({
               featuredPluginIds: ["featured", "notion"],
-              marketplaces: [{ name: "remote", plugins: state.plugins }],
+              marketplaces: [{ name: state.marketplace, plugins: state.plugins }],
               marketplaceLoadErrors: state.incomplete
                 ? [{ marketplacePath: "/bad", message: "bad" }]
                 : [],
@@ -165,6 +166,52 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
   return { client, calls, state, notify };
 }
 describe("Codex provider store", () => {
+  it.effect(
+    "pins exact remote picks ahead of featured rows and pages the complete directory once",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const id = "zotero@openai-curated-remote";
+          const remotePluginId = "Plugin_a572ec6bf27481919ce6fa6e5651eb7b";
+          const fixture = clientFixture([
+            plugin("featured"),
+            plugin(id, { remotePluginId: "other" }),
+            plugin("scite@openai-curated-remote", {
+              remotePluginId: "plugin_asdk_app_6952b3a3f1e881918951582d59483c78",
+              availability: "DISABLED_BY_ADMIN",
+            }),
+            plugin(id, { remotePluginId }),
+          ]);
+          fixture.state.marketplace = "openai-curated-remote";
+          const store = yield* makeCodexProviderStore(
+            () => Effect.succeed(fixture.client),
+            () => Effect.undefined,
+          );
+          const picked = "codex:" + remotePluginId + ":" + id;
+          const ids = (page: { entries: readonly { id: string }[] }) =>
+            page.entries.map((x) => x.id);
+          expect(ids(yield* store.search({ preview: true }))).toEqual([picked, "featured"]);
+          const first = yield* store.search({ limit: 1 });
+          expect(ids(first)).toEqual([picked]);
+          expect(ids(yield* store.search({ cursor: first.nextCursor! }))).toEqual([
+            "featured",
+            "codex:other:" + id,
+            "scite@openai-curated-remote",
+          ]);
+          expect(ids(yield* store.search({ query: "zotero" }))).toEqual([
+            "codex:other:" + id,
+            picked,
+          ]);
+          fixture.state.installed.add(id);
+          fixture.state.installedRemoteId = remotePluginId;
+          yield* TestClock.adjust("31 seconds");
+          expect(ids(yield* store.search({ preview: true }))).toEqual(["featured"]);
+          expect((yield* store.search({})).entries[0]).toMatchObject({ id, installed: true });
+          expect(fixture.calls.some((c) => c.method === "plugin/read")).toBe(false);
+        }),
+      ),
+  );
+
   it.effect("pages and searches a large store through the last featured and installed rows", () =>
     Effect.scoped(
       Effect.gen(function* () {
