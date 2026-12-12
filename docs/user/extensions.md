@@ -258,8 +258,9 @@ items include all known projects in the selected environment, even projects you 
 not opened recently. The list reports when inventory is still being checked or could
 not be fully read.
 **Uninstall** and **Sign in** appear only where that agent allows Scient to do
-them. A section shows six items at first; use **Show all** in its header to see
-the rest.
+them. When a plugin needs you to sign in, look for **Sign in** beside its server
+on the plugin page or in **Installed**.
+If the agent leaves out which plugin owns a server, use the server row in **Installed**.
 
 ## Plugins for Claude and Scient Agent
 

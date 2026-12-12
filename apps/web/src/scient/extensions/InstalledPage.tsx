@@ -116,7 +116,7 @@ function agentRows(
     for (const server of group.mcpServers) {
       const ofPlugin =
         Boolean(server.pluginId) || server.scope === "plugin" || server.name.startsWith("plugin:");
-      // A plugin's server that waits for a sign-in keeps its row: the plugin's page has no such action.
+      // Keep sign-in reachable even when the plugin cannot identify its live server.
       const needsRow = server.canStartSignIn === true || server.status === "needs-auth";
       if (
         (ofPlugin && !needsRow) ||
