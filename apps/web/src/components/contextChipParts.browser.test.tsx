@@ -1,19 +1,9 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { FileChip } from "./contextChipParts";
-
-vi.mock(import("~/assets/assetUrls"), async (original) => ({
-  ...(await original()),
-  // SCIENT-FORK: Scient's asset URL state carries a refresh callback.
-  useAssetUrlState: (environmentId: EnvironmentId | null) =>
-    environmentId === null
-      ? { _tag: "Loading" as const, refresh: () => {} }
-      : { _tag: "Failure" as const, refresh: () => {} },
-}));
 
 describe("FileChip", () => {
   it("names a file where it sits in the text, without a thumbnail or its size", async () => {
