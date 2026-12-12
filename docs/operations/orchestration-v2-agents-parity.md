@@ -66,7 +66,7 @@ stream step so a chunk cannot apply a later transfer before tracking earlier row
 ## Executed evidence
 
 Evidence files are in
-`/Users/yaacov/REPOs/ScientFactory/reviews/orchestration-v2-alignment-20261003/`.
+`ScientFactory/reviews/orchestration-v2-alignment-20261003/`.
 All checks used the root Vite Plus configuration and one serialized worker.
 
 - `workflow-counts-tests-round2.txt`: 26 selected producer/codec/mapper/UI/routing

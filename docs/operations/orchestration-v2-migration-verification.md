@@ -4,7 +4,7 @@ Historical record; implementation paths and checks describe its dated snapshot, 
 
 ## Status: preservation verified; final cutover qualification pending
 
-Worktree: `/Users/yaacov/REPOs/ScientFactory-worktrees/scient-t3-sync-ca7df394ed-20261003`.
+Worktree: `scient-t3-sync-ca7df394ed-20261003`.
 Branch: `codex/t3-sync-ca7df394ed-20261003`.
 
 The original preservation fixes, 69-test/nine-file report and zero-native-run JSON result below describe the migration verifier's historical snapshot in the integration worktree. They are retained as historical evidence, not a declaration that the complete V2 cutover is ready. Native V2 held-run admission and production startup qualification have since been added by the integration owner, with the later checkpoints below. The literal upstream merge is complete at `b8fbae4ffa84414b02461cf42a0afa4b10a03fcc`, retaining `ca7df394ed8151fa77f856beefa90bc60a785d60` as its upstream parent. The separate owned-main catchup to `33ab8e307afbabda3e155c439d89bc788148d379` is committed at `794ff29ed2120ac2d2ee13f30488e68b17402cb7`. Final immutable review identity and manual gates are tracked in the alignment receipt.

@@ -14,13 +14,13 @@ Investigation snapshot: 2026-08-28
 ## Scope and confidence boundary
 
 This report is about the active product repository:
-`/Users/yaacov/REPOs/ScientFactory/scient-desktop`. It was inspected at
+`scient-desktop`. It was inspected at
 `main` / `aa23f1d3b96f6904dcc1a114cc33415fa267315a`, with no pre-existing
 tracked changes; the upstream policy files, source tree, tests, Git history,
 PR metadata, and third-party notices were reviewed. The only new untracked
 output from this investigation is `docs/reports/`.
 
-The aggregate `/Users/yaacov/REPOs/ScientFactory` folder also contains a
+The aggregate `ScientFactory` folder also contains a
 separate `Scient` repository, `scient-agent`, website/company material, and
 other worktrees. Those are not silently folded into the desktop product
 ledger. The separate `Scient` checkout was dirty and is preserved as-is; its

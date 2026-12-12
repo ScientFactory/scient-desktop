@@ -13,7 +13,7 @@ Date: 2026-08-17
 - Initial merge commit: `7fe7233891ce481656f63de9de39cf6c6eea866c`
 - Late-advancement merge commit: `c875a80de2739c5aac4a8a2906892ace88aaa7d6`
 - Worktree:
-  `/Users/yaacov/REPOs/ScientFactory-worktrees/scient-desktop-next-t3-sync-cd096b9ad5-20260817`
+  `scient-desktop-next-t3-sync-cd096b9ad5-20260817`
 - Branch: `agent/t3-sync-cd096b9ad5-20260817`
 
 The initial merge has the owned Scient commit as its first parent and

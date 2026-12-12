@@ -1,15 +1,4 @@
-<!--
-⚠️ READ BEFORE OPENING ⚠️
-
-We are not actively accepting contributions right now.
-
-You can still open a PR, but please do so knowing there is a high chance
-we may close it without merging it, or never review it.
-
-- Small, focused PRs are strongly preferred. Bug fixes are most likely to be merged.
-- New features will most likely just annoy us.
-- 1,000+ line PRs with a bunch of new features will probably get you banned from the repo.
--->
+<!-- Read CONTRIBUTING.md. One problem per PR, with a conventional-commit title. -->
 
 ## What Changed
 
@@ -27,7 +16,7 @@ Documentation impact:
 
 ## Platforms
 
-<!-- Expected behavior on each, the checks that ran there, and what is still unproven.
+<!-- Fill every row.
      Lead with any difference between platforms. "Unaffected" needs its reason. -->
 
 | Platform | Expected behavior | Checks run | Unproven |
@@ -38,31 +27,24 @@ Documentation impact:
 
 ## Verification
 
-<!-- Commands run and their results, and what did not run and why. -->
+<!-- Focused checks, `vp run check:changed`, results and gaps. For fixes, show how you detected the bug and verified the correction. -->
 
 ## UI Changes
 
-<!-- Before/after screenshots of every changed screen, light and dark, checked against the
-     UI checklist (docs/internals/10_web-ui.md#ui-checklist). Add a short video for motion or
-     interaction. Delete this section if the PR changes no UI. -->
+<!-- Omit for non-UI work. Follow AGENTS.md#ui-changes. Attach light and dark before/after
+     screenshots (after only for new screens, none for wording only) and a short video for
+     motion or interaction. Record human visual review or the owner's PR-specific exception
+     before merge. -->
 
 ## Review
 
-<!-- One tier, then its result and any skipped reviewer:
+<!-- Code review tier, result and any skipped reviewer. UI review is separate.
      None — docs, or UI appearance or copy with no logic change
-     Light Codex — one pass of correctness findings, each verified, then one recheck of the fixes
-     Codex high and a live test — data, migrations, security, release or alignment; the changed
-     behavior run in a built app with synthetic state; then one recheck of the fixes
-     Example: Review: Light Codex — 2 findings, 1 fixed, 1 rejected (reason); recheck clean -->
+     Light Codex — independent correctness review for ordinary code changes
+     Codex high and a live test — data, migrations, security, release or alignment.
+     Get independent review and exercise the changed behavior in a built app with synthetic state.
+     Verify findings, recheck fixes and repeat review as the remaining risk warrants. -->
 
 Review:
-
-## Checklist
-
-- [ ] This PR is small and focused
-- [ ] I explained what changed and why
-- [ ] Focused tests and typecheck pass on this head
-- [ ] UI: before/after screenshots, light and dark, checked against the UI checklist (or no UI change)
-- [ ] Every link a reader can follow that this PR adds was fetched and works
 
 Model/harness:

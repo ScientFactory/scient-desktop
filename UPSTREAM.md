@@ -1448,6 +1448,10 @@ updater, mobile publication and release controls remain.
 
 ## Receiving T3 updates
 
+Scient owns [contribution policy](CONTRIBUTING.md). Keep T3’s
+`.agents/skills/contribution-triage/` out of the fork. It uses T3’s live rules
+and exemptions to decide which pull requests to close.
+
 The local alignment through `1ab2dfb5` is documented in the
 [2026-09-17 review](docs/internals/2026-09-17-upstream-sync-dd9528a9.md). It adds the rich-text
 composer default, multi-model thread creation in separate worktrees, automatic storage cleanup,
@@ -1482,9 +1486,9 @@ The canonical procedure and stop conditions live in the
    OTLP, cloud/relay, service/updater/signing/publication, and workflow guards.
 5. Resolve conflicts consciously, audit auto-merged overlaps, and document any
    changed Scient-owned seam. Keep feature work out of the merge.
-6. Verify cross-client and persisted-state compatibility, run the focused and
-   complete gates, and test user-facing behavior in an isolated candidate app.
-   Then use a reviewed draft pull request.
+6. Open a draft PR to start CI. Verify cross-client and persisted-state
+   compatibility, check affected seams and test user-facing behavior in an
+   isolated candidate app. Cover gaps in CI locally and get independent review.
 7. Advance `integrationBase` only when the exact upstream ancestry is actually
    present in owned history and the resulting owned head has passed its gate.
 
