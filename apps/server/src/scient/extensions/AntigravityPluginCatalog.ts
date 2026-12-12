@@ -12,7 +12,7 @@ import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
+import { readBoundedBody } from "./MarketplaceBody.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { extensionIconData } from "./ExtensionIconData.ts";
 
@@ -339,21 +339,6 @@ function catalogPlugin(
     },
   };
 }
-
-/** Reads at most `limit` bytes of a body; a longer body fails rather than truncating. */
-const readBoundedBody = <E>(stream: Stream.Stream<Uint8Array, E>, limit: number) =>
-  stream.pipe(
-    Stream.runFoldEffect(
-      () => ({ chunks: [] as Uint8Array[], bytes: 0 }),
-      (state, chunk) => {
-        if (state.bytes + chunk.length > limit) return Effect.fail("too-large" as const);
-        state.chunks.push(chunk);
-        state.bytes += chunk.length;
-        return Effect.succeed(state);
-      },
-    ),
-    Effect.map((state) => Buffer.concat(state.chunks)),
-  );
 
 /** One GET of a fixed gstatic address: no redirects followed, no credentials sent. */
 export const getGstatic = (http: HttpClient.HttpClient, url: string, accept: string) =>
