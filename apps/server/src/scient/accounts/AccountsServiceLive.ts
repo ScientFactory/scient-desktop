@@ -556,6 +556,7 @@ const widensInto = (from: BrowserProfileRecord, into: BrowserProfileRecord) => {
       (projectId) => grantIn(into, projectId) > grantIn(from, projectId),
     ) ||
     (into.scriptSignIn && !from.scriptSignIn) ||
+    (into.verificationCheckbox && !from.verificationCheckbox) ||
     (into.sharedWith ?? []).some(
       ({ environmentId }) =>
         !(from.sharedWith ?? []).some((shared) => shared.environmentId === environmentId),
@@ -591,6 +592,7 @@ const profileBinding = ({
   scope,
   allowedProjects,
   scriptSignIn,
+  verificationCheckbox,
   retired,
   removed,
   generation,
@@ -602,6 +604,7 @@ const profileBinding = ({
     scope,
     allowedProjects ?? [],
     scriptSignIn,
+    verificationCheckbox ?? false,
     retired ?? null,
     removed ?? null,
     generation ?? 0,
@@ -1386,6 +1389,7 @@ export const layer = Layer.effect(
           findAccount(entry.accountId)?.values.token === version ? [entry] : [],
         ),
         accountsProtocol: ACCOUNTS_PROTOCOL,
+        supportsVerificationCheckbox: true,
       } satisfies AccountsSnapshot;
     });
     const publish = Effect.fn("AccountsService.publish")(function* (invalidateKeys = true) {
@@ -2039,6 +2043,14 @@ export const layer = Layer.effect(
       const controls = targetControls(input.target);
       if (!controls) return yield* missing();
       if (
+        input.verificationCheckbox !== undefined &&
+        (!("profileId" in controls) ||
+          controls.received !== undefined ||
+          controls.retired ||
+          controls.removed)
+      )
+        return yield* fail("denied", "Only a local browser profile can give this permission.");
+      if (
         input.target.type === "account" &&
         input.updatedAt !== undefined &&
         findAccount(input.target.accountId)?.summary.updatedAt !== input.updatedAt
@@ -2061,6 +2073,9 @@ export const layer = Layer.effect(
           ? {
               ...next,
               ...(input.scriptSignIn === undefined ? {} : { scriptSignIn: input.scriptSignIn }),
+              ...(input.verificationCheckbox === undefined
+                ? {}
+                : { verificationCheckbox: input.verificationCheckbox }),
             }
           : {
               ...next,
@@ -5740,7 +5755,7 @@ export const layer = Layer.effect(
                 ? (yield* agentRow(input.target.accountId, version, by)).summary.controls
                 : yield* agentProfile(input.target.profileId, version, by);
             // Checked against the controls as they are now: an agent never loosens what binds it.
-            if (!tightensOnly(controls, input))
+            if (input.verificationCheckbox !== undefined || !tightensOnly(controls, input))
               return yield* fail(
                 "denied",
                 "An agent can only tighten controls; the person turns them on for agents.",

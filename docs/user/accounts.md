@@ -129,6 +129,12 @@ refresh button brings in new ones later. Each profile's row says how many sites 
 open it to see them, each with its agent access and status, **Imported** until Scient sees it
 working.
 
+In **Settings → Accounts & secrets → Browser profiles**, open a profile’s **…** menu to turn on
+**Let agents click verification checkboxes**. It’s off by default. This tells agents they may click
+a simple verification checkbox once in a visible tab they control, where the site and agent allow
+it. You still handle human-only checks, puzzles and repeat requests. The setting doesn’t apply to
+private sign-in tabs, scheduled tasks or background paper downloads.
+
 On Windows, Chrome and Edge keep their sign-ins from other apps, so Scient asks the browser itself
 to hand them over. The first import walks you through turning on **Allow remote debugging for this
 browser instance** at `chrome://inspect/#remote-debugging` (`edge://inspect/#remote-debugging` in

@@ -268,3 +268,67 @@ it.effect("keeps a pairing only by a row the agent may use", () =>
     );
   }),
 );
+
+it.effect("reports checkbox consent only for a visible agent tab in the approved profile", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const target = { type: "profile" as const, profileId: workId };
+    const url = "https://example.org/article";
+    const visible = {
+      ...status,
+      url,
+      visible: true,
+      accountsNote: "Profile selected.",
+      control: { owner: "agent" as const, ownedByCaller: true, generation: 1 },
+      tabs: [
+        {
+          tabId: "tab-current",
+          url,
+          profileId: workId,
+          owner: "agent" as const,
+          ownedByCaller: true,
+          visible: true,
+        },
+      ],
+    };
+    const read = (overrides: Partial<PreviewAutomationStatus> = {}, unattended = false) =>
+      filterPreviewProfiles({ ...scope, unattended }, { ...visible, ...overrides }).pipe(
+        Effect.provideService(AccountsService, service),
+      );
+    expect((yield* read()).accountsNote).toBe("Profile selected.");
+    yield* service.setControls({ target, verificationCheckbox: true });
+    const record = (yield* service.snapshot).profiles.find((row) => row.profileId === workId);
+    expect(record?.verificationCheckbox).toBe(true);
+    expect((yield* read()).accountsNote).toContain("Profile selected.");
+    expect((yield* read()).accountsNote).toContain("verification checkbox");
+    const desktop = { tabId: "tab-current", url, profileId: workId };
+    for (const result of [
+      yield* read({ tabs: [desktop] }),
+      yield* read({ tabs: [{ ...visible.tabs[0]!, ownedByCaller: false }] }),
+      yield* read({ tabs: [{ ...visible.tabs[0]!, visible: false }] }),
+      yield* read({ profileWarning: "No desktop profile" }),
+      yield* read({ tabs: [{ ...desktop, owner: "human" }] }),
+      yield* read({ loading: true }),
+      yield* read({ visible: false }),
+      yield* read({}, true),
+      yield* read({ control: { owner: "human", ownedByCaller: false, generation: 1 } }),
+      yield* read({ tabs: [{ ...visible.tabs[0]!, profileId: defaultId }] }),
+    ]) {
+      expect(result.accountsNote).not.toContain("verification checkbox");
+    }
+    yield* service.setControls({ target, verificationCheckbox: false });
+    expect((yield* read()).accountsNote).toBe("Profile selected.");
+    const latest = (yield* service.snapshot).profiles.find((row) => row.profileId === workId)!;
+    expect(
+      (yield* service
+        .agentControls({ target, verificationCheckbox: true }, latest.updatedAt!, {
+          threadId: scope.threadId,
+          projectId: scope.projectId,
+        })
+        .pipe(Effect.flip)).reason,
+    ).toBe("denied");
+    yield* service.setControls({ target, verificationCheckbox: true });
+    yield* service.setAgentAccess(false);
+    expect((yield* read()).accountsNote).toBeUndefined();
+  }).pipe(Effect.scoped),
+);

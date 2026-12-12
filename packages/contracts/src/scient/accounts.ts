@@ -777,6 +777,8 @@ export const BrowserProfileRecord = Schema.Struct({
   scope: GrantScope,
   /** Projects where Ask counts as Allowed, from "Always in this project". */
   allowedProjects: Schema.optional(Schema.Array(ProjectId)),
+  /** The user's consent for a simple verification click in an attended browser session. */
+  verificationCheckbox: Schema.optional(Schema.Boolean),
   /** Agents' scripts may receive this profile's session for a site. */
   scriptSignIn: Schema.Boolean,
   picture: Schema.optional(ProfilePictureDataUri),
@@ -2081,6 +2083,7 @@ export const AccountsSnapshot = Schema.Struct({
   /** What this server can do that an older one can't, so a newer client offers only that. */
   /** What this server's Accounts speaks; absent on a server older than `ACCOUNTS_PROTOCOL_1`. */
   accountsProtocol: Schema.optional(Schema.Int),
+  supportsVerificationCheckbox: Schema.optional(Schema.Boolean),
   /** Sign-ins Scient is running, by tab; no values. Agents can't read these tabs meanwhile. */
   attempts: Schema.optional(Schema.Array(AccountSignInAttempt)),
   /**
@@ -2176,6 +2179,7 @@ export const AccountSetControlsInput = Schema.Struct({
   scope: Schema.optional(GrantScope),
   /** Profiles only. */
   scriptSignIn: Schema.optional(Schema.Boolean),
+  verificationCheckbox: Schema.optional(Schema.Boolean),
 });
 export type AccountSetControlsInput = typeof AccountSetControlsInput.Type;
 

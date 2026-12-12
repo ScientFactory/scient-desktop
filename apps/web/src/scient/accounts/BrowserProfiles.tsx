@@ -1591,6 +1591,20 @@ export function BrowserProfiles({
                 >
                   <T>Share with scripts</T>
                 </MenuCheckboxItem>
+                {snapshot.supportsVerificationCheckbox && !profile.record.received ? (
+                  <MenuCheckboxItem
+                    variant="switch"
+                    checked={profile.record.verificationCheckbox ?? false}
+                    onCheckedChange={(verificationCheckbox) =>
+                      void setControls({
+                        target: { type: "profile", profileId: profile.id },
+                        verificationCheckbox,
+                      })
+                    }
+                  >
+                    <T>Let agents click verification checkboxes</T>
+                  </MenuCheckboxItem>
+                ) : null}
                 {window.desktopBridge?.accounts ? (
                   <MenuItem onClick={() => setViewingSites(profile.id)}>
                     <T>Signed-in sites</T>
