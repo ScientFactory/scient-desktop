@@ -584,6 +584,11 @@
   ],
   "scientMounts": [
     {
+      "path": "apps/server/src/provider/ScientAwareness.ts",
+      "anchor": "scient_account_request",
+      "purpose": "Guide agents to use existing access for the same account and target before asking the user to sign in."
+    },
+    {
       "path": "apps/server/src/scient/extensions/ScientThreadMcpStatusBridge.ts",
       "anchor": "bound in Scient Accounts",
       "purpose": "Name the Accounts entry whose bound plugin key a service refused, in the thread's MCP status."

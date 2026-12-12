@@ -97,6 +97,8 @@ it("keeps skill names in the turn catalog, including when an agent has all tools
       "scient_sources_quote_check",
       "scient_overleaf_status",
       "scient_connector_list",
+      "scient_accounts_list",
+      "scient_account_request",
       "scient_compute_run",
       "watch_pull_request",
     ]) {
