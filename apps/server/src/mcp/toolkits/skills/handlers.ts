@@ -101,6 +101,7 @@ export const listScientSkillsForInvocation = Effect.fn("ScientSkillsToolkit.list
   input: ScientSkillListInput = {},
 ) {
   const skillScope = yield* requireSkillScope();
+  if (skillScope.discovery) skillScope.discovery.lists++;
   const scope = skillScope.catalog ?? { status: "pending" as const };
   if (scope.status === "pending") {
     return {
@@ -180,7 +181,17 @@ export const listScientSkillsForInvocation = Effect.fn("ScientSkillsToolkit.list
 
 export const loadScientSkillForInvocation = Effect.fn("ScientSkillsToolkit.load")(
   function* (input: { readonly name: string }) {
-    const { release, activationScope, invocationPolicy } = yield* resolveAllowedRelease(input.name);
+    const { skillScope } = yield* AgentInvocationContext.AgentInvocationContext;
+    const { release, activationScope, invocationPolicy } = yield* resolveAllowedRelease(
+      input.name,
+    ).pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          if (skillScope?.discovery) skillScope.discovery.failures++;
+        }),
+      ),
+    );
+    skillScope?.discovery?.load(release);
     return {
       skill: summary(release, invocationPolicy, activationScope),
       instructions: release.instructions,

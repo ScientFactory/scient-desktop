@@ -28,6 +28,12 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 // SCIENT-FORK:START — name every model an agent reports, and a turn's main model
 import { reportedModelLabel, turnModelProperties } from "./ScientModelLabels.ts";
+import {
+  skillDiscoveryProperties,
+  type SkillDeliveries,
+  type SkillDelivery,
+  type SkillDiscovery,
+} from "./SkillDiscovery.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
 // SCIENT-FORK:END
 
@@ -269,6 +275,8 @@ interface RequestTurn {
 }
 
 interface RequestEntry {
+  // SCIENT-FORK: skill scopes published or accepted during this run.
+  skills?: SkillDeliveries;
   driver: string | undefined;
   context: ProviderTurnAnalyticsContext | undefined;
   readonly lifecycleObserved: boolean;
@@ -293,6 +301,14 @@ class RequestUsageLedger {
     this.open.set(runId, { driver, context, lifecycleObserved, turns: new Map() });
     evictOldest(this.open);
   }
+
+  // SCIENT-FORK:START
+  observeSkills(runId: RunId, scope: SkillDiscovery, delivery: SkillDelivery) {
+    const entry = this.open.get(runId);
+    if (!entry) return;
+    (entry.skills ??= new Map()).set(scope, delivery);
+  }
+  // SCIENT-FORK:END
 
   add(report: ProviderTurnReport): void {
     const runId = report.context?.runId;
@@ -402,6 +418,8 @@ class RequestUsageLedger {
         startedAt.length === 0
           ? undefined
           : Math.max(0, DateTime.toEpochMillis(report.completedAt) - Math.min(...startedAt)),
+      // SCIENT-FORK: include requests with no loads in the denominator.
+      ...skillDiscoveryProperties(entry.skills),
     });
   }
 }
@@ -413,6 +431,8 @@ function evictOldest(collection: Map<RunId, unknown> | Set<RunId>) {
 }
 
 export class ProviderTurnAnalytics extends Context.Reference<{
+  // SCIENT-FORK: publication exposes tools, acceptance confirms the catalog.
+  readonly observeSkills?: (runId: RunId, scope: SkillDiscovery, delivery: SkillDelivery) => void;
   readonly runStarted: (input: {
     readonly runId: RunId;
     readonly driver: string;
@@ -442,6 +462,8 @@ export const layer = Layer.effect(
           reportedModelLabel(providers, model),
     );
     return {
+      // SCIENT-FORK: scoped counters share this request ledger's lifetime.
+      observeSkills: (runId, scope, delivery) => ledger.observeSkills(runId, scope, delivery),
       runStarted: Effect.fn("ProviderTurnAnalytics.runStarted")((input) =>
         Effect.sync(() => ledger.start(input.runId, input.driver, input.context)),
       ),

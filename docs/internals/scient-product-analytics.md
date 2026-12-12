@@ -211,6 +211,39 @@ opens has no summary, and a start the provider rejects reports
 the run without a summary. Collection is best effort, with no scan or backfill of
 provider history.
 
+**Skill discovery.** The request summary also measures Scient skill use on
+supported providers. `skillInputs` counts observed, accepted skill inputs,
+including steering. The arrays below contain only names from the embedded
+Scient releases. They are unions over the request. No user text, catalog
+digest, search, release key or personal skill name enters these fields.
+
+- `skillCatalog` distinguishes a full list, unchanged list, search pointer,
+  empty scope, selection alone, dropped marker or mixed deliveries.
+  `skillReminder` means at least one full list was accepted. It says nothing
+  about what the model read. `skillPartial` flags incomplete catalogs and
+  `skillCatalogSize` buckets the largest scope, including custom skills.
+- `skillAutomatic` lists eligible automatic built-ins. `skillSelected` lists
+  composer selections, which can include an automatic skill. A successful
+  resolution contributes to `skillSelectedLoaded` or `skillAutoLoaded` according
+  to the selection in that scope. A name can appear in both across inputs.
+- `skillLists`, `skillLoads` and `skillLoadFailures` count calls to the list
+  handler, successful loads and failed resolutions. `skillOtherLoads` counts
+  successes outside the built-in allowlist. `skillBuiltinRepeats` counts
+  successful built-in loads beyond the first for each name in this request.
+  `skillUnconfirmedLoads`, when present, counts successes under a published
+  scope whose input was never acknowledged. They count toward totals only.
+  All counts follow the active credential, which native children may share.
+
+For automatic discovery of a given skill, start with user requests with a
+complete lifecycle, one observed input, a full, complete catalog, no unconfirmed
+loads and no composer selection. Among requests where the skill was eligible,
+measure the fraction with that skill in `skillAutoLoaded`. Include zero-load
+requests. Keep follow-ups, other catalog modes and child requests separate.
+Missing exposure fields mean unknown. The overlapping tool and feature events
+must never be added to these counts. A load alone establishes neither relevance
+nor improvement. Comparing full lists with unchanged lists confounds reminder
+exposure with session history.
+
 Counts cover the main agent. `otherInputTokens` and `otherOutputTokens` are what
 a provider's own ledger recorded beyond it during the turn: Claude's per-process
 `modelUsage` growth, which covers native subagents, compaction, and helper
