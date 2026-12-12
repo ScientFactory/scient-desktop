@@ -12,7 +12,7 @@ import {
   type PaperAsked,
   type PaperQueueSummary,
   type PaperQueueContinueInput,
-  type PreviewAutomationStatus,
+  type PreviewTabId,
   type PaperRequest,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -42,22 +42,20 @@ import { keyedIdentifierLookup } from "../sources/researchKeys.ts";
 import { makeSourceImportAnalytics } from "../../telemetry/SourceImportAnalytics.ts";
 import {
   PAPERS_THREAD,
-  clearHolds,
   fetchOnePaper,
   pausedPublishers,
   releaseHolds,
   type PaperRequester,
 } from "./paperAttempt.ts";
-import { ownsPaperTermsTab } from "./paperFetch.ts";
+import { ownsPublisherTab, publisherProgress, forgetPublisherTab } from "./paperFetch.ts";
 import { paperFileName, type Paper } from "./paperLookup.ts";
 import { pdfNamesPaper, readPdfFacts } from "./pdfCheck.ts";
 
 export type { PaperRequester } from "./paperAttempt.ts";
 
 const QUEUE_FILE = [".scient", "papers", "queue.json"] as const;
-/** After the user acts, a sign-in may take a while to finish: keep trying for ten minutes. */
-const RETRY_GAP = "30 seconds";
-const RETRY_FOR_MS = 10 * 60 * 1000;
+type Need = NonNullable<PaperItem["needed"]>;
+type Publisher = NonNullable<PaperQueueContinueInput["publisher"]>;
 /** The projects with unfinished papers, in the server's state, so a restart finds them. */
 const UNFINISHED_FILE = ["papers", "unfinished.json"] as const;
 const BROWSER_RETRY_GAP = "1 minute";
@@ -97,8 +95,8 @@ interface Queue {
   threadId: ThreadId | undefined;
   items: Map<string, PaperItem>;
   running: boolean;
-  /** Papers waiting on the user are tried again until then, after the user acted. */
-  retryUntil: number;
+  readonly signals: Map<string, Set<string>>;
+  readonly watching: Set<PreviewTabId>;
   /** Counts the user's actions, so an attempt that began before one doesn't undo it. */
   acted: number;
   /** Whoever last acted here: the environment the queue runs in. */
@@ -250,7 +248,8 @@ const load = Effect.fn("Papers.queue.load")(function* (root: string, requester: 
     threadId: stored?.threadId,
     items: new Map((stored?.items ?? []).map((item) => [item.itemId, item])),
     running: false,
-    retryUntil: 0,
+    signals: new Map(),
+    watching: new Set(),
     acted: 0,
     requester,
     requesters: new Map(Object.entries(stored?.requesters ?? {})),
@@ -271,10 +270,26 @@ const isUnreached = (item: PaperItem) =>
 const summary = (queue: Queue, now: number): PaperQueueSummary => {
   const items = [...queue.items.values()];
   const requests = new Map<string, PaperRequest>();
-  for (const { needed } of items) {
-    if (!needed) continue;
-    const key = `${needed.kind}|${needed.site ?? ""}|${needed.profileId ?? ""}`;
-    requests.set(key, { ...needed, count: (requests.get(key)?.count ?? 0) + 1 });
+  for (const { needed, state } of items) {
+    if (state !== "needs-you" || !needed) continue;
+    const key = `${needed.kind}|${needed.accountId ?? ""}|${needed.site ?? ""}|${needed.profileId ?? ""}`;
+    const { tabId, ...request } = needed;
+    const live =
+      tabId &&
+      needed.profileId &&
+      (needed.kind === "check" || needed.kind === "terms") &&
+      ownsPublisherTab(
+        tabId,
+        queue.requester.environmentId,
+        needed.profileId,
+        needed.kind,
+        needed.openUrl,
+      );
+    requests.set(key, {
+      ...request,
+      ...(live ? { tabId } : {}),
+      count: (requests.get(key)?.count ?? 0) + 1,
+    });
   }
   const through = items.findLast((item) => item.state === "saved")?.through;
   return {
@@ -443,6 +458,8 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const acted = queue.acted;
+  const signals = new Set<string>();
+  queue.signals.set(item.itemId, signals);
   // A paper from an older queue file has no record of who asked, so it gets free copies only.
   const requester: PaperRequester = queue.requesters.get(item.itemId) ?? {
     environmentId: queue.requester.environmentId,
@@ -460,6 +477,7 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
     ),
   );
   // The browser going away says nothing about the paper, so it waits for the browser instead.
+  queue.signals.delete(item.itemId);
   const failures = (queue.browserFailures.get(item.itemId) ?? 0) + 1;
   if ("broken" in fetched && failures < MOST_BROWSER_FAILURES) {
     queue.browserFailures.set(item.itemId, failures);
@@ -546,7 +564,11 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
     return;
   }
   // The user acted while this attempt ran: what it asked them for may already be done.
-  if (result.state === "needs-you" && queue.acted !== acted) {
+  if (
+    result.state === "needs-you" &&
+    (queue.acted !== acted || signals.has("claimed") || signals.has(needKey(result.needed)))
+  ) {
+    releaseHolds([result.needed]);
     queue.items.set(itemId, {
       ...known,
       state: "waiting",
@@ -565,13 +587,16 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
   yield* announce(queue);
 });
 
-const wake = (queue: Queue) => {
-  for (const item of queue.items.values())
-    if (item.state === "needs-you" && item.needed?.kind !== "university") {
-      const { message: _, ...rest } = item;
-      queue.items.set(item.itemId, { ...rest, state: "waiting" });
-    }
-};
+const needKey = (need: Need) =>
+  JSON.stringify([
+    need.kind,
+    need.accountId,
+    need.kind === "check" || need.kind === "terms"
+      ? [need.site, need.profileId, need.tabId]
+      : need.kind === "sign-in"
+        ? need.profileId
+        : undefined,
+  ]);
 
 /** Runs until nothing is waiting: publishers side by side, each one at a reader's pace. */
 const work = Effect.fn("Papers.queue.work")(function* (queue: Queue) {
@@ -588,14 +613,7 @@ const work = Effect.fn("Papers.queue.work")(function* (queue: Queue) {
       });
       continue;
     }
-    const stuck = [...queue.items.values()].some(
-      (item) => item.state === "needs-you" && item.needed?.kind !== "university",
-    );
-    if ((yield* Clock.currentTimeMillis) >= queue.retryUntil || !stuck) break;
-    yield* Effect.sleep(RETRY_GAP);
-    releaseHolds([...queue.items.values()].flatMap(({ needed }) => (needed ? [needed] : [])));
-    wake(queue);
-    yield* announce(queue);
+    break;
   }
   queue.running = false;
 });
@@ -681,7 +699,7 @@ export const requestPapers = Effect.fn("Papers.queue.request")(function* (
         before?.threadId !== undefined;
       if (claims) {
         queue.requesters.set(existing.itemId, requester);
-        queue.acted += 1;
+        queue.signals.get(existing.itemId)?.add("claimed");
       }
       if (!joins && !retries) return existing;
       const { needed: _, message: __, ...unanswered } = existing;
@@ -710,18 +728,137 @@ export const requestPapers = Effect.fn("Papers.queue.request")(function* (
   return items;
 });
 
-/**
- * The user signed in, passed a check or connected their university: everything waiting goes on,
- * each paper as its requester, which each attempt decides afresh. A sign-in releases the papers
- * held for that account only.
- */
+/** A completed step wakes only the requests that actually depended on it. */
+const release = Effect.fn("Papers.queue.release")(function* (
+  queue: Queue,
+  keys: ReadonlySet<string>,
+  retryUnreached = false,
+) {
+  for (const signals of queue.signals.values()) for (const key of keys) signals.add(key);
+  let changed = retryUnreached;
+  for (const item of queue.items.values()) {
+    if (item.state !== "needs-you" || !item.needed || !keys.has(needKey(item.needed))) continue;
+    const { message: _, needed, ...rest } = item;
+    releaseHolds([needed]);
+    const publisher = needed.kind === "check" || needed.kind === "terms";
+    const { tabId: _old, ...route } = needed;
+    queue.items.set(item.itemId, {
+      ...rest,
+      state: "waiting",
+      ...(publisher ? { needed: route } : {}),
+    });
+    changed = true;
+  }
+  if (!changed) return;
+  yield* announce(queue);
+  yield* ensureRunning(queue);
+});
+
+const matchesPublisher = (need: Need | undefined, target: Publisher) =>
+  need?.kind === target.kind &&
+  need.site === target.site &&
+  need.profileId === target.profileId &&
+  (target.tabId === undefined || need.tabId === target.tabId);
+
+const watchPublisher = Effect.fn("Papers.queue.watchPublisher")(function* (
+  queue: Queue,
+  target: Publisher,
+  legacyTerms = false,
+) {
+  const item = [...queue.items.values()].find(
+    (item) => item.state === "needs-you" && matchesPublisher(item.needed, target),
+  );
+  if (!item?.needed) return;
+  const environmentId = queue.requester.environmentId;
+  const scope = userRunInvocation(PAPERS_THREAD, environmentId);
+  const owned = (need: Need) =>
+    need.tabId &&
+    ownsPublisherTab(need.tabId, environmentId, target.profileId, target.kind, need.openUrl);
+  let need = item.needed;
+  if (!owned(need)) {
+    // After a restart rebuild this route once and return its new tab to the original press.
+    yield* release(queue, new Set([needKey(need)]));
+    const replacement = yield* waitForPaper(queue.root, item.itemId, "150 seconds");
+    if (
+      replacement?.state !== "needs-you" ||
+      !replacement.needed ||
+      !matchesPublisher(replacement.needed, {
+        kind: target.kind,
+        site: target.site,
+        profileId: target.profileId,
+      }) ||
+      !owned(replacement.needed)
+    )
+      return;
+    need = replacement.needed;
+  }
+  const tabId = need.tabId;
+  if (!tabId) return;
+  const keys = new Set([needKey(need)]);
+  if (legacyTerms) {
+    const broker = yield* PreviewAutomationBroker;
+    yield* broker
+      .invoke({
+        scope,
+        tabId,
+        updateCurrentTab: false,
+        operation: "open",
+        input: { tabId, reuseExistingTab: true, open: true },
+      })
+      .pipe(Effect.ignore);
+  }
+  if (queue.watching.has(tabId)) return tabId;
+  queue.watching.add(tabId);
+  yield* Effect.gen(function* () {
+    const until = (yield* Clock.currentTimeMillis) + 30 * 60_000;
+    while ((yield* Clock.currentTimeMillis) < until) {
+      const progress = yield* publisherProgress(scope, tabId, target.site);
+      if (progress === "gone") {
+        forgetPublisherTab(tabId);
+        yield* announce(queue);
+        return;
+      }
+      if (progress === "ready") {
+        if (!ownsPublisherTab(tabId, environmentId, target.profileId, target.kind, need.openUrl))
+          return;
+        forgetPublisherTab(tabId);
+        const broker = yield* PreviewAutomationBroker;
+        yield* broker
+          .invoke({ scope, tabId, operation: "close", input: {}, updateCurrentTab: false })
+          .pipe(Effect.ignore);
+        for (const other of queues.values()) {
+          if (other.requester.environmentId === environmentId) yield* release(other, keys);
+        }
+        return;
+      }
+      if (
+        ![...queue.items.values()].some(
+          (item) => item.state === "needs-you" && item.needed?.tabId === tabId,
+        )
+      )
+        return;
+      yield* Effect.sleep("5 seconds");
+    }
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        queue.watching.delete(tabId);
+      }),
+    ),
+    Effect.forkDetach,
+  );
+  return tabId;
+});
+
 export const continuePapers = Effect.fn("Papers.queue.continue")(function* (
   root: string,
   requester: PaperRequester,
-  signedIn?: AccountId,
-  terms?: PaperQueueContinueInput["terms"],
-  unreached?: PaperQueueContinueInput["unreached"],
+  options: Omit<PaperQueueContinueInput, "root"> & {
+    signedIn?: ReadonlyArray<{ accountId: AccountId; profileId: string }>;
+    connectedUniversity?: boolean;
+  } = {},
 ) {
+  const { signedIn, terms, unreached, publisher, allowedAccount, connectedUniversity } = options;
   const queue = yield* load(root, requester);
   queue.requester = requester;
   for (const item of queue.items.values())
@@ -737,67 +874,37 @@ export const continuePapers = Effect.fn("Papers.queue.continue")(function* (
       }
     }
   if (unreached === "dismiss") return yield* announce(queue);
-  if (terms) {
-    const broker = yield* PreviewAutomationBroker;
+  if (publisher || terms)
+    return yield* watchPublisher(queue, publisher ?? { kind: "terms", ...terms! }, !publisher);
+  const keys = new Set<string>();
+  if (signedIn) {
+    for (const { accountId, profileId } of signedIn) {
+      keys.add(needKey({ kind: "sign-in", accountId, profileId }));
+      // A queue written by an older version recorded only the account.
+      keys.add(needKey({ kind: "sign-in", accountId }));
+    }
+    if (connectedUniversity) keys.add(needKey({ kind: "university" }));
+  } else if (allowedAccount) {
+    keys.add(needKey({ kind: "access", accountId: allowedAccount }));
+  } else if (!unreached) {
+    // Older clients send only the project root.
+    queue.acted += 1;
+    const legacyChecks = new Set<string>();
     for (const item of queue.items.values()) {
-      const need = item.needed;
-      if (
-        need?.kind !== "terms" ||
-        need.site !== terms.site ||
-        need.profileId !== terms.profileId ||
-        !need.tabId
-      )
-        continue;
-      const target = {
-        scope: userRunInvocation(PAPERS_THREAD, requester.environmentId),
-        tabId: need.tabId,
-        updateCurrentTab: false,
-      };
-      const live = ownsPaperTermsTab(need.tabId, requester.environmentId, terms.profileId)
-        ? yield* broker
-            .invoke<PreviewAutomationStatus>({
-              ...target,
-              operation: "status",
-              input: {},
-            })
-            .pipe(Effect.option)
-        : Option.none();
-      if (Option.isSome(live) && live.value.tabId === need.tabId) {
-        yield* broker
-          .invoke({
-            ...target,
-            operation: "open",
-            input: { tabId: need.tabId, reuseExistingTab: true, open: true },
-          })
-          .pipe(
-            Effect.mapError(
-              () =>
-                new AccountsError({
-                  reason: "unavailable",
-                  message: "The publisher's terms page could not be shown.",
-                }),
-            ),
-          );
-      } else {
-        const { tabId: _, ...withoutTab } = need;
-        queue.items.set(item.itemId, { ...item, needed: withoutTab });
-      }
-      break;
+      if (item.state !== "needs-you" || !item.needed) continue;
+      if (item.needed.kind === "check") legacyChecks.add(needKey(item.needed));
+      else if (!item.needed.tabId) keys.add(needKey(item.needed));
     }
+    // A legacy client opens the link in its own browser before sending this event.
+    if (legacyChecks.size)
+      yield* Effect.sleep("1 minute").pipe(
+        Effect.andThen(release(queue, legacyChecks)),
+        Effect.forkDetach,
+      );
   }
-  clearHolds(signedIn);
-  queue.acted += 1;
-  for (const item of queue.items.values())
-    if (item.state === "needs-you") {
-      const { message: _, ...rest } = item;
-      queue.items.set(item.itemId, { ...rest, state: "waiting" });
-    }
-  queue.retryUntil = (yield* Clock.currentTimeMillis) + RETRY_FOR_MS;
-  yield* announce(queue);
-  yield* ensureRunning(queue);
+  yield* release(queue, keys, unreached === "retry");
 });
 
-/** The projects with unfinished papers, those a restart left on disk included. */
 export const waitingPaperRoots = Effect.fn("Papers.queue.waitingRoots")(function* () {
   // Unfinished, not only waiting on the person: an attempt underway may yet ask for what was done.
   const loaded = [...queues.values()].filter(unfinished).map(({ root }) => root);

@@ -50,6 +50,7 @@ import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import type { ScientRpcObservers } from "../ScientRpcObservers.ts";
+import * as Queue from "effect/Queue";
 import { makeSignInAttempts } from "./agent/signInAttempts.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
 import { checkKey } from "./keyCheck.ts";
@@ -187,7 +188,9 @@ export const makeAccountsRpcHandlers = ({
   ) => Effect.Effect<typeof AccountPaperForSourceResult.Type, AccountsError>;
   readonly papers: {
     readonly request: (input: PaperQueueRequestInput) => Effect.Effect<object, AccountsError>;
-    readonly continue: (input: PaperQueueContinueInput) => Effect.Effect<object, AccountsError>;
+    readonly continue: (
+      input: PaperQueueContinueInput,
+    ) => Effect.Effect<{ readonly tabId?: PreviewTabId }, AccountsError>;
     readonly list: (
       input: PaperQueueInput,
     ) => Effect.Effect<ReadonlyArray<PaperItem>, AccountsError>;
@@ -386,23 +389,33 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsSignInSeen]: (input) =>
       observeEmpty(
         WS_METHODS.accountsSignInSeen,
-        accounts.recordUse(
-          {
-            target: { type: "account", accountId: input.accountId },
-            action: "sign-in",
-            signInOutcome: input.outcome,
-            ...(input.outcome === "password-rejected" && input.explicit
-              ? { lastPage: { refused: true } }
-              : {}),
-            ...(input.outcome === "failed" ? { passwordReturned: true } : {}),
-            outcome: input.outcome === "signed-in" ? "ok" : "error",
-            // The person submitted the saved password on the site themselves.
-            byPerson: true,
-            ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
-          },
-          undefined,
-          true,
-        ),
+        accounts
+          .recordUse(
+            {
+              target: { type: "account", accountId: input.accountId },
+              action: "sign-in",
+              signInOutcome: input.outcome,
+              ...(input.outcome === "password-rejected" && input.explicit
+                ? { lastPage: { refused: true } }
+                : {}),
+              ...(input.outcome === "failed" ? { passwordReturned: true } : {}),
+              outcome: input.outcome === "signed-in" ? "ok" : "error",
+              // The person submitted the saved password on the site themselves.
+              byPerson: true,
+              ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+            },
+            undefined,
+            true,
+          )
+          .pipe(
+            Effect.tap(() =>
+              Effect.gen(function* () {
+                if (input.outcome !== "signed-in") return;
+                const { browserSignIns } = yield* accounts.signInAttempts;
+                if (browserSignIns) yield* Queue.offer(browserSignIns, input.accountId);
+              }),
+            ),
+          ),
       ),
     [WS_METHODS.accountsGoogleSessionsSeen]: (input) =>
       observeEmpty(WS_METHODS.accountsGoogleSessionsSeen, accounts.googleSessionsSeen(input)),
@@ -461,7 +474,7 @@ export const makeAccountsRpcHandlers = ({
         feature("papers.get", "request")(papers.request(input)),
       ),
     [WS_METHODS.accountsPapersContinue]: (input) =>
-      observeEmpty(WS_METHODS.accountsPapersContinue, papers.continue(input)),
+      observe(WS_METHODS.accountsPapersContinue, papers.continue(input)),
     [WS_METHODS.accountsPapersList]: (input) =>
       observe(WS_METHODS.accountsPapersList, papers.list(input)),
     [WS_METHODS.accountsSignInAsPerson]: (input) =>
@@ -804,14 +817,10 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
     check: (input: AccountsCheckInput) =>
       run((environmentId) =>
         checkAccounts(input, environmentId).pipe(
-          Effect.tap(({ checked, verified }) =>
-            verified
-              ? continueWaitingPapers(environmentId, verified)
-              : checked > 0 && !input.glance && !input.verifyUniversity
-                ? continueWaitingPapers(environmentId)
-                : Effect.void,
+          Effect.tap(({ restored, verified }) =>
+            continueWaitingPapers(environmentId, verified ?? restored ?? []),
           ),
-          Effect.map(({ verified: _, ...result }) => result),
+          Effect.map(({ verified: _, restored: _restored, ...result }) => result),
         ),
       ),
     paperForSource: (input: AccountPaperForSourceInput) =>

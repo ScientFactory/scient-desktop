@@ -23,6 +23,7 @@ import {
   speaksUniversityProtocol,
 } from "./universityView";
 import { useSignIn } from "./useSignIn";
+import { showPublisher } from "./BackgroundBrowser";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -115,6 +116,22 @@ function Requests({
     if (request.kind === "university" && connected)
       return void signIn(connected.accountId, threadId ? { threadId } : {});
     if (request.kind === "university") return setConnecting((current) => !current);
+    if (
+      (request.kind === "check" || request.kind === "terms") &&
+      request.site &&
+      request.profileId &&
+      snapshot?.supportsPaperHandoff
+    ) {
+      const { kind, site, profileId, tabId } = request;
+      if (tabId) showPublisher(environmentId, tabId, site);
+      return void resume({
+        root: queue.root,
+        publisher: { kind, site, profileId, ...(tabId ? { tabId } : {}) },
+      }).then((result) => {
+        if (result.ok && result.value.tabId && result.value.tabId !== tabId)
+          showPublisher(environmentId, result.value.tabId, site, true);
+      });
+    }
     if (request.kind === "terms" && request.site && request.profileId)
       return void resume({
         root: queue.root,
@@ -125,9 +142,11 @@ function Requests({
       return void setControls({
         target: { type: "account", accountId: request.accountId },
         access: "allowed",
-      }).then(() => resume({ root: queue.root }));
+      }).then((result) =>
+        result.ok ? resume({ root: queue.root, allowedAccount: request.accountId }) : undefined,
+      );
     if (request.kind === "access")
-      void navigate({ to: "/settings/accounts", search: { machine: environmentId } });
+      return void navigate({ to: "/settings/accounts", search: { machine: environmentId } });
     // Papers go on by themselves when the sign-in finishes.
     if (request.kind === "sign-in" && request.accountId)
       return void signIn(request.accountId, threadId ? { threadId } : {});
@@ -143,7 +162,7 @@ function Requests({
     <>
       {queue.requests.map((request) => (
         <div
-          key={`${request.kind}:${request.site ?? ""}:${request.profileId ?? ""}`}
+          key={`${request.kind}:${request.accountId ?? ""}:${request.site ?? ""}:${request.profileId ?? ""}`}
           className="flex items-center gap-2"
         >
           <span className="min-w-0 flex-1 text-sm text-muted-foreground">

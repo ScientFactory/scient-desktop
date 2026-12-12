@@ -280,7 +280,11 @@ export function ThreadAccountRequests(props: {
                 : setControls({
                     environmentId,
                     input: { target: { type: "account", accountId }, access: "allowed" },
-                  }).then(() => resume({ environmentId, input: { root } })))
+                  }).then((result) =>
+                    result._tag === "Success"
+                      ? resume({ environmentId, input: { root, allowedAccount: accountId } })
+                      : undefined,
+                  ))
             }
           />
         </View>

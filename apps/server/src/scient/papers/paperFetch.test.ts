@@ -9,6 +9,8 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
@@ -168,6 +170,21 @@ it.effect("names a held saved sign-in, so the paper waits for the person to sign
       signInAccountId: held.accountId,
       signInBlock: "failed",
     });
+  }),
+);
+
+it.effect("keeps the exact publisher check tab for the person", () =>
+  Effect.gen(function* () {
+    const job = yield* fetchWith({ challenge: true }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("25 seconds");
+    const { result, operations } = yield* Fiber.join(job);
+    expect(result).toMatchObject({
+      status: "blocked",
+      reason: "bot-check",
+      tabId: "tab-1",
+      profileId: "main",
+    });
+    expect(operations).not.toContain("close");
   }),
 );
 

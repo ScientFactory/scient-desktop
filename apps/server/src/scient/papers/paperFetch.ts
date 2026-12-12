@@ -45,17 +45,92 @@ const STOP_BLOCKS: Partial<
   refused: "refused",
 };
 
-const termsTabs = new Map<PreviewTabId, { environmentId: EnvironmentId; profileId: string }>();
+// A batch can span hundreds of publishers. Keep a bounded number of idle pages.
+const MAX_IDLE_PUBLISHER_TABS = 6;
+const publisherTabs = new Map<
+  PreviewTabId,
+  {
+    environmentId: EnvironmentId;
+    profileId: string;
+    kind: "terms" | "check";
+    route: string;
+    origin: string;
+    observed: boolean;
+    close: Effect.Effect<void>;
+  }
+>();
 
 /** A persisted queue cannot grant control over an unrelated browser tab. */
-export function ownsPaperTermsTab(
+export function ownsPublisherTab(
   tabId: PreviewTabId,
   environmentId: EnvironmentId,
   profileId: string,
+  kind: "terms" | "check" = "terms",
+  route?: string,
 ) {
-  const owner = termsTabs.get(tabId);
-  return owner?.environmentId === environmentId && owner.profileId === profileId;
+  const owner = publisherTabs.get(tabId);
+  return (
+    owner?.environmentId === environmentId &&
+    owner.profileId === profileId &&
+    owner.kind === kind &&
+    (route === undefined || route === owner.route)
+  );
 }
+
+/** Inspect only a server-owned publisher tab. A disappearing challenge alone proves nothing. */
+export const publisherProgress = Effect.fn("Papers.publisherProgress")(function* (
+  scope: AgentInvocationContext["Service"],
+  tabId: PreviewTabId,
+  site: string,
+) {
+  const owner = publisherTabs.get(tabId);
+  if (!owner || owner.environmentId !== scope.environmentId) return "gone" as const;
+  owner.observed = true;
+  const broker = yield* PreviewAutomationBroker;
+  const target = { scope, tabId, updateCurrentTab: false };
+  const status = yield* broker
+    .invoke<PreviewAutomationStatus>({ ...target, operation: "status", input: {} })
+    .pipe(Effect.option);
+  if (Option.isNone(status)) return "unavailable" as const;
+  const tab = status.value.tabs?.find((row) => row.tabId === tabId);
+  if (!tab || tab.profileId !== owner.profileId || status.value.tabId !== tabId)
+    return "gone" as const;
+  if (status.value.loading || status.value.loadError) return "waiting" as const;
+  const page = yield* broker
+    .invoke<unknown>({ ...target, operation: "evaluate", input: { expression: paperPageScript } })
+    .pipe(
+      Effect.map(decodePage),
+      Effect.orElseSucceed(() => Option.none<PaperPage>()),
+    );
+  if (Option.isNone(page)) return "waiting" as const;
+  const url = URL.parse(page.value.url);
+  if (!url || url.protocol !== "https:") return "waiting" as const;
+  const state = pageState(page.value).state;
+  if (state === "bot-check" || state === "terms") return "waiting" as const;
+  const publisher = url.hostname === site || url.hostname.endsWith("." + site);
+  // An institutional prompt is progress too. A blank page or unrelated navigation isn't.
+  const route = URL.parse(owner.route);
+  const returnedToArticle =
+    route &&
+    url.origin === route.origin &&
+    url.pathname === route.pathname &&
+    url.pathname !== "/" &&
+    page.value.title.trim().length > 0 &&
+    page.value.status >= 200 &&
+    page.value.status < 300;
+  const article =
+    state === "pdf" ||
+    state === "pdf-link" ||
+    state === "paywall" ||
+    state === "institution" ||
+    state === "sign-in" ||
+    (state === "unclear" && returnedToArticle);
+  return article && (publisher || url.origin === owner.origin || url.origin === route?.origin)
+    ? ("ready" as const)
+    : ("waiting" as const);
+});
+
+export const forgetPublisherTab = (id: PreviewTabId) => publisherTabs.delete(id);
 
 /**
  * Fetches inside the page, so the site's own session applies, and saves the result as a download.
@@ -176,7 +251,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
       );
   const { profileId } = request;
   const heldTermsTab =
-    request.termsTabId && ownsPaperTermsTab(request.termsTabId, invocation.environmentId, profileId)
+    request.termsTabId && ownsPublisherTab(request.termsTabId, invocation.environmentId, profileId)
       ? yield* invoke<unknown>(
           "evaluate",
           { expression: paperPageScript },
@@ -269,6 +344,18 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   });
 
   let kept = false;
+  const retain = (kind: "terms" | "check", address: string) => {
+    kept = true;
+    publisherTabs.set(tab, {
+      environmentId: invocation.environmentId,
+      profileId,
+      kind,
+      route: url,
+      observed: false,
+      close: invoke("close", {}, tab).pipe(Effect.ignore),
+      origin: URL.parse(address)?.origin ?? "",
+    });
+  };
   const run = Effect.gen(function* () {
     const tried = new Set<string>();
     let signedIn = false;
@@ -315,7 +402,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         }
         case "terms":
           kept = heldTermsTab === undefined;
-          if (kept) termsTabs.set(tab, { environmentId: invocation.environmentId, profileId });
+          if (kept) retain("terms", page.url);
           return {
             ...stop(
               "blocked",
@@ -325,11 +412,15 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
             tabId: heldTermsTab ?? tab,
           };
         case "bot-check":
-          return stop(
-            "blocked",
-            "bot-check",
-            `${new URL(page.url).hostname} wants a person to pass its check.`,
-          );
+          retain("check", page.url);
+          return {
+            ...stop(
+              "blocked",
+              "bot-check",
+              `${new URL(page.url).hostname} wants a person to pass its check.`,
+            ),
+            tabId: tab,
+          };
         case "sign-in": {
           const asks = `${new URL(page.url).hostname} asks for a sign-in.`;
           if (signedIn) return stop("needs-sign-in", "sign-in", asks);
@@ -398,6 +489,29 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
     return stopped("no-access", "unclear", "Couldn't find a PDF on this page.");
   });
   return yield* run.pipe(
+    Effect.tap((result) =>
+      Effect.gen(function* () {
+        const owner = publisherTabs.get(tab);
+        if (!owner || !("tabId" in result) || result.tabId !== tab) return;
+        const idle = [...publisherTabs].filter(([, entry]) => !entry.observed);
+        if (idle.length > MAX_IDLE_PUBLISHER_TABS) {
+          const first = idle[0]!;
+          publisherTabs.delete(first[0]);
+          yield* first[1].close.pipe(Effect.forkDetach);
+        }
+        // Abandoned hidden tabs must not keep a browser alive indefinitely.
+        yield* Effect.sleep("30 minutes").pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (publisherTabs.get(tab) !== owner) return Effect.void;
+              publisherTabs.delete(tab);
+              return owner.close;
+            }),
+          ),
+          Effect.forkDetach,
+        );
+      }),
+    ),
     Effect.ensuring(
       Effect.suspend(() => (kept ? Effect.void : invoke("close", {}, tab).pipe(Effect.ignore))),
     ),

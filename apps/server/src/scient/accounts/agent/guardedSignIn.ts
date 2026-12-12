@@ -125,6 +125,7 @@ export type SignInCaller =
       /** A row made just for this sign-in goes again if nothing comes of it. */
       readonly discardIfUnfinished?: boolean;
       readonly onInteraction?: (tabId: PreviewTabId) => Effect.Effect<void>;
+      readonly onResume?: (owner: Invocation["threadId"]) => void;
       /** After a sign-in that worked: papers waiting for it go on. */
       readonly afterSignIn?: Effect.Effect<void>;
     };
@@ -412,20 +413,39 @@ const resumable = Effect.fn("AccountsAgent.resumable")(function* (
   caller: SignInCaller,
   invocation: Invocation,
   code: string | undefined,
+  account: AccountSummary,
 ) {
   const kept = (yield* (yield* AccountsService).signInAttempts).pending.get(key);
   // An unattended agent resumes only to give the code it read; nobody else could answer.
   const mayResume =
     caller.kind === "person" ||
     (caller.kind === "agent" && (!caller.scope.unattended || code !== undefined));
-  if (!kept || !mayResume || kept.invocation.threadId !== invocation.threadId) return undefined;
+  if (!kept || !mayResume || kept.invocation.environmentId !== invocation.environmentId)
+    return undefined;
+  const acrossThreads = kept.invocation.threadId !== invocation.threadId;
+  const personalResume = caller.kind === "person" && !caller.agent && !caller.discardIfUnfinished;
+  if (
+    (acrossThreads || personalResume) &&
+    (!personalResume ||
+      kept.accountId !== account.accountId ||
+      signedOutOnPurpose(account.signIn) ||
+      kept.version !== account.updatedAt ||
+      account.details.kind !== "website")
+  )
+    return undefined;
   // Never anyone's but the person's: a resume ends the attempt, and its tab's cover, as it fails.
   if (withSite(kept) && caller.kind !== "person") return undefined;
   const invoke = yield* browserOf(kept.invocation);
   const status = yield* invoke<PreviewAutomationStatus>("status", {}, kept.tabId).pipe(
     Effect.option,
   );
-  if (!Option.getOrUndefined(status)?.tabs?.some((tab) => tab.tabId === kept.tabId))
+  const live = Option.getOrUndefined(status)?.tabs?.find((tab) => tab.tabId === kept.tabId);
+  if (!live) return undefined;
+  if (
+    personalResume &&
+    account.details.kind === "website" &&
+    live.profileId !== (account.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID)
+  )
     return undefined;
   // Back at the password form, the site started over: for a press that is a fresh attempt.
   const page = yield* invoke<unknown>(
@@ -660,7 +680,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
 ): Effect.fn.Return<SignInAttempt, AccountsError, Needs> {
   const { caller } = request;
   const accounts = yield* AccountsService;
-  const invocation = yield* AgentInvocationContext;
+  const origin = yield* AgentInvocationContext;
   const { typed: typedIn, pending: pendingAttempts, keptFailures } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
   const account = rows.find((row) => row.accountId === accountId);
@@ -702,7 +722,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       outcome: "failed",
       message: `${account.name} signed in moments ago, so something keeps ending it. Scient won't repeat it by itself.`,
     } satisfies SignInAttempt;
-  const waiting = yield* resumable(key, caller, invocation, request.code);
+  const waiting = yield* resumable(key, caller, origin, request.code, account);
   // The person's press on a tab they chose stays on that tab, not one an earlier attempt kept.
   const resume =
     caller.kind === "person" &&
@@ -711,6 +731,8 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     waiting.tabId !== request.page.tabId
       ? undefined
       : waiting;
+  const invocation = resume && caller.kind === "person" ? resume.invocation : origin;
+  if (resume && caller.kind === "person") caller.onResume?.(invocation.threadId);
   const attended = caller.kind === "agent" && !caller.scope.unattended;
   // "Renew sign-ins automatically" off: only the person's own action signs in. A scheduled task's
   // run, renewal or a connector waits for them in Needs you; an agent's add still opens for the
@@ -1191,7 +1213,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
           undefined,
           true,
         ),
-    });
+    }).pipe(Effect.provideService(AgentInvocationContext, invocation));
     if (
       beforeSession &&
       ran.outcome === "signed-in" &&
@@ -1373,6 +1395,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     const entry = {
       attemptId,
       accountId: account.accountId,
+      version: account.updatedAt,
       invocation,
       tabId: result.tabId,
       ...(beforeSession && submitted.passwordVersion

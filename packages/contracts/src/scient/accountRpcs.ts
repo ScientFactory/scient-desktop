@@ -340,7 +340,11 @@ export const WsAccountsPapersRequestRpc = Rpc.make(
 
 export const WsAccountsPapersContinueRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsPapersContinue,
-  { payload: PaperQueueContinueInput, success: Schema.Struct({}), error: AccountsRpcError },
+  {
+    payload: PaperQueueContinueInput,
+    success: Schema.Struct({ tabId: Schema.optional(PreviewTabId) }),
+    error: AccountsRpcError,
+  },
 );
 
 export const WsAccountsPapersListRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsPapersList, {

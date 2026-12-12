@@ -84,14 +84,16 @@ const withFixture = <A, E>(
   effect: Effect.Effect<A, E, AccountsService | PreviewAutomationBroker | AgentInvocationContext>,
   service: AccountsService["Service"],
   broker: PreviewAutomationBroker["Service"],
+  threadId = scope.threadId,
 ) =>
   effect.pipe(
     Effect.provideService(AccountsService, service),
     Effect.provideService(PreviewAutomationBroker, broker),
     Effect.provideService(AgentInvocationContext, {
       ...scope,
+      threadId,
       environmentId: EnvironmentId.make("env-fixture"),
-      providerSessionId: "user-run:thread-fixture",
+      providerSessionId: `user-run:${threadId}`,
       providerInstanceId: ProviderInstanceId.make("scient"),
       capabilities: new Set(["preview", "accounts"] as const),
       issuedAt: 0,
@@ -1136,6 +1138,22 @@ const codeSite = (rows: Array<AccountSummary>) => {
           )
         : Effect.sync(() => {
             const input = (request.input ?? {}) as Record<string, unknown>;
+            // After the code succeeds, the university is checked in a separate tab.
+            if (
+              request.operation === "open" &&
+              input.open === false &&
+              site.phase === "done" &&
+              rows[0]?.details.kind === "website" &&
+              rows[0].details.institution
+            )
+              return { tabId: "tab-check", tabs: [] } as A;
+            if (request.operation === "evaluate" && request.tabId === "tab-check")
+              return {
+                finalUrl: "https://www.nature.com/",
+                title: "",
+                passwordField: false,
+                deniedText: false,
+              } as A;
             // A new page opens in a tab of its own.
             if (request.operation === "open" && input.url) {
               site.opens++;
@@ -1174,9 +1192,14 @@ const codeSite = (rows: Array<AccountSummary>) => {
             ) as A;
           }),
   });
-  const run = (signIn: AccountSummary, caller: SignInCaller, code?: string) =>
+  const run = (
+    signIn: AccountSummary,
+    caller: SignInCaller,
+    code?: string,
+    threadId = scope.threadId,
+  ) =>
     guardedSignIn({ signIn, caller, ...(code === undefined ? {} : { code }) }).pipe((effect) =>
-      withFixture(effect, service, broker),
+      withFixture(effect, service, broker, threadId),
     );
   return {
     run,
@@ -1191,7 +1214,9 @@ it.effect("a paper stopped at a code waits there; the press resumes it, one pass
   Effect.gen(function* () {
     const rows = [row("code")];
     const { run, site, attempts, needs } = codeSite(rows);
-    expect(yield* run(rows[0]!, paper("user"))).toMatchObject({
+    expect(
+      yield* run(rows[0]!, paper("user"), undefined, ThreadId.make("scient-paper-get")),
+    ).toMatchObject({
       outcome: "needs-user",
       pending: true,
     });
@@ -1207,11 +1232,59 @@ it.effect("a paper stopped at a code waits there; the press resumes it, one pass
     expect((yield* run(rows[0]!, paper("user"))).outcome).toBe("failed");
     // The person answers the code in the kept tab.
     site.phase = "done";
-    expect((yield* run(rows[0]!, { kind: "person" })).outcome).toBe("signed-in");
+    const owners: ThreadId[] = [];
+    expect(
+      (yield* run(rows[0]!, { kind: "person", onResume: (owner) => owners.push(owner) })).outcome,
+    ).toBe("signed-in");
+    expect(owners).toEqual(["scient-paper-get"]);
     expect(site.passwords).toBe(1);
     expect(site.opens).toBe(0);
     expect(attempts.size).toBe(0);
     expect(needs.size).toBe(0);
+  }),
+);
+
+it.effect("the same conversation can still finish a university code in its original tab", () =>
+  Effect.gen(function* () {
+    const rows = [
+      row("university-code", {
+        details: {
+          kind: "website",
+          sites: ["example.com"],
+          username: "Fixture-User",
+          institution: {
+            name: "University",
+            domain: "example.com",
+            entityId: "https://example.com/idp",
+          },
+        },
+      }),
+    ];
+    const { run, site } = codeSite(rows);
+    expect(yield* run(rows[0]!, paper("user"))).toMatchObject({ pending: true });
+    site.phase = "done";
+    const owners: ThreadId[] = [];
+    expect(
+      (yield* run(rows[0]!, { kind: "person", onResume: (owner) => owners.push(owner) })).outcome,
+    ).toBe("signed-in");
+    expect(owners).toEqual([scope.threadId]);
+    expect(site.passwords).toBe(1);
+  }),
+);
+
+it.effect("a changed login cannot inherit another conversation's pending tab", () =>
+  Effect.gen(function* () {
+    const rows = [row("edited")];
+    const { run, site } = codeSite(rows);
+    expect(
+      yield* run(rows[0]!, paper("user"), undefined, ThreadId.make("scient-paper-get")),
+    ).toMatchObject({ pending: true });
+    rows[0] = { ...rows[0]!, updatedAt: "2026-01-02T00:00:00.000Z" };
+    const owners: ThreadId[] = [];
+    site.phase = "done";
+    yield* run(rows[0]!, { kind: "person", onResume: (owner) => owners.push(owner) });
+    expect(owners).toEqual([]);
+    expect(site.closed).toContain("closed");
   }),
 );
 

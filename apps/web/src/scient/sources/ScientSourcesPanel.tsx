@@ -155,6 +155,7 @@ import { SnapshotRemovalDialog, useLibraryProjectActions } from "./useLibraryPro
 import { sourceNoteSaveCheck } from "./SourceNote";
 import { accountsState } from "../accounts/accountsState";
 import { UniversityCrest } from "../accounts/University";
+import { showPublisher } from "../accounts/BackgroundBrowser";
 import { PaperQueueBand } from "../accounts/PaperRequests";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
@@ -1673,6 +1674,9 @@ export function ScientSourcesPanel(props: {
                 ? gt`PDF attached through ${{ university }}'s library link`
                 : gt`PDF attached through ${{ university }}`;
             }
+            const tab = result.value.publisherTab;
+            if (tab && panelMounted.current && document.hasFocus())
+              showPublisher(props.environmentId, tab.tabId, tab.site, true);
             // What it waits for has its action in the papers band above.
             return result.value.message;
           }}

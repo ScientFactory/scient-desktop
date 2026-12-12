@@ -1466,6 +1466,7 @@ export const AccountPaperForSourceResult = Schema.Union([
     status: Schema.Literals(["not-found", "no-access", "needs-you", "waiting"]),
     message: Schema.String,
     landingUrl: Schema.optional(Schema.String),
+    publisherTab: Schema.optional(Schema.Struct({ tabId: PreviewTabId, site: Schema.String })),
   }),
 ]);
 
@@ -1503,7 +1504,7 @@ const PaperNeed = {
   accountId: Schema.optional(AccountId),
   openUrl: Schema.optional(Schema.String),
   profileId: Schema.optional(Schema.String),
-  /** The live consent form: its SAML POST cannot be reconstructed from a URL. */
+  /** The original publisher check or terms form can be bound to this tab. */
   tabId: Schema.optional(PreviewTabId),
 } as const;
 
@@ -1565,6 +1566,15 @@ export type PaperQueueInput = typeof PaperQueueInput.Type;
 export const PaperQueueContinueInput = Schema.Struct({
   ...PaperQueueInput.fields,
   terms: Schema.optional(Schema.Struct({ site: Schema.String, profileId: Schema.String })),
+  publisher: Schema.optional(
+    Schema.Struct({
+      kind: Schema.Literals(["check", "terms"]),
+      site: Schema.String,
+      profileId: Schema.String,
+      tabId: Schema.optional(PreviewTabId),
+    }),
+  ),
+  allowedAccount: Schema.optional(AccountId),
   /** The papers no route reached: tried again, or put away. Older servers ignore these. */
   unreached: Schema.optional(Schema.Literals(["retry", "dismiss"])),
 });
@@ -2087,6 +2097,7 @@ export const AccountsSnapshot = Schema.Struct({
   /** What this server's Accounts speaks; absent on a server older than `ACCOUNTS_PROTOCOL_1`. */
   accountsProtocol: Schema.optional(Schema.Int),
   supportsVerificationCheckbox: Schema.optional(Schema.Boolean),
+  supportsPaperHandoff: Schema.optional(Schema.Boolean),
   /** Sign-ins Scient is running, by tab; no values. Agents can't read these tabs meanwhile. */
   attempts: Schema.optional(Schema.Array(AccountSignInAttempt)),
   /**

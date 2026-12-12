@@ -1392,6 +1392,7 @@ export const layer = Layer.effect(
         ),
         accountsProtocol: ACCOUNTS_PROTOCOL,
         supportsVerificationCheckbox: true,
+        supportsPaperHandoff: true,
       } satisfies AccountsSnapshot;
     });
     const publish = Effect.fn("AccountsService.publish")(function* (invalidateKeys = true) {

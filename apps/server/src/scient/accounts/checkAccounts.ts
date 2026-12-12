@@ -510,6 +510,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
     // Least recently seen first, so repeated presses reach every row past the cap.
     .toSorted((a, b) => (a.signIn?.at ?? "").localeCompare(b.signIn?.at ?? ""))
     .slice(0, MAX_CHECKED);
+  const restored: AccountId[] = [];
   yield* Effect.forEach(
     chosen,
     (account, index) =>
@@ -518,6 +519,11 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
         if (url === undefined) return;
         if (index > 0) yield* Effect.sleep(PAUSE_MS);
         yield* checkOne(account, url).pipe(
+          Effect.tap((state) =>
+            Effect.sync(() => {
+              if (state === "signed-in") restored.push(account.accountId);
+            }),
+          ),
           Effect.catch((error) =>
             keepsLastSeen(account, "unknown")
               ? Effect.void
@@ -532,6 +538,7 @@ const runCheck = Effect.fn("AccountsCheck.run")(function* (input: AccountsCheckI
   );
   return {
     checked: chosen.length,
+    ...(restored.length ? { restored } : {}),
     ...(input.accountId === undefined && checkable.length > chosen.length
       ? { skipped: checkable.length - chosen.length }
       : {}),
@@ -659,6 +666,7 @@ export const lookAtAccount = (account: AccountSummary) => {
 };
 
 type CheckResult = {
+  readonly restored?: ReadonlyArray<AccountId>;
   readonly verified?: AccountId;
   readonly checked: number;
   readonly skipped?: number;

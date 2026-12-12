@@ -1,5 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ThreadId, type PaperQueueSummary } from "@t3tools/contracts";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
+import { userRunInvocation } from "../accounts/checkAccounts.ts";
+import { BrowserTabNoteBoard, BrowserTabNotes } from "../../telemetry/BrowserTabNotes.ts";
+import { fetchFromPage } from "./paperFetch.ts";
+import {
+  AccountId,
+  EnvironmentId,
+  PreviewTabId,
+  ThreadId,
+  type PaperQueueSummary,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -252,6 +264,140 @@ it.effect("keeps an agent's limited access across a restart, whoever resumes the
   ),
 );
 
+it.effect("a verified login resumes only its own papers, with their original requester", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const accountId = AccountId.make("acc_university-a");
+      const root = yield* restarted({
+        items: [
+          {
+            itemId: "one",
+            doi: "10.1/check-needs-you",
+            state: "needs-you",
+            needed: { kind: "check", site: "journal.test", profileId: "work" },
+          },
+          {
+            itemId: "two",
+            doi: "10.1/login-needs-you",
+            state: "needs-you",
+            needed: { kind: "sign-in", accountId, site: "Fixture University", profileId: "main" },
+          },
+          {
+            itemId: "four",
+            doi: "10.1/other-profile",
+            state: "needs-you",
+            needed: { kind: "sign-in", accountId, site: "Fixture University", profileId: "work" },
+          },
+          {
+            itemId: "three",
+            doi: "10.1/other-needs-you",
+            state: "needs-you",
+            needed: { kind: "sign-in", accountId: "acc_university-b", site: "Other University" },
+          },
+        ],
+        requesters: { one: agent, two: otherAgent, three: agent },
+      });
+      fetched.calls.length = 0;
+      yield* continuePapers(root, user, { signedIn: [{ accountId, profileId: "main" }] });
+      yield* settled(root);
+      expect(fetched.calls).toEqual([{ doi: "10.1/login-needs-you", requester: otherAgent }]);
+    }),
+  ),
+);
+
+it.effect("opens the original check once and waits for a publisher result in its profile", () =>
+  withServices((settled) =>
+    Effect.gen(function* () {
+      const tabId = PreviewTabId.make("publisher-1");
+      const publisher = { kind: "check" as const, site: "journal.test", profileId: "main", tabId };
+      const openUrl = "https://journal.test/article";
+      const shown = {
+        url: openUrl,
+        title: "Article",
+        status: 200,
+        pdf: false,
+        pdfUrl: null as string | null,
+        login: false,
+        challenge: true,
+        terms: false,
+        institutionUrl: null as string | null,
+        buy: false,
+      };
+      const operations: string[] = [];
+      const broker = PreviewAutomationBroker.of({
+        connect: () => Effect.succeed(Stream.empty),
+        focusHost: () => Effect.void,
+        respond: () => Effect.void,
+        invoke: <A>(request: { readonly operation: string; readonly tabId?: string }) =>
+          Effect.sync(() => {
+            operations.push(request.operation);
+            if (request.operation === "open") return { tabId, downloads: [] } as A;
+            expect(request.tabId).toBe(tabId);
+            if (request.operation === "status")
+              return { tabId, tabs: [{ tabId, profileId: "main" }] } as A;
+            return (request.operation === "evaluate" ? shown : undefined) as A;
+          }),
+      });
+      const job = yield* fetchFromPage({
+        url: openUrl,
+        profileId: "main",
+        caller: {
+          kind: "paper",
+          scope: {
+            threadId: ThreadId.make("scient-paper-get"),
+            projectId: undefined,
+            unattended: true,
+          },
+          requester: {},
+        },
+        accept: () => Effect.succeed("the-paper" as const),
+      }).pipe(
+        Effect.provideService(PreviewAutomationBroker, broker),
+        Effect.provideService(BrowserTabNotes, new BrowserTabNoteBoard()),
+        Effect.provideService(
+          AgentInvocationContext,
+          userRunInvocation(ThreadId.make("scient-paper-get"), environmentId),
+        ),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("25 seconds");
+      expect(yield* Fiber.join(job)).toMatchObject({ tabId, reason: "bot-check" });
+      const root = yield* restarted({
+        items: [
+          { itemId: "one", doi: "10.1/one", state: "needs-you", needed: { ...publisher, openUrl } },
+          {
+            itemId: "two",
+            doi: "10.1/two",
+            state: "needs-you",
+            needed: { ...publisher, openUrl, profileId: "work", tabId: "publisher-2" },
+          },
+        ],
+        requesters: { one: agent, two: otherAgent },
+      });
+      fetched.calls.length = 0;
+      const open = continuePapers(root, user, { publisher }).pipe(
+        Effect.provideService(PreviewAutomationBroker, broker),
+      );
+      yield* open;
+      yield* open;
+      yield* TestClock.adjust("6 seconds");
+      shown.challenge = false;
+      shown.url = "https://other.test/article";
+      shown.pdfUrl = "https://other.test/article.pdf";
+      yield* TestClock.adjust("6 seconds");
+      expect(fetched.calls).toEqual([]);
+      expect(operations).not.toContain("close");
+      shown.url = openUrl;
+      shown.pdfUrl = null;
+      shown.institutionUrl = openUrl + "/access";
+      yield* TestClock.adjust("6 seconds");
+      yield* settled(root);
+      expect(fetched.calls).toEqual([{ doi: "10.1/one", requester: agent }]);
+      expect(operations.filter((op) => op === "close" || op === "open")).toEqual(["open", "close"]);
+    }),
+  ),
+);
+
 it.effect("runs a paper from an older queue file with free copies only", () =>
   withServices((settled) =>
     Effect.gen(function* () {
@@ -397,7 +543,7 @@ it.effect("retries an unreached paper as whoever asked, and forgets them once it
       ]);
       // The person's Retry runs it as the agent that asked, with that agent's access.
       fetched.calls.length = 0;
-      yield* continuePapers(root, user, undefined, undefined, "retry");
+      yield* continuePapers(root, user, { unreached: "retry" });
       yield* settled(root);
       expect(fetched.calls).toEqual([{ doi: "10.1/gone", requester: agent }]);
       const saved = yield* fs.makeTempDirectoryScoped({ prefix: "scient-papers-" });

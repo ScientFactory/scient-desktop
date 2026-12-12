@@ -45,6 +45,8 @@ import { OverleafNewProjectDialogHost } from "../scient/overleaf/OverleafNewProj
 import { BrowserProviderUpdateNotification } from "../scient/providerConnection/BrowserProviderUpdateNotification";
 // SCIENT-FORK:END
 // SCIENT-FORK: thread rooms replace T3's single-guest dialog.
+// SCIENT-FORK: a personal handoff can belong to a background browser.
+import { BackgroundBrowserHost } from "../scient/accounts/BackgroundBrowser";
 import { RoomDialogHost } from "../scient/room/RoomDialog";
 // SCIENT-FORK:START — the Share link dialog.
 import { ShareLinkDialogHost } from "../scient/cloud/ShareLinkDialog";
@@ -282,6 +284,8 @@ function RootRouteBranch() {
       {/* SCIENT-FORK:END */}
       {/* SCIENT-FORK: the share commands open the room dialog in place of T3's guest link one. */}
       <RoomDialogHost />
+      {/* SCIENT-FORK: the original publisher or account tab. */}
+      <BackgroundBrowserHost />
       {/* SCIENT-FORK:START — the Share link dialog. */}
       <ShareLinkDialogHost />
       {/* SCIENT-FORK:END */}

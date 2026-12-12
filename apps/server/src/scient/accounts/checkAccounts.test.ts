@@ -279,7 +279,7 @@ it.effect("signs a signed-out account back in once per press, and closes up", ()
   Effect.gen(function* () {
     const allowed = { ...account, controls: { ...account.controls, access: "allowed" as const } };
     const { checked, operations, uses } = yield* run([allowed]);
-    expect(checked).toEqual({ checked: 1 });
+    expect(checked).toEqual({ checked: 1, restored: [allowed.accountId] });
     expect(uses[0]?.signInOutcome).toBe("signed-in");
     expect(operations.at(-1)).toBe("close");
     // Check is the user's press: a refused or unfinished sign-in gets one attempt again.

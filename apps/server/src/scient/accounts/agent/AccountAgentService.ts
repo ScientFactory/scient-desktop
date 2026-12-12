@@ -645,6 +645,7 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
       message: "Choose a website or university to sign in to.",
     });
   const quiet = input.quietUniversity && !input.tabId && universityDetails(account.details);
+  let owner = input.threadId;
   const opened = yield* Deferred.make<PreviewTabId>();
   const reveal = (tabId: PreviewTabId) => Deferred.succeed(opened, tabId).pipe(Effect.asVoid);
   const services = yield* Effect.context<
@@ -655,6 +656,9 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     ...(input.tabId ? { page: { tabId: input.tabId } } : {}),
     caller: {
       kind: "person",
+      onResume: (threadId) => {
+        owner = threadId;
+      },
       ...(quiet ? { onInteraction: reveal } : {}),
       afterSignIn: continueWaitingPapers(environmentId, account.accountId).pipe(
         Effect.provideContext(services),
@@ -668,7 +672,7 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     Effect.forkIn(scope),
   );
   return yield* Deferred.await(opened).pipe(
-    Effect.map((tabId) => ({ tabId, threadId: input.threadId })),
+    Effect.map((tabId) => ({ tabId, threadId: owner })),
     Effect.raceFirst(
       Fiber.join(signing).pipe(
         Effect.flatMap((ended) =>

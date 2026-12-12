@@ -145,8 +145,11 @@ export const clearHolds = (signedIn?: AccountId) => {
 export const releaseHolds = (needs: ReadonlyArray<Needed>) => {
   for (const need of needs)
     if (need.kind === "sign-in" && need.accountId) signInHolds.delete(need.accountId);
-    else if ((need.kind === "check" || need.kind === "terms") && need.site && need.profileId)
-      lanes.get(need.site)?.checks.delete(need.profileId);
+    else if ((need.kind === "check" || need.kind === "terms") && need.site && need.profileId) {
+      const checks = lanes.get(need.site)?.checks;
+      const held = checks?.get(need.profileId);
+      if (held?.kind === need.kind && held.tabId === need.tabId) checks?.delete(need.profileId);
+    }
 };
 
 export const PAPERS_THREAD = ThreadId.make("scient-paper-get");
@@ -304,7 +307,8 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
   const site = publisher === "doi.apa.org" ? "psycnet.apa.org" : publisher;
   const lane = laneFor(site);
   const fallback = yield* defaultPaperProfile;
-  const resumeProfile = resume?.kind === "terms" ? resume.profileId : undefined;
+  const resumeProfile =
+    resume?.kind === "terms" || resume?.kind === "check" ? resume.profileId : undefined;
   const profileFor = (account: AccountSummary) => profileOf(account) ?? DEFAULT_BROWSER_PROFILE_ID;
   const opens = (profileId: string) =>
     mayUse(requester, { type: "profile", profileId }, "open-profile");
@@ -485,6 +489,7 @@ const tryRoutes = Effect.fn("Papers.tryRoutes")(function* (
             signInHolds.set(signInTo.accountId, {
               kind: "sign-in",
               site: signInTo.name,
+              profileId,
               accountId: signInTo.accountId,
             });
           if (met.reason === "bot-check" || met.reason === "terms")
@@ -651,7 +656,13 @@ export const nextMove = (
   }
   const check = missed.find(({ result }) => result.reason === "bot-check");
   const needed: Needed | undefined = check
-    ? { kind: "check", site, openUrl: check.result.openUrl, profileId: check.result.profileId }
+    ? {
+        kind: "check",
+        site,
+        openUrl: check.result.openUrl,
+        profileId: check.result.profileId,
+        ...(check.result.tabId ? { tabId: check.result.tabId } : {}),
+      }
     : checked;
   if (needed) {
     if (check) lane.checks.set(check.result.profileId, needed);
@@ -667,7 +678,12 @@ export const nextMove = (
     if (signedOut)
       return waitsFor(
         paper,
-        { kind: "sign-in", accountId: signedOut.accountId, site: signedOut.name },
+        {
+          kind: "sign-in",
+          accountId: signedOut.accountId,
+          site: signedOut.name,
+          profileId: profileOf(signedOut) ?? DEFAULT_BROWSER_PROFILE_ID,
+        },
         `Signed out of ${signedOut.name}. Waiting for the user to sign in.`,
       );
     const kept = withheld[0];

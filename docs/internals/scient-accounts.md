@@ -2236,9 +2236,14 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   JAMA's `/crawlprevention/governor` is a human check even when the server returns HTTP 200.
   A linked AsPredicted preregistration does not supply the article PDF.
   NEJM SAML legal-consent forms produce a `terms` request, distinct from a bot check.
-  Its live tab stays open because `authenticateSharedSP` can require a POST; the explicit
-  user Open action reveals that tab, never submits consent, and starts bounded retries in
-  the same profile. New attempts still reauthorize access and fetch the article separately.
+  Both checks and consent keep the original publisher tab for up to 30 minutes.
+  Open shows that tab. Only the person can complete the check or accept terms.
+  While the person works, the browser worker is free. A read-only check looks for
+  the article, a PDF link or a paywall before resuming the matching requests. Each
+  attempt checks access again and retrieves the paper separately.
+  A verified login wakes papers waiting on that account. A person can finish a
+  pending login from another conversation in the original tab after Scient checks
+  the account, profile and sign-out state. Agents still need the original conversation.
 - Browser-sign-in rows name the profile agents use; the usual Signed out / Sign in again applies.
 - **API keys**: Get a key opens the service's key page in the default browser. A pasted key with a
   known prefix picks its catalogue entry and goes straight into the key input, never into search

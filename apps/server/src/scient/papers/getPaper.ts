@@ -23,6 +23,8 @@ import { AccountsService, type AccountSessionScope } from "../accounts/AccountsS
 import { authorize } from "../accounts/agent/accountUse.ts";
 import { authorizePreviewProfile } from "../accounts/agent/previewProfileAccess.ts";
 import { accountSessionScope } from "../accounts/agent/scope.ts";
+import { clearHolds } from "./paperAttempt.ts";
+import { ownsPublisherTab } from "./paperFetch.ts";
 import { universitiesOf, universityDetails } from "@t3tools/shared/scientPaperLinks";
 import {
   continuePapers,
@@ -258,6 +260,25 @@ export const getPaperForSource = Effect.fn("Papers.getForSource")(function* (
       ...(done.through ? { through: done.through } : {}),
       ...(done.route === "university" || done.route === "library" ? { route: done.route } : {}),
     };
+  const need = done?.needed;
+  if (
+    done?.state === "needs-you" &&
+    need?.kind === "check" &&
+    need.tabId &&
+    need.site &&
+    need.profileId &&
+    ownsPublisherTab(need.tabId, environmentId, need.profileId, need.kind, need.openUrl)
+  ) {
+    const { tabId, site, profileId, kind } = need;
+    yield* continuePapers(root, userRequester(environmentId), {
+      publisher: { kind, tabId, site, profileId },
+    });
+    return {
+      status: "needs-you" as const,
+      message: done.message ?? "",
+      publisherTab: { tabId, site },
+    };
+  }
   return {
     status: done?.state ?? ("waiting" as const),
     message: done?.message ?? "Still fetching. It will appear on the source when it arrives.",
@@ -280,27 +301,45 @@ export const continuePapersAsUser = (
   input: PaperQueueContinueInput,
   environmentId: EnvironmentId,
 ) =>
-  continuePapers(
-    input.root,
-    userRequester(environmentId),
-    undefined,
-    input.terms,
-    input.unreached,
-  ).pipe(Effect.as({}), Effect.provide(FetchHttpClient.layer));
-
-/** A sign-in or a check just worked, so every paper that waited on the user goes again. */
-export const continueWaitingPapers = (environmentId: EnvironmentId, signedIn?: AccountId) =>
-  waitingPaperRoots().pipe(
-    Effect.flatMap((roots) =>
-      Effect.forEach(
-        roots,
-        (root) => continuePapers(root, userRequester(environmentId), signedIn),
-        { discard: true },
-      ),
-    ),
-    Effect.ignore,
+  continuePapers(input.root, userRequester(environmentId), input).pipe(
+    Effect.map((tabId) => (tabId ? { tabId } : {})),
     Effect.provide(FetchHttpClient.layer),
   );
+
+/** A verified sign-in releases that login and, for a university, new connection requests. */
+export const continueWaitingPapers = Effect.fn("Papers.continueWaiting")(
+  function* (environmentId: EnvironmentId, restored: AccountId | readonly AccountId[]) {
+    const ids = new Set(typeof restored === "string" ? [restored] : restored);
+    if (!ids.size) return;
+    const { accounts } = yield* (yield* AccountsService).snapshot;
+    const rows = accounts.filter(
+      (row) => ids.has(row.accountId) && row.signIn?.state === "signed-in",
+    );
+    if (!rows.length) return;
+    for (const row of rows) clearHolds(row.accountId);
+    const signedIn = rows.map(({ accountId, details }) => ({
+      accountId,
+      profileId:
+        (details.kind === "website" ? details.profileId : undefined) ?? DEFAULT_BROWSER_PROFILE_ID,
+    }));
+    const university = rows.some((row) => Boolean(universityDetails(row.details)));
+    yield* waitingPaperRoots().pipe(
+      Effect.flatMap((roots) =>
+        Effect.forEach(
+          roots,
+          (root) =>
+            continuePapers(root, userRequester(environmentId), {
+              signedIn,
+              connectedUniversity: university,
+            }),
+          { discard: true },
+        ),
+      ),
+    );
+  },
+  (effect) => Effect.ignore(effect),
+  Effect.provide(FetchHttpClient.layer),
+);
 
 /** After a restart, what every project's papers wait for shows again. */
 export const showPapersAfterRestart = (environmentId: EnvironmentId) =>
