@@ -6,7 +6,7 @@ import {
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, useState, useSyncExternalStore, type ReactNode } from "react"; // SCIENT-FORK: useDraft
+import { cloneElement, StrictMode, useState, useSyncExternalStore, type ReactNode } from "react"; // SCIENT-FORK: useDraft
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
@@ -1074,6 +1074,50 @@ describe("source file highlight quoting", () => {
       expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
     });
   });
+
+  // SCIENT-FORK:START — the private filePreview fixture mounts the actual source editor.
+  it("keeps line actions available for selections too large to cite", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const target = { environmentId, threadId: ThreadId.make("large-file-quote") };
+    const contents = ("// " + "x".repeat(80) + "\n").repeat(110);
+    state.file = {
+      relativePath: "large.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {cloneElement(filePreview("large.ts", null, null, target), { onCiteFile: vi.fn() })}
+      </div>,
+    );
+    const line = await vi.waitFor(() => {
+      const first = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-line="1"]');
+      expect(first).toBeTruthy();
+      return first!;
+    });
+    await userEvent.click(line);
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    const quote = await vi.waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>(
+        '[aria-label="Quote selection in composer"]',
+      );
+      expect(button).toBeTruthy();
+      expect(document.querySelector('[aria-label="Comment on selection"]')).not.toBeNull();
+      return button!;
+    });
+    await userEvent.click(quote);
+    const comments = useComposerDraftStore.getState().getComposerDraft(target)?.reviewComments;
+    expect(comments?.[0]).toMatchObject({ filePath: "large.ts", rangeLabel: "L1 to L110" });
+  });
+  // SCIENT-FORK:END
 
   it("dismisses the floating toolbar on Escape and when the file reloads from disk", async () => {
     using _settings = setup();

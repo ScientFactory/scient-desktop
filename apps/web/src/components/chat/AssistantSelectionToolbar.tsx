@@ -76,9 +76,12 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
-  const localToolbarRef = useRef<HTMLDivElement>(null);
-  // The editor must recognize its own toolbar before pointer-down dismisses the selection.
-  const toolbarRef = fileActions?.toolbarRef ?? localToolbarRef;
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const setFileToolbar = fileActions?.setToolbar;
+  const registerToolbar = (element: HTMLDivElement | null) => {
+    toolbarRef.current = element;
+    setFileToolbar?.(element);
+  };
 
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
@@ -252,15 +255,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       unsubscribe?.();
       actionsRef.current = null;
     };
-  }, [
-    allowPreventedSelectionStart,
-    hiddenThread,
-    capture,
-    view,
-    viewport,
-    subscribeSelection,
-    toolbarRef,
-  ]);
+  }, [allowPreventedSelectionStart, hiddenThread, capture, view, viewport, subscribeSelection]);
 
   if (!selection) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
@@ -292,7 +287,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   if (!onCite && !readAction) return null;
   return createPortal(
     <CitationActionBar
-      ref={toolbarRef}
+      ref={registerToolbar}
       // Placed before paint by the layout effect above.
       style={{}}
       assistantCiteAction={hiddenThread ? undefined : tooLong ? "disabled" : "enabled"}

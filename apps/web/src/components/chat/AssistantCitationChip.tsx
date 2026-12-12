@@ -37,6 +37,7 @@ import {
   officeCitationHash,
   officeCitationNavigation,
 } from "~/scient/office/officeQuote";
+import { revealThreadPopout, showThreadPopoutCitation } from "~/threadPopoutStore";
 import { useDraggableCard } from "~/scient/chat/draggableCard";
 // SCIENT-FORK:END
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -121,15 +122,27 @@ function useCitationSourceLinkProps(citation: ComposerCitation) {
       event.preventDefault();
       // SCIENT-FORK:START — a file quote opens its file at the quoted lines; a PDF quote its page;
       // a Compute quote its run or cell.
-      if (isPdfCitation(citation)) {
-        void navigate(pdfCitationNavigation(citation));
-      } else if (isComputeCitation(citation)) {
-        void navigate(computeCitationNavigation(citation));
-      } else if (isOfficeCitation(citation)) {
-        void navigate(officeCitationNavigation(citation));
-      } else if (isFileCitation(citation)) {
-        void navigate(fileCitationNavigation(citation));
-      } else openAssistantCitation(navigate, citation, sourceThread);
+      if (!isDocumentCitation(citation)) {
+        openAssistantCitation(navigate, citation, sourceThread);
+        return;
+      }
+      const destination = isPdfCitation(citation)
+        ? pdfCitationNavigation(citation)
+        : isComputeCitation(citation)
+          ? computeCitationNavigation(citation)
+          : isOfficeCitation(citation)
+            ? officeCitationNavigation(citation)
+            : fileCitationNavigation(citation);
+      const ref = scopeThreadRef(citation.environmentId, citation.threadId);
+      if (revealThreadPopout(ref)) {
+        showThreadPopoutCitation(ref, {
+          citation: null,
+          documentHref: "#" + destination.hash,
+          activation: destination.state.fileCitationActivation,
+        });
+        return;
+      }
+      void navigate(destination);
       // SCIENT-FORK:END
     },
   };

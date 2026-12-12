@@ -12,34 +12,19 @@ to a named environment on that phone, open **Settings → Voice → Transcribe o
 
 ## Choose where audio goes
 
-On web and desktop, you choose where transcription runs.
-Nothing is sent until you choose one: open **Settings → Voice** and set
-**Transcribe with** to the environment that should transcribe for you.
-On a new device, the microphone or dictation shortcut opens that setting from the composer.
-Microphone audio recorded on this device is sent to that environment over your
-authenticated connection, transcribed there, and discarded. The choice is saved
-on this device only, so every computer and browser you use asks for it once.
-Set it back to **Off** at any time; a recording in progress is discarded.
+On web and desktop, open **Settings → Voice & Transcription → Dictate with**.
+**Automatic** uses a local model. You can also choose an installed speech model,
+a signed-in ChatGPT account or a configured cloud engine. ChatGPT and cloud
+engines send audio to their provider. Check the selection before you dictate.
+The **Dictation** section also has language and cleanup settings.
 
-- **Web and desktop**: Nothing is recorded or sent until you choose a destination in **Settings → Voice → Transcribe with**:
-  - **On this Mac (Apple Speech)** (macOS 26+ desktop): Transcribes locally on your Mac (silence filtering and filler removal unavailable; dictionary applies only with cleanup enabled).
-  - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
-  - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and Scient requests zero data retention.
-- **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep Scient open while dictating on Android.
-- **Read aloud** is in **Settings → Voice**.
+To turn off dictation on this device, set **Dictate with** to **Off**.
+On mobile, turn off **Enable dictation** under **Settings → Voice**.
+Read aloud stays available.
 
-If the chosen environment goes offline, voice input waits for it. Scient never
-substitutes another environment.
-
-In the desktop app on macOS 26 or later, you can instead choose **Apple Speech**
-under **On this Mac**. Audio stays on the Mac and macOS transcribes it. The first
-recording in a language can take longer while macOS downloads its speech model.
-**Language** set to automatic uses your Mac's language. Silence filtering and
-filler-word removal are not available; the dictionary applies only when transcript
-cleanup is on.
-To turn off dictation on this device, open **Settings → Voice**. On web and desktop, choose **Off** under **Transcribe with**. On mobile, turn off **Enable dictation**. This removes the microphone and disables the dictation shortcut. Read aloud stays available.
-
-**Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and **Clean up transcripts**. Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
+On mobile, the first use may download a speech model. Keep Scient open while
+dictating on Android. If you choose a paired environment and it goes offline,
+Scient waits for that environment.
 
 For cloud dictation, choose **OpenAI** or **Grok Voice Transcribe** via the environment
 you want to use. If it needs a key, enter one and choose **Save and enable**.

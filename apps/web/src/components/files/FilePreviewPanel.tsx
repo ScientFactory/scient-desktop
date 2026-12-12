@@ -1225,6 +1225,7 @@ export function EditableFileEditor({
     setScrollContainer(element?.querySelector<HTMLElement>(".file-preview-virtualizer") ?? null);
   });
   const toolbarElementRef = useRef<HTMLDivElement | null>(null);
+  const [citationToolbar, setCitationToolbar] = useState<HTMLDivElement | null>(null);
   const [selectionDismissRevision, setSelectionDismissRevision] = useState(0);
   const selectionFrameRef = useRef<number | null>(null);
   const editorSelectionFrameRef = useRef<number | null>(null);
@@ -1606,8 +1607,9 @@ export function EditableFileEditor({
       isBlocked: () => hasOpenCommentForm,
       retainSelectionOnBlur,
       isIgnoredTarget: (event) =>
-        toolbarElementRef.current !== null &&
-        event.composedPath().includes(toolbarElementRef.current),
+        (toolbarElementRef.current !== null &&
+          event.composedPath().includes(toolbarElementRef.current)) ||
+        (citationToolbar !== null && event.composedPath().includes(citationToolbar)),
       onDismiss: () => {
         setSelectedRange(null);
         if (
@@ -1618,7 +1620,7 @@ export function EditableFileEditor({
         }
       },
     });
-  }, [hasOpenCommentForm, setSelectedRange, retainSelectionOnBlur]);
+  }, [hasOpenCommentForm, setSelectedRange, retainSelectionOnBlur, citationToolbar]);
   const resolveEditorSelection = (): ResolvedFileSelection | null => {
     const editor = editorRef.current;
     if (!editor || !scrollContainer) return null;
@@ -1719,7 +1721,7 @@ export function EditableFileEditor({
               hasOpenCommentForm || outsideChange
                 ? undefined
                 : {
-                    toolbarRef: toolbarElementRef,
+                    setToolbar: setCitationToolbar,
                     quote: () => {
                       const range = resolveEditorSelection()?.range;
                       if (range) quoteSelectedRange(range);
@@ -1851,7 +1853,8 @@ export function EditableFileEditor({
         <FileSelectionToolbar
           container={scrollContainer}
           // SCIENT-FORK: the citation bar above hosts both sets of actions when available.
-          disabled={hasOpenCommentForm || outsideChange || Boolean(threadRef && onCite)}
+          disabled={hasOpenCommentForm || outsideChange}
+          hidden={citationToolbar !== null}
           resetKey={`${externalFile.cacheKey}:${selectionDismissRevision}`}
           watchKeyboard
           toolbarElementRef={toolbarElementRef}

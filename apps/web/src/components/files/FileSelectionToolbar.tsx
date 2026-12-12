@@ -121,6 +121,7 @@ interface ActiveFileSelection {
 export function FileSelectionToolbar({
   container,
   disabled = false,
+  hidden = false,
   resetKey,
   watchKeyboard = false,
   toolbarElementRef,
@@ -130,6 +131,8 @@ export function FileSelectionToolbar({
 }: {
   readonly container: HTMLElement | null;
   readonly disabled?: boolean;
+  /** Keep tracking changes while the source citation toolbar presents these actions. */
+  readonly hidden?: boolean;
   readonly resetKey?: string | number;
   readonly watchKeyboard?: boolean;
   readonly toolbarElementRef?: RefObject<HTMLDivElement | null>;
@@ -218,7 +221,7 @@ export function FileSelectionToolbar({
     };
   }, [container, disabled, resetKey, view, watchKeyboard]);
 
-  if (!selection || disabled) return null;
+  if (!selection || disabled || hidden) return null;
 
   const dismiss = () => {
     actionsRef.current?.cancel();
