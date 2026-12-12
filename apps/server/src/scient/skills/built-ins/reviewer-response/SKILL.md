@@ -5,7 +5,7 @@ description: Draft my point-by-point response or rebuttal to journal reviewers, 
 
 # Reviewer response
 
-The goal is a response the authors can send after filling in only what genuinely needs them: every comment answered, every claimed change really in the manuscript, and nothing promised or invented. The authors own the decisions; the response carries them out. Finish the drafts in this turn and put open questions for the authors at the end.
+Account for every reviewer request and verify each claimed change against the revision. The authors own the decisions. Edit the manuscript only if asked. Finish the draft in this turn and put open questions for the authors at the end of your reply.
 
 ## Read
 
@@ -13,7 +13,7 @@ Read the decision letter, every review, the authors' notes or decisions, the ori
 
 ## Ledger
 
-Split the reviews into answerable points in reviewer order, with identifiers such as R1.2 (assign them if the reviewers didn't number their points), keeping each point's original wording. Include minor and editorial requests. For each point record what the authors decided: done, decided but not yet done, declined (with their reason), or needs an author decision. The ledger is done when every point in every review has a row and one of these statuses.
+Split the reviews into answerable points in reviewer order, with identifiers such as R1.2 (assign them if the reviewers didn't number their points), keeping each point's original wording. Track each request within a compound comment, including minor and editorial requests. For each point record what the authors decided: done, decided but not yet done, declined (with their reason), or needs an author decision. The ledger is done when every point in every review has a row and one of these statuses.
 
 ## Check every claimed change
 
@@ -23,8 +23,10 @@ For each change the authors say they made, find it in the revised manuscript or 
 
 For each point, answer directly first, then give the reason and where the change is. Keep reviewer text, response and quoted manuscript text visually distinct. Be courteous; where the authors disagree, or the reviewer is mistaken, say so politely with the evidence rather than conceding. Where reviewers ask for opposite things, explain to each how the authors resolved it.
 
-Claim only what the manuscript shows. Answer work that is decided but not yet done conditionally ("we will revise …") or with a clearly marked placeholder for the authors. Analyses, results, citations, approvals and agreements come from the authors or the files; where one is missing, leave a marked placeholder for the authors to supply, never an invented one. Before finishing, reread the whole response, including the opening and closing paragraphs, for completion claims the manuscript doesn't support.
+Claim only what the manuscript shows. Answer work that is decided but not yet done conditionally ("we will revise …") or with a clearly marked placeholder for the authors. Analyses, results, citations, approvals and agreements come from the authors or the files; where one is missing, leave a marked placeholder for the authors to supply, never an invented one. Check even the opening and closing paragraphs for claims of completion the manuscript does not support. A response with open decisions, placeholders or unverified claims is still a draft. Name what blocks submission.
 
 ## Deliver
 
-If the user asked you to check an existing response rather than draft one, report your findings and write files only if asked. Otherwise save `reviewer-response.md` beside the manuscript, and `manuscript-changes.md` with the ledger, the evidence for each change, proposed edits not yet applied (before and after) and the decisions still needed. Use the journal's template or a file the user named when given, and pick a new name rather than replacing an existing file. Edit the manuscript only if asked. Reply with a short summary, what still blocks submission, and links to the files.
+For a check of an existing response, give findings and write files only if asked. For a draft, use the journal's template or the requested format and destination. Default to a new `reviewer-response.md`.
+
+Keep the authors’ private notes separate from the letter. Unless the user wants only the letter, save a new `manuscript-changes.md` with the ledger, evidence for each change, proposed edits (before and after) and open decisions. Keep both drafts outside known shared or synced folders. Check Overleaf links offline with `scient_overleaf_status` when relevant. If the whole project is shared and no private destination is known, use chat. Link any files you saved.

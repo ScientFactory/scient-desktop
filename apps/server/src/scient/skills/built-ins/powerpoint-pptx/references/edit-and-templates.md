@@ -2,6 +2,8 @@
 
 Read when modifying an existing PowerPoint or making a deck from a supplied template. pptxgenjs generates new decks. Use the existing package as the starting point here.
 
+For a notes-only change, use the [worked example](#worked-slide-insert-notes-edit-and-removal) to map the requested slide position to its notes part. Preserve the slide order and visible content, then apply the notes and package checks in [SKILL.md](../SKILL.md). The workflow below covers slide content and layout changes.
+
 1. **Map the slides.** Run both commands and open the thumbnail grid. Use a unique output prefix, without an extension. The grid labels show part names, which can differ from presentation positions after reordering. For a .potx, first save a working .pptx through a compatible editor or a verified conversion. The thumbnail helper expects .pptx.
 
    ```sh
