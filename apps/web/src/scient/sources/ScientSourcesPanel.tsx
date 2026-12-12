@@ -927,7 +927,7 @@ export function ScientSourcesPanel(props: {
                 : "advisory",
           label:
             paperQueue.requests.length > 0
-              ? gt`Getting papers needs you`
+              ? gt`Paper downloads`
               : paperQueue.waiting > 0
                 ? gt`${plural({ count: paperQueue.waiting }, { one: part`Getting ${{ count: paperQueue.waiting }} paper`, other: part`Getting ${{ count: paperQueue.waiting }} papers` })}`
                 : gt`Some papers could not be reached`,

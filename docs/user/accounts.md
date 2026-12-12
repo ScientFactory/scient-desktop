@@ -467,7 +467,8 @@ through OpenAthens and takes your university's name. An article you open at a jo
 may reload once through your university. Being on campus never counts as signed in, and scripts can't
 take your university sign-in's session.
 
-The crest's menu lists each university once, however many ways in it has: an old library link and
+Opening the crest shows the last known status immediately. Scient checks quietly in the background.
+The menu lists each university once, however many ways in it has: an old library link and
 its directory entry are one university with two routes, and a student and a staff username are two
 memberships of it. Each line says where the university stands, from the computer that runs it, on
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
@@ -531,11 +532,11 @@ the university it came through), or what it waits for. Papers waiting for your u
 **Sign in** when it is already connected. Papers no route reached can be retried with **Retry**, or
 put away with the dismiss button, which every window remembers.
 
-NEJM can ask you to accept its terms before the first paper opens through your university.
-Scient pauses those papers and offers **Open** in the same browser profile. Read the terms
-yourself and accept only if you agree; Scient never accepts them for you. After you open the
-page, the queue checks again for up to ten minutes and continues when access is available.
-If you finish later, ask for the paper again to resume it.
+If a publisher asks for verification, choose **Verify** in **Library → Activity**.
+Complete the check in the page that opens. A second **Get PDF** for the same paper
+returns to that check while its tab is available. For terms, choose **Review terms**
+and accept only if you agree. Scient keeps the page for up to 30 minutes and resumes
+downloads waiting on that check in the same browser profile. A publisher can ask again.
 
 ## What Accounts doesn't protect against
 

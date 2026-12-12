@@ -8,8 +8,9 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { LoaderCircleIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { XIcon } from "lucide-react";
+import { useState, useEffect } from "react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
 import { accountsState } from "./accountsState";
 import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
@@ -29,37 +30,35 @@ import { useAccountCommand, useAccounts } from "./useAccounts";
 import { m, type MessageResolver } from "~/i18n/messages";
 
 function requestLine(request: PaperRequest, resolve: MessageResolver = m) {
-  const count = request.count;
-  const site = request.site;
+  const site = request.site?.replace(/^www\./iu, "");
   switch (request.kind) {
     case "university":
-      return resolve(
-        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })} for your university.`,
-      );
+      return resolve(msg("University access needed"));
     case "sign-in":
-      return resolve(
-        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })} for you to sign in to ${{ site }}.`,
-      );
+      return site ? resolve(msg`Sign in to ${{ site }}`) : resolve(msg("Sign-in needed"));
     case "check":
-      return resolve(
-        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })} for you to pass ${{ site }}'s check.`,
-      );
+      return site
+        ? resolve(msg`${{ site }} requires verification`)
+        : resolve(msg("Publisher verification needed"));
     case "terms":
-      return resolve(
-        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })} for you to review and accept ${{ site }}'s terms.`,
-      );
+      return site
+        ? resolve(msg`Review terms from ${{ site }}`)
+        : resolve(msg("Review publisher terms"));
     case "access":
-      return resolve(
-        msg`${plural({ count }, { one: part`${{ count }} paper waits`, other: part`${{ count }} papers wait` })}: this conversation may not use ${{ site }}.`,
-      );
+      return site
+        ? resolve(msg`This chat needs access to ${{ site }}`)
+        : resolve(msg("This chat needs browser access"));
   }
 }
+
+const paperName = (item: PaperItem) =>
+  item.title?.trim() || item.doi || (item.url && URL.parse(item.url)?.hostname);
 
 const ACTION_LABELS: Readonly<Record<PaperRequest["kind"], string | Msg>> = {
   university: msg("Connect your university"),
   "sign-in": msg("Sign in"),
-  check: msg({ context: "verb, opens the site's check page" })`Open`,
-  terms: msg({ context: "verb, opens the site's terms page" })`Open`,
+  check: msg("Verify"),
+  terms: msg("Review terms"),
   access: msg("Turn on for agents"),
 };
 
@@ -67,11 +66,13 @@ const ACTION_LABELS: Readonly<Record<PaperRequest["kind"], string | Msg>> = {
 function Requests({
   environmentId,
   queue,
+  papers,
   canWrite,
   threadId,
 }: {
   environmentId: EnvironmentId;
   queue: PaperQueueSummary;
+  papers?: readonly PaperItem[] | undefined;
   canWrite: boolean;
   /** The conversation it shows in; a sign-in opens beside it. */
   threadId?: ThreadId;
@@ -107,6 +108,7 @@ function Requests({
     );
   const label = (request: PaperRequest) => {
     const row = requestedRow(request);
+    if (request.kind === "access" && !request.accountId) return gt`Open settings`;
     if (!row) return messages(ACTION_LABELS[request.kind]);
     if (working(row)) return messages(UNIVERSITY_STATUS_LABELS["signing-in"]);
     if (active(row.accountId)) return gt`Continue sign-in`;
@@ -160,24 +162,52 @@ function Requests({
   };
   return (
     <>
-      {queue.requests.map((request) => (
-        <div
-          key={`${request.kind}:${request.accountId ?? ""}:${request.site ?? ""}:${request.profileId ?? ""}`}
-          className="flex items-center gap-2"
-        >
-          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-            {requestLine(request, messages)}
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!canWrite || working(requestedRow(request))}
-            onClick={() => act(request)}
+      {queue.requests.map((request) => {
+        const { kind, accountId, site, profileId, tabId, count } = request;
+        const waiting = papers?.filter(
+          ({ state, needed }) =>
+            state === "needs-you" &&
+            needed?.kind === kind &&
+            needed.accountId === accountId &&
+            needed.site === site &&
+            needed.profileId === profileId &&
+            (!tabId || needed.tabId === tabId),
+        );
+        const matching = waiting?.length === count ? waiting : undefined;
+        const amount = gt`${plural({ count }, { one: part`${{ count }} paper waiting`, other: part`${{ count }} papers waiting` })}`;
+        return (
+          <div
+            key={JSON.stringify([kind, accountId, site, profileId, tabId])}
+            className="flex flex-wrap items-center gap-2"
           >
-            {label(request)}
-          </Button>
-        </div>
-      ))}
+            <div className="min-w-0 flex-1 basis-36">
+              <div className="text-sm font-medium">{requestLine(request, messages)}</div>
+              {matching && count > 1 ? (
+                <details className="text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">{amount}</summary>
+                  <ul className="max-h-36 overflow-y-auto">
+                    {matching.map((item) => (
+                      <li key={item.itemId}>{paperName(item)}</li>
+                    ))}
+                  </ul>
+                </details>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  {(matching?.[0] && paperName(matching[0])) || amount}
+                </div>
+              )}
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!canWrite || working(requestedRow(request))}
+              onClick={() => act(request)}
+            >
+              {label(request)}
+            </Button>
+          </div>
+        );
+      })}
       {connecting && !connected
         ? groups.flatMap((group) =>
             group.rows.map((row) => (
@@ -213,35 +243,32 @@ function UnreachedPapers({
   environmentId,
   root,
   count,
+  papers,
   canWrite,
   onDismiss,
 }: {
   environmentId: EnvironmentId;
   root: string;
   count: number;
+  papers: readonly PaperItem[] | undefined;
   canWrite: boolean;
   onDismiss: () => void;
 }) {
-  const list = useAccountCommand(accountsState.listPapers, environmentId);
   const resume = useAccountCommand(accountsState.continuePapers, environmentId);
   const kept = speaksUniversityProtocol(useAccounts(environmentId).data);
-  const [items, setItems] = useState<ReadonlyArray<PaperItem> | null>(null);
   const gt = useGT();
-  const show = async () => {
-    const result = await list({ root });
-    if (result.ok)
-      setItems(
-        result.value.filter((item) => item.state === "no-access" || item.state === "not-found"),
-      );
-  };
+  const [expanded, setExpanded] = useState(false);
+  const items = papers?.filter(
+    (item) => !item.dismissed && (item.state === "no-access" || item.state === "not-found"),
+  );
   return (
     <>
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 text-sm text-muted-foreground">
           {gt`${plural({ count }, { one: part`${{ count }} paper couldn't be reached.`, other: part`${{ count }} papers couldn't be reached.` })}`}
         </span>
-        {items === null ? (
-          <Button size="xs" variant="ghost" onClick={() => void show()}>
+        {count > 1 && items && items.length > 0 && !expanded ? (
+          <Button size="xs" variant="ghost" onClick={() => setExpanded(true)}>
             <T>Show</T>
           </Button>
         ) : null}
@@ -265,12 +292,13 @@ function UnreachedPapers({
           <XIcon />
         </Button>
       </div>
-      {items?.map((item) => (
-        <div key={item.itemId} className="text-xs text-muted-foreground">
-          <span className="text-foreground">{item.title ?? item.doi ?? item.url}</span>
-          {item.message ? ` · ${item.message}` : ""}
-        </div>
-      ))}
+      {(count === 1 || expanded) &&
+        items?.map((item) => (
+          <div key={item.itemId} className="text-xs text-muted-foreground">
+            <span className="text-foreground">{paperName(item)}</span>
+            {item.message ? ` · ${item.message}` : ""}
+          </div>
+        ))}
     </>
   );
 }
@@ -290,20 +318,41 @@ export function PaperQueueBand({
   const queue = data?.paperQueues?.find((item) => item.root === root);
   const failed = queue && queue.failed !== dismissedFailed ? queue.failed : 0;
   const gt = useGT();
+  const list = useStableCallback(useAccountCommand(accountsState.listPapers, environmentId));
+  const [details, setDetails] = useState<{ key: string; items: readonly PaperItem[] }>();
+  // Keep titles in the open project's Activity dialog, outside the shared accounts snapshot.
+  const key =
+    queue && (failed || queue.requests.length)
+      ? JSON.stringify([environmentId, root, failed, queue.requests])
+      : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the project's paper list when the server reports a new wait or failure.
+  useEffect(() => {
+    if (!key) return;
+    let current = true;
+    void list({ root }, { quiet: true }).then((result) => {
+      if (current && result.ok) setDetails({ key, items: result.value });
+    });
+    return () => {
+      current = false;
+    };
+  }, [key, list, root]);
   if (!queue || (queue.waiting === 0 && queue.requests.length === 0 && failed === 0)) return null;
+  const papers = details?.key === key ? details?.items : undefined;
+  const waiting = queue.waiting;
+  const saved = queue.saved;
   return (
-    <div className="grid gap-1.5 border-b px-3 py-2">
-      {queue.waiting > 0 ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircleIcon className="size-3.5 animate-spin" />
-          {queue.paused.length > 0
-            ? gt`Getting ${plural({ count: queue.waiting }, { one: part`${{ count: queue.waiting }} paper`, other: part`${{ count: queue.waiting }} papers` })}, ${{ saved: queue.saved }} saved. ${{ sites: queue.paused.map((item) => item.site).join(", ") }} asked Scient to slow down`
-            : queue.through
-              ? gt`Getting ${plural({ count: queue.waiting }, { one: part`${{ count: queue.waiting }} paper`, other: part`${{ count: queue.waiting }} papers` })}, ${{ saved: queue.saved }} saved through ${{ university: queue.through }}`
-              : gt`Getting ${plural({ count: queue.waiting }, { one: part`${{ count: queue.waiting }} paper`, other: part`${{ count: queue.waiting }} papers` })}, ${{ saved: queue.saved }} saved`}
+    <div className="grid gap-2">
+      {waiting > 0 ? (
+        <div className="text-xs text-muted-foreground">
+          {gt`${plural({ count: waiting }, { one: part`${{ waiting }} paper in progress`, other: part`${{ waiting }} papers in progress` })}`}
+          {saved > 0 ? ` · ${gt`${{ saved }} saved`}` : null}
+          {queue.paused.length > 0 ? (
+            <div>{gt`${{ sites: queue.paused.map((item) => item.site).join(", ") }} asked Scient to slow down`}</div>
+          ) : null}
         </div>
       ) : null}
       <Requests
+        papers={papers}
         environmentId={environmentId}
         queue={queue}
         canWrite={canWrite}
@@ -311,6 +360,7 @@ export function PaperQueueBand({
       />
       {failed > 0 ? (
         <UnreachedPapers
+          papers={papers}
           environmentId={environmentId}
           root={root}
           count={failed}

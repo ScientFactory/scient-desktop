@@ -2237,7 +2237,7 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A linked AsPredicted preregistration does not supply the article PDF.
   NEJM SAML legal-consent forms produce a `terms` request, distinct from a bot check.
   Both checks and consent keep the original publisher tab for up to 30 minutes.
-  Open shows that tab. Only the person can complete the check or accept terms.
+  Verify and Review terms show that tab. Only the person can complete the check or accept terms.
   While the person works, the browser worker is free. A read-only check looks for
   the article, a PDF link or a paywall before resuming the matching requests. Each
   attempt checks access again and retrieves the paper separately.
