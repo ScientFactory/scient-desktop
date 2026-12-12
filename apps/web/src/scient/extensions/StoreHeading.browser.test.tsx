@@ -1,6 +1,7 @@
 import { Atom, AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
+import { CategoryPage } from "./DiscoverPages";
 import { ProviderStorePage, ProviderStoreShelves } from "./ProviderStorePages";
 
 const provider = (driver: string) => ({
@@ -18,22 +19,41 @@ const scient = {
   usesCodexPlugins: true,
   usesCodexRemotePlugins: true,
 };
-const state = { reader: scient, marketplace: "openai-curated-remote" };
+function storeFixture() {
+  const previous = state;
+  state = { reader: scient, marketplace: "openai-curated-remote", legacy: false };
+  return {
+    [Symbol.dispose]() {
+      state = previous;
+    },
+  };
+}
+let state = { reader: scient, marketplace: "openai-curated-remote", legacy: false };
 vi.mock("./ExtensionsPage", async (original) => ({
   ...(await original<typeof import("./ExtensionsPage")>()),
   ExtensionsPage: ({ children }: { children: React.ReactNode }) => children,
   useExtensionsEnvironment: () => ({
     environmentId: "local",
-    providers: [provider("claudeAgent"), provider("codex"), provider("antigravity"), state.reader],
+    providers: [
+      provider("claudeAgent"),
+      provider("codex"),
+      provider("antigravity"),
+      state.reader,
+    ].map((agent) => (state.legacy ? { ...agent, pluginHomes: undefined } : agent)),
   }),
 }));
 vi.mock("../../state/query", async (original) => ({
   ...(await original<typeof import("../../state/query")>()),
-  useEnvironmentQuery: () => ({ data: null }),
+  useEnvironmentQuery: () => ({ data: { entries: [], icons: {} } }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("./AccountServicePages", () => ({
+  accountServicesFor: () => [],
+  AccountServiceItem: () => null,
+}));
 vi.mock("./extensionsState", async (original) => ({
   ...(await original<typeof import("./extensionsState")>()),
+  extensionsDiscoverPage: () => Atom.make(null),
   actOnProviderPlugin: { permissionAtom: () => Atom.make(true) },
   extensionsProviderStorePage: ({ input: { instanceId } }: { input: { instanceId: string } }) => {
     const kind = instanceId === "claudeAgent" ? "shared" : instanceId;
@@ -50,6 +70,7 @@ vi.mock("./extensionsState", async (original) => ({
 }));
 
 it("names each store separately from the agents that can use its displayed plugins", async () => {
+  using _fixture = storeFixture();
   await using screen = await render(<ProviderStoreShelves />);
   const labels = () =>
     Array.from(screen.container.querySelectorAll("section"), (section) => [
@@ -86,4 +107,29 @@ it("names each store separately from the agents that can use its displayed plugi
   state.marketplace = "openai-bundled";
   await screen.rerender(<ProviderStoreShelves query="demo" />);
   expect(labels()[1]).toEqual(["Codex Store", ["Codex"]]);
+});
+
+it("uses the same home fallback as plugin rows and distinguishes a directory from its remote shelf", async () => {
+  using _fixture = storeFixture();
+  state.legacy = true;
+  state.reader = { ...scient, usesCodexRemotePlugins: false };
+  await using screen = await render(<ProviderStorePage instanceId="codex" />);
+  const readers = () => screen.container.querySelector('[aria-label="Works with"]')?.textContent;
+  expect(readers()).toContain("Scient Agent (some plugins)");
+  await screen.rerender(<ProviderStoreShelves />);
+  const groups = screen.container.querySelectorAll('[aria-label="Works with"]');
+  expect(groups[0]?.textContent).toContain("Scient Agent");
+  expect(groups[1]?.textContent).toBe("Codex");
+  await screen.rerender(<ProviderStorePage instanceId="claudeAgent" />);
+  expect(readers()).toContain("Scient Agent");
+  await screen.rerender(<ProviderStorePage instanceId="antigravity" />);
+  expect(readers()).toBe("Antigravity");
+});
+
+it("keeps a category twin in the first marketplace and labels only the remaining rows", async () => {
+  await using screen = await render(<CategoryPage category="code" />);
+  expect(screen.container.querySelectorAll('[data-extension-row="Demo"]')).toHaveLength(1);
+  const groups = screen.container.querySelectorAll('[aria-label="Works with"]');
+  expect(groups).toHaveLength(1);
+  expect(groups[0]?.textContent).toBe("ClaudeScient Agent");
 });

@@ -5,7 +5,7 @@ import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon
 import type { MessageResolver } from "../../i18n/messages";
 import { useExtensionsEnvironment } from "./ExtensionsPage";
 import { storeEntryAudience } from "./accountServices";
-import { audienceReaches, providerAvailable } from "./extensionsView";
+import { audienceReaches, providerAvailable, providerStoreAudience } from "./extensionsView";
 
 type Kind = ProviderStoreEntry["kind"];
 type Row = { readonly provider: ServerProvider; readonly entry: ProviderStoreEntry };
@@ -30,43 +30,28 @@ function storeAgents(
   providers: readonly ServerProvider[],
   rows?: readonly Row[],
 ) {
-  const available = providers.filter(providerAvailable);
-  const owners = rows?.length ? rows.map((row) => row.provider) : sources;
-  const isOwner = (agent: ServerProvider) =>
-    owners.some((owner) => owner.instanceId === agent.instanceId);
-  return available.filter((agent) => {
-    if (kind === "antigravity") return agent.driver === "antigravity" && isOwner(agent);
-    if (kind === "shared") {
-      const loadsClaude =
-        agent.driver === "claudeAgent" ||
-        (agent.driver === "scient" &&
-          agent.usesClaudePlugins === true &&
-          supportsScientClaudePlugins(agent.version));
+  const audiences = rows
+    ? rows.map(({ provider, entry }) => storeEntryAudience(provider, entry, providers))
+    : sources.map((provider) => providerStoreAudience(provider, kind, providers));
+  return providers.filter((agent) => {
+    if (!providerAvailable(agent)) return false;
+    // A Scient instance can list the Claude marketplace even on a build that
+    // cannot load plugins. An owner match alone would count that instance.
+    if (
+      kind === "shared" &&
+      agent.driver === "scient" &&
+      !(agent.usesClaudePlugins && supportsScientClaudePlugins(agent.version))
+    )
+      return false;
+    // A connected app can be available through other stores, too. Keep each
+    // native agent on its own store and show Scient Agent where it can join.
+    if (kind === "codex" && agent.driver !== "scient")
       return (
-        loadsClaude &&
-        (isOwner(agent) ||
-          owners.some(
-            (owner) =>
-              owner.pluginHomes?.claude && owner.pluginHomes.claude === agent.pluginHomes?.claude,
-          ))
+        agent.driver === "codex" &&
+        audiences.length > 0 &&
+        sources.some((provider) => provider.instanceId === agent.instanceId)
       );
-    }
-    if (agent.driver === "codex") return isOwner(agent);
-    if (agent.driver !== "scient") return false;
-    const sameHome = (owner: ServerProvider) =>
-      !!owner.pluginHomes?.codex && owner.pluginHomes.codex === agent.pluginHomes?.codex;
-    if (rows === undefined)
-      return (
-        agent.usesCodexPlugins === true &&
-        agent.usesCodexRemotePlugins === true &&
-        owners.some(sameHome)
-      );
-    return rows.some(({ provider, entry }) => {
-      const audience = storeEntryAudience(provider, entry, available);
-      return (
-        (audience.layer === "account" || sameHome(provider)) && audienceReaches(audience, agent)
-      );
-    });
+    return audiences.some((audience) => audienceReaches(audience, agent));
   });
 }
 

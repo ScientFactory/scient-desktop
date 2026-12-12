@@ -23,9 +23,10 @@ Google's official MCP servers.
 
 Store headings name the marketplace. The labels beside them identify available
 agents. Shelves and categories check the visible entries after filtering.
-Scient Agent needs a compatible build and matching plugin home to share
-installed plugins. The Codex Store says “some plugins” because bundled plugins
-require Codex and remote listings need remote plugin support. Antigravity
+Headings use the same compatibility rules as plugin rows, including the
+shared-home fallback for older servers that omit paths. The full Codex Store
+says “some plugins” even for readers of local plugins only. Its shelves check
+remote support for remote listings and leave bundled plugins to Codex. Antigravity
 plugins run in Antigravity.
 
 A service several agents' stores list (Stripe in Claude's, Codex's and
