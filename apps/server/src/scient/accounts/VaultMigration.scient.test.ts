@@ -1,13 +1,20 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Test interrupted disk transactions in temporary directories.
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Redacted, Option } from "effect";
+import { ServerConfig } from "../../config.ts";
+import * as NodeCrypto from "node:crypto";
+import { Clock, Effect, Redacted, Option } from "effect";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { decryptBlob, encryptBlob, makeAccountVault, helperAccount } from "./AccountVault.ts";
 import { memoryStore, noKeychain } from "./Accounts.testkit.ts";
 import { keychainFailures, type OpenMacVault } from "./MacVault.ts";
-import { migrateVault, recoverMove, movePending } from "./VaultMigration.ts";
+import {
+  finishVaultMoveAtStart,
+  migrateVault,
+  recoverMove,
+  movePending,
+} from "./VaultMigration.ts";
 
 const old = Redacted.make(new Uint8Array(32).fill(9));
 const fresh = Redacted.make(new Uint8Array(32).fill(11));
@@ -136,9 +143,101 @@ describe("Keychain migration at exclusive startup", () => {
       const mixed = yield* makeAccountVault(store, "/fake", adapter);
       yield* Effect.flip(mixed.protection);
       blobs.delete("accounts-vault");
+      blobs.set("accounts-state", yield* encryptBlob(fresh, "accounts-state", value));
       yield* Effect.flip(mixed.protection);
+      expect(blobs.has("accounts-vault")).toBe(false);
+      blobs.set("accounts-state", yield* encryptBlob(old, "accounts-state", value));
+      expect(yield* mixed.protection).toBe("file");
+      expect(yield* mixed.verify).toBe(true);
       expect(calls).toBe(0);
       expect(helperAccount("/source", check)).not.toBe(helperAccount("/clone", check));
     }),
   );
 });
+
+it.effect.each([
+  "legacy",
+  "file",
+  "stale",
+  "mismatch",
+  "non-desktop",
+  "denied",
+  "broken-journal",
+  "bad-request",
+])("handles %s at exclusive startup", (scenario) =>
+  Effect.gen(function* () {
+    const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "vault-start-"));
+    try {
+      const secretsDir = NodePath.join(stateDir, "secrets");
+      NodeFS.mkdirSync(secretsDir);
+      const legacy = scenario === "legacy";
+      const marker = Buffer.from([
+        Number(legacy),
+        ...(yield* encryptBlob(old, "accounts-vault", empty)),
+      ]);
+      const sentinel = NodePath.join(secretsDir, "accounts-vault.bin");
+      const journal = NodePath.join(secretsDir, ".accounts-key-move");
+      const request = NodePath.join(stateDir, ".move-accounts-request");
+      const failure = NodePath.join(stateDir, ".move-accounts-failed");
+      if (scenario === "broken-journal") NodeFS.mkdirSync(journal);
+      else NodeFS.writeFileSync(sentinel, marker);
+      if (!legacy)
+        NodeFS.writeFileSync(
+          NodePath.join(secretsDir, "accounts-master-key.bin"),
+          Redacted.value(old),
+        );
+      const expiry = (yield* Clock.currentTimeMillis) + (scenario === "stale" ? -1 : 120000);
+      const hash = NodeCrypto.createHash("sha256").update(marker).digest("hex");
+      if (scenario === "bad-request") NodeFS.mkdirSync(request);
+      else
+        NodeFS.writeFileSync(
+          request,
+          String(expiry) + " " + (scenario === "mismatch" ? "wrong" : hash),
+        );
+      let reads = 0,
+        opens = 0;
+      const start = finishVaultMoveAtStart(
+        Effect.sync(() => {
+          opens++;
+          return scenario === "denied" ? () => Effect.fail(keychainFailures.denied) : target;
+        }),
+        (account) => {
+          reads++;
+          expect(account).toBe(NodeCrypto.createHash("sha256").update(stateDir).digest("hex"));
+          return Effect.succeed(Redacted.make(Buffer.from(Redacted.value(old)).toString("base64")));
+        },
+      ).pipe(
+        Effect.provideService(ServerConfig, {
+          stateDir,
+          secretsDir,
+          mode: scenario === "non-desktop" ? "web" : "desktop",
+          desktopBackgroundRunning: false,
+        } as ServerConfig["Service"]),
+      );
+      yield* start;
+      const moved = legacy || scenario === "file";
+      expect(reads).toBe(Number(legacy));
+      expect(opens).toBe(Number(moved || scenario === "denied"));
+      if (scenario === "broken-journal") {
+        const { store } = memoryStore();
+        const vault = yield* makeAccountVault(
+          { ...store, directory: secretsDir },
+          stateDir,
+          noKeychain,
+        );
+        expect(yield* vault.openWithoutPrompt).toBe(false);
+        yield* Effect.flip(vault.protection);
+        expect(movePending(secretsDir)).toBe(true);
+        return;
+      }
+      expect(NodeFS.readFileSync(sentinel)[0]).toBe(moved ? 2 : 0);
+      expect(NodeFS.existsSync(request)).toBe(["non-desktop", "bad-request"].includes(scenario));
+      expect(NodeFS.existsSync(failure)).toBe(["stale", "mismatch", "denied"].includes(scenario));
+      yield* start;
+      expect(NodeFS.existsSync(failure)).toBe(false);
+      expect(reads).toBe(Number(legacy));
+    } finally {
+      NodeFS.rmSync(stateDir, { recursive: true, force: true });
+    }
+  }),
+);

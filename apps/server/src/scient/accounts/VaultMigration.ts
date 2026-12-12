@@ -4,12 +4,18 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
 import { Clock, Effect, Redacted, Option } from "effect";
 import { ServerConfig } from "../../config.ts";
-import { decryptBlob, helperAccount, nativeKeychain } from "./AccountVault.ts";
+import {
+  decryptBlob,
+  helperAccount,
+  nativeKeychain,
+  moveJournal as journal,
+  movePending,
+} from "./AccountVault.ts";
 import { bundledMacVault, type OpenMacVault } from "./MacVault.ts";
 
 const check = "accounts-vault.bin";
 const fileKey = "accounts-master-key.bin";
-const journal = ".accounts-key-move";
+
 const encodeManifest = (entries: Map<string, string>) =>
   Buffer.from(JSON.stringify(Object.fromEntries(entries)));
 const digest = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -40,9 +46,7 @@ function clean(dir: string) {
   sync(dir);
   NodeFS.rmSync(retired, { recursive: true, force: true });
 }
-export function movePending(dir: string) {
-  return NodeFS.existsSync(NodePath.join(dir, journal));
-}
+export { movePending };
 type Step = (name: string) => void;
 export function recoverMove(dir: string, step: Step = () => {}) {
   const staged = NodePath.join(dir, journal);
@@ -83,7 +87,7 @@ export function recoverMove(dir: string, step: Step = () => {}) {
   clean(dir);
 }
 const protectedName =
-  /^(?:accounts-(?:state$|activity$|value-|model-escrow-v1-)|connector-[0-9a-f-]{36}$)/u;
+  /^(?:accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)|connector-[0-9a-f-]{36}$)/u;
 const sealedName = /^(?:custom-model-|secret-request-[a-f0-9]{32}$)/u;
 export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
   state: string,
@@ -157,29 +161,36 @@ export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
   recoverMove(dir, step);
 });
 
-export const finishVaultMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* () {
+const runMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart")(function* (
+  helper: typeof bundledMacVault,
+  readLegacy: typeof nativeKeychain.read,
+) {
   const config = yield* ServerConfig;
   const dir = config.secretsDir;
   if (!NodeFS.existsSync(dir)) return;
   recoverMove(dir);
   if (config.mode !== "desktop" || config.desktopBackgroundRunning === undefined) return;
   const request = NodePath.join(config.stateDir, ".move-accounts-request");
-  if (!NodeFS.existsSync(request)) return;
+  const result = NodePath.join(config.stateDir, ".move-accounts-failed");
+  if (!NodeFS.existsSync(request)) {
+    // A failed attempt is reported for one launch only.
+    if (NodeFS.existsSync(result)) NodeFS.unlinkSync(result);
+    return;
+  }
   const intent = read(request).toString();
   NodeFS.unlinkSync(request);
-  const result = NodePath.join(config.stateDir, ".move-accounts-failed");
   const move = Effect.gen(function* () {
     const marker = read(NodePath.join(dir, check));
     const [expires, fingerprint] = intent.split(" ");
     const ttl = Number(expires) - (yield* Clock.currentTimeMillis);
     if (!(ttl > 0 && ttl <= 120000) || digest(marker) !== fingerprint || marker[0] === 2)
       return fail();
-    const open = yield* bundledMacVault;
+    const open = yield* helper;
     if (!open) return fail();
     let source: Uint8Array;
     if (marker[0] === 0) source = read(NodePath.join(dir, fileKey));
     else if (marker[0] === 1) {
-      const key = yield* nativeKeychain.read(digest(Buffer.from(config.stateDir)));
+      const key = yield* readLegacy(digest(Buffer.from(config.stateDir)));
       if (!key) return fail();
       source = Buffer.from(Redacted.value(key), "base64");
     } else return fail();
@@ -195,3 +206,15 @@ export const finishVaultMoveAtStart = Effect.fn("Accounts.finishVaultMoveAtStart
   }
   NodeFS.rmSync(result, { force: true });
 });
+
+export const finishVaultMoveAtStart = (
+  helper: typeof bundledMacVault = bundledMacVault,
+  readLegacy: typeof nativeKeychain.read = nativeKeychain.read,
+) =>
+  runMoveAtStart(helper, readLegacy).pipe(
+    Effect.catchDefect(() =>
+      Effect.logWarning(
+        "Accounts migration could not finish. Any pending vault will remain closed until recovery succeeds.",
+      ),
+    ),
+  );

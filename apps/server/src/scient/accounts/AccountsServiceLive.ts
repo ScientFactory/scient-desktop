@@ -1326,7 +1326,7 @@ export const layer = Layer.effect(
             ...(vault.moveFailed ? { moveFailed: true } : {}),
           },
           keychain: {
-            available: vault.credentialsHelper || protection === "keychain",
+            available: protection === "keychain",
             platform: sources.platform,
           },
           onePassword: state.onePasswordStatus,

@@ -3,9 +3,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { BrowserImportSource, DesktopPreviewImportCookiesInputSchema } from "@t3tools/contracts";
-// SCIENT-FORK:START — Scient Accounts: substitute only the native confirmation in synthetic tests.
-import { ConfirmBrowserImport } from "../../scient/accounts/browserConsent.ts";
-// SCIENT-FORK:END
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
@@ -177,20 +174,11 @@ describe("BrowserImport.importCookies", () => {
           targetProfileId: "default",
         });
         assert.deepEqual(
-          yield* importer
-            .importCookies({
-              input,
-              scope: "persist:t3code-preview-test",
-              persistent: true,
-              // SCIENT-FORK:START — Scient Accounts: consent to the listed synthetic profile.
-            })
-            .pipe(
-              Effect.provideService(
-                ConfirmBrowserImport,
-                async (scope) => scope.directory === directory && scope.kind === "sign-ins",
-              ),
-            ),
-          // SCIENT-FORK:END
+          yield* importer.importCookies({
+            input,
+            scope: "persist:t3code-preview-test",
+            persistent: true,
+          }),
           {
             imported: 1,
             skipped: 0,

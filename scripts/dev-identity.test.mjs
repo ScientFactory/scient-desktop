@@ -2383,6 +2383,12 @@ describe("connector sign-ins never travel", () => {
       await importDevIdentity({ targetStateDir: target, home });
       assert.isUndefined(readMaterial(target).session);
     }
+    // Protected sync elsewhere must not skip cleanup or change the disabled status.
+    NodeFS.mkdirSync(NodePath.join(home.root, "worktree-grants"));
+    writeGrant(target, candidateKey(target), "grant-home", HOME_ENV);
+    writeConnectors(target, [oauthConnector()]);
+    assert.equal((await importDevIdentity({ targetStateDir: target, home })).status, "protected");
+    assert.isUndefined(readMaterial(target).session);
     // With the identity off, still retired, and nothing borrowed.
     writeGrant(target, candidateKey(target), "grant-home", HOME_ENV);
     writeConnectors(target, [oauthConnector()]);

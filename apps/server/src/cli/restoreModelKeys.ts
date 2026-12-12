@@ -5,7 +5,6 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { AccountsError } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { movePending } from "../scient/accounts/VaultMigration.ts";
 import * as AccountVault from "../scient/accounts/AccountVault.ts";
 import * as AccountStorage from "../scient/accounts/AccountPersistence.ts";
 import * as LegacySlots from "../scient/accounts/AccountsSecretStore.ts";
@@ -25,7 +24,7 @@ const unavailable = () =>
 const restore = Effect.gen(function* () {
   const { settingsPath, serverRuntimeStatePath, secretsDir } = yield* ServerConfig.ServerConfig;
   yield* holdServerOwnershipForMaintenance(serverRuntimeStatePath);
-  if (movePending(secretsDir)) return yield* unavailable();
+  if (AccountVault.movePending(secretsDir)) return yield* unavailable();
   const storage = yield* AccountStorage.AccountPersistence;
   const legacy = yield* LegacySlots.AccountsSecretStore;
   const fs = yield* FileSystem.FileSystem;

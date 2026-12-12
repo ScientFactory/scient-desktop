@@ -835,7 +835,7 @@ export const importBrowserPasswordsHere = Effect.fn("DesktopAccounts.importBrows
     const decoded = decodePasswordSource(raw);
     if (Option.isNone(decoded)) return null;
     const { sourceId, directory, profileId, refresh, operationId } = decoded.value;
-    const csv = yield* readBrowserPasswords(sourceId, directory, operationId !== undefined).pipe(
+    const csv = yield* readBrowserPasswords(sourceId, directory).pipe(
       Effect.orElseSucceed(() => null),
     );
     if (!csv) return null;
@@ -903,10 +903,13 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
           if (marker.length !== 30 || (marker[0] !== 0 && marker[0] !== 1)) return false;
           const answer = await Electron.dialog.showMessageBox(owner, {
             type: "question",
-            message: "Restart Scient and move this vault to Keychain?",
+            message:
+              marker[0] === 1
+                ? "Restart Scient and switch this vault to Scient Credentials?"
+                : "Restart Scient and move this vault to Keychain?",
             detail:
               "Your Mac will ask you to confirm. Scient will verify the new copy before replacing the old one. Older backups keep their original protection. Older versions of Scient cannot open the new vault.",
-            buttons: ["Cancel", "Restart and move"],
+            buttons: ["Cancel", marker[0] === 1 ? "Restart and switch" : "Restart and move"],
             defaultId: 0,
             cancelId: 0,
           });

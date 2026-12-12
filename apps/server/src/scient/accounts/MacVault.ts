@@ -53,6 +53,16 @@ const unavailable = () =>
     reason: "unavailable",
     message: "Scient Credentials could not open the Accounts store.",
   });
+// Keep the transport status distinct. Only a lost connection permits a retry.
+const failuresByCode = new Map<number, AccountsError>([
+  [-1, keychainFailures.invalid],
+  [-2, sessionLost],
+  [-4, keychainFailures.missing],
+  [-5, keychainFailures.interaction],
+  [-6, keychainFailures.denied],
+  [-7, keychainFailures.duplicate],
+]);
+export const nativeVaultFailure = (code: number) => failuresByCode.get(code) ?? unavailable();
 const isAccountsError = Schema.is(AccountsError);
 const requireNative = NodeModule.createRequire(import.meta.url);
 
@@ -87,23 +97,7 @@ function makeMacVault(path: string): OpenMacVault {
                   size !== (op === 2 ? input.length + 29 : op === 3 ? input.length - 29 : 0) ||
                   size < 0
                 ) {
-                  reject(
-                    error
-                      ? unavailable()
-                      : size === -2
-                        ? sessionLost
-                        : size === -4
-                          ? keychainFailures.missing
-                          : size === -5
-                            ? keychainFailures.interaction
-                            : size === -6
-                              ? keychainFailures.denied
-                              : size === -7
-                                ? keychainFailures.duplicate
-                                : size === -1
-                                  ? keychainFailures.invalid
-                                  : unavailable(),
-                  );
+                  reject(error ? unavailable() : nativeVaultFailure(size));
                   return;
                 }
                 resolve(output.subarray(0, size));

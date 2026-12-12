@@ -13,7 +13,7 @@ export function credentialsRevision() {
     NodeURL.fileURLToPath(import.meta.url),
     NodePath.join(root, "entitlements.plist"),
     NodeURL.fileURLToPath(new URL("./sign-development-app.mjs", import.meta.url)),
-    ...["Vault", "Protocol", "Service", "Client"].map((name) =>
+    ...["Vault", "Protocol", "Service", "Session", "Client"].map((name) =>
       NodePath.join(root, name + ".swift"),
     ),
   ])
@@ -64,7 +64,7 @@ export function buildCredentials(contents, arch, client) {
       [
         "Service",
         NodePath.join(bundle, "MacOS", "Scient Credentials"),
-        [NodePath.join(root, "Vault.swift")],
+        [NodePath.join(root, "Vault.swift"), NodePath.join(root, "Session.swift")],
       ],
     ]) {
       const slices = targets.map((target) => {

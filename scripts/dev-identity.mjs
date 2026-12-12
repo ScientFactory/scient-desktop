@@ -365,7 +365,7 @@ export function disownOutsideFolders(value, stateDir) {
   return next;
 }
 
-/** The vault opens a file-protected key without the Keychain: the only kind a dev app can copy. */
+/** Only file-backed copies can be updated without an explicit Keychain transfer. */
 export function vaultProtection(stateDir) {
   const secrets = NodePath.join(stateDir, "secrets");
   const sentinel = readBytes(NodePath.join(secrets, `${VAULT_SENTINEL}.bin`));
@@ -1802,19 +1802,18 @@ async function copyIdentity({ targetStateDir, home, environment, now, approved }
     return { status: "home-busy" };
   recoverInterruptedCopy(targetStateDir);
   clearStaging(targetStateDir);
+  retireCopiedOAuthGrants(targetStateDir);
+  if (environment[DEV_IDENTITY_ENV] === "off") {
+    stopBorrowing(targetStateDir);
+    return { status: "disabled" };
+  }
   if (
     !approved &&
     (vaultProtection(targetStateDir) === "helper" ||
       vaultProtection(home.stateDir) === "helper" ||
       exists(NodePath.join(home.root, "worktree-grants")))
   ) {
-    if (environment[DEV_IDENTITY_ENV] === "off") stopBorrowing(targetStateDir);
     return { status: "protected" };
-  }
-  retireCopiedOAuthGrants(targetStateDir);
-  if (environment[DEV_IDENTITY_ENV] === "off") {
-    stopBorrowing(targetStateDir);
-    return { status: "disabled" };
   }
   if (!exists(home.stateDir)) return { status: "no-home" };
   if (exists(NodePath.join(home.stateDir, JOURNAL))) return { status: "home-interrupted" };

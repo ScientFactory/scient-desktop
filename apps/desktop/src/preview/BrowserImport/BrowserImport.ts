@@ -22,9 +22,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { ChildProcessSpawner } from "effect/process";
 
-// SCIENT-FORK:START — Scient Accounts: authorize each interactive Mac import in the main process.
-import { authorizeBrowserImport } from "../../scient/accounts/browserConsent.ts";
-// SCIENT-FORK:END
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 
@@ -148,7 +145,6 @@ export class BrowserImport extends Context.Service<
       readonly namespace?: BrowserSession.BrowserSessionPartitionNamespace;
       // SCIENT-FORK:START — Scient Accounts: an agent's refresh asks, as it writes, if it stands.
       readonly mayWrite?: Effect.Effect<boolean>;
-      readonly automatic?: boolean;
       // SCIENT-FORK:END
     }) => Effect.Effect<BrowserImportResult, BrowserImportFailedError | BrowserImportPolicyError>;
   }
@@ -382,10 +378,6 @@ export const make = Effect.gen(function* BrowserImportMake() {
     readonly scope: string;
     readonly persistent: boolean;
     readonly namespace?: BrowserSession.BrowserSessionPartitionNamespace;
-    // SCIENT-FORK:START — Scient Accounts: background jobs may never trigger browser prompts.
-    readonly mayWrite?: Effect.Effect<boolean>;
-    readonly automatic?: boolean;
-    // SCIENT-FORK:END
   }) {
     yield* checkBrowserImportPolicy(managedPolicy.read);
     const definition = BROWSER_IMPORT_SOURCES.find(
@@ -439,22 +431,6 @@ export const make = Effect.gen(function* BrowserImportMake() {
         reason: "unknownSourceProfile",
       });
     }
-
-    // SCIENT-FORK:START — Scient Accounts: require a native decision for this listed profile.
-    if (
-      platform === "darwin" &&
-      definition.engine === "chromium" &&
-      !(yield* authorizeBrowserImport(
-        { browser: definition.name, directory: requestedProfile.directory, kind: "sign-ins" },
-        input.automatic === true || input.mayWrite !== undefined,
-      ))
-    ) {
-      return yield* new BrowserImportFailedError({
-        sourceId: definition.id,
-        reason: "needsKeychainApproval",
-      });
-    }
-    // SCIENT-FORK:END
 
     // Re-resolve listed paths because Chromium jars may be under Network/.
     const databasePath = yield* resolveCookieDatabase(

@@ -26,6 +26,8 @@ export const helperAccount = (directory: string, generation: Uint8Array) =>
   NodeCrypto.createHash("sha256").update(directory).update(generation).digest("hex");
 export type KeychainCheck = "verified" | "missing" | "interaction" | "denied" | "failed";
 const SENTINEL = "accounts-vault";
+export const moveJournal = ".accounts-key-move";
+export const movePending = (dir: string) => NodeFS.existsSync(NodePath.join(dir, moveJournal));
 const KEY_FILE = "accounts-master-key";
 /** How often a refused open looks for someone at a window: it opens within this of their lease. */
 const PERSON_LOOK_GAP = Duration.seconds(1);
@@ -199,8 +201,31 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
           }),
         ),
       );
+  // A crash can leave a file key without a check record. Authenticate
+  // existing data before restoring that marker, never create a replacement key.
+  const checkUnmarkedRecords = Effect.fn("AccountVault.checkUnmarkedRecords")(function* (
+    key?: Uint8Array,
+  ) {
+    const names = store.listNames ? yield* store.listNames.pipe(Effect.mapError(unavailable)) : [];
+    for (const name of new Set(["accounts-state", "accounts-activity", ...names])) {
+      const direct = /^accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)/u.test(name);
+      const connector = /^connector-[a-f0-9-]{36}$/u.test(name);
+      if (!direct && !connector && !/^(?:custom-model-|secret-request-[a-f0-9]{32}$)/u.test(name))
+        continue;
+      const data = yield* store.get(name).pipe(Effect.mapError(unavailable));
+      if (Option.isNone(data) || (!direct && data.value[0] !== (connector ? 1 : 255))) continue;
+      if (!key) return yield* unavailable();
+      yield* decryptBlob(
+        Redacted.make(key),
+        name,
+        direct || connector ? data.value : data.value.subarray(1),
+      );
+    }
+  });
+  const pending = store.directory !== undefined && movePending(store.directory);
   const load = lock.withPermits(1)(
     Effect.gen(function* () {
+      if (pending) return yield* unavailable();
       if (loaded) return loaded;
       const sentinel = yield* store.get(SENTINEL).pipe(Effect.mapError(unavailable));
       const file = yield* store.get(KEY_FILE).pipe(Effect.mapError(unavailable));
@@ -215,12 +240,12 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
       if (existing && protection === undefined) return yield* unavailable();
       if (existing && sentinel.value[0] === 2 && (!keychain.openNative || Option.isSome(file)))
         return yield* unavailable();
-      if (!existing && keychain.openNative && Option.isSome(file)) return yield* unavailable();
       let key: Uint8Array;
       let selected: "file" | "keychain";
       if (protection === "file" || (!existing && Option.isSome(file))) {
         if (Option.isNone(file)) return yield* unavailable();
         key = file.value;
+        if (!existing) yield* checkUnmarkedRecords(key);
         selected = "file";
       } else {
         // The one place the keychain is read to open the store: while nobody can answer a dialog,
@@ -232,47 +257,14 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
             message: ACCOUNTS_AWAIT_PERSON,
           });
         }
-        if (keychain.openNative && (!existing || sentinel.value[0] === 2)) {
-          if (!existing) {
-            // A lost check record must not strand already-encrypted account data.
-            const names = store.listNames
-              ? yield* store.listNames.pipe(Effect.mapError(unavailable))
-              : [];
-            for (const name of names) {
-              if (/^(?:accounts-value-|accounts-model-escrow-v1-)/u.test(name))
-                return yield* unavailable();
-              if (
-                /^(?:custom-model-|secret-request-[a-f0-9]{32}$|connector-[a-f0-9-]{36}$)/u.test(
-                  name,
-                )
-              ) {
-                const data = yield* store.get(name).pipe(Effect.mapError(unavailable));
-                if (
-                  Option.isSome(data) &&
-                  data.value[0] === (name.startsWith("connector-") ? 1 : 255)
-                )
-                  return yield* unavailable();
-              }
-            }
-            for (const name of ["accounts-state", "accounts-activity"]) {
-              if (Option.isSome(yield* store.get(name).pipe(Effect.mapError(unavailable))))
-                return yield* unavailable();
-            }
-          }
-          const generation = existing ? sentinel.value.subarray(1, 17) : NodeCrypto.randomBytes(16);
+        // Only an approved migration changes format. Keep new profiles readable
+        // by previous releases and by the downgrade CLI.
+        if (keychain.openNative && existing && sentinel.value[0] === 2) {
           const cipher = yield* keychain.openNative(
-            helperAccount(stateDirectory, generation),
-            !existing,
+            helperAccount(stateDirectory, sentinel.value.subarray(1, 17)),
+            false,
           );
-          if (existing) {
-            yield* cipher.decrypt(SENTINEL, sentinel.value.subarray(17));
-          } else {
-            const check = yield* cipher.encrypt(SENTINEL, Redacted.make(new Uint8Array()));
-            if (cipher.probe) yield* cipher.probe(check);
-            yield* store
-              .create(SENTINEL, Uint8Array.from([2, ...generation, ...check]))
-              .pipe(Effect.mapError(unavailable));
-          }
+          yield* cipher.decrypt(SENTINEL, sentinel.value.subarray(17));
           helperVault = true;
           loaded = { ...cipher, native: true, protection: "keychain" };
           return loaded;
@@ -284,12 +276,11 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
           selected = "keychain";
         } else if (read._tag === "Success" && read.success !== null) {
           key = Buffer.from(Redacted.value(read.success), "base64");
+          yield* checkUnmarkedRecords(key);
           selected = "keychain";
         } else {
-          // Existing encrypted records must never be replaced with a fresh empty vault.
-          const state = yield* store.get("accounts-state").pipe(Effect.mapError(unavailable));
-          const activity = yield* store.get("accounts-activity").pipe(Effect.mapError(unavailable));
-          if (Option.isSome(state) || Option.isSome(activity)) return yield* unavailable();
+          if (keychain.openNative && read._tag === "Failure") return yield* unavailable();
+          yield* checkUnmarkedRecords();
           key = NodeCrypto.randomBytes(32);
           const written =
             read._tag === "Success"
@@ -300,6 +291,7 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
           if (written?._tag === "Success") {
             selected = "keychain";
           } else {
+            if (keychain.openNative) return yield* unavailable();
             key = yield* store.getOrCreateRandom(KEY_FILE, 32).pipe(Effect.mapError(unavailable));
             selected = "file";
           }
@@ -337,40 +329,42 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
   // keychain allows unattended reads, else nothing is read or written and the next foreground use
   // opens it. It never waits behind another open either.
   const openWithoutPrompt = Effect.suspend(() =>
-    loaded
-      ? Effect.succeed(true)
-      : lock
-          .withPermitsIfAvailable(1)(
-            Effect.gen(function* () {
-              if (loaded) return true;
-              const sentinel = yield* store.get(SENTINEL).pipe(Effect.mapError(unavailable));
-              if (Option.isNone(sentinel)) return false;
-              let key: Uint8Array;
-              let protection: "keychain" | "file";
-              if (sentinel.value[0] === 0) {
-                const file = yield* store.get(KEY_FILE).pipe(Effect.mapError(unavailable));
-                if (Option.isNone(file)) return yield* unavailable();
-                key = file.value;
-                protection = "file";
-              } else if (sentinel.value[0] === 2) {
-                return yield* resumeNative(sentinel.value);
-              } else if (sentinel.value[0] === 1) {
-                if (keychain.unattendedWaitsForPerson) return false;
-                const read = yield* keychain.read(account);
-                if (read === null) return yield* unavailable();
-                key = Buffer.from(Redacted.value(read), "base64");
-                protection = "keychain";
-              } else {
-                return yield* unavailable();
-              }
-              if (key.length !== 32) return yield* unavailable();
-              const hidden = Redacted.make(key);
-              yield* decryptBlob(hidden, SENTINEL, sentinel.value.subarray(1));
-              loaded = localCipher(hidden, protection);
-              return true;
-            }),
-          )
-          .pipe(Effect.map(Option.getOrElse(() => false))),
+    pending
+      ? Effect.succeed(false)
+      : loaded
+        ? Effect.succeed(true)
+        : lock
+            .withPermitsIfAvailable(1)(
+              Effect.gen(function* () {
+                if (loaded) return true;
+                const sentinel = yield* store.get(SENTINEL).pipe(Effect.mapError(unavailable));
+                if (Option.isNone(sentinel)) return false;
+                let key: Uint8Array;
+                let protection: "keychain" | "file";
+                if (sentinel.value[0] === 0) {
+                  const file = yield* store.get(KEY_FILE).pipe(Effect.mapError(unavailable));
+                  if (Option.isNone(file)) return yield* unavailable();
+                  key = file.value;
+                  protection = "file";
+                } else if (sentinel.value[0] === 2) {
+                  return yield* resumeNative(sentinel.value);
+                } else if (sentinel.value[0] === 1) {
+                  if (keychain.unattendedWaitsForPerson) return false;
+                  const read = yield* keychain.read(account);
+                  if (read === null) return yield* unavailable();
+                  key = Buffer.from(Redacted.value(read), "base64");
+                  protection = "keychain";
+                } else {
+                  return yield* unavailable();
+                }
+                if (key.length !== 32) return yield* unavailable();
+                const hidden = Redacted.make(key);
+                yield* decryptBlob(hidden, SENTINEL, sentinel.value.subarray(1));
+                loaded = localCipher(hidden, protection);
+                return true;
+              }),
+            )
+            .pipe(Effect.map(Option.getOrElse(() => false))),
   );
   // A corrupt record is not a disconnect. Retry only a lost transport,
   // once, under an authenticated session, without opening a dialog.

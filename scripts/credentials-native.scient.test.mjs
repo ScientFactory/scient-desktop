@@ -115,3 +115,71 @@ it.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
     }
   },
 );
+
+it.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "reads a fresh key silently, preserves the open session and keeps migration approval separate",
+  () => {
+    const root = NodeURL.fileURLToPath(new URL("../native/credentials/", import.meta.url));
+    const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-session-test-"));
+    try {
+      const bin = NodePath.join(scratch, "test-session");
+      const source = NodePath.join(scratch, "main.swift");
+      NodeFS.writeFileSync(
+        source,
+        `
+import Foundation
+import CryptoKit
+import Security
+let key = SymmetricKey(size: .bits256)
+let check = try Vault.transform(Data(), named: "accounts-vault", with: key, encrypt: true)
+let account = String(repeating: "a", count: 64)
+var status: OSStatus = errSecSuccess
+var reads = 0
+var decisions = 0
+let session = Session(keyForAccount: { id, create, silent in
+    precondition(id == account && !create && silent == (reads > 0))
+    reads += 1
+    try VaultFailure.check(status)
+    return key
+}, confirmMove: { reply in
+    decisions += 1
+    reply(decisions == 2)
+})
+func call(_ op: Int32, _ bytes: Data, _ expected: Int32) {
+    let done = DispatchSemaphore(value: 0)
+    session.perform(op, account: account, name: "accounts-vault", data: bytes) { data, code in
+        precondition(code == expected && (code == 0 ? data == Data() : data == nil))
+        done.signal()
+    }
+    precondition(done.wait(timeout: .now() + 3) == .success)
+}
+call(6, Data(), -6)
+call(6, Data(), 0)
+precondition(reads == 0)
+call(0, Data(), 0)
+call(5, check, 0)
+for (error, expected) in [(errSecInteractionNotAllowed, -5), (errSecItemNotFound, -4), (errSecUserCanceled, -6), (errSecDuplicateItem, -7)] {
+    status = error
+    call(5, check, Int32(expected))
+    call(3, check, 0)
+}
+status = errSecSuccess
+call(5, Data(), -1)
+precondition(reads == 7 && decisions == 2)
+`,
+      );
+      NodeChildProcess.execFileSync("/usr/bin/xcrun", [
+        "swiftc",
+        "-swift-version",
+        "5",
+        ...["Vault", "Protocol", "Session"].map((n) => NodePath.join(root, n + ".swift")),
+        source,
+        "-o",
+        bin,
+      ]);
+      NodeChildProcess.execFileSync(bin, [], { timeout: 10000 });
+    } finally {
+      NodeFS.rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
