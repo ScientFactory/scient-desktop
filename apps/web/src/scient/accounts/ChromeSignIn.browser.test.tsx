@@ -59,7 +59,7 @@ function setup() {
   state.noted.mockReset();
   state.intoMain.mockReset();
   const result = Promise.withResolvers<DesktopChromeSignInResult>();
-  const chromeSignIn = vi.fn(() => result.promise);
+  const chromeSignIn = vi.fn((_input: { attemptId: string }) => result.promise);
   const endChromeSignIn = vi.fn(async (_keep: boolean) => true);
   state.intoMain.mockImplementation(() => result.promise);
   const chromeSignInBrowser = vi.fn(async () => ({ name: "Edge", canQuit: true }));
@@ -103,8 +103,7 @@ it("still cancels after Done, for a browser that doesn't quit", async () => {
   await expect.element(cancel).toBeEnabled();
   await cancel.click();
   // Both name the same attempt, the one the sign-in was started with.
-  const attemptId = (f.chromeSignIn.mock.calls[0] as unknown as [{ attemptId: string }])[0]
-    .attemptId;
+  const { attemptId } = f.chromeSignIn.mock.calls[0]![0];
   expect(f.endChromeSignIn.mock.calls).toEqual([
     [true, attemptId],
     [false, attemptId],
@@ -170,10 +169,9 @@ it("never reports a copy Google refused or couldn't be asked about as a success"
   }
 });
 
-it("tells its caller once a sign-in is in the profile, and only then", async () => {
+it("tells its caller only when the window copied a sign-in", async () => {
   for (const [result, called] of [
     [{ outcome: "copied", browser: "Edge", sites: ["overleaf.com"] }, true],
-    [{ outcome: "cancelled", browser: "Edge" }, false],
     [{ outcome: "nothing", browser: "Edge" }, false],
   ] as const) {
     using f = setup();
@@ -245,13 +243,12 @@ it("focuses Done when the person comes back to Scient, so Enter finishes the win
   // regression: Scient came back with nothing to say the window had to be finished.
   await expect.element(done).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  const attemptId = (f.chromeSignIn.mock.calls[0] as unknown as [{ attemptId: string }])[0]
-    .attemptId;
+  const { attemptId } = f.chromeSignIn.mock.calls[0]![0];
   expect(f.endChromeSignIn).toHaveBeenCalledWith(true, attemptId);
   await finish(f, { outcome: "nothing", browser: "Edge" });
 });
 
-it("names the site a window signed in to by its host only, and Google's as google.com", async () => {
+it("records only the host on cancellation and never signals a copy", async () => {
   for (const [url, purpose, site] of [
     [
       "https://person:secret@Portal.Example.org:8443/login?next=/me#x",
@@ -261,11 +258,12 @@ it("names the site a window signed in to by its host only, and Google's as googl
     [undefined, undefined, "google.com"],
   ] as const) {
     using f = setup();
-    await using _screen = await render(
-      <Harness profile={work} {...(url === undefined ? {} : { url, purpose: "site" as const })} />,
-    );
+    const onCopied = vi.fn();
+    const props = url === undefined ? {} : { url, purpose: "site" as const };
+    await using _screen = await render(<Harness profile={work} onCopied={onCopied} {...props} />);
     await page.getByRole("button", { name: "Start" }).click();
     const { observed } = await finish(f, { outcome: "cancelled", browser: "Edge" });
+    expect(onCopied).not.toHaveBeenCalled();
     expect(observed).toEqual({
       variant: "cancelled",
       browser: "edge",

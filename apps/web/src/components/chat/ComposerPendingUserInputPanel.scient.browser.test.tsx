@@ -1,8 +1,7 @@
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { render } from "../../../test/render";
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
-import { type ReactNode } from "react";
 
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   ComposerPendingUserInputPanel,
@@ -30,12 +29,8 @@ const prompt: ComposerPendingUserInput = {
   dismissible: true,
 };
 
-async function renderPanel(
-  _fixture: _Fixture,
-  pendingUserInput: ComposerPendingUserInput = prompt,
-) {
-  return await renderMarkup(
-    _fixture,
+async function renderPanel(pendingUserInput: ComposerPendingUserInput = prompt) {
+  await using screen = await render(
     <ComposerPendingUserInputPanel
       pendingUserInputs={[pendingUserInput]}
       cwd="/repo"
@@ -47,27 +42,24 @@ async function renderPanel(
       onAdvance={() => {}}
       onDismiss={() => {}}
     />,
+    // The question carries its own thread reference.
+    { router: false },
   );
+  return screen.container.innerHTML;
 }
 
 describe("ComposerPendingUserInputPanel", () => {
   it("offers dismiss only for async questions", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    expect(await renderPanel(_fixture)).toContain("data-pending-user-input-dismiss");
-    expect(await renderPanel(_fixture, { ...prompt, dismissible: false })).not.toContain(
+    expect(await renderPanel()).toContain("data-pending-user-input-dismiss");
+    expect(await renderPanel({ ...prompt, dismissible: false })).not.toContain(
       "data-pending-user-input-dismiss",
     );
   });
 
   it("links URLs in the question text", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
     const url = "https://accounts.t3.codes/device?user_code=RTJS-TQGS";
     const question = prompt.questions[0]!;
-    const markup = await renderPanel(_fixture, {
+    const markup = await renderPanel({
       ...prompt,
       questions: [{ ...question, question: `Authorize BeeBox at ${url} and confirm.` }],
     });
@@ -75,49 +67,3 @@ describe("ComposerPendingUserInputPanel", () => {
     expect(markup).toMatch(new RegExp(`<a[^>]*href="${url.replace(/[?.]/g, "\\$&")}"`));
   });
 });
-
-async function _cleanupFixture0(_fixture: _Fixture) {
-  for (const root of _fixture.root0.splice(0)) await act(async () => await root.unmount());
-  _clearOwnedDOM(_fixture);
-  vi.unstubAllGlobals();
-}
-async function renderMarkup(_fixture: _Fixture, node: ReactNode): Promise<string> {
-  const container = document.body.appendChild(_ownDOM(_fixture, document.createElement("div")));
-  const root = _fixture.stack.use(
-    await _fixtureRender(null, { container: container, router: false }),
-  );
-  _fixture.root0.push(root);
-  await act(async () => await root.rerender(node));
-  return container.innerHTML;
-}
-
-function _createFixture() {
-  const stack = new AsyncDisposableStack();
-  const cleanup = new AsyncDisposableStack();
-  return {
-    _ownedDOM: [] as Node[],
-
-    stack,
-    cleanup,
-    root0: [] as Screen[],
-    async [Symbol.asyncDispose]() {
-      try {
-        await cleanup.disposeAsync();
-      } finally {
-        await stack.disposeAsync();
-      }
-    },
-  };
-}
-type _Fixture = ReturnType<typeof _createFixture>;
-
-function _ownDOM<T extends Node>(_fixture: _Fixture, node: T): T {
-  _fixture._ownedDOM.push(node);
-  _fixture.stack.defer(() => {
-    node.parentNode?.removeChild(node);
-  });
-  return node;
-}
-function _clearOwnedDOM(_fixture: _Fixture) {
-  for (const node of _fixture._ownedDOM.splice(0)) node.parentNode?.removeChild(node);
-}

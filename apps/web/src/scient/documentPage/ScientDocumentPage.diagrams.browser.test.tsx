@@ -45,58 +45,42 @@ function diagramPage(source: string, tracker: DocumentPageTracker) {
   );
 }
 
-function deferredDiagram() {
-  let resolve!: (value: RenderedMermaidDiagram) => void;
-  let reject!: (cause: unknown) => void;
-  const promise = new Promise<RenderedMermaidDiagram>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
-
 describe("PDF diagram renderer boundary", () => {
   // regression: a495ed55e0 chore(upstream): merge t3 through 21da3061aa
-  it.each(["syntax"])(
-    "prints labelled original source for a typed Pele %s content error",
-    async (code) => {
-      setup();
-      renderer.render.mockRejectedValue(
-        new MermaidRenderError({
-          cause: Object.assign(new Error(`Pele rejected ${code}`), { code }),
-        }),
-      );
-      const tracker = new DocumentPageTracker();
-      const source = `bad-${code}`;
-      await using screen = await render(diagramPage(source, tracker), { router: false });
-      await expect
-        .poll(() => screen.container.querySelector('[data-scient-diagram="failed"]')?.textContent)
-        .toContain(source);
-      expect(screen.container.textContent).toContain("Diagram could not be rendered");
-      expect(tracker.failed).toBe(false);
-      expect(tracker.diagnostics).toMatchObject([{ severity: "warning", code: "diagram-failed" }]);
-      expect(await tracker.settle()).toBe(true);
-    },
-  );
+  it("prints labelled original source for a typed Pele syntax error", async () => {
+    setup();
+    renderer.render.mockRejectedValue(
+      new MermaidRenderError({
+        cause: Object.assign(new Error("Pele rejected syntax"), { code: "syntax" }),
+      }),
+    );
+    const tracker = new DocumentPageTracker();
+    const source = "bad-syntax";
+    await using screen = await render(diagramPage(source, tracker), { router: false });
+    await expect
+      .poll(() => screen.container.querySelector('[data-scient-diagram="failed"]')?.textContent)
+      .toContain(source);
+    expect(screen.container.textContent).toContain("Diagram could not be rendered");
+    expect(tracker.failed).toBe(false);
+    expect(tracker.diagnostics).toMatchObject([{ severity: "warning", code: "diagram-failed" }]);
+    expect(await tracker.settle()).toBe(true);
+  });
 
-  it.each(["Chunk load failed"])(
-    "withholds printing after an execution failure: %s",
-    async (message) => {
-      setup();
-      renderer.render.mockRejectedValue(new MermaidRenderError({ cause: new Error(message) }));
-      const tracker = new DocumentPageTracker();
-      await using screen = await render(diagramPage("flowchart LR\nA", tracker), { router: false });
-      await expect
-        .poll(() => screen.container.querySelector('[data-scient-diagram="error"]') !== null)
-        .toBe(true);
-      expect(tracker.failed).toBe(true);
-      expect(tracker.diagnostics).toMatchObject([
-        { severity: "fatal", code: "diagram-incomplete" },
-      ]);
-      expect(screen.container.querySelector("svg")).toBeNull();
-      expect(await tracker.settle()).toBe(true);
-    },
-  );
+  it("withholds printing when the renderer chunk fails to load", async () => {
+    setup();
+    renderer.render.mockRejectedValue(
+      new MermaidRenderError({ cause: new Error("Chunk load failed") }),
+    );
+    const tracker = new DocumentPageTracker();
+    await using screen = await render(diagramPage("flowchart LR\nA", tracker), { router: false });
+    await expect
+      .poll(() => screen.container.querySelector('[data-scient-diagram="error"]') !== null)
+      .toBe(true);
+    expect(tracker.failed).toBe(true);
+    expect(tracker.diagnostics).toMatchObject([{ severity: "fatal", code: "diagram-incomplete" }]);
+    expect(screen.container.querySelector("svg")).toBeNull();
+    expect(await tracker.settle()).toBe(true);
+  });
 
   it("uses the single renderer API and records omitted-resource warnings before readiness", async () => {
     setup();
@@ -121,7 +105,7 @@ describe("PDF diagram renderer boundary", () => {
 
   it("removes a previous SVG immediately and ignores obsolete results and diagnostics", async () => {
     setup();
-    const pending = deferredDiagram();
+    const pending = Promise.withResolvers<RenderedMermaidDiagram>();
     renderer.render
       .mockResolvedValueOnce({
         svg: "<svg><text>Old picture</text></svg>",
