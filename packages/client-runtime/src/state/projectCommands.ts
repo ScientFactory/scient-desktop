@@ -338,7 +338,11 @@ export function createProjectEnvironmentAtoms<R, E>(
       label: "environment-data:projects:podcast-jobs",
       tag: WS_METHODS.projectsSubscribePodcastJobs,
       idleTtlMs: 0,
-      transform: (stream) => stream.pipe(Stream.map((event) => ({ event, sequence: ++sequence }))),
+      transform: (stream) =>
+        stream.pipe(
+          Stream.rechunk(1),
+          Stream.map((event) => ({ event, sequence: ++sequence })),
+        ),
     }),
     podcastText: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:projects:podcast-text",

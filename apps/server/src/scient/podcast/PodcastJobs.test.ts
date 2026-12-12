@@ -605,6 +605,77 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
     }),
   );
 
+  it.effect("reports failure to open views even when the failure record cannot be written", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastFixture();
+      const { jobs, until } = yield* test.open();
+      const narration = test.gate(spoken);
+      yield* jobs.execute(test.command);
+      yield* Deferred.await(narration.entered);
+      const stage = test.holdWrite(
+        (name, text) => name === "record.json" && text.includes('"audioStaged":true'),
+        { fail: true },
+      );
+      const failure = test.holdWrite(
+        (name, text) => name === "record.json" && text.includes('"phase":"failed"'),
+        { fail: true },
+      );
+      yield* Deferred.succeed(narration.release, undefined);
+      yield* Deferred.await(stage.entered);
+      yield* Deferred.succeed(stage.release, undefined);
+      yield* Deferred.await(failure.entered);
+      yield* Deferred.succeed(failure.release, undefined);
+      expect(yield* until("failed")).toMatchObject({
+        audioStaged: true,
+        message: expect.stringContaining("record"),
+      });
+      expect(yield* jobs.execute({ ...test.command, action: "status" })).toMatchObject({
+        phase: "interrupted",
+        audioStaged: true,
+      });
+    }),
+  );
+
+  it.effect("rejects a recording replaced while restoring its missing script", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastFixture();
+      const { jobs, until } = yield* test.open();
+      yield* jobs.execute(test.command);
+      yield* Deferred.succeed(test.gate(spoken).release, undefined);
+      yield* until("ready");
+      yield* test.fs.remove(test.transcriptPath);
+      const write = test.holdWrite((name) => name.endsWith(".md"));
+      const { narrator: _, ...publishOnly } = test.command;
+      const restore = yield* Effect.forkChild(Effect.exit(jobs.execute(publishOnly)));
+      yield* Deferred.await(write.entered);
+      yield* test.fs.writeFileString(test.audioPath, "a different recording");
+      yield* Deferred.succeed(write.release, undefined);
+      expect(Exit.isFailure(yield* Fiber.join(restore))).toBe(true);
+      expect(yield* test.fs.readFileString(test.audioPath)).toBe("a different recording");
+      expect(test.calls()).toBe(1);
+    }),
+  );
+
+  it.effect("expires the save-only retry with its staged audio", () =>
+    Effect.gen(function* () {
+      const test = yield* podcastFixture();
+      const { jobs, until } = yield* test.open();
+      const started = yield* jobs.execute(test.command);
+      yield* Deferred.await(test.gate(spoken).entered);
+      yield* test.fs.writeFileString(test.audioPath, "conflicting audio");
+      yield* Deferred.succeed(test.gate(spoken).release, undefined);
+      expect((yield* until("failed")).audioStaged).toBe(true);
+      yield* test.fs.remove(test.audioPath);
+      yield* test.fs.remove((yield* test.stagedPath(started?.jobId))!);
+      const { narrator: _, ...publishOnly } = test.command;
+      expect(
+        (yield* jobs.execute({ ...publishOnly, action: "status" }))?.audioStaged,
+      ).toBeUndefined();
+      expect(Exit.isFailure(yield* Effect.exit(jobs.execute(publishOnly)))).toBe(true);
+      expect(test.calls()).toBe(1);
+    }),
+  );
+
   it.effect("keeps a publishing job saving until its ready record is saved", () =>
     Effect.gen(function* () {
       const test = yield* podcastFixture();

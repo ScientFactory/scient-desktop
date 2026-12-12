@@ -567,16 +567,15 @@ const make = Effect.gen(function* () {
         return yield* settle(root, target.stem, latest, verified);
       }).pipe(Effect.uninterruptible, episodeLock(key));
     }
-    const { audioPath: _, ...state } = record.state;
-    if (state.phase === "failed" || state.phase === "stopped") return state;
-    const { audioStaged: __, ...interrupted } = state;
+    const { audioPath: _, audioStaged: __, ...state } = record.state;
     const staged =
       record.audioRevision !== undefined &&
       (yield* stagedNames(root.cwd, target.stem)).includes(`${state.jobId}.mp3`);
+    const recoverable = staged ? { ...state, audioStaged: true } : state;
+    if (state.phase === "failed" || state.phase === "stopped") return recoverable;
     return {
-      ...interrupted,
+      ...recoverable,
       phase: "interrupted" as const,
-      ...(staged ? { audioStaged: true } : {}),
       message:
         state.phase === "ready"
           ? "The saved MP3 and script no longer match this recording."
@@ -648,15 +647,10 @@ const make = Effect.gen(function* () {
           "An MP3 already exists at this episode’s path. Move it aside or save the changed script as a new version.",
         );
       yield* saveScript(root, scriptFile(stem), transcript);
-      const restored = {
-        ...recording,
-        audioIdentity: identity,
-        state: readyState(recording.state, stem),
-      };
-      yield* persist(cwd, stem, restored);
-      yield* removeStages(cwd, stem);
-      yield* emitJob(root, stem, restored.versionId, restored.state);
-      return restored.state;
+      const restored = yield* publishedRecord(cwd, stem, { ...recording, audioIdentity: identity });
+      if (!restored)
+        return yield* failure("The podcast files changed while the script was being restored.");
+      return yield* settle(root, stem, recording, restored);
     }
     const staged = recording ? yield* readStaged(cwd, stem, recording) : null;
     const narrator = staged ? recording!.narrator : yield* narratorFor;
@@ -714,10 +708,20 @@ const make = Effect.gen(function* () {
         fields: Partial<Record> = {},
       ) {
         if (job.cancelled) return false;
-        const state =
+        let state =
           typeof next === "function" ? next(job.record.state) : { ...job.record.state, ...next };
+        if (state.phase === "failed" && job.record.audioRevision) {
+          state = {
+            ...state,
+            audioStaged: (yield* stagedNames(cwd, stem)).includes(`${state.jobId}.mp3`),
+          };
+        }
         const record = { ...job.record, ...fields, state };
-        yield* persist(cwd, stem, record);
+        // Even when storage is full, live views must see the failure before the job disappears.
+        const save = persist(cwd, stem, record);
+        if (state.phase === "failed")
+          yield* save.pipe(Effect.catch((error) => Effect.logWarning(error)));
+        else yield* save;
         job.record = record;
         // Whoever reacts to a finished job reads its record and may start the next one at once.
         if (record.state.phase === "ready" || record.state.phase === "failed") release();
@@ -805,10 +809,7 @@ const make = Effect.gen(function* () {
             ? cause.message
             : "Could not publish the matching script and MP3. Check for conflicting files and retry.",
           invalidScript: isPodcastScriptError(cause),
-        }).pipe(
-          Effect.tapError((error) => Effect.logWarning(error)),
-          Effect.ignore,
-        ),
+        }).pipe(Effect.ignore),
       ),
       Effect.ensuring(Effect.sync(release)),
       Effect.interruptible,

@@ -288,7 +288,8 @@ export function usePodcastAudio({
     });
     const current = nextEntry.store.getState();
     if (current.requesting || isActivePodcastJob(current.server)) return;
-    if (narratorIssue && !current.server?.audioStaged) return;
+    const saveOnly = (next === episode && staged) || current.server?.audioStaged;
+    if (narratorIssue && !saveOnly) return;
     const contents = (next === episode ? transcript : undefined) ?? formatPodcastDocument(next);
     if (contents.length > MAX_PODCAST_TRANSCRIPT_CHARACTERS) {
       nextEntry.store.setState({
@@ -315,7 +316,7 @@ export function usePodcastAudio({
         ...(next.scriptVersionId ? { versionId: next.scriptVersionId } : {}),
         transcript: contents,
         // Without a narrator the server publishes the audio it staged for this transcript.
-        ...(engine && !narratorIssue
+        ...(!saveOnly && engine && !narratorIssue
           ? {
               narrator: {
                 ...engine,
@@ -352,7 +353,9 @@ export function usePodcastAudio({
       state.requesting === "cancel"
         ? gt`Stopping…`
         : state.requesting === "start"
-          ? gt`Starting narration…`
+          ? staged
+            ? gt`Finishing save…`
+            : gt`Starting narration…`
           : server?.phase === "queued"
             ? gt`Waiting for the project narrator…`
             : server?.phase === "narrating"
