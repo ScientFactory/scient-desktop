@@ -155,6 +155,27 @@ it.effect(
     }),
 );
 
+it.effect("stores one invalid-key report across request paths without rewriting it", () =>
+  Effect.gen(function* () {
+    const { service, operations, id, replace } = yield* savedKey();
+    const digest = typedDigest("first-value");
+    const send = (path: string) =>
+      service.reportKeyUse!(id, { kind: "request", id: typedDigest(path) }, "invalid", digest);
+    yield* send("/items/0");
+    const before = yield* service.snapshot;
+    expect(before.keyRefusals).toMatchObject([{ reason: "invalid" }]);
+    const writes = operations.length;
+    for (let i = 1; i < 100; i++) yield* send("/items/" + i);
+    const after = yield* service.snapshot;
+    expect(after.keyRefusals).toHaveLength(1);
+    expect(after.needsYou).toEqual(before.needsYou);
+    expect(operations).toHaveLength(writes);
+    yield* replace("new-value");
+    yield* send("/late");
+    expect((yield* service.snapshot).keyRefusals).toEqual([]);
+  }),
+);
+
 it.effect("keeps one permission repair until the exact operation works", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();

@@ -551,6 +551,8 @@ The store lives in the server, on the machine where agents run.
   authenticates it before any data is read; fallback keys use `accounts-master-key` through
   `ServerSecretStore`. Changing keychain availability never silently moves an established key.
   A local desktop session with settings write permission can explicitly move it to the keychain.
+  The vault serializes moves without holding the Accounts write lock. Reads and saves keep
+  using the open key while the system waits for the owner.
   Read back the identical key and the updated sentinel before removing the file. A surviving
   file keeps the notice visible across restarts so the owner can retry cleanup.
 - A service-account token is a separate encrypted value blob; connection settings retain only its
@@ -699,7 +701,8 @@ consumer's project. Activity names the plugin, variable and agent.
   too, though agents now list them by their controls.
 - **Refusals** (`keyRefusals`) belong to one use and one version. A request's identifier
   hashes the method, origin and path, excluding query and credentials. Only a recognized
-  invalid-key code marks the key failed. A success with that same value clears invalid-key
+  invalid-key code marks the key failed. Keep one such report per key version, even when
+  many request paths fail. A success with that same value clears invalid-key
   evidence across uses. Other failures stay with their use until that use works or the value
   changes. A one-off request reports a permission or configuration problem inline. Connectors
   have their own repair. Other persistent uses ask for review once per key. The optional

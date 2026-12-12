@@ -167,7 +167,7 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
           }),
         ),
       );
-  const load = lock.withPermits(1)(
+  const open = lock.withPermits(1)(
     Effect.gen(function* () {
       if (loaded) return loaded;
       const sentinel = yield* store.get(SENTINEL).pipe(Effect.mapError(unavailable));
@@ -240,6 +240,8 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
       return loaded;
     }),
   );
+  // Moving protection never rotates the key. An open vault can keep serving reads and writes.
+  const load = Effect.suspend(() => (loaded ? Effect.succeed(loaded) : open));
   // Unattended work opens only a vault set up before; a keychain-protected one only when the
   // keychain allows unattended reads, else nothing is read or written and the next foreground use
   // opens it. It never waits behind another open either.

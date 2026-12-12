@@ -29,6 +29,7 @@ import { attemptKeys, signInHeld } from "@t3tools/shared/scientAccountSignIn";
 import {
   makeHarness,
   memoryStore,
+  recordingKeychain,
   secretEquals,
   snapshotWhen,
   syntheticValue,
@@ -243,6 +244,53 @@ describe("AccountsService persistence", () => {
         ).toBe("not-found");
       }),
   );
+  it.effect("serves reads and encrypted saves while the keychain move waits for a person", () =>
+    Effect.gen(function* () {
+      const storage = memoryStore();
+      const first = yield* makeHarness({ storage });
+      expect((yield* first.service.snapshot).stores.scient.protection).toBe("file");
+      const { keychain } = yield* recordingKeychain({ desktopBackgroundRunning: false });
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const { service } = yield* makeHarness({
+        storage,
+        keychain: {
+          ...keychain,
+          write: (account, value) =>
+            Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(answer)),
+              Effect.andThen(keychain.write(account, value)),
+            ),
+        },
+      });
+      const moving = yield* service.moveVaultToKeychain.pipe(Effect.forkChild);
+      yield* Deferred.await(asked);
+      const password = syntheticValue();
+      const saving = yield* service
+        .save(website(password))
+        .pipe(Effect.andThen(service.snapshot), Effect.forkChild);
+      const observed = yield* Fiber.join(saving).pipe(
+        Effect.timeoutOption("1 second"),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      const during = yield* Fiber.join(observed).pipe(
+        Effect.ensuring(Deferred.succeed(answer, undefined)),
+      );
+      yield* Fiber.join(moving);
+      expect(Option.getOrThrow(during).stores.scient.protection).toBe("file");
+      expect((yield* service.snapshot).stores.scient.protection).toBe("keychain");
+      const restarted = yield* makeHarness({ storage, keychain });
+      const id = (yield* restarted.service.snapshot).accounts[0]!.accountId;
+      expect(
+        secretEquals(
+          (yield* restarted.service.resolveSecrets(id, ["password"])).password,
+          password,
+        ),
+      ).toBe(true);
+    }),
+  );
+
   it.effect("reports a store key kept in a plain file, and not one kept in a keychain", () =>
     Effect.gen(function* () {
       const fallback = yield* makeHarness();

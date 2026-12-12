@@ -389,13 +389,20 @@ const escrowsUncertain = (state: AccountsState) =>
 const withCurrentRefusals = (after: AccountsState): AccountsState => {
   if (!after.keyRefusals?.length) return after;
   const tokens = new Map(after.accounts.map((row) => [row.summary.accountId, row.values.token]));
-  const current = after.keyRefusals.filter(
-    (entry) =>
-      tokens.get(entry.accountId) === entry.version &&
-      entry.reason !== undefined &&
-      (entry.use.kind !== "request" ||
-        (entry.reason === "invalid" && entry.use.id !== entry.accountId)),
-  );
+  const invalid = new Set<AccountId>();
+  const current = after.keyRefusals.filter((entry) => {
+    if (tokens.get(entry.accountId) !== entry.version || !entry.reason) return false;
+    if (
+      entry.use.kind === "request" &&
+      (entry.reason !== "invalid" || entry.use.id === entry.accountId)
+    )
+      return false;
+    if (entry.reason === "invalid") {
+      if (invalid.has(entry.accountId)) return false;
+      invalid.add(entry.accountId);
+    }
+    return true;
+  });
   return current.length === after.keyRefusals.length ? after : { ...after, keyRefusals: current };
 };
 /** A removed version its login holds again (the same value saved anew): no longer removed. */
@@ -5720,11 +5727,17 @@ export const layer = Layer.effect(
           }),
         ),
       ),
-      moveVaultToKeychain: locked(
+      moveVaultToKeychain: Effect.uninterruptible(
         Effect.gen(function* () {
+          yield* locked(Effect.void);
+          // A keychain prompt can wait for the owner. The vault serializes moves itself.
           yield* vault.moveToKeychain;
-          protection = yield* vault.protection;
-          yield* publish(false);
+          yield* locked(
+            Effect.gen(function* () {
+              protection = yield* vault.protection;
+              yield* publish(false);
+            }),
+          );
         }),
       ),
       setAgentAccess: Effect.fn("AccountsService.setAgentAccess")((enabled) =>
@@ -9241,6 +9254,18 @@ export const layer = Layer.effect(
             if (use.kind === "request" && outcome !== "invalid" && outcome !== "ok")
               return undefined;
             const refused = account.summary.signIn?.state === "failed";
+            // Invalidity belongs to the value, even when each request has a different path.
+            if (
+              outcome === "invalid" &&
+              refused &&
+              state.keyRefusals?.some(
+                (entry) =>
+                  entry.accountId === accountId &&
+                  entry.version === version &&
+                  entry.reason === "invalid",
+              )
+            )
+              return undefined;
             // Never answered for this value: a new value's row has no sign-in.
             const untried = account.summary.signIn === undefined;
             // Nearly every use works; only a value's first success, or one following a refusal,
