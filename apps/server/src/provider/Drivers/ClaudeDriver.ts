@@ -59,6 +59,8 @@ import {
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
+import * as Digest from "effect/crypto/Digest";
+import { creditRedeemRequestId, type ResetAttempt } from "../expiringReset.ts"; // SCIENT-FORK
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -78,10 +80,7 @@ import {
   makeClaudeCodeModelRoutes,
   resolveClaudeModelSettingsKey,
 } from "../ClaudeCodeModelRoutes.ts";
-import {
-  defaultProviderContinuationIdentity,
-  type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
+import { defaultProviderContinuationIdentity } from "@t3tools/provider-core/server/driver";
 // SCIENT-FORK:START — identity stamp carries assisted connection and runtime state.
 import { withConnectionInstanceIdentity } from "./scientInstanceIdentity.ts";
 // SCIENT-FORK:END
@@ -121,6 +120,7 @@ export type ClaudeDriverEnv =
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | ResetCreditCoordinator.ResetCreditCoordinator
+  | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | HttpClient.HttpClient
@@ -158,6 +158,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
     const serverConfig = yield* ServerConfig.ServerConfig;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
+    const digest = yield* Digest.Digest;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const catalogService = yield* ModelCatalog.ModelCatalog;
     const modelCatalog = catalogService
@@ -666,21 +667,36 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
     // Same rules as Codex: serialised on the config directory that holds the
     // login, one request id kept until Claude answers (a cooldown or rate
     // limit is an answer), then a re-probe.
-    const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = Effect.fn(
-      "ClaudeDriver.consumeResetCredit",
-    )(
-      function* (creditId) {
+    const consumeResetCredit = Effect.fn("ClaudeDriver.consumeResetCredit")(
+      function* (creditId: string | undefined, attempt?: ResetAttempt) {
         const current = yield* snapshot.getSnapshot;
         const credits = current.usageLimits?.resetCredits;
         const grantId =
-          creditId === undefined
+          attempt?.credit.creditId ??
+          (creditId === undefined
             ? credits?.nextCreditId
             : credits?.options?.some((option) => option.creditId === creditId)
               ? creditId
-              : undefined;
-        if (!grantId || !current.version) return "noCredit" as const;
+              : undefined);
+        if (!grantId || !current.version || !(yield* usageAccess))
+          return { outcome: "noCredit" as const, automatic: Boolean(attempt) };
         const version = current.version;
-        return yield* resetCreditCoordinator.redeem(
+        // SCIENT-FORK:START — share the final-window claim across manual and automatic
+        // callers. A Claude grant can contain multiple uses under one grant ID.
+        const credit = credits?.expiring?.find((c) => c.creditId === grantId);
+        const org = current.auth.workspaceId;
+        const finalWindow =
+          credit &&
+          Date.parse(credit.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now) <= 120_000;
+        const key =
+          attempt?.requestId ??
+          (org && finalWindow
+            ? yield* creditRedeemRequestId(`claude:${org}`, grantId).pipe(
+                Effect.provideService(Digest.Digest, digest),
+              )
+            : undefined);
+        // SCIENT-FORK:END
+        const outcome = yield* resetCreditCoordinator.redeem(
           configDir,
           (requestId) =>
             ClaudeResetCredits.consumeClaudeResetCredit({
@@ -689,9 +705,12 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
               version,
               grantId,
               requestId,
+              ...(attempt ? { attempt } : {}), // SCIENT-FORK
             }),
           ClaudeResetCredits.isSettledClaudeResetCreditFailure,
+          key, // SCIENT-FORK
         );
+        return { outcome, automatic: Boolean(attempt) };
       },
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -708,26 +727,29 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
             cause,
           }),
       ),
-      Effect.tap((outcome) =>
-        ResetCreditCoordinator.refreshAfterRedemption({
-          outcome,
-          getSnapshot: snapshot.getSnapshot,
-          refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-            Effect.andThen(snapshot.refresh),
-          ),
-        }).pipe(
-          Effect.filterOrFail(
-            (confirmed) => confirmed,
-            () =>
-              new ProviderDriverError({
-                driver: DRIVER_KIND,
-                instanceId,
-                detail:
-                  "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
-              }),
-          ),
-        ),
+      Effect.tap(({ outcome, automatic }) =>
+        automatic
+          ? Effect.void
+          : ResetCreditCoordinator.refreshAfterRedemption({
+              outcome,
+              getSnapshot: snapshot.getSnapshot,
+              refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+                Effect.andThen(snapshot.refresh),
+              ),
+            }).pipe(
+              Effect.filterOrFail(
+                (confirmed) => confirmed,
+                () =>
+                  new ProviderDriverError({
+                    driver: DRIVER_KIND,
+                    instanceId,
+                    detail:
+                      "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
+                  }),
+              ),
+            ),
       ),
+      Effect.map(({ outcome }) => outcome),
     );
 
     return {
@@ -784,6 +806,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
       managedRuntimeActions: managedRuntime.actions,
       investigatesCheckout: true,
       consumeResetCredit,
+      consumeExpiringReset: (attempt) => consumeResetCredit(attempt.credit.creditId, attempt), // SCIENT-FORK
       auth,
     } satisfies ScientProviderInstance;
   }),

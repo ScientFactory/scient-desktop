@@ -30,6 +30,10 @@ import {
   type CodexAdapterV2DriverEnv,
 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+// SCIENT-FORK:START
+import { beginResetDispatch, matchesCredit, type ResetAttempt } from "../expiringReset.ts";
+import { codexResetCreditsToContract } from "../codexUsageLimits.ts";
+// SCIENT-FORK:END
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import {
@@ -545,22 +549,48 @@ export const CodexDriver: ScientProviderDriver<
 
     // Redemption spends account credit; serialize by the auth.json directory, keep one idempotency key
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
-    const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
+    const consumeResetCredit = (creditId: string | undefined, attempt?: ResetAttempt) =>
       resetCreditCoordinator
-        .redeem(accountKey, (idempotencyKey) =>
-          Effect.gen(function* () {
-            const { client } = yield* withCodexAppServerClient({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-              cwd: process.cwd(),
-              environment: processEnv,
-            });
-            const response = yield* client.request("account/rateLimitResetCredit/consume", {
-              idempotencyKey,
-            });
-            return response.outcome;
-          }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
+        .redeem(
+          accountKey,
+          (idempotencyKey) =>
+            Effect.gen(function* () {
+              const { client } = yield* withCodexAppServerClient({
+                binaryPath: effectiveConfig.binaryPath,
+                homePath: effectiveConfig.homePath,
+                launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+                cwd: process.cwd(),
+                environment: processEnv,
+              });
+              // SCIENT-FORK:START — check identity and ID on the same app-server that will spend it.
+              if (attempt) {
+                const live = yield* client.request("account/rateLimits/read", null);
+                let identity = live.accountId?.trim();
+                if (!identity) {
+                  const { account } = yield* client.request("account/read", {});
+                  if (account?.type === "chatgpt") identity = account.email?.trim();
+                }
+                if (
+                  !creditId ||
+                  creditId !== attempt.credit.creditId ||
+                  identity !== attempt.accountId ||
+                  !matchesCredit(
+                    attempt,
+                    codexResetCreditsToContract(live.rateLimitResetCredits),
+                  ) ||
+                  !(yield* beginResetDispatch(attempt))
+                )
+                  return "noCredit" as const;
+              }
+              // SCIENT-FORK:END
+              const response = yield* client.request("account/rateLimitResetCredit/consume", {
+                ...(creditId ? { creditId } : {}), // SCIENT-FORK
+                idempotencyKey,
+              });
+              return response.outcome;
+            }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
+          undefined,
+          attempt?.requestId, // SCIENT-FORK
         )
         .pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -574,22 +604,24 @@ export const CodexDriver: ScientProviderDriver<
               }),
           ),
           Effect.tap((outcome) =>
-            ResetCreditCoordinator.refreshAfterRedemption({
-              outcome,
-              getSnapshot: snapshot.getSnapshot,
-              refresh: snapshot.refresh,
-            }).pipe(
-              Effect.filterOrFail(
-                (confirmed) => confirmed,
-                () =>
-                  new ProviderDriverError({
-                    driver: DRIVER_KIND,
-                    instanceId,
-                    detail:
-                      "The reset was applied, but Codex could not confirm the new limits. Refresh to check.",
-                  }),
-              ),
-            ),
+            attempt
+              ? Effect.void
+              : ResetCreditCoordinator.refreshAfterRedemption({
+                  outcome,
+                  getSnapshot: snapshot.getSnapshot,
+                  refresh: snapshot.refresh,
+                }).pipe(
+                  Effect.filterOrFail(
+                    (confirmed) => confirmed,
+                    () =>
+                      new ProviderDriverError({
+                        driver: DRIVER_KIND,
+                        instanceId,
+                        detail:
+                          "The reset was applied, but Codex could not confirm the new limits. Refresh to check.",
+                      }),
+                  ),
+                ),
           ),
         );
 
@@ -668,6 +700,7 @@ export const CodexDriver: ScientProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
+      consumeExpiringReset: (attempt) => consumeResetCredit(attempt.credit.creditId, attempt), // SCIENT-FORK
       auth,
       orchestrationAdapter,
       textGeneration,

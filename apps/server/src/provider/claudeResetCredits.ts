@@ -12,6 +12,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { matchesCredit, beginResetDispatch, type ResetAttempt } from "./expiringReset.ts"; // SCIENT-FORK
+
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
 const GRANT_ID = /^[a-z0-9_-]{1,40}$/;
@@ -168,9 +170,25 @@ export function claudeResetCreditsToContract(
       ];
     },
   );
+  // SCIENT-FORK:START — a kind may contain several grants with different deadlines.
+  const expiring = live.flatMap((grant) => {
+    const expiry = expiresAt(grant);
+    return expiry && grant.resets_left > 0
+      ? [
+          {
+            creditId: grant.id,
+            expiresAt: expiry,
+            remaining: grant.resets_left,
+            kind: grantKind(grant),
+          },
+        ]
+      : [];
+  });
+  // SCIENT-FORK:END
   const nextExpiresAt = expiresAt(next);
   return {
     availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
+    ...(expiring.length ? { expiring } : {}),
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
     ...(next ? { nextCreditId: next.id } : {}),
     ...(next ? { options } : {}),
@@ -211,23 +229,28 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
   function* (configDir: string, version: string) {
     const token = yield* readAccessToken(configDir);
     if (!token) return undefined;
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
-        urlParams: { cedar_ember: "1", skip_spend: "1" },
-      }).pipe(withClaudeHeaders(token, version)),
-    );
-    const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
-    );
-    return claudeResetCreditsToContract(
-      body.cedar_ember,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
+    return yield* readGrants(token, version);
   },
   Effect.timeout("10 seconds"),
   Effect.orElseSucceed(() => undefined),
 );
+
+// Use the exact token used for the verification read when claiming a grant.
+const readGrants = Effect.fn("readClaudeGrants")(function* (token: string, version: string) {
+  const client = yield* HttpClient.HttpClient;
+  const response = yield* client.execute(
+    HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
+      urlParams: { cedar_ember: "1", skip_spend: "1" },
+    }).pipe(withClaudeHeaders(token, version)),
+  );
+  const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
+    yield* HttpClientResponse.filterStatusOk(response),
+  );
+  return claudeResetCreditsToContract(
+    body.cedar_ember,
+    DateTime.toEpochMillis(yield* DateTime.now),
+  );
+}, Effect.timeout("10 seconds"));
 
 export const readClaudeOauthAccount = (accountConfigPath: string) =>
   readJson(Config, accountConfigPath).pipe(
@@ -262,6 +285,7 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
   readonly accountConfigPath: string;
   readonly version: string;
   readonly grantId: string;
+  readonly attempt?: ResetAttempt; // SCIENT-FORK
   readonly requestId: string;
 }) {
   if (!GRANT_ID.test(input.grantId) || !REQUEST_ID.test(input.requestId)) {
@@ -277,6 +301,18 @@ export const consumeClaudeResetCredit = Effect.fn("consumeClaudeResetCredit")(fu
   if (!token || !organization) {
     return yield* new ClaudeResetCreditError({ reason: "signedOut" });
   }
+  // SCIENT-FORK:START
+  if (input.attempt) {
+    const attempt = input.attempt;
+    if (attempt.accountId !== organization || attempt.credit.creditId !== input.grantId)
+      return "noCredit" as const;
+    const live = yield* readGrants(token, input.version).pipe(
+      Effect.mapError((cause) => new ClaudeResetCreditError({ reason: "requestFailed", cause })),
+    );
+    if (!matchesCredit(attempt, live) || !(yield* beginResetDispatch(attempt)))
+      return "noCredit" as const;
+  }
+  // SCIENT-FORK:END
   const client = yield* HttpClient.HttpClient;
   const response = yield* client
     .execute(

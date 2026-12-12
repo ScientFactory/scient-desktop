@@ -160,8 +160,44 @@ describe("CLIProxyAPI built-in management API", () => {
         const api = yield* test.api;
         const { accounts: result } = yield* api.readAccounts(config);
         expect(result.map((account) => account.usageLimits.resetCredits)).toEqual([
-          { availableCount: 2, nextCreditId: "first", nextExpiresAt: "2099-01-01T00:00:00.000Z" },
-          { availableCount: 2, nextCreditId: "first", nextExpiresAt: "2099-01-01T00:00:00.000Z" },
+          {
+            availableCount: 2,
+            nextCreditId: "first",
+            nextExpiresAt: "2099-01-01T00:00:00.000Z",
+            expiring: [
+              {
+                creditId: "first",
+                expiresAt: "2099-01-01T00:00:00.000Z",
+                remaining: 1,
+                kind: "codex",
+              },
+              {
+                creditId: "later",
+                expiresAt: "2099-02-01T00:00:00.000Z",
+                remaining: 1,
+                kind: "codex",
+              },
+            ],
+          },
+          {
+            availableCount: 2,
+            nextCreditId: "first",
+            nextExpiresAt: "2099-01-01T00:00:00.000Z",
+            expiring: [
+              {
+                creditId: "first",
+                expiresAt: "2099-01-01T00:00:00.000Z",
+                remaining: 1,
+                kind: "codex",
+              },
+              {
+                creditId: "later",
+                expiresAt: "2099-02-01T00:00:00.000Z",
+                remaining: 1,
+                kind: "codex",
+              },
+            ],
+          },
         ]);
         expect(result[0]?.usageLimits.windows).toMatchObject([
           { id: "secondary", usedPercent: 78, kind: "weekly" },
@@ -343,6 +379,43 @@ describe("CLIProxyAPI built-in management API", () => {
       ).toEqual(["b", "b"]);
     }),
   );
+
+  // SCIENT-FORK:START — exercises the private hub fixture above.
+  it.effect(
+    "checks the exact live hub credit, login and opt-out immediately before automatic use",
+    () =>
+      Effect.gen(function* () {
+        const test = fixture();
+        const api = yield* test.api;
+        const expiresAt = "2099-01-01T00:00:00.000Z";
+        yield* TestClock.setTime(Date.parse(expiresAt) - 60_000);
+        const attempt = {
+          credit: { creditId: "first", expiresAt, kind: "codex" as const, remaining: 1 },
+          accountId: "account-b",
+          requestId: "same-attempt",
+          enabled: Effect.succeed(true),
+          onDispatch: Effect.void,
+        };
+        yield* api.consume(config, "second.json", "first", {
+          ...attempt,
+          enabled: Effect.succeed(false),
+        });
+        yield* api.consume(config, "first.json", "first", attempt);
+        yield* api.consume(config, "second.json", "gone", {
+          ...attempt,
+          credit: { ...attempt.credit, creditId: "gone" },
+        });
+        expect(test.requests.filter((r) => r.body?.url?.endsWith("/consume"))).toHaveLength(0);
+        expect(yield* api.consume(config, "second.json", "first", attempt)).toEqual({
+          outcome: "reset",
+        });
+        expect(
+          test.requests.filter((r) => r.body?.url?.endsWith("/consume")).map((r) => r.body?.data),
+        ).toEqual([encodeJson({ redeem_request_id: "same-attempt", credit_id: "first" })]);
+      }),
+  );
+
+  // SCIENT-FORK:END
 
   it.effect("skips disabled accounts and rejects redemption on them", () =>
     Effect.gen(function* () {

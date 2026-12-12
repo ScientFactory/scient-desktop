@@ -221,3 +221,12 @@ describe("custom model settings", () => {
     expect(decodeOmpSettings({}).customModels).toEqual([]);
   });
 });
+
+it("defaults expiring resets on, preserves opt-out on reload and requires provider management", () => {
+  expect(decodeServerSettings({}).autoUseExpiringResets).toBe(true);
+  const patch = decodeServerSettingsPatch({ autoUseExpiringResets: false });
+  expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthProvidersManageScope]);
+  expect(
+    decodeServerSettings(encodeServerSettings(decodeServerSettings(patch))).autoUseExpiringResets,
+  ).toBe(false);
+});

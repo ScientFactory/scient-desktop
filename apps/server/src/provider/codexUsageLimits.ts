@@ -31,6 +31,8 @@ export interface CodexRateLimitSnapshot {
 export interface CodexResetCreditsSummary {
   readonly availableCount: number;
   readonly credits?: ReadonlyArray<{
+    readonly id?: string;
+    readonly resetType?: string;
     readonly status: string;
     readonly expiresAt?: number | null;
   }> | null;
@@ -97,7 +99,7 @@ function codexRateLimitsToWindows(
   return windows;
 }
 
-function codexResetCreditsToContract(
+export function codexResetCreditsToContract(
   summary: CodexResetCreditsSummary | null | undefined,
 ): ServerProviderResetCredits | undefined {
   if (!summary) return undefined;
@@ -105,9 +107,26 @@ function codexResetCreditsToContract(
     .filter((credit) => credit.status === "available")
     .map((credit) => credit.expiresAt)
     .filter((value): value is number => typeof value === "number");
+  // SCIENT-FORK:START — only use credits we can address by ID.
+  const available = (summary.credits ?? []).filter(
+    (c) => c.status === "available" && c.id?.trim() && c.resetType === "codexRateLimits",
+  );
+  const expiring = available
+    .flatMap((c) => {
+      const expiresAt = isoFromEpochSeconds(c.expiresAt);
+      return expiresAt && c.id
+        ? [{ creditId: c.id, expiresAt, kind: "codex" as const, remaining: 1 }]
+        : [];
+    })
+    .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt));
+  const nextCreditId = expiring[0]?.creditId ?? available[0]?.id;
   const nextExpiresAt =
-    expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined;
+    expiring[0]?.expiresAt ??
+    (expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined);
+  // SCIENT-FORK:END
   return {
+    ...(nextCreditId ? { nextCreditId } : {}),
+    ...(expiring.length ? { expiring } : {}),
     availableCount: Math.max(0, summary.availableCount),
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
   };
