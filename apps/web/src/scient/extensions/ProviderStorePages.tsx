@@ -90,13 +90,21 @@ function StoreList({
     JSON.stringify(["store-source", ...providers.map((provider) => provider.instanceId)]),
   );
   const [more, setMore] = useState<Readonly<Record<string, readonly string[]>>>({});
+  // Codex omits installed entries in preview responses. A search still uses the
+  // compact shelf layout, but needs the same matches as the full store.
+  const searching = query.trim() !== "";
   const pages = useAtomValue(
     Atom.make((get) =>
       providers.flatMap((provider) =>
         [undefined, ...(more[provider.instanceId] ?? [])].map((cursor) => {
           const atom = extensionsProviderStorePage({
             environmentId,
-            input: storePageInput(provider.instanceId, query, preview, cursor),
+            input: storePageInput(
+              provider.instanceId,
+              query,
+              preview && !(searching && provider.driver === "codex"),
+              cursor,
+            ),
           });
           return { provider, atom, result: get(atom) };
         }),
@@ -113,7 +121,7 @@ function StoreList({
       if (
         seen.has(key) ||
         (preview &&
-          ((entry.kind === "codex" && entry.installed) ||
+          ((!searching && entry.kind === "codex" && entry.installed) ||
             isAccountServiceStoreEntry(entry) ||
             connectors.some((connector) => storeMatches(entry, connector))))
       )

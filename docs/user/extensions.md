@@ -291,8 +291,8 @@ disabled-source settings still apply.
 ## Codex apps and Claude connectors
 
 **From the Codex store** needs a Codex instance signed in with ChatGPT.
-Discover shows featured and installed apps; search finds others, and the
-heading opens the full searchable store. Apps that duplicate Scient's curated
+Discover highlights apps you can add. Search also finds installed Codex plugins
+and marks them **Added**. Select the store heading to browse the full store. Apps that duplicate Scient's curated
 services appear through the wider Scient version in Discover.
 
 On an app's page, choose **Install in Codex**, then **Connect <app>** when
