@@ -380,6 +380,7 @@ function setup() {
   return now;
 }
 
+// SCIENT-FORK:START — exercise the shipped download prompt with the Welcome session fixture.
 it("offers Scient on the phone only when the user can share this computer", async () => {
   using _now = setup();
   state.cloud = true;
@@ -398,6 +399,7 @@ it("offers Scient on the phone only when the user can share this computer", asyn
   await click("Set up");
   expect(pageText()).toContain("Scan with your phone to get the app.");
 });
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — usage access is on by default, so only clearing the usage box saves an answer.
 it("reads no agent history until Find my projects is pressed and leaves usage access on", async () => {
