@@ -73,7 +73,7 @@ const providerDependenciesLayer = Layer.mergeAll(
   ),
 ).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
   Layer.provideMerge(ProviderContinuationRequests.layer),
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(ProviderLatestVersions.layer),

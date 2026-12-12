@@ -1193,7 +1193,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
             Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
             OmpExecutableGate.layer,
             McpProviderSessions.layer,
-            allocatorLayer,
+            allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             ServerConfig.layerTest(process.cwd(), { prefix: "scient-installed-subagent-" }).pipe(
               Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
             ),

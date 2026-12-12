@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 /** Native Pi JSONL and the actual manager; only the peer and publication gate are controlled. */
 import { assert, it } from "@effect/vitest";
@@ -69,7 +70,7 @@ const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
 const sink = EventSink.layer.pipe(Layer.provide(Layer.merge(stores, SqlitePersistenceMemory)));
 const fixtureServices = Layer.mergeAll(
   Layer.merge(NodeServices.layer, ThreadCommandExecutor.layer),
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   Config.layerTest(process.cwd(), { prefix: "pi-native-owner-" }).pipe(
     Layer.provide(Layer.merge(NodeServices.layer, ThreadCommandExecutor.layer)),
@@ -250,7 +251,11 @@ rl.createInterface({ input: process.stdin }).on("line", line => {
           });
         }),
       ).pipe(Layer.provide(sink));
-      const dependencies = Layer.mergeAll(stores, controlledSink, IdAllocator.layer);
+      const dependencies = Layer.mergeAll(
+        stores,
+        controlledSink,
+        IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+      );
       const managerLayer = layerWithOptions({ configureMcp: false, idleTimeoutMs: 60_000 }).pipe(
         Layer.provide(
           Layer.mergeAll(

@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 /** Controlled native Pi JSONL peer; real adapter, manager, worker and file-backed V2 SQL. */
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
@@ -41,7 +42,10 @@ const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeWire = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ type: Schema.String })),
 );
-const outer = Layer.mergeAll(NodeServices.layer, IdAllocator.layer);
+const outer = Layer.mergeAll(
+  NodeServices.layer,
+  IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+);
 const known = {
   status: "known",
   source: "provider",
@@ -137,7 +141,7 @@ if(r.id)emit({type:'response',id:r.id,command:r.type,success:true,data});
     const runtime = makeOrchestratorV2ReplayLayerWithRegistry(
       { name: `pi-observed-${name}` },
       registry,
-      { databaseLayer: database, layerServerConfig: configLayer, runContinuationWorker: true },
+      { databaseLayer: database, layerServerConfig: configLayer },
     );
     const result = yield* Effect.gen(function* () {
       const orchestrator = yield* OrchestratorV2;

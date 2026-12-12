@@ -19,7 +19,7 @@ import { IdAllocatorV2, layer as allocatorLayer } from "@t3tools/provider-core/s
 import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
 
 const TestLayer = Layer.mergeAll(
-  allocatorLayer,
+  allocatorLayer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   ServerConfig.layerTest(process.cwd(), { prefix: "scient-spool-manager-" }),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));

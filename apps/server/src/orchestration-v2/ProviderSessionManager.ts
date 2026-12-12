@@ -545,8 +545,7 @@ function sessionScopedArtifactThreadId(
         ? event.node.threadId
         : undefined;
     case "turn_item.updated":
-      if (event.turnItem.type === "command_execution")
-        return event.sessionScoped === true ? event.turnItem.threadId : undefined;
+      if (event.sessionScoped === true) return event.turnItem.threadId;
       return event.turnItem.runId === null &&
         (event.turnItem.type === "approval_request" || event.turnItem.type === "user_input_request")
         ? event.turnItem.threadId
@@ -710,12 +709,19 @@ export const layerWithOptions = (
               .hasAgentServerForThreads(threadIds)
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      // Labs flag, read live: Codex per turn (its shared session outlives a toggle), Claude per query.
+      // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
       const promptSuggestionsEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
             Effect.map((settings) => settings.promptSuggestionsEnabled),
+            Effect.orElseSucceed(() => false),
+          );
+      // Labs flag, read live: Codex picks it up when a thread loads, the others at once.
+      const backgroundCompactionEnabled = Option.isNone(serverSettings)
+        ? Effect.succeed(false)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.backgroundCompactionEnabled),
             Effect.orElseSucceed(() => false),
           );
       // Read per turn, so the feedback instruction follows the setting without a restart.
@@ -4161,8 +4167,7 @@ export const layerWithOptions = (
                         if (
                           current?.runtime !== entry.runtime ||
                           ((event.type === "provider_thread.updated" ||
-                            (event.type === "turn_item.updated" &&
-                              event.turnItem.type === "command_execution")) &&
+                            (event.type === "turn_item.updated" && event.sessionScoped === true)) &&
                             !current.attachedThreadIds.has(threadId))
                         )
                           return;
@@ -4664,6 +4669,7 @@ export const layerWithOptions = (
                               modelSelection: input.modelSelection,
                               runtimePolicy: input.runtimePolicy,
                               promptSuggestions: promptSuggestionsEnabled,
+                              backgroundCompaction: backgroundCompactionEnabled,
                               configureMcp:
                                 options.configureMcp !== false &&
                                 adapter.mcpSessionInjection === true,

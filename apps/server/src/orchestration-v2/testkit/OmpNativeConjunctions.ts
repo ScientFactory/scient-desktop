@@ -615,7 +615,7 @@ const withNative = <A, E, R>(
         Layer.mergeAll(
           NodeServices.layer,
           NodePlatformCrypto.layer,
-          idAllocatorLayer,
+          idAllocatorLayer.pipe(Layer.provide(NodePlatformCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           ServerConfig.layerTest(process.cwd(), { prefix: "scient-omp-conjunction-" }).pipe(
             Layer.provide(NodeServices.layer),

@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 // @effect-diagnostics nodeBuiltinImport:off - observes only the synthetic peer's owned PID.
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -38,7 +39,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 
 const fixtureServices = Layer.mergeAll(
   NodeServices.layer,
-  idAllocatorLayer,
+  idAllocatorLayer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
   McpProviderSessions.layer,
   Config.layerTest(process.cwd(), { prefix: "pi-close-native-" }).pipe(
     Layer.provide(NodeServices.layer),

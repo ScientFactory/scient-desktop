@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -39,7 +40,10 @@ const runtimePolicy = {
   runtimeMode: "full-access" as const,
   interactionMode: "default" as const,
 };
-const TestLayer = Layer.mergeAll(NodeServices.layer, IdAllocator.layer);
+const TestLayer = Layer.mergeAll(
+  NodeServices.layer,
+  IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
+);
 const isProviderEvent = Schema.is(ProviderAdapter.ProviderAdapterV2Event);
 
 const harness = Effect.fnUntraced(function* (

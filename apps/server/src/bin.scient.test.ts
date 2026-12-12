@@ -1,3 +1,4 @@
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 // @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises Node HTTP and filesystem boundaries.
 import { describe } from "vite-plus/test";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
@@ -64,6 +65,7 @@ describe("Restored bin.test.ts", () => {
     ManagedPolicy.layerTest(),
     Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
     NetService.layer,
+    FetchHttpClient.layer,
     ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
   );
 

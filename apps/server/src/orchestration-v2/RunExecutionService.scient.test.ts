@@ -1,3 +1,4 @@
+import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 import { assert, it } from "@effect/vitest";
@@ -120,7 +121,7 @@ it.effect.each([
                 [],
               ),
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: ({ event }) =>
               Effect.sync(() => {
@@ -624,7 +625,7 @@ function captureRootRunTermination(input: {
                   )
                 : Effect.succeed({ committed: false, storedEvents: [] }),
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: (request) =>
               store(request.event).pipe(

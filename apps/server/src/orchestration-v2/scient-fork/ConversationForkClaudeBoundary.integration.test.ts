@@ -425,7 +425,13 @@ it.live.each([
         ),
       );
     }).pipe(
-      Effect.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
     ),
   ),
 );

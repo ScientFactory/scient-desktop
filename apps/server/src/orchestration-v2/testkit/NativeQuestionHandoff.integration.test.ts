@@ -467,7 +467,7 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             NodeServices.layer,
             NodeCrypto.layer,
             McpProviderSessions.layer,

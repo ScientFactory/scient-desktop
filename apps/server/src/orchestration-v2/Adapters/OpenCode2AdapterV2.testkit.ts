@@ -404,7 +404,9 @@ function layerRegistry(
     ),
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(layerReplayHost, IdAllocator.layer, NodeServices.layer, NodeCrypto.layer),
+      Layer.mergeAll(layerReplayHost, IdAllocator.layer).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
     ),
   );
 }
@@ -461,8 +463,7 @@ export const openCode2ReplayRuntime = (
         IdAllocator.layer,
         NodeServices.layer,
         McpProviderSessions.layer,
-        NodeCrypto.layer,
-      ),
+      ).pipe(Layer.provideMerge(NodeCrypto.layer)),
     ),
   );
 

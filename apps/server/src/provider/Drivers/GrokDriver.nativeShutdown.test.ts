@@ -101,7 +101,7 @@ const mcp = Layer.effect(
 );
 const testLayer = ServerConfig.layerTest(process.cwd(), { prefix: "grok-native-shutdown-" }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(IdAllocator.layer),
+  Layer.provideMerge(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
   Layer.provideMerge(ProviderContinuationRequests.layer),
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(ProviderLatestVersions.layer),

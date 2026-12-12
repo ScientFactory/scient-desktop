@@ -99,7 +99,11 @@ import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore"
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
-import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
+import {
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  type ShortcutMatchContext,
+} from "~/keybindings";
 import { readLocalApi } from "~/localApi";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
@@ -164,6 +168,7 @@ import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 // SCIENT-FORK:START
 import { horizontalScrollRoom } from "~/scient/bidi/horizontalScrollRoom";
@@ -773,7 +778,8 @@ function RightPanelEmptyState(props: {
                           type="button"
                           className={cn(
                             "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm transition-colors group-hover:bg-accent/60",
-                            (isHighlighted(action) || documentsMenuOpen) && "bg-accent/60",
+                            (isHighlighted(action) || documentsMenuOpen) &&
+                              "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                           )}
                         />
                       }
@@ -794,7 +800,8 @@ function RightPanelEmptyState(props: {
                     onFocus={"onPreload" in action ? action.onPreload : undefined}
                     className={cn(
                       "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-start text-sm transition-colors group-hover:bg-accent/60",
-                      isHighlighted(action) && "bg-accent/60",
+                      isHighlighted(action) &&
+                        "bg-accent/60 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                     )}
                   >
                     {actionIcon(action, "size-4")}
@@ -1463,7 +1470,7 @@ function RightPanelTab(
           "min-w-0 flex-1 truncate text-start",
           isPreviewFileSurface(surface) && "italic",
         )}
-        dir="auto"
+        dir={textDirection(title)}
       >
         {title}
       </span>
@@ -1494,7 +1501,7 @@ function RightPanelTab(
         render={titleButton}
         className="text-start"
         label={
-          <span dir="auto">
+          <span dir={textDirection(title)}>
             {surface.kind === "device" ? (
               <DeviceTabTooltip
                 surface={surface}
@@ -1837,6 +1844,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
+  // The panel is open whenever this button shows, so the label resolves the binding as open.
+  const addSurfaceShortcutLabel = shortcutLabelForCommand(props.keybindings, "rightPanel.new", {
+    context: { rightPanelOpen: true, terminalFocus: false },
+  });
   const addSurfaceMenuBlocked = () =>
     !addSurfaceMenuOpen && document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -2278,19 +2289,30 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               {props.open !== false && canAddSurface && !props.onAddNewTab ? (
                 /* SCIENT-FORK:END */
                 <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
-                  <MenuTrigger
-                    ref={addSurfaceTriggerRef}
+                  <SharedTooltipTrigger
                     render={
-                      <Button
-                        aria-label={gt`Add panel surface`}
-                        className="shrink-0"
-                        size="icon-xs"
-                        variant="ghost-muted"
+                      <MenuTrigger
+                        ref={addSurfaceTriggerRef}
+                        render={
+                          <Button
+                            aria-label={gt`Add panel surface`}
+                            className="shrink-0"
+                            size="icon-xs"
+                            variant="ghost-muted"
+                          />
+                        }
                       />
                     }
+                    label={
+                      addSurfaceShortcutLabel
+                        ? gt`Add panel surface (${{ shortcut: addSurfaceShortcutLabel }})`
+                        : gt`Add panel surface`
+                    }
+                    side="bottom"
+                    disabled={addSurfaceMenuOpen}
                   >
                     <Plus className="size-3.5" />
-                  </MenuTrigger>
+                  </SharedTooltipTrigger>
                   <MenuPopup
                     align="start"
                     side="bottom"

@@ -24,7 +24,11 @@ import {
   withConfigReads,
 } from "./CodexAdapterV2.replay.testkit.ts";
 
-const baseServices = Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer);
+const baseServices = Layer.mergeAll(
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+  NodeServices.layer,
+  NodeCrypto.layer,
+);
 const services = Layer.merge(baseServices, McpProviderSessions.layer);
 
 const nativeThreadId = "url-elicitation-thread";

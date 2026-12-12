@@ -43,6 +43,7 @@ it("registers the Claude proxy under the original scoped plugin server name", ()
 });
 it("keeps Codex's original server key while disabling its native plugin transport", () => {
   const result = codexThreadRuntimeParams({
+    backgroundCompaction: false,
     threadId: null,
     mcpSession: { ...session, pluginKeyServerNames: { [alias]: "api.v1" } },
   });
@@ -70,6 +71,7 @@ it("delivers only launcher paths for Claude and Codex stdio replacements", () =>
     env: launcher.env,
   });
   const codex = codexThreadRuntimeParams({
+    backgroundCompaction: false,
     threadId: null,
     mcpSession: { ...mcpSession, pluginKeyStdioServers: [{ ...launcher, serverName: "api.v1" }] },
   });
@@ -84,11 +86,16 @@ it("delivers only launcher paths for Claude and Codex stdio replacements", () =>
 it("has Codex list a connector's tools again when told they changed", () => {
   // The local host answers a slow connector's discovery early only for a Codex that lists again.
   const feature = "features.mcp_tool_list_changed";
-  expect(codexThreadRuntimeParams({ threadId: null, mcpSession: session }).config[feature]).toBe(
-    true,
-  );
+  expect(
+    codexThreadRuntimeParams({ backgroundCompaction: false, threadId: null, mcpSession: session })
+      .config[feature],
+  ).toBe(true);
   const withoutConnectors = { ...session, connectors: [] };
   expect(
-    codexThreadRuntimeParams({ threadId: null, mcpSession: withoutConnectors }).config[feature],
+    codexThreadRuntimeParams({
+      backgroundCompaction: false,
+      threadId: null,
+      mcpSession: withoutConnectors,
+    }).config[feature],
   ).toBeUndefined();
 });
