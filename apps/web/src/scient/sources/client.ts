@@ -3,8 +3,11 @@ import {
   getEnvironmentScientSourcesBackupStatus,
   getEnvironmentScientSourcesMoveStatus,
   getEnvironmentScientSystematicReview,
+  listEnvironmentScientLiteratureWatches,
   listEnvironmentScientSystematicReviewConflicts,
   listEnvironmentScientSystematicReviews,
+  probeEnvironmentScientLiteratureWatch,
+  readEnvironmentScientLiteratureWatch,
   getEnvironmentScientSourceAttachmentPreview,
   searchEnvironmentScientSourcesFullText,
   getEnvironmentScientSourceDetail,
@@ -27,6 +30,11 @@ import type {
   EnvironmentId,
   ScientCitationStyleSetRequest,
   ScientCitationStylesRequest,
+  ScientLiteratureWatchChangeRequest,
+  ScientLiteratureWatchCreateRequest,
+  ScientLiteratureWatchProbeRequest,
+  ScientLiteratureWatchRequest,
+  ScientLiteratureWatchesRequest,
   ScientManagedBibliographyFileName,
   ScientSourceMetadataRefreshRequest,
   ScientSourceMetadataUpdateRequest,
@@ -542,4 +550,45 @@ export function setCitationStyle(
   input: ScientCitationStyleSetRequest,
 ) {
   return runSourcesCommand(sourcesCommands.citationStyleSet, environmentId, input);
+}
+
+export function readLiteratureWatches(
+  environmentId: EnvironmentId,
+  input: ScientLiteratureWatchesRequest,
+) {
+  return runtime.runPromise(
+    listEnvironmentScientLiteratureWatches({ prepared: prepared(environmentId), ...input }),
+  );
+}
+
+export function readLiteratureWatch(
+  environmentId: EnvironmentId,
+  input: ScientLiteratureWatchRequest,
+) {
+  return runtime.runPromise(
+    readEnvironmentScientLiteratureWatch({ prepared: prepared(environmentId), ...input }),
+  );
+}
+
+export function probeLiteratureWatch(
+  environmentId: EnvironmentId,
+  input: ScientLiteratureWatchProbeRequest,
+) {
+  return runtime.runPromise(
+    probeEnvironmentScientLiteratureWatch({ prepared: prepared(environmentId), ...input }),
+  );
+}
+
+export function createLiteratureWatch(
+  environmentId: EnvironmentId,
+  input: ScientLiteratureWatchCreateRequest,
+) {
+  return runSourcesCommand(sourcesCommands.literatureWatchCreate, environmentId, input);
+}
+
+export function changeLiteratureWatch(
+  environmentId: EnvironmentId,
+  input: ScientLiteratureWatchChangeRequest,
+) {
+  return runSourcesCommand(sourcesCommands.literatureWatchChange, environmentId, input);
 }

@@ -1736,6 +1736,42 @@
     "openWorld": false,
     "destructive": false
   },
+  "scient_watch_manage": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": true
+  },
+  "scient_watch_publish": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "scient_watch_run": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "scient_watches": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
   "scient_workflow": {
     "effect": "external-write",
     "approval": "ask",

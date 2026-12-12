@@ -187,6 +187,8 @@ import {
   ScientSystematicReviewsLibraryToolkit,
   ScientSystematicReviewsToolkit,
 } from "./toolkits/systematicReviews/tools.ts";
+import { ScientLiteratureWatchToolkitHandlersLive } from "./toolkits/literatureWatch/handlers.ts";
+import { ScientLiteratureWatchToolkit } from "./toolkits/literatureWatch/tools.ts";
 import { ScientSkillsToolkitHandlersLive } from "./toolkits/skills/handlers.ts";
 import { ScientSkillsToolkit } from "./toolkits/skills/tools.ts";
 import {
@@ -1960,6 +1962,10 @@ const ScientSystematicReviewsToolkitRegistrationLive = Layer.unwrap(
   }),
 );
 
+const ScientLiteratureWatchToolkitRegistrationLive = registerScientToolkit(
+  ScientLiteratureWatchToolkit,
+).pipe(Layer.provide(ScientLiteratureWatchToolkitHandlersLive));
+
 // SCIENT-FORK:START — PDF annotation agent tools.
 const ScientAnnotationsToolkitRegistrationLive = registerScientToolkit(
   ScientAnnotationsToolkit,
@@ -2231,6 +2237,7 @@ export const layerTools = Layer.mergeAll(
   ScientSourcesToolkitRegistrationLive,
   ScientReferencesToolkitRegistrationLive,
   ScientSystematicReviewsToolkitRegistrationLive,
+  ScientLiteratureWatchToolkitRegistrationLive,
   // SCIENT-FORK:START — PDF annotation agent tools.
   ScientAnnotationsToolkitRegistrationLive,
   // SCIENT-FORK:END

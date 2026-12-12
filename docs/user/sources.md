@@ -1816,6 +1816,28 @@ Agents you connect from outside Scient, such as Claude Code or Codex in your
 own terminal, can use the Library too; see
 [Outside agents](outside-agents.md#your-library).
 
+## Watch a topic for new papers
+
+Open **Watches** in the Library header, then choose **New watch**. Describe what
+to look for, choose a schedule, and enter queries for PubMed, OpenAlex, or arXiv.
+Use **Test queries (30 days)** to preview counts and sample titles before saving.
+For help choosing queries, choose **Set up in chat** or ask in chat:
+_"Keep me posted weekly on new work about…"_
+
+The first briefing searches the last 30 days. Later runs follow your schedule
+while Scient is open. Each briefing shows what was searched and warns about
+failed databases or papers still to be checked.
+
+Click a paper or a numbered citation to read its details and evidence basis.
+Choose **Keep in Library**, **Add to project**, or **Dismiss**; use **Undo** to
+clear a decision. You can add a **Watch note**, **Ask** about the briefing in
+chat, or copy or export it as Markdown from the watch actions menu.
+
+Use **Settings** or **Refine in chat** to change a watch. Changing the topic or
+queries rechecks about 30 days while preserving previously shown papers and
+your decisions. Deleting a watch removes its schedule and briefings; papers
+you kept stay in the Library.
+
 ## Current limits
 
 The Library supports Zotero (on this computer or on zotero.org), direct PDF import

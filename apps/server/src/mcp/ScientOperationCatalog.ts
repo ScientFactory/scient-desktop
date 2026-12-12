@@ -20,6 +20,7 @@ import {
   ScientSystematicReviewsLibraryToolkit,
   ScientSystematicReviewsToolkit,
 } from "./toolkits/systematicReviews/tools.ts";
+import { ScientLiteratureWatchToolkit } from "./toolkits/literatureWatch/tools.ts";
 import { ScientSkillsToolkit } from "./toolkits/skills/tools.ts";
 import { ScientSourcesLibraryToolkit, ScientSourcesToolkit } from "./toolkits/sources/tools.ts";
 import { ScientThreadsToolkit } from "./toolkits/threads/tools.ts";
@@ -50,6 +51,7 @@ export const scientTools = [
   ...Object.values(ScientSourcesToolkit.tools),
   ...Object.values(ScientReferencesToolkit.tools),
   ...Object.values(ScientSystematicReviewsToolkit.tools),
+  ...Object.values(ScientLiteratureWatchToolkit.tools),
   ...Object.values(ScientAnnotationsToolkit.tools),
   ...Object.values(ScientSkillsToolkit.tools),
   ...Object.values(ScientDocumentsToolkit.tools),

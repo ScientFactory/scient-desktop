@@ -4591,6 +4591,25 @@ command that runs that one again on a developer's computer.
 This is bounded coverage of process death on one machine's file system, not a
 proof of every schedule and not a power-cut test.
 
+## Literature watches
+
+Literature watches belong to the personal Library. Scheduled rounds publish
+recommendations; changing watch settings or triaging papers requires a user
+request. The UI and agent tools share the same mutation operations and Library
+lock, so neither may bypass settings-version or concurrent-triage checks.
+A watch needs a project and model before creation. Resume or Run now can bind
+an older watch that was saved without them.
+
+The watch header commits the briefing index and selects one of two seen ledgers.
+Publication and search changes write the inactive ledger before replacing the
+header. A failed header write leaves the previous screening history in force.
+
+Search coverage and evidence must remain honest across search, screening, and
+publication: unread titles leave days owed, and abstract evidence requires an
+abstract delivered by the server. Published briefings keep the scope and queries
+used for that run, even after the watch changes. Listing watches and triaging
+papers must not load the deduplication ledger.
+
 ## Verification boundary
 
 Package regressions cover schema diagnostics, duplicate strength, project
