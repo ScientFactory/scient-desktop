@@ -12,7 +12,7 @@ const AGENT_FEEDBACK_INSTRUCTIONS = {
 // SCIENT-FORK:START — prefer integrated PR tools without blocking alternatives.
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits including CI, use watch_pull_request last unless already watching. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. Before handback, unwatch_pull_request. Prefer Scient PR/CI tools unless others fit better. pull_request_create links for you.
+Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits including CI, use watch_pull_request last unless already watching. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. When monitoring ends, unwatch_pull_request. Prefer Scient PR/CI tools, others if better. pull_request_create links for you.
 If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 // SCIENT-FORK:END
@@ -25,7 +25,7 @@ export interface RuntimeInstructionsInput {
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
   readonly productName?: string | undefined;
-  /** False when PR tools are absent or the session already carries the linking instructions. */
+  /** Set false to omit PR guidance, e.g. for a disconnected session or one that already carries it. */
   readonly pullRequestLinking?: boolean;
   /** Adds the folder list of a multi-folder thread. */
   readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;

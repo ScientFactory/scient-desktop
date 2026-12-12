@@ -497,14 +497,14 @@ show them:
 - Compute with `compute`, and PDF builds plus Overleaf with `documents:build`, each only while the
   thread's project workspace verifies, the same rule tool discovery uses;
 - devices with `device`; skills with `skills:read`;
-- Library with `sources:read` in a verified workspace
+- Library with `sources:read` in a verified workspace;
 - papers, connectors and sign-ins with `accounts`. The `preview_open` sign-in sentence also needs `preview`.
 
 The session manager writes these grants into the provider-facing manifest that adapters read,
 leaving out the project grants when the workspace does not verify; the credential itself keeps
 them, and every call is still checked. Claude's text names tools as `mcp__scient__*` and says how
-to load them through ToolSearch, because Claude Code defers MCP tools. The Library block covers discovery and evidence rules. Tool descriptions
-carry operation details.
+to load them through ToolSearch, because Claude Code defers MCP tools. The Library block covers
+discovery and evidence rules. Tool descriptions carry operation details.
 
 The turn note owns the active skill names. A complete list can change within a session.
 Keep named skills out of the standing Library, Overleaf and connector instructions so a

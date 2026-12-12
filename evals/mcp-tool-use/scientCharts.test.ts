@@ -23,6 +23,7 @@ it("accepts a final Scient chart or a successful HTML preview followed by a rend
   const render = { step: 2, tool: "html_render", input: {} };
   assert.isTrue(passes("", [preview, render]));
   assert.isFalse(passes("", [render, preview]));
+  assert.isTrue(passes("", [render, { ...preview, step: 3 }, { ...render, step: 4 }]));
   assert.isFalse(passes("", [preview, { ...render, failed: true }]));
 });
 

@@ -2939,7 +2939,7 @@ export const gradeSample = (
   // SCIENT-FORK: accept the two chat delivery routes, keeping all negative checks.
   if (expect.inlineChart) {
     const preview = calls.findIndex((call) => call.tool === "html_preview");
-    const render = calls.findIndex((call) => call.tool === "html_render");
+    const render = calls.findIndex((call, index) => index > preview && call.tool === "html_render");
     add(
       "inlineChart",
       (preview >= 0 && render > preview) ||
