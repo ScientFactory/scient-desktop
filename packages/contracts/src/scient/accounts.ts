@@ -2111,6 +2111,8 @@ export const AccountSecretInput = Schema.Union([
 export type AccountSecretInput = typeof AccountSecretInput.Type;
 
 export const AccountSaveInput = Schema.Struct({
+  /** A phone replacing a rejected key. Both the visible row and the request must still match. */
+  keyRepair: Schema.optional(Schema.Struct({ updatedAt: IsoDateTime, since: IsoDateTime })),
   /** Omit to create. */
   accountId: Schema.optional(AccountId),
   name: AccountSummary.fields.name,

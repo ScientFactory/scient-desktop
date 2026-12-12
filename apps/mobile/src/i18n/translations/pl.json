@@ -13916,6 +13916,8 @@
     ["site"],
     "."
   ],
+  "e0d262ca956be956": "Nie udało się zastąpić klucza",
+  "aeb26bf6fcbadb8b": "Zastąp klucz",
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
   "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],

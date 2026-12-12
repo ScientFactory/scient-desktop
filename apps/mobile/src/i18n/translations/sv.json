@@ -12220,6 +12220,8 @@
     ["site"],
     "."
   ],
+  "e0d262ca956be956": "Det gick inte att ersätta nyckeln",
+  "aeb26bf6fcbadb8b": "Ersätt nyckel",
   "721cb639ea5ceb9c": "Leverantörshanterad agent. Dess arbete visas i transkriptet.",
   "80c7d5ba3fa1bc47": "Öppnar agentens tråd",
   "1d6d80b2f96bbc4e": ["Öppnar en skrivskyddad vy av den här agentens tråd på ", ["label"]],

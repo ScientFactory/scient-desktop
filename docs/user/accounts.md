@@ -62,7 +62,9 @@ settings for that use. Success elsewhere leaves the reminder in place. **Replace
 the service specifically reported an invalid, revoked or expired key. A successful use of that
 same key clears this warning. For a one-time request the agent sees permission and settings
 problems in the response. Connectors have their
-own repair action. These reminders leave the rest of your task running. In the key's editor each use is a link to that
+own repair action. On your phone, **Replace key** accepts a new value privately for a key
+held only in Scient. If the key changed elsewhere, the phone leaves that newer version alone.
+Use Accounts on the computer for linked stores or copies. These reminders leave the rest of your task running. In the key's editor each use is a link to that
 connector, agent, connection or engine. A link to Accounts from those places opens that key.
 Every place that picks a key uses the same picker, which shows the keys that fit it, with their
 last four characters, projects and state, and one entry for keys saved twice with the same value.

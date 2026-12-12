@@ -192,3 +192,46 @@ it.effect("keeps one permission repair until the exact operation works", () =>
     expect((yield* service.snapshot).needsYou).toBeUndefined();
   }),
 );
+
+it.effect(
+  "a phone repair replaces only the current rejected value and preserves the destination",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const { accountId: id } = yield* service.save({
+        name: "API",
+        details: { kind: "api-key", sites: ["example.org"], auth: { type: "bearer" } },
+        secrets: { token: { type: "scient", value: "first" } },
+      });
+      yield* service.reportKeyUse!(
+        id,
+        { kind: "voice", id: "voice-1" },
+        "invalid",
+        typedDigest("first"),
+      );
+      const before = yield* service.snapshot;
+      const repair = {
+        accountId: id,
+        name: "Edited",
+        details: { kind: "api-key", sites: ["other.example"], auth: { type: "bearer" } },
+        secrets: { token: { type: "scient", value: "second" } },
+        keyRepair: { updatedAt: before.accounts[0]!.updatedAt, since: before.needsYou![0]!.since },
+      } as const;
+      expect(
+        (yield* service
+          .save({
+            ...repair,
+            keyRepair: { ...repair.keyRepair, since: "2022-01-01T00:00:00.000Z" },
+          })
+          .pipe(Effect.flip)).reason,
+      ).toBe("conflict");
+      yield* service.save(repair);
+      const after = yield* service.snapshot;
+      expect(after.accounts[0]).toMatchObject({
+        name: "API",
+        details: before.accounts[0]!.details,
+      });
+      expect(after.needsYou).toBeUndefined();
+      expect((yield* service.save(repair).pipe(Effect.flip)).reason).toBe("conflict");
+    }),
+);

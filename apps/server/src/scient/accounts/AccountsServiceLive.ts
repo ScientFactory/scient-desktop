@@ -5524,6 +5524,41 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             if (linking.length && preflight() !== version)
               return yield* fail("conflict", "The account changed meanwhile. Save again.");
+            if (input.keyRepair) {
+              const row = input.accountId ? findAccount(input.accountId)?.summary : undefined;
+              const token = input.secrets.token;
+              if (
+                !row ||
+                row.details.kind !== "api-key" ||
+                row.updatedAt !== input.keyRepair.updatedAt ||
+                row.secrets.token?.source.type !== "scient" ||
+                row.secrets.token.copies?.length ||
+                token?.type !== "scient" ||
+                token.saveTo?.length ||
+                !state.needsYou?.some(
+                  (need) =>
+                    need.needId === keyNeedId(row.accountId) &&
+                    need.accountId === row.accountId &&
+                    !need.reviewKey &&
+                    need.since === input.keyRepair?.since,
+                )
+              )
+                return yield* fail(
+                  "conflict",
+                  "The key or its repair changed. Review it in Accounts.",
+                );
+              // Only replace the value. A phone never rewrites destinations, links or permissions.
+              return yield* saveWithReceipt(
+                {
+                  accountId: row.accountId,
+                  name: row.name,
+                  details: row.details,
+                  secrets: { token },
+                },
+                linkedValues,
+                later,
+              );
+            }
             return yield* saveWithReceipt(input, linkedValues, later);
           }),
         );
