@@ -27,7 +27,6 @@ const SessionUpdateNotification = jsonRpcNotification(
   AcpSchema.SessionNotification,
 );
 const ExtResponse = jsonRpcResponse(Schema.Struct({ ok: Schema.Boolean }));
-const encodeUnknownJsonString = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encoder = new TextEncoder();
 
 it.layer(NodeServices.layer)("effect-acp protocol (Scient)", (it) => {
@@ -35,13 +34,17 @@ it.layer(NodeServices.layer)("effect-acp protocol (Scient)", (it) => {
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const arrivals: Array<string> = [];
+      const chunks = yield* Queue.unbounded<unknown>();
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         serverRequestMethods: new Set(),
         onNotification: (notification) =>
-          Effect.sync(() => {
-            if (notification._tag === "SessionUpdate")
-              arrivals.push(`update:${notification.params.update.sessionUpdate}`);
+          Effect.gen(function* () {
+            if (notification._tag !== "SessionUpdate") return;
+            const { update } = notification.params;
+            arrivals.push(`update:${update.sessionUpdate}`);
+            if (update.sessionUpdate === "agent_message_chunk")
+              yield* Queue.offer(chunks, update.content);
           }),
         onRequest: (request) =>
           Effect.sync(() => {
@@ -92,12 +95,15 @@ it.layer(NodeServices.layer)("effect-acp protocol (Scient)", (it) => {
       // One chunk: an update, the response, and an update right behind it.
       const chunk = new Uint8Array([
         ...(yield* update("before")),
-        ...encoder.encode(`${encodeUnknownJsonString({ jsonrpc: "2.0", id: 7, result: {} })}\n`),
+        ...encoder.encode(`${encodeUnknownJson({ jsonrpc: "2.0", id: 7, result: {} })}\n`),
         ...(yield* update("after")),
       ]);
       yield* Queue.offer(input, chunk);
       yield* Deferred.await(delivered);
-      yield* Effect.yieldNow;
+      assert.deepEqual(yield* Queue.takeN(chunks, 2), [
+        { type: "text", text: "before" },
+        { type: "text", text: "after" },
+      ]);
       assert.deepEqual(arrivals, [
         "request:session/set_config_option:7",
         "update:agent_message_chunk",
@@ -157,7 +163,7 @@ it.layer(NodeServices.layer)("effect-acp protocol (Scient)", (it) => {
           headers: [],
         });
         yield* Queue.take(output);
-        const frame = new TextEncoder().encode(
+        const frame = encoder.encode(
           [
             encodeUnknownJson({
               jsonrpc: "2.0",
@@ -215,7 +221,7 @@ it.layer(NodeServices.layer)("effect-acp protocol (Scient)", (it) => {
         }).pipe(Effect.provideService(Scope.Scope, readerScope));
         yield* Queue.offer(
           input,
-          new TextEncoder().encode(
+          encoder.encode(
             encodeUnknownJson({
               jsonrpc: "2.0",
               method: "session/update",

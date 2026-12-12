@@ -104,21 +104,24 @@ describe("sign-in choices on a tab", () => {
       institution: huji,
       username: "corcos.yaacov",
     });
-    expect(attemptKeys([...rows, caps])(caps)).toBe(attemptKeys([...rows, caps])(rows[1]!));
+    const withCaps = attemptKeys([...rows, caps]);
+    expect(withCaps(caps)).toBe(withCaps(rows[1]!));
     const staff = row("staff", {
       sites: ["huji.ac.il"],
       institution: huji,
       username: "staff.member",
     });
-    expect(attemptKeys([...rows, staff])(staff)).not.toBe(key("library"));
+    const withStaff = attemptKeys([...rows, staff]);
+    expect(withStaff(rows[1]!)).toBe(key("library"));
+    expect(withStaff(staff)).not.toBe(withStaff(rows[1]!));
     // Rows a directory entity ties to one university share its key, whatever their domains name.
     const vendor = row("vendor", {
       sites: ["https://login.vendor-idp.com"],
       institution: { ...huji, domain: "vendor-idp.com" },
       username: "Corcos.Yaacov",
     });
-    const all = [...rows, vendor];
-    expect(attemptKeys(all)(vendor)).toBe(attemptKeys(all)(rows[1]!));
+    const withVendor = attemptKeys([...rows, vendor]);
+    expect(withVendor(vendor)).toBe(withVendor(rows[1]!));
   });
 });
 

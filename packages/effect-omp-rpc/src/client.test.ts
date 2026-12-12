@@ -42,11 +42,6 @@ const decodeCommand = Schema.decodeUnknownSync(
     }),
   ),
 );
-/** Every field a command frame carries. */
-const decodeCommandFields = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-);
-
 const line = (value: unknown) => encoder.encode(`${encodeJson(value)}\n`);
 
 const readyFrame = {
@@ -99,8 +94,8 @@ const awaitLive = <A, E>(effect: Effect.Effect<A, E>) =>
 const makeHarness = (
   options: OmpRpcClientOptions = {},
   io: Partial<OmpRpcIo> = {},
-  /** Writes whose text matches never complete, like a stalled stdin pipe. */
-  stallWrite: (text: string) => boolean = () => false,
+  /** Signal entry into a get_state write, then stall like a blocked stdin pipe. */
+  stalled?: Deferred.Deferred<void>,
 ) =>
   Effect.gen(function* () {
     const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -112,7 +107,9 @@ const makeHarness = (
         stdout: Stream.fromQueue(stdout),
         write: (bytes) => {
           const text = decoder.decode(bytes);
-          return stallWrite(text) ? Effect.never : Queue.offer(stdin, text).pipe(Effect.asVoid);
+          if (stalled && decodeCommand(text).type === "get_state")
+            return Deferred.succeed(stalled, undefined).pipe(Effect.andThen(Effect.never));
+          return Queue.offer(stdin, text).pipe(Effect.asVoid);
         },
         ...io,
       },
@@ -140,26 +137,14 @@ const makeHarness = (
           ...(data === undefined ? {} : { data }),
         }),
       );
-    /**
-     * Every notification delivered so far. A barrier event is sent behind the
-     * frames already written; a terminated client ends the collection instead.
-     */
+    // A live client must deliver the barrier. A partial batch can hide a protocol failure.
     const drain = Effect.gen(function* () {
       yield* Queue.offer(stdout, line({ type: "test_barrier" }));
       const delivered: Array<OmpRpcNotification> = [];
       while (true) {
-        if (yield* Deferred.isDone(ended)) {
-          return [...delivered, ...(yield* Queue.clear(seen))];
-        }
-        const next = yield* Queue.take(seen).pipe(
-          Effect.timeoutOption("1 second"),
-          TestClock.withLive,
-        );
-        if (Option.isNone(next)) return delivered;
-        if (next.value._tag === "Event" && next.value.event.type === "test_barrier") {
-          return delivered;
-        }
-        delivered.push(next.value);
+        const next = yield* Queue.take(seen);
+        if (next._tag === "Event" && next.event.type === "test_barrier") return delivered;
+        delivered.push(next);
       }
     });
     return { stdout, stdin, seen, ended, client, takeCommand, respond, drain };
@@ -174,26 +159,12 @@ describe("Oh My Pi RPC client", () => {
   it.effect("negotiates protocol v2 and correlates a command response", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const stdin = yield* Queue.unbounded<string>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: (bytes) => Queue.offer(stdin, decoder.decode(bytes)).pipe(Effect.asVoid),
-        });
+        const { stdout, stdin, client, takeCommand, respond } = yield* makeHarness();
         yield* negotiate(stdout, stdin);
         const stateFiber = yield* client.getState().pipe(Effect.forkScoped);
-        const request = decodeCommand(yield* Queue.take(stdin));
+        const request = yield* takeCommand;
         expect(request.type).toBe("get_state");
-        yield* Queue.offer(
-          stdout,
-          line({
-            id: request.id,
-            type: "response",
-            command: "get_state",
-            success: true,
-            data: { sessionId: "session-1", isStreaming: false },
-          }),
-        );
+        yield* respond(request, { sessionId: "session-1", isStreaming: false });
         expect(yield* Fiber.join(stateFiber)).toMatchObject({ sessionId: "session-1" });
       }),
     ),
@@ -244,35 +215,21 @@ describe("Oh My Pi RPC client", () => {
   it.effect("waits for a prompt acknowledgement past the command timeout", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const stdin = yield* Queue.unbounded<string>();
-        const client = yield* makeOmpRpcClient(
-          {
-            stdout: Stream.fromQueue(stdout),
-            write: (bytes) => Queue.offer(stdin, decoder.decode(bytes)).pipe(Effect.asVoid),
-          },
-          { requestTimeoutMs: 50 },
-        );
+        const { stdout, stdin, client, takeCommand, respond } = yield* makeHarness({
+          requestTimeoutMs: 50,
+        });
         yield* negotiate(stdout, stdin);
         const promptFiber = yield* client
           .prompt({ message: "slow acknowledgement" })
           .pipe(Effect.forkScoped);
-        const request = decodeCommand(yield* Queue.take(stdin));
+        const request = yield* takeCommand;
+        expect(request.type).toBe("prompt");
         // A busy or slow OMP agent can acknowledge `prompt` long after the
         // normal per-command deadline. Failing the turn here would abandon a
         // running agent, so prompt waits for its own response.
         yield* TestClock.adjust("500 millis");
         expect(promptFiber.pollUnsafe()).toBeUndefined();
-        yield* Queue.offer(
-          stdout,
-          line({
-            id: request.id,
-            type: "response",
-            command: "prompt",
-            success: true,
-            data: { agentInvoked: true },
-          }),
-        );
+        yield* respond(request, { agentInvoked: true });
         expect(yield* Fiber.join(promptFiber)).toMatchObject({ success: true });
       }),
     ),
@@ -439,28 +396,8 @@ describe("Oh My Pi RPC client", () => {
   it.effect("accepts a future protocol list that still offers v2", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const stdin = yield* Queue.unbounded<string>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: (bytes) => Queue.offer(stdin, decoder.decode(bytes)).pipe(Effect.asVoid),
-        });
-        yield* Queue.offer(
-          stdout,
-          line({ ...readyFrame, supportedProtocolVersions: [1, 2, 3, 9] }),
-        );
-        const request = decodeCommand(yield* Queue.take(stdin));
-        expect(request.type).toBe("negotiate_protocol");
-        yield* Queue.offer(
-          stdout,
-          line({
-            id: request.id,
-            type: "response",
-            command: "negotiate_protocol",
-            success: true,
-            data: { protocolVersion: 2 },
-          }),
-        );
+        const { stdout, stdin, client } = yield* makeHarness();
+        yield* negotiate(stdout, stdin, { supportedProtocolVersions: [1, 2, 3, 9] });
         expect(
           yield* client.ready.pipe(Effect.map((ready) => ready.supportedProtocolVersions)),
         ).toEqual([1, 2, 3, 9]);
@@ -541,28 +478,14 @@ describe("Oh My Pi RPC client", () => {
   it.effect("supports host registration and validates switch-session results", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const stdin = yield* Queue.unbounded<string>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: (bytes) => Queue.offer(stdin, decoder.decode(bytes)).pipe(Effect.asVoid),
-        });
+        const { stdout, stdin, client, takeCommand, respond } = yield* makeHarness();
         yield* negotiate(stdout, stdin);
         const hostToolsFiber = yield* client
           .setHostTools([{ name: "echo", description: "Echo", parameters: {} }])
           .pipe(Effect.forkScoped);
-        const hostToolsRequest = decodeCommand(yield* Queue.take(stdin));
+        const hostToolsRequest = yield* takeCommand;
         expect(hostToolsRequest.type).toBe("set_host_tools");
-        yield* Queue.offer(
-          stdout,
-          line({
-            id: hostToolsRequest.id,
-            type: "response",
-            command: "set_host_tools",
-            success: true,
-            data: { toolNames: ["echo"] },
-          }),
-        );
+        yield* respond(hostToolsRequest, { toolNames: ["echo"] });
         expect(yield* Fiber.join(hostToolsFiber)).toMatchObject({ success: true });
 
         const switchFiber = yield* client
@@ -571,18 +494,10 @@ describe("Oh My Pi RPC client", () => {
         const switchFrame = yield* Queue.take(stdin);
         const switchRequest = decodeCommand(switchFrame);
         expect(switchRequest.type).toBe("switch_session");
-        expect(decodeCommandFields(switchFrame)).not.toHaveProperty("provider");
-        expect(decodeCommandFields(switchFrame)).not.toHaveProperty("modelId");
-        yield* Queue.offer(
-          stdout,
-          line({
-            id: switchRequest.id,
-            type: "response",
-            command: "switch_session",
-            success: true,
-            data: { cancelled: false },
-          }),
-        );
+        const fields = decodeFrame(switchFrame);
+        expect(fields).not.toHaveProperty("provider");
+        expect(fields).not.toHaveProperty("modelId");
+        yield* respond({ id: switchRequest.id, type: "switch_session" }, { cancelled: false });
         expect(yield* Fiber.join(switchFiber)).toEqual({ cancelled: false });
 
         // OMP 18.6.3+: a model replaces the session's saved one; it travels as a pair.
@@ -591,22 +506,13 @@ describe("Oh My Pi RPC client", () => {
           .pipe(Effect.forkScoped);
         const boundFrame = yield* Queue.take(stdin);
         const boundRequest = decodeCommand(boundFrame);
-        expect(decodeCommandFields(boundFrame)).toMatchObject({
+        expect(decodeFrame(boundFrame)).toMatchObject({
           type: "switch_session",
           sessionPath: "/state/session.jsonl",
           provider: "vendor",
           modelId: "a/b",
         });
-        yield* Queue.offer(
-          stdout,
-          line({
-            id: boundRequest.id,
-            type: "response",
-            command: "switch_session",
-            success: true,
-            data: { cancelled: false },
-          }),
-        );
+        yield* respond({ id: boundRequest.id, type: "switch_session" }, { cancelled: false });
         expect(yield* Fiber.join(boundFiber)).toEqual({ cancelled: false });
       }),
     ),
@@ -616,19 +522,7 @@ describe("Oh My Pi RPC client", () => {
     Effect.scoped(
       Effect.gen(function* () {
         expect(() => decodeNegotiateResult({ protocolVersion: 1 })).toThrow();
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const stdin = yield* Queue.unbounded<string>();
-        const seen = yield* Queue.unbounded<string>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: (bytes) => Queue.offer(stdin, decoder.decode(bytes)).pipe(Effect.asVoid),
-        });
-        yield* client.events.pipe(
-          Stream.runForEach((notification) =>
-            Queue.offer(seen, notification._tag).pipe(Effect.asVoid),
-          ),
-          Effect.forkScoped,
-        );
+        const { stdout, stdin, seen, ended, client } = yield* makeHarness();
         const state = yield* client.getState().pipe(Effect.flip, Effect.forkScoped);
         yield* Queue.offer(stdout, line(readyFrame));
         const request = decodeCommand(yield* Queue.take(stdin));
@@ -643,7 +537,9 @@ describe("Oh My Pi RPC client", () => {
           }),
         );
         expect(yield* Fiber.join(state)).toBeInstanceOf(OmpRpcProtocolViolationError);
-        expect(yield* Queue.take(seen)).toBe("ProtocolFailure");
+        expect((yield* Queue.take(seen))._tag).toBe("ProtocolFailure");
+        yield* Deferred.await(ended);
+        expect(yield* Queue.size(seen)).toBe(0);
       }),
     ),
   );
@@ -665,25 +561,15 @@ describe("Oh My Pi RPC client", () => {
   it.effect("terminalizes the client when a known response omits its id", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const stdin = yield* Queue.unbounded<string>();
-        const seen = yield* Queue.unbounded<string>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: (bytes) => Queue.offer(stdin, decoder.decode(bytes)).pipe(Effect.asVoid),
-        });
-        yield* client.events.pipe(
-          Stream.runForEach((notification) =>
-            Queue.offer(seen, notification._tag).pipe(Effect.asVoid),
-          ),
-          Effect.forkScoped,
-        );
+        const { stdout, stdin, seen, ended, client } = yield* makeHarness();
         const state = yield* client.getState().pipe(Effect.flip, Effect.forkScoped);
         yield* negotiate(stdout, stdin);
         yield* Queue.take(stdin);
         yield* Queue.offer(stdout, line({ type: "response", command: "get_state", success: true }));
         expect(yield* Fiber.join(state)).toBeInstanceOf(OmpRpcProtocolViolationError);
-        expect(yield* Queue.take(seen)).toBe("ProtocolFailure");
+        expect((yield* Queue.take(seen))._tag).toBe("ProtocolFailure");
+        yield* Deferred.await(ended);
+        expect(yield* Queue.size(seen)).toBe(0);
       }),
     ),
   );
@@ -691,19 +577,7 @@ describe("Oh My Pi RPC client", () => {
   it.effect("terminalizes the client when a response command does not match", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const stdin = yield* Queue.unbounded<string>();
-        const seen = yield* Queue.unbounded<string>();
-        const client = yield* makeOmpRpcClient({
-          stdout: Stream.fromQueue(stdout),
-          write: (bytes) => Queue.offer(stdin, decoder.decode(bytes)).pipe(Effect.asVoid),
-        });
-        yield* client.events.pipe(
-          Stream.runForEach((notification) =>
-            Queue.offer(seen, notification._tag).pipe(Effect.asVoid),
-          ),
-          Effect.forkScoped,
-        );
+        const { stdout, stdin, seen, ended, client } = yield* makeHarness();
         const failed = yield* client.getState().pipe(Effect.flip, Effect.forkScoped);
         yield* negotiate(stdout, stdin);
         const request = decodeCommand(yield* Queue.take(stdin));
@@ -717,8 +591,9 @@ describe("Oh My Pi RPC client", () => {
           }),
         );
         expect(yield* Fiber.join(failed)).toBeInstanceOf(OmpRpcProtocolViolationError);
-        expect(yield* Queue.take(seen)).toBe("ProtocolFailure");
+        expect((yield* Queue.take(seen))._tag).toBe("ProtocolFailure");
         yield* Queue.offer(stdout, line({ type: "agent_end", isTerminal: true }));
+        yield* Deferred.await(ended);
         expect(yield* Queue.size(seen)).toBe(0);
       }),
     ),
@@ -797,7 +672,8 @@ describe("Oh My Pi RPC client transport", () => {
             bytesOf('b"}\n'),
           ),
         );
-        const delivered = yield* harness.drain;
+        yield* Deferred.await(harness.ended);
+        const delivered = yield* Queue.clear(harness.seen);
         expect(eventsOf(delivered)).toEqual([]);
         expect(delivered).toMatchObject([{ _tag: "ProtocolFailure" }]);
       }),
@@ -1024,22 +900,33 @@ describe("Oh My Pi RPC client commands", () => {
   it.effect("frees the pending slot of a command interrupted during its write", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const harness = yield* makeHarness({}, {}, (text) => text.includes('"get_state"'));
+        const admitted = yield* Queue.unbounded<string>();
+        const stalled = yield* Deferred.make<void>();
+        const harness = yield* makeHarness(
+          {
+            onFrame: ({ direction, frame }) =>
+              direction === "outbound" && frame.type === "get_state"
+                ? Queue.offer(admitted, String(frame.id)).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+          {},
+          stalled,
+        );
         yield* negotiate(harness.stdout, harness.stdin);
         const blocked = yield* Effect.forEach(Array.from({ length: 32 }), () =>
           harness.client.getState().pipe(Effect.forkScoped),
         );
-        for (let step = 0; step < 10; step += 1) yield* Effect.yieldNow;
+        // Each frame is traced after admission but before the shared write lock.
+        yield* Deferred.await(stalled);
+        expect(new Set(yield* Queue.takeN(admitted, 32)).size).toBe(32);
         // All 32 slots are taken, so a 33rd command is refused atomically.
         const refused = yield* harness.client.getCommands().pipe(Effect.flip);
         expect(refused).toBeInstanceOf(OmpRpcProtocolError);
         yield* Fiber.interruptAll(blocked);
         const commands = yield* harness.client.getCommands().pipe(Effect.exit, Effect.forkScoped);
-        yield* Effect.yieldNow;
-        // A leaked slot refuses the command instead of writing it.
-        expect(yield* Queue.size(harness.stdin)).toBe(1);
         const request = yield* harness.takeCommand;
         expect(request.type).toBe("get_available_commands");
+        expect(yield* Queue.size(harness.stdin)).toBe(0);
         yield* harness.respond(request, { commands: [] });
         expect(yield* Fiber.join(commands)).toEqual(Exit.succeed({ commands: [] }));
       }),
@@ -1067,14 +954,15 @@ describe("Oh My Pi RPC client commands", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const closeStarted = yield* Deferred.make<void>();
+        const stalled = yield* Deferred.make<void>();
         const harness = yield* makeHarness(
           { requestTimeoutMs: 50 },
           { close: Deferred.succeed(closeStarted, undefined).pipe(Effect.andThen(Effect.never)) },
-          (text) => text.includes('"get_state"'),
+          stalled,
         );
         yield* negotiate(harness.stdout, harness.stdin);
         const state = yield* harness.client.getState().pipe(Effect.flip, Effect.forkScoped);
-        yield* Effect.yieldNow;
+        yield* Deferred.await(stalled);
         yield* TestClock.adjust("100 millis");
         // The stalled write is fatal, but its caller returns while the slow
         // transport close continues elsewhere.

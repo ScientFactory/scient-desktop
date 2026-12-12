@@ -69,9 +69,9 @@ describe("extensionSettingsServers", () => {
         },
       },
     ]);
-    const sent = new Headers({ Authorization: saved }).get("authorization");
-    expect(sent).toBe("Bearer abc");
-    expect(server?.secrets).toEqual([saved, "Bearer abc", "abc"]);
+    if (server?.type !== "http") throw new Error("Missing HTTP settings server");
+    expect(new Headers(server.headers).get("authorization")).toBe("Bearer abc");
+    expect(server.secrets).toEqual([saved, "Bearer abc", "abc"]);
   });
 });
 
