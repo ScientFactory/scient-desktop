@@ -150,6 +150,15 @@ describe("shared marketplace store", () => {
         );
         yield* store.search({});
         expect(requests).toHaveLength(2);
+        // A restarted server can recover the same ranking. Never silently
+        // append a slice of a different ranking to an already opened page.
+        const restarted = yield* open().pipe(Effect.provideService(HttpClient.HttpClient, http));
+        const recovered = yield* restarted.search({ cursor: secondWindow.nextCursor! });
+        expect(recovered.entries[0]?.name).toBe("math-proof");
+        const stale = yield* restarted.search({ cursor: first.nextCursor! });
+        expect(stale.entries).toEqual([]);
+        expect(stale.message).toContain("Refresh");
+        expect(requests).toHaveLength(3);
         // An offline store keeps its manifest order.
         expect((yield* (yield* open()).search({})).entries.map((x) => x.name)).toEqual(names);
         yield* write(path.join(home, "plugins", "known_marketplaces.json"), {
@@ -161,7 +170,7 @@ describe("shared marketplace store", () => {
         const mirror = yield* open().pipe(Effect.provideService(HttpClient.HttpClient, http));
         expect((yield* mirror.search({})).entries.map((x) => x.name)).toEqual(names);
         expect((yield* mirror.search({ preview: true })).entries[0]?.name).toBe("alpha");
-        expect(requests).toHaveLength(2);
+        expect(requests).toHaveLength(3);
       }).pipe(Effect.provide(services)),
     ),
   );

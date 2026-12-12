@@ -1,6 +1,8 @@
-import { Atom, AsyncResult } from "effect/reactivity";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../../test/render";
+import { userEvent } from "vite-plus/test/browser";
+import { act, render } from "../../../test/render";
 import { CategoryPage, DiscoverPage } from "./DiscoverPages";
 import { ProviderStorePage, ProviderStoreShelves } from "./ProviderStorePages";
 
@@ -19,39 +21,53 @@ const scient = {
   usesCodexPlugins: true,
   usesCodexRemotePlugins: true,
 };
+const loading = Atom.make(false).pipe(Atom.keepAlive);
+const ranking = Atom.make("old");
+const initial = {
+  reader: scient,
+  marketplace: "openai-curated-remote",
+  legacy: false,
+  home: false,
+  paging: false,
+};
+let state = { ...initial };
 function storeFixture() {
   const previous = state;
-  state = { reader: scient, marketplace: "openai-curated-remote", legacy: false, home: false };
+  state = { ...initial };
+  const registry = AtomRegistry.make();
   return {
+    registry,
     [Symbol.dispose]() {
+      registry.dispose();
       state = previous;
     },
   };
 }
-let state = { reader: scient, marketplace: "openai-curated-remote", legacy: false, home: false };
 vi.mock("./ExtensionsPage", async (original) => ({
   ...(await original<typeof import("./ExtensionsPage")>()),
   ExtensionsPage: ({ children }: { children: React.ReactNode }) => children,
   useExtensionsEnvironment: () => ({
     environmentId: "local",
-    catalog: {
-      sections: state.home
-        ? [
-            {
-              category: "communication",
-              title: "Communication",
-              total: 5,
-              entries: ["one", "two", "three", "four", "demo"].map((name) => ({
-                name,
-                title: name,
-                description: name,
-                remotes: [],
-                installable: false,
-              })),
-            },
-          ]
-        : [],
-    },
+    catalog: useAtomValue(loading)
+      ? null
+      : {
+          sections: state.home
+            ? [
+                {
+                  category: "communication",
+                  title: "Communication",
+                  total: 4,
+                  entries: ["one", "two", "three", "demo"].map((name) => ({
+                    name,
+                    title: name,
+                    description: name,
+                    remotes: [],
+                    installable: false,
+                  })),
+                },
+              ]
+            : [],
+        },
     providers: [
       provider("claudeAgent"),
       provider("codex"),
@@ -66,14 +82,29 @@ vi.mock("../../state/query", async (original) => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("./AccountServicePages", () => ({
-  accountServicesFor: () => [],
+  accountServicesFor: () =>
+    state.home
+      ? [
+          { id: "gmail", name: "Gmail", stores: { antigravity: "gmail@official" } },
+          {
+            id: "calendar",
+            name: "Calendar",
+            stores: { antigravity: "calendar@official" },
+            categoryPageOnly: ["communication"],
+          },
+        ]
+      : [],
   AccountServiceItem: () => null,
 }));
 vi.mock("./extensionsState", async (original) => ({
   ...(await original<typeof import("./extensionsState")>()),
   extensionsDiscoverPage: () => Atom.make(null),
   actOnProviderPlugin: { permissionAtom: () => Atom.make(true) },
-  extensionsProviderStorePage: ({ input: { instanceId } }: { input: { instanceId: string } }) => {
+  extensionsProviderStorePage: ({
+    input: { instanceId, cursor },
+  }: {
+    input: { instanceId: string; cursor?: string };
+  }) => {
     const kind = instanceId === "claudeAgent" ? "shared" : instanceId;
     const entry = {
       kind,
@@ -83,10 +114,26 @@ vi.mock("./extensionsState", async (original) => ({
       installed: false,
       id: "demo@" + (kind === "codex" ? state.marketplace : kind),
     };
+    if (state.paging && instanceId === "claudeAgent") {
+      const name = cursor ?? "first";
+      return Atom.make((get) =>
+        AsyncResult.success({
+          entries: [{ ...entry, name, displayName: name, id: name + "@shared" }],
+          nextCursor: cursor ? undefined : get(ranking),
+        }),
+      );
+    }
     const entries = state.home
       ? instanceId === "codex"
         ? [{ ...entry, id: "one@remote", name: "one", displayName: "One" }, entry]
-        : []
+        : instanceId === "antigravity"
+          ? ["gmail", "calendar"].map((name) => ({
+              ...entry,
+              id: name + "@official",
+              name,
+              displayName: name,
+            }))
+          : []
       : instanceId === "scient"
         ? []
         : [entry];
@@ -163,12 +210,47 @@ it("keeps a marketplace suggestion when its catalog entry fell beyond the visibl
   using _fixture = storeFixture();
   state.home = true;
   await using screen = await render(<DiscoverPage kind="plugins" />);
-  // Five candidates fill two complete rows. Only the fifth belongs on the shelf.
+  // One service and four connectors fill two rows, leaving Demo below the cut.
   const links = Array.from(
     screen.container.querySelectorAll('a[href*="/item/store/codex/"]'),
     (link) => link.getAttribute("href"),
   );
   expect(links).toHaveLength(1);
   expect(links[0]).toContain("demo");
-  expect(screen.container.querySelector('a[href$="/store/antigravity"]')).toBeTruthy();
+  const ag = screen.container.querySelectorAll('a[href*="/item/store/antigravity/"]');
+  expect(ag).toHaveLength(1);
+  expect(ag[0]?.getAttribute("href")).toContain("calendar");
+  const empty = screen.container.querySelector('a[href$="/store/claudeAgent"]')?.closest("section");
+  expect(empty?.querySelector('[aria-label="Works with"]')?.textContent).toBe("ClaudeScient Agent");
+});
+
+it("waits for the home rows before showing suggestions that could duplicate them", async () => {
+  using _fixture = storeFixture();
+  state.home = true;
+  const { registry } = _fixture;
+  await act(() => registry.set(loading, true));
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <DiscoverPage kind="plugins" />
+    </RegistryContext>,
+  );
+  expect(screen.container.querySelectorAll('a[href*="/item/store/"]')).toHaveLength(0);
+  await act(() => registry.set(loading, false));
+  expect(screen.container.querySelectorAll('a[href*="/item/store/"]')).toHaveLength(2);
+});
+
+it("follows a refreshed first page's new cursor for already expanded results", async () => {
+  using _fixture = storeFixture();
+  state.paging = true;
+  const { registry } = _fixture;
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <ProviderStorePage instanceId="claudeAgent" />
+    </RegistryContext>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+  expect(screen.container.querySelector('[data-extension-row="old"]')).toBeTruthy();
+  await act(() => registry.set(ranking, "new"));
+  expect(screen.container.querySelector('[data-extension-row="old"]')).toBeNull();
+  expect(screen.container.querySelector('[data-extension-row="new"]')).toBeTruthy();
 });

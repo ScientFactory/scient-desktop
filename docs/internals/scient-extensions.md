@@ -19,11 +19,13 @@ Discover prefers Scient's connector where it is the same service as an agent
 store's entry (`storeMatches`: the curated catalog's `agentStores` mapping, or a
 matching name or website). Home shelves suppress only the connector and
 account service rows actually visible above them. A category's store list
-checks the full category. Google's account apps remain in the account layer; Scient does not add
-Google's official MCP servers.
+checks the full category. Google's account apps remain in the account layer.
+Scient does not add Google's official MCP servers.
 
 Store headings name the marketplace. The labels beside them identify available
 agents. Shelves and categories check the visible entries after filtering.
+A shelf with only a link shows the agents for the full store. Suggestions
+wait for the home grid to load or fail before appearing.
 Headings use the same compatibility rules as plugin rows, including the
 shared-home fallback for older servers that omit paths. The full Codex Store
 says “some plugins” even for readers of local plugins only. Its shelves check
@@ -81,8 +83,9 @@ Claude" address (`claude.ai/directory/<id>`) from Anthropic's public directory,
 refreshed with `node scripts/generate-claude-connectors.mjs`. A ChatGPT app with
 no claude.ai connector of the same name (or an alias, such as Outlook to
 Microsoft 365) gets no Claude route at all. Returning, or adding a plugin,
-refreshes the agents' inventories. `isAccountServiceStoreEntry` identifies store listings covered by a service. Adding a service is a
-data change in that file.
+refreshes the agents' inventories. `isAccountServiceStoreEntry` identifies
+store listings covered by a service. Adding a service is a data change in
+that file.
 
 The library is a **projection**, never a new owner. Each entry is read from its
 owning system, and every change is dispatched back to that owner and re-read
@@ -1031,7 +1034,10 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   file fails to load within three seconds, use the last counts or manifest order.
   The first page rechecks after an hour on success or 30 seconds on failure.
   Cursors retain their original order across refreshes. The server keeps the
-  four most recent rankings and rejects expired cursors.
+  four most recent rankings. After a restart it can recover a ranking from
+  the unchanged public file. If the original ranking is gone the page asks
+  for a refresh. The UI follows the new first page's cursors to reload as
+  many pages as were open.
   Searches and category filters skip the statistics read.
   Uncloned shared plugins show inline declarations
   until installation makes their remaining contents available. Uninstall and

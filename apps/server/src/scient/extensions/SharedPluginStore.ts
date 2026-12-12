@@ -563,7 +563,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
             `${entry.name} ${entry.description} ${entry.marketplace}`.toLowerCase().includes(term),
           ),
       );
-      const [start, snapshot, extra] = (input.cursor ?? "0").split(":");
+      const [start, snapshot, extra] = (input.cursor || "0").split(":");
       const offset = Number(start);
       const directory = !terms.length && !input.category && !input.preview;
       if (
@@ -571,12 +571,25 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         !Number.isSafeInteger(offset) ||
         offset < 0 ||
         extra !== undefined ||
-        (snapshot !== undefined && (!directory || !snapshots.has(snapshot)))
+        (snapshot !== undefined && (!directory || !/^-?[a-z0-9]+$/.test(snapshot)))
       )
         return yield* Effect.fail({ message: "Invalid store cursor." });
       let version = snapshot;
-      if (directory && !input.cursor && matching.some(officialListing)) {
+      // After a restart, a continuation may arrive before the first page
+      // is refreshed. Recover its ranking when the public file is unchanged.
+      if (
+        directory &&
+        (!input.cursor || (snapshot && !snapshots.has(snapshot))) &&
+        matching.some(officialListing)
+      ) {
         version = yield* Cache.get(counts, OFFICIAL).pipe(Effect.orElseSucceed(() => latest));
+      }
+      if (snapshot && !snapshots.has(snapshot)) {
+        return {
+          entries: [],
+          total: matching.length,
+          message: "The plugin list changed. Refresh the store to continue.",
+        };
       }
       if (!terms.length && input.preview) {
         prioritizeStorePicks(matching, claudePicks, officialListing);

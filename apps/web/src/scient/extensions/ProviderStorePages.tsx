@@ -90,7 +90,12 @@ function StoreList({
 }) {
   const gt = useGT();
   const title = storeTitle(kind, useMessages());
-  const { environmentId, providers: allProviders, catalog } = useExtensionsEnvironment();
+  const {
+    environmentId,
+    providers: allProviders,
+    catalog,
+    catalogError,
+  } = useExtensionsEnvironment();
   const connectors =
     shown?.entries ?? catalog?.sections.flatMap((section) => section.entries) ?? [];
   const registry = useContext(RegistryContext);
@@ -99,18 +104,30 @@ function StoreList({
   const lock = useActionLock(
     JSON.stringify(["store-source", ...providers.map((provider) => provider.instanceId)]),
   );
-  const [more, setMore] = useState<Readonly<Record<string, readonly string[]>>>({});
+  // Remember how far the user expanded each directory. A refreshed first
+  // page can have a new ranking, so follow its cursors instead of replaying old ones.
+  const [more, setMore] = useState<Readonly<Record<string, number>>>({});
   const pages = useAtomValue(
     Atom.make((get) =>
-      providers.flatMap((provider) =>
-        [undefined, ...(more[provider.instanceId] ?? [])].map((cursor) => {
+      providers.flatMap((provider) => {
+        const chain = [];
+        const visited = new Set<string>();
+        let cursor: string | undefined;
+        const depth = more[provider.instanceId] ?? 0;
+        for (let index = 0; index <= depth; index++) {
           const atom = extensionsProviderStorePage({
             environmentId,
             input: storePageInput(provider.instanceId, query, preview, cursor),
           });
-          return { provider, atom, result: get(atom) };
-        }),
-      ),
+          const result = get(atom);
+          cursor = Option.getOrNull(AsyncResult.value(result))?.nextCursor;
+          const hasNext = !!cursor && !visited.has(cursor);
+          chain.push({ provider, atom, result, moreAvailable: hasNext && index === depth });
+          if (!cursor || !hasNext) break;
+          visited.add(cursor);
+        }
+        return chain;
+      }),
     ),
   );
   useWindowFocusRefresh(() => pages.forEach(({ atom }) => registry.refresh(atom)));
@@ -152,25 +169,17 @@ function StoreList({
     : pages.find(
         ({ result }) => Option.getOrNull(AsyncResult.value(result))?.canAddOfficialStore === true,
       );
-  // Each instance's latest page says whether it has more; one button asks them all.
-  const next = preview
-    ? []
-    : providers.flatMap((provider): Array<readonly [string, string]> => {
-        const latest = pages.filter((page) => page.provider === provider).at(-1);
-        const cursor = latest
-          ? Option.getOrNull(AsyncResult.value(latest.result))?.nextCursor
-          : null;
-        return cursor && !(more[provider.instanceId] ?? []).includes(cursor)
-          ? [[provider.instanceId, cursor]]
-          : [];
-      });
-  const loading = pages.some(({ result }) => AsyncResult.isInitial(result));
+  const next = preview ? [] : pages.filter((page) => page.moreAvailable);
+  // Fetch the shelves in parallel, but wait for the home grid to decide which
+  // listings duplicate services above. A catalog failure still leaves the stores usable.
+  const waitingForHome = !!shown && catalog === null && !catalogError;
+  const loading = waitingForHome || pages.some(({ result }) => AsyncResult.isInitial(result));
   const empty = !loading && rows.length === 0 && messages.length === 0;
   if (preview && empty && addStoreTo === undefined && !shown) return null;
-  const visible = preview ? rows.slice(0, 6) : rows;
+  const visible = waitingForHome ? [] : preview ? rows.slice(0, 6) : rows;
   const contents = (
     <>
-      {loading && rows.length === 0 ? (
+      {loading && visible.length === 0 ? (
         <MutedLine>
           <T>Loading plugins…</T>
         </MutedLine>
@@ -226,8 +235,10 @@ function StoreList({
           onClick={() =>
             setMore((current) => {
               const updated = { ...current };
-              for (const [instanceId, cursor] of next)
-                updated[instanceId] = [...(updated[instanceId] ?? []), cursor];
+              for (const { provider } of next) {
+                const id = provider.instanceId;
+                updated[id] = (updated[id] ?? 0) + 1;
+              }
               return updated;
             })
           }
@@ -240,7 +251,13 @@ function StoreList({
   if (!preview) return contents;
   return (
     <ExtensionsSection
-      action={<StoreCompatibility kind={kind} sources={providers} rows={visible} />}
+      action={
+        <StoreCompatibility
+          kind={kind}
+          sources={providers}
+          {...(visible.length ? { rows: visible } : {})}
+        />
+      }
       title={
         <Link
           to="/settings/extensions/store/$instanceId"
