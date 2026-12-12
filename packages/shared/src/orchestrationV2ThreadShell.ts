@@ -13,6 +13,7 @@ import {
   RuntimeRequestId,
   TurnId,
   idleCompactionOf,
+  isProviderNativeSubagentThread,
   orchestrationV2RunWorkStartedAt,
   pendingGuestMessageCount,
   // SCIENT-FORK: thread rooms.
@@ -32,6 +33,15 @@ import {
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
 } from "./orchestrationV2ThreadError.ts";
+
+/**
+ * A provider-native subagent thread never gets runs; its work is a runless root turn whose status
+ * follows the subagent, so the shell presents that turn as its activity.
+ */
+export const runlessWorkActivityStatus = (
+  status: string | null,
+): NonNullable<OrchestrationV2ThreadShell["activityRunStatus"]> | null =>
+  status === "pending" ? "starting" : status === "running" || status === "waiting" ? status : null;
 
 /**
  * `pullRequestsOf` is the caller's forge-aware reader (server or client
@@ -66,6 +76,12 @@ export function threadShellFromProjection(
     runs.filter(isActivityRunForShell).sort((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
   const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
+  const runlessWork =
+    activityRun === null && isProviderNativeSubagentThread(projection.thread)
+      ? (projection.nodes.findLast((node) => node.kind === "root_turn" && node.runId === null) ??
+        null)
+      : null;
+  const runlessWorkStatus = runlessWorkActivityStatus(runlessWork?.status ?? null);
   const userMessages = projection.messages
     .filter((message) => message.role === "user" && idleCompactionOf(message) === undefined)
     .sort(
@@ -200,9 +216,13 @@ export function threadShellFromProjection(
       activeRun,
       turnItems: projection.turnItems,
     }),
-    activityRunStatus: activityRun?.status ?? null,
+    activityRunStatus: activityRun?.status ?? runlessWorkStatus,
     activityRunStartedAt:
-      activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
+      activityRun !== null
+        ? orchestrationV2RunWorkStartedAt(activityRun)
+        : runlessWorkStatus === null
+          ? null
+          : (runlessWork?.startedAt ?? null),
     status: latestRun?.status ?? "idle",
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),

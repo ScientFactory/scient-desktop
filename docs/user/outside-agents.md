@@ -164,6 +164,7 @@ without a sign-in:
 id=$(scient thread start . "Find why the tests are slow")
 scient thread send "$id" "Now fix it" --wait
 scient thread show "$id"
+scient thread configure "$id" --provider codex --model gpt-5.5
 scient thread list
 ```
 
@@ -182,6 +183,12 @@ To choose the model, pass `--provider <instance-id> --model <slug>`. Add
 `--option reasoningEffort=high`, while Claude uses `--option effort=high`.
 Option ids and allowed values depend on the provider and model; use those
 reported by `orchestrator_capabilities`. `true` and `false` set on/off options.
+
+Use `scient thread configure "$id"` to see the current provider and model.
+Pass `--provider` and `--model` together to change them, or use
+`scient_thread_configure` from an agent. You can change the model and its
+options while a turn runs. They take effect on the next turn. Wait for the
+turn to finish before switching providers.
 
 `--wait` prints the agent's reply. It exits 1 when the run fails or stops, and
 2 when the agent waits for an answer you give in the app. Add `--json` for a

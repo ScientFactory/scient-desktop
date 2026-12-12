@@ -351,6 +351,7 @@ export function withIssuedCodexMcpReplayExpectations(
                 const params = frame.params;
                 if (frame.method !== "turn/start") {
                   const native = CodexAdapterV2.codexThreadRuntimeParams({
+                    backgroundCompaction: false,
                     threadId: scope.threadId,
                     mcpSession: issued,
                     modelSelection: scope.modelSelection,

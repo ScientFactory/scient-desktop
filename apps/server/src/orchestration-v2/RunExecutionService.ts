@@ -60,7 +60,7 @@ import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subag
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
-import { upsertProviderTurn } from "./ProjectionStore.ts";
+import { withPreviousProviderTurnUsage } from "@t3tools/shared/orchestrationV2Timeline";
 import {
   knownProviderFailureMessage,
   makeProviderFailure,
@@ -2051,13 +2051,11 @@ export const layer: Layer.Layer<
             const rootProviderTurnId = (yield* Ref.get(eventRouting)).rootProviderTurnId;
             for (const { event: storedEvent } of storedEvents) {
               if (isCommittedRootProviderTurn(storedEvent, input, rootProviderTurnId)) {
-                yield* Ref.update(
-                  committedRootProviderTurn,
-                  (current) =>
-                    upsertProviderTurn(
-                      current?.id === storedEvent.payload.id ? [current] : [],
-                      storedEvent.payload,
-                    )[0]!,
+                yield* Ref.update(committedRootProviderTurn, (current) =>
+                  withPreviousProviderTurnUsage(
+                    current?.id === storedEvent.payload.id ? [current] : [],
+                    storedEvent.payload,
+                  ),
                 );
               }
             }

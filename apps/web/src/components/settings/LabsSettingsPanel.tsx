@@ -1,5 +1,8 @@
 import { msg } from "gt-react";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  backgroundCompactionDescription,
+  managedCapabilityDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -54,6 +57,7 @@ export function LabsSettingsPanel() {
         {/* SCIENT-FORK:END */}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <BackgroundCompactionRow />
         {/* SCIENT-FORK: no MCP gateway row; Scient keeps it off (ScientMcpGatewayGate). */}
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -301,6 +305,31 @@ function WorkflowSkippedRunsRow() {
   );
 }
 
+function BackgroundCompactionRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("background-compaction-beta")}
+      settingKeys={["backgroundCompactionEnabled"]}
+      description={m(backgroundCompactionDescription)}
+      control={
+        <ScopedSwitch
+          settingKeys={["backgroundCompactionEnabled"]}
+          checked={settings.backgroundCompactionEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Background compaction`}
+        />
+      }
+    />
+  );
+}
 function SimlockHostsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();

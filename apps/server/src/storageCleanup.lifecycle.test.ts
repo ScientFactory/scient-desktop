@@ -217,6 +217,11 @@ describe("V2 deleted-worktree cleanup lifecycle", () => {
                   ) {
                     return yield* executeWorktreeGit(input);
                   }
+                  const ignored =
+                    input.operation === "StorageCleanup.ignoredFiles" && protection === "ignored";
+                  if (ignored && input.progress?.onStdoutLine) {
+                    yield* input.progress.onStdoutLine(".env");
+                  }
                   return {
                     exitCode: ChildProcessSpawner.ExitCode(0),
                     stdout:
@@ -227,9 +232,8 @@ describe("V2 deleted-worktree cleanup lifecycle", () => {
                         : input.operation === "StorageCleanup.localChanges" &&
                             protection === "dirty"
                           ? " M tracked.txt\0"
-                          : input.operation === "StorageCleanup.ignoredFiles" &&
-                              protection === "ignored"
-                            ? ".env\0"
+                          : ignored
+                            ? ".env\n"
                             : "",
                     stderr: "",
                     stdoutTruncated: false,
