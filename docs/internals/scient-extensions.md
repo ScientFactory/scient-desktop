@@ -17,9 +17,20 @@ its agents can do, regardless of who owns it:
 
 Discover prefers Scient's connector where it is the same service as an agent
 store's entry (`storeMatches`: the curated catalog's `agentStores` mapping, or a
-matching name or website). The store shelves and category store lists hide those
-entries. Google's account apps remain in the account layer; Scient does not add
-Google's official MCP servers.
+matching name or website). Home shelves suppress only the connector and
+account service rows actually visible above them. A category's store list
+checks the full category. Google's account apps remain in the account layer.
+Scient does not add Google's official MCP servers.
+
+Store headings name the marketplace. The labels beside them identify available
+agents. Shelves and categories check the visible entries after filtering.
+A shelf with only a link shows the agents for the full store. Suggestions
+wait for the home grid to load or fail before appearing.
+Headings use the same compatibility rules as plugin rows, including the
+shared-home fallback for older servers that omit paths. The full Codex Store
+says “some plugins” even for readers of local plugins only. Its shelves check
+remote support for remote listings and leave bundled plugins to Codex. Antigravity
+plugins run in Antigravity.
 
 A service several agents' stores list (Stripe in Claude's, Codex's and
 Antigravity's) is one row on a category page, in the first store's section
@@ -72,10 +83,9 @@ Claude" address (`claude.ai/directory/<id>`) from Anthropic's public directory,
 refreshed with `node scripts/generate-claude-connectors.mjs`. A ChatGPT app with
 no claude.ai connector of the same name (or an alias, such as Outlook to
 Microsoft 365) gets no Claude route at all. Returning, or adding a plugin,
-refreshes the agents' inventories. The provider sections no longer repeat these
-services' rows, and the store shelves and a category's store list hide a store
-entry that is one of them (`isAccountServiceStoreEntry`). Adding a service is a
-data change in that file.
+refreshes the agents' inventories. `isAccountServiceStoreEntry` identifies
+store listings covered by a service. Adding a service is a data change in
+that file.
 
 The library is a **projection**, never a new owner. Each entry is read from its
 owning system, and every change is dispatched back to that owner and re-read
@@ -114,7 +124,11 @@ access.
   showing a preview with its title linking to the category page (a field section shows its
   account services, less any whose `categoryPageOnly` names it, then its catalog preview, cut to
   whole two-column rows of at most eight; Most used shows everything), then the
-  built-in Scient plugins, shared plugins, Codex store previews, and a link to the full registry. Store headings open searchable, paged store pages. Search replaces the
+  built-in Scient plugins, marketplace shelves and a link to the full registry.
+  The shelves mix everyday work, research and development. Each shows up
+  to six suggestions, with the marketplace link available even when every
+  suggestion is already visible. Store headings open searchable, paged
+  store pages. Search replaces the
   sections with one grid: matching installed connectors and plugins first, then
   curated matches, then registry matches as they arrive (see
   [Discover](#discover-curated-catalog-and-mcp-registry)). A slow or failing
@@ -1011,9 +1025,22 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   Icon downloads do not serialize plugin and skill reads.
   Local logos and skill documents stay inside the real plugin source directory
   and are capped at 256 KB. Skill reads fail visibly after 15 seconds.
-  Discover previews show featured, uninstalled Codex plugins; shared previews
-  rank Anthropic reviews, partner reviews, then other entries, preferring bundled
-  brand icons within each tier. Uncloned shared plugins show inline declarations
+  Antigravity preserves Google's official and partner feed order in the full store.
+  Discover alone promotes Scient's picks. When browsing the full Claude Code
+  store, the server orders official plugins by Anthropic's public unique install
+  counts. Other sources keep their positions. Only the fixed public statistics
+  file is requested, with no account data, query or plugin names. A missing
+  count leaves that plugin after counted entries in manifest order. If the
+  file fails to load within three seconds, use the last counts or manifest order.
+  The first page rechecks after an hour on success or 30 seconds on failure.
+  Cursors retain their original order across refreshes. The server keeps the
+  four most recent rankings. After a restart it can recover a ranking from
+  the unchanged public file. If the original ranking is gone the page asks
+  for a refresh. Refresh retries all open pages even if their cursors stay
+  the same. When the first page changes, the UI follows the new cursors to
+  reload as many pages as were open.
+  Searches and category filters skip the statistics read.
+  Uncloned shared plugins show inline declarations
   until installation makes their remaining contents available. Uninstall and
   MCP OAuth retain the existing admit/mutate/verify path.
 - **Claude**: live session plugins/MCP status are combined with an on-demand,
@@ -1197,10 +1224,13 @@ contents to provider snapshots. Store and detail routes are
 `/settings/extensions/item/store/<instanceId>/<entryId>`.
 
 Each Codex instance owns one server-side `plugin/list` cache, refreshed after
-one hour of use or on Refresh. The verified catalog is about 8,115 entries and
-23 MB; only filtered pages cross the client boundary. Home previews contain
-featured and installed entries, or search matches, with curated duplicates
-removed before fetching icons. The full store page remains complete. An API
+one hour of use or on Refresh. Only filtered pages cross the client boundary.
+The home preview starts with available, uninstalled picks from the OpenAI
+directory and fills remaining places with Codex's available, uninstalled
+featured listings. Picks match both the native and remote IDs. The full store
+leads with eligible featured listings in the order Codex supplies, then keeps
+the rest in directory order. Ambiguous featured IDs stay in the directory
+without promotion. Text searches skip curation. An API
 key or other non-ChatGPT account receives a sign-in explanation instead.
 Account changes invalidate the catalog and pending app sign-ins. A partial
 marketplace response is refused rather than cached as complete.

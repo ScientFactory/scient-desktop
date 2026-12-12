@@ -1,3 +1,4 @@
+import { claudePicks, prioritizeStorePicks } from "./StorePicks.ts";
 import type {
   ExtensionPluginContents,
   ProviderStoreEntry,
@@ -6,7 +7,11 @@ import type {
   ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { storeCategories } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Hash from "effect/Hash";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -19,6 +24,7 @@ import {
   readLocalPluginContents,
   readLocalPluginSkill,
 } from "./LocalPluginContents.ts";
+import { readBoundedBody } from "./MarketplaceBody.ts";
 import { resolveBrandIcon } from "./BrandIcons.ts";
 import { readPluginJson, tryLocalPluginRead } from "./LocalPluginFiles.ts";
 import { categoriesForClient } from "./discover/clientCategories.ts";
@@ -107,8 +113,60 @@ const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Sch
 const OFFICIAL = "claude-plugins-official";
 const OFFICIAL_CLAUDE_STORE = "anthropics/claude-plugins-official";
 
+const marketplaceRepo = (value: string) =>
+  value
+    .replace(/^https:\/\/github\.com\//, "")
+    .replace(/^git@github\.com:/, "")
+    .replace(/\.git\/?$/, "")
+    .replace(/\/$/, "");
+
+const officialListing = ({ entry, uri }: { entry: ProviderStoreEntry; uri: string }) =>
+  entry.marketplace === OFFICIAL && marketplaceRepo(uri).toLowerCase() === OFFICIAL_CLAUDE_STORE;
+
+// Only the public, aggregate counts influence ordering. The local manifest
+// remains authoritative for every listing, including its source and contents.
+const statsUrl =
+  "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/plugin-stats/plugin-details.json";
+const decodeStats = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      plugins: Schema.Record(Schema.String, Schema.Unknown),
+    }),
+  ),
+);
+const decodeCount = Schema.decodeUnknownOption(
+  Schema.Struct({ unique_installs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+);
+const readInstallCounts = Effect.fn("SharedPluginStore.readInstallCounts")(function* (
+  http: HttpClient.HttpClient,
+) {
+  const response = yield* http.get(statsUrl).pipe(
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    Effect.provideService(FetchHttpClient.RequestInit, {
+      redirect: "error",
+      credentials: "omit",
+    }),
+  );
+  if (response.status !== 200) return yield* Effect.fail("unavailable" as const);
+  const body = yield* readBoundedBody(response.stream, 2 * 1024 * 1024);
+  const text = body.toString("utf8");
+  const { plugins } = yield* decodeStats(text);
+  const counts = new Map<string, number>();
+  for (const [id, raw] of Object.entries(plugins)) {
+    const count = decodeCount(raw);
+    if (Option.isSome(count)) counts.set(id, count.value.unique_installs);
+  }
+  if (!counts.size) return yield* Effect.fail("empty" as const);
+  return { version: Hash.string(text).toString(36), counts };
+});
+
 const pluginNameKey = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 const BRANDS: Readonly<Record<string, string>> = {
+  duckdb: "DuckDB",
+  huggingface: "Hugging Face",
+  fiftyone: "FiftyOne",
+  mlflow: "MLflow",
+  bigquery: "BigQuery",
   github: "GitHub",
   gitlab: "GitLab",
   slack: "Slack",
@@ -154,21 +212,6 @@ function sharedPluginIcon(
       ? resolveBrandIcon("Claude")
       : undefined)
   );
-}
-
-function sharedPluginShelfRank(
-  name: string,
-  review?: { readonly state: string; readonly by?: { readonly type: string } | undefined },
-): number {
-  const tier =
-    review?.state === "done"
-      ? review.by?.type === "anthropic"
-        ? 0
-        : review.by?.type === "partner"
-          ? 1
-          : 2
-      : 2;
-  return tier * 2 + (resolveBrandIcon(name) ? 0 : 1);
 }
 
 function inlinePluginContents(plugin: typeof Plugin.Type): ExtensionPluginContents {
@@ -220,6 +263,25 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const http = yield* HttpClient.HttpClient;
+  // Keep recent rankings for windows already paging through an older directory.
+  // A numeric cursor alone means that the first page used manifest order.
+  const snapshots = new Map<string, ReadonlyMap<string, number>>();
+  let latest: string | undefined;
+  const counts = yield* Cache.makeWith(
+    (_key: string) =>
+      readInstallCounts(http).pipe(
+        Effect.timeout("3 seconds"),
+        Effect.map(({ version, counts }) => {
+          snapshots.delete(version);
+          snapshots.set(version, counts);
+          if (snapshots.size > 4) snapshots.delete(snapshots.keys().next().value!);
+          latest = version;
+          return version;
+        }),
+      ),
+    { capacity: 1, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 hour" : "30 seconds") },
+  );
   const optionalJson = Effect.fn("SharedPluginStore.optionalJson")(function* (file: string) {
     return (yield* fs.exists(file)) ? yield* readPluginJson(file) : undefined;
   });
@@ -312,7 +374,6 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
       uri: string;
       relative?: string | undefined;
       logoFile?: string | undefined;
-      rank: number;
       inline: ExtensionPluginContents;
     }> = [];
     const sourceFailures: string[] = [];
@@ -363,7 +424,6 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
             ? path.resolve(pluginDir, plugin.logo)
             : undefined;
         entries.push({
-          rank: sharedPluginShelfRank(plugin.name, directory?.checks?.review),
           inline: inlinePluginContents(plugin),
           root: pluginRoot,
           logoFile,
@@ -503,13 +563,46 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
             `${entry.name} ${entry.description} ${entry.marketplace}`.toLowerCase().includes(term),
           ),
       );
-      if (input.preview)
-        matching.sort(
-          (a, b) => a.rank - b.rank || a.entry.displayName.localeCompare(b.entry.displayName),
-        );
-      const offset = input.cursor ? Number(input.cursor) : 0;
-      if (!Number.isSafeInteger(offset) || offset < 0)
+      const [start, snapshot, extra] = (input.cursor || "0").split(":");
+      const offset = Number(start);
+      const directory = !terms.length && !input.category && !input.preview;
+      if (
+        !start ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        extra !== undefined ||
+        (snapshot !== undefined && (!directory || !/^-?[a-z0-9]+$/.test(snapshot)))
+      )
         return yield* Effect.fail({ message: "Invalid store cursor." });
+      let version = snapshot;
+      // After a restart, a continuation may arrive before the first page
+      // is refreshed. Recover its ranking when the public file is unchanged.
+      if (
+        directory &&
+        (!input.cursor || (snapshot && !snapshots.has(snapshot))) &&
+        matching.some(officialListing)
+      ) {
+        version = yield* Cache.get(counts, OFFICIAL).pipe(Effect.orElseSucceed(() => latest));
+      }
+      if (snapshot && !snapshots.has(snapshot)) {
+        return {
+          entries: [],
+          total: matching.length,
+          message: "Refresh the store to load the remaining plugins.",
+        };
+      }
+      if (!terms.length && input.preview) {
+        prioritizeStorePicks(matching, claudePicks, officialListing);
+      } else if (version) {
+        const installs = snapshots.get(version)!;
+        // Other configured marketplaces keep their positions.
+        const official = matching.filter(officialListing);
+        const rank = (item: (typeof official)[number]) => installs.get(item.entry.id) ?? -1;
+        official.sort((a, b) => rank(b) - rank(a));
+        let index = 0;
+        for (const [i, item] of matching.entries())
+          if (officialListing(item)) matching[i] = official[index++]!;
+      }
       const limit = Math.min(input.limit ?? (input.preview ? 6 : 30), 50);
       return {
         entries: yield* Effect.forEach(
@@ -519,7 +612,9 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         ),
         total: matching.length,
         ...(result.sourceFailures.length ? { sourceFailures: result.sourceFailures } : {}),
-        ...(offset + limit < matching.length ? { nextCursor: String(offset + limit) } : {}),
+        ...(offset + limit < matching.length
+          ? { nextCursor: String(offset + limit) + (version ? ":" + version : "") }
+          : {}),
         canAddOfficialStore: result.canAddOfficialStore,
         officialStoreConfigured: result.officialStoreConfigured,
       } satisfies ProviderStorePage;
@@ -658,17 +753,11 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
       ? {
           ensureMarketplace: Effect.fn("SharedPluginStore.ensureMarketplace")(
             function* ({ name, source }: { readonly name: string; readonly source: string }) {
-              const normalize = (value: string) =>
-                value
-                  .replace(/^https:\/\/github.com\//, "")
-                  .replace(/^git@github.com:/, "")
-                  .replace(/\.git\/?$/, "")
-                  .replace(/\/$/, "");
               const existing = (yield* sources()).find(
                 (item) => item.name === name && item.configured,
               );
               if (existing) {
-                if (normalize(existing.uri) !== normalize(source))
+                if (marketplaceRepo(existing.uri) !== marketplaceRepo(source))
                   return yield* Effect.fail({
                     message: "Claude Code has a different marketplace with this name.",
                   });

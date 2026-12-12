@@ -1,4 +1,5 @@
 import {
+  type DiscoverCatalogSection,
   type DiscoverEntry,
   type DiscoverSearchInput,
   EXTENSION_CATEGORIES_BEFORE_KNOWN_CATEGORIES,
@@ -11,7 +12,7 @@ import { isAccountServiceStoreEntry, storeEntryAudience } from "./accountService
 import { extensionCategoryDescription, extensionCategoryTitle } from "./extensionCategoryCopy";
 import { Link, Navigate } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useContext, useEffect, useState } from "react";
 
 import {
@@ -28,8 +29,9 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { AddYourOwn } from "./AddYourOwn";
+import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { ProviderStoreShelves } from "./ProviderStorePages";
-import { StoreInstall } from "./StoreInstall";
+import { StoreInstall, storeProviders } from "./StoreInstall";
 import { ConnectorItem, EntryItem, PluginItem } from "./ExtensionItems";
 import {
   BackLink,
@@ -45,10 +47,8 @@ import {
 import { ExtensionGrid, ExtensionRow } from "./ExtensionRow";
 import { extensionsDiscoverPage, extensionsProviderStorePage } from "./extensionsState";
 import {
-  audienceLabel,
   catalogEntries,
   providerAvailable,
-  providerStoreAudience,
   type ExtensionKind,
   isExtensionCategory,
   matchesQuery,
@@ -246,11 +246,30 @@ function homeSectionRows(available: number): number {
   return shown - (shown % 2);
 }
 
+// Use the same rows for rendering and for suppressing duplicates on the store shelves.
+function homeSection(section: DiscoverCatalogSection) {
+  const all = accountServicesFor(section.category);
+  if (section.category !== "most-used" && section.total + all.length < 4)
+    return { section, preview: null };
+  const services = all.filter((service) => !service.categoryPageOnly?.includes(section.category));
+  const available = services.length + section.entries.length;
+  const rows = section.category === "most-used" ? available : homeSectionRows(available);
+  return {
+    section,
+    preview: {
+      services: services.slice(0, rows),
+      entries: section.entries.slice(0, Math.max(0, rows - services.length)),
+    },
+  };
+}
+
 function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
   const gt = useGT();
   const messages = useMessages();
   const { catalog, catalogError, inventory } = useExtensionsEnvironment();
   const prefetchCategory = usePrefetchCategory();
+  const sections =
+    !catalogError && showsKind(kind, "plugins") ? (catalog?.sections.map(homeSection) ?? []) : [];
   const builtIns = inventory?.plugins.filter((plugin) => plugin.origin === "built-in") ?? [];
   return (
     <SettingsSearchTarget
@@ -265,55 +284,39 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
         </MutedLine>
       ) : (
         <>
-          {catalog.sections
-            .filter(
-              (section) =>
-                section.category === "most-used" ||
-                section.total + accountServicesFor(section.category).length >= 4,
-            )
-            .map((section) => {
-              const services = accountServicesFor(section.category).filter(
-                (service) => !service.categoryPageOnly?.includes(section.category),
-              );
-              const rows =
-                section.category === "most-used"
-                  ? services.length + section.entries.length
-                  : homeSectionRows(services.length + section.entries.length);
-              return (
-                <ExtensionsSection
-                  key={section.category}
-                  title={
-                    <Link
-                      to="/settings/extensions/category/$category"
-                      params={{ category: section.category }}
-                      className={SECTION_TITLE_LINK_CLASS}
-                      onPointerEnter={() => prefetchCategory(section.category)}
-                      onFocus={() => prefetchCategory(section.category)}
-                    >
-                      {extensionCategoryTitle(section, messages)}
-                      <SectionTitleChevron />
-                    </Link>
-                  }
-                >
-                  <ExtensionGrid label={extensionCategoryTitle(section, messages)}>
-                    {services.slice(0, rows).map((service) => (
-                      <AccountServiceItem key={`account:${service.id}`} service={service} />
-                    ))}
-                    {section.entries.slice(0, Math.max(0, rows - services.length)).map((entry) => (
-                      <EntryItem key={entry.name} entry={entry} />
-                    ))}
-                  </ExtensionGrid>
-                </ExtensionsSection>
-              );
-            })}
+          {sections.map(({ section, preview }) => {
+            if (!preview) return null;
+            return (
+              <ExtensionsSection
+                key={section.category}
+                title={
+                  <Link
+                    to="/settings/extensions/category/$category"
+                    params={{ category: section.category }}
+                    className={SECTION_TITLE_LINK_CLASS}
+                    onPointerEnter={() => prefetchCategory(section.category)}
+                    onFocus={() => prefetchCategory(section.category)}
+                  >
+                    {extensionCategoryTitle(section, messages)}
+                    <SectionTitleChevron />
+                  </Link>
+                }
+              >
+                <ExtensionGrid label={extensionCategoryTitle(section, messages)}>
+                  {preview.services.map((service) => (
+                    <AccountServiceItem key={`account:${service.id}`} service={service} />
+                  ))}
+                  {preview.entries.map((entry) => (
+                    <EntryItem key={entry.name} entry={entry} />
+                  ))}
+                </ExtensionGrid>
+              </ExtensionsSection>
+            );
+          })}
           <nav aria-label={gt`More categories`} className="flex flex-wrap gap-x-6 gap-y-3">
-            {catalog.sections
-              .filter(
-                (section) =>
-                  section.category !== "most-used" &&
-                  section.total + accountServicesFor(section.category).length < 4,
-              )
-              .map((section) => (
+            {sections
+              .filter(({ preview }) => !preview)
+              .map(({ section }) => (
                 <Link
                   key={section.category}
                   to="/settings/extensions/category/$category"
@@ -338,7 +341,14 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
           </ExtensionGrid>
         </ExtensionsSection>
       ) : null}
-      {showsKind(kind, "plugins") ? <ProviderStoreShelves /> : null}
+      {showsKind(kind, "plugins") ? (
+        <ProviderStoreShelves
+          shown={{
+            services: sections.flatMap(({ preview }) => preview?.services ?? []),
+            entries: sections.flatMap(({ preview }) => preview?.entries ?? []),
+          }}
+        />
+      ) : null}
       {showsKind(kind, "skills") ? <SkillSections /> : null}
     </SettingsSearchTarget>
   );
@@ -480,46 +490,19 @@ export function DiscoverPage({ kind }: { readonly kind?: ExtensionKind | undefin
 }
 
 interface StoreGroup {
-  readonly key: "claude" | "codex" | "antigravity";
+  readonly kind: ProviderStoreEntry["kind"];
   readonly title: string;
   readonly providers: ReadonlyArray<ServerProvider>;
 }
 
-const STORE_GROUP_KIND = {
-  claude: "shared",
-  codex: "codex",
-  antigravity: "antigravity",
-} as const satisfies Record<StoreGroup["key"], ProviderStoreEntry["kind"]>;
-
-/**
- * One section per store: Codex's plugins reach Codex and the Antigravity Marketplace's reach
- * Antigravity; Claude's marketplaces serve Claude and Scient Agent alike, so their entries share
- * one section whichever agent listed them.
- */
 function storeGroups(
   targets: ReadonlyArray<ServerProvider>,
   resolve: MessageResolver,
 ): ReadonlyArray<StoreGroup> {
-  const groups: StoreGroup[] = [];
-  for (const key of ["claude", "codex", "antigravity"] as const) {
-    const providers = targets.filter((provider) =>
-      key === "claude"
-        ? provider.driver !== "codex" && provider.driver !== "antigravity"
-        : provider.driver === key,
-    );
-    const first = providers.find((provider) => provider.driver === "claudeAgent") ?? providers[0];
-    if (!first) continue;
-    const name =
-      first.driver === "codex"
-        ? "Codex"
-        : first.driver === "antigravity"
-          ? "Antigravity"
-          : first.driver === "claudeAgent"
-            ? "Claude"
-            : (first.displayName ?? "Scient Agent");
-    groups.push({ key, title: resolve(msg`From ${{ name }}’s store`), providers });
-  }
-  return groups;
+  return (["shared", "codex", "antigravity"] as const).flatMap((kind) => {
+    const providers = storeProviders(targets, kind);
+    return providers.length ? [{ kind, title: storeTitle(kind, resolve), providers }] : [];
+  });
 }
 
 interface StorePage {
@@ -558,19 +541,7 @@ function StoreSection({
   readonly onMore: (cursors: ReadonlyArray<readonly [string, string]>) => void;
 }) {
   const gt = useGT();
-  const resolve = useMessages();
   const { providers } = useExtensionsEnvironment();
-  // The store's own reach, unless a row built on a ChatGPT app reaches further.
-  const storeAudience = providerStoreAudience(
-    group.providers[0]!,
-    STORE_GROUP_KIND[group.key],
-    providers,
-  );
-  const reachesFurther =
-    storeAudience.layer === "agent" &&
-    rows.some(
-      ({ provider, entry }) => storeEntryAudience(provider, entry, providers).layer === "account",
-    );
   // Each store's latest page says whether it has more; one button asks every store in the group.
   const next = group.providers.flatMap((provider): Array<readonly [string, string]> => {
     const latest = pages.filter((page) => page.provider === provider).at(-1);
@@ -598,13 +569,7 @@ function StoreSection({
   return (
     <ExtensionsSection
       title={group.title}
-      action={
-        <span className="text-xs text-muted-foreground">
-          {reachesFurther
-            ? gt`Codex, and Scient Agent through ChatGPT apps`
-            : audienceLabel(storeAudience, resolve)}
-        </span>
-      }
+      action={<StoreCompatibility kind={group.kind} sources={group.providers} rows={rows} />}
     >
       {messages.map((message) => (
         <MutedLine key={message}>{message}</MutedLine>
@@ -813,7 +778,7 @@ function CategoryContents({
         <>
           {storeGroups(targets, messages).map((group) => (
             <StoreSection
-              key={group.key}
+              key={group.kind}
               group={group}
               ready={ready}
               slow={slow}

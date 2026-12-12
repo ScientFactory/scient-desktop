@@ -13,6 +13,7 @@ import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { FetchHttpClient } from "effect/http";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -518,6 +519,7 @@ export const ScientAgentDriver: ScientProviderDriver<
           Effect.provideService(Path.Path, path),
         ),
     }).pipe(
+      Effect.provide(FetchHttpClient.layer),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
