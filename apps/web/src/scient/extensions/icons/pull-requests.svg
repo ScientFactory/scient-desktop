@@ -1,14 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
- <defs><linearGradient id="tile" x2=".36" y2="1"><stop stop-color="#ac8fff"/><stop offset=".58" stop-color="#6942d7"/><stop offset="1" stop-color="#332184"/></linearGradient>
- <linearGradient id="paper" x2=".25" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eef4ff"/></linearGradient>
- <linearGradient id="blue" x2="0" y2="1"><stop stop-color="#a7f8ff"/><stop offset="1" stop-color="#57bfff"/></linearGradient></defs>
+ <defs>
+  <linearGradient id="tile" x2=".36" y2="1"><stop stop-color="#ff9e70"/><stop offset=".58" stop-color="#eb4766"/><stop offset="1" stop-color="#af2057"/></linearGradient>
+ </defs>
  <rect width="64" height="64" fill="url(#tile)"/>
- 
  <path d="M19 23v18m26 0V29a9 9 0 0 0-9-9h-3" stroke="#fff" stroke-width="5" fill="none"/>
  <path d="M38 12q0-2-2-1l-9 8q-1 1 0 2l9 8q2 1 2-1Z" fill="#fff"/>
  <g fill="none" stroke-width="4.6">
   <circle cx="19" cy="18" r="5" stroke="#fff"/>
   <circle cx="19" cy="46" r="5" stroke="#fff"/>
-  <circle cx="45" cy="46" r="5" stroke="#80f3e0"/>
+  <circle cx="45" cy="46" r="5" stroke="#ffdc8d"/>
  </g>
 </svg>
