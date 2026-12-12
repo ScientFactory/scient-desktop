@@ -14,6 +14,7 @@ import {
   glanceKey,
   type UniversityGroup,
 } from "@t3tools/shared/scientUniversityGroups";
+import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
 import { siteMatchesUrl, siteOf } from "@t3tools/shared/scientSiteMatch";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDownIcon, GraduationCapIcon } from "lucide-react";
@@ -401,7 +402,7 @@ export function UniversityCrest({
   const [pressed, setPressed] = useState<
     ReadonlyMap<string, { readonly lastEnd: string | undefined }>
   >(new Map());
-  const [glancing, setGlancing] = useState<ReadonlySet<AccountId>>(new Set());
+  const [checking, setChecking] = useState<ReadonlySet<AccountId>>(new Set());
   const [unclear, setUnclear] = useState<ReadonlySet<AccountId>>(new Set());
   const [connecting, setConnecting] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -419,19 +420,26 @@ export function UniversityCrest({
     for (const row of groups
       .filter((group) => !data || !signingIn(group, data))
       .flatMap(({ rows }) => rows)) {
-      const key = glanceKey(row);
+      if (signedOutOnPurpose(row.signIn) || checking.has(row.accountId)) continue;
+      const key = JSON.stringify([environmentId, glanceKey(row)]);
       if (now - (glancedAt.get(key) ?? 0) < GLANCE_AGAIN_MS) continue;
       glancedAt.set(key, now);
-      setGlancing((current) => mark(current, row.accountId, true));
       // A request that failed, or was turned away by a running check, is asked again next open.
-      void check({ accountId: row.accountId, glance: true }).then((result) => {
+      void check({ accountId: row.accountId, glance: true }, { quiet: true }).then((result) => {
         if (!result.ok || result.value.alreadyRunning) glancedAt.delete(key);
-        setGlancing((current) => mark(current, row.accountId, false));
-        const couldNotTell = !result.ok || result.value.unclear === true;
+        if (!result.ok || result.value.alreadyRunning || !result.value.checked) return;
+        const couldNotTell = result.value.unclear === true;
         setUnclear((current) => mark(current, row.accountId, couldNotTell));
       });
     }
   });
+  const verify = async (accountId: AccountId) => {
+    setChecking((current) => mark(current, accountId, true));
+    const result = await check({ accountId, glance: true, verifyUniversity: true });
+    setChecking((current) => mark(current, accountId, false));
+    if (result.ok && !result.value.alreadyRunning)
+      setUnclear((current) => mark(current, accountId, result.value.unclear === true));
+  };
   const gt = useGT();
   const nowMs = useNowPast(holdEnds(data));
   const statusOf = (group: UniversityGroup) =>
@@ -531,7 +539,7 @@ export function UniversityCrest({
           {groups.map((group) => {
             const status = statusOf(group);
             const ended = status === "signed-in" ? recentEnd(group, data) : undefined;
-            const busy = group.rows.some((row) => glancing.has(row.accountId));
+            const busy = group.rows.some((row) => checking.has(row.accountId));
             const active = activeRow(group);
             const preferred = active ?? signInRow(group);
             const manual = manualUniversityLogin(preferred);
@@ -584,13 +592,8 @@ export function UniversityCrest({
                     !manual ? (
                       <MenuItem
                         disabled={busy}
-                        onClick={() =>
-                          void check({
-                            accountId: preferred.accountId,
-                            glance: true,
-                            verifyUniversity: true,
-                          })
-                        }
+                        closeOnClick={false}
+                        onClick={() => void verify(preferred.accountId)}
                       >{gt`Check again`}</MenuItem>
                     ) : null}
                     {manual && canWrite ? (
