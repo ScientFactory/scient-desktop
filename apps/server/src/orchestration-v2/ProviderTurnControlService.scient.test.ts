@@ -17,7 +17,9 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderTurnAnalytics } from "../telemetry/ProviderUsageAnalytics.ts";
+import { skillDiscoveryProperties, type SkillDeliveries } from "../telemetry/SkillDiscovery.ts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -85,7 +87,10 @@ interface DeliveredSteer {
  * One running steer target whose skill planner can change the recorded execution
  * mid-preparation, i.e. after the first load and before the recheck.
  */
-const makeSteerFixture = Effect.fnUntraced(function* (input: { readonly delegated?: boolean }) {
+const makeSteerFixture = Effect.fnUntraced(function* (input: {
+  readonly delegated?: boolean;
+  readonly decline?: boolean;
+}) {
   const now = yield* DateTime.now;
   const threadId = ThreadId.make("thread:skill-steer");
   const providerSessionId = ProviderSessionId.make("session:skill-steer");
@@ -151,11 +156,19 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: { readonly delegate
     resumeThread: () => Effect.die("unused resume"),
     startTurn: () => Effect.die("unused start"),
     steerTurn: ({ message }) =>
-      publishedScope.pipe(
-        Effect.flatMap((scope) =>
-          Ref.update(delivered, (steers) => [...steers, { text: message.text, scope }]),
-        ),
-      ),
+      input.decline
+        ? Effect.fail(
+            new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+              driver,
+              providerThreadId,
+              providerTurnId,
+            }),
+          )
+        : publishedScope.pipe(
+            Effect.flatMap((scope) =>
+              Ref.update(delivered, (steers) => [...steers, { text: message.text, scope }]),
+            ),
+          ),
     interruptTurn: () => Effect.die("unused interrupt"),
     respondToRuntimeRequest: () => Effect.die("unused request"),
     readThreadSnapshot: () => Effect.die("unused snapshot"),
@@ -165,7 +178,16 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: { readonly delegate
   const runtime = makeRuntime();
   const replacementRuntime = makeRuntime();
 
+  const discoveries: SkillDeliveries = new Map();
   const dependencies = Layer.mergeAll(
+    Layer.succeed(ProviderTurnAnalytics, {
+      runStarted: () => Effect.void,
+      runSettled: () => Effect.void,
+      turnCompleted: () => Effect.void,
+      observeSkills: (_, scope, delivery) => {
+        discoveries.set(scope, delivery);
+      },
+    }),
     Layer.succeed(McpProviderSessions.McpProviderSessions, mcpSessions),
     McpAppModelContext.layerEmpty,
     Layer.mock(EventSink.EventSinkV2)({}),
@@ -297,6 +319,7 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: { readonly delegate
     selection,
     plannedChange,
     publishedScope,
+    discoveries,
     delivered: Ref.get(delivered),
   };
 });
@@ -363,4 +386,20 @@ it.effect("publishes a delegated steer's skill scope when its cohort stays open"
       [release.name],
     );
   }).pipe(provideFixture),
+);
+
+it.effect(
+  "counts loads on the live credential after a declined steer without crediting its selection",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeSteerFixture({ decline: true });
+      const error = yield* fixture.steer.pipe(Effect.flip);
+      assert.isTrue("steerDeclined" in error && error.steerDeclined === true);
+      const active = yield* fixture.publishedScope;
+      active!.discovery!.load(release);
+      const props = skillDiscoveryProperties(fixture.discoveries);
+      assert.include(props, { skillLoads: 1, skillUnconfirmedLoads: 1, skillInputs: 0 });
+      assert.notProperty(props, "skillReminder");
+      assert.notProperty(props, "skillSelectedLoaded");
+    }).pipe(provideFixture),
 );

@@ -24,6 +24,8 @@ import * as Stream from "effect/Stream";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
+import { ProviderTurnAnalytics } from "../../telemetry/ProviderUsageAnalytics.ts";
+import type { SkillDiscovery } from "../../telemetry/SkillDiscovery.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { requireThreadScope, type McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
@@ -212,6 +214,15 @@ it.live.each(
         enableAgentBrowserAccess: false,
         enableAgentDeviceAccess: false,
       }).pipe(Layer.orDie);
+      const accepted: SkillDiscovery[] = [];
+      const observers = Layer.succeed(ProviderTurnAnalytics, {
+        runStarted: () => Effect.void,
+        runSettled: () => Effect.void,
+        turnCompleted: () => Effect.void,
+        observeSkills: (_runId, discovery, delivery) => {
+          if (delivery === "delivered") accepted.push(discovery);
+        },
+      });
       const runtime = makeOrchestratorV2ReplayLayerWithRegistry(
         { name: `empty-skills-${driverName}`, runtimePolicyOverride: { cwd } },
         makeLayer([adapter]),
@@ -228,7 +239,11 @@ it.live.each(
           layerServerSettings: serverSettingsLayer,
           runEffectWorker: false,
         },
-      ).pipe(Layer.provide(emptyPlanner), Layer.provide(serverSettingsLayer));
+      ).pipe(
+        Layer.provide(emptyPlanner),
+        Layer.provide(serverSettingsLayer),
+        Layer.provide(observers),
+      );
       yield* Effect.gen(function* () {
         const orchestrator = yield* OrchestratorV2;
         yield* runDaemonWithOptions({ concurrency: 1 }).pipe(Effect.forkScoped);
@@ -354,6 +369,10 @@ it.live.each(
         assert.deepEqual([...first.scope.skillScope!.releases.keys()], [descriptor.releaseKey]);
         const loaded = yield* loadFor(first.scope, "project-method");
         assert.equal(loaded.skill.releaseKey, descriptor.releaseKey);
+        const firstDiscovery = first.scope.skillScope!.discovery!;
+        assert.equal(firstDiscovery.catalog, "full");
+        assert.equal(firstDiscovery.otherLoads, 1);
+        assert.equal(firstDiscovery.loaded.size, 0);
         assert.include(loaded.instructions, "Preserve the evidence.");
         yield* waitFor((projection) =>
           projection.providerTurns.some((turn) => turn.status === "completed"),
@@ -362,6 +381,8 @@ it.live.each(
           (projection) =>
             projection.runs.length === 1 && projection.runs[0]!.status === "completed",
         );
+        assert.equal(accepted.length, 1);
+        assert.strictEqual(accepted[0], firstDiscovery);
         yield* fs.remove(skillPath, { recursive: true });
         yield* dispatch("second");
         const second = yield* Queue.take(offered).pipe(Effect.timeout("10 seconds"));
@@ -387,6 +408,12 @@ it.live.each(
         const denied = yield* loadFor(second.scope, "project-method").pipe(Effect.flip);
         assert.equal(denied._tag, "ScientSkillToolError");
         assert.propertyVal(denied, "code", "not-found");
+        const secondDiscovery = second.scope.skillScope!.discovery!;
+        assert.equal(secondDiscovery.catalog, "empty");
+        assert.equal(secondDiscovery.loads, 0);
+        assert.equal(secondDiscovery.lists, 1);
+        assert.equal(secondDiscovery.failures, 1);
+        assert.equal(firstDiscovery.failures, 0);
         yield* waitFor(
           (projection) =>
             projection.providerTurns.length === 2 &&
@@ -591,6 +618,7 @@ it.effect("lists automatic skills once per provider session and catalog, then po
     assert.include(retry.text, "- stats-check:");
     const next = yield* prepare("Next.", [stats, numbers], "message-2");
     assert.include(next.text, "unchanged since the list an earlier turn gave");
+    assert.equal(next.discovery?.catalog, "unchanged");
     yield* mcpSessions.clear(threadId);
   }).pipe(Effect.provide(registryLayer)),
 );

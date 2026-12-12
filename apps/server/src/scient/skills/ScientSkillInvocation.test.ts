@@ -98,6 +98,17 @@ describe("turn-local Scient skill routing", () => {
     expect(full.runtimeInstruction).not.toContain(`- ${explicit.name}:`);
     expect(full.runtimeInstruction).toContain("`scient_skill_load`");
     expect(full.runtimeInstruction).not.toContain(automatic.releaseKey);
+    const projected = prepareScientSkillTurn("Review.", skills, releases, {
+      ...indexed,
+      skillLoadToolName: "mcp__scient__scient_skill_load",
+      deferred: true,
+    });
+    expect(projected.runtimeInstruction).toContain(
+      "Before answering, compare the request with the skills above. If one fits, call `mcp__scient__scient_skill_load` directly with its name first, even if you already know the answer. If none fits, continue without a skill.",
+    );
+    expect(projected.runtimeInstruction!.indexOf("Before answering")).toBeGreaterThan(
+      projected.runtimeInstruction!.indexOf(`- ${automatic.name}:`),
+    );
 
     const selected = prepareScientSkillTurn("Do it.", skills, releases, indexed, [explicit.name]);
     expect(selected.runtimeInstruction).toContain(`- ${automatic.name}:`);
@@ -119,6 +130,7 @@ describe("turn-local Scient skill routing", () => {
       catalogIndex: "unchanged",
     });
     expect(unchanged.catalogIndexIncluded).toBe(false);
+    expect(unchanged.runtimeInstruction).not.toContain("Before answering");
     expect(unchanged.runtimeInstruction).not.toContain(automatic.description);
     expect(unchanged.runtimeInstruction).toContain("unchanged since the list an earlier turn gave");
 
@@ -147,6 +159,7 @@ describe("turn-local Scient skill routing", () => {
     expect(60 * 400).toBeGreaterThan(SCIENT_SKILL_INDEX_MAX_BYTES);
     expect(result.catalogIndexIncluded).toBe(false);
     expect(result.runtimeInstruction).toContain("too many to list here");
+    expect(result.runtimeInstruction).not.toContain("Before answering");
     expect(result.runtimeInstruction).toContain("`scient_skills_list`");
     expect(result.runtimeInstruction).not.toContain("skill-00");
   });

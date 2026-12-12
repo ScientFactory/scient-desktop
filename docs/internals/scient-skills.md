@@ -275,7 +275,10 @@ this path. Each nonempty non-command input turn with actual `skills:read`
 capability appends a turn note to provider input. The first such turn of a
 provider session, and the next turn after the automatic catalog changes, lists
 every eligible **automatic** skill as `- name: description` (the descriptions are
-what a model needs to recognise a relevant skill). Later turns of the same
+what a model needs to recognise a relevant skill). Each full list ends with a
+reminder to compare the request with those descriptions, use the provider's
+exact Scient loader when a skill fits, and proceed unaided when none fits.
+Only the full list carries this reminder. Later turns of the same
 provider session say the list is unchanged, give its count and digest, and point
 to `scient_skills_list` if that list is no longer in view (for example after
 compaction). A new provider session (restart, resume in a new process, provider
