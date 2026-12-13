@@ -76,6 +76,7 @@ import {
   latexTitleDeclarationList,
 } from "./latexDocumentStructure";
 import {
+  isOuterLatexDisplayEnvironment,
   isEditableLatexDisplayEnvironment,
   isLockedLatexDisplayEnvironment,
 } from "./latexDisplayMathKinds";
@@ -1525,6 +1526,15 @@ export function parseLockedDisplayMath(source: string): LatexVisualMathAttribute
     ...(numbered ? { numbering: numbered.commands } : {}),
     lockedSource: trimmed,
   };
+}
+
+/** A formula containing an outer display, such as `\(\begin{multline}…\)`, cannot compile. */
+function nestsOuterDisplay(node: JSONContent): boolean {
+  if (node.type === "latexInlineMath" || node.type === "latexDisplayMath")
+    return [...String(node.attrs?.tex ?? "").matchAll(/\\begin\s*\{([A-Za-z]+\*?)\}/gu)].some(
+      (match) => isOuterLatexDisplayEnvironment(match[1]!),
+    );
+  return node.content?.some(nestsOuterDisplay) ?? false;
 }
 
 /** Where a display's body sits between its own opening and closing delimiters. */
@@ -9007,6 +9017,7 @@ export function applyLatexVisualDocumentChange(
   const oldChanged = previous.slice(prefix, previous.length - suffix);
   const newChanged = next.slice(prefix, next.length - suffix);
   if (oldChanged.some((block) => !block.editable)) return null;
+  if (newChanged.some(nestsOuterDisplay)) return null;
   const retainedOpaque = protectedLatexSources(newChanged);
   for (const raw of protectedLatexSources(oldChanged.map((block) => block.node))) {
     const at = retainedOpaque.indexOf(raw);

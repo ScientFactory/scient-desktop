@@ -9,6 +9,7 @@ import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { latexMathClipboardSource, latexMathNodeSource } from "./latexClipboard";
+import { mathPlacementAttributes } from "./latexMathLayout";
 import { latexEquationReferences, latexEquationReferencesKey } from "./latexEquationReferences";
 import {
   applyLatexVisualDocumentChange,
@@ -316,5 +317,66 @@ describe("copying a display and pasting it back", () => {
         content.content![at] = { type: "latexDisplayMath", attrs: { ...pasted!.attributes } };
       }),
     ).toBe(source);
+  });
+});
+
+describe("changing where a multline sits", () => {
+  const rows = r`x+y\\=z`;
+
+  it("only toggles its star; every other placement is refused", () => {
+    expect(mathPlacementAttributes(rows, "multline", "environment:multline*")).toEqual({
+      tex: rows,
+      environment: "multline*",
+      wrapper: "bracket",
+    });
+    expect(mathPlacementAttributes(rows, "multline*", "environment:multline")?.environment).toBe(
+      "multline",
+    );
+    for (const placement of [
+      "inline-paren",
+      "inline-dollar",
+      "display-bracket",
+      "display-dollar",
+      "aligned-equations",
+      "environment:equation",
+    ])
+      expect(mathPlacementAttributes(rows, "multline", placement)).toBeNull();
+  });
+
+  it("still moves align rows inline inside aligned", () => {
+    expect(mathPlacementAttributes(r`a&=b\\c&=d`, "align*", "inline-paren")).toEqual({
+      tex: r`\begin{aligned}a&=b\\c&=d\end{aligned}`,
+      environment: null,
+      wrapper: "paren",
+    });
+  });
+
+  it("never saves a formula that nests an outer display", () => {
+    const source = document(`A.\n\n${r`\begin{multline}x+y\\=z\end{multline}`}\n\nB.`);
+    const nested = r`\begin{multline}x+y\\=z\end{multline}`;
+    expect(
+      edited(source, (content) => {
+        const at = content.content!.findIndex((block) => block.type === "latexDisplayMath");
+        content.content![at] = {
+          type: "paragraph",
+          content: [{ type: "latexInlineMath", attrs: { tex: nested, wrapper: "paren" } }],
+        };
+      }),
+    ).toBeNull();
+    expect(
+      edited(source, (content) => {
+        math(content).attrs = { tex: nested, environment: null, wrapper: "bracket" };
+      }),
+    ).toBeNull();
+    expect(
+      edited(source, (content) => {
+        math(content).attrs = { tex: rows, environment: "multline*", wrapper: "bracket" };
+      }),
+    ).toBe(
+      source.replace(
+        r`\begin{multline}x+y\\=z\end{multline}`,
+        `\\begin{multline*}\n${rows}\n\\end{multline*}`,
+      ),
+    );
   });
 });

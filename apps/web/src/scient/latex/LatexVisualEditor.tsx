@@ -289,7 +289,13 @@ import {
   withMathReferenceLabel,
   withMathNumbering,
 } from "./latexMathNumbering";
-import { alignedMathBody, isAlignedMath } from "./latexMathLayout";
+import {
+  alignedMathBody,
+  isAlignedMath,
+  mathEnvironmentBody,
+  mathFieldSource,
+  mathPlacementAttributes,
+} from "./latexMathLayout";
 import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import {
   canApplyRecovery,
@@ -556,25 +562,6 @@ const LatexMathEditingContext = createContext<{
   setupSource: () => string;
   deactivate: (id: string) => void;
 } | null>(null);
-
-/** The environment the math field draws an outer display's rows in. */
-function mathFieldEnvironment(
-  environment: string | null,
-): { readonly opening: string; readonly closing: string } | null {
-  return latexDisplayMathKind(environment)?.field ?? null;
-}
-
-function mathFieldSource(tex: string, environment: string | null): string {
-  const inner = mathFieldEnvironment(environment);
-  return inner ? `${inner.opening}${tex}${inner.closing}` : tex;
-}
-
-function mathEnvironmentBody(tex: string, environment: string | null): string {
-  const inner = mathFieldEnvironment(environment);
-  return inner && tex.startsWith(inner.opening) && tex.endsWith(inner.closing)
-    ? tex.slice(inner.opening.length, -inner.closing.length).trim()
-    : tex;
-}
 
 function latexClipboardBlocks(source: string): JSONContent[] | null {
   if (!/[\\$]/u.test(source)) return null;
@@ -1094,28 +1081,12 @@ function LatexMathView({
     const inline = value.startsWith("inline-");
     const align = value === "aligned-equations";
     if (align && isAlignedMath(String(current.attrs.tex ?? ""), attributes.environment)) return;
-    const environment = align
-      ? "align*"
-      : value.startsWith("environment:")
-        ? value.slice("environment:".length)
-        : null;
-    const nextAttributes = {
-      tex: align
-        ? alignedMathBody(mathFieldSource(String(current.attrs.tex ?? ""), attributes.environment))
-        : mathEnvironmentBody(
-            mathFieldSource(String(current.attrs.tex ?? ""), attributes.environment),
-            environment,
-          ),
-      environment,
-      wrapper:
-        value === "inline-dollar"
-          ? "dollar"
-          : value === "display-dollar"
-            ? "double-dollar"
-            : inline
-              ? "paren"
-              : "bracket",
-    } as const;
+    const nextAttributes = mathPlacementAttributes(
+      String(current.attrs.tex ?? ""),
+      attributes.environment,
+      value,
+    );
+    if (!nextAttributes) return;
     if (inline === !display) {
       updateAttributes(nextAttributes);
       setDraft(nextAttributes.tex);
