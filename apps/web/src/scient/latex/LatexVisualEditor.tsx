@@ -20,6 +20,7 @@ import {
 } from "./latexClipboard";
 import { catalogueFont } from "@scientfactory/scient-markdown/fonts";
 import { FontControls } from "../writing/FontControls";
+import { latexCaretBlockPlugin } from "./latexCaretBlock";
 import { focusNextFrame, holdKeysForField } from "../writing/heldKeys";
 import { TextMenu, TextMenuItems } from "../writing/TextMenu";
 import {
@@ -8283,6 +8284,10 @@ function LatexVisualEditorReady(
     Extension.create({
       name: "latexTypingShortcuts",
       addProseMirrorPlugins: () => [latexTypingShortcutPlugin(readTypingShortcutHost)],
+    }),
+    Extension.create({
+      name: "latexCaretBlock",
+      addProseMirrorPlugins: () => [latexCaretBlockPlugin()],
     }),
     Extension.create({
       name: "latexSourceGuard",

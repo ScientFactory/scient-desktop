@@ -1432,7 +1432,9 @@ tr[data-latex-longtable-band] {
 }
 /* Active guides and footnote editors extend past the line's ink box: a block
    containing one being edited or used through a menu is never contained, at
-   any depth (a list item, a theorem), so nothing clips them. */
+   any depth (a list item, a theorem), so nothing clips them. The caret's block
+   is never skipped either: a key typed into a block the browser has not yet
+   rendered leaves the caret before that letter. */
 .scient-latex-visual-document
   > :has(
     [data-scient-active-slot],
@@ -1443,6 +1445,7 @@ tr[data-latex-longtable-band] {
     .scient-latex-visual-display-math:is(:focus-within, [data-selected], [data-document-selected])
   ),
 .scient-latex-visual-document > [data-latex-document-selection],
+.scient-latex-visual-document > [data-latex-caret],
 .scient-latex-visual-document
   > .scient-latex-visual-display-math:is(:focus-within, [data-selected], [data-document-selected]) {
   content-visibility: visible;
