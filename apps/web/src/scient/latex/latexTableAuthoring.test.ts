@@ -583,6 +583,24 @@ describe("long and wide tables", () => {
   });
 });
 
+describe("a longtable caption with a short title", () => {
+  it("opens the table with editable cells and keeps the caption", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const body = "\\begin{longtable}{l}\n\\caption[Short]{Long}\\\\\nA\\\\\n\\end{longtable}";
+      const source = document(body.replaceAll("\n", eol), "\\usepackage{longtable}", eol);
+      const { table } = open(source);
+      expect(table.attrs!.rows).toEqual([["A"]]);
+      expect(typeInCell(source, 0, 0)).toBe(source.replace(`${eol}A\\`, `${eol}AX\\`));
+      expect(table.attrs!.caption).toBe("Long");
+      expect(
+        edit(source, (node) => {
+          node.attrs!.caption = "Longer";
+        }),
+      ).toBe(source.replace("{Long}", "{Longer}"));
+    }
+  });
+});
+
 describe("row and column controls on an imported grid", () => {
   const body = [
     "\\begin{tabular}{l r}",

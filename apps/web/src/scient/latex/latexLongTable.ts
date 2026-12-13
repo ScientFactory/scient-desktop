@@ -1,5 +1,5 @@
 import type { DocumentMathMacro } from "./latexDocumentMacros";
-import { latexWithoutComments } from "./latexSourceSyntax";
+import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
 import { latexTableRowTerminator } from "./latexTableAuthoring";
 
 function argument(source: string, from: number) {
@@ -102,7 +102,12 @@ export function longTableVisibleBody(
     const clean = latexWithoutComments(source);
     for (const command of clean.slice(first.from, first.to).matchAll(/\\(caption|label)\b/gu)) {
       const at = first.from + command.index;
-      const value = argument(clean, at + command[0].length);
+      // A short caption comes first: `\caption[Short]{Long}`.
+      const short =
+        command[1] === "caption"
+          ? latexSourceArgument(clean, at + command[0].length, "[", "]")
+          : null;
+      const value = argument(clean, short?.end ?? at + command[0].length);
       if (!value) return null;
       mask(at, value.end);
     }
