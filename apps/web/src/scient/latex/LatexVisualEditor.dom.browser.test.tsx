@@ -48,6 +48,7 @@ import { clearTypingDraft } from "./visualTyping";
 import { readStoredRecovery } from "./visualRecovery";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { reloadKeyboardPreferences } from "../keyboard/preferences";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 
 const advance = async (ms = 320) => await act(() => vi.advanceTimersByTimeAsync(ms));
 const settleTyping = async (published: () => Promise<void>) => {
@@ -60,6 +61,8 @@ const readerHosted = vi.fn();
 describe("writing editor source transactions", () => {
   let current: string;
   let confirmed: string | null;
+  /** The owner refuses an edit whose result this matches, as a conflicting file would. */
+  let refuseResult: ((source: string) => boolean) | null = null;
 
   const writes = vi.fn();
   const writeReceipts = new Map<() => void, (source: string) => boolean>();
@@ -84,12 +87,15 @@ describe("writing editor source transactions", () => {
     }
   };
   const flushReferences = vi.fn<() => Promise<boolean>>();
+  let documentClass = "article";
   const tex = (body: string) =>
-    `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    `\\documentclass{${documentClass}}\n\\begin{document}\n${body}\n\\end{document}\n`;
   async function _setupFixture0(_fixture: _Fixture) {
     _fixture.restoreFonts = stubLatexReadingFonts();
     writes.mockReset();
     confirmed = null;
+    refuseResult = null;
+    documentClass = "article";
     flushReferences.mockReset().mockResolvedValue(false);
     clearVisualDraft("synthetic-editor-test");
     clearTypingDraft("synthetic-editor-test");
@@ -192,7 +198,13 @@ describe("writing editor source transactions", () => {
           flushReferenceEdits={flushReferences}
           confirmedReferenceSource={() => confirmed}
           onEdit={(request) => {
-            const outcome = owner.edit(request, current === request.edit.source);
+            const outcome = owner.edit(
+              request,
+              current === request.edit.source &&
+                !refuseResult?.(
+                  applyDocumentSourcePatches(request.edit.source, request.edit.patches),
+                ),
+            );
             if (!outcome.accepted) return outcome;
             writes(request.edit.source, outcome.snapshot.source);
             current = outcome.snapshot.source;
@@ -212,6 +224,182 @@ describe("writing editor source transactions", () => {
     }
     await renderMountedEditor(_fixture, <Harness />);
   }
+
+  /** Types like the keyboard: each character offers itself to the editor's text input handlers. */
+  async function typeAtCaret(_fixture: _Fixture, text: string) {
+    for (const character of text)
+      await act(() => {
+        const view = editor(_fixture).view;
+        const { from, to } = view.state.selection;
+        const insert = () => view.state.tr.insertText(character, from, to);
+        if (
+          !view.someProp("handleTextInput", (handler) => handler(view, from, to, character, insert))
+        )
+          view.dispatch(insert());
+      });
+  }
+  function textPosition(_fixture: _Fixture, text: string) {
+    let found = -1;
+    editor(_fixture).state.doc.descendants((node, position) => {
+      if (found < 0 && node.isText && node.text?.includes(text))
+        found = position + node.text.indexOf(text);
+    });
+    expect(found).toBeGreaterThan(0);
+    return found;
+  }
+  /** Opens a writing-row menu and follows submenu rows by their exact labels. */
+  async function chooseMenu(_fixture: _Fixture, button: string, path: readonly string[]) {
+    await act(() =>
+      _fixture.container
+        .querySelector<HTMLButtonElement>(`button[aria-label="${button}"]`)!
+        .click(),
+    );
+    for (const label of path) {
+      const row = await vi.waitFor(() => {
+        // A row's label without its shortcut, which is hidden from assistive technology.
+        const rowLabel = (element: HTMLElement) => {
+          const copy = element.cloneNode(true) as HTMLElement;
+          for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+          return copy.textContent?.trim();
+        };
+        const item = [...document.body.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
+          (element) => rowLabel(element) === label,
+        );
+        expect(item).toBeDefined();
+        return item!;
+      });
+      await act(() => row.click());
+    }
+    await advance();
+  }
+  async function pressBackspace(_fixture: _Fixture) {
+    await act(() =>
+      editor(_fixture).view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }),
+      ),
+    );
+    await advance();
+  }
+
+  it.for([
+    ["# ", ["Text", "Paragraph style", "Section"]],
+    ["## ", ["Text", "Paragraph style", "Subsection"]],
+    ["- ", ["List: None", "Bullet list"]],
+    ["* ", ["List: None", "Bullet list"]],
+    ["1. ", ["List: None", "Numbered list"]],
+    ["> ", ["Text", "Paragraph style", "Quote"]],
+  ] as const)(
+    "turns %j at a paragraph start into the block its menu item makes, with the same source",
+    async ([prefix, [button, ...path]], testContext) => {
+      await using _fixture = _createFixture(testContext);
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+
+      await mount(_fixture, "Alpha words.");
+      await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "words")));
+      await chooseMenu(_fixture, button, path);
+      const byMenu = current;
+      expect(byMenu).not.toBe(tex("Alpha words."));
+
+      await mount(_fixture, "Alpha words.");
+      await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+      await typeAtCaret(_fixture, prefix);
+      await advance();
+      expect(current).toBe(byMenu);
+      const { $from } = editor(_fixture).state.selection;
+      expect($from.parent.textContent).toBe("Alpha words.");
+      expect($from.node(1).type.name).toBe(
+        prefix.startsWith("#")
+          ? "heading"
+          : prefix === "> "
+            ? "blockquote"
+            : prefix === "1. "
+              ? "orderedList"
+              : "bulletList",
+      );
+    },
+  );
+
+  it("maps # to the first level the menu offers for the document class", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    documentClass = "report";
+    await mount(_fixture, "Alpha.\n\nBeta.");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    await typeAtCaret(_fixture, "# ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Beta")));
+    await typeAtCaret(_fixture, "## ");
+    await advance();
+    expect(current).toBe(tex("\\chapter{Alpha.}\n\n\\section{Beta.}"));
+  });
+
+  it("gives the typed prefix back on Backspace or Undo right after a conversion", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "Alpha.\n\nBeta.");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    await typeAtCaret(_fixture, "# ");
+    await advance();
+    expect(current).toBe(tex("\\section{Alpha.}\n\nBeta."));
+    await pressBackspace(_fixture);
+    expect(current).toBe(tex("\\# Alpha.\n\nBeta."));
+    expect(editor(_fixture).state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(editor(_fixture).state.selection.$from.parent.textContent).toBe("# Alpha.");
+
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Beta")));
+    await typeAtCaret(_fixture, "- ");
+    await advance();
+    expect(current).toContain("\\item Beta.");
+    await act(() => editor(_fixture).commands.undo());
+    await advance();
+    expect(current).toBe(tex("\\# Alpha.\n\n- Beta."));
+    expect(editor(_fixture).state.selection.$from.parent.textContent).toBe("- Beta.");
+    // Once the conversion is undone, Backspace no longer undoes: the earlier typing stays.
+    await pressBackspace(_fixture);
+    await act(() => editor(_fixture).commands.undo());
+    await advance();
+    expect(current).toBe(tex("\\# Alpha.\n\nBeta."));
+  });
+
+  it("leaves prefixes literal in nested paragraphs, past the first three levels, and when the owner refuses", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(
+      _fixture,
+      "\\begin{quote}\nQuoted.\n\\end{quote}\n\n\\begin{itemize}\n  \\item Listed.\n\\end{itemize}\n\nDeep.\n\nTwo.\n\nRefused.",
+    );
+    const typed = current
+      .replace("Quoted.", "\\# Quoted.")
+      .replace("Listed.", "> Listed.")
+      .replace("Deep.", "\\#\\#\\#\\# Deep.")
+      .replace("Two.", "2. Two.");
+    const published = nextWriteReceipt(_fixture, (source) => source === typed);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Quoted")));
+    await typeAtCaret(_fixture, "# ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Listed")));
+    await typeAtCaret(_fixture, "> ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Deep")));
+    await typeAtCaret(_fixture, "#### ");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Two")));
+    await typeAtCaret(_fixture, "2. ");
+    await settleTyping(published);
+    expect(current).toBe(typed);
+
+    refuseResult = (source) => source.includes("\\section");
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Refused")));
+    await typeAtCaret(_fixture, "# ");
+    await advance();
+    expect(current).toBe(typed.replace("Refused.", "\\# Refused."));
+    expect(editor(_fixture).state.selection.$from.parent.type.name).toBe("paragraph");
+    // The refusal is not shown: the writer only typed text.
+    expect(_fixture.container.textContent).not.toContain("source owner changed");
+  });
 
   it("writes underline, keeps an existing superscript, and clears them", async (testContext) => {
     await using _fixture = _createFixture(testContext);

@@ -285,6 +285,15 @@ An inline-only table cell cannot accept display math. Document insertion is
 unavailable during active math; Math still edits that field. Unsupported choices
 can remain visible with an availability reason.
 
+Typed paragraph prefixes share their patterns with Markdown
+(`writing/typingPrefixes.ts`); `latexTypingShortcuts.ts` maps them to the heading
+levels the Text menu offers for the class, to Quote and to the Lists commands.
+Only a top-level paragraph converts. The typed space is ordinary typing; the
+conversion is a separate history event that runs the menu's own command in one
+transaction with the prefix removal, so the source guard accepts or refuses it
+whole and a refusal leaves the literal text without a notice. Backspace right
+after the conversion undoes it. Tiptap's own input rules stay disabled.
+
 `/` on an empty paragraph and Ctrl/Cmd+/ open Insert. Dialogs retain the source
 snapshot and selection, finish closing before insertion and refuse stale
 ownership. Cancel restores focus without a document mutation. Only explicit

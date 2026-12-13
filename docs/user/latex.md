@@ -197,6 +197,16 @@ keeps its text. Changing the level, numbering or label changes only that part of
 the command, so the line break before a label and the title's spelling stay as
 written.
 
+As in the Markdown editor, typing a prefix and a space at the start of an
+ordinary paragraph changes its style: `# `, `## ` and `### ` make the first
+three heading levels in **Paragraph style** (Section, Subsection and
+Subsubsection in an article; Chapter, Section and Subsection in a report or
+book), `- ` or `* ` a bullet list, `1. ` a numbered list and `> ` a quote. The
+result is the same LaTeX the menu item writes. Backspace or Undo straight after
+gives the typed characters back. Prefixes stay ordinary text inside quotes,
+lists, tables, captions, titles and formulas, for deeper heading levels, for a
+list starting at another number, and wherever the menu item could not apply.
+
 Use **Document > Keyboard shortcuts** to open **All writing shortcuts**. Search
 or filter its Write, Math and Tables areas to see the effective bindings. The
 same dialog owns shortcut editing, custom math actions and the printable

@@ -143,6 +143,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   EditorState,
   Plugin,
+  PluginKey,
   NodeSelection,
   Selection,
   TextSelection,
@@ -331,7 +332,13 @@ import { LatexStatementTitle } from "./LatexStatementTitle";
 import { mathStructureCommandReason, type MathArrayContext } from "./mathLiveSelection";
 import { LatexHeadingToolbar } from "./LatexHeadingToolbar";
 import { LatexHeadingNumberButton } from "./LatexHeadingNumberButton";
-import { changeLatexList, selectedLatexListType, type LatexListType } from "./latexListEditing";
+import {
+  changeLatexList,
+  changeLatexListIn,
+  selectedLatexListType,
+  type LatexListType,
+} from "./latexListEditing";
+import { latexDocumentHeadingStyles, latexTypingShortcut } from "./latexTypingShortcuts";
 import { latexListLabelPresentation, parseLatexListOptions } from "./latexListOptions";
 import {
   latexEquationReferences,
@@ -6056,6 +6063,9 @@ const inlineFieldExtensions = [
   LatexInlineCommand,
 ];
 
+/** Marks the conversion made by a typed paragraph prefix, until anything else changes. */
+const latexTypingShortcutKey = new PluginKey<boolean>("latexTypingShortcut");
+
 const baseExtensions = [
   Extension.create({
     name: "latexDocumentObjectSelection",
@@ -7669,6 +7679,87 @@ function LatexVisualEditorReady(
     return supported;
   });
 
+  // `# `, `- `, `1. ` and `> ` at the start of a top-level paragraph run the Text and List menu
+  // commands. The typed space is ordinary typing first, so Backspace or Undo returns it literally;
+  // a conversion the source guard refuses is dropped whole and leaves only that text.
+  const typeShortcut = useStableCallback(
+    (view: EditorView, from: number, to: number, text: string) => {
+      const current = editorRef.current;
+      if (
+        text !== " " ||
+        from !== to ||
+        view.composing ||
+        !current ||
+        current.view !== view ||
+        !view.editable ||
+        editBlocked.current ||
+        textReadOnly
+      )
+        return false;
+      const $caret = view.state.doc.resolve(from);
+      if ($caret.depth !== 1 || $caret.parent.type.name !== "paragraph") return false;
+      const shortcut = latexTypingShortcut(
+        $caret.parent.textBetween(0, $caret.parentOffset, "\uFFFC", "\uFFFC") + text,
+        latexVisualLayoutProfile(currentSetupSource.current).documentClass,
+      );
+      if (!shortcut) return false;
+      if (
+        shortcut.kind === "list"
+          ? !changeLatexList(current, shortcut.list, false)
+          : shortcut.kind === "quote"
+            ? !current.can().toggleBlockquote()
+            : !current.can().setNode("heading", { level: shortcut.level })
+      )
+        return false;
+      const before = view.state.doc;
+      view.dispatch(view.state.tr.insertText(text, from, to));
+      const typed = view.state.doc;
+      if (typed === before) return true;
+      const start = $caret.start();
+      const end = from + text.length;
+      const shown = noticeState;
+      const refused = refusedChanges.current;
+      const removePrefix = (tr: Transaction) => {
+        closeHistory(tr).delete(start, end).setMeta(latexTypingShortcutKey, true);
+        return true;
+      };
+      const chain = current.chain().command(({ tr }) => removePrefix(tr));
+      const ran =
+        shortcut.kind === "heading"
+          ? chain
+              .setNode("heading", {
+                level: shortcut.level,
+                unnumbered: !newHeadingNumbered,
+                referenceLabel: null,
+              })
+              .run()
+          : shortcut.kind === "quote"
+            ? chain.toggleBlockquote().run()
+            : chain.command(({ tr }) => changeLatexListIn(tr, shortcut.list)).run();
+      if (ran && refusedChanges.current === refused && view.state.doc !== typed)
+        view.dispatch(closeHistory(view.state.tr));
+      // The prefix stays as typed text; its refusal is not the writer's error.
+      else setNotice(shown);
+      return true;
+    },
+  );
+  const undoTypeShortcut = useStableCallback((view: EditorView, event: KeyboardEvent) => {
+    const current = editorRef.current;
+    if (
+      event.key !== "Backspace" ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      !current ||
+      current.view !== view ||
+      !view.state.selection.empty ||
+      latexTypingShortcutKey.getState(view.state) !== true
+    )
+      return false;
+    return current.commands.undo();
+  });
+
   const guardedExtensions = [
     ...baseExtensions.map((extension) =>
       extension.name === "latexInlineMath" || extension.name === "latexDisplayMath"
@@ -7702,6 +7793,26 @@ function LatexVisualEditorReady(
     Extension.create({
       name: "latexGuidance",
       addProseMirrorPlugins: () => [latexGuidancePlaceholders(readProjection)],
+    }),
+    Extension.create({
+      name: "latexTypingShortcuts",
+      addProseMirrorPlugins: () => [
+        new Plugin<boolean>({
+          key: latexTypingShortcutKey,
+          state: {
+            init: () => false,
+            apply: (transaction, armed) =>
+              transaction.getMeta(latexTypingShortcutKey) === true ||
+              (armed &&
+                ((!transaction.docChanged && !transaction.selectionSet) ||
+                  transaction.getMeta("scientLatexAcceptedProjection") !== undefined)),
+          },
+          props: {
+            handleTextInput: (view, from, to, text) => typeShortcut(view, from, to, text),
+            handleKeyDown: (view, event) => undoTypeShortcut(view, event),
+          },
+        }),
+      ],
     }),
     Extension.create({
       name: "latexSourceGuard",
@@ -9509,11 +9620,7 @@ function LatexVisualEditorReady(
     selector: ({ editor: current }) =>
       current ? latexEquationReferencesKey.getState(current.state)?.titlePage === true : false,
   });
-  const headingStyles = LATEX_HEADING_STYLES.filter(
-    (style) =>
-      style.command !== "chapter" ||
-      /^(?:report|book|memoir|scrreprt|scrbook)$/u.test(layout.documentClass),
-  );
+  const headingStyles = latexDocumentHeadingStyles(layout.documentClass);
   void editorRevision;
   const outline = editor ? latexNavigationEntries(editor.state.doc) : [];
   // `key` identifies where the caret is; `label` is what the footer and screen readers say.
