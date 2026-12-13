@@ -121,8 +121,10 @@ import {
 } from "./latexDocumentMacros";
 import {
   latexDefinitionSpans,
+  latexWithoutNamedDefinitions,
   latexDocumentNames,
   latexUnreadEffects,
+  type LatexDocumentNames,
 } from "./latexDocumentRedefinitions";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
@@ -2982,7 +2984,8 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
     /^\\(?:newpage|clearpage|par|smallskip|medskip|bigskip|vfill|hfill)(?![A-Za-z@])(?:\{\})?/u.exec(
       body.slice(from),
     );
-  if (standalone) return from + standalone[0].length;
+  if (standalone && builtInAt(body, from, standalone[0].slice(1)))
+    return from + standalone[0].length;
   const own = documentOwnNames(body, setup);
   const documentCommand = latexClassCommand(
     latexDocumentCommand(body, from) ?? (setup?.letter ? latexLetterCommand(body, from) : null),
@@ -3077,18 +3080,24 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       }
       if (/^\r?\n[\t ]*\r?\n/u.test(body.slice(index))) return index;
       if (body[index] === "\\" && latexHeadingSource(body, index)) return index;
-      if (
-        /^\\(?:begin\{|\[|maketitle\b|tableofcontents\b|newpage\b|clearpage\b|par\b|smallskip\b|medskip\b|bigskip\b|vfill\b|addcontentsline\b|(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{)/u.test(
+      const structure =
+        /^\\(?:begin\{|\[|maketitle\b|tableofcontents\b|newpage\b|clearpage\b|par\b|smallskip\b|medskip\b|bigskip\b|vfill\b|addcontentsline\b|(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{)/u.exec(
           body.slice(index),
-        )
-      )
-        return index;
+        );
+      const word = structure && /^\\([A-Za-z]+)/u.exec(structure[0])?.[1];
+      if (structure && (!word || word === "begin" || builtInAt(body, index, word))) return index;
     }
     if (body[index] === "\\") index++;
     else if (body[index] === "{") depth++;
     else if (body[index] === "}") depth--;
   }
   return body.length;
+}
+
+/** Whether `name` keeps its built-in meaning at `at` in `body`: a reader may assume it there. */
+function builtInAt(body: string, at: number, name: string): boolean {
+  const names = latexDocumentNamesInForce();
+  return !names || names.meaning(name, names.body === body ? at : null).kind === "builtin";
 }
 
 function contentsEntryRange(source: string, from: number) {
@@ -6812,13 +6821,25 @@ function withoutMathLocks(nodes: readonly JSONContent[]): JSONContent[] {
   });
 }
 
-/** Definitions inside a TeX environment/group do not change later source blocks. */
+// Commands that change how TeX reads what follows, and definitions Visual must read in place.
+const FOLLOWING_SYNTAX = new Set(
+  (
+    "catcode obeylines obeyspaces obeycr obeytabs endlinechar everypar def gdef edef xdef let " +
+    "newcommand renewcommand providecommand DeclareRobustCommand NewDocumentCommand " +
+    "RenewDocumentCommand ProvideDocumentCommand DeclareDocumentCommand newenvironment " +
+    "renewenvironment"
+  ).split(" "),
+);
+
+/**
+ * Whether source changes what follows from its top level: a syntax change or a definition
+ * standing as a statement. A definition nested anywhere makes its name the document's own
+ * everywhere (Rule T); a nested syntax change is placed by Rule U.
+ */
 function changesFollowingSyntax(source: string): boolean {
   let environments = 0;
   let global = false;
-  const active = activeLatexSource(source);
-  for (const command of latexSourceCommands(active)) {
-    if (["gdef", "xdef"].includes(command.name)) return true;
+  for (const command of latexSourceCommands(activeLatexSource(source))) {
     if (command.name === "global") {
       global = true;
       continue;
@@ -6828,61 +6849,14 @@ function changesFollowingSyntax(source: string): boolean {
       if (["end", "endgroup"].includes(command.name)) environments = Math.max(0, environments - 1);
     }
     if (
-      [
-        "catcode",
-        // Line ends, spaces and paragraph starts read differently from here on.
-        "obeylines",
-        "obeyspaces",
-        "obeycr",
-        "obeytabs",
-        "endlinechar",
-        "everypar",
-        "def",
-        "edef",
-        "let",
-        "newcommand",
-        "renewcommand",
-        "providecommand",
-        "DeclareRobustCommand",
-        "NewDocumentCommand",
-        "RenewDocumentCommand",
-        "ProvideDocumentCommand",
-        "DeclareDocumentCommand",
-        "newenvironment",
-        "renewenvironment",
-      ].includes(command.name) &&
-      (global ||
-        (environments === 0 &&
-          (command.depth === 0 || onlyArguments(maskLatexSource(active), command.from))))
+      FOLLOWING_SYNTAX.has(command.name) &&
+      command.depth === 0 &&
+      (environments === 0 || (global && !/def|let|command|environment/u.test(command.name)))
     )
       return true;
     global = false;
   }
   return false;
-}
-
-/**
- * Whether every brace open at `at` in comment-masked source holds a command's argument, which
- * expansion may unbrace, so a definition there can outlast the braces; a group of its own is local.
- */
-function onlyArguments(masked: string, at: number): boolean {
-  let closed = 0;
-  for (let index = at - 1; index >= 0; index--) {
-    if (masked[index - 1] === "\\" || !"{}".includes(masked[index]!)) continue;
-    if (masked[index] === "}") closed++;
-    else if (closed > 0) closed--;
-    else {
-      // What stands before the brace, past spaces and comments: a command, `]` or `}`.
-      let end = index;
-      while (/\s/u.test(masked[end - 1] ?? "")) end--;
-      if (masked[end - 1] === "]" || masked[end - 1] === "}") continue;
-      if (masked[end - 1] === "*") end--;
-      let start = end;
-      while (/[A-Za-z@]/u.test(masked[start - 1] ?? "")) start--;
-      if (start === end || masked[start - 1] !== "\\") return false;
-    }
-  }
-  return true;
 }
 
 // Commands that adapters read directly or that shape what they draw. Redefining one in
@@ -7096,15 +7070,14 @@ function copiedDefinition(
 
 /**
  * The first run of definitions and counter changes on lines of its own in a block, and the
- * setup with its names opaque; `leaky` names, whose effect Visual cannot bound, end the
- * drawing at their first use. Names Visual reads (except presentation ones) and internal
- * `@` names the run does not save and restore keep today's rule: null.
+ * setup with its names opaque; `leaky` names, whose effect Visual cannot bound, end the drawing
+ * at their first use. A name the table gives its built-in meaning after the run is restored.
  */
 function bodyDefinitionSpan(
   source: string,
   depth: number,
   setup: LatexVisualSetup,
-  earlier = "",
+  place: { readonly names: LatexDocumentNames; readonly at: number } | null = null,
 ): { readonly from: number; readonly to: number; readonly setup: LatexVisualSetup } | null {
   const masked = maskLatexSource(source);
   // With a definer or a primitive redefined, no declaration reads literally.
@@ -7127,68 +7100,53 @@ function bodyDefinitionSpan(
     if (run.statements.every((statement) => statement.name === null)) return { ...span, setup };
     const commands = new Map(setup.opaque?.commands);
     const leaky = new Set(setup.opaque?.leaky);
-    // Copies of a command's meaning before this run: `\let\saved\x … \let\x\saved` restores `\x`.
-    const saved = new Map<string, string>();
-    // Internal names changed by the run: each must be a save, or restored from one, by its end.
+    // Internal names changed by the run: each must be restored by its end.
     const internal = new Set<string>();
     for (const { name, definition, copies, replacement, created } of run.statements) {
       if (name === null) continue;
-      if (copies !== undefined && saved.get(copies) === name) {
+      if (place?.names.meaning(name, place.at + span.to, place.at).kind === "builtin") {
+        commands.delete(name);
+        leaky.delete(name);
         internal.delete(name);
-        internal.delete(copies);
-        const before = setup.opaque?.commands;
-        if (before?.has(name)) commands.set(name, before.get(name)!);
-        else commands.delete(name);
-        if (setup.opaque?.leaky?.has(name)) leaky.add(name);
-        else leaky.delete(name);
+        if (copies !== undefined) internal.delete(copies);
         continue;
       }
-      saved.delete(name);
-      if (copies !== undefined && !commands.has(copies)) saved.set(name, copies);
-      const presentation = PRESENTATION_NAMES.test(name);
-      // A replacement that defines, copies or counts acts wherever it is called, the class's
-      // own calls of a presentation name included: it must provably change nothing.
-      // `\let` never proves its name new: a copy is judged where it stands, by the source's meaning.
-      if (copies !== undefined && commands.get(copies) === null) return null;
-      if (
-        !leavesStateAlone(
-          definition?.body ?? replacement ?? `\\${copies ?? "relax"}`,
-          setup,
-          commands,
-          presentation,
-        )
-      ) {
-        // Nothing written before calls a name `\newcommand` creates: drawing ends at its first use.
-        if (!created || !createdName(name, earlier + source.slice(0, span.from), setup))
-          return null;
-        commands.set(name, null);
-        leaky.add(name);
-        continue;
-      }
+      // Creating a name a reader knows is an error in TeX: what follows is not read.
       if (
         READER_PRIMITIVES.has(name) ||
         KERNEL_PRIMITIVES.has(name) ||
-        (visualInterpretsCommand(name) && !presentation)
+        name === "par" ||
+        (created && visualInterpretsCommand(name))
       )
         return null;
+      const presentation = PRESENTATION_NAMES.test(name);
       if (name.includes("@") && !presentation) internal.add(name);
+      if (copies !== undefined && commands.get(copies) === null) {
+        commands.set(name, null);
+        if (leaky.has(copies)) leaky.add(name);
+        else leaky.delete(name);
+        continue;
+      }
       const meaning =
         definition ?? (copies === undefined ? null : copiedDefinition(name, copies, commands));
       if (meaning && inertReplacement(meaning.body, setup, commands)) {
         commands.set(name, meaning);
         leaky.delete(name);
-      } else {
-        commands.set(name, null);
-        // A replacement held whole in pictures or boxes changes nothing past its call; one that
-        // takes arguments could read them from what follows.
-        if (
-          !presentation &&
-          definition?.args === 0 &&
-          boundedReplacement(definition.body, setup, commands)
-        )
-          leaky.delete(name);
-        else leaky.add(name);
+        continue;
       }
+      commands.set(name, null);
+      // Definitions inside the replacement only make names the document's own; a replacement
+      // that otherwise changes nothing, or is held whole in pictures or boxes, ends at its call.
+      const runs = latexWithoutNamedDefinitions(
+        definition?.body ?? replacement ?? `\\${copies ?? "relax"}`,
+      );
+      if (
+        !presentation &&
+        definition?.args === 0 &&
+        (inertReplacement(runs, setup, commands) || boundedReplacement(runs, setup, commands))
+      )
+        leaky.delete(name);
+      else leaky.add(name);
     }
     if (internal.size) return null;
     // A macro reads what its names mean when it is called: one that refers to a changed
@@ -7283,64 +7241,10 @@ function boundedReplacement(
   }
 }
 
-/** Whether no text before a definition may call `name`: no mention, built name or unread input. */
-function createdName(name: string, earlier: string, setup: LatexVisualSetup): boolean {
-  return (
-    !name.includes("@") &&
-    !PRESENTATION_NAMES.test(name) &&
-    !READER_PRIMITIVES.has(name) &&
-    !KERNEL_PRIMITIVES.has(name) &&
-    !visualInterpretsCommand(name) &&
-    !Object.hasOwn(setup.math.macros, name) &&
-    !calledNames(earlier).some((use) => use === name || mayCallAny(use))
-  );
-}
-
 // An input the project did not expand may call any name.
 const UNREAD_INPUT =
   /^(?:(?:sub)?(?:input|include|import)(?:from)?|subfile(?:include)?|InputIfFileExists|@@?input|@iinput)$/u;
 const mayCallAny = (name: string | null) => name === null || UNREAD_INPUT.test(name);
-
-// Commands that change definitions, category codes, counters or registers when they run.
-const STATE_COMMANDS = new Set(
-  (
-    "def gdef edef xdef let futurelet global newcommand renewcommand providecommand " +
-    "DeclareRobustCommand NewDocumentCommand RenewDocumentCommand ProvideDocumentCommand " +
-    "DeclareDocumentCommand newenvironment renewenvironment catcode makeatletter makeatother " +
-    "csname expandafter aftergroup afterassignment everypar setcounter addtocounter " +
-    "stepcounter refstepcounter advance multiply divide setbox setlength addtolength input " +
-    "include AtBeginDocument AtEndDocument"
-  ).split(" "),
-);
-
-/**
- * Whether running `body` changes no definition, counter or register, through the macros it
- * calls too. `strict` also refuses calls whose replacement Visual cannot read.
- */
-function leavesStateAlone(
-  body: string,
-  setup: LatexVisualSetup,
-  commands: ReadonlyMap<string, LatexBodyDefinition | null>,
-  strict: boolean,
-  seen: Set<string> = new Set(),
-): boolean {
-  for (const use of maskLatexSource(body).matchAll(/\\([A-Za-z@]+)/gu)) {
-    const name = use[1]!;
-    if (
-      STATE_COMMANDS.has(name) ||
-      (name.includes("@") && /def|let|addto|hook|catcode/u.test(name))
-    )
-      return false;
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const meaning = commands.has(name)
-      ? commands.get(name)
-      : preambleLiteralDefinitions(setup).get(name);
-    if (meaning === null && strict) return false;
-    if (meaning && !leavesStateAlone(meaning.body, setup, commands, strict, seen)) return false;
-  }
-  return true;
-}
 
 /** How many groups and environments are open at `to` in comment-masked source. */
 function groupDepth(masked: string, to: number): number {
@@ -7428,6 +7332,20 @@ function namedCalls(masked: string): { readonly name: string; readonly at: numbe
   ];
 }
 
+/** Source with comments and literal text masked, keeping the names literal environments call. */
+function callMask(raw: string): string {
+  let masked = maskLatexSource(raw, { literals: true });
+  for (const head of maskLatexSource(raw).matchAll(/\\(?:begin|end)\s*\{([^{}]*)\}/gu)) {
+    const end = head.index + head[0].length;
+    if (
+      LATEX_LITERAL_BLOCK_ENVIRONMENTS.has(head[1]!.trim()) &&
+      !masked.slice(head.index, end).trim()
+    )
+      masked = masked.slice(0, head.index) + head[0] + masked.slice(end);
+  }
+  return masked;
+}
+
 /**
  * The block's masked source without what its node keeps as written, or draws from the
  * document's own proved definition: source pieces, raw blocks, formulas, definitions, and the
@@ -7439,15 +7357,12 @@ function unaccountedSource(
   proved: (name: string, at: number) => boolean,
 ): string {
   // Formulas are drawn by the math reader with the document's macros, and kept as written.
-  let masked = maskLatexSource(raw, { literals: true }).replace(
-    MATH_TEXT,
-    (math, environment?: string) => {
-      if (!environment) return " ".repeat(math.length);
-      const open = /^\\begin\s*\{[^{}]*\}/u.exec(math)![0];
-      const close = /\\end\s*\{[^{}]*\}$/u.exec(math)![0];
-      return open + " ".repeat(math.length - open.length - close.length) + close;
-    },
-  );
+  let masked = callMask(raw).replace(MATH_TEXT, (math, environment?: string) => {
+    if (!environment) return " ".repeat(math.length);
+    const open = /^\\begin\s*\{[^{}]*\}/u.exec(math)![0];
+    const close = /\\end\s*\{[^{}]*\}$/u.exec(math)![0];
+    return open + " ".repeat(math.length - open.length - close.length) + close;
+  });
   let cursor = 0;
   const blank = (text: string, keep?: (at: number) => boolean) => {
     const at = text ? raw.indexOf(text, cursor) : -1;
@@ -7463,9 +7378,13 @@ function unaccountedSource(
     if (item.type === "latexInlineCommand" && name === "proseMacro")
       return blank(itemRaw, (at) => proved(LATEX_CONTROL_WORD.exec(itemRaw)?.[1] ?? "", at));
     if (item.type === "latexRawBlock" || isLatexBodyDefinition(item)) return blank(itemRaw);
-    // A caption Visual cannot draw is shown as written.
-    const meta = attrs.sourceMeta as { captionLocked?: boolean } | undefined;
-    if (meta?.captionLocked) blank(String(attrs.caption ?? ""));
+    // A caption Visual cannot draw is shown as written, unless the image was read from it.
+    const meta = attrs.sourceMeta as { captionLocked?: boolean; includeFrom?: number } | undefined;
+    const caption = String(attrs.caption ?? "");
+    const captionAt = itemRaw.indexOf(caption);
+    const include = meta?.includeFrom ?? -1;
+    if (meta?.captionLocked && !(include >= captionAt && include < captionAt + caption.length))
+      blank(caption);
     const layout = attrs.layout as { kind?: string; environment?: string } | undefined;
     const head = /^\s*\\([A-Za-z@]+)/u.exec(raw.slice(cursor));
     if (item.type === "latexScientific" && layout?.kind === "macroHeading" && head)
@@ -7492,9 +7411,7 @@ function readsUnprovedName(raw: string, node: JSONContent | null, block: number 
     names.meaning(name, block === null ? null : block + at, block ?? 0);
   const proved = (name: string, at: number) =>
     meaning(name, at).kind === "defined" && names.count(name) === 1;
-  const masked = node
-    ? unaccountedSource(raw, node, proved)
-    : maskLatexSource(raw, { literals: true });
+  const masked = node ? unaccountedSource(raw, node, proved) : callMask(raw);
   // A name only ever created by the document has no built-in meaning for a reader to assume.
   const unproved = namedCalls(masked).filter((call) => {
     const found = meaning(call.name, call.at);
@@ -7887,7 +7804,14 @@ function projectWithSetup(
     ) {
       // Nested bodies keep today's rule: their container falls back whole.
       const definition =
-        depth === 0 ? bodyDefinitionSpan(raw, depth, blockSetup, source.slice(0, from)) : null;
+        depth === 0
+          ? bodyDefinitionSpan(
+              raw,
+              depth,
+              blockSetup,
+              names?.body === body ? { names, at: cursor } : null,
+            )
+          : null;
       if (definition?.from === 0) {
         const span = raw.slice(0, definition.to);
         blockSetup = definition.setup;
@@ -13775,11 +13699,20 @@ function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisual
         const base = before();
         const known = extendedSetups.get(base) ?? new Map<string, LatexVisualSetup>();
         extendedSetups.set(base, known);
-        extended = known.get(block.source) ?? null;
+        const key = `${block.from}\u0000${block.source}`;
+        extended = known.get(key) ?? null;
         if (!extended) {
-          extended = bodyDefinitionSpan(block.source, 0, base)?.setup ?? base;
+          // The place the projection read the block at; a generated body was read without one.
+          const bodyFrom = latexDocumentBoundary(projection.source)?.bodyFrom ?? 0;
+          const names = latexDocumentNames(
+            base.math.packages.preamble,
+            documentBody(projection.source),
+          );
+          const at = block.from - bodyFrom;
+          const place = projection.generated ? null : { names, at };
+          extended = bodyDefinitionSpan(block.source, 0, base, place)?.setup ?? base;
           if (known.size >= 64) known.clear();
-          known.set(block.source, extended);
+          known.set(key, extended);
         }
         return extended;
       };

@@ -336,7 +336,7 @@ A ${call}.
         expect.objectContaining({ number: "", title: "Next" }),
       ]);
     }
-    // A definition that changes a counter when it runs keeps the paper as source from itself.
+    // A definition that changes a counter when it runs keeps the paper as source from its use.
     const provided = document(String.raw`\tableofcontents
 
 \providecommand{\pass}{\setcounter{section}{9}}
@@ -344,7 +344,11 @@ A ${call}.
 \pass
 
 \section{Next}`);
-    expect(types(provided).slice(1)).toEqual(["latexRawBlock", "latexRawBlock", "latexRawBlock"]);
+    expect(types(provided).slice(1)).toEqual([
+      "latexRichPreview",
+      "latexRawBlock",
+      "latexRawBlock",
+    ]);
     expect(contents(provided)).toEqual([]);
   });
 

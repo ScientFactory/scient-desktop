@@ -121,15 +121,12 @@ Plain text.`,
 
   it("keeps today's rule for definitions that change how TeX reads what follows", () => {
     for (const definition of [
-      String.raw`\renewcommand{\section}[1]{#1}`,
       "\\catcode`\\|=13",
       String.raw`\renewenvironment{itemize}{}{}`,
       String.raw`\newenvironment{aside}{\begin{quote}}{\end{quote}}`,
       String.raw`\renewcommand{\par}{}`,
-      String.raw`\let\item\relax`,
       String.raw`\newcommand{\count}{\setcounter{section}{3}}`,
       String.raw`\newcommand{\x}{y} trailing text`,
-      String.raw`{\gdef\x{y}}`,
       // Internal names, unless the run only keeps a copy it restores from.
       String.raw`\makeatletter\def\@sect{}\makeatother`,
       String.raw`\def\@sect{}`,
@@ -139,6 +136,18 @@ Plain text.`,
       const projection = projectLatexVisualDocument(document(`Before.\n\n${definition}\n\nAfter.`));
       expect(projection.blocks.at(-1)!.node.type, definition).toBe("latexRawBlock");
     }
+    // A name the document changes is its own: only its calls stay as written (Rule T).
+    for (const [definition, call] of [
+      [String.raw`\renewcommand{\section}[1]{#1}`, String.raw`\section{Secret.}`],
+      [String.raw`\let\item\relax`, String.raw`\begin{itemize}\item Secret.\end{itemize}`],
+      [String.raw`{\gdef\x{y}}`, String.raw`A \x{} Secret.`],
+    ])
+      expect(
+        projectLatexVisualDocument(document(`Before.\n\n${definition}\n\n${call}\n\nAfter.`))
+          .blocks.slice(2)
+          .map((block) => block.node.type),
+        definition,
+      ).toEqual(["latexRawBlock", "paragraph"]);
   });
 
   it("ends the drawing at the first use of a definition Visual cannot bound", () => {
@@ -658,11 +667,11 @@ After words.`);
         replaceText(projection.content, "Middle words.", "Middle words, typed."),
       )?.source,
     ).toBe(source.replace("Middle words.", "Middle words, typed."));
-    // A redefinition, or a name already in use, may be called before: the drawing ends there.
+    // A redefinition reads the same: an earlier call is checked at its own place (Rule T).
     for (const definer of [String.raw`\renewcommand`, String.raw`\providecommand`])
       expect(kinds(body(definer))).toEqual([
-        "latexRawBlock",
-        "latexRawBlock",
+        "latexRichPreview",
+        "paragraph",
         "latexRawBlock",
         "latexRawBlock",
       ]);
@@ -844,7 +853,7 @@ ${call}\\def\\emph#1{}}
 \emph{Secret.}`),
       ).at(-1),
     ).toBe("latexRawBlock");
-    // A copy of a built-in still draws until it is used.
+    // A copy of a built-in still draws until it is used; copying it again does not use it.
     expect(
       kinds(
         document(String.raw`\let\mybold\bfseries
@@ -855,6 +864,6 @@ Middle.
 
 More.`),
       ),
-    ).toEqual(["latexRichPreview", "paragraph", "latexRawBlock", "latexRawBlock"]);
+    ).toEqual(["latexRichPreview", "paragraph", "latexRichPreview", "paragraph"]);
   });
 });

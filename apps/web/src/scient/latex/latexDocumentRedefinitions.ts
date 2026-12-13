@@ -84,7 +84,8 @@ interface Reading {
 /** A literal name, a pattern for a name with a literal part, or null for a fully open one. */
 function classify(text: string): Target {
   const trimmed = text.trim();
-  if (/^[A-Za-z@]+$/u.test(trimmed)) return { name: trimmed };
+  // An environment's name may end in a star: `verbatim*`.
+  if (/^[A-Za-z@]+\*?$/u.test(trimmed)) return { name: trimmed };
   const parts = trimmed.split(/#\d|\\[A-Za-z@]+\s*|[^A-Za-z@]/u);
   if (!parts.some((part) => part.length)) return null;
   return { pattern: new RegExp(`^${parts.join("[A-Za-z@]*")}$`, "u") };
@@ -258,7 +259,13 @@ function readDocument(preamble: string, body: string): Reading {
       const name = match[2]!;
       const after = masked.slice(match.index + match[0].length, match.index + match[0].length + 40);
       let count: number | null = null;
-      if (
+      // A copy reads what its original reads; a copy of a built-in reads as a built-in.
+      const original = COPY_FORM.test(form)
+        ? /^\s*=?\s*\\([A-Za-z@]+)/u.exec(after)?.[1]
+        : undefined;
+      if (original !== undefined && !arities.has(original)) continue;
+      if (original !== undefined) count = arities.get(original)!;
+      else if (
         /^(?:(?:new|renew|provide)command|DeclareRobustCommand|alg(?:new|renew)command)$/u.test(
           form,
         )
@@ -647,4 +654,20 @@ export function latexUnreadEffects(preamble: string, body: string): LatexUnreadE
       .sort((a, b) => a - b),
     firstUse,
   };
+}
+
+/**
+ * `text` with every definition of a name it can name blanked, prefixes included: what remains
+ * runs at the call, and the names defined are the document's own (Rule T).
+ */
+export function latexWithoutNamedDefinitions(text: string): string {
+  let result = text;
+  for (const site of readDocument("", text).sites) {
+    // A counter or length change still runs: headings and numbers read it without a call.
+    if (site.target === null || NESTED_ONLY.test(site.form)) continue;
+    const prefix = /(?:\\(?:global|long|protected|outer)\s*)*$/u.exec(result.slice(0, site.at))!;
+    const from = site.at - prefix[0].length;
+    result = result.slice(0, from) + " ".repeat(site.end - from) + result.slice(site.end);
+  }
+  return result;
 }
