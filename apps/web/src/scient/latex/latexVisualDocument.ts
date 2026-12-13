@@ -7,6 +7,7 @@ import {
 import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import { latexFrontMatterLayout } from "./latexFrontMatterLayout";
+import { placeLatexTopMatterLines } from "./latexTopMatterLines";
 import {
   frontMatterMark,
   frontMatterMarks,
@@ -7552,6 +7553,7 @@ function projectWithSetup(
     };
   }
   anchorTitleBlock(blocks, source, setup.math.packages.preamble);
+  placeLatexTopMatterLines(blocks, source, setup.math.packages.preamble, latexKeywordsText);
   if (blocks.length === 0) {
     const id = sourceId(0);
     blocks.push({

@@ -88,8 +88,9 @@ describe("writing editor source transactions", () => {
   };
   const flushReferences = vi.fn<() => Promise<boolean>>();
   let documentClass = "article";
+  /** `documentClass` is a class name, or `[options]{name}`. */
   const tex = (body: string) =>
-    `\\documentclass{${documentClass}}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    `\\documentclass${documentClass.startsWith("[") ? documentClass : `{${documentClass}}`}\n\\begin{document}\n${body}\n\\end{document}\n`;
   async function _setupFixture0(_fixture: _Fixture) {
     _fixture.restoreFonts = stubLatexReadingFonts();
     writes.mockReset();
@@ -962,7 +963,8 @@ describe("writing editor source transactions", () => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
-    documentClass = "revtex4-2";
+    // revtex4-2.dtx: keywords print only with an explicit showkeys.
+    documentClass = "[showkeys]{revtex4-2}";
 
     const body =
       "\\title{Gap}\n\\author{Ann}\n\\affiliation{Lab % room 2\n}\n\\author{Bo}\n\\keywords{spin, gap}\n\\maketitle\nBody.";

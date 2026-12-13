@@ -86,6 +86,7 @@ import {
   latexLanguageLabels,
 } from "./latexLanguage";
 import { LatexLanguageContext } from "./LatexLanguageContext";
+import { LatexTopMatterLinesView } from "./LatexTopMatterLinesView";
 import { LATEX_RUNNING_FRONT_MATTER } from "./latexDocumentStructure";
 import "./latexDirection.css";
 import type { NodeViewProps } from "@tiptap/react";
@@ -4205,6 +4206,13 @@ function LatexRichPreviewView({
           value={String(node.attrs.body ?? "")}
           onValueChange={(body) => updateAttributes({ body })}
         />
+      </NodeViewWrapper>
+    );
+  }
+  if (kind === "documentCommand" && Array.isArray(node.attrs.frontMatter)) {
+    return (
+      <NodeViewWrapper contentEditable={false}>
+        <LatexTopMatterLinesView lines={node.attrs.frontMatter} />
       </NodeViewWrapper>
     );
   }

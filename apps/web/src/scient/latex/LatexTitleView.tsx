@@ -18,6 +18,8 @@ import { Selection, TextSelection } from "@tiptap/pm/state";
 import { preserveLatexCaret } from "./latexObjectCaret";
 import { LatexTextField } from "./LatexTextField";
 import type { LatexFrontMatterEntry } from "./latexVisualDocument";
+import { LatexTopMatterLinesView } from "./LatexTopMatterLinesView";
+import { isLatexTopMatterLine } from "./latexTopMatterLines";
 import { useGT } from "gt-react";
 
 type Props = Pick<NodeViewProps, "node" | "editor" | "updateAttributes" | "selected" | "getPos"> & {
@@ -220,6 +222,7 @@ export function LatexTitleView({
         onRemoveEmpty={removeEmptyTitle}
       />
       {frontMatter.map((entry, index) => {
+        if (isLatexTopMatterLine(entry)) return null;
         const field = (
           <LatexTextField
             // oxlint-disable-next-line react/no-array-index-key -- entries are the declarations in source order; an edit never adds or removes one
@@ -253,7 +256,7 @@ export function LatexTitleView({
           </span>
         );
       })}
-      {showAuthor && !frontMatter.length ? (
+      {showAuthor && !frontMatter.some((entry) => !isLatexTopMatterLine(entry)) ? (
         <LatexTextField
           // oxlint-disable-next-line t3code/no-untranslated-copy -- identifies the field: latexVisualObjectSourceRange.ts and documents/focusNewDocument.ts match this English label
           aria-label="Document author"
@@ -286,6 +289,7 @@ export function LatexTitleView({
           }}
         />
       ) : null}
+      <LatexTopMatterLinesView lines={frontMatter.filter(isLatexTopMatterLine)} />
     </NodeViewWrapper>
   );
 }

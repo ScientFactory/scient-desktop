@@ -555,3 +555,71 @@ describe("class layouts", () => {
     ).toEqual(["Ann", "Bo"]);
   });
 });
+
+describe("keywords and CCS concepts where the class prints them", () => {
+  const environments = (source: string) =>
+    blocks(source)
+      .filter((node) => node.attrs?.kind === "documentCommand")
+      .map((node) => node.attrs?.environment);
+  const printedAt = (source: string) =>
+    blocks(source).flatMap((node) =>
+      ((node.attrs?.frontMatter ?? []) as LatexFrontMatterEntry[])
+        .filter((entry) => entry.index === -1)
+        .map((entry) => `${node.attrs?.kind}:${entry.name}:${entry.text}:${entry.editable}`),
+    );
+  const unchanged = (source: string) => {
+    const projection = projectLatexVisualDocument(source);
+    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+      source,
+    );
+  };
+
+  it("draws nothing for keywords or concepts the class does not print", () => {
+    const revtex = document(
+      "\\title{T}\n\\author{A}\n\\keywords{silent}\n\\maketitle\nBody.",
+      "revtex4-2",
+    );
+    expect(environments(revtex)).not.toContain("keywords");
+    expect(JSON.stringify(blocks(revtex))).not.toContain('silent"');
+    unchanged(revtex);
+    const shown = revtex.replace("\\documentclass{", "\\documentclass[showkeys]{");
+    expect(environments(shown)).toContain("keywords");
+    const acm = document(
+      "\\title{T}\n\\author{A}\n\\begin{abstract}\nA.\n\\end{abstract}\n\\ccsdesc{Foo~Bar}\n\\keywords{k}\n\\maketitle",
+      "acmart",
+      "\\settopmatter{printccs=false}",
+    );
+    expect(environments(acm)).not.toContain("ccsdesc");
+    expect(environments(acm)).toContain("keywords");
+    unchanged(acm);
+  });
+
+  it("draws preamble and early declarations where \\maketitle prints them, locked", () => {
+    const body =
+      "\\title{T}\n\\author{A}\n\\begin{abstract}\nA.\n\\end{abstract}\n\\maketitle\nBody.";
+    bothEndings(body, (body) => {
+      const preamble = document(body, "acmart", "\\keywords{K1, K2}\n\\ccsdesc{Foo~Bar}");
+      expect(printedAt(preamble)).toEqual([
+        "documentCommand:ccsdesc:• Foo → Bar:false",
+        "documentCommand:keywords:K1, K2:false",
+      ]);
+      unchanged(preamble);
+    });
+    // Declared before the abstract: drawn nothing there, printed after it.
+    const early = document(
+      "\\title{T}\n\\author{A}\n\\keywords{K}\n\\begin{abstract}\nA.\n\\end{abstract}\n\\maketitle",
+      "acmart",
+    );
+    expect(environments(early)).toContain("unprinted");
+    expect(printedAt(early)).toEqual(["documentCommand:keywords:K:false"]);
+    unchanged(early);
+    // With the title declared in the preamble, the lines follow the title block's authors.
+    const titled = document(
+      "\\maketitle\nBody.",
+      "acmart",
+      "\\title{T}\n\\author{A}\n\\keywords{K}",
+    );
+    expect(printedAt(titled)).toEqual(["title:keywords:K:false"]);
+    expect(title(titled).attrs?.author).toBe("A");
+  });
+});

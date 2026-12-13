@@ -4637,3 +4637,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-keywords textarea:focus {
   outline: none;
 }
+.scient-latex-title-preview > .scient-latex-keywords {
+  justify-self: stretch;
+  text-align: start;
+}
+.scient-latex-title-preview > .scient-latex-keywords textarea {
+  text-align: start;
+}
