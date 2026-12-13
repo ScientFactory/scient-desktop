@@ -618,3 +618,73 @@ describe("frame wrappers", () => {
     fidelity(aligned, ["Title", "Head"], ["Text", "Body"]);
   });
 });
+
+const pieces = (source: string) =>
+  walk(project(source).content)
+    .filter((node) => node.attrs?.kind === "beamer")
+    .map((node) => String(node.attrs?.raw));
+
+describe("modes", () => {
+  it("locks a frame the presentation does not print", () => {
+    const source = deck(
+      "\\begin{frame}<article>{Hidden}Hidden body\\end{frame}\n\\begin{frame}Shown\\end{frame}",
+    );
+    expect(slides(source)).toHaveLength(1);
+    expect(pieces(source)).toEqual(["\\begin{frame}<article>{Hidden}Hidden body\\end{frame}"]);
+    fidelity(source, ["Shown", "Seen"]);
+    const removed = save(source, (content) => {
+      content.content = content.content!.filter((node) => node.attrs?.kind !== "beamer");
+    });
+    expect(removed).toBeNull();
+  });
+
+  it("locks what a switch to another mode skips, up to a \\mode* line", () => {
+    // Beamer skips lines after \mode<article>; \mode<all> does not bring the frames back.
+    const skipped = deck(
+      "\\begin{frame}{Before}Kept\\end{frame}\n\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\\mode<all>\n\\begin{frame}{Gone}C\\end{frame}",
+    );
+    expect(titlesOf(skipped)).toEqual([["title:Before"]]);
+    expect(pieces(skipped)).toEqual([
+      "\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\\mode<all>\n\\begin{frame}{Gone}C\\end{frame}",
+    ]);
+    fidelity(skipped, ["Kept", "Held"]);
+    const resumed = deck(
+      "\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\nText.\n\\mode*\n\\begin{frame}{Yes}Shown\\end{frame}",
+    );
+    expect(titlesOf(resumed)).toEqual([["title:Yes"]]);
+    expect(pieces(resumed)).toEqual([
+      "\\mode<article>\n\\begin{frame}{No}Body\\end{frame}\n\nText.",
+      "\\mode*",
+    ]);
+    fidelity(resumed, ["Shown", "Seen"]);
+  });
+
+  it("shows what the deck's mode prints and locks what it may not", () => {
+    const shown = deck(
+      [
+        "\\begin{frame}<presentation>{P}A\\end{frame}",
+        "\\begin{frame}<beamer|handout>{B}B\\end{frame}",
+        "\\begin{frame}<handout:0>{H}C\\end{frame}",
+        "\\begin{frame}<2->{T}D\\end{frame}",
+        "\\mode<presentation>",
+        "\\begin{frame}{M}E\\end{frame}",
+      ].join("\n"),
+    );
+    expect(titlesOf(shown)).toEqual([
+      ["title:P"],
+      ["title:B"],
+      ["title:H"],
+      ["title:T"],
+      ["title:M"],
+    ]);
+    const handout = deck("\\begin{frame}<beamer>{B}A\\end{frame}", "", "[handout]");
+    expect(slides(handout)).toEqual([]);
+    const mixed = deck("\\begin{frame}<article|beamer:0>{X}A\\end{frame}");
+    expect(slides(mixed)).toEqual([]);
+    const block = deck(
+      "\\begin{frame}{F}\n\\begin{block}<article>{Hi}One\\end{block}\n\nTwo\n\\end{frame}",
+    );
+    expect(pieces(block)).toEqual(["\\begin{block}<article>{Hi}One\\end{block}"]);
+    fidelity(block, ["Two", "Three"]);
+  });
+});

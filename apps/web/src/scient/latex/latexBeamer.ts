@@ -57,6 +57,8 @@ export interface LatexBeamerSetup {
   readonly poster: boolean;
   /** Frames start at the top unless they say otherwise (class option `t`). */
   readonly top: boolean;
+  /** The mode TeX prints: `beamer`, `handout` or `trans` for the class, `article` otherwise. */
+  readonly mode: string;
   /** `frame` and plain wrappers around it. */
   readonly frames: ReadonlyMap<string, LatexFrameWrapper | null>;
   readonly titlePage: LatexBeamerTitlePage;
@@ -215,6 +217,72 @@ function overlaySpecification(source: string, at: number): number | null {
   return match ? at + match[0].length : null;
 }
 
+const MODES: Readonly<Record<string, readonly string[]>> = {
+  beamer: ["beamer"],
+  second: ["second"],
+  handout: ["handout"],
+  trans: ["trans"],
+  presentation: ["beamer", "second", "handout", "trans"],
+  article: ["article"],
+  all: ["beamer", "second", "handout", "trans", "article"],
+};
+
+/** Whether content with the overlay specification `spec` prints in `mode`, or unknown. */
+export function latexOverlayModeVisibility(
+  spec: string,
+  mode: string,
+): "shown" | "hidden" | "unknown" {
+  let bare = 0,
+    prefixed = 0,
+    shown = false,
+    hidden = false;
+  for (const part of spec.slice(1, -1).split("|")) {
+    const match = /^\s*([A-Za-z]+)(?:\s*:([^]*))?$/u.exec(part);
+    const modes = match ? MODES[match[1]!] : undefined;
+    if (!match || !modes) {
+      // A plain specification shows the content on some slide, unless it names none.
+      if (part.trim() === "0") hidden = true;
+      else shown = true;
+      continue;
+    }
+    const here = modes.includes(mode);
+    if (match[2] === undefined) {
+      bare++;
+      shown ||= here;
+    } else {
+      prefixed++;
+      if (here && match[2].trim() === "0") hidden = true;
+      else if (here) shown = true;
+    }
+  }
+  if ((bare && prefixed) || (shown && hidden)) return "unknown";
+  if (shown) return "shown";
+  // Only other modes' specifications leave this mode's content in place.
+  return hidden || bare ? "hidden" : "shown";
+}
+
+/** Whether every overlay specification in `head` prints in the deck's mode. */
+function shownInMode(head: string, beamer: LatexBeamerSetup): boolean {
+  return [...head.matchAll(/<[^<>{}\r\n]*>/gu)].every(
+    ([spec]) => latexOverlayModeVisibility(spec, beamer.mode) === "shown",
+  );
+}
+
+/**
+ * The end of a `\mode<…>` switch to a mode TeX does not print here, or null. Beamer then skips
+ * source line by line; a later `\mode<presentation>` or `\mode<all>` does not reliably bring
+ * frames back, so the range runs to a `\mode*` line or the end.
+ */
+function hiddenModeEnd(source: string, at: number, beamer: LatexBeamerSetup): number | null {
+  if (!beamer.enabled || !/^\\mode(?![A-Za-z@*])/u.test(source.slice(at, at + 6))) return null;
+  const next = skipSpaces(source, at + 5);
+  const spec = overlaySpecification(source, next);
+  if (spec === null || source[skipSpaces(source, spec)] === "{") return null;
+  if (latexOverlayModeVisibility(source.slice(next, spec), beamer.mode) === "shown") return null;
+  const resume = /\n[\t ]*\\mode\*/u.exec(maskLatexSource(source.slice(spec), { literals: true }));
+  return resume ? spec + resume.index + resume[0].length - "\\mode*".length : source.length;
+}
+
 /** Every definition that can give an environment a meaning: the name it defines, at its offset. */
 const ENVIRONMENT_DEFINITIONS =
   /\\(?:(?:re)?newenvironment|(?:New|Renew|Declare|Provide)DocumentEnvironment|(?:re)?newcommand|providecommand|(?:New|Renew|Declare|Provide)DocumentCommand|def|gdef|edef|xdef|let)(?![A-Za-z@])\*?\s*/gu;
@@ -343,6 +411,13 @@ export function latexBeamerSetup(
     aspect,
     poster: poster !== null,
     top: classOptions.includes("t"),
+    mode: !beamerClass
+      ? "article"
+      : classOptions.includes("handout")
+        ? "handout"
+        : classOptions.includes("trans")
+          ? "trans"
+          : "beamer",
     frames,
     titlePage,
     statements: new Set(
@@ -1001,7 +1076,11 @@ export function parseLatexBeamerBlock(
   hooks: LatexBeamerHooks,
 ): JSONContent | null {
   if (depth >= 32) return null;
+  // What the deck's mode does not print, or might not, stays exact locked source.
+  if (hiddenModeEnd(source, 0, beamer) !== null) return lockedPiece(source, "setup");
   const shape = container(source, beamer);
+  const head = shape && source.slice(0, Math.min(...shape.slots.map((slot) => slot.from)));
+  if (head && !shownInMode(maskLatexSource(head), beamer)) return lockedPiece(source, "setup");
   return shape ? project(source, shape, hooks) : beamerPiece(source, depth, beamer);
 }
 
@@ -1246,6 +1325,8 @@ export function latexBeamerBlockEnd(
   at: number,
   beamer: LatexBeamerSetup,
 ): number | null {
+  const hidden = hiddenModeEnd(source, at, beamer);
+  if (hidden !== null) return hidden;
   const command = /^\\(frame|note)(?![A-Za-z@])/u.exec(source.slice(at, at + 8));
   if (!command || !beamerCommand(command[1]!, beamer)) return null;
   let cursor = at + command[0].length;
