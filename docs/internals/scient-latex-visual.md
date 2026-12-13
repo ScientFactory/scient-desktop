@@ -522,6 +522,7 @@ record important exceptions; no row means arbitrary package support.
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Prose, headings, inline styles              | Native editable text and supported marks.                                                                                                                  | Narrow token edits; supported heading/style commands. Custom formatting/macros can fall back to source.                                                             |
 | Lists and description lists                 | Supported nested lists and literal numbering options.                                                                                                      | Bullet/numbered conversion, removal, supported description terms and item controls; rich/nested conversions can be refused.                                         |
+| Exam questions and solutions                | Numbered questions, parts and choices with class labels and points; solutions as labelled boxes.                                                           | Item text, Enter for a new item, nested parts. Half points, titled questions and changed formats stay locked pieces.                                                |
 | Math                                        | Passive MathLive markup until activated; locked formulas render the same.                                                                                  | Structured input, placement, brackets, matrices, cases, symbols and bounded source edits; protected numbering restricts structure. Locked formulas are Source-only. |
 | Tables                                      | Supported ordinary, stretch, spanned and longtable projections.                                                                                            | Inline cell content and bounded source-owned structure/styles. Generated/imported grids have stricter operations.                                                   |
 | Figures and images                          | Supported image/boxed/subfigure layout.                                                                                                                    | Image selection/import, captions and owned properties; unsupported structural artwork remains source-owned.                                                         |
@@ -617,6 +618,36 @@ The item's sourceMeta also carries `itemSource` (the label's bytes):
 conversion, indent or outdent, and a split copy of a labelled item is refused.
 `itemLabel` takes part in node signatures, so a reorder of items with equal text
 is saved. List continuation counts only unlabelled items.
+
+Exam documents (`latexExamLists.ts`) read `questions`, `parts`, `subparts`,
+`subsubparts`, `choices`, `oneparchoices`, `checkboxes` and `oneparcheckboxes` as
+ordered lists when the class is `exam`, a local class that loads it, or a class
+named for exams that Visual cannot read (then with no labels and points as
+written). Each list carries `latexExamList` (label style, prefix and suffix from
+the class defaults or a literal `\questionlabel`/`\thepartno` redefinition, and
+whether answers print); each item carries `latexExamItem` (points as the class
+prints them unless the preamble changes the format, and the correct choice).
+Questions number on across lists through a CSS counter. An item opening with a
+formula or box gets an empty first line that writes nothing. Item bytes are
+retained like ordinary list items; Enter writes a new `\question`, `\part`, …
+with no points, and moving an item with points, a title or a correct marker into
+another list is refused. Exam lists are never converted to other lists.
+`\question[2 \half]`, `\item[…]`, a bracket after a comment or blank line keep
+the list as source; `\uplevel`, `\fullwidth`, `\fillin`, point tables and other
+class commands are locked inline pieces by their argument grammar.
+
+Counter commands in a numbered list (`latexListCounters.ts`) number the items
+after them: `\setcounter`, `\addtocounter`, `\stepcounter` and
+`\refstepcounter` on the list's own counter (`enumi`…`enumiv` by enumerate
+depth, or the exam list's counter) in the setup before the first item
+(`latexListLead`, which keeps their bytes and draws the spacing) or anywhere in
+an item's body, nested lists included. The next numbered item gets
+`latexCounterStep`, an inline `counter-set` or `counter-increment`;
+`\item[label]` passes the change on. A deeper level's counter changes nothing:
+TeX resets it when that list opens. A value that is not a plain integer leaves
+the list's numbers out (`latexListNumbers: "unknown"`), never guessed. Steps are
+presentation and take no part in node signatures. A list with steps is not
+converted.
 
 Supported inline styles include bold, italic/emphasis, typewriter, small capitals,
 underline, roman/sans families and bounded standard font/size declarations.
@@ -1068,9 +1099,7 @@ which body edits never change. The `\end` line is protected source too. The body
 is projected recursively and patched through `patchEnvironmentContainer`, so
 edits are narrow and only inside the body. The container is refused, leaving exact source
 for that environment only, for: names owned by other adapters (lists, Beamer,
-statements, floats, math, literal and drawing environments), exam's question and
-choice lists, and any name containing `solution` or `answer`, whose body a class
-may replace with lines or a box or leave out; a body with
+statements, floats, math, literal and drawing environments, and exam's lists); a body with
 top-level `&`, `^`, `_`, `#`, a row ending (`\\`, `\cr`), a stray `\end`,
 unbalanced braces or explicit groups, a conditional (any `\if…`, `\fi`) that could
 hide the real `\end`, or commands that change how TeX reads characters and lines
@@ -1082,8 +1111,21 @@ editable block. Definitions with options before the name (`\newtcblisting[…]`)
 and `\Newassociation`, whose first name is the document's environment, are read
 at their real name positions.
 
+Solutions are containers marked `solution`: exam's `solution`, `solutionorbox`,
+`solutionorlines`, `solutionordottedlines` and `solutionorgrid` (with their
+space argument kept exact), and `answer`, `answers`, `solution`, `solutions`,
+`sol`, `soln` and `ans`, declared by a package, a plain definition or not at
+all. The box is muted
+(`hidden`) when the class options or a later `\printanswers`/`\noprintanswers`
+say answers are not printed, or when the name is set aside for another place
+(`\excludecomment`, `\Newassociation`). Their bodies edit like any container.
+
 Block-level switches (`latexBlockSwitches.ts`) are runs of known declarations,
-skips and spacing commands with their exact argument count. A run at block level
+skips, spacing and counter commands with their exact argument count. Inside a
+paragraph, counter commands are inline source pieces. A counter changed anywhere
+in the body other than a list's own leaves contents numbers out after it, and a
+section, equation, figure or table counter stepped in the body leaves those
+numbers out. A run at block level
 becomes a `latexRichPreview` of kind `switch` that serializes its raw source.
 Commands that print nothing (`\linenumbers`, `\FloatBarrier`, break hints,
 `\selectlanguage`, `\hypersetup`, `\nocite`, `\definecolor`, `\pdfbookmark`,
