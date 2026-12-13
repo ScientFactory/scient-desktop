@@ -1575,7 +1575,8 @@ function parseDescriptionPreview(source: string): JSONContent | null {
   const bodyFrom = opening[0].length;
   const body = source.slice(bodyFrom, ending);
   const item = /\\item\s*\[([^\]]*)\]/gu;
-  const matches = [...body.matchAll(item)];
+  // A commented-out \item is part of the previous item's source, never an item.
+  const matches = [...latexWithoutComments(body).matchAll(item)];
   if (matches.length === 0 || matches.length > 100) return null;
   if (latexWithoutComments(body.slice(0, matches[0]!.index)).trim()) return null;
   let editable = true;
@@ -1584,14 +1585,15 @@ function parseDescriptionPreview(source: string): JSONContent | null {
     const itemTo = index + 1 < matches.length ? matches[index + 1]!.index! : body.length;
     const raw = body.slice(itemFrom, itemTo);
     const labelStart = match[0].indexOf("[") + 1;
-    const label = editableTableCell(match[1]!, labelStart);
+    const labelSource = raw.slice(labelStart, labelStart + match[1]!.length);
+    const label = editableTableCell(labelSource, labelStart);
     const bodyStart = match[0].length;
     const itemBody = editableTableCell(raw.slice(bodyStart), bodyStart);
     if (!label || !itemBody) editable = false;
     return {
       id: `description-${index}`,
       raw,
-      label: label?.display ?? exactMetadataSource(match[1]!),
+      label: label?.display ?? exactMetadataSource(labelSource),
       body: itemBody?.display ?? exactMetadataSource(raw.slice(bodyStart)),
       labelFrom: label?.from ?? 0,
       labelTo: label?.to ?? 0,
@@ -1654,6 +1656,8 @@ function hiddenAuthor(source: string): string {
 
 /** Decode editable metadata without treating escaped percent signs as comments. */
 export function metadataText(value: string): string | null {
+  // Plain text cannot carry a comment back to its source.
+  if (hasLatexComment(value)) return null;
   const nodes = parseInline(value);
   if (
     !nodes ||
@@ -2356,6 +2360,35 @@ function trimSourceRange(source: string, from: number, to: number): [number, num
   return [from, to];
 }
 
+/**
+ * Comments at a field's edges stay outside its editable range, so editing the
+ * field leaves them in place. A comment inside the range is rejected by the
+ * field's content check: a one-line field cannot hold it.
+ */
+function trimFieldComments(source: string, from: number, to: number): [number, number] {
+  [from, to] = trimSourceRange(source, from, to);
+  if (!source.includes("%")) return [from, to];
+  const comments = latexCommentRanges(source);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const comment of comments) {
+      if (comment.from === from && from < source.length) {
+        from = comment.to;
+        to = Math.max(from, to);
+      } else if (comment.from > from && comment.from < to && comment.to >= to) {
+        to = comment.from;
+      } else continue;
+      [from, to] = trimSourceRange(source, from, to);
+      changed = true;
+    }
+  }
+  return [from, to];
+}
+
+function hasLatexComment(source: string): boolean {
+  return source.includes("%") && latexCommentRanges(source).length > 0;
+}
+
 function latexTableMathCell(source: string) {
   if (!(source.startsWith("$") || source.startsWith("\\("))) return null;
   const nodes = parseInline(source);
@@ -2384,6 +2417,8 @@ function latexTableCellIsMath(
 }
 
 export function latexTableInlineContent(source: string): JSONContent[] | null {
+  // The nested field drops comments when it writes its content back.
+  if (hasLatexComment(source)) return null;
   const content = parseInline(source);
   return content?.every((node) =>
     ["text", "latexInlineMath", "latexInlineCommand"].includes(node.type ?? ""),
@@ -2401,14 +2436,14 @@ function editableTableCell(
   offset: number,
   allowMath = false,
 ): EditableTableCell | null {
-  let [from, to] = trimSourceRange(source, 0, source.length);
+  let [from, to] = trimFieldComments(source, 0, source.length);
   // Retain whitespace after a rule when the first cell is empty. Trimming the
   // right edge before consuming it puts the insertion point inside the TeX
   // control word: typing "a" would turn \hline into \hlinea.
   const prefix = TABLE_RULE_PREFIX.exec(source.slice(from));
   if (prefix) {
     const start = from + prefix[0].length;
-    [from, to] = trimSourceRange(source, start, Math.max(start, to));
+    [from, to] = trimFieldComments(source, start, Math.max(start, to));
   }
   const suffix = TABLE_RULE_SUFFIX.exec(source.slice(from, to));
   if (suffix) [from, to] = trimSourceRange(source, from, from + suffix.index);
@@ -6389,6 +6424,18 @@ function updateTitleMetadata(
     typeof node.attrs?.date !== "string" ||
     typeof node.attrs?.dateEnabled !== "boolean" ||
     !["default", "today", "explicit", "hidden"].includes(String(node.attrs?.dateMode))
+  )
+    return null;
+  // A locked declaration holds source the field cannot show, such as a comment.
+  const locked = previous.attrs?.sourceMeta ?? {};
+  if (
+    (locked.titleEditable === false && node.attrs.title !== previous.attrs?.title) ||
+    (locked.authorEditable === false &&
+      (node.attrs.author !== previous.attrs?.author ||
+        node.attrs.authorEnabled !== previous.attrs?.authorEnabled)) ||
+    (locked.dateEditable === false &&
+      (node.attrs.date !== previous.attrs?.date ||
+        node.attrs.dateMode !== previous.attrs?.dateMode))
   )
     return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";

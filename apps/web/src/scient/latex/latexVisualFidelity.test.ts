@@ -1,0 +1,196 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import {
+  applyLatexVisualDocumentChange,
+  latexInlineCommandSource,
+  latexTableInlineContent,
+  projectLatexVisualDocument,
+  serializeLatexVisualBlock,
+} from "./latexVisualDocument";
+
+// An accepted Visual edit changes only the bytes the person changed. Where a
+// field cannot guarantee that, it opens locked instead.
+
+const r = String.raw;
+const document = (body: string, preamble = "") =>
+  `\\documentclass{article}\n${preamble ? `${preamble}\n` : ""}\\begin{document}\n${body}\n\\end{document}`;
+
+function nodes(node: JSONContent): JSONContent[] {
+  return [node, ...(node.content ?? []).flatMap(nodes)];
+}
+
+/** Applies `action` to the first block and returns the accepted source, or null when refused. */
+function edit(source: string, action: (block: JSONContent, doc: JSONContent) => void) {
+  const projection = projectLatexVisualDocument(source);
+  const doc = structuredClone(projection.content);
+  // A no-change save is byte-identical.
+  expect(applyLatexVisualDocumentChange(source, projection, structuredClone(doc))?.source).toBe(
+    source,
+  );
+  action(doc.content![0]!, doc);
+  const change = applyLatexVisualDocumentChange(source, projection, doc);
+  if (change) expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
+  return change?.source ?? null;
+}
+
+function firstBlock(source: string): JSONContent {
+  return projectLatexVisualDocument(source).content.content![0]!;
+}
+
+/** Locked: exact source, or a preview whose fields are not editable. */
+function locked(block: JSONContent): boolean {
+  return block.type === "latexRawBlock" || block.attrs?.editable === false;
+}
+
+/** What a nested rich field writes back after `update` changes its first text run. */
+function fieldValue(source: string, update: (text: string) => string): string {
+  const content = latexTableInlineContent(source);
+  if (!content) throw new Error(`not an inline field: ${source}`);
+  const paragraph = structuredClone({ type: "paragraph", content });
+  const run = nodes(paragraph).find((node) => node.text !== undefined)!;
+  run.text = update(run.text!);
+  return serializeLatexVisualBlock(paragraph)!;
+}
+
+describe("comments inside nested fields", () => {
+  it("never treats a commented-out description item as an item", () => {
+    const body = r`\begin{description}
+\item[A] Beta
+% \item[Fake] hidden
+\item[B] Next
+\end{description}`;
+    const source = document(body);
+    const block = firstBlock(source);
+    expect(block.attrs?.items.map((item: { label: string }) => item.label)).toEqual(["A", "B"]);
+    expect(block.attrs?.editable).toBe(true);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.items[0].body += "X";
+      }),
+    ).toBe(document(body.replace("Beta", "BetaX")));
+    expect(
+      edit(source, (node) => {
+        node.attrs!.items[1].body += "X";
+      }),
+    ).toBe(document(body.replace("Next", "NextX")));
+  });
+
+  it("keeps a comment before the first description item in place", () => {
+    const body =
+      "\\begin{description}\n% \\item[Old] outdated\n\\item[New] latest\n\\end{description}";
+    const source = document(body);
+    expect(firstBlock(source).attrs?.items).toEqual([{ label: "New", body: "latest" }]);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.items[0].body += "X";
+      }),
+    ).toBe(document(body.replace("latest", "latestX")));
+  });
+
+  it("locks a description whose item text contains a comment", () => {
+    const source = document(
+      "\\begin{description}\n\\item[A] Beta % note\nnext\n\\end{description}",
+    );
+    expect(locked(firstBlock(source))).toBe(true);
+  });
+
+  it("locks a table whose cell continues after a comment", () => {
+    for (const cell of [
+      "Beta% note\nnext $x$",
+      "Beta% note\n\\textbf{next}",
+      "Beta% note\nnext% note2\nmore",
+    ]) {
+      const source = document(`\\begin{tabular}{ll}${cell} & B\\\\\\end{tabular}`);
+      expect(locked(firstBlock(source))).toBe(true);
+    }
+  });
+
+  it("keeps a comment after a row break with its row and edits the next row's cell", () => {
+    for (const ending of ["\n", "\r\n"]) {
+      const body = `\\begin{tabular}{ll}${ending}A & B\\\\ % keep${ending}C & D\\\\${ending}\\end{tabular}`;
+      const source = document(body);
+      const block = firstBlock(source);
+      expect(block.attrs?.editable).toBe(true);
+      expect(block.attrs?.rows).toEqual([
+        ["A", "B"],
+        ["C", "D"],
+      ]);
+      expect(
+        edit(source, (node) => {
+          node.attrs!.rows[1][0] = fieldValue(node.attrs!.rows[1][0], (text) => `${text}X`);
+        }),
+      ).toBe(document(body.replace("C &", "CX &")));
+    }
+  });
+
+  it("keeps a comment at the end of a cell outside the edited text", () => {
+    const body = "\\begin{tabular}{ll}\nA & B % note\n\\\\\nC & D\\\\\n\\end{tabular}";
+    const source = document(body);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.rows[0][1] = fieldValue(node.attrs!.rows[0][1], (text) => `${text}X`);
+      }),
+    ).toBe(document(body.replace("B %", "BX %")));
+  });
+
+  it("treats an escaped percent sign as cell text", () => {
+    const body = "\\begin{tabular}{ll}\n50\\% & B\\\\\n\\end{tabular}";
+    const source = document(body);
+    expect(firstBlock(source).attrs?.editable).toBe(true);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.rows[0][1] = fieldValue(node.attrs!.rows[0][1], (text) => `${text}X`);
+      }),
+    ).toBe(document(body.replace("B\\\\", "BX\\\\")));
+  });
+
+  it("locks a title, author or date that contains a comment", () => {
+    for (const key of ["title", "author", "date"]) {
+      const preamble = `\\title{Title}\n\\author{Author}\n\\date{Date}`.replace(
+        `{${key[0]!.toUpperCase()}${key.slice(1)}}`,
+        "{Alpha% secret\nBeta}",
+      );
+      const source = document("\\maketitle", preamble);
+      expect(firstBlock(source).attrs?.sourceMeta[`${key}Editable`]).toBe(false);
+      const changed = edit(source, (node) => {
+        node.attrs![key] += "X";
+      });
+      expect(changed === null || changed.includes("Alpha% secret\nBeta")).toBe(true);
+    }
+  });
+
+  it("locks a figure or table caption that contains a comment", () => {
+    const figure = document(
+      "\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{Beta% SECRET\nnext}\n\\end{figure}",
+      "\\usepackage{graphicx}",
+    );
+    const table = document(
+      "\\begin{table}\n\\caption{Beta% SECRET\nnext}\n\\begin{tabular}{ll}A & B\\\\\n\\end{tabular}\n\\end{table}",
+    );
+    for (const source of [figure, table]) {
+      const changed = edit(source, (node) => {
+        node.attrs!.caption += "X";
+      });
+      expect(changed === null || changed.includes("Beta% SECRET\nnext")).toBe(true);
+    }
+  });
+
+  it("locks a footnote whose text contains a comment", () => {
+    const source = document("Note\\footnote{Beta% keep\nnext}.");
+    const footnote = nodes(firstBlock(source)).find((node) => node.attrs?.name === "footnote");
+    expect(footnote).toBeDefined();
+    expect(latexTableInlineContent(String(footnote!.attrs!.argument))).toBeNull();
+  });
+
+  it("still edits a footnote without comments in place", () => {
+    const source = document("Note\\footnote{Beta one}.");
+    expect(
+      edit(source, (block) => {
+        const attrs = nodes(block).find((node) => node.attrs?.name === "footnote")!.attrs!;
+        attrs.argument = fieldValue(attrs.argument, (text) => `${text}X`);
+        attrs.raw = latexInlineCommandSource("footnote", attrs.argument, "", attrs.raw);
+      }),
+    ).toBe(document("Note\\footnote{Beta oneX}."));
+  });
+});
