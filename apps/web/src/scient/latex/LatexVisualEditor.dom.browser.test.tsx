@@ -1094,6 +1094,24 @@ describe("writing editor source transactions", () => {
     await advance();
     expect(current).toContain("Next");
   });
+  it("keeps a table caption's short title and label when its text is deleted", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: the reference would lose its label.
+    const table = (caption: string) =>
+      `\\begin{table}\n\\caption[Short]{${caption}}\\label{t}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\end{table}\n\nSee \\ref{t}.`;
+    await mount(_fixture, table("A"));
+    await selectBlock(_fixture, "latexRichPreview");
+    await setField(
+      _fixture.container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Table caption"]',
+      )!,
+      "",
+    );
+    expect(current).toBe(tex(table("")));
+  });
   it("retains rapid edits in different table cells", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

@@ -4473,13 +4473,9 @@ function LatexRichPreviewView({
             rows={1}
             disabled={!editorEditable}
             value={caption}
-            onValueChange={(nextCaption) => {
-              updateAttributes({
-                caption: nextCaption,
-                captionRemoved: nextCaption === "",
-                ...(nextCaption === "" ? { label: "" } : {}),
-              });
-            }}
+            // Clearing the text keeps the command, its short caption and label; removing the
+            // caption is a separate action.
+            onValueChange={(nextCaption) => updateAttributes({ caption: nextCaption })}
           />
         ) : (
           caption
