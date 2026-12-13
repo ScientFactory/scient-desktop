@@ -463,13 +463,13 @@ import {
 import { useLatexPinchZoom } from "./useLatexPinchZoom";
 import { isLatexSmallPiece } from "./latexLockedPieces";
 import { latexUrlAddressFits } from "./latexUrlAddress";
+import { latexListLabelStyle } from "./latexListLabels";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
 import {
   CSS_PIXELS_PER_INCH,
   TEX_POINTS_PER_INCH,
-  latexStandardListLabels,
   latexVisualFontMetrics,
 } from "./latexVisualLayout";
 import "katex/dist/katex-swap.min.css";
@@ -10349,7 +10349,6 @@ function LatexVisualEditorReady(
     />
   );
   const layout = latexVisualLayoutProfile(mathSetupSource);
-  const listLabels = latexStandardListLabels(mathSetupSource);
   const titlePage = useEditorState({
     editor,
     selector: ({ editor: current }) =>
@@ -10462,6 +10461,7 @@ function LatexVisualEditorReady(
     "--scient-latex-link-frame": documentLinks.linkFrame,
     "--scient-latex-url-frame": documentLinks.urlFrame,
     "--scient-latex-citation-frame": documentLinks.citationFrame,
+    ...latexListLabelStyle(mathSetupSource),
     ...Object.fromEntries(
       Object.entries(latexVisualFontMetrics(layout.baseFontPt)).flatMap(
         ([name, [size, baseline]]) => [
@@ -12401,8 +12401,6 @@ function LatexVisualEditorReady(
                                       }
                                       data-indent-after-heading={layout.indentAfterHeading}
                                       data-document-class={layout.documentClass}
-                                      data-standard-itemize={listLabels.itemize || undefined}
-                                      data-standard-enumerate={listLabels.enumerate || undefined}
                                       data-title-page={titlePage || undefined}
                                       onDragOver={(event) => {
                                         if (!event.dataTransfer.types.includes("Files")) return;

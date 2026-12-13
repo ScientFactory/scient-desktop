@@ -127,3 +127,29 @@ describe("a right-to-left document language sets the page's direction", () => {
     },
   );
 });
+
+describe("nested list labels are the ones the PDF prints", () => {
+  const nested =
+    "\\begin{enumerate}\n\\item One.\n\\begin{enumerate}\n\\item Two.\n\\end{enumerate}\n\\end{enumerate}";
+  it.each([
+    ["", "counter(list-item, lower-alpha)"],
+    [HEBREW, "counter(list-item, hebrew)"],
+    [
+      "\\usepackage{enumitem}\n\\setlist[enumerate,2]{label={\\arabic*)}}\n",
+      'counter(list-item) ") "',
+    ],
+  ])("%j", async (preamble, marker) => {
+    await using stack = new AsyncDisposableStack();
+    const source = doc(nested, preamble);
+    const { container } = await mount(stack, source);
+    const inner = await vi.waitFor(() => {
+      const found = container.querySelector<HTMLElement>(
+        ".scient-latex-visual-document ol ol > li",
+      );
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(getComputedStyle(inner, "::marker").content).toContain(marker);
+    expect(latest).toBe(source);
+  });
+});

@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { updateLatexDocumentSettingsSource } from "./latexDocumentSettingsSource";
 import { documentLayoutSettings } from "./latexDocumentLayoutSettings";
-import { latexStandardListLabels, latexVisualLayoutProfile } from "./latexVisualLayout";
+import { latexVisualLayoutProfile } from "./latexVisualLayout";
 
 const source = String.raw`% Keep this comment.
 \documentclass[11pt,a4paper]{article}
@@ -115,18 +115,4 @@ it("keeps font options and refuses an incompatible engine or invalid combined ch
   expect(
     updateLatexDocumentSettingsSource(source, { columns: 2, paragraphIndent: "\\custom" }),
   ).toBeNull();
-});
-
-it.each([
-  ["", true, true],
-  ["% \\renewcommand{\\labelitemii}{x}", true, true],
-  ["\\renewcommand{\\labelitemii}{$\\star$}", false, true],
-  ["\\renewcommand{\\theenumii}{\\arabic{enumii}}", true, false],
-  ["\\usepackage{enumitem}\\setlist[enumerate,2]{label=\\arabic*)}", true, false],
-  ["\\usepackage{enumitem}\\setlist[2]{label=*}", false, false],
-  ["\\usepackage{enumitem}\\setlist[itemize]{leftmargin=*}", true, true],
-])("nested lists keep the standard labels for %j", (preamble, itemize, enumerate) => {
-  expect(
-    latexStandardListLabels(`\\documentclass{article}\n${preamble}\n\\begin{document}\n`),
-  ).toEqual({ itemize, enumerate });
 });

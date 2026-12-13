@@ -276,11 +276,7 @@ const nestedLists = `\\begin{itemize}
 
 function markers(container: HTMLElement) {
   return [...container.querySelectorAll<HTMLElement>(".scient-latex-visual-document li")].map(
-    (item) => {
-      const list = item.parentElement!;
-      const content = getComputedStyle(item, "::marker").content;
-      return list.tagName === "UL" ? getComputedStyle(list).listStyleType : content;
-    },
+    (item) => getComputedStyle(item, "::marker").content,
   );
 }
 
@@ -305,8 +301,11 @@ it.each([
       expect(shown[6]).toContain("lower-roman");
       expect(shown[7]).toContain("upper-alpha");
     } else {
-      expect(shown.slice(1, 4)).toEqual(["disc", "disc", "disc"]);
-      expect(shown.slice(5).join(" ")).not.toMatch(/alpha|roman/u);
+      // A redefined label command is drawn as its source; enumitem's label as it prints.
+      expect(shown[1]).toBe('"\\\\labelitemii "');
+      expect(shown[2]).toMatch(/^"∗/u);
+      expect(shown[5]).toBe('counter(list-item) ") "');
+      expect(shown[6]).toContain("lower-roman");
     }
   },
 );
