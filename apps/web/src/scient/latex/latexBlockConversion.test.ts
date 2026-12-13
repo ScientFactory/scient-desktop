@@ -148,6 +148,16 @@ describe("LaTeX paragraphs from a heading or quote", () => {
     );
   });
 
+  it("keeps a comment at either end of the quote with the paragraph lifted from that end", () => {
+    // The review's probe: the comment opens the quote, before A.
+    expect(unwrap("\\begin{quote}\n% keep\nA\n\nB\n\\end{quote}", { first: 0, last: 1 })).toBe(
+      tex("% keep\nA\n\n\\begin{quote}\nB\n\\end{quote}"),
+    );
+    expect(unwrap("\\begin{quote}\nA\n\nB\n% keep\n\\end{quote}", { first: 1, last: 2 })).toBe(
+      tex("\\begin{quote}\nA\n\\end{quote}\n\nB\n% keep"),
+    );
+  });
+
   it("refuses when a label, a short title or the following prose would change", () => {
     // The review's probe: the reference would lose its label.
     expect(unwrap("\\section[Short]{Alpha}\\label{sec:a}\n\nSee \\ref{sec:a}.")).toBeNull();

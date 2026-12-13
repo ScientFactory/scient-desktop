@@ -376,7 +376,11 @@ export function latexBlockUnwrapEdit(
         ...(first > 0
           ? [`${text.slice(0, opening[0].length + parts[first - 1]!.to)}${eol}\\end{quote}`]
           : []),
-        body.slice(parts[first]!.from, parts[last - 1]!.to),
+        // Lifted from an end of the quote, the paragraphs keep its leading or trailing comments.
+        body.slice(
+          first > 0 ? parts[first]!.from : 0,
+          last < count ? parts[last - 1]!.to : body.length,
+        ),
         ...(last < count
           ? [`\\begin{quote}${eol}${body.slice(parts[last]!.from)}${text.slice(closing.index)}`]
           : []),
