@@ -371,3 +371,45 @@ describe("abstract and keyword forms", () => {
     expect(title(document("\\maketitle", "article", "\\title{T}")).attrs?.dateMode).toBe("default");
   });
 });
+
+describe("the document's own commands", () => {
+  // A title-block name the document defines itself is its own command, not the class's.
+  it("never reads a name the document defines as a class line", () => {
+    for (const [name, preamble] of [
+      ["keywords", String.raw`\renewcommand{\keywords}[1]{\textbf{#1}}`],
+      ["keywords", String.raw`\def\keywords#1{\textbf{#1}}`],
+      ["email", String.raw`\providecommand\email[1]{#1}`],
+    ] as const) {
+      const source = document(
+        `\\title{T}\n\\maketitle\n\nA \\${name}{a} b.\n\n\\${name}{d}`,
+        "amsart",
+        preamble,
+      );
+      const lines = blocks(source).map(
+        (block) => block.attrs?.environment ?? block.attrs?.kind ?? block.type,
+      );
+      // Not cut at the name, and never drawn as the class's line; the preamble rules decide.
+      expect(lines.slice(0, 2), preamble).toEqual(["title", "maketitle"]);
+      expect(lines, preamble).toHaveLength(4);
+      expect(lines, preamble).not.toContain(name);
+      const projection = projectLatexVisualDocument(source);
+      expect(
+        applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+      ).toEqual([]);
+    }
+    // The class's own line is still read where the document does not define it.
+    const source = document("\\title{T}\n\\maketitle\n\n\\keywords{d}", "amsart");
+    expect(blocks(source).map((block) => block.attrs?.environment)).toContain("keywords");
+  });
+
+  it("keeps a preamble line of a name the document defines out of the title block", () => {
+    const source = document(
+      "\\maketitle",
+      "amsart",
+      "\\title{T}\n\\newcommand{\\email}[1]{#1}\n\\email{x@y.org}",
+    );
+    expect(JSON.stringify(title(source).attrs?.frontMatter ?? [])).not.toContain("x@y.org");
+    const declared = document("\\maketitle", "amsart", "\\title{T}\n\\email{x@y.org}");
+    expect(JSON.stringify(title(declared).attrs?.frontMatter ?? [])).toContain("x@y.org");
+  });
+});

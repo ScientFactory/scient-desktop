@@ -1,3 +1,4 @@
+import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import { latexSourceArgument } from "./latexSourceSyntax";
 
 /** Literal document controls. Ranges always refer to the original source. */
@@ -114,6 +115,7 @@ export function latexTitleDeclarations(source: string) {
 export function latexTitleDeclarationList(source: string) {
   const all: NonNullable<ReturnType<typeof latexDocumentCommand>>[] = [];
   const declarations = new Map<string, NonNullable<ReturnType<typeof latexDocumentCommand>>>();
+  const own = latexDocumentOwnNames(source);
   let depth = 0;
   for (let at = 0; at < source.length; at++) {
     if (source[at] === "%") {
@@ -124,7 +126,7 @@ export function latexTitleDeclarationList(source: string) {
     else if (source[at] === "}") depth--;
     else if (source[at] === "\\") {
       if (depth === 0 && /^\\maketitle\b/u.test(source.slice(at))) break;
-      const command = depth === 0 ? latexDocumentCommand(source, at) : null;
+      const command = depth === 0 ? latexClassCommand(latexDocumentCommand(source, at), own) : null;
       if (command && TITLE_BLOCK_COMMANDS.has(command.name)) {
         if (["title", "author", "date"].includes(command.name))
           declarations.set(command.name, command);

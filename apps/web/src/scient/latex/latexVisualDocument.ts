@@ -5,6 +5,7 @@ import {
   prepareLatexParagraphDirectionSetup,
 } from "./latexParagraphDirectionSetup";
 import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
+import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
 import {
   latexSourceArgument,
   latexSourceCommands,
@@ -2562,6 +2563,13 @@ function findDelimiter(source: string, delimiter: string, from: number): number 
   return -1;
 }
 
+/** Names the document defines itself, in the preamble, this body or an outer body. */
+function documentOwnNames(body: string, setup?: LatexVisualSetup): ReadonlySet<string> {
+  const preamble = latexDocumentOwnNames(setup?.math.packages.preamble ?? "");
+  const outer = setup?.opaque?.commands;
+  return new Set([...preamble, ...latexDocumentOwnNames(body), ...(outer?.keys() ?? [])]);
+}
+
 function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): number {
   if (body[from] === "%") {
     const end = body.indexOf("\n", from);
@@ -2599,8 +2607,11 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       body.slice(from),
     );
   if (standalone) return from + standalone[0].length;
-  const documentCommand =
-    latexDocumentCommand(body, from) ?? (setup?.letter ? latexLetterCommand(body, from) : null);
+  const own = documentOwnNames(body, setup);
+  const documentCommand = latexClassCommand(
+    latexDocumentCommand(body, from) ?? (setup?.letter ? latexLetterCommand(body, from) : null),
+    own,
+  );
   if (documentCommand) return documentCommand.end;
   const bibliography =
     /^\\(?:bibliography\s*\{[^{}]+\}|printbibliography(?![A-Za-z@])(?![\t ]*\[))/u.exec(
@@ -2664,8 +2675,8 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       if (
         (body[index] === "\\" &&
           Object.keys(latexContentDeclarations(body.slice(index)).style).length > 0) ||
-        latexDocumentCommand(body, index) ||
-        (setup?.letter && latexLetterCommand(body, index)) ||
+        latexClassCommand(latexDocumentCommand(body, index), own) ||
+        (setup?.letter && latexClassCommand(latexLetterCommand(body, index), own)) ||
         /^\\(?:listoffigures|listoftables|bibliography|printbibliography)\b/u.test(
           body.slice(index),
         )
@@ -3245,7 +3256,10 @@ function parseDocumentFrontMatter(
         editable: true,
       },
     };
-  const command = latexDocumentCommand(source.trim());
+  const command = latexClassCommand(
+    latexDocumentCommand(source.trim()),
+    latexDocumentOwnNames(documentSource),
+  );
   if (command && command.end === source.trim().length) {
     const keywords = command.name === "keywords" ? metadataText(command.value) : null;
     return {
