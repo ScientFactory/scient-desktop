@@ -135,6 +135,42 @@ describe("enumerate package labels", () => {
   });
 });
 
+describe("Beamer lists", () => {
+  const deck = (body: string) =>
+    `\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}{Why}\n${body}\n\\end{frame}\n\\end{document}\n`;
+
+  it("draws a list revealed item by item and keeps its overlay option", () => {
+    for (const option of ["<+->", "<+-| alert@+>", "<2->"])
+      bothEndings(
+        `  \\begin{itemize}[${option}]\n    \\item Reads outnumber writes.\n    \\item<3-> Latency.\n  \\end{itemize}`,
+        (body) => {
+          const source = deck(body);
+          const all = projectLatexVisualDocument(source).content.content!.flatMap(nodes);
+          expect(
+            all.some((node) => node.type === "bulletList"),
+            option,
+          ).toBe(true);
+          expect(
+            all.some((node) => node.type === "latexRawBlock"),
+            option,
+          ).toBe(false);
+          expect(edit(source, append("Latency", "!"))).toBe(
+            deck(body.replace("Latency", "Latency!")),
+          );
+        },
+      );
+  });
+
+  it("refuses a numbering change to an overlay option", () => {
+    const source = deck("\\begin{enumerate}[<+->]\n\\item A.\n\\end{enumerate}");
+    expect(
+      edit(source, (doc) => {
+        nodes(doc).find((node) => node.type === "orderedList")!.attrs!.start = 2;
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("list setup before the first item", () => {
   it("draws the list and keeps the setup's bytes when an item changes", () => {
     for (const lead of [

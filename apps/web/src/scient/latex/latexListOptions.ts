@@ -32,14 +32,18 @@ function shortListLabel(source: string): string | null {
 
 /**
  * Recognize enumitem's ordinary numbering options without executing label
- * macros, or an `enumerate` package template. `short` marks the template,
- * which has no option syntax to change the numbering in.
+ * macros, an `enumerate` package template or Beamer's default overlay
+ * specification (`<+->`), which reveals items in turn and draws them all.
+ * `fixed` marks the latter two: they have no option syntax for numbering.
  */
 export function parseLatexListOptions(source: string) {
   const options = enumitemOptions(source);
-  if (options) return { ...options, short: false };
-  const label = shortListLabel(source);
-  return label === null ? null : { start: 1, resume: false, label, layout: {}, short: true };
+  if (options) return { ...options, fixed: false };
+  const overlay = /^\s*<[^<>{}\\%]*>\s*$/u.test(source);
+  const label = overlay ? null : shortListLabel(source);
+  return overlay || label !== null
+    ? { start: 1, resume: false, label, layout: {}, fixed: true }
+    : null;
 }
 
 function enumitemOptions(source: string) {
@@ -131,7 +135,7 @@ export function latexListOptionsSource(
   const parsed = parseLatexListOptions(original ?? "");
   if (!parsed) return null;
   if (parsed.start === start && parsed.resume === resume) return original ? `[${original}]` : "";
-  if (parsed.short) return null;
+  if (parsed.fixed) return null;
   const options = latexListOptionsWith(original ?? "", { start, resume, label: parsed.label });
   return options ? `[${options}]` : "";
 }
