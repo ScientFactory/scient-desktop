@@ -135,3 +135,84 @@ describe("maths inside statements", () => {
     );
   });
 });
+
+describe("a locked formula cannot change in place", () => {
+  const source = document(r`\begin{theorem}AB $\mathbbm{1}$ CD.\end{theorem}`);
+  const locked = (nodes: JSONContent[]) => nodes.find((node) => node.attrs?.locked === true)!;
+  const paragraph = (nodes: JSONContent[]) =>
+    nodes.find((node) => node.content?.some((child) => child.attrs?.locked === true))!;
+
+  it("refuses pasting another formula over it", () => {
+    expect(
+      edited(source, (nodes) => {
+        const owner = paragraph(nodes);
+        owner.content = owner.content!.map((child) =>
+          child.attrs?.locked === true
+            ? { type: "latexInlineMath", attrs: { tex: "z", wrapper: "dollar" } }
+            : child,
+        );
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses a wrapper change even when the formula keeps its lock", () => {
+    expect(
+      edited(source, (nodes) => {
+        locked(nodes).attrs!.wrapper = "paren";
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses turning a locked multline into align", () => {
+    const display = document(r`\begin{theorem}Text
+\begin{multline}\mathbbm{1}\\x\end{multline}
+\end{theorem}`);
+    expect(
+      edited(display, (nodes) => {
+        locked(nodes).attrs!.environment = "align";
+      }),
+    ).toBeNull();
+  });
+
+  it("allows deleting it alone or with the text around it", () => {
+    expect(
+      edited(source, (nodes) => {
+        // ProseMirror joins the text on both sides once the formula is gone.
+        paragraph(nodes).content = [{ type: "text", text: "AB  CD." }];
+      }),
+    ).toBe(source.replace(r`AB $\mathbbm{1}$ CD.`, "AB  CD."));
+    expect(
+      edited(source, (nodes) => {
+        paragraph(nodes).content = [{ type: "text", text: "Q CD." }];
+      }),
+    ).toBe(source.replace(r`AB $\mathbbm{1}$ CD.`, "Q CD."));
+  });
+});
+
+describe("a locked formula in a nested proof", () => {
+  const source = document(
+    r`\begin{theorem}Outside.\begin{proof}Inside $\mathbbm{1}$.\end{proof}\end{theorem}`,
+  );
+
+  it("leaves the prose at both levels editable", () => {
+    expect(projectLatexVisualDocument(source).rawBlocks).toBe(0);
+    expect(
+      edited(source, (nodes) => {
+        text(nodes, "Outside").text = "OutsideX.";
+      }),
+    ).toBe(source.replace("Outside.", "OutsideX."));
+    expect(
+      edited(source, (nodes) => {
+        text(nodes, "Inside").text = "InsideX ";
+      }),
+    ).toBe(source.replace("Inside $", "InsideX $"));
+  });
+
+  it("still refuses a change to the nested formula", () => {
+    expect(
+      edited(source, (nodes) => {
+        nodes.find((node) => node.attrs?.locked === true)!.attrs!.tex = r`\mathbbm{2}`;
+      }),
+    ).toBeNull();
+  });
+});

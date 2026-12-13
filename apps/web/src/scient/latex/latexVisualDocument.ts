@@ -4895,28 +4895,78 @@ function lockUnsupportedMath(nodes: JSONContent[], setup: LatexVisualSetup): JSO
     (node.type === "latexInlineMath" || node.type === "latexDisplayMath") &&
     !supportedScientificMath(node, setup)
       ? { ...node, attrs: { ...node.attrs, locked: true } }
-      : node.content
+      : node.content && node.type !== "latexScientific"
         ? { ...node, content: lockUnsupportedMath(node.content, setup) }
         : node,
   );
 }
 
-function lockedMathTex(nodes: readonly JSONContent[]): string[] {
-  return nodes.flatMap((node) =>
-    node.attrs?.locked === true
-      ? [String(node.attrs.tex ?? "")]
-      : lockedMathTex(node.content ?? []),
-  );
+interface StatementUnit {
+  readonly key: string;
+  readonly locked: boolean;
+  readonly math: boolean;
 }
 
-/** Locked formulas may be removed but never changed: each one left must match one in order. */
-function keepsLockedMath(before: readonly JSONContent[], after: readonly JSONContent[]): boolean {
-  const original = lockedMathTex(before);
-  let at = 0;
-  return lockedMathTex(after).every((tex) => {
-    while (at < original.length && original[at] !== tex) at++;
-    return at++ < original.length;
+/** The statement as a sequence: characters, atoms and container edges. Nested statements check their own. */
+function statementUnits(nodes: readonly JSONContent[]): StatementUnit[] {
+  return nodes.flatMap((node): StatementUnit[] => {
+    const { sourceId: _sourceId, ...attrs } = node.attrs ?? {};
+    const math = node.type === "latexInlineMath" || node.type === "latexDisplayMath";
+    if (node.type === "text")
+      return [...(node.text ?? "")].map((character) => ({
+        key: `${JSON.stringify(node.marks ?? [])}${character}`,
+        locked: false,
+        math: false,
+      }));
+    const key = JSON.stringify([node.type, attrs]);
+    if (!node.content || node.type === "latexScientific" || math)
+      return [
+        {
+          key: node.type === "latexScientific" ? JSON.stringify(node) : key,
+          locked: node.attrs?.locked === true,
+          math,
+        },
+      ];
+    return [
+      { key: `<${key}`, locked: false, math: false },
+      ...statementUnits(node.content),
+      { key: `>${node.type}`, locked: false, math: false },
+    ];
   });
+}
+
+/**
+ * Locked formulas may be removed but never changed. `before` is the statement as projected, so
+ * the check does not rely on flags the edit carries: a locked formula outside the edited stretch
+ * is identical by construction; inside it, each must survive unchanged or be deleted. Putting
+ * other maths in its place (a paste, a wrapper or environment change) is a change, not a deletion.
+ */
+function keepsLockedMath(before: readonly JSONContent[], after: readonly JSONContent[]): boolean {
+  const old = statementUnits(before);
+  const next = statementUnits(after);
+  let prefix = 0;
+  while (prefix < old.length && prefix < next.length && old[prefix]!.key === next[prefix]!.key)
+    prefix++;
+  let suffix = 0;
+  while (
+    suffix < old.length - prefix &&
+    suffix < next.length - prefix &&
+    old.at(-1 - suffix)!.key === next.at(-1 - suffix)!.key
+  )
+    suffix++;
+  const removed = old.slice(prefix, old.length - suffix);
+  const added = next.slice(prefix, next.length - suffix);
+  const locked = removed.filter((unit) => unit.locked);
+  if (!locked.length) return true;
+  let at = 0;
+  const kept = new Set<StatementUnit>();
+  const lost = locked.filter((unit) => {
+    while (at < added.length && added[at]!.key !== unit.key) at++;
+    if (at >= added.length) return true;
+    kept.add(added[at++]!);
+    return false;
+  });
+  return !lost.length || !added.some((unit) => unit.math && !kept.has(unit));
 }
 
 /** The statement body as its own projection gives it, before formulas are locked. */
@@ -4926,7 +4976,9 @@ function withoutMathLocks(nodes: readonly JSONContent[]): JSONContent[] {
       const { locked: _locked, ...attrs } = node.attrs;
       return { ...node, attrs };
     }
-    return node.content ? { ...node, content: withoutMathLocks(node.content) } : node;
+    return node.content && node.type !== "latexScientific"
+      ? { ...node, content: withoutMathLocks(node.content) }
+      : node;
   });
 }
 
