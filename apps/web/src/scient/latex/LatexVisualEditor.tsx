@@ -10670,21 +10670,15 @@ function LatexVisualEditorReady(
           ? (latexPagedKey.getState(current.state)?.plan?.pages ?? latexPageCount(current.state))
           : 0,
     }) ?? 0;
-  // A new build's markers can move pages without changing their count.
-  const pageBuild =
-    useEditorState({
-      editor,
-      selector: ({ editor: current }) =>
-        current ? (latexPagedKey.getState(current.state)?.revision ?? null) : null,
-    }) ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the visible page from scroll position against the editor DOM until unmount
   useEffect(() => {
     const scroll = visualScroll.current;
-    if (!scroll || !editor || pageCount === 0 || pageBuild === null) return;
+    if (!scroll || !editor || pageCount === 0) return;
     let frame = 0;
+    let pageBuild = latexPagedKey.getState(editor.state)?.revision ?? null;
     const update = () => {
       frame = 0;
-      if (editor.isDestroyed) return;
+      if (editor.isDestroyed || pageBuild === null) return;
       const box = scroll.getBoundingClientRect();
       const paper = editor.view.dom.getBoundingClientRect();
       const hit = editor.view.posAtCoords({
@@ -10710,13 +10704,24 @@ function LatexVisualEditorReady(
     const scrolled = () => {
       if (!frame) frame = requestAnimationFrame(update);
     };
+    // A new build's markers can move pages without changing their count. The
+    // plan's revision changes as paragraphs are typed; following it here keeps
+    // typing from rendering the whole editor.
+    const rebuilt = () => {
+      const revision = latexPagedKey.getState(editor.state)?.revision ?? null;
+      if (revision === pageBuild) return;
+      pageBuild = revision;
+      scrolled();
+    };
     scroll.addEventListener("scroll", scrolled, { passive: true });
+    editor.on("transaction", rebuilt);
     update();
     return () => {
       scroll.removeEventListener("scroll", scrolled);
+      editor.off("transaction", rebuilt);
       cancelAnimationFrame(frame);
     };
-  }, [editor, pageCount, pageBuild]);
+  }, [editor, pageCount]);
 
   // The same character styles, in the same order, as the Markdown Formatting card. Bold, italic
   // and code also act inside math; the others apply to prose only.
