@@ -2704,11 +2704,7 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   if (minipages) return from + minipages.at(-1)!.to;
   const beamerEnd = setup ? latexBeamerBlockEnd(body, from, setup.beamer) : null;
   if (beamerEnd !== null) return beamerEnd;
-  // comment.sty ends the environment only at a line of its own, so the block runs to that line.
-  if (body.startsWith("\\begin{comment}", from)) {
-    const closing = /\n\\end\{comment\}[\t ]*(?=\r?\n|$)/u.exec(body.slice(from));
-    return closing ? from + closing.index + closing[0].length : body.length;
-  }
+  if (body.startsWith("\\begin{comment}", from)) return commentEnvironmentEnd(body, from, setup);
   if (body.startsWith("\\begin{", from)) return matchingEnvironmentEnd(body, from) ?? body.length;
   if (body.startsWith("\\[", from)) {
     const close = findDelimiter(body, "\\]", from + 2);
@@ -5392,15 +5388,35 @@ export function latexVisualScientificSource(environment: string): string | null 
 }
 
 /**
+ * Where a `comment` environment ends. comment.sty ends it only at a line of its own;
+ * verbatim.sty at the next `\\end{comment}` anywhere, which never comes later. With
+ * verbatim alone the earlier close is the real one; otherwise the line of its own is.
+ */
+function commentEnvironmentEnd(body: string, from: number, setup?: LatexVisualSetup): number {
+  const loaded = setup?.math.packages.loaded;
+  const closing =
+    loaded?.has("verbatim") && !loaded.has("comment")
+      ? /\\end\{comment\}/u.exec(body.slice(from))
+      : /\n\\end\{comment\}[\t ]*(?=\r?\n|$)/u.exec(body.slice(from));
+  return closing ? from + closing.index + closing[0].length : body.length;
+}
+
+/**
  * A `comment` environment (comment or verbatim package) prints nothing: a small protected
  * piece. One the preamble makes print, or defines itself, stays source.
  */
 function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONContent | null {
-  // Opening and closing on lines of their own, as comment.sty reads them.
-  if (!/^\\begin\{comment\}[\t ]*\r?\n(?:[^]*\n)?\\end\{comment\}[\t ]*$/u.test(source))
-    return null;
   const { loaded, preamble } = setup.math.packages;
   if (!loaded.has("comment") && !loaded.has("verbatim")) return null;
+  // Opening on a line of its own; the close on one too unless verbatim.sty alone reads it.
+  const closing = loaded.has("comment") ? "\\n" : "";
+  if (
+    !new RegExp(
+      `^\\\\begin\\{comment\\}[\\t ]*\\r?\\n(?:[^]*${closing})?\\\\end\\{comment\\}[\\t ]*$`,
+      "u",
+    ).test(source)
+  )
+    return null;
   if (
     /\\(?:includecomment|specialcomment|processcomment|(?:re)?newenvironment\s*\{comment\})/u.test(
       preamble,

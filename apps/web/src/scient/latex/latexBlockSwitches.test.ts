@@ -446,6 +446,29 @@ describe("commands that print nothing", () => {
     expect(withPackage("\\usepackage{comment}\\includecomment{comment}").rawBlocks).toBe(1);
   });
 
+  it("ends a verbatim.sty comment at its first close, indented or not", () => {
+    // The re-check's probe: with verbatim alone an indented close ends the environment,
+    // so "After." stays an editable paragraph instead of source to the end of the body.
+    const body = "\\begin{comment}\nignored\n  \\end{comment}\n\nAfter.";
+    const source = (packages: string) =>
+      `\\documentclass{article}\n${packages}\\begin{document}\n${body}\n\\end{document}\n`;
+    const verbatim = projectLatexVisualDocument(source("\\usepackage{verbatim}\n"));
+    expect(verbatim.content.content!.map((node) => node.attrs?.kind ?? node.type)).toEqual([
+      "switch",
+      "paragraph",
+    ]);
+    expect(verbatim.blocks.map((block) => block.source)).toEqual([
+      "\\begin{comment}\nignored\n  \\end{comment}",
+      "After.",
+    ]);
+    // With comment.sty loaded too, the indented line does not close it.
+    const both = projectLatexVisualDocument(
+      source("\\usepackage{verbatim}\n\\usepackage{comment}\n"),
+    );
+    expect(both.blocks).toHaveLength(1);
+    expect(both.rawBlocks).toBe(1);
+  });
+
   it("keeps a comment environment protected through its real end", () => {
     // The review's probe: comment.sty ends only at a line of its own, so "fake" and "Hidden"
     // never print; an earlier \\end{comment} with text after it must not expose them.
