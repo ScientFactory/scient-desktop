@@ -57,6 +57,7 @@ import {
 } from "./commands";
 import { scientMarkdownParser, scientMarkdownSchema } from "./schema";
 import { selectionMarkValue } from "./selectionMarkValue";
+import { popupTarget, setPopupTarget } from "./popupTarget";
 import { drawnPointsAt } from "../../writing/fontChoices";
 import {
   addImageUploadPlaceholder,
@@ -336,6 +337,20 @@ function placeholderAttributes(placeholder: string): Readonly<Record<string, str
   return { "aria-placeholder": placeholder, style: `--scient-markdown-placeholder: ${cssString}` };
 }
 
+/** Viewport box of the range's ends and the lines between them. */
+function rangeRect(view: EditorView, from: number, to: number): DOMRect {
+  const start = view.coordsAtPos(from);
+  const end = view.coordsAtPos(to);
+  const left = Math.min(start.left, end.left);
+  const top = Math.min(start.top, end.top);
+  return new DOMRect(
+    left,
+    top,
+    Math.max(start.right, end.right) - left,
+    Math.max(start.bottom, end.bottom) - top,
+  );
+}
+
 function accessibilityAttributes(
   mode: MarkdownDocumentMode,
   ariaLabel: string,
@@ -462,16 +477,30 @@ export class ScientMarkdownEditorView {
     const view = this.editorView;
     if (!view) return null;
     const { from, to } = view.state.selection;
-    const start = view.coordsAtPos(from);
-    const end = view.coordsAtPos(to);
-    const left = Math.min(start.left, end.left);
-    const top = Math.min(start.top, end.top);
-    return new DOMRect(
-      left,
-      top,
-      Math.max(start.right, end.right) - left,
-      Math.max(start.bottom, end.bottom) - top,
+    return rangeRect(view, from, to);
+  }
+
+  /**
+   * Starts or stops following the selection through edits to the document, for a popup opened at
+   * it. While it is followed, `popupTargetRect` measures where it has moved.
+   */
+  followPopupTarget(follow: boolean): void {
+    const view = this.editorView;
+    if (!view) return;
+    const { from, to } = view.state.selection;
+    view.dispatch(
+      setPopupTarget(view.state.tr, follow ? { from, to } : null)
+        .setMeta(scientMarkdownTransactionOriginKey, "system")
+        .setMeta("addToHistory", false),
     );
+  }
+
+  /** Viewport box of the followed text, or null once edits removed it or replaced the document. */
+  popupTargetRect(): DOMRect | null {
+    const view = this.editorView;
+    const target = view ? popupTarget(view.state) : null;
+    if (!view || target === null || target === "deleted") return null;
+    return rangeRect(view, target.from, target.to);
   }
 
   subscribe = (listener: () => void): (() => void) => {

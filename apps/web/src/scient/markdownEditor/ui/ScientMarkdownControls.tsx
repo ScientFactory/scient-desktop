@@ -55,6 +55,7 @@ import {
   useState,
   useSyncExternalStore,
   type FormEvent,
+  type RefObject,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -79,6 +80,7 @@ import {
 } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import type { MessageResolver } from "~/i18n/messages";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { WritingShortcutsDialog } from "../../keyboard/WritingShortcutsDialog";
 import { WritingCommandIcon } from "../../writing/commandIcons";
@@ -935,14 +937,15 @@ function LinkEditorPopup({
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const openedFromEditorRef = useRef(false);
-  const returnFocusRef = useRef<HTMLElement | true | false>(false);
+  const returnFocusRef = useRef(false);
 
   const closeToEditor = () => {
     controller.focus();
     returnFocusRef.current = false;
     handle.close();
   };
-  useCloseWhenCaretLeaves(controller, documentArea, open, closeToEditor);
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const caretAnchor = useCaretPopupAnchor(controller, documentArea, open, closeToEditor, popupRef);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -972,19 +975,20 @@ function LinkEditorPopup({
         if (details.reason === "outside-press" || details.reason === "focus-out") {
           returnFocusRef.current = false;
         } else if (details.reason === "escape-key") {
-          returnFocusRef.current = openedFromEditorRef.current
-            ? (controller.view?.dom ?? false)
-            : true;
+          // Back to the text without scrolling it, as the editor focuses itself.
+          if (openedFromEditorRef.current) controller.focus();
+          returnFocusRef.current = !openedFromEditorRef.current;
         } else if (details.reason === "trigger-press") {
           returnFocusRef.current = true;
         }
       }}
     >
-      {/* Whichever control opened it, the editor sits above or below the caret or the whole
-          selection, inside the document area: never over the text it links. */}
+      {/* Whichever control opened it, the editor sits at the caret or selection, inside the
+          document area. */}
       <PopoverPopup
+        ref={popupRef}
         align="center"
-        anchor={() => caretAnchor(controller)}
+        anchor={caretAnchor}
         collisionBoundary={documentArea ?? undefined}
         collisionAvoidance={{ fallbackAxisSide: "none" }}
         className="w-72 max-w-[min(calc(100vw-1rem),var(--available-width))]"
@@ -1473,8 +1477,13 @@ export function ScientMarkdownControls({
     () => controller.mathInput.getSnapshot().open,
     () => controller.mathInput.getSnapshot().open,
   );
-  useCloseWhenCaretLeaves(controller, documentArea, mathPaletteOpen && !mathButton, () =>
-    controller.mathInput.close(),
+  const mathPopupRef = useRef<HTMLDivElement | null>(null);
+  const mathCaretAnchor = useCaretPopupAnchor(
+    controller,
+    documentArea,
+    mathPaletteOpen && !mathButton,
+    () => controller.mathInput.close(),
+    mathPopupRef,
   );
   const findDocumentArea = (element: HTMLSpanElement | null) => {
     const area = element
@@ -1683,7 +1692,8 @@ export function ScientMarkdownControls({
       {snapshot.editable ? (
         <MathInputTools
           controller={controller.mathInput}
-          anchor={mathButton ?? (() => caretAnchor(controller))}
+          anchor={mathButton ?? mathCaretAnchor}
+          popupRef={mathPopupRef}
           atCaret={!mathButton}
           boundary={mathButton ? undefined : (documentArea ?? undefined)}
         />
@@ -1765,62 +1775,78 @@ function LibraryCitationMenu(props: {
   );
 }
 
-/**
- * A popup anchor that follows the caret or selection as the document scrolls. Popups centre on it,
- * so a caret at the right of a right-to-left line needs nothing more.
- */
-function caretAnchor(controller: ScientMarkdownEditorView) {
-  const dom = controller.view?.dom;
-  if (!dom) return null;
-  return {
-    contextElement: dom,
-    getBoundingClientRect: () => controller.caretRect() ?? dom.getBoundingClientRect(),
-  };
-}
+/** Popover's side offset and collision padding, with a little to spare. */
+const CARET_POPUP_GAP = 12;
+/** A taller popup, such as the maths palette, scrolls within any height down to this. */
+const CARET_POPUP_MIN_HEIGHT = 160;
 
 /**
- * Closes a popup opened at the caret, and hands focus back to the text, once the caret's lines
- * scroll out of the document area or the selection moves: it would otherwise sit, invisible or
- * over other text, still taking what is typed.
+ * A caret popup sits beside its text when it fits in the document area, else pinned inside the
+ * area at the nearest edge: never hidden or outside the panel while it holds focus. The text is
+ * followed through edits; the popup closes once they remove it.
  */
-function useCloseWhenCaretLeaves(
+function useCaretPopupAnchor(
   controller: ScientMarkdownEditorView,
   area: HTMLElement | null,
   open: boolean,
   close: () => void,
+  popupRef: RefObject<HTMLDivElement | null>,
 ) {
-  const closeOnce = useEffectEvent(close);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the editor's selection and the document's scrolling while a caret popup is open
-  useEffect(() => {
-    const opened = controller.view?.state.selection;
-    if (!open || !opened) return;
-    const check = () => {
-      const selection = controller.view?.state.selection;
-      const caret = controller.caretRect();
-      const bounds = area?.getBoundingClientRect();
-      const top = Math.max(bounds?.top ?? 0, 0);
-      const bottom = Math.min(bounds?.bottom ?? window.innerHeight, window.innerHeight);
-      if (
-        selection?.from !== opened.from ||
-        selection.to !== opened.to ||
-        !caret ||
-        caret.bottom <= top ||
-        caret.top >= bottom
-      ) {
-        stop();
-        closeOnce();
-      }
-    };
-    const unsubscribe = controller.subscribe(check);
-    window.addEventListener("scroll", check, true);
-    window.addEventListener("resize", check);
-    function stop() {
+  const [anchor, setAnchor] = useState<{
+    readonly contextElement: Element;
+    readonly getBoundingClientRect: () => DOMRect;
+  } | null>(null);
+  const closeRemoved = useEffectEvent(close);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the editor's document and the document area's size while a caret popup is open, placing it before paint
+  useLayoutEffect(() => {
+    const dom = controller.view?.dom;
+    if (!open || !dom) return;
+    controller.followPopupTarget(true);
+    // A new anchor object makes the positioner measure again.
+    const place = () =>
+      setAnchor({
+        contextElement: dom,
+        getBoundingClientRect: () => caretPopupRect(controller, area, popupRef.current),
+      });
+    place();
+    const unsubscribe = controller.subscribe(() => {
+      if (controller.popupTargetRect() === null) closeRemoved();
+      else place();
+    });
+    const stopObserving = area ? observeResize(area, place) : () => {};
+    return () => {
       unsubscribe();
-      window.removeEventListener("scroll", check, true);
-      window.removeEventListener("resize", check);
-    }
-    return stop;
-  }, [area, controller, open]);
+      stopObserving();
+      controller.followPopupTarget(false);
+    };
+  }, [area, controller, open, popupRef]);
+  return open ? (anchor ?? undefined) : undefined;
+}
+
+/** The box a caret popup is placed against; see `useCaretPopupAnchor`. */
+function caretPopupRect(
+  controller: ScientMarkdownEditorView,
+  area: HTMLElement | null,
+  popup: HTMLElement | null,
+): DOMRect {
+  const box = area?.getBoundingClientRect();
+  const top = Math.max(box?.top ?? 0, 0);
+  const bottom = Math.min(box?.bottom ?? window.innerHeight, window.innerHeight);
+  const left = Math.max(box?.left ?? 0, 0);
+  const right = Math.min(box?.right ?? window.innerWidth, window.innerWidth);
+  const target =
+    controller.popupTargetRect() ?? controller.caretRect() ?? new DOMRect(left, top, 0, 0);
+  const room =
+    Math.min(popup?.getBoundingClientRect().height ?? 0, CARET_POPUP_MIN_HEIGHT) + CARET_POPUP_GAP;
+  if (
+    target.top >= top &&
+    target.bottom <= bottom &&
+    (bottom - target.bottom >= room || target.top - top >= room)
+  )
+    return target;
+  // A line just inside the area: Popover would hide an anchor on or past its edge.
+  const x = Math.min(Math.max(target.left + target.width / 2, left + 1), right - 1);
+  return new DOMRect(x, target.top + target.bottom < top + bottom ? top + 1 : bottom - 1, 0, 0);
 }
 
 function measureSelectionToolbarAnchor(

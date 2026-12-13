@@ -1,9 +1,10 @@
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import "../../../index.css";
 import "../scient-markdown-editor.css";
 
 import { act, render } from "../../../../test/render";
 
+import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
@@ -146,6 +147,23 @@ async function mountDocumentPane(
   return { area, controller, view, caretAt };
 }
 
+/** Applies an edit from outside, as an agent's, through the editor's incremental update. */
+async function applyAgentEdit(
+  controller: ScientMarkdownEditorView,
+  edit: (source: string) => string,
+) {
+  const local = controller.session.session.draftSource;
+  const merged = reconcileMarkdown(local, local, edit(local));
+  expect(merged).not.toBeNull();
+  const apply = controller.prepareExternalUpdate({
+    ...merged!,
+    previousSource: local,
+    editVersion: controller.session.session.editVersion + 1,
+  });
+  expect(typeof apply).toBe("function");
+  await act(() => (apply as () => void)());
+}
+
 const popupOf = (selector: string) =>
   document.body.querySelector(selector)?.closest<HTMLElement>("[data-slot='popover-popup']");
 
@@ -209,54 +227,156 @@ describe("keyboard popups with the formatting row hidden", () => {
     await cancel();
   });
 
-  // Scrolled out of view, the popups turned transparent while their fields kept focus and took
-  // what was typed; after the selection moved they stayed over the old line. They close and hand
-  // focus back to the text, which stays where it was scrolled.
-  it("closes the link editor and math palette once the caret leaves or moves", async () => {
+  const caretTools = (controller: ScientMarkdownEditorView) => [
+    {
+      field: "input[aria-label='Link destination']",
+      open: () => controller.requestLinkEdit(),
+    },
+    {
+      field: "input[aria-label='Find a math symbol or command']",
+      open: () => controller.mathInput.execute("math.palette"),
+    },
+  ];
+  /** The field has focus, and its popup is drawn whole inside the document area and window. */
+  const shownWithFocus = (field: string, area: HTMLElement) =>
+    vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(field)!;
+      expect(document.activeElement).toBe(input);
+      const box = popupOf(field)!.getBoundingClientRect();
+      const bounds = area.getBoundingClientRect();
+      expect(box.height).toBeGreaterThan(0);
+      expect(box.top).toBeGreaterThanOrEqual(Math.max(bounds.top, 0) - 0.5);
+      expect(box.bottom).toBeLessThanOrEqual(Math.min(bounds.bottom, window.innerHeight) + 0.5);
+      expect(box.left).toBeGreaterThanOrEqual(bounds.left - 0.5);
+      expect(box.right).toBeLessThanOrEqual(bounds.right + 0.5);
+      const positioner = popupOf(field)!.closest<HTMLElement>("[data-slot='popover-positioner']")!;
+      expect(positioner.hasAttribute("data-anchor-hidden")).toBe(false);
+      expect(getComputedStyle(positioner).opacity).toBe("1");
+      return input;
+    });
+  const closeToText = async (field: string, view: { dom: HTMLElement }) => {
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => {
+      expect(popupOf(field)).toBeFalsy();
+      expect(view.dom.contains(document.activeElement)).toBe(true);
+    });
+  };
+
+  // An agent's edit above the caret closed both tools and sent the next keys into the document.
+  // The tools follow their text through the edit and keep the draft and the focus.
+  it("keeps the draft and focus when an edit lands above the caret", async () => {
     await using resources = new AsyncDisposableStack();
     const { area, controller, view, caretAt } = await mountDocumentPane(
       resources,
-      { width: 280, height: 580 },
-      `${manyParagraphs("A paragraph of plain notes")}\n\n${manyParagraphs("More notes")}`,
+      { width: 400, height: 580 },
+      manyParagraphs("A paragraph of plain notes"),
     );
     const starts: number[] = [];
     view.state.doc.forEach((_node, offset) => starts.push(offset + 1));
-    const tools = [
-      {
-        field: "input[aria-label='Link destination']",
-        open: () => controller.requestLinkEdit(),
-      },
-      {
-        field: "input[aria-label='Find a math symbol or command']",
-        open: () => controller.mathInput.execute("math.palette"),
-      },
-    ];
-    const opened = async (field: string, open: () => unknown) => {
+    for (const { field, open } of caretTools(controller)) {
+      await caretAt(starts[7]!);
+      await act(open);
+      await shownWithFocus(field, area);
+      await userEvent.keyboard("abc");
+      const target = controller.caretRect()!;
+
+      const extra = `Added above for ${field}.`;
+      await applyAgentEdit(controller, (local) => `${extra}\n\n${local}`);
+      expect(controller.session.session.draftSource.startsWith(extra)).toBe(true);
+      // The text it works on moved down by the inserted paragraph, and the tool with it.
+      expect(controller.caretRect()!.top).toBeGreaterThan(target.top);
+      const input = await shownWithFocus(field, area);
+      await userEvent.keyboard("xyz");
+      expect(input.value).toBe("abcxyz");
+      expect(controller.session.session.draftSource).not.toContain("xyz");
+      await closeToText(field, view);
+    }
+  });
+
+  // Once an edit removes the text a tool works on, the tool closes and the text has the focus.
+  it("closes the tools once an edit deletes their text", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { controller, view, caretAt } = await mountDocumentPane(
+      resources,
+      { width: 400, height: 580 },
+      manyParagraphs("A paragraph of plain notes"),
+    );
+    for (const { field, open } of caretTools(controller)) {
+      let at = 0;
+      view.state.doc.forEach((node, offset) => {
+        if (node.textContent === "A paragraph of plain notes 8.") at = offset + 5;
+      });
+      await caretAt(at);
       await act(open);
       await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
-    };
-    const closedToText = (field: string) =>
-      vi.waitFor(() => {
-        expect(popupOf(field), field).toBeFalsy();
+      await applyAgentEdit(controller, (local) =>
+        local.replace("A paragraph of plain notes 8.\n\n", ""),
+      );
+      await vi.waitFor(() => {
+        expect(popupOf(field)).toBeFalsy();
         expect(view.dom.contains(document.activeElement)).toBe(true);
       });
+      await act(() => controller.replaceUserSource(manyParagraphs("A paragraph of plain notes")));
+    }
+  });
 
-    for (const { field, open } of tools) {
+  // A selection taller than the panel put Cmd+K's field below the window, still taking keys.
+  it("keeps Cmd+K's field in the panel for a selection taller than it", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view } = await mountDocumentPane(
+      resources,
+      { width: 280, height: 580 },
+      `Intro\n\n${"A long run of plain notes that keeps going for many lines. ".repeat(48)}\n`,
+    );
+    const start = view.state.doc.child(0).nodeSize + 1;
+    const end = start + view.state.doc.child(1).content.size;
+    await act(() => {
+      view.dispatch(
+        view.state.tr.setSelection(TextSelection.create(view.state.doc, start + 10, end - 10)),
+      );
+      view.focus();
+      const selected = controller.caretRect()!;
+      const box = area.getBoundingClientRect();
+      area.scrollTop += (selected.top + selected.bottom) / 2 - (box.top + box.bottom) / 2;
+    });
+    const selected = controller.caretRect()!;
+    expect(selected.top).toBeLessThan(0);
+    expect(selected.bottom).toBeGreaterThan(window.innerHeight);
+    await act(() => controller.requestLinkEdit());
+    await shownWithFocus("input[aria-label='Link destination']", area);
+  });
+
+  // Shrinking the panel, or opening after a long scroll, left the field focused but transparent.
+  it("keeps the field visible when the panel shrinks or after a scroll", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view, caretAt } = await mountDocumentPane(
+      resources,
+      { width: 400, height: 580 },
+      manyParagraphs("A paragraph of plain notes"),
+    );
+    const starts: number[] = [];
+    view.state.doc.forEach((_node, offset) => starts.push(offset + 1));
+    for (const { field, open } of caretTools(controller)) {
+      area.style.height = "580px";
       await caretAt(starts[7]!);
-      await opened(field, open);
+      await act(open);
+      await shownWithFocus(field, area);
+      await act(() => {
+        area.style.height = "210px";
+      });
+      await shownWithFocus(field, area);
+      const scrolled = area.scrollTop;
+      await closeToText(field, view);
+      expect(area.scrollTop).toBe(scrolled);
+
+      area.style.height = "580px";
+      await caretAt(starts[7]!);
       await act(() => {
         area.scrollTop += 450;
       });
-      const scrolled = area.scrollTop;
-      await closedToText(field);
-      expect(area.scrollTop).toBe(scrolled);
-
-      await caretAt(starts[7]!);
-      await opened(field, open);
-      await act(() =>
-        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, starts[8]!))),
-      );
-      await closedToText(field);
+      await act(open);
+      await shownWithFocus(field, area);
+      await closeToText(field, view);
     }
   });
 

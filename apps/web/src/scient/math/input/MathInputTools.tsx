@@ -1,5 +1,12 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import { type ComponentProps, useId, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ComponentProps,
+  type Ref,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 import { matchingMathCommands, MATH_GROUP_LABELS } from "./catalog";
@@ -29,6 +36,7 @@ export function MathInputTools({
   anchor,
   atCaret = false,
   boundary,
+  popupRef,
 }: {
   readonly controller: MathInputController;
   readonly anchor?: ComponentProps<typeof PopoverPopup>["anchor"];
@@ -36,6 +44,8 @@ export function MathInputTools({
   readonly atCaret?: boolean;
   /** The area the palette stays inside, such as the document under the caret. */
   readonly boundary?: Element | undefined;
+  /** The palette's popup element, for an anchor that keeps room for it. */
+  readonly popupRef?: Ref<HTMLDivElement>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -107,6 +117,7 @@ export function MathInputTools({
       >
         {panel.open ? (
           <PopoverPopup
+            ref={popupRef}
             anchor={anchor ?? trigger}
             collisionBoundary={boundary}
             align={atCaret ? "center" : "start"}
