@@ -185,3 +185,18 @@ it("Escape cancels an open source box's draft from its field or from the text", 
     .element(page.getByRole("textbox", { name: "Block LaTeX source" }))
     .toHaveValue("\\nocite{*}");
 });
+
+it("copies a selected source box with its source as the HTML part's text too", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { editor } = await mount(stack, doc("Before.\n\n\\nocite{*} % all\n\nAfter."));
+  caretAfter(editor, "Before.");
+  await userEvent.keyboard("{ArrowDown}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  const transfer = new DataTransfer();
+  editor.view.dom.dispatchEvent(
+    new ClipboardEvent("copy", { clipboardData: transfer, bubbles: true, cancelable: true }),
+  );
+  expect(transfer.getData("text/plain")).toBe("\\nocite{*} % all");
+  const html = new DOMParser().parseFromString(transfer.getData("text/html"), "text/html");
+  expect(html.body.textContent).toBe("\\nocite{*} % all");
+});

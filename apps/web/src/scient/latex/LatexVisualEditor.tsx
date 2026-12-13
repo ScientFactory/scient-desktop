@@ -5207,8 +5207,9 @@ const LatexRawBlock = Node.create({
   parseHTML() {
     return [{ tag: "div[data-latex-raw]" }];
   },
-  renderHTML({ HTMLAttributes }) {
-    return ["div", { ...HTMLAttributes, "data-latex-raw": "" }];
+  // The source is also the element's text, so a copy pastes it where HTML is preferred.
+  renderHTML({ node, HTMLAttributes }) {
+    return ["div", { ...HTMLAttributes, "data-latex-raw": "" }, ["pre", String(node.attrs.raw)]];
   },
   addNodeView() {
     return ReactNodeViewRenderer(LatexRawBlockView);
