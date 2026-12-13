@@ -540,3 +540,44 @@ describe("citation forms", () => {
     ).toBe(document("Beta \\citep*[see][p. 2]{key,other}.", natbib));
   });
 });
+
+describe("enumitem spacing options", () => {
+  const enumitem = "\\usepackage{enumitem}";
+
+  it("opens lists with spacing options editable and keeps the options", () => {
+    for (const [environment, options] of [
+      ["enumerate", "[label=(\\alph*),nosep]"],
+      ["enumerate", "[nosep]"],
+      ["itemize", "[nosep]"],
+      ["itemize", "[noitemsep]"],
+      ["itemize", "[nolistsep]"],
+      ["itemize", "[topsep=2pt, itemsep=1pt,parsep=0pt]"],
+      ["enumerate", "[noitemsep,topsep=3pt,start=2]"],
+    ] as const) {
+      const body = `\\begin{${environment}}${options}\n\\item Alpha\n\\item Beta\n\\end{${environment}}`;
+      const source = document(body, enumitem);
+      expect(firstBlock(source).type).toBe(
+        environment === "itemize" ? "bulletList" : "orderedList",
+      );
+      expect(
+        edit(source, (list) => {
+          const run = nodes(list).find((node) => node.text === "Beta")!;
+          run.text = "BetaX";
+        }),
+      ).toBe(document(body.replace("Beta", "BetaX"), enumitem));
+    }
+  });
+
+  it("keeps spacing options when the numbering changes", () => {
+    const body = "\\begin{enumerate}[label=(\\alph*),nosep]\n\\item Alpha\n\\end{enumerate}";
+    const changed = edit(document(body, enumitem), (list) => {
+      list.attrs!.start = 3;
+    });
+    expect(changed).toBe(
+      document(
+        body.replace("[label=(\\alph*),nosep]", "[start=3,label=(\\alph*),nosep]"),
+        enumitem,
+      ),
+    );
+  });
+});

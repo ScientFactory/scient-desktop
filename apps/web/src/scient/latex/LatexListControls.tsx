@@ -6,7 +6,7 @@ import { MenuSeparator, MenuCheckboxItem } from "~/components/ui/menu";
 import { DockMenu, DockCommandItem } from "../writing/dockChrome";
 import { LatexFooterSubmenu, LatexRadioChoices } from "./LatexFooterSubmenu";
 import { LatexContextMenuForm } from "./LatexContextMenuForm";
-import { parseLatexListOptions } from "./latexListOptions";
+import { latexListOptionsWith, parseLatexListOptions } from "./latexListOptions";
 import { useLatexActionNotice } from "./latexObjectAuthoring";
 import { T, useGT } from "gt-react";
 
@@ -42,12 +42,11 @@ export function LatexListControls({ editor }: { editor: Editor }) {
       setError(gt`Use a positive start number.`);
       return;
     }
-    const options = [
-      next.resume ? "resume" : next.start !== 1 ? `start=${next.start}` : "",
-      next.label ? `label=${next.label}` : "",
-    ]
-      .filter(Boolean)
-      .join(",");
+    const options = latexListOptionsWith(String(current.attrs.latexListOptions ?? ""), {
+      start: next.start,
+      resume: next.resume,
+      label: next.label || null,
+    });
     editor.view.dispatch(
       editor.state.tr.setNodeMarkup(list.position, undefined, {
         ...current.attrs,
