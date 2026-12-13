@@ -1,3 +1,4 @@
+import { LATEX_LIST_COUNTERS } from "./latexListCounters";
 import { latexLayoutLength } from "./latexPageLayouts";
 
 const listCounters = {
@@ -262,15 +263,12 @@ const listLengths = new Set([
 ]);
 
 /**
- * Setup written before a list's first `\item`: list lengths and the item
- * counter. What it changes for the items that follow (their spacing, their
- * first number); null when it holds anything else. Its bytes stay as written.
+ * Setup written before a list's first `\item`: list lengths and list counter commands, which
+ * print nothing. The spacing it gives the items that follow; null when it holds anything else.
+ * Its bytes stay as written; the counter is read with the items (`latexListCounters.ts`).
  */
-export function latexListLead(
-  source: string,
-): { layout: Record<string, string>; counter: number | null } | null {
+export function latexListLead(source: string): { layout: Record<string, string> } | null {
   const layout: Record<string, string> = {};
-  let counter: number | null = null;
   const length = (name: string, value: string, assign: boolean) => {
     if (!listLengths.has(name) || !latexLayoutLength(value.replace(/^[-+]\s*/u, ""))) return false;
     // Only item spacing still applies once the list has started.
@@ -287,13 +285,16 @@ export function latexListLead(
       );
     const direct =
       /^\\([A-Za-z]+)\s*=?\s*([-+]?\s*(?:\d+(?:\.\d*)?|\.\d+)\s*[a-z]{2})(?![a-z])/u.exec(rest);
-    const count = /^\\setcounter\s*\{\s*enum(?:i{1,3}|iv)\s*\}\s*\{\s*(\d+)\s*\}/u.exec(rest);
+    const count =
+      /^\\(?:setcounter|addtocounter)\s*\{\s*([A-Za-z]+)\s*\}\s*\{(?:[^{}]|\{[^{}]*\})*\}|^\\(?:ref)?stepcounter\s*\{\s*([A-Za-z]+)\s*\}/u.exec(
+        rest,
+      );
     const match = space ?? set ?? direct ?? count;
     if (!match) return null;
     if (set && !length(set[2] ?? set[3]!, set[4]!, set[1] === "setlength")) return null;
     if (!set && direct && !length(direct[1]!, direct[2]!, true)) return null;
-    if (count) counter = Number(count[1]);
+    if (count && !LATEX_LIST_COUNTERS.has(count[1] ?? count[2]!)) return null;
     at += match[0].length;
   }
-  return { layout, counter };
+  return { layout };
 }

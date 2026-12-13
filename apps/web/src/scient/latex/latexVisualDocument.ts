@@ -129,6 +129,7 @@ import {
   latexExamItemCommand,
   latexExamItemMovesPlainly,
   latexExamItemOpening,
+  latexExamListCounter,
   latexExamListOpening,
   latexExamSetup,
   type LatexExamItem,
@@ -174,8 +175,16 @@ import {
   latexDocumentOverriddenNames,
   withLatexDocumentDefinitions,
   latexBlockSwitchNode,
+  latexDeclarationSwitchEnd,
   latexRedeclaredSwitchEnd,
 } from "./latexBlockSwitches";
+import {
+  latexCounterChange,
+  latexCounterChangeThen,
+  latexCounterStepStyle,
+  latexEnumerateCounter,
+  withinLatexEnumerate,
+} from "./latexListCounters";
 import {
   latexCommandHasSignature,
   latexCommandSignature,
@@ -2197,6 +2206,15 @@ function parseList(
   // Setup before the first item (spacing, the counter) keeps its bytes and is drawn.
   const lead = body.slice(0, matches[0]!.index);
   if (!latexListLead(lead)) return null;
+  // Counter commands before an item or in one number the items after them.
+  const counter = exam
+    ? latexExamListCounter(exam.kind)
+    : environment === "enumerate"
+      ? { name: latexEnumerateCounter() ?? "", css: "list-item" }
+      : null;
+  const leading = counter?.name ? latexCounterChange(lead, counter.name) : null;
+  let numbersKnown = leading !== "unknown";
+  let carried = leading === "unknown" ? null : leading;
   const items: JSONContent[] = [];
   const itemRanges: LatexListItemSource[] = [];
   for (let index = 0; index < matches.length; index++) {
@@ -2205,7 +2223,10 @@ function parseList(
     const [trimFrom, trimTo] = trimSourceRange(body, start, end);
     const item = body.slice(trimFrom, trimTo);
     sourceRanges?.push({ from: bodyFrom + trimFrom, to: bodyFrom + trimTo });
-    const projected = projectLatexVisualDocument(item, depth + 1, setup);
+    const projected =
+      environment === "enumerate"
+        ? withinLatexEnumerate(() => projectLatexVisualDocument(item, depth + 1, setup))
+        : projectLatexVisualDocument(item, depth + 1, setup);
     // An exam item keeps what Visual cannot draw locked in place, not its whole list raw. One
     // that opens with a formula or a box gets an empty first line, which writes nothing.
     const lead = !!exam && projected.blocks[0]?.node.type !== "paragraph";
@@ -2224,10 +2245,20 @@ function parseList(
     itemRanges.push(range);
     const label = matches[index]!.label;
     const examItem = matches[index]!.exam;
+    // `\item[label]` does not step the counter: a change waits for the next numbered item.
+    const step =
+      numbersKnown && carried && label === null
+        ? latexCounterStepStyle(carried, counter!.css)
+        : null;
+    if (step) carried = null;
+    const own = counter?.name ? latexCounterChange(item, counter.name) : null;
+    if (own === "unknown") numbersKnown = false;
+    else carried = latexCounterChangeThen(carried, own);
     items.push({
       type: "listItem",
       attrs: {
         ...(examItem ? { latexExamItem: examItem } : {}),
+        ...(step ? { latexCounterStep: step } : {}),
         sourceMeta: {
           from: range.from,
           // The item's authored bytes (marker, body, comments, line end) travel
@@ -2253,6 +2284,8 @@ function parseList(
       ...(options.start !== 1 ? { start: options.start } : {}),
       ...(optionRange ? { latexListOptions: optionRange.source } : {}),
       ...(withoutVisualComments(lead).trim() ? { latexListLead: lead } : {}),
+      // A counter value Visual cannot read leaves the list's numbers out.
+      ...(numbersKnown ? {} : { latexListNumbers: "unknown" }),
       ...(exam ? { latexExamList: setup.exam!.lists[exam.kind] } : {}),
     },
     content: items,
@@ -7480,7 +7513,7 @@ function projectWithSetup(
       continue;
     }
     if (!dynamicSyntax && changesFollowingSyntax(raw)) {
-      const leadingSwitch = latexBlockSwitchEnd(raw);
+      const leadingSwitch = latexDeclarationSwitchEnd(raw);
       if (leadingSwitch !== null && !changesFollowingSyntax(raw.slice(0, leadingSwitch))) {
         keepSwitch(leadingSwitch);
         continue;
@@ -7620,12 +7653,13 @@ function projectWithSetup(
   let appendix = false;
   const chapters =
     /\\documentclass(?:\[[^\]]*\])?\{(?:book|report|memoir|scrbook|scrreprt)\}/u.test(source);
-  // A counter changed in source Visual does not read makes every later number unknown.
+  // A counter changed in source Visual does not read makes every later number unknown. A
+  // list's own counters only number its items.
   let countersKnown = true;
   const numberedContents = blocks.flatMap((block) => {
     if (
-      (block.node.type === "latexRawBlock" &&
-        /\\(?:setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z])/u.test(
+      (!isLatexBodyDefinition(block.node) &&
+        /\\(?:setcounter|addtocounter|stepcounter|refstepcounter)(?![A-Za-z@])(?!\s*\{\s*(?:enumi{1,3}|enumiv|question|partno|subpart|subsubpart|choice|page)\s*\})/u.test(
           withoutVisualComments(block.source),
         )) ||
       (isLatexBodyDefinition(block.node) && latexChangesNumbering(block.source))
@@ -10226,6 +10260,9 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
       .filter(([key, value]) => {
         if (
           key === "sourceId" ||
+          // Numbers derived from counter commands are presentation, read again from the source.
+          key === "latexCounterStep" ||
+          key === "latexListNumbers" ||
           (["bulletList", "orderedList"].includes(node.type ?? "") && key === "sourceMeta") ||
           (node.type === "latexInlineCommand" && key === "raw") ||
           (node.type === "latexScientific" && (key === "raw" || key === "titleSource")) ||

@@ -224,15 +224,13 @@ describe("list setup before the first item", () => {
       );
   });
 
-  it("reads the spacing and counter the items use", () => {
+  it("reads the spacing the items use", () => {
     expect(latexListLead("\\setlength{\\itemsep}{2pt}\n\\setcounter{enumi}{6}")).toEqual({
       layout: { itemsep: "2pt" },
-      counter: 6,
     });
     // A negative or relative change keeps the class spacing in the drawing.
     expect(latexListLead("\\itemsep=-2pt\\addtolength{\\parsep}{1pt}")).toEqual({
       layout: {},
-      counter: null,
     });
   });
 

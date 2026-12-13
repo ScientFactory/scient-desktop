@@ -313,8 +313,9 @@ const types = (source: string) =>
   projectLatexVisualDocument(source).blocks.map((block) => block.node.type);
 
 describe("calls whose effect reaches past them", () => {
-  it("keeps a call that runs a counter change as source, and numbers nothing after it", () => {
-    // The review's probes: \pass and \mbox run \setcounter without a group.
+  it("keeps a call that runs a counter change exact, and numbers nothing after it", () => {
+    // The review's probes: \pass and \mbox run \setcounter without a group. The call is a
+    // locked piece of the paragraph.
     for (const call of [
       String.raw`\pass{\setcounter{section}{9}}`,
       String.raw`\mbox{\setcounter{section}{9}}`,
@@ -326,7 +327,7 @@ describe("calls whose effect reaches past them", () => {
 A ${call}.
 
 \section{Next}`);
-      expect(types(source)[2], call).toBe("latexRawBlock");
+      expect(types(source)[2], call).toBe("paragraph");
       expect(contents(source), call).toEqual([
         expect.objectContaining({ number: "", title: "Next" }),
       ]);

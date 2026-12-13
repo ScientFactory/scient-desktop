@@ -418,6 +418,7 @@ import { positionEquationNumbers } from "./mathEquationNumbers";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { latexExamItemAttributes, latexExamListAttributes } from "./latexExamLists";
+import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { mathFieldKeptInside, narrowMathFieldEdit } from "./latexMathFieldEdit";
@@ -597,6 +598,14 @@ const LatexSourceAttributes = Extension.create({
             renderHTML: (attributes: Record<string, unknown>) =>
               latexExamListAttributes(attributes.latexExamList),
           },
+          // Numbers a counter command makes unknown are left out.
+          latexListNumbers: {
+            default: null,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              attributes.latexListNumbers === "unknown"
+                ? { "data-latex-list-numbers": "unknown" }
+                : {},
+          },
         },
       },
       {
@@ -608,6 +617,13 @@ const LatexSourceAttributes = Extension.create({
             keepOnSplit: false,
             renderHTML: (attributes: Record<string, unknown>) =>
               latexExamItemAttributes(attributes.latexExamItem),
+          },
+          // A counter command before the item numbers it as TeX does.
+          latexCounterStep: {
+            default: null,
+            keepOnSplit: false,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              latexCounterStepAttributes(attributes.latexCounterStep),
           },
         },
       },
@@ -640,19 +656,17 @@ const LatexSourceAttributes = Extension.create({
               };
             },
           },
-          // Setup before the first item runs after the options: its spacing and counter win.
+          // Setup before the first item runs after the options: its spacing wins. Its counter
+          // commands number the first item (`latexCounterStep`).
           latexListLead: {
             default: null,
             renderHTML: (attributes: Record<string, unknown>) => {
               const lead = latexListLead(String(attributes.latexListLead ?? ""));
               if (!lead) return {};
               return {
-                style: [
-                  ...Object.entries(lead.layout).map(
-                    ([key, value]) => `--scient-latex-local-${key}: ${latexLayoutLength(value)}`,
-                  ),
-                  ...(lead.counter === null ? [] : [`counter-reset: list-item ${lead.counter}`]),
-                ].join("; "),
+                style: Object.entries(lead.layout)
+                  .map(([key, value]) => `--scient-latex-local-${key}: ${latexLayoutLength(value)}`)
+                  .join("; "),
               };
             },
           },

@@ -5,9 +5,17 @@ import { projectLatexVisualDocument, serializeLatexVisualBlock } from "./latexVi
 
 export type LatexListType = "bulletList" | "orderedList" | "description";
 
+function hasCounterSteps(node: ProseMirrorNode): boolean {
+  if (node.attrs.latexListNumbers) return true;
+  for (let index = 0; index < node.childCount; index++)
+    if (node.child(index).attrs.latexCounterStep) return true;
+  return false;
+}
+
 function listType(node: ProseMirrorNode): LatexListType | null {
-  // An exam list of questions, parts or choices is not converted to another kind of list.
-  if (node.attrs.latexExamList) return null;
+  // An exam list of questions, parts or choices is not converted to another kind of list, nor is
+  // one whose numbers counter commands change.
+  if (node.attrs.latexExamList || hasCounterSteps(node)) return null;
   if (node.type.name === "bulletList" || node.type.name === "orderedList") return node.type.name;
   return node.type.name === "latexRichPreview" && node.attrs.kind === "description"
     ? "description"

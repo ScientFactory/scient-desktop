@@ -320,6 +320,17 @@ function pointsText(value: string, command: string, exam: LatexExamSetup): strin
   return `(${points} ${name})`;
 }
 
+/**
+ * The counter an exam list numbers its items with, and the CSS counter its markers print:
+ * questions count on across lists, the other lists restart with each list.
+ */
+export function latexExamListCounter(kind: LatexExamListKind): { name: string; css: string } {
+  return {
+    name: RULES[kind].counter,
+    css: kind === "questions" ? "scient-latex-question" : "list-item",
+  };
+}
+
 /** The command a new item of an exam list gets, or null for any other list. */
 export function latexExamItemCommand(environment: string): string | null {
   return Object.hasOwn(RULES, environment)

@@ -1191,6 +1191,12 @@ tr[data-latex-longtable-band] {
 .scient-latex-visual-document ol[data-latex-exam-label="checkbox"] > li::marker {
   content: "\25EF  ";
 }
+/* A counter value Visual cannot read: the numbers are left out, never guessed. */
+.scient-latex-visual-document
+  ol[data-latex-list-numbers="unknown"]:not([data-latex-exam-label="checkbox"])
+  > li:not([data-latex-item-label])::marker {
+  content: "";
+}
 /* Choices printed in one paragraph run on, each label before its text. */
 .scient-latex-visual-document
   ol:is([data-latex-exam-list="oneparchoices"], [data-latex-exam-list="oneparcheckboxes"]) {

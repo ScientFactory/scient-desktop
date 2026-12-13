@@ -1,0 +1,205 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+
+const article = (body: string) =>
+  `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
+const exam = (body: string) =>
+  `\\documentclass{exam}\n\\begin{document}\n${body}\n\\end{document}\n`;
+
+const types = (source: string) =>
+  projectLatexVisualDocument(source).blocks.map((block) =>
+    block.node.type === "latexRichPreview" ? `switch:${block.source}` : block.node.type,
+  );
+
+const steps = (node: JSONContent): (string | null)[] =>
+  (node.type === "listItem"
+    ? [(node.attrs?.latexCounterStep as string | undefined) ?? null]
+    : []
+  ).concat((node.content ?? []).flatMap(steps));
+
+const inlinePieces = (node: JSONContent): string[] =>
+  node.type === "latexInlineCommand"
+    ? [String(node.attrs?.raw)]
+    : (node.content ?? []).flatMap(inlinePieces);
+
+function editText(content: JSONContent, from: string, to: string): JSONContent {
+  const next = structuredClone(content);
+  let done = false;
+  const visit = (node: JSONContent) => {
+    if (done) return;
+    if (node.type === "text" && node.text?.includes(from)) {
+      node.text = node.text.replace(from, to);
+      done = true;
+      return;
+    }
+    node.content?.forEach(visit);
+  };
+  visit(next);
+  if (!done) throw new Error(`no text ${from}`);
+  return next;
+}
+
+function expectNarrow(source: string, from: string, to: string) {
+  const projection = projectLatexVisualDocument(source);
+  expect(
+    applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.source,
+  ).toBe(source);
+  expect(
+    applyLatexVisualDocumentChange(source, projection, editText(projection.content, from, to))
+      ?.source,
+  ).toBe(source.replace(from, to));
+  return projection;
+}
+
+describe("counter commands between blocks", () => {
+  it("keeps a counter command as a small piece and the text around it editable", () => {
+    const source = article(
+      "\\section{A}\nText\n\n\\setcounter{section}{4}\n\n\\section{B}\nMore\n\n\\stepcounter{y}\nNext para\n\nText\n\\addtocounter{x}{3}\nMore text",
+    );
+    expect(types(source)).toEqual([
+      "heading",
+      "paragraph",
+      "switch:\\setcounter{section}{4}",
+      "heading",
+      "paragraph",
+      "switch:\\stepcounter{y}",
+      "paragraph",
+      "paragraph",
+    ]);
+    // Inside a paragraph the command is an inline piece.
+    const projection = expectNarrow(source, "Next para", "Next paragraph");
+    expect(inlinePieces(projection.content)).toEqual(["\\addtocounter{x}{3}"]);
+    expectNarrow(source, "More text", "More words");
+  });
+
+  it("shows no contents numbers after a counter Visual does not read", () => {
+    const contents = (source: string) =>
+      projectLatexVisualDocument(source).blocks.flatMap((block) =>
+        block.node.attrs?.kind === "toc"
+          ? (block.node.attrs.tocEntries as { number: string }[]).map((entry) => entry.number)
+          : [],
+      );
+    expect(
+      contents(
+        article("\\tableofcontents\n\n\\section{A}\n\n\\setcounter{section}{4}\n\n\\section{B}"),
+      ),
+    ).toEqual(["1", ""]);
+    // A list's counter numbers only its items.
+    expect(
+      contents(
+        article(
+          "\\tableofcontents\n\n\\section{A}\n\n\\begin{enumerate}\n\\setcounter{enumi}{3}\n\\item x\n\\end{enumerate}\n\n\\section{B}",
+        ),
+      ),
+    ).toEqual(["1", "2"]);
+  });
+});
+
+describe("counter commands in numbered lists", () => {
+  it("numbers an enumerate list that sets its counter before the first item", () => {
+    const source = article(
+      "Schemes\n\\begin{enumerate}\n\\setcounter{enumi}{25}\n\\item Schemes\n\\item Constructions\n\\end{enumerate}",
+    );
+    const projection = expectNarrow(source, "Constructions", "Constructions of Schemes");
+    expect(steps(projection.content)).toEqual(["counter-set: list-item 26", null]);
+  });
+
+  it("carries changes inside items to the next numbered item, level by level", () => {
+    const source = article(
+      [
+        "\\begin{enumerate}",
+        "\\item A",
+        "\\begin{enumerate}",
+        "\\setcounter{enumii}{3}",
+        "\\item B",
+        "\\end{enumerate}",
+        "\\addtocounter{enumi}{2}",
+        "\\item C",
+        "\\item[x] D \\stepcounter{enumi}",
+        "\\item E",
+        "\\item F",
+        "\\end{enumerate}",
+      ].join("\n"),
+    );
+    const projection = expectNarrow(source, "F", "Fine");
+    // A = 1, B = 4, C = 4, D is labelled, E = 6, F = 7.
+    expect(steps(projection.content)).toEqual([
+      null,
+      "counter-set: list-item 4",
+      "counter-increment: list-item 3",
+      null,
+      "counter-increment: list-item 2",
+      null,
+    ]);
+  });
+
+  it("opens a list whose numbers cannot be told with no numbers, never a guess", () => {
+    const numbers = (source: string) => projectLatexVisualDocument(source).content.content?.[0];
+    for (const lead of ["\\setcounter{enumi}{\\x}", "\\addtocounter{enumi}{\\value{x}}"]) {
+      const source = article(`\\begin{enumerate}\n${lead}\n\\item B\n\\item C\n\\end{enumerate}`);
+      const list = numbers(source)!;
+      expect(list.type, lead).toBe("orderedList");
+      expect(list.attrs?.latexListNumbers, lead).toBe("unknown");
+      expect(steps(list), lead).toEqual([null, null]);
+      expectNarrow(source, "C", "Cat");
+    }
+    const inItem = numbers(
+      article(
+        "\\begin{enumerate}\n\\item A\n\n\\addtocounter{enumi}{\\value{x}}\n\\item B\n\\end{enumerate}",
+      ),
+    )!;
+    expect(inItem.attrs?.latexListNumbers).toBe("unknown");
+    // Text before the first item is not setup.
+    expect(
+      types(
+        article("\\begin{enumerate}\n\\setcounter{enumi}{3} Intro\n\\item B\n\\end{enumerate}"),
+      ),
+    ).toEqual(["latexRawBlock"]);
+  });
+
+  it("leaves a list's numbers alone when a deeper level's counter changes", () => {
+    // TeX resets enumii when a nested list opens, so the top-level list counts on from 1.
+    const list = projectLatexVisualDocument(
+      article(
+        "\\begin{enumerate}\n\\setcounter{enumii}{6}\n\\item A\n\\item B \\setcounter{enumii}{2}\n\\item C\n\\end{enumerate}",
+      ),
+    ).content.content![0]!;
+    expect(list.attrs?.latexListNumbers).toBeUndefined();
+    expect(steps(list)).toEqual([null, null, null]);
+    // An outer list's counter set inside a nested list numbers the outer list.
+    const outer = projectLatexVisualDocument(
+      article(
+        "\\begin{enumerate}\n\\item A\n\\begin{enumerate}\n\\item B \\setcounter{enumi}{4}\n\\end{enumerate}\n\\item C\n\\end{enumerate}",
+      ),
+    ).content.content![0]!;
+    expect(steps(outer)).toEqual([null, null, "counter-set: list-item 5"]);
+  });
+
+  it("starts after enumitem's start option when setup sets the counter", () => {
+    const source = article(
+      "\\begin{enumerate}[start=3]\n\\setcounter{enumi}{3}\n\\item B\n\\end{enumerate}",
+    );
+    expect(steps(expectNarrow(source, "B", "Bee").content)).toEqual(["counter-set: list-item 4"]);
+  });
+
+  it("numbers exam questions after a counter change in their list", () => {
+    const source = exam(
+      "\\begin{questions}\n\\setcounter{question}{4}\n\\question One\n\\question Two \\addtocounter{question}{1}\n\\question Three\n\\end{questions}",
+    );
+    const projection = expectNarrow(source, "Three", "Three more");
+    expect(steps(projection.content)).toEqual([
+      "counter-set: scient-latex-question 5",
+      null,
+      "counter-increment: scient-latex-question 2",
+    ]);
+    const between = exam(
+      "\\begin{questions}\n\\question One\n\\end{questions}\n\n\\setcounter{question}{6}\n\n\\begin{questions}\n\\question Seven\n\\end{questions}",
+    );
+    expect(types(between)).toEqual([
+      "orderedList",
+      "switch:\\setcounter{question}{6}",
+      "orderedList",
+    ]);
+  });
+});

@@ -526,6 +526,21 @@ function equationReferences(
   let footnotesReliable =
     headingsReliable &&
     !/\\(?:renewcommand|def)\s*\{?\\thefootnote\b|\\(?:footnotemark|footnotetext)\b/u.test(clean);
+  // A counter stepped in the body moves every number after it.
+  if (
+    /\\(?:ref)?stepcounter\s*\{\s*(?:equation|part|chapter|section|subsection|subsubsection|figure|table|footnote|lstlisting|listing|algorithm)\s*\}/u.test(
+      begin < 0 ? clean : clean.slice(begin),
+    )
+  )
+    reliable =
+      statementsReliable =
+      listingsReliable =
+      algorithmsReliable =
+      figuresReliable =
+      tablesReliable =
+      headingsReliable =
+      footnotesReliable =
+        false;
   const bySourceId = new Map<string, number>();
   doc.forEach((node, position) => {
     if (node.attrs.sourceId != null) bySourceId.set(String(node.attrs.sourceId), position);

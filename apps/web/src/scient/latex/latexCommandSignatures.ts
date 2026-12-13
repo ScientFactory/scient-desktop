@@ -53,6 +53,8 @@ const LATEX_COMMAND_SIGNATURES: ReadonlyMap<string, readonly LatexCommandSignatu
     ...signatures("", "oom", "makebox framebox"),
     ...signatures("", "moom", "raisebox"),
     ...signatures("", "sm", "hspace vspace"),
+    ...signatures("", "mm", "setcounter addtocounter"),
+    ...signatures("", "m", "stepcounter refstepcounter"),
   ];
   const map = new Map<string, LatexCommandSignature[]>();
   for (const [name, signature] of entries) map.set(name, [...(map.get(name) ?? []), signature]);

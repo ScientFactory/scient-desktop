@@ -3,10 +3,10 @@ import type { LatexBodyDefinition } from "./latexDocumentMacros";
 import { latexSourceArgument, latexSpacesEnd, latexWithoutComments } from "./latexSourceSyntax";
 
 /**
- * Bare declarations and spacing commands standing at block level: `\footnotesize`,
- * `\raggedright`, `\vspace{-1ex}`, `\setlength{\parindent}{0pt}`. Visual keeps them in place as
- * small protected pieces and lets the content after them stay editable. They are never
- * rewritten, moved or evaluated.
+ * Bare declarations, spacing and counter commands standing at block level: `\footnotesize`,
+ * `\raggedright`, `\vspace{-1ex}`, `\setlength{\parindent}{0pt}`, `\setcounter{page}{3}`.
+ * Visual keeps them in place as small protected pieces and lets the content after them stay
+ * editable. They are never rewritten, moved or evaluated.
  */
 const ARGUMENTS: Readonly<Record<string, number>> = {
   tiny: 0,
@@ -94,6 +94,10 @@ const ARGUMENTS: Readonly<Record<string, number>> = {
   nocite: 1,
   pdfbookmark: 2,
   definecolor: 3,
+  setcounter: 2,
+  addtocounter: 2,
+  stepcounter: 1,
+  refstepcounter: 1,
 };
 
 /** Commands that read an optional `[…]` argument first; lineno's is the starting line number. */
@@ -203,6 +207,17 @@ export function latexDocumentDefinition(name: string): LatexBodyDefinition | nul
  */
 export function latexBlockSwitchEnd(source: string): number | null {
   return latexBlockSwitchRun(source)?.end ?? null;
+}
+
+const COUNTER_COMMANDS = new Set(["setcounter", "addtocounter", "stepcounter", "refstepcounter"]);
+
+/**
+ * A leading run that declares more than counter changes, or null. Counter changes before a
+ * definition stay with it, as one piece.
+ */
+export function latexDeclarationSwitchEnd(source: string): number | null {
+  const run = latexBlockSwitchRun(source);
+  return run?.commands.some((name) => !COUNTER_COMMANDS.has(name)) ? run.end : null;
 }
 
 /** The run's end and the commands in it, in order; arguments and comments are not read. */
