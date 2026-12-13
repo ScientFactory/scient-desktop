@@ -1450,26 +1450,6 @@ function serializeNumberedMath(
 }
 
 /**
- * Where a display formula's text sits in its source, found by position: the
- * same letters inside \\begin{equation} are never the formula.
- */
-function displayMathTexRange(source: string, tex: string): { from: number; to: number } | null {
-  const lead = source.length - source.trimStart().length;
-  const trimmed = source.trim();
-  const environment = /^\\begin\{([^}]+)\}/u.exec(trimmed);
-  const open = environment
-    ? environment[0].length
-    : trimmed.startsWith("\\[") || trimmed.startsWith("$$")
-      ? 2
-      : null;
-  if (open === null) return null;
-  const close = environment ? `\\end{${environment[1]}}`.length : 2;
-  const body = trimmed.slice(open, Math.max(open, trimmed.length - close));
-  const from = lead + open + body.length - body.trimStart().length;
-  return source.slice(from, from + tex.length) === tex ? { from, to: from + tex.length } : null;
-}
-
-/**
  * Displays whose wrappers the editing path cannot keep byte for byte: `alignat` (its column
  * count), `eqnarray`, `subequations` around one display, and numbered displays with comments.
  * They render with their rows and numbering, stay locked, and their source is written back
@@ -1527,29 +1507,47 @@ export function parseLockedDisplayMath(source: string): LatexVisualMathAttribute
   };
 }
 
+/** Where a display's body sits between its own opening and closing delimiters. */
+function displayMathBodyRange(source: string): { from: number; to: number } | null {
+  const lead = source.length - source.trimStart().length;
+  const raw = source.trim();
+  const environment = /^\\begin\{([^{}]+)\}/u.exec(raw);
+  const head =
+    environment?.[0] ?? (raw.startsWith("\\[") ? "\\[" : raw.startsWith("$$") ? "$$" : null);
+  const tail = environment ? `\\end{${environment[1]}}` : head === "\\[" ? "\\]" : "$$";
+  if (!head || raw.length < head.length + tail.length || !raw.endsWith(tail)) return null;
+  const inner = raw.slice(head.length, raw.length - tail.length);
+  const from = lead + head.length + (inner.length - inner.trimStart().length);
+  return { from, to: Math.max(from, lead + head.length + inner.trimEnd().length) };
+}
+
 /**
- * A display formula edit replaces only the formula's text, found by position,
- * so the wrapper's line breaks and indentation stay. Null when the formula's
- * wrapper changed or its text cannot be located.
+ * An edited display with the same wrapper keeps every byte outside its body: the opening and
+ * closing lines, their spacing and line endings. Numbered and locked displays have their own
+ * writers. Undefined: not this kind of change.
  */
-function patchedDisplayMath(block: LatexVisualSourceBlock, node: JSONContent): string | null {
-  const previous = block.node;
+function patchedDisplayMathBody(
+  previous: { readonly node: JSONContent; readonly source: string },
+  node: JSONContent,
+): string | null | undefined {
+  if (previous.node.type !== "latexDisplayMath" || node.type !== "latexDisplayMath")
+    return undefined;
   if (
-    previous.type !== "latexDisplayMath" ||
-    node.type !== "latexDisplayMath" ||
-    previous.attrs?.numberingSource ||
-    previous.attrs?.lockedSource ||
+    previous.node.attrs?.numberingSource ||
+    previous.node.attrs?.lockedSource ||
     node.attrs?.numberingSource ||
-    previous.attrs?.wrapper !== node.attrs?.wrapper ||
-    (previous.attrs?.environment ?? null) !== (node.attrs?.environment ?? null) ||
+    previous.node.attrs?.wrapper !== node.attrs?.wrapper ||
+    (previous.node.attrs?.environment ?? null) !== (node.attrs?.environment ?? null) ||
     typeof node.attrs?.tex !== "string"
   )
-    return null;
-  const old = String(previous.attrs?.tex ?? "");
-  const range = old ? displayMathTexRange(block.source, old) : null;
-  return range
-    ? block.source.slice(0, range.from) + node.attrs.tex + block.source.slice(range.to)
-    : null;
+    return undefined;
+  const range = displayMathBodyRange(previous.source);
+  if (
+    !range ||
+    previous.source.slice(range.from, range.to) !== String(previous.node.attrs?.tex ?? "")
+  )
+    return undefined;
+  return previous.source.slice(0, range.from) + node.attrs.tex + previous.source.slice(range.to);
 }
 
 /**
@@ -1559,10 +1557,22 @@ function patchedDisplayMath(block: LatexVisualSourceBlock, node: JSONContent): s
  */
 function patchedChildBlock(block: LatexVisualSourceBlock, child: JSONContent): string | null {
   if (latexVisualNodeSignature(block.node) === latexVisualNodeSignature(child)) return block.source;
-  if (block.node.type === "latexDisplayMath" && child.type === "latexDisplayMath")
-    return block.node.attrs?.numberingSource
-      ? serializeNumberedMath({ ...child.attrs, tex: String(child.attrs?.tex ?? "") }, block.source)
-      : patchedDisplayMath(block, child);
+  if (block.node.type === "latexDisplayMath" && child.type === "latexDisplayMath") {
+    if (block.node.attrs?.numberingSource)
+      return serializeNumberedMath(
+        { ...child.attrs, tex: String(child.attrs?.tex ?? "") },
+        block.source,
+      );
+    const display = patchedDisplayMathBody(block, child);
+    if (display !== undefined) return display;
+    // Same wrapper but the body cannot be located, or a locked display: refuse.
+    if (
+      block.node.attrs?.lockedSource ||
+      (block.node.attrs?.wrapper === child.attrs?.wrapper &&
+        (block.node.attrs?.environment ?? null) === (child.attrs?.environment ?? null))
+    )
+      return null;
+  }
   return minimallyPatchedBlock(block, child) ?? serializeLatexVisualBlock(child);
 }
 
@@ -8143,13 +8153,16 @@ function serializeLosslessList(
         before = childIndex;
       const block = range?.blocks[before];
       if (block) usedChildren.add(before);
+      const display = block ? patchedDisplayMathBody(block, child) : undefined;
       const value =
         block && latexVisualNodeSignature(block.node) === latexVisualNodeSignature(child)
           ? block.source
-          : block && ["bulletList", "orderedList"].includes(child.type ?? "")
-            ? serializeLosslessList(child, block.node)
-            : (joinedListParagraphSource(authoredParagraphs, child) ??
-              (block ? patchedChildBlock(block, child) : serializeLatexVisualBlock(child)));
+          : display !== undefined
+            ? display
+            : block && ["bulletList", "orderedList"].includes(child.type ?? "")
+              ? serializeLosslessList(child, block.node)
+              : (joinedListParagraphSource(authoredParagraphs, child) ??
+                (block ? patchedChildBlock(block, child) : serializeLatexVisualBlock(child)));
       if (value === null) return null;
       const previousBlock = range?.blocks[before - 1];
       const gap =
@@ -9074,8 +9087,8 @@ export function applyLatexVisualDocumentChange(
           context?.setupSource ?? (source.includes("\\begin{document}") ? source : null),
           setup,
         );
-      const display = previousBlock ? patchedDisplayMath(previousBlock, node) : null;
-      if (display !== null) return display;
+      const display = previousBlock ? patchedDisplayMathBody(previousBlock, node) : undefined;
+      if (display !== undefined) return display;
       if (previousBlock?.node.type === "blockquote" && node.type === "blockquote") {
         const quote = patchedBlockquote(previousBlock, node, setup);
         if (quote !== undefined) return quote;
