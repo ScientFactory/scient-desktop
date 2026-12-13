@@ -911,6 +911,28 @@ describe("locked note pieces", () => {
     ).toBeNull();
   });
 
+  it("refuses a paste or move that reorders or relocates a locked piece", () => {
+    const source = document("A\\footnotemark[3] B\\footnotemark[4] C");
+    const paste = (paragraph: JSONContent) => {
+      const marks = paragraph.content!.filter((node) => node.type === "latexInlineCommand");
+      paragraph.content = [
+        { type: "text", text: "A" },
+        marks[1]!,
+        { type: "text", text: " B" },
+        marks[0]!,
+        { type: "text", text: " C" },
+      ];
+    };
+    expect(edit(source, paste)).toBeNull();
+    const margin = document("A\\marginpar{R} B C");
+    expect(
+      edit(margin, (paragraph) => {
+        const note = paragraph.content!.find((node) => node.type === "latexInlineCommand")!;
+        paragraph.content = [{ type: "text", text: "A B" }, note, { type: "text", text: " C" }];
+      }),
+    ).toBeNull();
+  });
+
   it("still accepts typing beside a locked piece", () => {
     for (const piece of pieces) {
       const source = document(`A${piece} B`);

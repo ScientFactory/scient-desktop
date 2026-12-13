@@ -247,10 +247,16 @@ function lockedBeamerSources(nodes: readonly JSONContent[]): string[] {
  */
 function lockedInlineSources(nodes: readonly JSONContent[]): string[] {
   return nodes.flatMap((node) =>
-    node.type === "latexInlineCommand" &&
-    ["footnotemark", "footnotetext", "marginpar"].includes(String(node.attrs?.name))
+    lockedNote(node)
       ? [`${String(node.attrs?.raw ?? "")}\u0000${JSON.stringify(node.marks ?? [])}`]
       : lockedInlineSources(node.content ?? []),
+  );
+}
+
+function lockedNote(node: JSONContent) {
+  return (
+    node.type === "latexInlineCommand" &&
+    ["footnotemark", "footnotetext", "marginpar"].includes(String(node.attrs?.name))
   );
 }
 
@@ -10905,6 +10911,8 @@ function keepsLockedSpans(
  * breaks. A moved, retyped, reformatted or deleted atom changes its position or key.
  */
 function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONContent[]): boolean {
+  // Note marks, separate note texts and margin notes keep their order and place too.
+  const held = (node: JSONContent) => guardedAtom(node) || lockedNote(node);
   const units = (nodes: readonly JSONContent[]): JSONContent[] =>
     nodes.flatMap((node) =>
       node.type === "text"
@@ -10915,7 +10923,7 @@ function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONC
     );
   const before = units(previous);
   const after = units(next);
-  if (!before.some(guardedAtom) && !after.some(guardedAtom)) return true;
+  if (!before.some(held) && !after.some(held)) return true;
   const beforeKeys = before.map(latexVisualNodeSignature);
   const afterKeys = after.map(latexVisualNodeSignature);
   let prefix = 0;
@@ -10933,8 +10941,8 @@ function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONC
   )
     suffix++;
   return (
-    !before.slice(prefix, before.length - suffix).some(guardedAtom) &&
-    !after.slice(prefix, after.length - suffix).some(guardedAtom)
+    !before.slice(prefix, before.length - suffix).some(held) &&
+    !after.slice(prefix, after.length - suffix).some(held)
   );
 }
 
