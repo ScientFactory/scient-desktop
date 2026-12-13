@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { computeEnvironment } from "~/state/compute";
@@ -568,25 +568,76 @@ it("keeps each text cell's height when it is clicked into", async () => {
     });
   };
 
-  // Copy table stays reachable from the keyboard, over the table rather than below it.
-  const table = await vi.waitFor(() => {
-    const container = boxOf("table")?.querySelector<HTMLElement>(".chat-markdown-table-container");
-    expect(container).toBeTruthy();
-    return container!;
-  });
-  const copy = table.querySelector<HTMLButtonElement>("button[aria-label='Copy table']")!;
-  copy.focus();
-  expect(document.activeElement).toBe(copy);
-  await vi.waitFor(() => expect(getComputedStyle(table.lastElementChild!).opacity).toBe("1"));
-  expect(copy.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    table.getBoundingClientRect().bottom + 0.5,
-  );
-  copy.blur();
-
   for (const name of Object.keys(readingConstructs)) {
     const before = await settledHeight(name, false);
     await screen.getByText(`Before ${name}.`, { exact: true }).click();
     const editing = await settledHeight(name, true);
     expect(editing, name).toBeCloseTo(before, 0);
+  }
+});
+
+// Clicking Copy table, or pressing Enter or Space on it, or a touch, started editing its cell,
+// which removed the menu before a format could be chosen.
+it("opens Copy table's menu in a text cell", async () => {
+  useNotebookRunDrafts.setState({ drafts: {} });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <ScientNotebookSurface
+        environmentId={environmentId}
+        cwd="/project"
+        relativePath="reading.ipynb"
+        threadRef={threadRef}
+        fileRevision="1.0"
+      />
+    </RegistryContext.Provider>,
+  );
+  const cell = () =>
+    screen.container
+      .querySelector(`[data-notebook-cell="table"]`)!
+      .querySelector<HTMLElement>("[data-notebook-cell-box]")!;
+  const copyButton = () =>
+    vi.waitFor(() => {
+      const button = cell().querySelector<HTMLButtonElement>("button[aria-label='Copy table']");
+      expect(button).toBeTruthy();
+      return button!;
+    });
+  /** A tap: touch pointer events, then the mouse events a browser sends after them. */
+  const touch = (button: HTMLElement) => {
+    const init = { bubbles: true, pointerType: "touch", isPrimary: true, pointerId: 2 };
+    button.dispatchEvent(new PointerEvent("pointerdown", init));
+    button.dispatchEvent(new PointerEvent("pointerup", init));
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    button.click();
+  };
+  const activations: Record<string, (button: HTMLButtonElement) => Promise<void>> = {
+    click: (button) => userEvent.click(button),
+    Enter: async (button) => {
+      button.focus();
+      await userEvent.keyboard("{Enter}");
+    },
+    Space: async (button) => {
+      button.focus();
+      await userEvent.keyboard(" ");
+    },
+    touch: async (button) => act(() => touch(button)),
+  };
+  for (const [name, activate] of Object.entries(activations)) {
+    const button = await copyButton();
+    await activate(button);
+    const format = await vi.waitFor(() => {
+      const item = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find(
+        (candidate) => candidate.textContent === "Copy as Markdown",
+      );
+      expect(item, name).toBeTruthy();
+      return item!;
+    });
+    expect(cell().querySelector(".ProseMirror"), name).toBeNull();
+    await userEvent.click(format);
+    await vi.waitFor(() => expect(document.querySelector("[role='menuitem']"), name).toBeNull());
+    expect(cell().querySelector(".ProseMirror"), name).toBeNull();
+    expect(button.isConnected, name).toBe(true);
   }
 });

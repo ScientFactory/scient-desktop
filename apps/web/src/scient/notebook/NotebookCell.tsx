@@ -19,6 +19,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type ReactElement,
 } from "react";
 import { T, msg, useGT, useMessages } from "gt-react";
@@ -187,6 +188,19 @@ function CellAction(props: {
 /** A drag that selected text ends in a click, which must leave the selection alone. */
 function selectingText(): boolean {
   return window.getSelection()?.isCollapsed === false;
+}
+
+/**
+ * A click on a control in the text (Copy table, a link) or in its menu, which React passes up
+ * from the menu's portal: the control acts, the cell is not edited.
+ */
+function onControl(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target;
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return true;
+  const control = target.closest(
+    "a[href], button, input:enabled, select, textarea, summary, [role='button'], [role^='menuitem']",
+  );
+  return control !== null && event.currentTarget.contains(control);
 }
 
 function formatRunTime(ms: number): string {
@@ -623,7 +637,7 @@ export function NotebookCell(props: {
             <div
               className="min-h-8 cursor-text px-3 py-1"
               onClick={(event) => {
-                if (!selectingText()) {
+                if (!selectingText() && !onControl(event)) {
                   handlers.edit(cellId, { x: event.clientX, y: event.clientY });
                 }
               }}
