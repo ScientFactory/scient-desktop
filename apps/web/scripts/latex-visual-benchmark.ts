@@ -668,6 +668,63 @@ async function interactions(page: Page, from: number, keys: number) {
 
 const now = (page: Page) => page.evaluate(() => performance.now());
 
+/** Wheel-scrolls down through the document as a reader does, recording every frame gap. */
+async function wheel(page: Page) {
+  const box = await page.evaluate(() => {
+    const editor = (
+      window as unknown as { latexBenchmark: { editor(): any } }
+    ).latexBenchmark.editor();
+    const scroll = editor.view.dom.closest(".scient-latex-visual-scroll") as HTMLElement;
+    scroll.scrollTop = 0;
+    const rect = scroll.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  });
+  await page.waitForTimeout(1500);
+  await page.mouse.move(box.x, box.y);
+  await page.evaluate(() => {
+    const gaps: number[] = [];
+    (window as unknown as { __wheelGaps: number[] }).__wheelGaps = gaps;
+    let last = performance.now();
+    const tick = (time: number) => {
+      gaps.push(time - last);
+      last = time;
+      if ((window as unknown as { __wheelGaps?: number[] }).__wheelGaps === gaps)
+        requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  const start = await now(page);
+  for (let step = 0; step < Number(option("wheel-steps") ?? 240); step++) {
+    await page.mouse.wheel(0, Number(option("wheel-delta") ?? 100));
+    await page.waitForTimeout(Number(option("wheel-wait") ?? 16));
+  }
+  const end = await now(page);
+  await page.waitForTimeout(300);
+  const gaps = await page.evaluate(() => {
+    const target = window as unknown as { __wheelGaps?: number[] };
+    const values = target.__wheelGaps ?? [];
+    delete target.__wheelGaps;
+    return values;
+  });
+  const sorted = gaps.toSorted((a, b) => a - b);
+  const scrolled = await page.evaluate(() => {
+    const editor = (
+      window as unknown as { latexBenchmark: { editor(): any } }
+    ).latexBenchmark.editor();
+    return (editor.view.dom.closest(".scient-latex-visual-scroll") as HTMLElement).scrollTop;
+  });
+  return {
+    frames: gaps.length,
+    over50: gaps.filter((gap) => gap > 50).length,
+    over100: gaps.filter((gap) => gap > 100).length,
+    p50: round(sorted[Math.floor(sorted.length / 2)] ?? NaN),
+    p95: round(sorted[Math.floor(sorted.length * 0.95)] ?? NaN),
+    maxMs: round(sorted.at(-1) ?? NaN),
+    scrolledPx: Math.round(scrolled),
+    long: await frames(page, start, end),
+  };
+}
+
 type ProfileNode = {
   id: number;
   callFrame: { functionName: string; url: string; lineNumber: number };
@@ -984,6 +1041,14 @@ if (scenarios.has("scroll") && opening.readyForInteraction) {
     await page.waitForTimeout(1000);
   }
   report.scroll = jumps;
+}
+if (scenarios.has("wheel") && opening.readyForInteraction) {
+  // A busy laptop: the person's machine also runs the rest of the app.
+  const throttle = Number(option("cpu-throttle") ?? 1);
+  if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
+  const stopWheelProfile = await profile(cdp, "wheel");
+  report.wheel = { ...(await wheel(page)), profile: await stopWheelProfile() };
+  if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 }
 if (scenarios.has("typing") && opening.readyForInteraction) {
   const stopTypingProfile = await profile(cdp, "typing");
