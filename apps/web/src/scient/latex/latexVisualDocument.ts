@@ -6697,7 +6697,16 @@ function bodyDefinitionSpan(
         leaky.delete(name);
       } else {
         commands.set(name, null);
-        leaky.add(name);
+        // A replacement held whole in pictures or boxes changes nothing past its call; one that
+        // takes arguments could read them from what follows.
+        if (
+          !presentation &&
+          definition?.args === 0 &&
+          boundedReplacement(definition.body) &&
+          leavesStateAlone(definition.body, setup, commands, true)
+        )
+          leaky.delete(name);
+        else leaky.add(name);
       }
     }
     if (internal.size) return null;
@@ -6740,6 +6749,42 @@ function bodyDefinitionSpan(
     return { ...span, setup: { ...setup, opaque: { commands, leaky } } };
   }
   return null;
+}
+
+const BOX_COMMAND =
+  /^\\(?:raisebox|mbox|makebox|fbox|framebox|parbox|textcolor|colorbox|fcolorbox|includegraphics|scalebox|resizebox|rotatebox)\*?(?![A-Za-z@])/u;
+// Commands that number, label or list: a call would change the numbers drawn after it.
+const NUMBERING_USE =
+  /\\(?:caption|label|footnote|footnotemark|footnotetext|part|chapter|section|subsection|subsubsection|paragraph|subparagraph|item|bibitem|tag)(?![A-Za-z@])|\\begin\s*\{(?:equation|align|gather|multline|eqnarray|flalign|alignat|figure|table|enumerate)\*?\}/u;
+
+/** Whether a replacement is only pictures, boxes and brace groups: TeX groups that end at the call. */
+function boundedReplacement(body: string): boolean {
+  const masked = maskLatexSource(body);
+  if (NUMBERING_USE.test(masked)) return false;
+  for (let at = 0; ;) {
+    at += /^\s*/u.exec(masked.slice(at))![0].length;
+    if (at >= masked.length) return true;
+    const rest = masked.slice(at);
+    if (/^\\begin\{(?:tikzpicture|pgfpicture)\}/u.test(rest)) {
+      const end = matchingEnvironmentEnd(masked, at);
+      if (end === null) return false;
+      at = end;
+    } else if (rest[0] === "{") {
+      const group = latexSourceArgument(masked, at);
+      if (!group) return false;
+      at = group.end;
+    } else {
+      const box = BOX_COMMAND.exec(rest);
+      if (!box) return false;
+      at += box[0].length;
+      for (
+        let argument = latexSourceArgument(masked, at, "[", "]") ?? latexSourceArgument(masked, at);
+        argument;
+        argument = latexSourceArgument(masked, at, "[", "]") ?? latexSourceArgument(masked, at)
+      )
+        at = argument.end;
+    }
+  }
 }
 
 /** Whether the run creates `name` with `\newcommand`, which fails for any name already defined. */

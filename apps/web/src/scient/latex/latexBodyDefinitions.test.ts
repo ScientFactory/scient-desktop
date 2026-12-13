@@ -661,6 +661,45 @@ Middle words.`,
     ).toBe("latexRawBlock");
   });
 
+  it("keeps drawing after a command held in a box or picture, past its use", () => {
+    const body = (definition: string) =>
+      document(`${definition} % key icon\r
+\r
+Press \\enterkey{} to run.\r
+\r
+After words.`);
+    const source = body(
+      String.raw`\newcommand{\enterkey}{\raisebox{-1pt}{\includegraphics[height=1em]{keys/enter}}}`,
+    );
+    expect(kinds(source).at(-1)).toBe("paragraph");
+    const projection = projectLatexVisualDocument(source);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
+        .patches,
+    ).toEqual([]);
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        replaceText(projection.content, "After words.", "After words, typed."),
+      )?.source,
+    ).toBe(source.replace("After words.", "After words, typed."));
+    expect(
+      kinds(
+        body(String.raw`\def\enterkey{\begin{tikzpicture}\draw (0,0) -- (1,0);\end{tikzpicture}}`),
+      ).at(-1),
+    ).toBe("paragraph");
+    // A declaration, a number, or arguments read from what follows can reach past the call.
+    for (const definition of [
+      String.raw`\newcommand{\enterkey}{\small\fbox{enter}}`,
+      String.raw`\newcommand{\enterkey}{\fbox{enter}\label{k}}`,
+      String.raw`\newcommand{\enterkey}[2]{\raisebox{-1pt}{\includegraphics{keys/#1}}}`,
+      String.raw`\long\def\enterkey#1.{\mbox{}}`,
+      String.raw`\newcommand{\enterkey}{\mbox{enter}\global\let\x\relax}`,
+    ])
+      expect(kinds(body(definition)).at(-1), definition).toBe("latexRawBlock");
+  });
+
   it("counts a copy of a changed internal command as no restore", () => {
     expect(
       kinds(
