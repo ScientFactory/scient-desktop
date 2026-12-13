@@ -8,6 +8,7 @@ import {
   type DocumentSourcePatch,
 } from "@scientfactory/scient-document";
 import type { LatexSourceEdit, LatexOwnedSourcePatch } from "./latexSourceEditPlan";
+import { latexSourceEditKeepsLocks, projectLatexVisualDocument } from "./latexVisualDocument";
 import {
   latexDocumentBoundary,
   latexUncertainLiterals,
@@ -382,6 +383,39 @@ export function planVisualProjectEdit(
       return refused(
         "This edit also changes another file. Add the required declaration in Source, then retry the edit.",
       );
+    // A file shown more than once changes in every appearance, also ones the edit did not
+    // touch, and each may read it under other definitions: none may change a locked piece.
+    for (const [path, patches] of byFile) {
+      const spans = document.spans.filter((span) => span.path === path);
+      const occurrences = [...new Set(spans.map((span) => span.occurrence))];
+      if (occurrences.length < 2) continue;
+      const assembled: DocumentSourcePatch[] = [];
+      for (const patch of patches)
+        for (const occurrence of occurrences) {
+          const span = spans.find(
+            (item) =>
+              item.occurrence === occurrence &&
+              item.sourceFrom <= patch.start &&
+              patch.end <= item.sourceFrom + item.to - item.from,
+          );
+          if (!span)
+            return refused(
+              "This file appears more than once here. Make the same edit in each appearance, or edit it in Source.",
+            );
+          const start = span.from + patch.start - span.sourceFrom;
+          assembled.push({ ...patch, start, end: start + patch.end - patch.start });
+        }
+      assembled.sort((left, right) => left.start - right.start || left.end - right.end);
+      if (
+        !latexSourceEditKeepsLocks(projectLatexVisualDocument(document.source), {
+          source: document.source,
+          patches: assembled,
+        })
+      )
+        return refused(
+          "This file appears more than once here. Make the same edit in each appearance, or edit it in Source.",
+        );
+    }
     const edits = new Map<string, PhysicalLatexSourceEdit>();
     for (const [path, patches] of byFile) {
       const file = files.get(path)!;

@@ -220,6 +220,43 @@ describe("owned physical LaTeX edits", () => {
     );
   });
 
+  it("refuses an edit that would change a locked piece in another appearance", () => {
+    // The review's probe: the second appearance reads \zoo{Keep} as one locked piece.
+    const root = document(String.raw`\input{d}
+
+\input{ch}
+
+\renewcommand{\zoo}[1]{#1}
+
+\input{ch}`);
+    const { files, assembled } = project(root, [
+      ["d.tex", String.raw`\newcommand{\zoo}{Z}`],
+      ["ch.tex", String.raw`A \zoo{Keep} B.`],
+    ]);
+    const projection = projectLatexVisualDocument(assembled.source);
+    const next = JSON.parse(
+      JSON.stringify(projection.content).replace('"text":"Keep B."', '"text":"Lose B."'),
+    ) as JSONContent;
+    const change = applyLatexVisualDocumentChange(assembled.source, projection, next);
+    expect(change?.edit.patches).toHaveLength(1);
+    const plan = planVisualProjectEdit(assembled, change!.edit, files, "main.tex");
+    expect(plan.error).not.toBeNull();
+    expect([...plan.edits]).toEqual([]);
+    // Text outside the piece in both appearances is still one edit of the file.
+    const text = applyLatexVisualDocumentChange(
+      assembled.source,
+      projection,
+      JSON.parse(
+        JSON.stringify(projection.content).replace('"text":"A "', '"text":"An "'),
+      ) as JSONContent,
+    );
+    const plain = planVisualProjectEdit(assembled, text!.edit, files, "main.tex");
+    expect(plain.error).toBeNull();
+    expect(
+      applyDocumentSourcePatches(files.get("ch.tex")!.contents, plain.edits.get("ch.tex")!.patches),
+    ).toBe(String.raw`An \zoo{Keep} B.`);
+  });
+
   it("refuses contradictory edits to two appearances of the same native range", () => {
     const { files, assembled } = project(document("\\input{chapter}\\input{chapter}"), [
       ["chapter.tex", "Original.\n"],
