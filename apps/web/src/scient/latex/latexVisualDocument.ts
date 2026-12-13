@@ -3222,6 +3222,8 @@ export interface LatexTableCellLayout {
   topRule?: LatexTableRule;
   bottomRule?: LatexTableRule;
   justified?: boolean;
+  /** An upward `\multirow{-n}` is written in the span's last row, not its first. */
+  sourceRow?: number;
 }
 
 export function latexTableSelectionBounds(
@@ -3445,6 +3447,7 @@ function parseSpannedTable(
         background,
         ruleColor,
         justified,
+        ...(upward ? { sourceRow: rowIndex } : {}),
       };
       for (let r = ownerRow; r < ownerRow + rowSpan; r++) {
         for (let c = column; c < column + colSpan; c++) {
@@ -6995,24 +6998,35 @@ export function latexVisualTableCellsClipboard(
     firstColumn = bounds.firstColumn;
     lastColumn = bounds.lastColumn;
   }
-  const cells = preservedTableCells(node, rows)
-    .slice(firstRow, lastRow + 1)
-    .map((row, index) =>
-      row.slice(firstColumn, lastColumn + 1).filter((_cell, column) => {
-        const layout = node.attrs?.sourceMeta?.tableLayout?.[firstRow + index]?.[
-          firstColumn + column
-        ] as LatexTableCellLayout | undefined;
-        if (!layout) return true;
-        if (
-          layout.row < firstRow ||
-          layout.column < firstColumn ||
-          layout.row + layout.rowSpan - 1 > lastRow ||
-          layout.column + layout.colSpan - 1 > lastColumn
-        )
-          return false;
-        return layout.row !== firstRow + index || layout.column === firstColumn + column;
-      }),
-    );
+  const preserved = preservedTableCells(node, rows);
+  // An upward span's command goes back to its physical row, with an empty cell
+  // where it is displayed: TeX draws it upward from there.
+  for (const layout of (
+    node.attrs?.sourceMeta?.tableLayout ?? []
+  ).flat() as (LatexTableCellLayout | null)[]) {
+    if (typeof layout?.sourceRow !== "number" || layout.sourceRow === layout.row) continue;
+    const owner = preserved[layout.row];
+    const physical = preserved[layout.sourceRow];
+    if (!owner || !physical || physical[layout.column] !== "") continue;
+    physical[layout.column] = owner[layout.column]!;
+    owner[layout.column] = "";
+  }
+  const cells = preserved.slice(firstRow, lastRow + 1).map((row, index) =>
+    row.slice(firstColumn, lastColumn + 1).filter((_cell, column) => {
+      const layout = node.attrs?.sourceMeta?.tableLayout?.[firstRow + index]?.[
+        firstColumn + column
+      ] as LatexTableCellLayout | undefined;
+      if (!layout) return true;
+      if (
+        layout.row < firstRow ||
+        layout.column < firstColumn ||
+        layout.row + layout.rowSpan - 1 > lastRow ||
+        layout.column + layout.colSpan - 1 > lastColumn
+      )
+        return false;
+      return layout.row !== firstRow + index || layout.column === firstColumn + column;
+    }),
+  );
   const alignments = Array.from({ length: lastColumn - firstColumn + 1 }, (_, index) => {
     const alignment = node.attrs?.columnAlignments?.[firstColumn + index];
     return alignment === "center" ? "c" : alignment === "right" ? "r" : "l";

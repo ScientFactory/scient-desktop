@@ -5,6 +5,7 @@ import {
   applyLatexVisualDocumentChange,
   latexTableInlineContent,
   latexVisualTablePresentation,
+  latexVisualTableCellsClipboard,
   latexVisualTableSource,
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
@@ -1136,5 +1137,23 @@ describe("numbers in an S column", () => {
     const grouped = document(r`\begin{tabular}{lS}A&{Header}\\\end{tabular}`, siunitx);
     const result = set(grouped, open(grouped).table.attrs!.rows[0][1].replace("Header", "Head"));
     expect(result).toBe(grouped.replace("{Header}", "{Head}"));
+  });
+});
+
+describe("copying a range with an upward span", () => {
+  it("keeps \\multirow{-2} on the row that holds it", () => {
+    const source = document(
+      r`\begin{tabular}{ll}&A\\\multirow{-2}{*}{Up}&B\\\end{tabular}`,
+      "\\usepackage{multirow}",
+    );
+    const { table } = open(source);
+    expect(latexVisualTableCellsClipboard(table, 0, 1, 0, 1)).toBe(
+      ["\\begin{tabular}{l l}", " & A \\\\", r`\multirow{-2}{*}{Up} & B \\`, "\\end{tabular}"].join(
+        "\n",
+      ),
+    );
+    expect(latexVisualTableCellsClipboard(table, 0, 0, 0, 0)).toBe(
+      ["\\begin{tabular}{l}", " \\\\", r`\multirow{-2}{*}{Up} \\`, "\\end{tabular}"].join("\n"),
+    );
   });
 });
