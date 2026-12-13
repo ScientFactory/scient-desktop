@@ -50,13 +50,26 @@ export function SurfaceErrorBoundary(props: {
   const returnFocusTo = useRef<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns focus from Try again to the view it mounted again
   useEffect(() => {
-    if (returnFocusTo.current !== attempt) return;
+    const root = view.current;
+    if (returnFocusTo.current !== attempt || !root) return;
     returnFocusTo.current = null;
-    const frame = requestAnimationFrame(() => {
-      const target = view.current?.querySelector<HTMLElement>(FOCUS_TARGET);
-      if (target && focusLost()) target.focus();
+    // The view may mount its field later (a lazy editor); wait for it unless focus moved on.
+    const settled = () => {
+      if (!focusLost()) return true;
+      const target = root.querySelector<HTMLElement>(FOCUS_TARGET);
+      target?.focus();
+      return target !== null;
+    };
+    if (settled()) return;
+    const mounting = new MutationObserver(() => {
+      if (settled()) mounting.disconnect();
     });
-    return () => cancelAnimationFrame(frame);
+    mounting.observe(root, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ["contenteditable", "tabindex", "data-workspace-focus-default"],
+    });
+    return () => mounting.disconnect();
   }, [attempt]);
   return (
     <div ref={view} className="contents">
