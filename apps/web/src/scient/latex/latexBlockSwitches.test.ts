@@ -88,6 +88,21 @@ describe("block-level switches", () => {
       }
   });
 
+  it("keeps a shape declaration over the headings, so emphasis is never shown inverted", () => {
+    // \emph turns upright inside \itshape: text drawn upright around an italic \emph would
+    // show the emphasis backwards, so the declaration's group keeps the paper italic.
+    const source = document("\\itshape\n\\section{A}\nPlain \\emph{Secret.}");
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.content.content!.map((node) => node.attrs?.kind ?? node.type)).not.toContain(
+      "switch",
+    );
+    expect(JSON.stringify(projection.content)).toContain('"fontStyle":"italic"');
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))
+        ?.source,
+    ).toBe(source);
+  });
+
   it("keeps a switch apart when a definition follows in the body", () => {
     const source = document("\\footnotesize\nSmall words.\n\n\\newcommand{\\x}{y}\nMore words.");
     const projection = projectLatexVisualDocument(source);

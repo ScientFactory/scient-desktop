@@ -7081,11 +7081,13 @@ function projectWithSetup(
     if (!dynamicSyntax && usesLeakyName(raw.slice(statements), blockSetup)) dynamicSyntax = true;
     // A leading declaration would hold the rest of the paper, title and headings too, as one
     // group in which the title cannot be edited; it stays a piece in front of ordinary blocks.
+    // A shape stays a group: drawn upright, the text around \emph would invert its emphasis.
+    const leadingStyle =
+      !dynamicSyntax && depth === 0 && rawEnd >= body.length
+        ? latexContentDeclarations(raw).style
+        : {};
     const layoutEnd =
-      !dynamicSyntax &&
-      depth === 0 &&
-      rawEnd >= body.length &&
-      Object.keys(latexContentDeclarations(raw).style).length > 0
+      Object.keys(leadingStyle).length > 0 && !("fontStyle" in leadingStyle)
         ? latexBlockSwitchEnd(raw)
         : null;
     if (
