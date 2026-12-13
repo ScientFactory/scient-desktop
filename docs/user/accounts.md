@@ -6,7 +6,7 @@ computer whose accounts you are editing at the top.
 
 ## Keys and passwords
 
-For a value you need in a script, choose **Add account → Secret**. Give it a name and enter
+For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter
 the value in **Secret value**. The optional identifier and note appear in account information,
 so keep sensitive text in the value field. Choose **Agent access** before saving. With the
 default **Allowed**, an agent can request a private file containing the value as `SCIENT_SECRET`.

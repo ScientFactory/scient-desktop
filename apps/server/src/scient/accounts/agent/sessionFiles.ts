@@ -116,7 +116,12 @@ export function credentialContents(
     Object.entries(env)
       .map(([name, text]) => `export ${name}=${shellQuote(text)}`)
       .join("\n") + "\n";
-  return { files, usage: `source ${shellQuote(NodePath.join(directory, `${prefix}.env`))}` };
+  const source = `source ${shellQuote(NodePath.join(directory, `${prefix}.env`))}`;
+  const usage =
+    account.details.kind === "cli-login" && account.details.simpleSecret
+      ? `# Sets SCIENT_SECRET, replacing any previous value.\n${source}`
+      : source;
+  return { files, usage };
 }
 
 /** Replaces `directory/name` with an owner-only file, never following a link. */

@@ -148,6 +148,16 @@ describe("AccountsService persistence", () => {
             })
             .pipe(Effect.flip)).reason,
         ).toBe("conflict");
+        const link = { type: "keychain", service: "Archive", account: "Fixture" } as const;
+        const linked = yield* restarted.service.save({
+          ...input,
+          name: "Linked secret",
+          secrets: { SCIENT_SECRET: link },
+        });
+        const saved = (yield* restarted.service.snapshot).accounts.find(
+          (row) => row.accountId === linked.accountId,
+        );
+        expect(saved?.secrets.SCIENT_SECRET?.source).toEqual(link);
       }),
   );
   it.effect("keeps one row per Google address in a profile, following what Google reports", () =>

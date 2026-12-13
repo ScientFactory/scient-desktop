@@ -2718,6 +2718,7 @@ export const layer = Layer.effect(
             replacingLink ? undefined : old,
             change.type === "scient" ? change.saveTo : undefined,
             replacingLink ? undefined : previousPending,
+            input.name,
           );
           const destinations =
             change.type === "scient"
