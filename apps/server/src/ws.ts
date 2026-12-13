@@ -445,6 +445,7 @@ import { FetchHttpClient } from "effect/http";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient WhatsApp link.
 import { WhatsAppService } from "./scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "./scient/whatsapp/WhatsAppTalk.ts";
 // SCIENT-FORK:END
 import * as ComputeSessionService from "./scient/compute/ComputeSessionService.ts";
 import * as ScientSkillManagement from "./scient/skills/ScientSkillManagement.ts";
@@ -2349,6 +2350,7 @@ export const layerWsRpc = (
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient WhatsApp link.
       const whatsapp = yield* WhatsAppService;
+      const whatsappTalk = yield* WhatsAppTalk;
       // SCIENT-FORK:END
       // SCIENT-FORK:START — Scient extensions services.
       const extensionServices = {
@@ -5172,7 +5174,9 @@ export const layerWsRpc = (
         [WS_METHODS.whatsappSubscribeStatus]: () => whatsapp.changes,
         [WS_METHODS.whatsappStartLink]: () => whatsapp.startLink,
         [WS_METHODS.whatsappCancelLink]: () => whatsapp.cancelLink,
-        [WS_METHODS.whatsappUnlink]: () => whatsapp.unlink,
+        [WS_METHODS.whatsappTalk]: (input) => whatsappTalk.command(input),
+        [WS_METHODS.whatsappUnlink]: () =>
+          whatsappTalk.disable.pipe(Effect.ignore, Effect.andThen(whatsapp.unlink)),
         // SCIENT-FORK:END
         [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
         [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>

@@ -100,14 +100,13 @@ from the store without scanning again.
 
 Linked state is derived from the store at startup (`wacli --read-only --json doctor`:
 `authenticated` and not `session_revoked`). A check that can't tell keeps the store and shows
-`Failed`; it never deletes chats. Besides the store, Scient keeps only a pending restriction and
-the pending-unlink marker.
+`Failed`; it never deletes chats. A pending restriction and the pending-unlink marker live beside the store.
 
 ## Surfaces
 
 - **RPC** (`packages/contracts/src/scient/whatsapp.ts`): `whatsapp.status`,
   `whatsapp.subscribeStatus` (stream), `whatsapp.startLink`, `whatsapp.cancelLink`,
-  `whatsapp.unlink`.
+  `whatsapp.unlink`, `whatsapp.talk`.
 - **Server**: `apps/server/src/scient/whatsapp/` — `WhatsAppService` (state machine, processes,
   agent operations), `WacliInstall` (pinned binary).
 - **Agent tools** (`apps/server/src/mcp/toolkits/whatsapp/`, grant `whatsapp`):
@@ -120,11 +119,89 @@ the pending-unlink marker.
   is still refused by the link fence (`writesWithCapability`).
 - **Web**: Settings → Extensions → WhatsApp (`apps/web/src/scient/extensions/WhatsAppSetup.tsx`).
 
+## Talk to Scient
+
+The environment owns one primary input and an optional @scient shortcut in other chats. Settings write, orchestration
+read and orchestration operate are all required. A six-digit challenge lives in
+memory for five minutes. Enabling takes a fresh change checkpoint and snapshots
+the selected local threads. Removing the link or losing the checkpoint requires
+a new setup. The background loop waits for command readiness before dispatch.
+
+Opening the page reads only the saved destinations. Setup loads active projects
+and agents that support Full access. A title search fetches ten conversations
+at a time in one project. Only the group picker requests the list of solo groups.
+Before saving, the server checks each reviewed conversation against its current
+project, worktree, provider, model, title and permissions. A new assistant is
+launched with Full access at the project root only after verification. The
+client must explicitly request that mode. Existing conversations keep their
+permissions, and `/new` inherits the active conversation’s mode. A settings change keeps
+outstanding replies and quote routing for unchanged destinations on the same link.
+Agent sends can target the Scient group. Owner reads wait for in-flight agent
+sends to record their IDs so even a command sent by an agent cannot trigger Talk.
+The setup code binds the input chat and shortcut setting to the linked account.
+
+The default assistant requests a null project ID. After code and provider
+validation, `talkHome.ts` creates a private folder under the server’s projects
+directory and registers its explicit path with ProjectService. This leaves
+name-only project creation disabled. Scient initializes the project and writes
+editable instructions only into the newly allocated folder. The per-account
+binding under `whatsapp-assistants` survives unlink. Resume checks the saved
+project ID and root, then uses the usual conversation review. The user may
+instead choose a different project or existing conversation.
+
+After verification, the default creates a group with no invitees. Under the
+creation lock, a read-only search of synced group names picks the first free
+name in the sequence Scient, Scient 2, Scient 3 and so on. This includes shared
+groups. A group missing from the local store can still have the same name.
+Routing uses the returned group ID. Creation
+takes the lifecycle lock and drains agent calls, stops sync for the single
+writable wacli operation and restarts the connection even on failure. Messages
+received during this window may be absent from the local archive. A lost
+response can mean a group exists. Check WhatsApp before trying again. The
+group stays on the account after disabling Talk.
+
+`talkTransport.ts` follows the supervised sync with read-only change pages.
+The six-digit challenge binds the account, store, chat and anywhere switch.
+All setups answer in the originating chat. Older pending jobs without a
+recorded destination finish in Message Yourself. Only original messages
+from the owner qualify.
+The change feed prefilters by a complete owner page when available. Quoted
+content stays in the same chat and is marked as untrusted. Other people's
+quoted photos and audio are skipped because the store loses view-once metadata.
+
+The dedicated group accepts all owner messages even if membership changes.
+If it disappears from the active list, pending home replies move to Message
+Yourself. A failed lookup leaves the route alone. Each other group and direct
+chat gets a persistent thread in the default assistant's project. An owner
+mention or reply to a known answer activates that thread. During the following
+three minutes, a separate text classifier can recognize an untagged follow-up.
+A clarification marked `[[ask-owner]]` goes home. A quoted reply carries its
+original chat and request forward. Only fresh, regular exports from the
+workspace outbox qualify for file delivery. Scient stages them privately
+and sends them through the running sync. The send ledger and signed header
+prevent echoes.
+
+`talk.json` stores routing, chat names, checkpoints, run IDs and delivery
+receipts. It contains no codes or message bodies. WhatsApp message keys
+include a destination fingerprint so a scheduled result can distinguish a
+self-chat request from a group request in the same thread. Migration 142
+stores schedule origin. Launch notices carry their caller's WhatsApp key.
+Manual runs and desktop turns never become automatic replies. Explicit shares
+resolve the finished assistant message separately from the destination.
+Notification discovery and pending run delivery use independent persisted state.
+
+Each direct request can receive one acknowledgment after 20 seconds. A
+24-hour input cutoff applies to all setups. Pending results have no age cutoff. Each part is reserved before send.
+A definite disconnect can retry. An uncertain send or crash during dispatch
+can lose a part. Detached launch notices are best effort across server restarts.
+
+For live qualification use a linked test account, verify receipt from another
+device, check that a reply quotes the right message, and confirm that a restart
+does not repeat the task. A delegate acknowledgement alone cannot prove receipt.
+
 ## Not yet built
 
 - **Read on this Mac**: read-only access to WhatsApp Desktop's local database
   (`~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/`) with Full Disk Access, for
   people who do not want a linked device.
-- **Talk to Scient from WhatsApp**: inbound messages that start or continue a thread, on the same
-  connection.
 - Passkey-gated pairing (wacli stops with an error when WhatsApp asks for one).

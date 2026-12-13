@@ -540,6 +540,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.whatsappSubscribeStatus]: AuthSettingsWriteScope,
   [WS_METHODS.whatsappStartLink]: AuthSettingsWriteScope,
   [WS_METHODS.whatsappCancelLink]: AuthSettingsWriteScope,
+  [WS_METHODS.whatsappTalk]: AuthSettingsWriteScope,
   [WS_METHODS.whatsappUnlink]: AuthSettingsWriteScope,
   // SCIENT-FORK:END
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,

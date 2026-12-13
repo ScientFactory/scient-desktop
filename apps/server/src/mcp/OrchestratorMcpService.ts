@@ -2972,8 +2972,15 @@ const make = Effect.gen(function* () {
         const replayed = tasks.find((candidate) => candidate.id === replayedId);
         if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
       }
+      // The turn that asked for the task, so its runs can report back where it was requested.
+      // The caller's records hold only active runs, and a thread runs one turn at a time.
+      const callerRun = parent ? ThreadManagementService.latestActiveRun(parent) : undefined;
+      const origin =
+        parent === undefined || callerRun === undefined
+          ? undefined
+          : { threadId: parent.thread.id, messageId: callerRun.userMessageId };
       const { task } = yield* scheduledTasks
-        .upsert(upsertInput)
+        .upsert(upsertInput, origin)
         .pipe(
           Effect.mapError((error) =>
             failure("orchestration_error", `Could not schedule task: ${error.message}`),

@@ -72,6 +72,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 // SCIENT-FORK: Scient WhatsApp link.
+import { WhatsAppTalk } from "./scient/whatsapp/WhatsAppTalk.ts";
 import { WhatsAppService } from "./scient/whatsapp/WhatsAppService.ts";
 import { HTTP_ROUTER_CONFIG, layerMakeRoutes } from "./server.ts";
 import { ScientExtensionsLayerLive } from "./scient/extensions/ExtensionsLayers.ts";
@@ -956,7 +957,8 @@ export const buildAppUnderTest = (options?: {
               sessionsForThread: () => Effect.succeed([]),
             }),
             // SCIENT-FORK: no WhatsApp link in server tests.
-            Layer.mock(WhatsAppService)({}),
+            Layer.mock(WhatsAppService)({ talk: undefined }),
+            Layer.mock(WhatsAppTalk)({ disable: Effect.void }),
           ),
         ),
         Layer.provide(serverSettingsLayer),

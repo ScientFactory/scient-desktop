@@ -277,6 +277,9 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  // SCIENT-FORK: remote chat both changes settings and operates conversations.
+  if (method === WS_METHODS.whatsappTalk)
+    return [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.projectsFolderCopyWrite)
     return [AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.voiceSavedKeys)
