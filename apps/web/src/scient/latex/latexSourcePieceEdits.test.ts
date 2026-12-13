@@ -1,5 +1,10 @@
+import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
-import { latexSourcePieceEdit, projectLatexVisualDocument } from "./latexVisualDocument";
+import {
+  applyLatexVisualDocumentChange,
+  latexSourcePieceEdit,
+  projectLatexVisualDocument,
+} from "./latexVisualDocument";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 
 const packages = String.raw`\usepackage{todonotes}
@@ -102,5 +107,87 @@ A \abc{}é.`),
     expect(
       pieceEdit(document(String.raw`A \zoo\todo{x} beta.`), 1, String.raw`\todo{x}`, "é"),
     ).toBe(document(String.raw`A \zoo{}é beta.`));
+  });
+});
+
+const glossary = String.raw`\usepackage{glossaries}
+\newglossaryentry{cat}{name=cat,description=animal}
+`;
+const atomRaws = (source: string) =>
+  projectLatexVisualDocument(source).blocks.flatMap((block) =>
+    (block.node.content ?? []).flatMap((node) =>
+      node.type === "latexInlineCommand" ? [String(node.attrs?.raw)] : [],
+    ),
+  );
+const replaceText = (content: JSONContent, from: string, to: string): JSONContent =>
+  JSON.parse(JSON.stringify(content).replace(from, to)) as JSONContent;
+
+describe("optional arguments after a piece", () => {
+  it("reads a glossary insert only when it follows immediately", () => {
+    // The review's probe: a separate bracketed phrase is not part of the chip.
+    const spaced = document(String.raw`A \gls{cat} [keep] B.`, glossary);
+    expect(atomRaws(spaced)).toEqual([String.raw`\gls{cat}`]);
+    expect(pieceEdit(spaced, 0, String.raw`\gls{cat}`, "")).toBe(
+      document(String.raw`A  [keep] B.`, glossary),
+    );
+    // The printed space after the call stays text.
+    expect(atomRaws(document(String.raw`A \gls{cat} followed.`, glossary))).toEqual([
+      String.raw`\gls{cat}`,
+    ]);
+    expect(atomRaws(document(String.raw`A \gls{cat}[keep] B.`, glossary))).toEqual([
+      String.raw`\gls{cat}[keep]`,
+    ]);
+    // Typing a bracket right after the chip never becomes its insert.
+    const plain = document(String.raw`A \gls{cat} B.`, glossary);
+    const projection = projectLatexVisualDocument(plain);
+    for (const typed of ["[x]", " [x]"]) {
+      const changed = applyLatexVisualDocumentChange(
+        plain,
+        projection,
+        replaceText(projection.content, " B.", `${typed} B.`),
+      );
+      if (changed) expect(atomRaws(changed.source), typed).toEqual([String.raw`\gls{cat}`]);
+    }
+  });
+
+  it("keeps a paragraph as source when a comment hides an optional argument", () => {
+    // The review's probe, with a piece: TeX reads [7] as the glossary insert.
+    for (const body of ["A \\gls{cat}% xx\n[7] hi.", "A \\gls{cat}%\n  [7] hi."]) {
+      const projection = projectLatexVisualDocument(document(body, glossary));
+      expect(projection.blocks[0]!.node.type, body).toBe("latexRawBlock");
+    }
+    // The review's own probe: a note mark's number past a comment or a line break.
+    expect(
+      projectLatexVisualDocument(document("A \\footnotemark% xx\n[7] hi.")).blocks[0]!.node.type,
+    ).toBe("latexRawBlock");
+    expect(atomRaws(document("A \\footnotemark\n[7] hi."))).toEqual(["\\footnotemark\n[7]"]);
+  });
+
+  it("lets a literal star stand after a slot that reads only a bracket", () => {
+    // The review's probe, with a piece: no edit anywhere was accepted.
+    const source = document(
+      String.raw`A \gls{cat}* hi.
+
+Next.`,
+      glossary,
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        replaceText(projection.content, "Next.", "Later."),
+      )?.source,
+    ).toBe(
+      document(
+        String.raw`A \gls{cat}* hi.
+
+Later.`,
+        glossary,
+      ),
+    );
   });
 });

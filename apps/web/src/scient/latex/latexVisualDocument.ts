@@ -122,7 +122,9 @@ import {
 import {
   latexCommandSignature,
   latexPreambleDefinedNames,
+  latexFillsOpenSlot,
   readLatexSignature,
+  type LatexOpenSlot,
 } from "./latexCommandSignatures";
 import {
   latexEnvironmentContainer,
@@ -1417,9 +1419,11 @@ function sourcePieceAt(
   if (!read) return null;
   // TeX skips the spaces after a control word, and while looking for an optional argument.
   const end =
-    read.end === after || read.open
+    read.end === after || read.open.some((slot) => !slot.adjacent)
       ? read.end + /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(read.end))![0].length
       : read.end;
+  // An argument TeX would still read, past a comment, is one Visual cannot prove.
+  if (latexFillsOpenSlot(source.slice(end), read.open)) return null;
   const raw = source.slice(at, end);
   // Comments and verbatim text inside arguments change how their braces read.
   if (maskLatexSource(raw, { literals: true }) !== raw || /\\verb|\\(?:begin|end)\b/u.test(raw))
@@ -6696,13 +6700,10 @@ function sourcePieceNeedsSeam(
   if (!node || value === undefined || node.type !== "latexInlineCommand") return false;
   if (/\\[A-Za-z]+$/u.test(value) && /^[A-Za-z]/u.test(next)) return true;
   const raw = String(node.attrs?.raw ?? "");
-  if (node.attrs?.name !== LATEX_SOURCE_PIECE || value !== raw || !/^\s*[*[]/u.test(next))
-    return false;
+  if (node.attrs?.name !== LATEX_SOURCE_PIECE || value !== raw) return false;
   const call = /^\\[A-Za-z]+/u.exec(raw);
-  return (
-    !!call &&
-    readLatexSignature(raw, call[0].length, String(node.attrs?.linkText ?? ""))?.open === true
-  );
+  const read = call && readLatexSignature(raw, call[0].length, String(node.attrs?.linkText ?? ""));
+  return !!read && latexFillsOpenSlot(next, read.open);
 }
 
 /**
@@ -10461,9 +10462,9 @@ interface LatexLockedSpan {
   readonly from: number;
   readonly to: number;
   readonly raw: string;
-  /** Whether letters (`word`) or a `*`/`[` (`open`) after it would join the call. */
+  /** Whether letters (`word`) or a token filling an empty slot (`open`) would join the call. */
   readonly word: boolean;
-  readonly open: boolean;
+  readonly open: readonly LatexOpenSlot[];
 }
 
 /** An algorithm's keywords go with their step; its own mapper keeps their source. */
@@ -10590,9 +10591,9 @@ function lockedSpan(atom: JSONContent, from: number): LatexLockedSpan {
     raw,
     word: /\\[A-Za-z]+$/u.test(raw),
     open:
-      atom.attrs?.name === LATEX_SOURCE_PIECE &&
-      !!call &&
-      readLatexSignature(raw, call[0].length, String(atom.attrs.linkText ?? ""))?.open === true,
+      atom.attrs?.name === LATEX_SOURCE_PIECE && call
+        ? (readLatexSignature(raw, call[0].length, String(atom.attrs.linkText ?? ""))?.open ?? [])
+        : [],
   };
 }
 
@@ -10626,7 +10627,7 @@ function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
   const setups = blockReadingSetups(projection);
   let definitions = "";
   return projection.blocks.flatMap((block, index): LatexLockedSpan[] => {
-    const whole = { from: block.from, to: block.to, raw: block.source, word: false, open: false };
+    const whole = { from: block.from, to: block.to, raw: block.source, word: false, open: [] };
     if (isLatexBodyDefinition(block.node)) {
       definitions += `${block.source}\u0000`;
       return [whole];
@@ -10637,14 +10638,16 @@ function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
 
 /**
  * Whether a published edit leaves every locked span byte for byte, and still read as the
- * same call: no patch inside it, no letters joining a final control word, no `*` or `[`
- * filling an empty optional argument, and no backslash before it.
+ * same call: no patch inside it, no letters joining a final control word, no new token
+ * filling an empty optional slot and no backslash before it.
  */
 function keepsLockedSpans(
   spans: readonly LatexLockedSpan[],
   patches: readonly { start: number; end: number; replacement: string }[],
+  source: string,
   result: string,
 ): boolean {
+  if (!patches.length) return true;
   return spans.every((span) => {
     let shift = 0;
     for (const patch of patches) {
@@ -10662,7 +10665,12 @@ function keepsLockedSpans(
     if ((/\\*$/u.exec(result.slice(Math.max(0, from - 64), from))?.[0].length ?? 0) % 2)
       return false;
     const after = result.slice(to);
-    return !(span.word && /^[A-Za-z]/u.test(after)) && !(span.open && /^\s*[*[]/u.test(after));
+    // Only a change after the span can make it read on: equal context reads as before.
+    const unchanged = after.slice(0, 256) === source.slice(span.to, span.to + 256);
+    return (
+      unchanged ||
+      (!(span.word && /^[\p{L}\p{M}]/u.test(after)) && !latexFillsOpenSlot(after, span.open))
+    );
   });
 }
 
@@ -10720,12 +10728,13 @@ export function latexSourceEditKeepsLocks(
     ...projection.blocks.flatMap((block) =>
       block.editable
         ? []
-        : [{ from: block.from, to: block.to, raw: block.source, word: false, open: false }],
+        : [{ from: block.from, to: block.to, raw: block.source, word: false, open: [] }],
     ),
   ];
   return keepsLockedSpans(
     spans,
     edit.patches,
+    edit.source,
     applyDocumentSourcePatches(edit.source, edit.patches),
   );
 }
@@ -10738,7 +10747,7 @@ export function applyLatexVisualDocumentChange(
 ): LatexVisualDocumentChange | null {
   const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
   if (!change) return null;
-  return keepsLockedSpans(lockedSourceSpans(projection), change.edit.patches, change.source)
+  return keepsLockedSpans(lockedSourceSpans(projection), change.edit.patches, source, change.source)
     ? change
     : null;
 }

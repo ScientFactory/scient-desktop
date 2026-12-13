@@ -1,6 +1,7 @@
 /**
  * Argument grammars of package commands that Visual shows as exact source pieces.
- * `s` is an optional star, `o` an optional `[…]` argument and `m` a required braced
+ * `s` is an optional star, `o` an optional `[…]` argument, `O` one read only when it
+ * follows immediately (glossaries' `\new@ifnextchar`) and `m` a required braced
  * argument, in order. Data only: a command listed here is never expanded.
  */
 interface LatexCommandSignature {
@@ -19,10 +20,10 @@ const LATEX_COMMAND_SIGNATURES: ReadonlyMap<string, readonly LatexCommandSignatu
     ...signatures("siunitx", "omm", "qty numrange"),
     ...signatures("siunitx", "ommm", "qtyrange SIrange"),
     ...signatures("todonotes", "om", "todo missingfigure"),
-    ...signatures("glossaries", "somo", "gls Gls GLS glspl Glspl GLSpl acrshort acrlong acrfull"),
+    ...signatures("glossaries", "sOmO", "gls Gls GLS glspl Glspl GLSpl acrshort acrlong acrfull"),
     ...signatures(
       "glossaries-extra",
-      "somo",
+      "sOmO",
       "gls Gls GLS glspl Glspl GLSpl acrshort acrlong acrfull",
     ),
     ...signatures("acronym", "sm", "ac acp acs acl acf acsp aclp acfp"),
@@ -81,38 +82,77 @@ function balancedEnd(source: string, from: number, close: "}" | "]"): number | n
   return null;
 }
 
+/** An empty optional slot at the end of a call: the token that would fill it. */
+export interface LatexOpenSlot {
+  readonly token: "*" | "[";
+  /** Read only when it follows the call immediately (comments aside). */
+  readonly adjacent: boolean;
+}
+
 /**
  * Reads the arguments of a call from `at`, just after its control word. `end` follows
- * the last argument present; `open` is true when a trailing optional slot was left
- * empty, so a following `*` or `[` would be read as part of the call. Null when a
- * required argument is not braced or a group does not close.
+ * the last argument present; `open` lists the trailing optional slots left empty, so a
+ * following `*` or `[` would be read as part of the call. Null when a required argument
+ * is not braced or a group does not close.
  */
 export function readLatexSignature(
   source: string,
   at: number,
   args: string,
-): { readonly end: number; readonly open: boolean } | null {
+): { readonly end: number; readonly open: readonly LatexOpenSlot[] } | null {
   let end = at;
-  let open = false;
+  let open: LatexOpenSlot[] = [];
   for (const kind of args) {
-    const next = argumentGap(source, end);
+    const next = kind === "O" ? end : argumentGap(source, end);
     if (kind === "s") {
-      open = source[next] !== "*";
-      if (!open) end = next + 1;
-    } else if (kind === "o") {
-      open = source[next] !== "[";
-      if (!open) {
+      if (source[next] === "*") {
+        end = next + 1;
+        open = [];
+      } else open.push({ token: "*", adjacent: false });
+    } else if (kind === "o" || kind === "O") {
+      if (source[next] === "[") {
         const close = balancedEnd(source, next, "]");
         if (close === null) return null;
         end = close;
-      }
+        open = [];
+      } else open.push({ token: "[", adjacent: kind === "O" });
     } else {
       if (source[next] !== "{") return null;
       const close = balancedEnd(source, next, "}");
       if (close === null) return null;
       end = close;
-      open = false;
+      open = [];
     }
   }
   return { end, open };
+}
+
+/**
+ * Whether `after`, the source that follows a call, fills one of its open slots. TeX
+ * looks past spaces, one line break and comments for an ordinary optional argument, and
+ * past comments only for an adjacent one.
+ */
+export function latexFillsOpenSlot(after: string, open: readonly LatexOpenSlot[]): boolean {
+  if (!open.length) return false;
+  let at = 0;
+  let spaced = false;
+  for (let breaks = 0; at < after.length;) {
+    const character = after[at]!;
+    if (character === "%") {
+      const line = after.indexOf("\n", at);
+      if (line < 0) return false;
+      // The next line's leading spaces are skipped too.
+      at = line + 1 + /^[\t ]*/u.exec(after.slice(line + 1))![0].length;
+    } else if (character === " " || character === "\t" || character === "\r") {
+      spaced = true;
+      at++;
+    } else if (character === "\n") {
+      // A blank line is a paragraph break, which ends the search.
+      if (++breaks > 1) return false;
+      spaced = true;
+      at++;
+    } else break;
+  }
+  const token = after[at];
+  return open.some((slot) => slot.token === token && !(slot.adjacent && spaced));
 }

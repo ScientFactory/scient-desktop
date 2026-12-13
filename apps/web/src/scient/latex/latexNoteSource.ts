@@ -1,3 +1,4 @@
+import { latexFillsOpenSlot } from "./latexCommandSignatures";
 import { latexSourceArgument } from "./latexSourceSyntax";
 
 /** Notes Visual keeps in editable prose. Only `\footnote` text is edited in place. */
@@ -34,6 +35,9 @@ export function latexNoteSource(source: string, at: number): LatexNoteSource | n
     end = argument.end;
   }
   if (name === "footnotemark") {
+    // TeX still finds a number on the next line or past a comment; Visual does not read it.
+    if (option === null && latexFillsOpenSlot(source.slice(end), [{ token: "[", adjacent: false }]))
+      return null;
     // An empty group after the command only ends its name.
     const empty = /^[\t ]*\{\}/u.exec(source.slice(end));
     return { name, option, text: null, end: end + (empty?.[0].length ?? 0) };
