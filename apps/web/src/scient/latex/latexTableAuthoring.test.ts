@@ -643,8 +643,8 @@ describe("row and column controls on an imported grid", () => {
       grid([
         "\\begin{tabular}{l r}",
         "\\hline",
-        "  B & 2\\\\[2pt] % first",
-        "  A & 1\\\\",
+        "  B & 2\\\\",
+        "  A & 1\\\\[2pt] % first",
         "\\hline",
         "\\end{tabular}",
       ]),
@@ -770,6 +770,22 @@ describe("literal code in a cell", () => {
   it("keeps a row with \\verb in place", () => {
     const source = document(r`\begin{tabular}{ll}\verb|A&B| & C\\D & E\\\end{tabular}`);
     refused(source, { kind: "row", operation: "next" });
+  });
+});
+
+describe("a comment after a row's break", () => {
+  it("stays with its row when a row is added after it or the row moves", () => {
+    // The review's probe: moving A below C left A's comment on C.
+    const source = document("\\begin{tabular}{ll}\nA & B\\\\ % first\nC & D\\\\\n\\end{tabular}");
+    expect(control(source, { kind: "row", operation: "insert-after" })).toBe(
+      source.replace("% first\n", "% first\n & \\\\\n"),
+    );
+    expect(control(source, { kind: "row", operation: "next" })).toBe(
+      source.replace("A & B\\\\ % first\nC & D\\\\", "C & D\\\\\nA & B\\\\ % first"),
+    );
+    // Below a last row with no break, the comment would hide the table's end.
+    const unended = document("\\begin{tabular}{ll}\nA & B\\\\ % first\nC & D\n\\end{tabular}");
+    expect(() => control(unended, { kind: "row", operation: "next" })).toThrow();
   });
 });
 

@@ -1020,7 +1020,9 @@ function expectedGrid(
     else if (action.operation === "previous" || action.operation === "next") {
       const a = rows[row]!,
         b = rows[row + other]!;
-      [a.cells, b.cells] = [b.cells, a.cells];
+      // Rows that both end in a break move with it; otherwise only the cells move.
+      if (a.end && b.end) swap(rows, row, row + other);
+      else [a.cells, b.cells] = [b.cells, a.cells];
     } else {
       const empty = { cells: Array.from({ length: width }, () => ""), end: "\\\\" };
       const at = action.operation === "insert-before" ? row : row + 1;
@@ -1339,9 +1341,26 @@ export function editLatexTable(
         const other = rows[index + (action.operation === "previous" ? -1 : 1)];
         if (!other || other.band !== row.band)
           return fail("This row cannot move beyond its table band.");
+        // A row owns its break, the break's spacing and a comment after it: they move with it.
+        const comment = (own: typeof row) =>
+          own.next > own.to ? (/^[\t ]*%[^\r\n]*/u.exec(source.slice(own.next))?.[0] ?? "") : "";
+        const withBreaks = row.next > row.to && other.next > other.to;
+        if (!withBreaks && (comment(row) || comment(other)))
+          return fail(
+            "This table has unsupported row structure. Keep its exact structure in Source.",
+          );
+        const end = (own: typeof row) => (withBreaks ? own.next + comment(own).length : own.to);
         patches.push(
-          { from: row.contentFrom, to: row.to, value: source.slice(other.contentFrom, other.to) },
-          { from: other.contentFrom, to: other.to, value: source.slice(row.contentFrom, row.to) },
+          {
+            from: row.contentFrom,
+            to: end(row),
+            value: source.slice(other.contentFrom, end(other)),
+          },
+          {
+            from: other.contentFrom,
+            to: end(other),
+            value: source.slice(row.contentFrom, end(row)),
+          },
         );
       }
     } else {
