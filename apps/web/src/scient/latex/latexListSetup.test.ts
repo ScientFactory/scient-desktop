@@ -2,7 +2,12 @@ import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-import { latexListBullet, latexListLabelPresentation, latexListLead } from "./latexListOptions";
+import {
+  latexListBullet,
+  latexListLabelPresentation,
+  latexListLead,
+  parseLatexListOptions,
+} from "./latexListOptions";
 
 // enumitem labels with text around the counter, itemize marks, and setup written before
 // a list's first \item draw as the list; typing in an item changes only its bytes.
@@ -82,6 +87,51 @@ describe("list labels", () => {
     expect(
       first(document("\\begin{itemize}[label=\\ding{43}]\n\\item a\n\\end{itemize}")).type,
     ).toBe("latexRawBlock");
+  });
+});
+
+describe("enumerate package labels", () => {
+  it("draws a label template as the label it prints", () => {
+    for (const [template, label] of [
+      ["(a)", "(\\alph*)"],
+      ["a)", "\\alph*)"],
+      ["(i)", "(\\roman*)"],
+      ["(1)", "(\\arabic*)"],
+      ["I.", "\\Roman*."],
+      ["A:", "\\Alph*:"],
+    ])
+      bothEndings(`\\begin{enumerate}[${template}]\n\\item first\n\\end{enumerate}`, (body) => {
+        const source = document(body);
+        const list = first(source);
+        expect(list.type, template).toBe("orderedList");
+        expect(parseLatexListOptions(list.attrs?.latexListOptions)?.label, template).toBe(label);
+        expect(edit(source, append("first", "!"))).toBe(source.replace("first", "first!"));
+      });
+  });
+
+  it("refuses a numbering change the template cannot hold", () => {
+    const source = document("\\begin{enumerate}[(a)]\n\\item first\n\\end{enumerate}");
+    expect(
+      edit(source, (doc) => {
+        doc.content![0]!.attrs!.start = 3;
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps a template with words or two counters as source", () => {
+    for (const template of ["Step 1", "(a1)", "toString"])
+      expect(
+        first(document(`\\begin{enumerate}[${template}]\n\\item A.\n\\end{enumerate}`)).type,
+        template,
+      ).toBe("latexRawBlock");
+  });
+
+  it("draws enumitem's computed margin and widest label options", () => {
+    const source = document(
+      "\\begin{enumerate}[label=(\\roman*), leftmargin=*, widest=iii, labelsep=0.5em]\n\\item A.\n\\end{enumerate}",
+    );
+    expect(first(source).type).toBe("orderedList");
+    expect(edit(source, append("A.", "B"))).toBe(source.replace("A.", "A.B"));
   });
 });
 

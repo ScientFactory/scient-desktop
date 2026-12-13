@@ -15,8 +15,34 @@ const spacingFlags = {
   noitemsep: ["itemsep", "parsep"],
 } as const;
 
-/** Recognize enumitem's ordinary numbering options without executing label macros. */
+const shortCounters = { a: "alph", A: "Alph", i: "roman", I: "Roman", "1": "arabic" } as const;
+
+/**
+ * The `enumerate` package's label template (`(a)`, `i.`, `1:`): one counter
+ * letter and printed punctuation. Read as the enumitem label it prints.
+ */
+function shortListLabel(source: string): string | null {
+  const text = source.trim();
+  const counters = text.match(/[aAiI1]/gu);
+  if (!/^[^\p{L}\\{}=,%$&#^_~\r\n]*[aAiI1][^\p{L}\\{}=,%$&#^_~\r\n]*$/u.test(text)) return null;
+  if (text.length > 12 || counters?.length !== 1) return null;
+  const at = text.search(/[aAiI1]/u);
+  return `${text.slice(0, at)}\\${shortCounters[counters[0] as keyof typeof shortCounters]}*${text.slice(at + 1)}`;
+}
+
+/**
+ * Recognize enumitem's ordinary numbering options without executing label
+ * macros, or an `enumerate` package template. `short` marks the template,
+ * which has no option syntax to change the numbering in.
+ */
 export function parseLatexListOptions(source: string) {
+  const options = enumitemOptions(source);
+  if (options) return { ...options, short: false };
+  const label = shortListLabel(source);
+  return label === null ? null : { start: 1, resume: false, label, layout: {}, short: true };
+}
+
+function enumitemOptions(source: string) {
   let start = 1;
   let resume = false;
   let label: string | null = null;
@@ -38,11 +64,13 @@ export function parseLatexListOptions(source: string) {
       // Later options override earlier ones, as in enumitem. Own keys only:
       // an option named after an inherited property is an unknown option.
       for (const name of spacingFlags[value as keyof typeof spacingFlags]) layout[name] = "0pt";
-    } else if (["leftmargin", "itemsep", "topsep", "parsep", "partopsep"].includes(key)) {
+    } else if (listLengths.has(key) && key !== "parskip" && value.includes("=")) {
       const length = value.slice(value.indexOf("=") + 1).trim();
-      if (!value.includes("=") || !latexLayoutLength(length) || length.startsWith("-")) return null;
+      // `*` asks enumitem to compute the length from the label width.
+      if (length === "*" && ["leftmargin", "labelindent", "labelwidth"].includes(key)) continue;
+      if (!latexLayoutLength(length) || length.startsWith("-")) return null;
       layout[key] = length;
-    } else return null;
+    } else if (!/^widest\s*=\s*[^\\{}]*$/u.test(value)) return null;
   }
   if (!Number.isSafeInteger(start) || start < 1 || (resume && seen.has("start"))) return null;
   return { start, resume, label, layout };
@@ -103,6 +131,7 @@ export function latexListOptionsSource(
   const parsed = parseLatexListOptions(original ?? "");
   if (!parsed) return null;
   if (parsed.start === start && parsed.resume === resume) return original ? `[${original}]` : "";
+  if (parsed.short) return null;
   const options = latexListOptionsWith(original ?? "", { start, resume, label: parsed.label });
   return options ? `[${options}]` : "";
 }
@@ -214,6 +243,7 @@ function listLabelValue(label: string): string {
 
 /** List lengths TeX reads from a list's own setup. */
 const listLengths = new Set([
+  "labelindent",
   "itemsep",
   "parsep",
   "topsep",

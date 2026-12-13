@@ -27,7 +27,7 @@ export function LatexListControls({ editor }: { editor: Editor }) {
   if (!list) return null;
   const parsed = parseLatexListOptions(String(list.node.attrs.latexListOptions ?? ""));
   const update = (changes: { start?: number; resume?: boolean; label?: string }) => {
-    if (!parsed || !editor.isEditable) return;
+    if (!parsed || parsed.short || !editor.isEditable) return;
     const current = editor.state.doc.nodeAt(list.position);
     if (current?.type.name !== "orderedList") return;
     const currentOptions = parseLatexListOptions(String(current.attrs.latexListOptions ?? ""));
@@ -71,7 +71,8 @@ export function LatexListControls({ editor }: { editor: Editor }) {
         icon={undefined}
         label={gt`Numbering`}
         commandScope="latex"
-        disabled={!parsed || !editor.isEditable}
+        // An `enumerate` package template has no option syntax for numbering changes.
+        disabled={!parsed || parsed.short || !editor.isEditable}
       >
         <LatexRadioChoices
           value={parsed?.label ?? ""}
