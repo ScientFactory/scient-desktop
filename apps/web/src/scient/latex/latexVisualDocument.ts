@@ -6676,8 +6676,13 @@ function bodyDefinitionSpan(
           commands,
           presentation,
         )
-      )
-        return null;
+      ) {
+        // Nothing written before calls a name `\newcommand` creates: drawing ends at its first use.
+        if (!createdName(name, masked.slice(span.from, run.end), setup, commands)) return null;
+        commands.set(name, null);
+        leaky.add(name);
+        continue;
+      }
       if (
         READER_PRIMITIVES.has(name) ||
         KERNEL_PRIMITIVES.has(name) ||
@@ -6735,6 +6740,26 @@ function bodyDefinitionSpan(
     return { ...span, setup: { ...setup, opaque: { commands, leaky } } };
   }
   return null;
+}
+
+/** Whether the run creates `name` with `\newcommand`, which fails for any name already defined. */
+function createdName(
+  name: string,
+  run: string,
+  setup: LatexVisualSetup,
+  commands: ReadonlyMap<string, LatexBodyDefinition | null>,
+): boolean {
+  return (
+    !name.includes("@") &&
+    !PRESENTATION_NAMES.test(name) &&
+    !READER_PRIMITIVES.has(name) &&
+    !KERNEL_PRIMITIVES.has(name) &&
+    !visualInterpretsCommand(name) &&
+    !commands.has(name) &&
+    !Object.hasOwn(setup.math.macros, name) &&
+    !latexPreambleDefinedNames(setup.math.packages.preamble).has(name) &&
+    new RegExp(String.raw`\\newcommand\*?\s*\{?\s*\\${name}(?![A-Za-z@])`, "u").test(run)
+  );
 }
 
 // Commands that change definitions, category codes, counters or registers when they run.

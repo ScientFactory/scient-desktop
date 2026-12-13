@@ -614,6 +614,53 @@ Secret.`),
     ).toBe("latexRawBlock");
   });
 
+  it("keeps drawing after a new command that changes state, until it is used", () => {
+    const body = (definer: string) =>
+      document(`${definer}{\\figcap}[1]{\\def\\kind{figure}\\caption{#1}} % used later\r
+\r
+Middle words.\r
+\r
+\\figcap{Shown.}\r
+\r
+After words.`);
+    const source = body(String.raw`\newcommand`);
+    expect(kinds(source)).toEqual([
+      "latexRichPreview",
+      "paragraph",
+      "latexRawBlock",
+      "latexRawBlock",
+    ]);
+    const projection = projectLatexVisualDocument(source);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
+        .patches,
+    ).toEqual([]);
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        replaceText(projection.content, "Middle words.", "Middle words, typed."),
+      )?.source,
+    ).toBe(source.replace("Middle words.", "Middle words, typed."));
+    // A redefinition, or a name already in use, may be called before: the drawing ends there.
+    for (const definer of [String.raw`\renewcommand`, String.raw`\providecommand`])
+      expect(kinds(body(definer))).toEqual([
+        "latexRawBlock",
+        "latexRawBlock",
+        "latexRawBlock",
+        "latexRawBlock",
+      ]);
+    expect(
+      kinds(
+        document(
+          String.raw`\newcommand{\caption}[1]{\def\kind{figure}}
+
+Middle words.`,
+        ),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+  });
+
   it("counts a copy of a changed internal command as no restore", () => {
     expect(
       kinds(
