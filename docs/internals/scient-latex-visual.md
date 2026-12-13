@@ -626,15 +626,24 @@ named for exams that Visual cannot read (then with no labels and points as
 written). Each list carries `latexExamList` (label style, prefix and suffix from
 the class defaults or a literal `\questionlabel`/`\thepartno` redefinition, and
 whether answers print); each item carries `latexExamItem` (points as the class
-prints them unless the preamble changes the format, and the correct choice).
+prints them unless the format changes, the correct choice, and its opening when
+that is not the list's plain command). The opening is part of the item's
+identity: a reorder, a copy and a paste carry it, and a level change (Tab,
+Shift-Tab) replaces only its command. A local class gives exam the options it
+names or passes on; one it handles itself, and a label, counter or list hook
+it changes in a way Visual cannot read, leave that presentation out rather
+than fall back to the default.
 Each list numbers from 1 on the CSS `list-item` counter, questions included, as
 the class restarts its counters in each environment. An item opening with a
 formula or box gets an empty first line that writes nothing. Item bytes are
 retained like ordinary list items; Enter writes a new `\question`, `\part`, …
-with no points, and moving an item with points, a title or a correct marker into
-another list is refused. Exam lists are never converted to other lists.
-`\question[2 \half]`, `\item[…]`, a bracket after a comment or blank line keep
-the list as source; `\uplevel`, `\fullwidth`, `\fillin`, point tables and other
+with no points, after any comment the item ends with. Joining an item whose
+opening carries a title, points, a bonus or the correct mark into the one before
+is refused; deleting it whole is not. Tab on an item with nothing below it starts
+`parts` under a question and `subparts` under a part. Exam lists are never
+converted to other lists. Points are read past spaces, any run of comment lines
+and one line end, as the class reads them. `\item[…]` and a bracket after a
+blank line keep the list as source; `\uplevel`, `\fullwidth`, `\fillin`, point tables and other
 class commands are locked inline pieces by their argument grammar.
 
 Counter commands in a numbered list (`latexListCounters.ts`) number the items
@@ -1117,8 +1126,10 @@ Solutions are containers marked `solution`: exam's `solution`, `solutionorbox`,
 space argument kept exact), and `answer`, `answers`, `solution`, `solutions`,
 `sol`, `soln` and `ans`, declared by a package, a plain definition or not at
 all. The box is muted
-(`hidden`) when the class options or a later `\printanswers`/`\noprintanswers`
-say answers are not printed, or when the name is set aside for another place
+(`hidden`) when the class options or the answer settings in force where it
+stands say answers are not printed (`latexExamBody.ts` applies body settings in
+source order, each to the end of its group; one inside a condition, a group or a
+used definition leaves answers unknown, and then nothing is muted), or when the name is set aside for another place
 (`\excludecomment`, `\Newassociation`). Their bodies edit like any container.
 
 Block-level switches (`latexBlockSwitches.ts`) are runs of known declarations,
