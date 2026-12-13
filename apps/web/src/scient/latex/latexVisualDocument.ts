@@ -5448,14 +5448,15 @@ export function latexVisualScientificSource(environment: string): string | null 
 
 /**
  * Where a `comment` environment ends. comment.sty ends it only at a line of its own;
- * verbatim.sty at the next `\\end{comment}` anywhere, which never comes later. With
- * verbatim alone the earlier close is the real one; otherwise the line of its own is.
+ * verbatim.sty at the next `\\end{comment}` anywhere, which never comes later, and it
+ * discards the rest of that line. With verbatim alone the earlier close is the real one;
+ * otherwise the line of its own is.
  */
 function commentEnvironmentEnd(body: string, from: number, setup?: LatexVisualSetup): number {
   const loaded = setup?.math.packages.loaded;
   const closing =
     loaded?.has("verbatim") && !loaded.has("comment")
-      ? /\\end\{comment\}/u.exec(body.slice(from))
+      ? /\\end\{comment\}[^\n]*/u.exec(body.slice(from))
       : /\n\\end\{comment\}[\t ]*(?=\r?\n|$)/u.exec(body.slice(from));
   return closing ? from + closing.index + closing[0].length : body.length;
 }
@@ -5467,11 +5468,12 @@ function commentEnvironmentEnd(body: string, from: number, setup?: LatexVisualSe
 function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONContent | null {
   const { loaded, preamble } = setup.math.packages;
   if (!loaded.has("comment") && !loaded.has("verbatim")) return null;
-  // Opening on a line of its own; the close on one too unless verbatim.sty alone reads it.
-  const closing = loaded.has("comment") ? "\\n" : "";
+  // Opening on a line of its own; the close on one too unless verbatim.sty alone reads it,
+  // which also discards the rest of the closing line.
+  const verbatimOnly = !loaded.has("comment");
   if (
     !new RegExp(
-      `^\\\\begin\\{comment\\}[\\t ]*\\r?\\n(?:[^]*${closing})?\\\\end\\{comment\\}[\\t ]*$`,
+      `^\\\\begin\\{comment\\}[\\t ]*\\r?\\n(?:[^]*${verbatimOnly ? "" : "\\n"})?\\\\end\\{comment\\}${verbatimOnly ? "[^\\n]*" : "[\\t ]*"}$`,
       "u",
     ).test(source)
   )
@@ -5483,7 +5485,11 @@ function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONC
   )
     return null;
   // The body is read verbatim: another \end{comment} in it ends it early under verbatim.sty.
-  if (source.indexOf("\\end{comment}") !== source.trimEnd().length - "\\end{comment}".length)
+  if (
+    verbatimOnly
+      ? source.indexOf("\\end{comment}") < source.lastIndexOf("\n")
+      : source.indexOf("\\end{comment}") !== source.trimEnd().length - "\\end{comment}".length
+  )
     return null;
   return latexBlockSwitchNode(source);
 }

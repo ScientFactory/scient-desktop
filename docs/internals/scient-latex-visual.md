@@ -1081,8 +1081,8 @@ Commands that print nothing (`\linenumbers`, `\FloatBarrier`, break hints,
 block may end in comments. `parseCommentEnvironment` folds a whole `comment`
 environment into one switch piece when the `comment` or `verbatim` package is
 loaded and the preamble neither includes, specializes nor redefines it.
-`commentEnvironmentEnd` ends the block at the first `\end{comment}` anywhere when only
-`verbatim` is loaded, and otherwise at a close on a line of its own, comment.sty's rule
+`commentEnvironmentEnd` ends the block at the end of the line holding the first
+`\end{comment}` anywhere when only `verbatim` is loaded (the package discards the rest of that line), and otherwise at a close on a line of its own, comment.sty's rule
 and the later of the two readings.
 In front of content that would otherwise be raw, the run is split off and the
 rest projects on its own. An empty group `{}` ending a command name belongs to

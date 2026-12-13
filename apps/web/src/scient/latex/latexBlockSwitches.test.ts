@@ -446,6 +446,26 @@ describe("commands that print nothing", () => {
     expect(withPackage("\\usepackage{comment}\\includecomment{comment}").rawBlocks).toBe(1);
   });
 
+  it("protects the rest of a verbatim.sty comment's closing line", () => {
+    // The re-check's probe: verbatim.sty discards what follows \end{comment} on its line, so
+    // "dropped" is never shown as prose; "After." stays editable.
+    const body = "\\begin{comment}\nignored\n  \\end{comment} dropped\n\nAfter.";
+    const source = `\\documentclass{article}\n\\usepackage{verbatim}\n\\begin{document}\n${body}\n\\end{document}\n`;
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.content.content!.map((node) => node.attrs?.kind ?? node.type)).toEqual([
+      "switch",
+      "paragraph",
+    ]);
+    expect(projection.blocks.map((block) => block.source)).toEqual([
+      "\\begin{comment}\nignored\n  \\end{comment} dropped",
+      "After.",
+    ]);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))
+        ?.source,
+    ).toBe(source);
+  });
+
   it("ends a verbatim.sty comment at its first close, indented or not", () => {
     // The re-check's probe: with verbatim alone an indented close ends the environment,
     // so "After." stays an editable paragraph instead of source to the end of the body.
