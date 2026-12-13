@@ -10324,6 +10324,87 @@ function minimallyPatchedBlock(
   }
   if (commandPart) onCommandPart?.();
   const oldEnd = oldUnits.length - suffix;
+  /** The block patched around unchanged anchor units, each keeping its source; null if unproved. */
+  const patchedAround = (
+    anchors: readonly { unit: { from: number; to: number }; index: number; position: number }[],
+  ): string | null => {
+    let originalAt = 0,
+      desiredAt = 0,
+      sourceAt = from;
+    let candidate = block.source.slice(0, from);
+    for (const anchor of [
+      ...anchors,
+      { unit: { from: to, to }, index: oldUnits.length, position: keys.length },
+    ]) {
+      const original = oldUnits.slice(originalAt, anchor.index);
+      const desired = nextUnits.slice(desiredAt, anchor.position);
+      const segment = block.source.slice(sourceAt, anchor.unit.from);
+      const value =
+        original.length === desired.length &&
+        original.every((unit, index) => unit.key === latexVisualNodeSignature(desired[index]!))
+          ? segment
+          : minimallyPatchedBlock(
+              {
+                ...block,
+                source: segment,
+                node: { type: "paragraph", content: original.map((unit) => unit.node) },
+              },
+              { type: "paragraph", content: desired },
+              false,
+            );
+      if (value === null) return null;
+      candidate += value + block.source.slice(anchor.unit.from, anchor.unit.to);
+      originalAt = anchor.index + 1;
+      desiredAt = anchor.position + 1;
+      sourceAt = anchor.unit.to;
+    }
+    candidate += block.source.slice(to);
+    const units = blockInlineSourceUnits(
+      block,
+      candidate.slice(from, to + candidate.length - block.source.length),
+      from,
+    );
+    return units?.length === keys.length && units.every((unit, index) => unit.key === keys[index])
+      ? candidate
+      : null;
+  };
+  // Several edits published together: the units between them that did not change keep
+  // their source. Matching from the start and from the end must agree.
+  const common = (fromEnd: boolean) => {
+    const old = oldUnits.slice(prefix, oldEnd).map((unit) => unit.key);
+    const desired = keys.slice(prefix, keys.length - suffix);
+    if (!old.length || !desired.length || old.length * desired.length > 250_000) return [];
+    const a = fromEnd ? [...old].reverse() : old;
+    const b = fromEnd ? [...desired].reverse() : desired;
+    const lengths = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+    for (let i = a.length - 1; i >= 0; i--)
+      for (let j = b.length - 1; j >= 0; j--)
+        lengths[i]![j] =
+          a[i] === b[j]
+            ? lengths[i + 1]![j + 1]! + 1
+            : Math.max(lengths[i + 1]![j]!, lengths[i]![j + 1]!);
+    const pairs: [number, number][] = [];
+    for (let i = 0, j = 0; i < a.length && j < b.length;) {
+      if (a[i] === b[j]) pairs.push([i++, j++]);
+      else if (lengths[i + 1]![j]! >= lengths[i]![j + 1]!) i++;
+      else j++;
+    }
+    const ordered = fromEnd
+      ? pairs.map(([i, j]) => [a.length - 1 - i, b.length - 1 - j] as const).reverse()
+      : pairs;
+    return ordered.map(([i, j]) => ({
+      unit: oldUnits[prefix + i]!,
+      index: prefix + i,
+      position: prefix + j,
+    }));
+  };
+  if (preserveIslands) {
+    const [start = null, end = null] = [false, true].map((fromEnd) => {
+      const anchors = common(fromEnd);
+      return anchors.length ? patchedAround(anchors) : null;
+    });
+    if (start !== null && end !== null) return start === end ? start : null;
+  }
   // A compound change can surround an unchanged formula or reference. Patch
   // each side independently so its authored wrappers need not be serialized.
   // Only unique, unwrapped atoms are safe source boundaries; repeated/moved or
@@ -10356,50 +10437,8 @@ function minimallyPatchedBlock(
       anchors.length <= 16 &&
       anchors.every((anchor, index) => !index || anchor.position > anchors[index - 1]!.position)
     ) {
-      let originalAt = 0,
-        desiredAt = 0,
-        sourceAt = from;
-      let candidate = block.source.slice(0, from);
-      let valid = true;
-      for (const anchor of [
-        ...anchors,
-        { unit: { from: to, to }, index: oldUnits.length, position: keys.length },
-      ]) {
-        const original = oldUnits.slice(originalAt, anchor.index);
-        const desired = nextUnits.slice(desiredAt, anchor.position);
-        const segment = block.source.slice(sourceAt, anchor.unit.from);
-        const value =
-          original.length === desired.length &&
-          original.every((unit, index) => unit.key === latexVisualNodeSignature(desired[index]!))
-            ? segment
-            : minimallyPatchedBlock(
-                {
-                  ...block,
-                  source: segment,
-                  node: { type: "paragraph", content: original.map((unit) => unit.node) },
-                },
-                { type: "paragraph", content: desired },
-                false,
-              );
-        if (value === null) {
-          valid = false;
-          break;
-        }
-        candidate += value + block.source.slice(anchor.unit.from, anchor.unit.to);
-        originalAt = anchor.index + 1;
-        desiredAt = anchor.position + 1;
-        sourceAt = anchor.unit.to;
-      }
-      if (valid) {
-        candidate += block.source.slice(to);
-        const units = blockInlineSourceUnits(
-          block,
-          candidate.slice(from, to + candidate.length - block.source.length),
-          from,
-        );
-        if (units?.length === keys.length && units.every((unit, index) => unit.key === keys[index]))
-          return candidate;
-      }
+      const candidate = patchedAround(anchors);
+      if (candidate !== null) return candidate;
     }
   }
   const changed = nextUnits.slice(prefix, keys.length - suffix);

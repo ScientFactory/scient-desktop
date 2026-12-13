@@ -1103,3 +1103,20 @@ describe("figure caption removal and read-only captions", () => {
     }
   });
 });
+
+// Re-check B7/B8 class: a text field publishes several edits at once after a pause.
+describe("several prose edits published together", () => {
+  it.each([
+    ["Alpha \\& beta -- gamma ``q'' x~y delta."],
+    [r`Alpha\ beta \textit{it}  gamma delta.`],
+  ])("keep the source between them: %s", (body) => {
+    const source = document(body);
+    expect(
+      edit(source, (block) => {
+        const texts = nodes(block).filter((node) => node.type === "text");
+        texts[0]!.text = `X${texts[0]!.text}`;
+        texts.at(-1)!.text = texts.at(-1)!.text!.replace("delta", "deltaY");
+      }),
+    ).toBe(document(body.replace("Alpha", "XAlpha").replace("delta", "deltaY")));
+  });
+});
