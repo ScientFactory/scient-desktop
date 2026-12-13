@@ -6,6 +6,15 @@ computer whose accounts you are editing at the top.
 
 ## Keys and passwords
 
+For a value you need in a script, choose **Add account → Secret**. Give it a name and enter
+the value in **Secret value**. The optional identifier and note appear in account information,
+so keep sensitive text in the value field. Choose **Agent access** before saving. With the
+default **Allowed**, an agent can request a private file containing the value as `SCIENT_SECRET`.
+Choose **Ask me** for approval or **Off** to prevent agent use. The same store picker lets you
+link an existing value or choose where to save a copy. Each secret has its own file. If you
+load multiple files into one shell, save the first value under another name before loading
+the next one.
+
 **Add account** saves a key or password in Scient's encrypted store, a system keychain or
 1Password (connect it under Password stores first), or in several at once. Password stores also
 opens the [Secrets](secrets.md) page, where settings read references from a secret provider.
