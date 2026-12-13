@@ -1237,12 +1237,17 @@ function lockWalk(nodes: readonly JSONContent[]) {
   const locks: string[] = [];
   const text: string[] = [];
   const visit = (node: JSONContent) => {
-    if (node.type === "text") text[locks.length] = (text[locks.length] ?? "") + node.text;
-    else if (node.content) text[locks.length] = (text[locks.length] ?? "") + "\n";
     if (node.type === "latexRichPreview" && node.attrs?.kind === "beamer")
       locks.push(`piece:${node.attrs.raw}`);
     else if (node.type === "latexInlineCommand" && node.attrs?.name === LATEX_BEAMER_ATOM)
       locks.push(`atom:${node.attrs.raw}`);
+    // Text counts by its letters, a container as a break, any other object (a formula, a
+    // reference) as itself, so moving it past a lock is seen too.
+    else if (node.type === "text") text[locks.length] = (text[locks.length] ?? "") + node.text;
+    else if (node.content) text[locks.length] = (text[locks.length] ?? "") + "\n";
+    else
+      text[locks.length] =
+        `${text[locks.length] ?? ""}\uFFFC${node.type}${JSON.stringify(node.attrs ?? {})}\uFFFC`;
     if (typeof node.attrs?.layout?.lock === "string")
       locks.push(`container:${node.attrs.environment}:${node.attrs.layout.lock}`);
     locks.push(...itemLocks(node));

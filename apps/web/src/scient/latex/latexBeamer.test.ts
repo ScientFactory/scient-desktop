@@ -1032,6 +1032,26 @@ describe("locked overlays survive every edit", () => {
     }
   });
 
+  // Re-check BD2: a formula, reference, citation or inline code counts like text.
+  it("refuses moving an overlay command past an object in its paragraph", () => {
+    for (const object of ["$x$", "\\ref{a}", "\\cite{b}", "\\verb|v|"]) {
+      const source = inFrame(`A\\pause${object} C`);
+      expect(
+        editSlide(source, (nodes) => {
+          const content = firstParagraph(nodes).content!;
+          const at = content.findIndex(
+            (node) => node.type === "latexInlineCommand" && node.attrs?.raw === "\\pause",
+          );
+          expect(at, object).toBeGreaterThanOrEqual(0);
+          const [command] = content.splice(at, 1);
+          content.splice(at + 1, 0, command!);
+        }),
+        object,
+      ).toBeNull();
+      expect(save(source, retype(" C", " D")), object).toBe(source.replace(" C", " D"));
+    }
+  });
+
   it("refuses deleting a frame with an overlay specification", () => {
     const source = deck(
       "\\begin{frame}<2->[t]{X}Body\\end{frame}\n\n\\begin{frame}Other\\end{frame}",
