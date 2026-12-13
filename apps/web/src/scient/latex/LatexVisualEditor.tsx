@@ -5957,14 +5957,12 @@ function LatexScientificStatementView({
   const statement = presentation?.statement;
   const quoted = statement?.kind === "quote";
   const displayTitle = statement?.title ?? environment[0]!.toUpperCase() + environment.slice(1);
-  const position = getPos();
-  const referenceLabels =
-    typeof position === "number"
-      ? statementReferenceLabels(node).map(({ offset, argument }) => ({
-          position: position + 1 + offset,
-          argument,
-        }))
-      : [];
+  // A label's id is its offset in the statement, which edits elsewhere do not
+  // move; the view does not render again for them.
+  const referenceLabels = statementReferenceLabels(node).map(({ offset, argument }) => ({
+    id: String(offset),
+    argument,
+  }));
   const title = String(node.attrs.title ?? "");
   const enterStatementBody = () => {
     const position = getPos();
@@ -5996,15 +5994,17 @@ function LatexScientificStatementView({
     const current = editor.state.doc.nodeAt(position);
     if (current?.type.name !== "latexScientific") return;
     const tr = editor.state.tr;
-    const existing = referenceLabels.find(
-      (label) => String(label.position - (position + 1)) === id,
-    );
-    if (existing) {
-      const labelNode = editor.state.doc.nodeAt(existing.position);
+    const shown = referenceLabels.find((label) => label.id === id);
+    const live = statementReferenceLabels(current).find((label) => String(label.offset) === id);
+    if (shown) {
+      // The field edits the label it showed, found in the live statement.
+      if (live?.argument !== shown.argument) return;
+      const at = position + 1 + live.offset;
+      const labelNode = editor.state.doc.nodeAt(at);
       if (labelNode?.type.name !== "latexInlineCommand" || labelNode.attrs.name !== "label") return;
-      if (!value) tr.delete(existing.position, existing.position + labelNode.nodeSize);
+      if (!value) tr.delete(at, at + labelNode.nodeSize);
       else
-        tr.setNodeMarkup(existing.position, undefined, {
+        tr.setNodeMarkup(at, undefined, {
           ...labelNode.attrs,
           argument: value,
           raw: `\\label{${value}}`,
@@ -6075,17 +6075,14 @@ function LatexScientificStatementView({
       environment={environment}
       proof={statement?.proof === true}
       hasTitle={Boolean(title)}
-      labels={(referenceLabels.length ? referenceLabels : [{ position: -1, argument: "" }]).map(
-        (label) => {
-          const id = label.position < 0 ? "new" : String(label.position - ((position ?? 0) + 1));
-          return {
-            id,
-            value: label.argument,
-            draftKey: documentEditing
-              ? `${documentEditing.draftKey}:scientific:${fieldSourceId(editor, node, getPos())}:label:${id}`
-              : undefined,
-          };
-        },
+      labels={(referenceLabels.length ? referenceLabels : [{ id: "new", argument: "" }]).map(
+        ({ id, argument }) => ({
+          id,
+          value: argument,
+          draftKey: documentEditing
+            ? `${documentEditing.draftKey}:scientific:${fieldSourceId(editor, node, getPos())}:label:${id}`
+            : undefined,
+        }),
       )}
       onType={(environment) => updateAttributes({ environment })}
       onTitle={() => {
@@ -6113,11 +6110,11 @@ function LatexScientificStatementView({
       >
         {referenceLabels.map((label) => (
           <LatexFooterLabel
-            key={label.position}
+            key={label.id}
             label={gt`Statement reference label`}
             value={label.argument}
             disabled={!editable}
-            onCommit={(value) => setLabel(String(label.position - ((position ?? 0) + 1)), value)}
+            onCommit={(value) => setLabel(label.id, value)}
           />
         ))}
       </LatexObjectToolbar>
