@@ -316,11 +316,23 @@ function paragraphFormatEdit(
   return proved ? latexBlockReplacement(source, first.from, last.to, replacement) : null;
 }
 
+/** The source ranges of a projected itemize or enumerate, relative to its own source. */
+interface ListSource {
+  readonly raw: string;
+  readonly bodyFrom: number;
+  readonly environment: string;
+  readonly items: readonly {
+    readonly from: number;
+    readonly to: number;
+    readonly bodyFrom: number;
+  }[];
+}
+
 /**
- * Plain paragraphs from one top-level heading or quote, written by removing only its wrapper:
- * the content keeps its own bytes, comments included. For a quote, `children` lifts only its
- * paragraphs `[first, last)` and the others stay quoted. Null when something would be lost with
- * the wrapper, such as a short title, a label or a comment between the quote's paragraphs.
+ * Paragraphs from one top-level heading, quote or list by removing only its wrapper; `children`
+ * lifts paragraphs or items `[first, last)` alone. Null when the wrapper holds what would be
+ * lost: a short title, a label, a comment between paragraphs, an item's marker, text before the
+ * first item, or an enumerate's numbering after the lifted items.
  */
 export function latexBlockUnwrapEdit(
   context: LatexBlockSource,
@@ -375,6 +387,43 @@ export function latexBlockUnwrapEdit(
       return [
         ...(first > 0 ? [{ ...original, content: all.slice(0, first) }] : []),
         ...all.slice(first, last),
+        ...(last < count ? [{ ...original, content: all.slice(last) }] : []),
+      ];
+    };
+  } else if (type === "bulletList" || type === "orderedList") {
+    const meta = block.node.attrs?.sourceMeta as ListSource | undefined;
+    if (!meta?.items?.length || meta.raw !== text) return null;
+    const count = meta.items.length;
+    const { first, last } = children ?? { first: 0, last: count };
+    if (
+      first < 0 ||
+      last > count ||
+      first >= last ||
+      (block.node.content ?? [])
+        .slice(first, last)
+        .some((item) => item.attrs?.sourceMeta?.itemSource !== undefined) ||
+      (first === 0 && text.slice(meta.bodyFrom, meta.items[0]!.from).trim()) ||
+      (last < count && meta.environment !== "itemize")
+    )
+      return null;
+    replacement = [
+      ...(first > 0
+        ? [
+            `${text.slice(0, meta.items[first]!.from).replace(/\s+$/u, "")}${eol}\\end{${meta.environment}}`,
+          ]
+        : []),
+      ...meta.items
+        .slice(first, last)
+        .map((item) => text.slice(item.bodyFrom, item.to).replace(/\s+$/u, "")),
+      ...(last < count
+        ? [`${text.slice(0, meta.bodyFrom)}${eol}${text.slice(meta.items[last]!.from)}`]
+        : []),
+    ].join(eol + eol);
+    expected = (original) => {
+      const all = original.content ?? [];
+      return [
+        ...(first > 0 ? [{ ...original, content: all.slice(0, first) }] : []),
+        ...all.slice(first, last).flatMap((item) => item.content ?? []),
         ...(last < count ? [{ ...original, content: all.slice(last) }] : []),
       ];
     };

@@ -489,6 +489,26 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(`A -- B  C \\textit{kept}\n\nAlpha % note\nBeta\n\n${labelled}`));
   });
 
+  it("returns a list to paragraphs by removing only its wrapper, never its markers", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probes: each item keeps its own spacing and its comment's line.
+    const marked = "\\begin{itemize}\n\\item[Proof] Gamma\n\\end{itemize}";
+    await mount(
+      _fixture,
+      `\\begin{itemize}\n\\item A  B % c\n\\item A B\n\\end{itemize}\n\nNext.\n\n${marked}`,
+    );
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "A B") + 1));
+    await chooseMenu(_fixture, "List: Bullet", ["No list"]);
+    expect(current).toBe(tex(`A  B % c\n\nA B\n\nNext.\n\n${marked}`));
+    // Proof would be lost: nothing changes.
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Gamma")));
+    await chooseMenu(_fixture, "List: Bullet", ["No list"]);
+    expect(current).toBe(tex(`A  B % c\n\nA B\n\nNext.\n\n${marked}`));
+  });
+
   it("disables a paragraph style it cannot write exactly, and leaves that prefix literal", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

@@ -157,3 +157,40 @@ describe("LaTeX paragraphs from a heading or quote", () => {
     expect(unwrap("\\begin{quote}\nBeta\n\\end{quote}\nNext.")).toBeNull();
   });
 });
+
+describe("LaTeX paragraphs from a list", () => {
+  it("keeps each item's own bytes and comments", () => {
+    // The review's probes: each paragraph keeps its own spacing; the comment stays on Alpha.
+    expect(unwrap("\\begin{itemize}\n\\item A  B\n\\item A B\n\\end{itemize}")).toBe(
+      tex("A  B\n\nA B"),
+    );
+    expect(unwrap("\\begin{itemize}\n\\item Alpha % c\n\\item Beta\n\\end{itemize}")).toBe(
+      tex("Alpha % c\n\nBeta"),
+    );
+  });
+
+  it("lifts the selected items and keeps the others in their list", () => {
+    const list = "\\begin{itemize}\n\\item A\n\\item B  b\n\\item C\n\\end{itemize}";
+    expect(unwrap(list, { first: 1, last: 2 })).toBe(
+      tex(
+        "\\begin{itemize}\n\\item A\n\\end{itemize}\n\nB  b\n\n\\begin{itemize}\n\\item C\n\\end{itemize}",
+      ),
+    );
+    const numbered = "\\begin{enumerate}\n\\item A\n\\item B\n\\end{enumerate}";
+    expect(unwrap(numbered, { first: 1, last: 2 })).toBe(
+      tex("\\begin{enumerate}\n\\item A\n\\end{enumerate}\n\nB"),
+    );
+  });
+
+  it("refuses when a marker, leading text or later numbering would be lost", () => {
+    // The review's probe: Proof is the item's marker.
+    expect(unwrap("\\begin{itemize}\n\\item[Proof] Alpha\n\\end{itemize}")).toBeNull();
+    expect(unwrap("\\begin{itemize} % lead\n\\item A\n\\end{itemize}")).toBeNull();
+    expect(
+      unwrap("\\begin{enumerate}\n\\item A\n\\item B\n\\item C\n\\end{enumerate}", {
+        first: 1,
+        last: 2,
+      }),
+    ).toBeNull();
+  });
+});

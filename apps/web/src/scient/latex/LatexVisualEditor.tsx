@@ -8913,8 +8913,9 @@ function LatexVisualEditorReady(
     return changed;
   };
   /**
-   * The selected paragraphs of one top-level heading or quote as plain paragraphs, written by
-   * removing only the wrapper. Null when the selection is not in one such block.
+   * The selected paragraphs or items of one top-level heading, quote or list as plain
+   * paragraphs, written by removing only the wrapper. A caret in a list lifts the whole list, as
+   * the List menu does. Null when the selection is not in one such block, or is in a nested one.
    */
   const unwrapBlock = (types: readonly string[]) => {
     if (!editor) return null;
@@ -8924,8 +8925,12 @@ function LatexVisualEditorReady(
     const block = doc.maybeChild(index);
     const last = selection instanceof NodeSelection ? index : $to.index(0);
     if (!block || !types.includes(block.type.name) || last !== index) return null;
+    for (const $position of [$from, $to])
+      for (let depth = 2; depth <= $position.depth; depth++)
+        if (types.includes($position.node(depth).type.name)) return null;
+    const list = block.type.name === "bulletList" || block.type.name === "orderedList";
     const children =
-      $from.depth >= 2 && $to.depth >= 2
+      $from.depth >= 2 && $to.depth >= 2 && !(list && selection.empty)
         ? { first: $from.index(1), last: $to.index(1) + 1 }
         : undefined;
     const changed = formatBlocks(index, index, (context, target) =>
@@ -9034,7 +9039,9 @@ function LatexVisualEditorReady(
     const changed =
       (target === "bulletList" || target === "orderedList"
         ? formatParagraphs({ kind: "list", list: target })
-        : null) ?? changeLatexList(editor, target);
+        : target === null
+          ? unwrapBlock(["bulletList", "orderedList"])
+          : null) ?? changeLatexList(editor, target);
     if (changed && target === "description") {
       requestAnimationFrame(() => {
         if (!(editor.state.selection instanceof NodeSelection)) return;

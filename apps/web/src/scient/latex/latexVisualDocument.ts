@@ -9831,10 +9831,14 @@ function authoredListParagraphs(
   });
 }
 
-/** A list join or lift reuses authored inline tokens, including their wrappers. */
+/**
+ * A list join or lift reuses authored inline tokens, including their wrappers. Each token is
+ * used once: `claimed` records those earlier paragraphs of the same edit took.
+ */
 function joinedListParagraphSource(
   blocks: readonly LatexVisualSourceBlock[],
   next: JSONContent,
+  claimed: Set<number>,
 ): string | null {
   if (next.type !== "paragraph") return null;
   const desired = inlineEditorUnits(next.content ?? []);
@@ -9846,7 +9850,7 @@ function joinedListParagraphSource(
   );
   const firstKey = latexVisualNodeSignature(desired[0]!);
   for (let start = 0; start < units.length; start++) {
-    if (units[start]!.key !== firstKey) continue;
+    if (units[start]!.key !== firstKey || claimed.has(start)) continue;
     let at = start,
       value = "",
       wrappers: readonly string[] = [],
@@ -9860,7 +9864,7 @@ function joinedListParagraphSource(
       )
         at++;
       const unit = units[at++];
-      if (!unit || unit.key !== key) {
+      if (!unit || unit.key !== key || claimed.has(at - 1)) {
         valid = false;
         break;
       }
@@ -9877,7 +9881,10 @@ function joinedListParagraphSource(
         unit.source.slice(unit.from, unit.to);
       wrappers = unit.wrappers;
     }
-    if (valid) return value + "}".repeat(wrappers.length);
+    if (valid) {
+      for (let index = start; index < at; index++) claimed.add(index);
+      return value + "}".repeat(wrappers.length);
+    }
   }
   return null;
 }
@@ -9924,6 +9931,7 @@ function serializeLosslessList(
   const oldItems =
     original?.content ?? parseList(meta.raw, 0, visualSetup(meta.raw))?.content ?? [];
   const authoredParagraphs = authoredListParagraphs(meta.items.flatMap((owner) => owner.blocks));
+  const claimedUnits = new Set<number>();
   const used = new Set<number>();
   const eol = meta.raw.includes("\r\n") ? "\r\n" : "\n";
   const values: string[] = [];
@@ -10037,7 +10045,7 @@ function serializeLosslessList(
             ? display
             : block && ["bulletList", "orderedList"].includes(child.type ?? "")
               ? serializeLosslessList(child, block.node)
-              : (joinedListParagraphSource(authoredParagraphs, child) ??
+              : (joinedListParagraphSource(authoredParagraphs, child, claimedUnits) ??
                 (block ? patchedChildBlock(block, child) : serializeLatexVisualBlock(child)));
       if (value === null) return null;
       const previousBlock = range?.blocks[before - 1];
@@ -11554,6 +11562,7 @@ function planLatexVisualDocumentChange(
   )
     ? authoredListParagraphs(oldChanged)
     : [];
+  const claimedUnits = new Set<number>();
   // A heading's label belongs to one heading: a split or paste that would
   // repeat it is refused rather than saving a duplicate label.
   const headingLabels = (nodes: readonly JSONContent[]) =>
@@ -11570,6 +11579,27 @@ function planLatexVisualDocumentChange(
     nextLabels.some((label) => count(nextLabels, label) > Math.max(1, count(previousLabels, label)))
   )
     return null;
+  // An item's own marker lives in its list. An item whose text survives outside a marked item
+  // (lifted or joined) would lose it; a deleted item takes it along.
+  const nodeText = (node: JSONContent): string =>
+    node.text ?? (node.content ?? []).map(nodeText).join("");
+  const markedItems = (nodes: readonly JSONContent[]): string[] =>
+    nodes.flatMap((node) => [
+      ...(node.type === "listItem" && node.attrs?.sourceMeta?.itemSource !== undefined
+        ? [nodeText(node)]
+        : []),
+      ...markedItems(node.content ?? []),
+    ]);
+  const keptMarks = markedItems(newChanged);
+  const previousMarks = markedItems(oldChanged.map((block) => block.node));
+  if (keptMarks.length < previousMarks.length) {
+    const changedText = newChanged.map(nodeText).join("\n");
+    for (const text of previousMarks) {
+      const at = keptMarks.indexOf(text);
+      if (at >= 0) keptMarks.splice(at, 1);
+      else if (text && changedText.includes(text)) return null;
+    }
+  }
   // Retained headings keep their own source (short title, label, separators):
   // each is matched by its source owner, which only one heading may inherit.
   const claimedHeadings = new Set<LatexVisualSourceBlock>();
@@ -11680,7 +11710,7 @@ function planLatexVisualDocumentChange(
         return patchRichTextBlock(previousBlock, node);
       if (node.type === "latexRichPreview" && node.attrs?.sourceMeta?.literal === true)
         return serializeLatexVisualBlock(node);
-      const authored = minimal ?? joinedListParagraphSource(authoredParagraphs, node);
+      const authored = minimal ?? joinedListParagraphSource(authoredParagraphs, node, claimedUnits);
       if (authored !== null) return authored;
       // Overlay commands keep their bytes only through the narrow patch, never a rewrite.
       if (latexBeamerLocks([node]).length) return null;
@@ -11782,6 +11812,8 @@ function planLatexVisualDocumentChange(
     eol,
     source.slice(to),
   );
+  // A lifted or joined list item keeps its comments in place or not at all.
+  if (!deletion && authoredParagraphs.length && withComments !== replacement) return null;
   if (deletion && withComments !== replacement) {
     replacement = withComments;
     if (deletion.before && !/^\r?\n/u.test(replacement)) replacement = deletion.gap + replacement;

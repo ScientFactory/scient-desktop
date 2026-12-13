@@ -981,6 +981,26 @@ describe("a second edit to the same field", () => {
   });
 });
 
+describe("list items lifted to paragraphs", () => {
+  /** Lifts every item of the first list to top-level paragraphs, as List > None does. */
+  const lift = (body: string) =>
+    edit(document(body), (list, doc) => {
+      doc.content!.splice(0, 1, ...(list.content ?? []).flatMap((item) => item.content ?? []));
+    });
+
+  it("gives each paragraph its own item's bytes", () => {
+    // The review's probe: the second paragraph took the first item's two spaces.
+    expect(lift("\\begin{itemize}\n\\item A  B\n\\item A B\n\\end{itemize}")).toBe(
+      document("A  B\n\nA B"),
+    );
+  });
+
+  it("refuses a lift that would drop an item's marker or move its comment", () => {
+    expect(lift("\\begin{itemize}\n\\item[Proof] Alpha\n\\end{itemize}")).toBeNull();
+    expect(lift("\\begin{itemize}\n\\item Alpha % c\n\\item Beta\n\\end{itemize}")).toBeNull();
+  });
+});
+
 describe("formulas and prose inside lists and quotes", () => {
   const amsmath = "\\usepackage{amsmath}\n\\usepackage{enumitem}";
   const changeFormula = (source: string) =>
