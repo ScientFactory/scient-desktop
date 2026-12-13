@@ -1,5 +1,6 @@
 import { page } from "vitest/browser";
 import "../../../index.css";
+import "../scient-markdown-editor.css";
 
 import { act, render } from "../../../../test/render";
 
@@ -81,5 +82,143 @@ describe("table size picker", () => {
         .dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     });
     expect(sizeLabel.textContent).toBe("6 × 3");
+  });
+});
+
+describe("keyboard popups with the formatting row hidden", () => {
+  // Cmd+K and the math palette open at the caret, beside its line, and inside the document
+  // area, also when the panel is narrow, sits at the window's edge or reads right to left.
+  it("opens the link editor and math palette at the caret, inside the document", async () => {
+    await using resources = new AsyncDisposableStack();
+    const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 900);
+    resources.defer(() => page.viewport(previousViewport.width, previousViewport.height));
+
+    // A side panel at the window's right edge, with room to its left where the popups spilled.
+    const pane = document.createElement("div");
+    pane.className = "scient-markdown-rich-pane";
+    Object.assign(pane.style, { position: "fixed", top: "0", right: "0", height: "640px" });
+    const controlsHost = document.createElement("div");
+    const area = document.createElement("div");
+    area.className = "scient-markdown-document-shell";
+    const editorHost = document.createElement("div");
+    area.append(editorHost);
+    pane.append(controlsHost, area);
+    document.body.append(pane);
+    resources.defer(() => pane.remove());
+    const controller = new ScientMarkdownEditorView({
+      source: "Notes\n",
+      revision: "r0",
+      mode: "write",
+      ariaLabel: "Document",
+    });
+    resources.defer(() => controller.destroy());
+    const view = controller.mount(editorHost);
+    let expanded = false;
+    await using screen = await render(
+      <ScientMarkdownControls
+        controller={controller}
+        expanded={false}
+        onExpandedChange={(next) => {
+          expanded = next;
+        }}
+      />,
+      { router: false, container: controlsHost },
+    );
+
+    const popup = (selector: string) =>
+      document.body.querySelector(selector)?.closest<HTMLElement>("[data-slot='popover-popup']");
+    const placed = (selector: string) =>
+      vi.waitFor(() => {
+        const box = popup(selector)!.getBoundingClientRect();
+        const bounds = area.getBoundingClientRect();
+        const caret = controller.caretRect()!;
+        expect(box.width).toBeGreaterThan(0);
+        expect(box.left).toBeGreaterThanOrEqual(bounds.left - 0.5);
+        expect(box.right).toBeLessThanOrEqual(bounds.right + 0.5);
+        expect(box.top).toBeGreaterThanOrEqual(bounds.top - 0.5);
+        expect(box.bottom).toBeLessThanOrEqual(bounds.bottom + 0.5);
+        // Beside the caret's line, not over it, and close to it.
+        const gap = box.top >= caret.bottom - 0.5 ? box.top - caret.bottom : caret.top - box.bottom;
+        expect(gap).toBeGreaterThanOrEqual(-0.5);
+        expect(gap).toBeLessThan(16);
+      });
+    const paragraphs = (text: string) =>
+      Array.from({ length: 16 }, (_, index) => `${text} ${index + 1}.`).join("\n\n");
+
+    for (const [width, text, side] of [
+      [800, paragraphs("A paragraph of plain notes"), "end"],
+      [300, paragraphs("A paragraph of plain notes"), "end"],
+      [800, paragraphs("פסקה של הערות פשוטות"), "start"],
+      [300, paragraphs("פסקה של הערות פשוטות"), "start"],
+    ] as const) {
+      pane.style.width = `${width}px`;
+      await act(() => controller.replaceUserSource(text));
+      // The caret in the middle of the document, where its lines start or end.
+      const middle = view.state.doc.child(7);
+      let at = 0;
+      view.state.doc.forEach((node, offset) => {
+        if (node === middle) at = side === "end" ? offset + node.nodeSize - 1 : offset + 1;
+      });
+      await act(() => {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+        view.focus();
+        (view.nodeDOM(at - 1) as HTMLElement | null)?.scrollIntoView({ block: "center" });
+      });
+      if (side === "start")
+        expect(getComputedStyle(view.nodeDOM(at - 1) as HTMLElement).direction).toBe("rtl");
+
+      await act(() => controller.requestLinkEdit());
+      await placed("input[aria-label='Link destination']");
+      await act(() =>
+        Array.from(document.body.querySelectorAll<HTMLButtonElement>("button"))
+          .find((button) => button.textContent === "Cancel")
+          ?.click(),
+      );
+      await vi.waitFor(() => expect(popup("input[aria-label='Link destination']")).toBeFalsy());
+
+      await act(() => controller.mathInput.execute("math.palette"));
+      await placed(".scient-math-palette");
+      await act(() =>
+        document.body
+          .querySelector<HTMLButtonElement>("[aria-label='Close math palette']")!
+          .click(),
+      );
+      await vi.waitFor(() => expect(popup(".scient-math-palette")).toBeFalsy());
+    }
+    expect(expanded).toBe(false);
+
+    // With the row shown but too narrow for Math, which moves to More, it opens at the caret.
+    pane.style.width = "200px";
+    await act(() =>
+      screen.rerender(
+        <ScientMarkdownControls controller={controller} expanded onExpandedChange={() => {}} />,
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(controlsHost.querySelector("[data-dock-group='math']")).toBeNull(),
+    );
+    await act(() => controller.mathInput.execute("math.palette"));
+    await placed(".scient-math-palette");
+    await act(() =>
+      document.body.querySelector<HTMLButtonElement>("[aria-label='Close math palette']")!.click(),
+    );
+    await vi.waitFor(() => expect(popup(".scient-math-palette")).toBeFalsy());
+
+    // With the row shown and Math in it, the palette opens from the Math button, as before.
+    pane.style.width = "800px";
+    const math = await vi.waitFor(() => {
+      const group = controlsHost.querySelector<HTMLElement>("[data-dock-group='math']");
+      expect(group).not.toBeNull();
+      return group!;
+    });
+    await act(() => controller.mathInput.execute("math.palette"));
+    await vi.waitFor(() => {
+      const box = popup(".scient-math-palette")!.getBoundingClientRect();
+      const button = math.getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(button.bottom - 0.5);
+      expect(box.left).toBeLessThanOrEqual(button.right);
+      expect(box.right).toBeGreaterThanOrEqual(button.left);
+    });
   });
 });

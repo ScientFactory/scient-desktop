@@ -1,5 +1,5 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 import { matchingMathCommands, MATH_GROUP_LABELS } from "./catalog";
@@ -13,10 +13,6 @@ import {
 import { labelKeys } from "../../keyboard/keys";
 import "./math-input.css";
 
-/**
- * The math palette. With `anchor`, it has no button of its own and opens next
- * to that element (a Math menu in the bar, for example).
- */
 const MATRIX_ACTION_LABELS = {
   addRow: msg("add Row"),
   deleteRow: msg("delete Row"),
@@ -24,12 +20,22 @@ const MATRIX_ACTION_LABELS = {
   deleteColumn: msg("delete Column"),
 } as const;
 
+/**
+ * The math palette. With `anchor`, it has no button of its own and opens next
+ * to that element (a Math menu in the bar, for example) or at the caret.
+ */
 export function MathInputTools({
   controller,
   anchor,
+  atCaret = false,
+  boundary,
 }: {
   readonly controller: MathInputController;
-  readonly anchor?: React.RefObject<HTMLElement | null>;
+  readonly anchor?: ComponentProps<typeof PopoverPopup>["anchor"];
+  /** `anchor` is the caret: open centred on it, above or below its line, never beside it. */
+  readonly atCaret?: boolean;
+  /** The area the palette stays inside, such as the document under the caret. */
+  readonly boundary?: Element | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -102,7 +108,9 @@ export function MathInputTools({
         {panel.open ? (
           <PopoverPopup
             anchor={anchor ?? trigger}
-            align="start"
+            collisionBoundary={boundary}
+            align={atCaret ? "center" : "start"}
+            collisionAvoidance={atCaret ? { fallbackAxisSide: "none" } : undefined}
             padding="none"
             initialFocus={searchInput}
             finalFocus={false}
@@ -113,6 +121,7 @@ export function MathInputTools({
             <span
               id={panelId}
               className="scient-math-palette"
+              data-at-caret={atCaret || undefined}
               onKeyDown={(event) => {
                 event.stopPropagation();
                 if (event.key === "Escape") {

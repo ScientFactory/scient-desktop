@@ -41,6 +41,11 @@
   text-align: start;
   white-space: normal;
 }
+/* At the caret, never wider or taller than the room beside the line, inside the document. */
+.scient-math-palette[data-at-caret] {
+  width: min(420px, 85vw, var(--available-width, 420px));
+  max-height: min(70vh, var(--available-height, 70vh));
+}
 .scient-math-palette-heading,
 .scient-math-palette-actions,
 .scient-math-matrix-picker {

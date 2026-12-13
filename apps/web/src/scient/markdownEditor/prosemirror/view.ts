@@ -454,6 +454,26 @@ export class ScientMarkdownEditorView {
     };
   }
 
+  /**
+   * Viewport box of the caret, or of the selection's ends and the lines between them, for popups
+   * the keyboard opens at the text. Null before the editor is mounted.
+   */
+  caretRect(): DOMRect | null {
+    const view = this.editorView;
+    if (!view) return null;
+    const { from, to } = view.state.selection;
+    const start = view.coordsAtPos(from);
+    const end = view.coordsAtPos(to);
+    const left = Math.min(start.left, end.left);
+    const top = Math.min(start.top, end.top);
+    return new DOMRect(
+      left,
+      top,
+      Math.max(start.right, end.right) - left,
+      Math.max(start.bottom, end.bottom) - top,
+    );
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

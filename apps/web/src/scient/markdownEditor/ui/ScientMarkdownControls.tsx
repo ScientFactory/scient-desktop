@@ -879,6 +879,7 @@ function LinkEditorTrigger({
       <PopoverTrigger
         handle={handle}
         id={triggerId}
+        nativeButton={false}
         render={
           <span
             className="pointer-events-none inline-block h-7 w-0 overflow-hidden"
@@ -921,14 +922,20 @@ function LinkEditorPopup({
   active,
   controller,
   handle,
+  caretTriggerId,
+  documentArea,
 }: {
   readonly active: boolean;
   readonly controller: ScientMarkdownEditorView;
   readonly handle: LinkEditorHandle;
+  /** Opened from this trigger (Cmd+K or Insert's Link), the editor opens at the caret. */
+  readonly caretTriggerId: string;
+  readonly documentArea: HTMLElement | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [href, setHref] = useState("");
+  const [atCaret, setAtCaret] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const openedFromEditorRef = useRef(false);
   const returnFocusRef = useRef<HTMLElement | true | false>(false);
@@ -958,6 +965,7 @@ function LinkEditorPopup({
       handle={handle}
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) {
+          setAtCaret(details.trigger === undefined || details.trigger.id === caretTriggerId);
           openedFromEditorRef.current = details.reason === "imperative-action";
           returnFocusRef.current = false;
           setHref(controller.currentLink()?.href ?? "");
@@ -976,7 +984,15 @@ function LinkEditorPopup({
     >
       <PopoverPopup
         align="center"
-        className="w-72 max-w-[calc(100vw-1rem)]"
+        anchor={atCaret ? () => caretAnchor(controller) : undefined}
+        collisionBoundary={atCaret ? (documentArea ?? undefined) : undefined}
+        // Above or below the caret's line, never beside it over the text.
+        collisionAvoidance={atCaret ? { fallbackAxisSide: "none" } : undefined}
+        className={
+          atCaret
+            ? "w-72 max-w-[min(calc(100vw-1rem),var(--available-width))]"
+            : "w-72 max-w-[calc(100vw-1rem)]"
+        }
         padding="none"
         side="bottom"
         data-keybinding-capture=""
@@ -1446,7 +1462,6 @@ export function ScientMarkdownControls({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const dockLinkEditorTriggerId = `scient-markdown-link-dock-${useId()}`;
   const openLinkEditor = () => linkEditorHandle.open(dockLinkEditorTriggerId);
-  const mathMenuAnchor = useRef<HTMLSpanElement | null>(null);
   const selectionLinkEditorTriggerId = `scient-markdown-link-selection-${useId()}`;
   const slashItems =
     snapshot.slashQuery === null
@@ -1457,17 +1472,15 @@ export function ScientMarkdownControls({
           messages,
         );
 
-  // The caret link editor and the math palette open from the row's anchors, which stay mounted
-  // while the row is hidden or narrow; the palette prefers the Math button when it is shown.
-  const rowAnchor = useRef<HTMLSpanElement | null>(null);
-  const mathPaletteAnchor = useRef<HTMLElement | null>(null);
-  const setMathMenuAnchor = (element: HTMLSpanElement | null) => {
-    mathMenuAnchor.current = element;
-    mathPaletteAnchor.current = element ?? rowAnchor.current;
-  };
-  const setRowAnchor = (element: HTMLSpanElement | null) => {
-    rowAnchor.current = element;
-    mathPaletteAnchor.current = mathMenuAnchor.current ?? element;
+  // The math palette opens below the Math button while the row shows it. Otherwise it, like the
+  // keyboard's link editor, opens at the caret and stays inside the document area.
+  const [mathButton, setMathButton] = useState<HTMLSpanElement | null>(null);
+  const [documentArea, setDocumentArea] = useState<HTMLElement | null>(null);
+  const findDocumentArea = (element: HTMLSpanElement | null) => {
+    const area = element
+      ?.closest(".scient-markdown-rich-pane")
+      ?.querySelector<HTMLElement>(".scient-markdown-document-shell");
+    if (area) setDocumentArea(area);
   };
 
   // Overflow order: direction goes first, then insert, history (undo covers
@@ -1566,7 +1579,7 @@ export function ScientMarkdownControls({
           priority: 90,
           estimatedWidth: 60,
           bar: (
-            <span ref={setMathMenuAnchor} className="inline-flex">
+            <span ref={setMathButton} className="inline-flex">
               <DockMenu
                 label={gt`Math`}
                 // The word alone: "Math" says what it is.
@@ -1616,7 +1629,7 @@ export function ScientMarkdownControls({
                 triggerId={dockLinkEditorTriggerId}
                 anchorOnly
               />
-              <span ref={setRowAnchor} className="inline-block h-7 w-0" aria-hidden="true" />
+              <span ref={findDocumentArea} className="inline-block h-7 w-0" aria-hidden="true" />
             </>
           ) : undefined
         }
@@ -1665,9 +1678,16 @@ export function ScientMarkdownControls({
         active={active.has("link")}
         controller={controller}
         handle={linkEditorHandle}
+        caretTriggerId={dockLinkEditorTriggerId}
+        documentArea={documentArea}
       />
       {snapshot.editable ? (
-        <MathInputTools controller={controller.mathInput} anchor={mathPaletteAnchor} />
+        <MathInputTools
+          controller={controller.mathInput}
+          anchor={mathButton ?? (() => caretAnchor(controller))}
+          atCaret={!mathButton}
+          boundary={mathButton ? undefined : (documentArea ?? undefined)}
+        />
       ) : null}
 
       {snapshot.editable && snapshot.citationItems.length > 0 ? (
@@ -1744,6 +1764,19 @@ function LibraryCitationMenu(props: {
       ))}
     </div>
   );
+}
+
+/**
+ * A popup anchor that follows the caret or selection as the document scrolls. Popups centre on it,
+ * so a caret at the right of a right-to-left line needs nothing more.
+ */
+function caretAnchor(controller: ScientMarkdownEditorView) {
+  const dom = controller.view?.dom;
+  if (!dom) return null;
+  return {
+    contextElement: dom,
+    getBoundingClientRect: () => controller.caretRect() ?? dom.getBoundingClientRect(),
+  };
 }
 
 function measureSelectionToolbarAnchor(
