@@ -119,6 +119,11 @@ vi.mock("~/scient/markdownEditor/persistence/markdownDraftCheckpoint", async (im
   const actual = await importOriginal<typeof MarkdownCheckpointModule>();
   return { ...actual, indexedDbMarkdownDrafts: createTestCheckpointStore() };
 });
+// Counted, so a test can tell how often a project is assembled.
+vi.mock("./latexProjectVisual", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./latexProjectVisual")>();
+  return { ...actual, assembleVisualProject: vi.fn(actual.assembleVisualProject) };
+});
 vi.mock("./LatexVisualEditor", () => ({
   LatexVisualEditor: (props: NonNullable<typeof visual.props>) => {
     visual.props = props;
@@ -940,6 +945,40 @@ describe("retiring the project's recovery copy", () => {
     // Only the chapter changed: the root's own session holds no draft.
     expect(acquire(path).getSnapshot().draftSource).toBe(root);
     expect(disk.get(path)!.source).toBe(root);
+  });
+
+  it("assembles the project once for each accepted keystroke", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const root = tex("Root intro.\n\n\\input{chapter}");
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("chapter.tex", { source: "Ending.", revision: "c1" });
+    const chapter = acquire("chapter.tex");
+    await mount(_fixture, <Surface lease={chapter} root={path} />);
+    await settle(20);
+    const source = visual.props!.source;
+    const projection = projectLatexVisualDocument(source);
+    const content = structuredClone(projection.content);
+    const append = (node: JSONContent): boolean => {
+      if (node.type === "text" && node.text === "Ending.") {
+        node.text += " More.";
+        return true;
+      }
+      return (node.content ?? []).some(append);
+    };
+    if (!append(content)) throw new Error("Missing fixture prose");
+    const change = applyLatexVisualDocumentChange(source, projection, content);
+    if (!change) throw new Error("The keystroke was refused before the project saw it");
+    vi.mocked(assembleVisualProject).mockClear();
+    await act(async () => {
+      visual.props!.onEdit({ snapshot: visual.props!.sourceSnapshot, edit: change.edit });
+    });
+    await settle(20);
+    expect(chapter.getSnapshot().draftSource).toBe("Ending. More.");
+    // The accepted edit assembles the result; the render that follows reuses it.
+    expect(vi.mocked(assembleVisualProject)).toHaveBeenCalledTimes(1);
   });
 
   describe("editing an included file from the root's Visual view", () => {

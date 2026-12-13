@@ -194,24 +194,30 @@ export function assembleVisualProject(
   // Conditionals declared with `\newif` so far.
   const conditionals = new Set<string>();
   let occurrences = 0;
+  // The document's text so far, joined once at the end: its pieces, length and last character.
+  const chunks: string[] = [];
+  let length = 0;
+  let last = "";
   // Every file an include has asked for, found or not.
   const asked = new Set<string>();
   const append = (text: string, path: string | null, sourceFrom: number, occurrence: number) => {
     if (text.length === 0) return;
-    const from = result.source.length;
-    result.source += text;
-    result.spans.push({ from, to: result.source.length, path, sourceFrom, occurrence });
+    const from = length;
+    chunks.push(text);
+    length += text.length;
+    last = text[text.length - 1]!;
+    result.spans.push({ from, to: length, path, sourceFrom, occurrence });
   };
   const expandMacros = (text: string): string | null => {
     let value = text;
     for (let round = 0; round < 8; round++) {
       let unknown = false;
       // Stop a value that grows past any path before building it.
-      let length = value.length;
+      let size = value.length;
       const next = value.replace(/\\([A-Za-z]+) */gu, (match, name: string) => {
         const literal = unknown ? null : macros.get(name);
         if (literal == null) unknown = true;
-        else if ((length += literal.length - match.length) > PATH_LIMIT) unknown = true;
+        else if ((size += literal.length - match.length) > PATH_LIMIT) unknown = true;
         return unknown ? "" : literal!;
       });
       if (unknown) return null;
@@ -523,8 +529,7 @@ export function assembleVisualProject(
         included?.truncated ||
         stack.length + 1 >= DEPTH_LIMIT ||
         occurrences >= INCLUDE_LIMIT ||
-        (included &&
-          result.source.length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT)
+        (included && length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT)
       ) {
         // Kept in place. A file already read stays part of the document's inputs; past a
         // limit its own includes are not known.
@@ -537,13 +542,13 @@ export function assembleVisualProject(
       if (pageBreak) append("\n\\clearpage\n", null, 0, occurrence);
       expand(targetPath, [...stack, path], nextImports, nextSubfile, tail);
       // File EOF ends a TeX input line, including an unterminated comment.
-      if (!result.source.endsWith("\n")) append("\n", null, 0, occurrence);
+      if (last !== "\n") append("\n", null, 0, occurrence);
       if (pageBreak) append("\n\\clearpage\n", null, 0, occurrence);
       tokens.lastIndex = cursor;
     }
     append(source.slice(cursor, end), path, cursor, occurrence);
     if (result.spans.length === firstSpan) {
-      const offset = result.source.length;
+      const offset = length;
       result.spans.push({ from: offset, to: offset, path, sourceFrom: start, occurrence });
     }
   };
@@ -598,6 +603,7 @@ export function assembleVisualProject(
     return bodyEnd;
   };
   expand(root, [], [], false, 0);
+  result.source = chunks.join("");
   result.paths = [...visited];
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));

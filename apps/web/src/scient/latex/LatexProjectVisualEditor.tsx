@@ -27,7 +27,7 @@ import {
   type PhysicalLatexSourceEdit,
   type VisualProjectDocument,
 } from "./latexProjectVisual";
-import { visualProjectContext } from "./latexProjectContext";
+import { type VisualProjectContext, visualProjectContext } from "./latexProjectContext";
 import { latexReadFoundNothing } from "./prepareLatexDocument";
 import { checkpointVisualDraft, confirmVisualDraft } from "./visualDrafts";
 import {
@@ -137,6 +137,26 @@ interface EditorProjection {
   /** The open file's text, which the snapshot holds while no document is assembled. */
   readonly source: string;
   readonly editorSnapshot: LatexEditorSourceSnapshot;
+  /** The declarations read for the document, and the paths known not to be there. */
+  readonly context: VisualProjectContext | null;
+  readonly absent: ReadonlySet<string>;
+}
+
+/** The projection whose document and context were assembled from exactly these files. */
+function sameAssembly(
+  previous: EditorProjection | null,
+  root: string | null,
+  files: ReadonlyMap<string, VisualProjectFile>,
+  absent: ReadonlySet<string>,
+): previous is EditorProjection & { readonly document: VisualProjectDocument } {
+  if (!previous?.document || !previous.context || previous.root !== root) return false;
+  if (previous.files.size !== files.size || previous.absent.size !== absent.size) return false;
+  for (const path of absent) if (!previous.absent.has(path)) return false;
+  for (const [path, file] of files) {
+    const before = previous.files.get(path);
+    if (before?.contents !== file.contents || before.truncated !== file.truncated) return false;
+  }
+  return true;
 }
 
 /** Whether the editor's snapshot still describes this projection, so its identity is kept. */
@@ -493,9 +513,20 @@ export function LatexProjectVisualEditor(props: Props) {
   );
   const root = props.rootRelativePath;
   const absent = absentPaths(states);
-  const document = root ? assembleVisualProject(root, files, { absent }) : null;
+  const [editorProjection, setEditorProjection] = useState<EditorProjection | null>(null);
+  // An accepted edit has already assembled the files it leaves.
+  const accepted = sameAssembly(editorProjection, root, files, absent) ? editorProjection : null;
+  const document = accepted
+    ? accepted.document
+    : root
+      ? assembleVisualProject(root, files, { absent })
+      : null;
   // Declarations other files make for this document, read and never written.
-  const context = root && document ? visualProjectContext(root, document, files, { absent }) : null;
+  const context = accepted
+    ? accepted.context
+    : root && document
+      ? visualProjectContext(root, document, files, { absent })
+      : null;
   const setupSource = context === null ? null : context.setupSource;
   // Watched while the document loads them, found or not, so a file created later is read.
   const declarationPaths =
@@ -583,7 +614,6 @@ export function LatexProjectVisualEditor(props: Props) {
     editorSnapshot: LatexEditorSourceSnapshot;
   } | null>(null);
   // Kept while the projection is unchanged; an accepted edit records its own.
-  const [editorProjection, setEditorProjection] = useState<EditorProjection | null>(null);
   const keepsSnapshot = keepsEditorSnapshot(editorProjection, root, document, files, props.source);
   // A changed declaration file changes the projection without changing the document.
   const keepsSetup =
@@ -597,7 +627,15 @@ export function LatexProjectVisualEditor(props: Props) {
           setupSource ?? document?.source ?? props.source,
         );
   if (!keepsSnapshot || !keepsSetup)
-    setEditorProjection({ root, document, files, source: props.source, editorSnapshot });
+    setEditorProjection({
+      root,
+      document,
+      files,
+      source: props.source,
+      editorSnapshot,
+      context,
+      absent,
+    });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a snapshot ref of the projection for echo suppression across commits
   useLayoutEffect(() => {
     const previous = snapshot.current;
@@ -742,15 +780,18 @@ export function LatexProjectVisualEditor(props: Props) {
           file.revision,
         );
     }
+    const nextAbsent = absentPaths(nextStates);
     const nextDocument = plan.edits.size
-      ? assembleVisualProject(root, nextFiles, { absent: absentPaths(nextStates) })
+      ? assembleVisualProject(root, nextFiles, { absent: nextAbsent })
       : current.document;
-    const nextSnapshot = plan.edits.size
+    const nextContext = plan.edits.size
+      ? visualProjectContext(root, nextDocument, nextFiles, { absent: nextAbsent })
+      : null;
+    const nextSnapshot = nextContext
       ? createLatexEditorSourceSnapshot(
           nextDocument.source,
           nextFiles.get(root)?.contents,
-          visualProjectContext(root, nextDocument, nextFiles, { absent: absentPaths(nextStates) })
-            .setupSource,
+          nextContext.setupSource,
         )
       : current.editorSnapshot;
     snapshot.current = {
@@ -767,6 +808,8 @@ export function LatexProjectVisualEditor(props: Props) {
       files: nextFiles,
       source: props.source,
       editorSnapshot: nextSnapshot,
+      context: nextContext,
+      absent: nextAbsent,
     });
     if (plan.edits.size) setStates(nextStates);
     setEditError(null);
