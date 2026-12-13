@@ -291,10 +291,7 @@ const MODES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Whether content with the overlay specification `spec` prints in `mode`, or unknown. */
-export function latexOverlayModeVisibility(
-  spec: string,
-  mode: string,
-): "shown" | "hidden" | "unknown" {
+function latexOverlayModeVisibility(spec: string, mode: string): "shown" | "hidden" | "unknown" {
   let bare = 0,
     prefixed = 0,
     shown = false,
@@ -1498,7 +1495,7 @@ function beamerWrapperAt(source: string, at: number) {
 }
 
 /** `\alert{…}`, `\only<2>{…}`, `\textbf<2>{…}`: content stays editable, the source around it exact. */
-export function latexBeamerInlineWrapper(source: string, at: number) {
+function latexBeamerInlineWrapper(source: string, at: number) {
   const wrapper = beamerWrapperAt(source, at);
   if (!wrapper || !shownSpecifications(wrapper.specifications)) return null;
   return {

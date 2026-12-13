@@ -479,7 +479,8 @@ describe("only in a deck", () => {
     expect(slides(source)).toEqual([]);
     expect(marks(source)).not.toContain("latexBeamer");
     expect(atoms(source)).toEqual([]);
-    expect(raws(source)).toEqual(["\\begin{frame}{Foo}Bar\\end{frame}", "A \\alert{x} \\pause B"]);
+    // The article's own \\alert and \\pause are exact source pieces in an editable paragraph.
+    expect(raws(source)).toEqual(["\\begin{frame}{Foo}Bar\\end{frame}"]);
     const item = walk(project(source).content).find((node) => node.text?.includes("text"));
     expect(item?.text).toBe("<5> text");
     expect(save(source, () => {})).toBe(source);
@@ -492,7 +493,8 @@ describe("only in a deck", () => {
     );
     expect(slides(source)).toHaveLength(1);
     expect(atoms(source)).toEqual([]);
-    expect(raws(source)).toEqual(["A \\alert{x} \\pause B \\only<2>{C}"]);
+    // The redefined commands are exact source pieces; \\only is still Beamer's.
+    expect(raws(source)).toEqual([]);
     const environment = deck(
       "\\begin{block}{T}\nBody\n\\end{block}",
       "\\renewenvironment{block}[1]{\\textbf{#1}}{}\n",
@@ -1067,6 +1069,13 @@ describe("contents as Beamer prints them", () => {
       "3 Deep",
     ]);
     expect(listed(outline("\\tableofcontents\n[hideallsubsections]"))).toEqual(["1 Intro"]);
+    // Beamer lists the long title; the short one is for the navigation bars.
+    expect(listed(outline("\\tableofcontents", "\n\\section[Short]{Long}"))).toEqual([
+      "1 Intro",
+      "2 Details",
+      "3 Deep",
+      "1 Long",
+    ]);
   });
 
   it("shows the source when the list depends on what Visual does not read", () => {
@@ -1074,7 +1083,6 @@ describe("contents as Beamer prints them", () => {
     expect(listed(outline("\\tableofcontents[sections={1}]"))).toBeNull();
     expect(listed(outline("\\tableofcontents", "\n\\appendix\n\\section{Extra}"))).toBeNull();
     expect(listed(outline("\\tableofcontents", "\n\\part{Two}"))).toBeNull();
-    expect(listed(outline("\\tableofcontents", "\n\\section[Short]{Long}"))).toBeNull();
   });
 
   it("leaves an option after a blank line to the text", () => {
