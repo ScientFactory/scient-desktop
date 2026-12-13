@@ -1,10 +1,6 @@
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { describe, expect, it } from "vite-plus/test";
-import {
-  latexParagraphFormatEdit,
-  latexTypedPrefixSource,
-  type LatexParagraphFormat,
-} from "./latexBlockConversion";
+import { latexParagraphFormatEdit, type LatexParagraphFormat } from "./latexBlockConversion";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
 const tex = (body: string, eol = "\n") =>
@@ -27,9 +23,7 @@ function format(
     { projection, setup: source },
     { index, count: last - index + 1 },
     target,
-    options.typed === undefined
-      ? undefined
-      : { visible: options.typed, source: latexTypedPrefixSource(options.typed) },
+    options.typed,
   );
   return edit ? applyDocumentSourcePatches(edit.source, edit.patches) : null;
 }

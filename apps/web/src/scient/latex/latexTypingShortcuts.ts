@@ -5,6 +5,7 @@ import {
   NUMBERED_LIST_TYPING_PREFIX,
   QUOTE_TYPING_PREFIX,
 } from "../writing/typingPrefixes";
+import type { LatexParagraphFormat } from "./latexBlockConversion";
 import { LATEX_HEADING_STYLES } from "./latexVisualDocument";
 
 /** The heading levels the Text menu offers for a document class, in menu order. Part is separate. */
@@ -50,6 +51,14 @@ export function latexTypingShortcut(
     : null;
 }
 
+/** The paragraph format a shortcut makes: the Text or Lists menu item's. */
+export function latexTypingShortcutFormat(
+  shortcut: LatexTypingShortcut,
+  unnumbered: boolean,
+): LatexParagraphFormat {
+  return shortcut.kind === "heading" ? { ...shortcut, unnumbered } : shortcut;
+}
+
 /** Marks the conversion made by a typed paragraph prefix, until anything else changes. */
 export const latexTypingShortcutKey = new PluginKey<boolean>("latexTypingShortcut");
 
@@ -70,7 +79,7 @@ export interface LatexTypingShortcutHost {
  * typing first; the conversion is its own history event, so Backspace or Undo straight after
  * gives the prefix back. A conversion that cannot be written exactly leaves only the typing.
  */
-export function latexTypingShortcutPlugin(host: LatexTypingShortcutHost) {
+export function latexTypingShortcutPlugin(host: () => LatexTypingShortcutHost | null) {
   return new Plugin<boolean>({
     key: latexTypingShortcutKey,
     state: {
@@ -96,13 +105,14 @@ export function latexTypingShortcutPlugin(host: LatexTypingShortcutHost) {
           (view.state.storedMarks ?? $caret.marks()).length
         )
           return false;
-        const documentClass = host.documentClass();
+        const current = host();
+        const documentClass = current?.documentClass() ?? null;
         const prefix = `${paragraph.textBetween(0, $caret.parentOffset)}${text}`;
         const shortcut = documentClass === null ? null : latexTypingShortcut(prefix, documentClass);
-        if (!shortcut) return false;
+        if (!current || !shortcut) return false;
         const before = view.state.doc;
         view.dispatch(view.state.tr.insertText(text, from, to));
-        if (view.state.doc !== before) host.convert($caret.index(0), shortcut, prefix);
+        if (view.state.doc !== before) current.convert($caret.index(0), shortcut, prefix);
         return true;
       },
       handleKeyDown: (view, event) =>
@@ -113,7 +123,7 @@ export function latexTypingShortcutPlugin(host: LatexTypingShortcutHost) {
         !event.shiftKey &&
         view.state.selection.empty &&
         latexTypingShortcutKey.getState(view.state) === true &&
-        host.undo(),
+        (host()?.undo() ?? false),
     },
   });
 }

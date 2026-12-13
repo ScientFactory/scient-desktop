@@ -4,6 +4,7 @@ import { NodeSelection, type EditorState } from "@tiptap/pm/state";
 import {
   latexBlockReplacement,
   latexBlockReplacementProof,
+  latexBlockTarget,
   latexMemoizedEdit,
   latexSameNodes,
   latexSourceLineEnding,
@@ -194,10 +195,15 @@ function textBlockEnvironmentEdit(
 
 /** For the menus: the current wrapper, and which choices can be made from this selection. */
 export function latexTextBlockChoices(
-  context: LatexBlockSource | null,
-  selection: ReturnType<typeof latexTextBlockSelection>,
-  target: LatexBlockTarget | null,
+  state: Pick<EditorState, "doc" | "selection">,
+  source: () => LatexBlockSource | null,
 ) {
+  const selection = latexTextBlockSelection(state);
+  const context = selection && source();
+  const target =
+    selection && context
+      ? latexBlockTarget(state.doc, context.projection, selection.first, selection.last)
+      : null;
   const available = (environment: LatexTextBlockEnvironment | null) =>
     Boolean(context && target && latexTextBlockEnvironmentEdit(context, target, environment));
   const environment = selection?.environment ?? null;

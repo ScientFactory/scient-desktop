@@ -334,15 +334,17 @@ import { LatexHeadingNumberButton } from "./LatexHeadingNumberButton";
 import { changeLatexList, selectedLatexListType, type LatexListType } from "./latexListEditing";
 import {
   latexDocumentHeadingStyles,
+  latexTypingShortcutFormat,
   latexTypingShortcutKey,
   latexTypingShortcutPlugin,
   type LatexTypingShortcutHost,
 } from "./latexTypingShortcuts";
 import {
+  latexBlockStart,
   latexBlockTarget,
+  latexParagraphFormatChoices,
   latexParagraphFormatEdit,
   latexParagraphSelection,
-  latexTypedPrefixSource,
   type LatexBlockSource,
   type LatexBlockTarget,
   type LatexParagraphFormat,
@@ -7697,17 +7699,8 @@ function LatexVisualEditorReady(
   });
 
   // Set once the block formatting it uses is defined, below.
-  const typingShortcutHost = useRef<LatexTypingShortcutHost>({
-    documentClass: () => null,
-    convert: () => false,
-    undo: () => false,
-  });
-  const typingShortcutClass = useStableCallback(() => typingShortcutHost.current.documentClass());
-  const convertTypedPrefix = useStableCallback(
-    (...args: Parameters<LatexTypingShortcutHost["convert"]>) =>
-      typingShortcutHost.current.convert(...args),
-  );
-  const undoTypedPrefix = useStableCallback(() => typingShortcutHost.current.undo());
+  const typingShortcutHost = useRef<LatexTypingShortcutHost | null>(null);
+  const readTypingShortcutHost = useStableCallback(() => typingShortcutHost.current);
 
   const guardedExtensions = [
     ...baseExtensions.map((extension) =>
@@ -7745,13 +7738,7 @@ function LatexVisualEditorReady(
     }),
     Extension.create({
       name: "latexTypingShortcuts",
-      addProseMirrorPlugins: () => [
-        latexTypingShortcutPlugin({
-          documentClass: typingShortcutClass,
-          convert: convertTypedPrefix,
-          undo: undoTypedPrefix,
-        }),
-      ],
+      addProseMirrorPlugins: () => [latexTypingShortcutPlugin(readTypingShortcutHost)],
     }),
     Extension.create({
       name: "latexSourceGuard",
@@ -8820,40 +8807,18 @@ function LatexVisualEditorReady(
     if (changed) editor.view.focus();
     return changed;
   };
-  // The current alignment or Long quotation wrapper, and which of those choices can be made.
+  // The menus' choices for the selection; null while there is no editor.
   const textBlock = useEditorState({
     editor,
-    selector: ({ editor: current }) => {
-      const selection = current ? latexTextBlockSelection(current.state) : null;
-      const context = current && selection ? formattingSource() : null;
-      const target =
-        current && selection && context
-          ? latexBlockTarget(current.state.doc, context.projection, selection.first, selection.last)
-          : null;
-      return latexTextBlockChoices(context, selection, target);
-    },
+    selector: ({ editor: current }) =>
+      current ? latexTextBlockChoices(current.state, formattingSource) : null,
   });
-  // Which formats the selected top-level paragraphs can take exactly; null for other selections.
   const paragraphFormats = useEditorState({
     editor,
-    selector: ({ editor: current }) => {
-      const paragraphs = current ? latexParagraphSelection(current.state) : null;
-      if (!current || !paragraphs) return null;
-      const context = formattingSource();
-      const target =
-        context &&
-        latexBlockTarget(current.state.doc, context.projection, paragraphs.first, paragraphs.last);
-      const offers = (format: LatexParagraphFormat) =>
-        Boolean(context && target && latexParagraphFormatEdit(context, target, format));
-      return {
-        headings: LATEX_HEADING_STYLES.flatMap(({ level }) =>
-          offers({ kind: "heading", level, unnumbered: !newHeadingNumbered }) ? [level] : [],
-        ),
-        bulletList: offers({ kind: "list", list: "bulletList" }),
-        orderedList: offers({ kind: "list", list: "orderedList" }),
-        quote: offers({ kind: "quote" }),
-      };
-    },
+    selector: ({ editor: current }) =>
+      current
+        ? latexParagraphFormatChoices(current.state, formattingSource, !newHeadingNumbered)
+        : null,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the typing shortcut plugin's host on this render's callbacks
   useLayoutEffect(() => {
@@ -8863,31 +8828,23 @@ function LatexVisualEditorReady(
           ? null
           : latexVisualLayoutProfile(currentSetupSource.current).documentClass,
       convert: (index, shortcut, prefix) => {
-        const format: LatexParagraphFormat =
-          shortcut.kind === "heading"
-            ? { kind: "heading", level: shortcut.level, unnumbered: !newHeadingNumbered }
-            : shortcut.kind === "list"
-              ? { kind: "list", list: shortcut.list }
-              : { kind: "quote" };
-        const typed = { visible: prefix, source: latexTypedPrefixSource(prefix) };
+        const format = latexTypingShortcutFormat(shortcut, !newHeadingNumbered);
         const current = editorRef.current;
         if (
           !current ||
           !formatBlocks(
             index,
             index,
-            (context, target) => latexParagraphFormatEdit(context, target, format, typed),
+            (context, target) => latexParagraphFormatEdit(context, target, format, prefix),
             true,
           )
         )
           return false;
         // The caret stays at the start of the text, and Backspace can give the prefix back.
-        let position = 0;
-        for (let child = 0; child < index; child++)
-          position += current.state.doc.child(child).nodeSize;
+        const { doc } = current.state;
         current.view.dispatch(
           current.state.tr
-            .setSelection(Selection.near(current.state.doc.resolve(position + 1)))
+            .setSelection(Selection.near(doc.resolve(latexBlockStart(doc, index) + 1)))
             .setMeta(latexTypingShortcutKey, true)
             .setMeta("addToHistory", false),
         );
@@ -9002,8 +8959,7 @@ function LatexVisualEditorReady(
       target.first < result.childCount &&
       (mapped?.first !== target.first || mapped.environment !== environment)
     ) {
-      let position = 0;
-      for (let index = 0; index < target.first; index++) position += result.child(index).nodeSize;
+      const position = latexBlockStart(result, target.first);
       editor.view.dispatch(
         editor.state.tr
           .setSelection(

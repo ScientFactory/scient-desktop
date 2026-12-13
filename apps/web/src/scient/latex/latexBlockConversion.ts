@@ -183,17 +183,6 @@ export type LatexParagraphFormat =
   | { readonly kind: "list"; readonly list: "bulletList" | "orderedList" }
   | { readonly kind: "quote" };
 
-/** A prefix typed at a paragraph's start: as shown, and as the paragraph's source begins. */
-export interface LatexTypedPrefix {
-  readonly visible: string;
-  readonly source: string;
-}
-
-/** The source a typed prefix is written as: `#` is escaped, the other prefix characters are not. */
-export function latexTypedPrefixSource(visible: string) {
-  return visible.replaceAll("#", "\\#");
-}
-
 /** `paragraph` without `visible` at its start, when that is plain text there. */
 function withoutPrefix(paragraph: JSONContent, visible: string): JSONContent | null {
   const [head, ...rest] = paragraph.content ?? [];
@@ -219,15 +208,15 @@ export function latexMemoizedEdit(
 
 /**
  * Makes whole top-level paragraphs headings, one list or one quote by wrapping their source.
- * With `prefix`, the paragraph's typed prefix is the only other text removed.
+ * With `prefix`, the paragraph's typed prefix, as shown, is the only other text removed.
  */
 export function latexParagraphFormatEdit(
   context: LatexBlockSource,
   target: LatexBlockTarget,
   format: LatexParagraphFormat,
-  prefix?: LatexTypedPrefix,
+  prefix?: string,
 ): LatexSourceEdit | null {
-  if (prefix) return paragraphFormatEdit(context, target, format, prefix);
+  if (prefix !== undefined) return paragraphFormatEdit(context, target, format, prefix);
   const variant =
     format.kind === "heading"
       ? `${format.level}${format.unnumbered ? "*" : ""}`
@@ -245,16 +234,18 @@ function paragraphFormatEdit(
   context: LatexBlockSource,
   target: LatexBlockTarget,
   format: LatexParagraphFormat,
-  prefix?: LatexTypedPrefix,
+  prefix?: string,
 ): LatexSourceEdit | null {
   const { source, blocks } = context.projection;
   const first = blocks[target.index]!;
   const last = blocks[target.index + target.count - 1]!;
-  const skip = prefix?.source.length ?? 0;
+  // A typed prefix is written as typed, except that `#` is escaped.
+  const prefixSource = prefix?.replaceAll("#", "\\#") ?? "";
+  const skip = prefixSource.length;
   if (
-    prefix &&
+    prefix !== undefined &&
     (target.count !== 1 ||
-      !source.startsWith(prefix.source, first.from) ||
+      !source.startsWith(prefixSource, first.from) ||
       first.from + skip >= first.to)
   )
     return null;
@@ -287,7 +278,8 @@ function paragraphFormatEdit(
     : body;
   const proof = latexBlockReplacementProof(context, target, first.from, last.to, replacement);
   if (!proof || proof.targets.some((node) => node.type !== "paragraph")) return null;
-  const stripped = prefix ? withoutPrefix(proof.targets[0]!, prefix.visible) : proof.targets[0]!;
+  const stripped =
+    prefix === undefined ? proof.targets[0]! : withoutPrefix(proof.targets[0]!, prefix);
   if (!stripped) return null;
   const paragraphs = [stripped, ...proof.targets.slice(1)];
   const { result } = proof;
@@ -321,4 +313,34 @@ function paragraphFormatEdit(
             (node, index) => node.type === "paragraph" && same(text(node), text(paragraphs[index])),
           );
   return proved ? latexBlockReplacement(source, first.from, last.to, replacement) : null;
+}
+
+/** Which formats the selected top-level paragraphs can take exactly; null for other selections. */
+export function latexParagraphFormatChoices(
+  state: Pick<EditorState, "doc" | "selection">,
+  source: () => LatexBlockSource | null,
+  unnumbered: boolean,
+) {
+  const paragraphs = latexParagraphSelection(state);
+  if (!paragraphs) return null;
+  const context = source();
+  const target =
+    context && latexBlockTarget(state.doc, context.projection, paragraphs.first, paragraphs.last);
+  const offers = (format: LatexParagraphFormat) =>
+    Boolean(context && target && latexParagraphFormatEdit(context, target, format));
+  return {
+    headings: LATEX_HEADING_STYLES.flatMap(({ level }) =>
+      offers({ kind: "heading", level, unnumbered }) ? [level] : [],
+    ),
+    bulletList: offers({ kind: "list", list: "bulletList" }),
+    orderedList: offers({ kind: "list", list: "orderedList" }),
+    quote: offers({ kind: "quote" }),
+  };
+}
+
+/** The position before top-level child `index`. */
+export function latexBlockStart(doc: ProseMirrorNode, index: number) {
+  let position = 0;
+  for (let child = 0; child < index; child++) position += doc.child(child).nodeSize;
+  return position;
 }
