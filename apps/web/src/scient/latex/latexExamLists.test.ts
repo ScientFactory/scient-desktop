@@ -163,6 +163,20 @@ describe("exam questions, parts and choices", () => {
     expect(after("sum 1/n^2", "None")).toBe(source.replace("1/n^2$\n", "1/n^2$\n\\choice None\n"));
   });
 
+  it("makes a new question on Enter beside a comment, after the line that keeps it", () => {
+    for (const first of ["\\question Alpha% KEEP\n", "\\question Alpha\n% KEEP\n"]) {
+      const source = exam(`\\begin{questions}\n${first}\\question Beta\n\\end{questions}`);
+      const projection = projectLatexVisualDocument(source);
+      expect(
+        applyLatexVisualDocumentChange(
+          source,
+          projection,
+          enterAfter(projection.content, "Alpha", "Z"),
+        )?.source,
+      ).toBe(source.replace(first, `${first}\\question Z\n`));
+    }
+  });
+
   it("keeps the exam environment and its items when asked to make another kind of list", () => {
     const source = exam(SAMPLE);
     const projection = projectLatexVisualDocument(source);

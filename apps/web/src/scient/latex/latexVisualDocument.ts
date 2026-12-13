@@ -2228,7 +2228,10 @@ function parseList(
   for (let index = 0; index < matches.length; index++) {
     const start = matches[index]!.index + matches[index]!.length;
     const end = index + 1 < matches.length ? matches[index + 1]!.index! : body.length;
-    const [trimFrom, trimTo] = trimSourceRange(body, start, end);
+    let [trimFrom, trimTo] = trimSourceRange(body, start, end);
+    // Comment lines closing an item stay after its text, with the line ends they keep.
+    for (let line; (line = /\n[\t ]*%[^\n]*$/u.exec(body.slice(trimFrom, trimTo)));)
+      [trimFrom, trimTo] = trimSourceRange(body, trimFrom, trimFrom + line.index);
     const item = body.slice(trimFrom, trimTo);
     sourceRanges?.push({ from: bodyFrom + trimFrom, to: bodyFrom + trimTo });
     const projected =
@@ -11662,6 +11665,8 @@ function serializeLosslessList(
   const values: string[] = [];
   const itemOwners: number[] = [];
   const splitValues = new Map<number, string>();
+  // Items kept whole by Enter at their end.
+  const keptWhole = new Set<number>();
   // An item belongs to a range by its offset and authored bytes: offsets count
   // from each list's start, so an item moved in from another list can share one.
   const owns = (item: JSONContent, range: LatexListItemSource) =>
@@ -11689,6 +11694,14 @@ function serializeLosslessList(
       )
     )
       continue;
+    // Enter at the end of the item keeps it whole, comments included: the new items follow it.
+    if (
+      latexVisualNodeSignature(descendants[0]!.item.content![0]!) ===
+      latexVisualNodeSignature(range.blocks[0]!.node)
+    ) {
+      keptWhole.add(descendants[0]!.index);
+      continue;
+    }
     // A split cannot place the item's comments: refuse instead of moving them
     // after the list.
     if (hasLatexComment(meta.raw.slice(range.bodyFrom, range.bodyTo))) return null;
@@ -11720,6 +11733,10 @@ function serializeLosslessList(
     const range = meta.items[oldIndex];
     if (range) used.add(oldIndex);
     itemOwners.push(oldIndex);
+    if (range && keptWhole.has(index)) {
+      values.push(meta.raw.slice(range.from, range.to));
+      continue;
+    }
     const copied =
       !range && (node.content ?? []).some((other) => other !== item && sameOrigin(item, other));
     // An item moved in from another list keeps its own marker; a copy of a

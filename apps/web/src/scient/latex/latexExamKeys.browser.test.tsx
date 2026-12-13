@@ -133,6 +133,18 @@ it("deletes a selected counter piece inside a question as it does outside a list
   await vi.waitFor(() => expect(latest).toBe(exam("\\question AlphaBeta\n\\question Gamma")));
 });
 
+it.each([
+  ["at the end of its line", "\\question Alpha% KEEP\n", "\\question Z\n"],
+  ["on a line of its own", "\\question Alpha\n% KEEP\n", "\\question Z\n"],
+])("makes a new question on Enter beside a comment %s", async (_case, first, added) => {
+  await using stack = new AsyncDisposableStack();
+  const original = exam(`${first}\\question Beta`);
+  const editor = await mount(stack, original);
+  select(editor, position(editor, "Alpha"));
+  await userEvent.keyboard("{Enter}Z");
+  await vi.waitFor(() => expect(latest).toBe(exam(`${first}${added}\\question Beta`)));
+});
+
 it("deletes a selected counter piece outside a list", async () => {
   await using stack = new AsyncDisposableStack();
   const original =
