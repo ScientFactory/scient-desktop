@@ -102,11 +102,39 @@ into the session registry.
 
 `LatexProjectVisualEditor` displays the resolved root and supported included
 sources even when Source shows an included physical file. The assembler expands
-literal `input`, `include`, `subfile`, `import` and `subimport` directives,
+`input` (braced or bare), `include`, `subfile`, `subfileinclude`, `import`,
+`subimport`, their starred forms and the `inputfrom`/`includefrom` family,
 records source spans, omits supported subfile document wrappers and represents
 include page separators with synthetic spans. It interprets literal
-`includeonly`. Missing files, cycles, dynamic includes and expansion limits can
-block Visual with an explanation while Source and PDF remain available.
+`includeonly`. Paths resolve as TeX does: `name.tex` before the bare name for
+`input` (`include` reads `.tex` only), plain inputs from the run directory,
+`subimport` relative to the importing file, and inputs inside a subfile from the
+run directory first. A path built from a parameterless, unconditional, top-level
+macro with a literal body (`\newcommand`, `\def`, in any file read earlier)
+expands; anything else is unprovable.
+
+An include that cannot be followed stays in place as its parent's protected
+source: an include inside a group or open conditional, an unprovable or
+unparseable path, a file known not to exist (`assembleVisualProject` option
+`absent`, from a missing-file read), a cycle, or a file past the depth (32),
+include (4096) or source (4 MB) limits. Such a document sets `incomplete`, so
+preparation treats independently pending workspace input as relevant. Only a
+truncated root is an assembly error. Include commands inside macro definitions are
+not expanded; their presence also marks the document `incomplete`.
+
+`latexProjectContext.ts` builds read-only declaration context for the projection:
+the main document's preamble for a `subfiles` chapter, and project `.sty`/`.cls`
+files loaded by `usepackage`, `RequirePackage`, `documentclass` or `LoadClass`
+(found beside the root or main, at most 64, with `@` read as a letter). Only their
+readable top-level, unconditional declarations are kept (`readablePackageDeclarations`):
+theorem declarations and styles, `newcommand`/`providecommand`/`DeclareMathOperator`,
+`numberwithin`, package loads, and `def`/`renewcommand` of a name with a literal text
+body. Redefinitions, conditional declarations, category codes and other package code are
+dropped, so a standard environment a package redefines keeps its adapter. The kept
+text is inserted after the loading command in a virtual preamble and the result
+becomes `setupSource`. These files are mounted as declaration-only sessions; they are
+never written and never part of the routed edit graph. A title edit validates with
+the same `setupSource`.
 
 The client assembler is bounded rather than a TeX evaluator. In particular, its
 `filecontents` opacity and conditional `includeonly` handling have known gaps.
@@ -771,10 +799,17 @@ formatting, inline/display math and nested blocks. Body edits retain opening/end
 commands, literal optional title, labels and unchanged equations. Abstract uses
 the same structured body path.
 
-`latexEnvironmentDeclarations.ts` recognizes top-level literal `newtheorem`,
-starred forms, shared counters, section/chapter scope and standard
-plain/definition/remark styles. Unknown counter setup suppresses inferred
-numbers. The type menu offers available declarations and the current environment;
+`latexEnvironmentDeclarations.ts` recognizes top-level, unconditional literal
+`newtheorem`, `newmdtheoremenv`, `spnewtheorem`, thmtools `declaretheorem`
+(name/title, style, sibling/numberlike, numberwithin/parent, numbered=no)
+forms, starred forms, shared counters, section/chapter scope and
+standard plain/definition/remark styles. Custom `newtheoremstyle` and
+`declaretheoremstyle` styles map to the closest standard style by body/head font;
+ntheorem styles map to plain. A title from a literal macro (`\lemmaname`) resolves.
+Numbering within or sharing another counter (`subsection`, `equation`) keeps the
+statement editable with no inferred number. Unknown counter setup suppresses
+inferred numbers. `newtcbtheorem` environments take required title and label
+arguments the statement container does not edit, so they stay source. The type menu offers available declarations and the current environment;
 it is not environment/package management. Labels remain source nodes hidden on
 paper and editable through their bounded control.
 

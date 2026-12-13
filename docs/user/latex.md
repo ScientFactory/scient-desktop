@@ -1455,8 +1455,11 @@ compiling the wrong file.
 ### Edit included chapters
 
 Visual shows the assembled document from the same resolved root as PDF, even when
-Source is showing a chapter. Literal `\input`, `\include`, `\subfile`, `\import`
-and `\subimport` references are expanded in order, including nested files.
+Source is showing a chapter. `\input`, `\include`, `\subfile`, `\import`,
+`\subimport` and their starred and `from` forms are expanded in order, including
+nested files, and paths are found where TeX finds them: with or without `.tex`, with
+spaces or non-Latin names, relative to the importing file for `\subimport`, and
+through simple path macros such as `\newcommand{\chapdir}{chapters/}`.
 Literal top-level `\includeonly` is supported and `\include` retains its page breaks. Edits save
 back to the file that owns the content; the original include commands stay intact.
 
@@ -1468,9 +1471,21 @@ revision check; save conflicts are reported, and build/export wait for pending
 file saves. Switching views keeps those saves active. A selection spanning multiple
 source files must be edited one file at a time.
 
-Detected missing files, cycles and unsupported includes can block Visual with an
-explanation. Arbitrary custom macros and packages loaded through external
-class/style files are not expanded by the visual editor.
+An include Visual cannot follow stays in its place as locked source and the rest
+of the document opens: a missing file, a cycle, an include inside a group or
+condition, or a path built by a macro Visual cannot read. Only a root file too large
+to load blocks Visual.
+
+Theorem-like environments and simple macros declared in the root preamble, in files
+it inputs before `\begin{document}`, in the main document of a `subfiles` chapter,
+and in `.sty` or `.cls` files of the project that the root loads apply to every
+chapter, including a chapter opened on its own. Visual reads those files for their
+declarations only and never changes them. `\newtheorem`, `\declaretheorem`,
+`\newmdtheoremenv` and their names, shared counters and styles are recognized when
+written literally; `\newtcbtheorem` statements stay locked. A statement numbered within a counter other
+than section or chapter is shown without a number. Only declarations a package
+makes plainly are read; its other code, such as conditional definitions or a
+redefined `abstract`, does not change what Visual shows.
 
 Visual's include scanner is independent from TeX execution. Some inactive
 `\includeonly`, document-ending commands inside conditionals and commands inside
