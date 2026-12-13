@@ -174,6 +174,10 @@ Subscript, superscript and small caps are written `\textsubscript{…}`,
 Monospace apply. Clear formatting removes character styles, sizes, fonts and
 colours, and keeps links, language and direction.
 
+Older papers written with `{\bf …}`, `{\it …}`, `{\em …}` and the other two-letter
+switches (`\rm`, `\sc`, `\sl`, `\tt`, `\sf`) show their formatting and stay
+editable. Typing keeps them as written; new formatting uses the commands above.
+
 **Text > Paragraph style** contains Paragraph,
 the heading levels, Quote and Long quotation, plus Part and Chapter where
 supported. **Text > Alignment** contains Left-aligned text and Right-aligned text.
@@ -416,7 +420,14 @@ pan with horizontal trackpad gestures or Shift-wheel after clicking into them,
 without a scroll bar. Moving the caret follows the part being edited. Selection
 highlights stay attached to their contents during vertical and horizontal scrolling.
 
-Supported numbered equations show their number at the right edge. A reference
+Besides `equation`, `align` and `gather`, you can edit `multline`, `flalign` and
+`displaymath` displays, starred or not. `alignat`, `eqnarray`, `subequations` and
+numbered displays with a `%` comment inside are shown with their numbers, but
+only Source changes them. `$$ … $$` inside a paragraph shows as its own display.
+
+Supported numbered equations show their number at the right edge. A `multline`
+takes one number on its last line; `subequations` numbers its rows 2a, 2b, and
+its own label refers to 2. A reference
 such as `\eqref{eq:sum}` shows the matching number in parentheses; `\ref` omits
 the parentheses. Click a resolved reference to jump to the equation and briefly
 highlight it. Its target remains editable in the existing footer. Unnumbered
@@ -739,7 +750,9 @@ Block insertion preserves the surrounding text. Selecting ordinary prose before
 choosing a theorem wraps that selection; with a caret inside an existing theorem,
 a new theorem is inserted after it. Unsupported selections ask you to use ordinary
 text or Source. Edit statement prose, math and references on paper, with title and
-structural options in the footer. Missing standard statement declarations are
+structural options in the footer. A formula that uses a command Visual cannot
+edit is shown as usual but changes only in Source; the rest of the statement
+stays editable. Missing standard statement declarations are
 added using the existing source adapter; custom definitions remain in Source.
 
 Theorem bodies use the same root macro setup, including commands such as `\R`

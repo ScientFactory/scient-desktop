@@ -346,10 +346,10 @@ record important exceptions; no row means arbitrary package support.
 | ------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Prose, headings, inline styles              | Native editable text and supported marks.                                     | Narrow token edits; supported heading/style commands. Custom formatting/macros can fall back to source.                                                                  |
 | Lists and description lists                 | Supported nested lists and literal numbering options.                         | Bullet/numbered conversion, removal, supported description terms and item controls; rich/nested conversions can be refused.                                              |
-| Math                                        | Passive MathLive markup until activated.                                      | Structured input, placement, brackets, matrices, cases, symbols and bounded source edits; protected outer numbering restricts structure.                                 |
+| Math                                        | Passive MathLive markup until activated; locked formulas render the same.     | Structured input, placement, brackets, matrices, cases, symbols and bounded source edits; protected numbering restricts structure. Locked formulas are Source-only.      |
 | Tables                                      | Supported ordinary, stretch, spanned and longtable projections.               | Inline cell content and bounded source-owned structure/styles. Generated/imported grids have stricter operations.                                                        |
 | Figures and images                          | Supported image/boxed/subfigure layout.                                       | Image selection/import, captions and owned properties; unsupported structural artwork remains source-owned.                                                              |
-| Statements and abstract                     | Editable native body with generated heading/counter presentation.             | Supported prose/math/children, literal title/label and available declaration conversion. Dynamic definitions remain source-only.                                         |
+| Statements and abstract                     | Editable native body with generated heading/counter presentation.             | Supported prose/math/children, literal title/label and declaration conversion. Unsupported formulas lock alone; dynamic definitions remain source-only.                  |
 | Columns, minipages and alignment containers | Bounded CSS layout with editable children.                                    | Owned body/property changes; TeX global flow remains approximate.                                                                                                        |
 | Color/frame boxes                           | Bounded literal options and editable regions.                                 | Supported content/title/appearance; generators have separate materialization limits.                                                                                     |
 | Literal code                                | Exact body with optional syntax backdrop and listing presentation.            | Native body/caption fields; closing the environment through body input is refused.                                                                                       |
@@ -375,6 +375,11 @@ session retains unfinished repeated spaces without moving the caret.
 
 Supported inline styles include bold, italic/emphasis, typewriter, small capitals,
 underline, roman/sans families and bounded standard font/size declarations.
+The LaTeX 2.09 switches `\bf \it \rm \em \sc \sl \tt \sf` read as scoped
+declarations (`{\bf …}`): each starts from the normal font, replacing weight,
+shape and family, and `\em` toggles italic like `\emph`. Narrow typing keeps their
+spelling; formatting changes serialize the paragraph with modern commands. A bare
+switch outside a group (scoped to the rest of the document) remains source.
 Document copy/cut uses the source serializer when a selection contains math,
 recognized inline-command atoms (including supported references/links/notes) or a
 table. If the selected structure cannot be serialized, it falls back to text.
@@ -428,8 +433,23 @@ body. Outer-row parsing excludes row separators in nested arrays/cases. A
 numbered imported formula can therefore allow body edits while refusing an
 outer-row-count or equation-type change. A single outer equation label has a
 bounded independent patch; per-row labels and unsupported numbering remain
-Source-owned. Malformed numbering, nested numbering and unsupported comments can
-force source fallback.
+Source-owned. Malformed and nested numbering can force source fallback.
+
+Outer `equation`, `align`, `gather`, `multline`, `flalign` and `displaymath`
+(with starred forms) share the editable path: body edits patch only the body
+range, so wrappers, labels, tags and `nonumber` keep their bytes. The field draws
+align-like rows in `aligned`, gather rows in `gathered` and `multline` in
+MathLive's own environment. `alignat` (its column count), `eqnarray`,
+`subequations` around one display, and numbered displays with comments render
+locked: the node keeps `lockedSource`, the field is read-only, serialization
+returns that source and refuses a changed body. Statement formulas using
+commands outside the statement math set get `locked` on the node instead of
+turning the statement raw; statement patches refuse a changed locked formula but
+allow removing it. Prose formulas with unknown commands are not locked; they
+render and edit as before. `$$ … $$` inside a paragraph is a block boundary like
+`\[`. `multline` takes one number on its last row; `subequations` takes one
+number, letters its rows and gives its outer label the shared number.
+`\intertext` draws as text through a non-expanding macro.
 
 Placement converts supported inline/display forms without losing the body;
 inline-to-display splits the containing paragraph. Aligned/gathered bodies retain
