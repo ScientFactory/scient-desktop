@@ -437,6 +437,104 @@ it("pastes plain text over a wrapper's text inside the wrapper", async () => {
   }
 });
 
+// Re-check R16 as written, and the rule: deleting what stands between two wrappers removes
+// only that; both commands stay, equal or not.
+it("keeps both wrappers when what stands between them is deleted", async () => {
+  for (const [first, second, between] of [
+    ["\\colorbox{red}", "\\colorbox{red}", " "],
+    ["\\colorbox{red}", "\\colorbox{red}", " and "],
+    ["\\textcolor{red}", "\\textcolor{red}", " and "],
+    ["\\only<2>", "\\only<2>", " "],
+    ["\\alert", "\\alert", " and "],
+    ["\\only<2>", "\\only<3>", " "],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`${first}{AX}${between}${second}{YB} tail`);
+    const editor = await mount(_fixture, input);
+    const from = textRange(editor, "AX").from + 2;
+    await select(editor, { from, to: from + between.length });
+    await userEvent.keyboard("{Backspace}");
+    await expect
+      .poll(() => source, { message: first + between + second })
+      .toBe(input.replace(`{AX}${between}`, "{AX}"));
+  }
+});
+
+// Re-check R17 as written, and the rule: typing that replaced a wrapper's text stays in it,
+// emptied by the same typing too, until the caret moves.
+it("keeps typing in a wrapper whose replacement text was deleted again", async () => {
+  for (const wrapper of ["\\colorbox{red}", "\\textcolor{red}", "\\only<2>", "\\alert"]) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`A ${wrapper}{AX} tail`);
+    const editor = await mount(_fixture, input);
+    const word = textRange(editor, "AX");
+    await select(editor, { from: word.from, to: word.from + 2 });
+    await userEvent.keyboard("W{Backspace}Z");
+    await expect.poll(() => source, { message: wrapper }).toBe(input.replace("{AX}", "{Z}"));
+  }
+});
+
+// Re-check R18 as written, and the rule: a trailing line ending of pasted text is not content;
+// a line break inside it, which would split the wrapper, is refused.
+it("pastes text with a line ending inside the wrapper or refuses it", async () => {
+  for (const [wrapper, selected, pasted, saved] of [
+    ["\\colorbox{red}", "AX", "Word\n", "{Word}"],
+    ["\\colorbox{red}", "X", "Word\r\n", "{AWord}"],
+    ["\\only<2>", "AX", "Word\n", "{Word}"],
+    ["\\textcolor{red}", "AX", "Wo\nrd", null],
+    ["\\only<2>", "AX", "Wo\nrd\n", null],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`A ${wrapper}{AX} tail`);
+    const editor = await mount(_fixture, input);
+    const word = textRange(editor, "AX");
+    await select(editor, { from: word.from + 2 - selected.length, to: word.from + 2 });
+    const before = editor.state.doc;
+    const data = new DataTransfer();
+    data.setData("text/plain", pasted);
+    const event = new ClipboardEvent("paste", {
+      clipboardData: data,
+      bubbles: true,
+      cancelable: true,
+    });
+    editor.view.dom.dispatchEvent(event);
+    if (saved === null) {
+      expect(event.defaultPrevented).toBe(true);
+      expect(editor.state.doc.eq(before)).toBe(true);
+      expect(source).toBe(input);
+      continue;
+    }
+    await expect
+      .poll(() => source, { message: wrapper + selected })
+      .toBe(input.replace("{AX}", saved));
+  }
+});
+
+// Re-check R22 as written, and the rule: text typed between two wrappers is outside both, at
+// that exact place.
+it("saves text typed between two wrappers outside both", async () => {
+  for (const [first, second, typed] of [
+    ["\\only<+->", "\\only<3>", "Q"],
+    ["\\only<+->", "\\only<3>", " "],
+    ["\\only<2>", "\\only<3>", "Q"],
+    ["\\only<2>", "\\only<2>", "Q"],
+    ["\\alert", "\\colorbox{red}", "Q"],
+  ] as const) {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    const input = overlayDeck(`A ${first}{AX}${second}{YB} tail`);
+    const editor = await mount(_fixture, input);
+    await select(editor, textRange(editor, "AX").from + 2);
+    await userEvent.keyboard(typed === " " ? "[Space]" : typed);
+    await expect
+      .poll(() => source, { message: first + second + JSON.stringify(typed) })
+      .toBe(input.replace("{AX}", `{AX}${typed}`));
+  }
+});
+
 /** Focus is deferred: keys go only once the editor has it, with this selection. */
 async function select(editor: Editor, range: number | { from: number; to: number }) {
   editor.chain().focus().setTextSelection(range).run();

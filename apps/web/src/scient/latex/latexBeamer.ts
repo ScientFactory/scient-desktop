@@ -1249,8 +1249,11 @@ export function latexBeamerLocks(nodes: readonly JSONContent[]): string[] {
   return lockWalk(nodes).locks;
 }
 
-/** The locks, and the text between each lock and the next: `text[i]` follows `locks[i - 1]`. */
-function lockWalk(nodes: readonly JSONContent[]) {
+/**
+ * The locks, and the text between each lock and the next: `text[i]` follows `locks[i - 1]`.
+ * Without `wrappers`, overlay wrappers are not counted.
+ */
+function lockWalk(nodes: readonly JSONContent[], wrappers = true) {
   const locks: string[] = [];
   const text: string[] = [];
   const visit = (node: JSONContent) => {
@@ -1279,7 +1282,7 @@ function lockWalk(nodes: readonly JSONContent[]) {
             return [`${lock}|${mark.attrs?.run ?? ""}`, lock] as const;
           }),
       );
-      for (const [key, lock] of keys) if (!open.has(key)) locks.push(lock);
+      if (wrappers) for (const [key, lock] of keys) if (!open.has(key)) locks.push(lock);
       open = new Set(keys.keys());
       visit(child);
     }
@@ -1345,21 +1348,31 @@ function itemLocks(node: JSONContent): string[] {
 }
 
 /**
- * Whether an edit from `before` to `after` keeps every lock: the same locks in the same order and
- * number, and no unchanged block or surviving text moved across one. Typing, formatting and splitting that would
- * drop, copy or reorder an overlay command, wrapper, piece or locked container are refused.
+ * Whether an edit from `before` to `after` keeps every lock, in order, with no unchanged block or
+ * surviving text moved across one. A wrapper whose text is all deleted stays in the source, empty
+ * and unseen; typing into an `emptied` one (empty in the source) shows it again.
  */
 export function latexBeamerLocksRetained(
   before: readonly JSONContent[],
   after: readonly JSONContent[],
   signature: (node: JSONContent) => string,
+  emptied: readonly string[] = [],
 ): boolean {
-  const walked = lockWalk(before);
-  const walk = lockWalk(after);
+  let walked = lockWalk(before);
+  let walk = lockWalk(after);
   const old = walked.locks;
   const next = walk.locks;
-  if (old.length !== next.length || old.some((lock, index) => lock !== next[index])) return false;
-  if (!old.length) return true;
+  if (old.length !== next.length || old.some((lock, index) => lock !== next[index])) {
+    // Only the wrapper's own text may change: typing that emptied it, or refills it.
+    if (
+      outsideWrappers(before) !== outsideWrappers(after) ||
+      !wrappersEmptiedOrRefilled(old, next, emptied)
+    )
+      return false;
+    walked = lockWalk(before, false);
+    walk = lockWalk(after, false);
+  }
+  if (!walked.locks.length) return true;
   if (textCrossesLock(walked.text, walk.text)) return false;
   const sides = (nodes: readonly JSONContent[]) => {
     const found = new Map<string, number[]>();
@@ -1376,6 +1389,68 @@ export function latexBeamerLocksRetained(
     if (original && positions.some((side) => !original.includes(side))) return false;
   }
   return true;
+}
+
+/**
+ * Whether `next` is `old` with some wrappers emptied (gone from view) and some of the wrappers
+ * `emptied` in the source refilled, every other lock in place and in order.
+ */
+function wrappersEmptiedOrRefilled(
+  old: readonly string[],
+  next: readonly string[],
+  emptied: readonly string[],
+): boolean {
+  const refill = [...emptied];
+  let at = 0;
+  for (const lock of next) {
+    while (at < old.length && old[at] !== lock && old[at]!.startsWith("wrapper:")) at++;
+    if (old[at] === lock) {
+      at++;
+      continue;
+    }
+    const index = refill.indexOf(lock);
+    if (index < 0) return false;
+    refill.splice(index, 1);
+  }
+  return old.slice(at).every((lock) => lock.startsWith("wrapper:"));
+}
+
+/** Everything `nodes` show but the text inside overlay wrappers, text runs joined. */
+function outsideWrappers(nodes: readonly JSONContent[]): string {
+  const strip = (list: readonly JSONContent[]): unknown[] => {
+    const parts: unknown[] = [];
+    for (const node of list) {
+      const part =
+        node.type === "text"
+          ? node.marks?.some((mark) => mark.type === LATEX_BEAMER_MARK)
+            ? ""
+            : (node.text ?? "")
+          : [node.type, setAttrs(node.attrs), strip(node.content ?? [])];
+      if (typeof part === "string" && typeof parts.at(-1) === "string")
+        parts[parts.length - 1] += part;
+      else parts.push(part);
+    }
+    return parts;
+  };
+  return JSON.stringify(strip(nodes));
+}
+
+/** The attributes set to a value, so a node with its defaults filled in compares equal. */
+function setAttrs(attrs: JSONContent["attrs"]): unknown {
+  return Object.entries(attrs ?? {})
+    .filter(([, value]) => value !== null && value !== undefined && value !== false)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** The locks of the overlay wrappers in `source` that hold no text, which no view shows. */
+export function latexEmptyWrapperLocks(source: string): string[] {
+  const locks: string[] = [];
+  for (let at = source.indexOf("\\"); at >= 0; at = source.indexOf("\\", at + 1)) {
+    const wrapper = latexBeamerInlineWrapper(source, at);
+    if (wrapper && !wrapper.body.value)
+      locks.push(`wrapper:${wrapper.attrs.prefix}…${wrapper.attrs.suffix}`);
+  }
+  return locks;
 }
 
 /** A Beamer block: a frame, block, columns, note or locked piece; null when it is none. */
@@ -1598,69 +1673,91 @@ function latexBeamerInlineWrapper(source: string, at: number) {
   };
 }
 
+/** How many wrappers of each kind one text block has read so far. */
+export type LatexWrapperRuns = Map<string, number>;
+
+const wrapperKind = (type: string, attrs: object) => {
+  const { run: _run, ...rest } = attrs as Record<string, unknown>;
+  return `${type}${JSON.stringify(rest)}`;
+};
+
 /**
- * A color wrapper or a Beamer wrapper at `at`; `previous` is the wrapper read before it. A
- * wrapper that starts where an equal one ends gets the other `run`: ProseMirror joins text with
- * equal marks, which would make the two one wrapper.
+ * A color wrapper or a Beamer wrapper at `at`. Its `run` is how many equal wrappers with text
+ * its block read before it (none: no `run`): ProseMirror joins text with equal marks, so two
+ * equal commands would become one wherever what stood between them is deleted.
  */
-export function latexInlineWrapper(
-  source: string,
-  at: number,
-  previous: { readonly body: { readonly end: number }; readonly attrs: object } | null = null,
-) {
+export function latexInlineWrapper(source: string, at: number, runs: LatexWrapperRuns) {
   const wrapper = latexInlineColor(source, at) ?? latexBeamerInlineWrapper(source, at);
   if (!wrapper) return null;
-  const before = previous?.body.end === at ? (previous.attrs as Record<string, unknown>) : null;
-  const { run, ...attrs } = before ?? {};
-  return before && run !== 1 && JSON.stringify(attrs) === JSON.stringify(wrapper.attrs)
-    ? { ...wrapper, attrs: { ...wrapper.attrs, run: 1 } }
-    : wrapper;
+  // An empty wrapper shows no text, so no mark there counts it.
+  if (!wrapper.body.value) return wrapper;
+  const kind = wrapperKind(latexInlineWrapperMark(wrapper.attrs), wrapper.attrs);
+  const run = runs.get(kind) ?? 0;
+  runs.set(kind, run + 1);
+  return run ? { ...wrapper, attrs: { ...wrapper.attrs, run } } : wrapper;
 }
 
 type WrapperMark = NonNullable<JSONContent["marks"]>[number];
 const WRAPPER_MARKS = new Set(["latexColor", "latexBackground", LATEX_BEAMER_MARK]);
-const sameWrapper = (a: WrapperMark, b: WrapperMark, ignoreRun: boolean) => {
-  if (a.type !== b.type) return false;
-  const { run: left, ...rest } = a.attrs ?? {};
-  const { run: right, ...other } = b.attrs ?? {};
-  return (
-    (ignoreRun || (left ?? null) === (right ?? null)) &&
-    JSON.stringify(rest) === JSON.stringify(other)
-  );
-};
+const sameWrapper = (a: WrapperMark, b: WrapperMark) =>
+  a.type === b.type &&
+  (a.attrs?.run ?? null) === (b.attrs?.run ?? null) &&
+  wrapperKind(a.type, a.attrs ?? {}) === wrapperKind(b.type, b.attrs ?? {});
 
-/**
- * `content` with each wrapper's `run` as reading its source gives it: 1 only where a wrapper
- * starts right after an equal one without it. Text typed between two such wrappers leaves the
- * second its old `run`, which its source no longer gives.
- */
-export function latexWrapperRuns(content: JSONContent): JSONContent {
-  if (!content.content?.length) return content;
+/** A text block's inline content with each wrapper's `run` as reading its source gives it. */
+function inlineWrapperRuns(children: readonly JSONContent[]): JSONContent[] | null {
+  const runs: LatexWrapperRuns = new Map();
   let changed = false;
   let previous: { marks: readonly WrapperMark[]; written: readonly WrapperMark[] } = {
     marks: [],
     written: [],
   };
-  const children = content.content.map((child) => {
-    const node = latexWrapperRuns(child);
-    const marks = node.marks ?? [];
+  const next = children.map((child) => {
+    const marks = child.marks ?? [];
     const written = marks.map((mark) => {
       if (!WRAPPER_MARKS.has(mark.type)) return mark;
-      const continued = previous.marks.findIndex((other) => sameWrapper(mark, other, false));
+      // Text that continues a wrapper's own run belongs to it; any other starts a new one.
+      const continued = previous.marks.findIndex((other) => sameWrapper(mark, other));
       if (continued >= 0) return previous.written[continued]!;
-      const equal = previous.written.find((other) => sameWrapper(mark, other, true));
+      const kind = wrapperKind(mark.type, mark.attrs ?? {});
+      const run = runs.get(kind) ?? 0;
+      runs.set(kind, run + 1);
+      if ((mark.attrs?.run ?? 0) === run) return mark;
       const { run: _run, ...attrs } = mark.attrs ?? {};
-      const run = equal && equal.attrs?.run !== 1 ? 1 : undefined;
-      return (mark.attrs?.run ?? undefined) === run
-        ? mark
-        : { ...mark, attrs: run ? { ...attrs, run } : attrs };
+      return { ...mark, attrs: run ? { ...attrs, run } : attrs };
     });
     previous = { marks, written };
-    if (node === child && written.every((mark, index) => mark === marks[index])) return child;
+    if (written.every((mark, index) => mark === marks[index])) return child;
     changed = true;
-    return { ...node, ...(node.marks ? { marks: written } : {}) };
+    return { ...child, marks: written };
   });
-  return changed ? { ...content, content: children } : content;
+  return changed ? next : null;
+}
+
+/**
+ * `content` with each wrapper's `run` as reading its source gives it, in the text blocks that
+ * differ (`same`) from `before`'s, all of them without it. Text typed into a wrapper continues it.
+ */
+export function latexWrapperRuns(
+  content: JSONContent,
+  before?: JSONContent,
+  same: (a: JSONContent, b: JSONContent) => boolean = (a, b) => a === b,
+): JSONContent {
+  const children = content.content;
+  if (!children?.length) return content;
+  if (children.some((child) => child.type === "text" || child.marks?.length)) {
+    const runs = inlineWrapperRuns(children);
+    return runs ? { ...content, content: runs } : content;
+  }
+  let changed = false;
+  const next = children.map((child, index) => {
+    const old = before?.content?.[index];
+    if (old && same(old, child)) return child;
+    const normal = latexWrapperRuns(child, old, same);
+    if (normal !== child) changed = true;
+    return normal;
+  });
+  return changed ? { ...content, content: next } : content;
 }
 
 export function latexInlineWrapperMark(attrs: { readonly command: string }): string {

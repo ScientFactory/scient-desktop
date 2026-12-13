@@ -154,9 +154,11 @@ import {
   latexBeamerInlineAtom,
   latexBeamerLocks,
   latexBeamerLocksRetained,
+  latexEmptyWrapperLocks,
   latexBeamerSetup,
   latexInlineWrapper,
   latexWrapperRuns,
+  type LatexWrapperRuns,
   latexItemOpeningEnd,
   latexItemSpecificationEnd,
   latexListOverlayShown,
@@ -2011,10 +2013,10 @@ function parseInline(
   marks: readonly string[] = [],
   scoped = false,
   setup?: LatexVisualSetup,
+  runs: LatexWrapperRuns = new Map(),
 ): JSONContent[] | null {
   const nodes: JSONContent[] = [];
   let currentMarks = marks;
-  let wrapper: ReturnType<typeof latexInlineWrapper> = null;
   for (let at = 0; at < source.length;) {
     // A name the document defines, called here or opening a group here, means what the
     // document says: no built-in reader or wrapper reads it, only the document's own
@@ -2025,10 +2027,9 @@ function parseInline(
     );
     const colored: ReturnType<typeof latexInlineWrapper> = own
       ? null
-      : latexInlineWrapper(source, at, wrapper);
+      : latexInlineWrapper(source, at, runs);
     if (colored) {
-      wrapper = colored;
-      const content = parseInline(colored.body.value, currentMarks, scoped, setup);
+      const content = parseInline(colored.body.value, currentMarks, scoped, setup, runs);
       if (!content) return null;
       nodes.push(
         ...content.map((node) => ({
@@ -2092,7 +2093,13 @@ function parseInline(
       continue;
     }
     const children = piece.group
-      ? parseInline(source.slice(piece.group.from, piece.group.to), piece.group.marks, true, setup)
+      ? parseInline(
+          source.slice(piece.group.from, piece.group.to),
+          piece.group.marks,
+          true,
+          setup,
+          runs,
+        )
       : [piece.node!];
     if (!children) return null;
     for (const node of children) {
@@ -11111,6 +11118,7 @@ export interface LatexInlineEditingScope {
 export function latexInlineEditingScopes(
   source: string,
 ): readonly LatexInlineEditingScope[] | null {
+  const runs: LatexWrapperRuns = new Map();
   const read = (
     text: string,
     marks: readonly string[],
@@ -11120,11 +11128,9 @@ export function latexInlineEditingScopes(
     let size = 0;
     let currentMarks = marks;
     const scopes: LatexInlineEditingScope[] = [];
-    let wrapper: ReturnType<typeof latexInlineWrapper> = null;
     for (let at = 0; at < text.length;) {
-      const colored = latexInlineWrapper(text, at, wrapper);
+      const colored = latexInlineWrapper(text, at, runs);
       if (colored) {
-        wrapper = colored;
         const children = read(colored.body.value, currentMarks, scoped, depth + 1);
         if (!children) return null;
         scopes.push({
@@ -11183,15 +11189,14 @@ function inlineSourceUnits(
   scoped = false,
   literalSpaces = false,
   retainedAtoms: ReadonlyMap<string, readonly JSONContent[]> = new Map(),
+  runs: LatexWrapperRuns = new Map(),
 ): InlineSourceUnit[] | null {
   const units: InlineSourceUnit[] = [];
   let currentMarks = marks;
   let currentWrappers = wrappers;
-  let wrapper: ReturnType<typeof latexInlineWrapper> = null;
   for (let at = 0; at < source.length;) {
-    const color = latexInlineWrapper(source, at, wrapper);
+    const color = latexInlineWrapper(source, at, runs);
     if (color) {
-      wrapper = color;
       const type = latexInlineWrapperMark(color.attrs);
       const children = inlineSourceUnits(
         color.body.value,
@@ -11201,6 +11206,7 @@ function inlineSourceUnits(
         scoped,
         literalSpaces,
         retainedAtoms,
+        runs,
       );
       if (!children) return null;
       for (const child of children) {
@@ -11259,6 +11265,7 @@ function inlineSourceUnits(
         true,
         literalSpaces,
         retainedAtoms,
+        runs,
       );
       if (!children) return null;
       units.push(...children);
@@ -12577,6 +12584,21 @@ function minimallyPatchedBlock(
   const left = oldUnits[prefix - 1];
   const right = oldUnits[oldEnd];
   const starts = prefix < oldEnd ? [oldUnits[prefix]!.from] : [left?.to ?? from, right?.from ?? to];
+  // Between two wrappers (`\only<2>{AX}\only<3>{YB}`) the place outside both is after the
+  // first one's closing braces.
+  if (prefix === oldEnd && left && right) {
+    const closing = /^\}*/u.exec(block.source.slice(left.to, right.from))![0].length;
+    if (closing && left.to + closing < right.from) starts.push(left.to + closing);
+  }
+  // A wrapper whose text was all deleted still stands there: what is typed into it goes in it.
+  const emptied: number[] = [];
+  if (prefix === oldEnd)
+    for (let at = left?.to ?? from; at < (right?.from ?? to); at++) {
+      const wrapper =
+        block.source[at] === "\\" ? latexInlineWrapper(block.source, at, new Map()) : null;
+      if (wrapper && !wrapper.body.value) emptied.push(wrapper.body.from);
+    }
+  starts.push(...emptied);
   const ends = prefix < oldEnd ? [oldUnits[oldEnd - 1]!.to] : [...starts];
   // Formatting text that ends or starts inside a command, such as A and the B of
   // `A \emph{B}`, replaces that whole command rather than the paragraph around it.
@@ -12614,6 +12636,15 @@ function minimallyPatchedBlock(
     prefix === oldEnd
       ? [left?.marks ?? [], right?.marks ?? [], []]
       : [oldUnits[prefix]?.marks ?? [], left?.marks ?? [], right?.marks ?? [], []];
+  // Inside an emptied wrapper the inserted text's own marks are the context.
+  if (emptied.length && changed.length)
+    contexts.push(
+      (changed[0]!.marks ?? [])
+        .map(latexMarkKey)
+        .filter((key) =>
+          changed.every((node) => node.marks?.some((mark) => latexMarkKey(mark) === key)),
+        ),
+    );
   // Prefer a boundary that needs no new delimiter: typing after \\foo{} goes
   // after the existing braces rather than adding another pair. Then prefer one inside the
   // text's own formatting: a letter typed into \\lr{hello} goes in it, not a new \\lr{Z}.
@@ -13620,7 +13651,12 @@ function planLatexVisualDocumentChange(
   },
 ): LatexVisualDocumentChange | null {
   if (projection.source !== source) return null;
-  nextContent = latexWrapperRuns(nextContent);
+  // Only the blocks that changed can have wrappers whose runs moved.
+  nextContent = latexWrapperRuns(
+    nextContent,
+    projection.content,
+    (before, next) => latexVisualNodeSignature(before) === latexVisualNodeSignature(next),
+  );
   if (projection.generated) {
     if (latexVisualNodeSignature(projection.content) === latexVisualNodeSignature(nextContent))
       return { source, edit: { source, patches: [] }, structural: false, projection };
@@ -13750,6 +13786,7 @@ function planLatexVisualDocumentChange(
       oldChanged.map((block) => block.node),
       newChanged,
       latexVisualNodeSignature,
+      oldChanged.flatMap((block) => latexEmptyWrapperLocks(block.source)),
     )
   )
     return null;
@@ -14235,8 +14272,17 @@ function planLatexVisualDocumentChange(
   // make an ordinary text edit depend on resolving the root document.
   const previousSource = oldChanged.map((block) => block.source).join(eol + eol);
   const previousPackages = requiredObjectPackages(previousNodes);
+  // A command the source already has needs nothing new, even one that shows no text (an
+  // emptied \colorbox{red}{} typed into again).
+  const previousCommands = newLatexCommandPackages(
+    "",
+    activeLatexSource(previousSource),
+    root ?? undefined,
+  );
   const requiredPackages = new Set([
-    ...[...requiredObjectPackages(newChanged)].filter((name) => !previousPackages.has(name)),
+    ...[...requiredObjectPackages(newChanged)].filter(
+      (name) => !previousPackages.has(name) && !previousCommands.has(name),
+    ),
     ...newMathSymbolPackages(activeLatexSource(previousSource), activeLatexSource(replacement)),
     ...newLatexCommandPackages(
       activeLatexSource(previousSource),

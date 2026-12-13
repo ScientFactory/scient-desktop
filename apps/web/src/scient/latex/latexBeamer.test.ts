@@ -6,6 +6,7 @@ import {
   latexBeamerSetup,
   latexFrameWrappers,
   latexTitlePageDeclared,
+  latexWrapperRuns,
   isLatexFrameEnvironment,
 } from "./latexBeamer";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
@@ -166,6 +167,32 @@ describe("frames", () => {
 });
 
 describe("overlays", () => {
+  it("numbers the runs of equal wrappers only in the blocks a change touched", () => {
+    const only = { type: "latexBeamer", attrs: { prefix: "\\only<2>{", suffix: "}" } };
+    const box = { type: "latexBackground", attrs: { command: "colorbox", color: "yellow" } };
+    // Two equal wrappers with plain text between them, both read as the first run.
+    const block = (mark: NonNullable<JSONContent["marks"]>): JSONContent => ({
+      type: "paragraph",
+      content: [
+        { type: "text", text: "a", marks: mark },
+        { type: "text", text: " " },
+        { type: "text", text: "b", marks: mark },
+      ],
+    });
+    for (const mark of [only, box]) {
+      const kept = block([mark]);
+      const before: JSONContent = { type: "doc", content: [kept, block([mark])] };
+      const after: JSONContent = { type: "doc", content: [kept, block([mark])] };
+      const runs = latexWrapperRuns(after, before);
+      expect(runs.content?.[0]).toBe(kept);
+      expect(runs.content?.[1]?.content?.map((child) => child.marks?.[0]?.attrs?.run)).toEqual([
+        undefined,
+        undefined,
+        1,
+      ]);
+    }
+  });
+
   const source = deck(
     [
       "\\begin{frame}{Steps}",
