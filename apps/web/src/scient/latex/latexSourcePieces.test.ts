@@ -551,6 +551,25 @@ describe("a project's own text macros", () => {
     expect(changed?.source).toBe(source.replace("English", "Plain"));
   });
 
+  it("puts a letter typed with the direction mark into the existing \\lr group", () => {
+    // The review's probe: Z typed before "hello" with its mark made a second \\lr{Z}.
+    const source = document(String.raw`\lr{hello} end.`, "\\usepackage{xepersian}\n");
+    const projection = projectLatexVisualDocument(source);
+    const paragraph = projection.blocks[0]!.node;
+    const marked = paragraph.content![0]!;
+    expect(marked.marks?.length).toBe(1);
+    const typed = (content: JSONContent[]) =>
+      applyLatexVisualDocumentChange(source, projection, {
+        type: "doc",
+        content: [{ ...paragraph, content }],
+      })?.source;
+    expect(typed([{ ...marked, text: "Zhello" }, ...paragraph.content!.slice(1)])).toBe(
+      source.replace("{hello}", "{Zhello}"),
+    );
+    // Without the mark the letter goes before the group.
+    expect(typed([text("Z"), ...paragraph.content!])).toBe(source.replace("\\lr", "Z\\lr"));
+  });
+
   it("keeps a call as a source piece or source when its replacement cannot be drawn", () => {
     // The replacement uses a command Visual does not know: the paragraph stays source.
     expect(

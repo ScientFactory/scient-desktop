@@ -11593,8 +11593,14 @@ function minimallyPatchedBlock(
       ? [left?.marks ?? [], right?.marks ?? [], []]
       : [oldUnits[prefix]?.marks ?? [], left?.marks ?? [], right?.marks ?? [], []];
   // Prefer a boundary that needs no new delimiter: typing after \\foo{} goes
-  // after the existing braces rather than adding another pair.
-  for (const delimit of [false, true])
+  // after the existing braces rather than adding another pair. Then prefer one inside the
+  // text's own formatting: a letter typed into \\lr{hello} goes in it, not a new \\lr{Z}.
+  for (const [delimit, rewrap] of [
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ] as const)
     for (const start of starts)
       for (const end of ends)
         for (const context of contexts) {
@@ -11602,7 +11608,11 @@ function minimallyPatchedBlock(
             start > end ||
             changed.some((node) =>
               context.some((mark) => !node.marks?.some((item) => latexMarkKey(item) === mark)),
-            )
+            ) ||
+            rewrap !==
+              changed.some((node) =>
+                (node.marks ?? []).some((mark) => !context.includes(latexMarkKey(mark))),
+              )
           )
             continue;
           const serialized = serializeInline(
