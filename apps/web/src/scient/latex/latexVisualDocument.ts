@@ -75,6 +75,10 @@ import {
   latexTitleDeclarations,
   latexTitleDeclarationList,
 } from "./latexDocumentStructure";
+import {
+  isEditableLatexDisplayEnvironment,
+  isLockedLatexDisplayEnvironment,
+} from "./latexDisplayMathKinds";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
@@ -580,8 +584,6 @@ const SOURCE_ONLY_INLINE_COMMANDS = new Set([
 export function isSupportedLatexInlineCommand(name: string): boolean {
   return INLINE_ATOMS.has(name) && !SOURCE_ONLY_INLINE_COMMANDS.has(name);
 }
-const DISPLAY_MATH_ENVIRONMENTS =
-  /^(equation\*?|align\*?|gather\*?|multline\*?|flalign\*?|displaymath)$/u;
 const STRUCTURED_MATH_ENVIRONMENTS = [
   "matrix",
   "bmatrix",
@@ -1398,7 +1400,7 @@ export function parseLatexVisualMathSource(
     return project({ tex: trimmed.slice(2, -2).trim(), wrapper: "double-dollar" });
   }
   const environment = /^\\begin\{([^}]+)\}([\s\S]*)\\end\{\1\}$/u.exec(trimmed);
-  if (!environment || !DISPLAY_MATH_ENVIRONMENTS.test(environment[1]!)) return null;
+  if (!environment || !isEditableLatexDisplayEnvironment(environment[1]!)) return null;
   return project({
     tex: environment[2]!.trim(),
     environment: environment[1]!,
@@ -1473,7 +1475,7 @@ function displayMathTexRange(source: string, tex: string): { from: number; to: n
  * They render with their rows and numbering, stay locked, and their source is written back
  * unchanged.
  */
-const LOCKED_DISPLAY_MATH = /^\\begin\{(alignat\*?|eqnarray\*?|subequations)\}/u;
+const LOCKED_DISPLAY_MATH = /^\\begin\{([A-Za-z]+\*?)\}/u;
 
 export function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | null {
   const trimmed = source.trim();
@@ -1484,8 +1486,14 @@ export function parseLockedDisplayMath(source: string): LatexVisualMathAttribute
     return display && { ...display, numberingSource: null, lockedSource: trimmed };
   }
   const opening = LOCKED_DISPLAY_MATH.exec(trimmed);
-  if (!opening || /\\(?:newcommand|renewcommand|def|catcode)\b/u.test(trimmed)) return null;
-  const name = opening[1]!;
+  const name = opening?.[1];
+  if (
+    !opening ||
+    !name ||
+    (name !== "subequations" && !isLockedLatexDisplayEnvironment(name)) ||
+    /\\(?:newcommand|renewcommand|def|catcode)\b/u.test(trimmed)
+  )
+    return null;
   if (matchingEnvironmentEnd(trimmed, 0) !== trimmed.length) return null;
   const columns = name.startsWith("alignat")
     ? /^[\t ]*\{[\t ]*[1-9]\d?[\t ]*\}/u.exec(trimmed.slice(opening[0].length))

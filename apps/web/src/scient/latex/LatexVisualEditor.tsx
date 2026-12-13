@@ -333,6 +333,7 @@ import { positionEquationNumbers } from "./mathEquationNumbers";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
+import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
@@ -555,20 +556,7 @@ const LatexMathEditingContext = createContext<{
 function mathFieldEnvironment(
   environment: string | null,
 ): { readonly opening: string; readonly closing: string } | null {
-  const inner = /^(?:align|flalign|alignat)\*?$/u.test(environment ?? "")
-    ? "aligned"
-    : environment?.startsWith("gather")
-      ? "gathered"
-      : environment?.startsWith("multline")
-        ? "multline"
-        : environment?.startsWith("eqnarray")
-          ? "array"
-          : null;
-  if (!inner) return null;
-  return {
-    opening: `\\begin{${inner}}${inner === "array" ? "{rcl}" : ""}`,
-    closing: `\\end{${inner}}`,
-  };
+  return latexDisplayMathKind(environment)?.field ?? null;
 }
 
 function mathFieldSource(tex: string, environment: string | null): string {
@@ -1261,11 +1249,7 @@ function LatexMathView({
     });
   }, [sourceOpen, editing, editor, setShortcutHint]);
 
-  const numbered = Boolean(
-    attributes.environment &&
-    !attributes.environment.endsWith("*") &&
-    attributes.environment !== "displaymath",
-  );
+  const numbered = latexDisplayMathKind(attributes.environment)?.numbered === true;
   const equationSource = latexVisualMathSource(attributes, display);
   const referenceLabel = display ? singleMathReferenceLabel(equationSource) : null;
   const structureRestriction =

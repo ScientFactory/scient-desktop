@@ -12,6 +12,7 @@ import {
   type CompiledBibliographyItem,
 } from "./latexCompiledBibliography";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
+import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { latexCounterLabel } from "./latexDocumentStructure";
 import { projectMathNumbering } from "./latexMathNumbering";
 import { latexWithoutComments, latexDocumentBoundary } from "./latexSourceSyntax";
@@ -916,9 +917,7 @@ function equationReferences(
       ? [...rowCommands.slice(0, -1).map(() => []), rowCommands.flat()]
       : rowCommands;
     if (!projected || (environment === "equation" && commands.length !== 1)) reliable = false;
-    const numbered = /^(?:equation|align|gather|multline|flalign|alignat|eqnarray)$/u.test(
-      environment,
-    );
+    const numbered = latexDisplayMathKind(environment)?.numbered === true;
     const prefix =
       scope === "chapter"
         ? chapterPrefix()

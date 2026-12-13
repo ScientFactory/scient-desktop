@@ -1,3 +1,4 @@
+import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { matrixAt } from "../math/input/matrix";
 
 interface NumberingCommand {
@@ -128,21 +129,20 @@ export function mathRowSourceRange(
   let to = source.trimEnd().length;
   for (let depth = 0; depth < 8; depth++) {
     const raw = source.slice(from, to);
+    const named = /^\\begin\{([A-Za-z]+\*?)\}/u.exec(raw);
     const opening =
-      /^\\begin\{(align\*?|flalign\*?|gather\*?|multline\*?|aligned|gathered|split|equation\*?|displaymath)\}/u.exec(
-        raw,
-      );
+      named &&
+      (/^(?:aligned|gathered|split)$/u.test(named[1]!) ||
+        latexDisplayMathKind(named[1])?.editable === true)
+        ? named
+        : null;
     const head =
       opening?.[0] ?? (raw.startsWith("\\[") ? "\\[" : raw.startsWith("$$") ? "$$" : null);
     const tail = opening ? `\\end{${opening[1]}}` : head === "\\[" ? "\\]" : "$$";
     if (!head || !raw.endsWith(tail)) return null;
     from += head.length;
     to -= tail.length;
-    const displayed = /^(?:align|flalign)/u.test(opening?.[1] ?? "")
-      ? "aligned"
-      : opening?.[1]?.startsWith("gather")
-        ? "gathered"
-        : opening?.[1];
+    const displayed = latexDisplayMathKind(opening?.[1])?.field?.name ?? opening?.[1];
     if (displayed === environment) {
       const rows = mathRows(source.slice(from, to));
       if (!rows || rows.length !== rowCount || !rows[row]) return null;
