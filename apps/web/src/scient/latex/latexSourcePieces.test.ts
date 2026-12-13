@@ -719,6 +719,31 @@ describe("a document's own definitions win over built-in readers", () => {
     expect(projection.blocks[0]!.node.attrs?.kind).not.toBe("switch");
     expect(atomsOf(source)[0]).toEqual([String.raw`\linenumbers`, "Printed"]);
   });
+
+  it("honours a definition in the body, before or after the call", () => {
+    const marks = (source: string) =>
+      projectLatexVisualDocument(source).blocks.flatMap((block) =>
+        (block.node.content ?? []).flatMap((node) => (node.marks ?? []).map((mark) => mark.type)),
+      );
+    // The direction reader never draws a \lr the document redefines further down.
+    const later = String.raw`A \lr{hello} now.
+
+\renewcommand{\lr}[1]{Hidden}`;
+    expect(marks(document(String.raw`A \lr{hello} now.`))).toContain("latexLr");
+    expect(marks(document(later))).not.toContain("latexLr");
+    expect(atomsOf(document(later))).not.toContain("hello");
+    // Nor is a redefined \linenumbers read as a layout switch, wherever it is redefined.
+    for (const body of [
+      "\\renewcommand{\\linenumbers}{Printed}\n\n\\linenumbers\n\nHello.",
+      "\\linenumbers\n\nHello.\n\n\\renewcommand{\\linenumbers}{Printed}",
+    ]) {
+      const projection = projectLatexVisualDocument(document(body, "\\usepackage{lineno}\n"));
+      expect(
+        projection.blocks.map((block) => block.node.attrs?.kind),
+        body,
+      ).not.toContain("switch");
+    }
+  });
 });
 
 describe("a project's text macro drawn with TeX's token boundaries", () => {

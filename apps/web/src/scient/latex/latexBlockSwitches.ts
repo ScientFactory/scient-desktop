@@ -149,17 +149,17 @@ function glueEnd(source: string, from: number): number | null {
   return /^(?:plus|minus)/iu.test(rest) ? null : at;
 }
 
-/**
- * The end of a run of block-level switches at the start of `source`, or null. Arguments are
- * the balanced groups each command takes; a command with an unexpected form ends the run.
- */
-// Names the document defines itself: their meaning is the document's, never a switch's.
+// Names the document defines itself, anywhere in it: their meaning is the document's, never
+// a built-in reader's.
 let documentDefined: ReadonlySet<string> = new Set();
 
-/** Runs `read` with the names the document's preamble defines, which are not read as switches. */
+/**
+ * Runs `read` with the names the document defines itself. A nested run, such as checking
+ * one block of the same document, adds its names to the document's.
+ */
 export function withLatexDocumentDefinitions<T>(names: ReadonlySet<string>, read: () => T): T {
   const previous = documentDefined;
-  documentDefined = names;
+  documentDefined = previous.size ? new Set([...previous, ...names]) : names;
   try {
     return read();
   } finally {
@@ -167,6 +167,15 @@ export function withLatexDocumentDefinitions<T>(names: ReadonlySet<string>, read
   }
 }
 
+/** Whether the document being read defines `name` itself, in its preamble or body. */
+export function latexDocumentDefines(name: string): boolean {
+  return documentDefined.has(name);
+}
+
+/**
+ * The end of a run of block-level switches at the start of `source`, or null. Arguments are
+ * the balanced groups each command takes; a command with an unexpected form ends the run.
+ */
 export function latexBlockSwitchEnd(source: string): number | null {
   return latexBlockSwitchRun(source)?.end ?? null;
 }

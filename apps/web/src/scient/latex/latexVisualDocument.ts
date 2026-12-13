@@ -138,6 +138,7 @@ import {
 import {
   isLatexBlockSwitch,
   latexBlockSwitchEnd,
+  latexDocumentDefines,
   withLatexDocumentDefinitions,
   latexBlockSwitchNode,
   latexRedeclaredSwitchEnd,
@@ -1585,9 +1586,12 @@ function preambleLiteralDefinitions(
   return definitions;
 }
 
-/** Every name the preamble defines, however: a built-in reader never stands in for it. */
-function documentDefinedNames(setup: LatexVisualSetup): ReadonlySet<string> {
-  return new Set(preambleLiteralDefinitions(setup).keys());
+/**
+ * Whether the document defines `name` itself, in its preamble or anywhere in its body: a
+ * built-in reader never stands in for it. Body names are known while a document is read.
+ */
+function documentDefines(name: string, setup: LatexVisualSetup | undefined): boolean {
+  return latexDocumentDefines(name) || (!!setup && preambleLiteralDefinitions(setup).has(name));
 }
 
 /**
@@ -1740,7 +1744,7 @@ function kernelTextAt(
   // A control word's atom holds the spaces TeX skips, so the text after it reads as printed.
   const end = call[1] ? skippedSpacesEnd(source, at + call[0].length) : at + call[0].length;
   const raw = source.slice(at, end);
-  if (preambleLiteralDefinitions(setup).has(name) || setup.math.macros[name]) return null;
+  if (documentDefines(name, setup) || setup.math.macros[name]) return null;
   let text = Object.hasOwn(LATEX_KERNEL_TEXT, name) ? LATEX_KERNEL_TEXT[name] : undefined;
   if (text === undefined && Object.hasOwn(LATEX_ENGLISH_NAMES, name)) {
     if (
@@ -1770,12 +1774,7 @@ function delimitedUrlAt(
   marks: readonly string[],
 ): InlinePiece | null {
   const call = /^\\url([^\sA-Za-z{\\%])/u.exec(source.slice(at));
-  if (
-    !call ||
-    !setup.math.packages.loaded.has("url") ||
-    preambleLiteralDefinitions(setup).has("url")
-  )
-    return null;
+  if (!call || !setup.math.packages.loaded.has("url") || documentDefines("url", setup)) return null;
   const close = source.indexOf(call[1]!, at + call[0].length);
   if (close < 0 || /[\r\n]/u.test(source.slice(at, close))) return null;
   const raw = source.slice(at, close + 1);
@@ -1818,7 +1817,7 @@ function sourcePieceAt(
   const measured =
     UNIT_ARGUMENT_COMMANDS.has(call[1]!) &&
     !opaque.has(call[1]!) &&
-    !preambleLiteralDefinitions(setup).has(call[1]!);
+    !documentDefines(call[1]!, setup);
   const argumentsSource = raw
     .slice(call[0].length)
     .replace(measured ? /\\[A-Za-z]+(?![A-Za-z])(?!\s*[{[])/gu : /(?!)/u, "");
@@ -1858,9 +1857,7 @@ function parseInline(
     }
     // A name the document defines means what the document says, not what a built-in reader
     // assumes: its own definition, a source piece, or source.
-    const defined =
-      setup &&
-      preambleLiteralDefinitions(setup).has(LATEX_CONTROL_WORD.exec(source.slice(at))?.[1] ?? "");
+    const defined = documentDefines(LATEX_CONTROL_WORD.exec(source.slice(at))?.[1] ?? "", setup);
     let piece = defined ? null : inlinePiece(source, at, currentMarks, scoped);
     if (
       setup &&
@@ -6491,7 +6488,7 @@ function packageSignature(
   setup: LatexVisualSetup,
   definitions: ReadonlyMap<string, LatexBodyDefinition | null>,
 ): string | null {
-  return definitions.has(name) || preambleLiteralDefinitions(setup).has(name)
+  return definitions.has(name) || documentDefines(name, setup)
     ? null
     : latexCommandSignature(name, signaturePackages(setup));
 }
@@ -7026,7 +7023,7 @@ export function projectLatexVisualDocument(
 ): LatexVisualDocument {
   const setup = typeof root === "string" ? visualSetup(root) : root;
   return withLatexBeamerSetup(setup.beamer, () =>
-    withLatexDocumentDefinitions(documentDefinedNames(setup), () =>
+    withLatexDocumentDefinitions(documentOwnNames(source, setup), () =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, typeof root === "string" ? root : null),
@@ -12818,7 +12815,7 @@ function applyChange(
     : (projection.setup ?? visualSetup(source));
   // Inline readers do not carry the document setup: the deck and code settings are set for this run.
   return withLatexBeamerSetup(setup.beamer, () =>
-    withLatexDocumentDefinitions(documentDefinedNames(setup), () =>
+    withLatexDocumentDefinitions(documentOwnNames(source, setup), () =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, declarations ?? source),
