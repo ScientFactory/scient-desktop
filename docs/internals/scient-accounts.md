@@ -76,6 +76,11 @@ The global agent-access switch turns every account and profile off for agents wi
 their settings. Grants and controls come only from the user's client, never from an agent or a
 project file.
 
+Protocol 7 adds a named Secret as a command-line login with one secret variable,
+`SCIENT_SECRET`. Only the variable holds a secret. The identifier and note are ordinary
+account details. Older clients can read the login but cannot overwrite it on an updated
+server. Downgrading the server can lose the identifier and note when it rewrites the row.
+
 Secret fields per kind are fixed (`ACCOUNT_SECRET_FIELDS`); a command-line login's secret fields
 are its secret variable names. Each field has a source:
 
