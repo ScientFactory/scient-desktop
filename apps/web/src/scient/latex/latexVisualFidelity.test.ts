@@ -979,3 +979,34 @@ describe("a second edit to the same field", () => {
     ).toBe(document(oneCellTable(`X${text}Y`)));
   });
 });
+
+describe("formulas and prose inside lists and quotes", () => {
+  const amsmath = "\\usepackage{amsmath}\n\\usepackage{enumitem}";
+  const changeFormula = (source: string) =>
+    edit(source, (_, doc) => {
+      nodes(doc).find((node) => node.type === "latexDisplayMath")!.attrs!.tex = "z";
+    });
+
+  it("replaces only a nested formula's text", () => {
+    for (const body of [
+      "\\begin{enumerate}[nosep]\n\\item Beta\n\n\\begin{equation}e\\end{equation}\n\\end{enumerate}",
+      "\\begin{itemize}\n\\item Beta\n\n\\begin{equation}e\\end{equation}\n\\end{itemize}",
+      "\\begin{quote}\nBeta\n\n\\begin{equation}e\\end{equation}\n\\end{quote}",
+      "\\begin{itemize}\r\n\\item Beta\r\n\r\n\\begin{equation}\r\n\te\r\n\\end{equation}\r\n\\end{itemize}",
+      "\\begin{quote}\r\n  Beta\r\n\r\n  \\[\r\n\te\r\n  \\]\r\n\\end{quote}",
+    ]) {
+      expect(changeFormula(document(body, amsmath))).toBe(
+        document(body.replace(/(\t|\})e(\\|\r)/u, "$1z$2"), amsmath),
+      );
+    }
+  });
+
+  it("keeps a quote's other blocks when typing in it", () => {
+    const body = "\\begin{quote}\n  Beta--one\n\n\\begin{equation}e\\end{equation}\n\\end{quote}";
+    expect(
+      edit(document(body, amsmath), (quote) => {
+        quote.content![0]!.content![0]!.text += "X";
+      }),
+    ).toBe(document(body.replace("Beta--one", "Beta--oneX"), amsmath));
+  });
+});

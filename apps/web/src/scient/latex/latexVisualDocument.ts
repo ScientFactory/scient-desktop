@@ -1519,6 +1519,81 @@ export function parseLockedDisplayMath(source: string): LatexVisualMathAttribute
   };
 }
 
+/**
+ * A display formula edit replaces only the formula's text, found by position,
+ * so the wrapper's line breaks and indentation stay. Null when the formula's
+ * wrapper changed or its text cannot be located.
+ */
+function patchedDisplayMath(block: LatexVisualSourceBlock, node: JSONContent): string | null {
+  const previous = block.node;
+  if (
+    previous.type !== "latexDisplayMath" ||
+    node.type !== "latexDisplayMath" ||
+    previous.attrs?.numberingSource ||
+    previous.attrs?.lockedSource ||
+    node.attrs?.numberingSource ||
+    previous.attrs?.wrapper !== node.attrs?.wrapper ||
+    (previous.attrs?.environment ?? null) !== (node.attrs?.environment ?? null) ||
+    typeof node.attrs?.tex !== "string"
+  )
+    return null;
+  const old = String(previous.attrs?.tex ?? "");
+  const range = old ? displayMathTexRange(block.source, old) : null;
+  return range
+    ? block.source.slice(0, range.from) + node.attrs.tex + block.source.slice(range.to)
+    : null;
+}
+
+/**
+ * A changed block inside a list item or quote. Formulas and prose are patched
+ * in place; a formula whose text cannot be located refuses the edit (null)
+ * rather than rewriting its wrapper.
+ */
+function patchedChildBlock(block: LatexVisualSourceBlock, child: JSONContent): string | null {
+  if (latexVisualNodeSignature(block.node) === latexVisualNodeSignature(child)) return block.source;
+  if (block.node.type === "latexDisplayMath" && child.type === "latexDisplayMath")
+    return block.node.attrs?.numberingSource
+      ? serializeNumberedMath({ ...child.attrs, tex: String(child.attrs?.tex ?? "") }, block.source)
+      : patchedDisplayMath(block, child);
+  return minimallyPatchedBlock(block, child) ?? serializeLatexVisualBlock(child);
+}
+
+/**
+ * A quote whose blocks keep their places: each changed block is patched in
+ * its own source range and the gaps between blocks stay. Undefined when the
+ * blocks were added, removed or cannot be mapped, so the quote is written
+ * whole; null refuses the edit.
+ */
+function patchedBlockquote(
+  block: LatexVisualSourceBlock,
+  node: JSONContent,
+  setup: LatexVisualSetup,
+): string | null | undefined {
+  const opening = "\\begin{quote}";
+  const ending = "\\end{quote}";
+  if (!block.source.startsWith(opening) || !block.source.endsWith(ending)) return undefined;
+  const body = block.source.slice(opening.length, block.source.length - ending.length);
+  const projected = projectLatexVisualDocument(body, 1, setup);
+  const before = block.node.content ?? [];
+  const after = node.content ?? [];
+  if (
+    projected.blocks.length !== before.length ||
+    after.length !== before.length ||
+    projected.blocks.some(
+      (child, index) =>
+        latexVisualNodeSignature(child.node) !== latexVisualNodeSignature(before[index]!),
+    )
+  )
+    return undefined;
+  const patches: { from: number; to: number; value: string }[] = [];
+  for (const [index, child] of projected.blocks.entries()) {
+    const value = patchedChildBlock(child, after[index]!);
+    if (value === null) return null;
+    if (value !== child.source) patches.push({ from: child.from, to: child.to, value });
+  }
+  return opening + applyPatches(body, patches) + ending;
+}
+
 function parseDisplayMath(source: string): JSONContent | null {
   const attributes = parseLatexVisualMathSource(source, true) ?? parseLockedDisplayMath(source);
   return attributes === null ? null : { type: "latexDisplayMath", attrs: attributes };
@@ -8008,9 +8083,7 @@ function serializeLosslessList(
           : block && ["bulletList", "orderedList"].includes(child.type ?? "")
             ? serializeLosslessList(child, block.node)
             : (joinedListParagraphSource(authoredParagraphs, child) ??
-              (block
-                ? (minimallyPatchedBlock(block, child) ?? serializeLatexVisualBlock(child))
-                : serializeLatexVisualBlock(child)));
+              (block ? patchedChildBlock(block, child) : serializeLatexVisualBlock(child)));
       if (value === null) return null;
       const previousBlock = range?.blocks[before - 1];
       const gap =
@@ -8935,24 +9008,11 @@ export function applyLatexVisualDocumentChange(
           context?.setupSource ?? (source.includes("\\begin{document}") ? source : null),
           setup,
         );
-      if (
-        previousBlock?.node.type === "latexDisplayMath" &&
-        node.type === "latexDisplayMath" &&
-        !previousBlock.node.attrs?.numberingSource &&
-        !previousBlock.node.attrs?.lockedSource &&
-        !node.attrs?.numberingSource &&
-        previousBlock.node.attrs?.wrapper === node.attrs?.wrapper &&
-        (previousBlock.node.attrs?.environment ?? null) === (node.attrs?.environment ?? null) &&
-        typeof node.attrs?.tex === "string"
-      ) {
-        const old = String(previousBlock.node.attrs?.tex ?? "");
-        const range = old ? displayMathTexRange(previousBlock.source, old) : null;
-        if (range)
-          return (
-            previousBlock.source.slice(0, range.from) +
-            node.attrs.tex +
-            previousBlock.source.slice(range.to)
-          );
+      const display = previousBlock ? patchedDisplayMath(previousBlock, node) : null;
+      if (display !== null) return display;
+      if (previousBlock?.node.type === "blockquote" && node.type === "blockquote") {
+        const quote = patchedBlockquote(previousBlock, node, setup);
+        if (quote !== undefined) return quote;
       }
       if (
         previousBlock?.node.type === "latexDisplayMath" &&
