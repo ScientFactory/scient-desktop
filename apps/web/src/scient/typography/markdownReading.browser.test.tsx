@@ -84,6 +84,24 @@ describe("Markdown reading typography", () => {
     ]);
   });
 
+  it("sets tables and inline code at 0.875rem in chat and documents", async () => {
+    const source = "Run `fit.py`.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    await using screen = await render(<ChatMarkdown cwd={undefined} text={source} />, {
+      router: false,
+    });
+    using doc = documentElement(source);
+    const rem = px(getComputedStyle(document.documentElement).fontSize);
+    const chat = screen.container.querySelector(".chat-markdown")!;
+    for (const root of [chat, doc]) {
+      for (const selector of [":not(pre) > code", "table"]) {
+        expect(px(getComputedStyle(root.querySelector(selector)!).fontSize) / rem).toBeCloseTo(
+          0.875,
+          3,
+        );
+      }
+    }
+  });
+
   it("scales the body with the front-matter font size", () => {
     using plain = documentElement(SOURCE);
     using large = documentElement(`---\nfontsize: 12pt\n---\n\n${SOURCE}`);

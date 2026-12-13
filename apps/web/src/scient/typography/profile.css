@@ -11,7 +11,8 @@
   --scient-line-height-markdown-body: 1.55;
   /* Rich composer H4–H6 keep the earlier Markdown body size. */
   --scient-font-size-composer-minor-heading: 0.905rem;
-  --scient-font-size-markdown-secondary: 0.78rem;
+  /* Tables, inline code and other secondary Markdown text, in chat and documents. */
+  --scient-font-size-markdown-secondary: 0.875rem;
   --scient-font-size-markdown-marker: 0.7175rem;
   --scient-font-size-markdown-h1: 1.28rem;
   --scient-font-size-markdown-h2: 1.155rem;

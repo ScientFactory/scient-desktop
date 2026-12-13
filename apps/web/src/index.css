@@ -2156,7 +2156,7 @@ code {
   --text-xs: var(--scient-font-size-markdown-secondary);
   /* Nested `text-sm` keeps its 1.25rem line at the 1rem body size. */
   --text-sm--line-height: 1.25;
-  --text-xs--line-height: calc(1 / 0.78);
+  --text-xs--line-height: calc(1 / 0.875);
   --scient-font-size-inline-file-chip: calc(14px + 0.03rem);
   --scient-font-size-code-label: var(--scient-font-size-markdown-marker);
   font-size: var(--scient-font-size-markdown-body);
