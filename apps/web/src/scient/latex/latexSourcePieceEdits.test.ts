@@ -268,3 +268,26 @@ A \strong{Next} B.`);
     ]);
   });
 });
+
+describe("preamble definitions in a scope", () => {
+  it("never reads a call by a definition in a group or a conditional", () => {
+    // The review's probes: kernel \mbox takes one argument; {Keep} belongs to the paper.
+    for (const preamble of [
+      String.raw`{\renewcommand{\mbox}[2]{#1#2}}`,
+      String.raw`\iffalse\renewcommand{\mbox}[2]{#1#2}\fi`,
+      String.raw`\begingroup\renewcommand{\mbox}[2]{#1#2}\endgroup`,
+    ]) {
+      const source = document(String.raw`A \mbox{X}{Keep} B.`, `${preamble}\n`);
+      expect(types(source), preamble).toEqual(["latexRawBlock"]);
+      expect(pieceEdit(source, 0, String.raw`\mbox{X}{Keep}`, ""), preamble).toBeNull();
+    }
+    // A top-level definition is read, also after a declared conditional.
+    const declared = document(
+      String.raw`A \pair{X}{Keep} B.`,
+      String.raw`\newif\ifdraft
+\newcommand{\pair}[2]{#1#2}
+`,
+    );
+    expect(atomRaws(declared)).toEqual([String.raw`\pair{X}{Keep}`]);
+  });
+});

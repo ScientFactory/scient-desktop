@@ -1360,6 +1360,45 @@ const UNIT_ARGUMENT_COMMANDS = new Set(
   "SI si num unit ang qty numrange qtyrange SIrange hspace vspace".split(" "),
 );
 
+/**
+ * Reads comment-masked source in order and tells, for increasing offsets, whether a
+ * definition there is at the top level: outside braces, `\begingroup` and conditionals.
+ */
+function latexTopLevelReader(masked: string): (offset: number) => boolean {
+  let at = 0;
+  let braces = 0;
+  let groups = 0;
+  let conditionals = 0;
+  let previous = "";
+  return (offset) => {
+    for (; at < offset && at < masked.length; at++) {
+      const character = masked[at]!;
+      if (character === "{") braces++;
+      else if (character === "}") braces--;
+      else if (character === "\\") {
+        const word = /^[A-Za-z@]+/u.exec(masked.slice(at + 1))?.[0];
+        if (!word) {
+          at++;
+          continue;
+        }
+        if (word === "begingroup") groups++;
+        else if (word === "endgroup") groups--;
+        else if (word === "fi") conditionals--;
+        // \newif\ifdraft and \def\ifx… name a conditional; they do not open one.
+        else if (
+          /^if/u.test(word) &&
+          word !== "ifthenelse" &&
+          !/^(?:newif|[egx]?def|let|(?:re|provide|new)command)$/u.test(previous)
+        )
+          conditionals++;
+        previous = word;
+        at += word.length;
+      }
+    }
+    return braces === 0 && groups === 0 && conditionals === 0;
+  };
+}
+
 const preambleDefinitions = new WeakMap<object, ReadonlyMap<string, LatexBodyDefinition | null>>();
 
 /**
@@ -1375,10 +1414,13 @@ function preambleLiteralDefinitions(
   const definitions = new Map<string, LatexBodyDefinition | null>();
   for (const name of latexPreambleDefinedNames(masked)) definitions.set(name, null);
   const counts = new Map<string, number>();
+  const topLevel = latexTopLevelReader(masked);
   for (const match of masked.matchAll(/\\(?:newcommand|renewcommand|def)(?![A-Za-z])/gu)) {
     const definition = latexBodyDefinitionRun(masked, match.index)?.definitions[0];
     if (!definition) continue;
-    counts.set(definition.name, (counts.get(definition.name) ?? 0) + 1);
+    // A definition in a group or a conditional may not hold at the call: its name is unknown.
+    const active = topLevel(match.index);
+    counts.set(definition.name, (counts.get(definition.name) ?? 0) + (active ? 1 : 2));
     definitions.set(definition.name, counts.get(definition.name) === 1 ? definition : null);
   }
   // Any other definer of the same name, such as \providecommand or \let, leaves it unknown.
