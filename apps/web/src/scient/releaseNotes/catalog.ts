@@ -9,6 +9,64 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.40",
+    publishedAt: "2026-12-13",
+    format: "paragraphs",
+    headline: "Talk to Scient on WhatsApp!",
+    highlights: [
+      {
+        id: "whatsapp-talk-0639",
+        title: "Talk to Scient from your phone",
+        description:
+          "Send a message, a voice note or a file on WhatsApp. Continue an existing conversation, start a new task or check on work in progress. You can even reply to a document in a group chat with @scient Summarize this for me and get the answer right there.\n\nGet started in Settings → Extensions → WhatsApp → Talk to Scient.",
+      },
+      {
+        id: "expiring-resets-0639",
+        title: "Automatically use your banked resets",
+        description:
+          "Scient automatically uses your banked resets in the last two minutes before they expire, even while your computer is locked. It's on by default and works with Codex and supported Claude Code accounts. Your computer needs to be awake and online. Claude resets aren't available on macOS yet.",
+      },
+      {
+        id: "quote-data-0639",
+        title: "Ask questions about your data",
+        description:
+          "Select cells in a spreadsheet or rows in a data table and choose Ask in chat. Scient remembers exactly what you selected, including your filters and sorting. Click the quote to return to the same data.\n\nYou can also quote passages from Word documents and PowerPoint slides you've already sent in chat.",
+      },
+      {
+        id: "papers-library-0639",
+        title: "Keep your papers in your Library",
+        description:
+          "When you ask Scient to download a paper, it now adds the paper to your Library and attaches the PDF automatically. If a publisher asks you to verify your access, complete the check once and waiting downloads can continue.",
+      },
+      {
+        id: "thread-windows-0639",
+        title: "Work across multiple windows",
+        description:
+          "Pop a thread out onto a second screen and keep its files, terminal and side panel with it. Review changes or run commands without switching back to the main window.\n\nEnable Thread pop-out windows in Settings → Labs.",
+      },
+      {
+        id: "document-formatting-0639",
+        title: "More control over your documents",
+        description:
+          "Underline text, add superscripts and subscripts, use small caps or clear formatting in Markdown and LaTeX. Try different fonts and sizes without reopening the menu after every change.",
+      },
+      {
+        id: "scheduled-gates-0639",
+        title: "Run scheduled tasks only when needed",
+        description:
+          "Have Scient check whether there's new data before starting an analysis, for example. If nothing has changed, it can skip the run without using any tokens.",
+      },
+      {
+        id: "accounts-extensions-0639",
+        title: "Find your accounts and extensions faster",
+        description:
+          "Search saved accounts, API keys and secrets in one place. Save named secrets for your agents to use in scripts, and choose when they need your permission. Browsing extensions is faster, and returning to the list keeps your search and filters.",
+      },
+    ],
+    alsoIncluded:
+      "Faster opening of long conversations, more reliable stopping and resuming of tasks, improved Hebrew and right-to-left text, a dedicated Subagents tab, better handling of daylight-saving changes in scheduled tasks, and the ability to edit text files outside your project.",
+  },
+  {
     version: "0.6.39",
     publishedAt: "2026-12-13",
     format: "paragraphs",
