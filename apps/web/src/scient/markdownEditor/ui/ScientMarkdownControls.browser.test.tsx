@@ -209,6 +209,57 @@ describe("keyboard popups with the formatting row hidden", () => {
     await cancel();
   });
 
+  // Scrolled out of view, the popups turned transparent while their fields kept focus and took
+  // what was typed; after the selection moved they stayed over the old line. They close and hand
+  // focus back to the text, which stays where it was scrolled.
+  it("closes the link editor and math palette once the caret leaves or moves", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view, caretAt } = await mountDocumentPane(
+      resources,
+      { width: 280, height: 580 },
+      `${manyParagraphs("A paragraph of plain notes")}\n\n${manyParagraphs("More notes")}`,
+    );
+    const starts: number[] = [];
+    view.state.doc.forEach((_node, offset) => starts.push(offset + 1));
+    const tools = [
+      {
+        field: "input[aria-label='Link destination']",
+        open: () => controller.requestLinkEdit(),
+      },
+      {
+        field: "input[aria-label='Find a math symbol or command']",
+        open: () => controller.mathInput.execute("math.palette"),
+      },
+    ];
+    const opened = async (field: string, open: () => unknown) => {
+      await act(open);
+      await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
+    };
+    const closedToText = (field: string) =>
+      vi.waitFor(() => {
+        expect(popupOf(field), field).toBeFalsy();
+        expect(view.dom.contains(document.activeElement)).toBe(true);
+      });
+
+    for (const { field, open } of tools) {
+      await caretAt(starts[7]!);
+      await opened(field, open);
+      await act(() => {
+        area.scrollTop += 450;
+      });
+      const scrolled = area.scrollTop;
+      await closedToText(field);
+      expect(area.scrollTop).toBe(scrolled);
+
+      await caretAt(starts[7]!);
+      await opened(field, open);
+      await act(() =>
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, starts[8]!))),
+      );
+      await closedToText(field);
+    }
+  });
+
   // In a short, narrow panel the palette's column was capped and its scrolling symbol list
   // shrank to nothing: 186 symbols, none visible. The list keeps at least a row.
   it("keeps a row of maths symbols in a short, narrow document area", async () => {

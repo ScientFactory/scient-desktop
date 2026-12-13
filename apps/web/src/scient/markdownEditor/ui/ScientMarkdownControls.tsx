@@ -932,6 +932,7 @@ function LinkEditorPopup({
   const gt = useGT();
   const messages = useMessages();
   const [href, setHref] = useState("");
+  const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const openedFromEditorRef = useRef(false);
   const returnFocusRef = useRef<HTMLElement | true | false>(false);
@@ -941,6 +942,7 @@ function LinkEditorPopup({
     returnFocusRef.current = false;
     handle.close();
   };
+  useCloseWhenCaretLeaves(controller, documentArea, open, closeToEditor);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -960,6 +962,7 @@ function LinkEditorPopup({
     <Popover
       handle={handle}
       onOpenChange={(nextOpen, details) => {
+        setOpen(nextOpen);
         if (nextOpen) {
           openedFromEditorRef.current = details.reason === "imperative-action";
           returnFocusRef.current = false;
@@ -1465,6 +1468,14 @@ export function ScientMarkdownControls({
   // link editor, opens at the caret and stays inside the document area.
   const [mathButton, setMathButton] = useState<HTMLSpanElement | null>(null);
   const [documentArea, setDocumentArea] = useState<HTMLElement | null>(null);
+  const mathPaletteOpen = useSyncExternalStore(
+    controller.mathInput.subscribe,
+    () => controller.mathInput.getSnapshot().open,
+    () => controller.mathInput.getSnapshot().open,
+  );
+  useCloseWhenCaretLeaves(controller, documentArea, mathPaletteOpen && !mathButton, () =>
+    controller.mathInput.close(),
+  );
   const findDocumentArea = (element: HTMLSpanElement | null) => {
     const area = element
       ?.closest(".scient-markdown-rich-pane")
@@ -1765,6 +1776,51 @@ function caretAnchor(controller: ScientMarkdownEditorView) {
     contextElement: dom,
     getBoundingClientRect: () => controller.caretRect() ?? dom.getBoundingClientRect(),
   };
+}
+
+/**
+ * Closes a popup opened at the caret, and hands focus back to the text, once the caret's lines
+ * scroll out of the document area or the selection moves: it would otherwise sit, invisible or
+ * over other text, still taking what is typed.
+ */
+function useCloseWhenCaretLeaves(
+  controller: ScientMarkdownEditorView,
+  area: HTMLElement | null,
+  open: boolean,
+  close: () => void,
+) {
+  const closeOnce = useEffectEvent(close);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the editor's selection and the document's scrolling while a caret popup is open
+  useEffect(() => {
+    const opened = controller.view?.state.selection;
+    if (!open || !opened) return;
+    const check = () => {
+      const selection = controller.view?.state.selection;
+      const caret = controller.caretRect();
+      const bounds = area?.getBoundingClientRect();
+      const top = Math.max(bounds?.top ?? 0, 0);
+      const bottom = Math.min(bounds?.bottom ?? window.innerHeight, window.innerHeight);
+      if (
+        selection?.from !== opened.from ||
+        selection.to !== opened.to ||
+        !caret ||
+        caret.bottom <= top ||
+        caret.top >= bottom
+      ) {
+        stop();
+        closeOnce();
+      }
+    };
+    const unsubscribe = controller.subscribe(check);
+    window.addEventListener("scroll", check, true);
+    window.addEventListener("resize", check);
+    function stop() {
+      unsubscribe();
+      window.removeEventListener("scroll", check, true);
+      window.removeEventListener("resize", check);
+    }
+    return stop;
+  }, [area, controller, open]);
 }
 
 function measureSelectionToolbarAnchor(
