@@ -4858,7 +4858,11 @@ function LatexRichPreviewView({
                         };
                         const content = tableCellLocked(rowIndex, cellIndex) ? (
                           <LatexProsePreview
-                            source={latexWithoutComments(cell)}
+                            // A threeparttable note marker prints as a superscript label.
+                            source={latexWithoutComments(cell).replace(
+                              /\\tnote\s*\{([^{}]*)\}/gu,
+                              "\\textsuperscript{$1}",
+                            )}
                             editor={editor}
                             rootSource={tablePreamble}
                           />

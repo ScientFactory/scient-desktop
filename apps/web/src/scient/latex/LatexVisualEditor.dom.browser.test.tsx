@@ -1264,6 +1264,29 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(before.replace("C&D\\\\\n", "C&D\\\\\n & \\\\\n"));
     expect(writes).toHaveBeenCalledTimes(1);
   });
+
+  it("shows a threeparttable note marker in a locked cell as a superscript", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(
+      _fixture,
+      "\\begin{table}\\begin{threeparttable}\\begin{tabular}{ll}A\\tnote{a} & B\\\\C&D\\\\\\end{tabular}\\begin{tablenotes}\\item[a] Nice\\end{tablenotes}\\end{threeparttable}\\end{table}",
+      "\\usepackage{threeparttable}\n",
+    );
+    const before = current;
+    const cell = await vi.waitFor(() => {
+      const found = [..._fixture.container.querySelectorAll<HTMLElement>("td")].find((element) =>
+        element.textContent?.startsWith("A"),
+      );
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(cell.textContent).toBe("Aa");
+    expect(cell.querySelector('[data-latex-text-style="superscript"]')?.textContent).toBe("a");
+    expect(current).toBe(before);
+    expect(writes).not.toHaveBeenCalled();
+  });
 });
 
 function _createFixture(context: TestContext) {
