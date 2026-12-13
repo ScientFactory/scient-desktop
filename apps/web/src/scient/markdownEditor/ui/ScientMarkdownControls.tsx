@@ -1482,12 +1482,8 @@ export function ScientMarkdownControls({
     () => controller.mathInput.getSnapshot().open,
     () => controller.mathInput.getSnapshot().open,
   );
-  // Opened at the caret, the palette follows its text until it closes, wherever the row later
-  // draws the Math button.
-  const [mathAtCaret, setMathAtCaret] = useState<boolean | null>(null);
-  if (mathPaletteOpen && mathAtCaret === null) setMathAtCaret(!mathButton);
-  if (!mathPaletteOpen && mathAtCaret !== null) setMathAtCaret(null);
-  useFollowPopupTarget(controller, mathPaletteOpen && mathAtCaret === true);
+  // The palette follows its text from open to close, under the Math button or at the caret.
+  useFollowPopupTarget(controller, mathPaletteOpen);
   const mathPopupRef = useRef<HTMLDivElement | null>(null);
   const mathCaretAnchor = useCaretPopupAnchor(
     controller,

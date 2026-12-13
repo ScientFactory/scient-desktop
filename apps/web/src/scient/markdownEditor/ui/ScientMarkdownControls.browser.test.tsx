@@ -532,11 +532,11 @@ describe("keyboard popups with the formatting row hidden", () => {
   });
 
   // Widening the panel until Math joined the row, then narrowing it, revived a maths palette
-  // whose text was lost: Enter then replaced the restored text. Where the row draws Math
-  // changes nothing about the palette opened at the caret.
-  it("keeps a lost maths palette inert while Math moves between the row and More", async () => {
+  // whose text was lost, and Enter replaced the restored text. A palette opened under the
+  // Math button never showed the loss. Opened from either place, it is inert wherever Math moves.
+  it("keeps a lost maths palette inert wherever Math is drawn", async () => {
     const field = "input[aria-label='Find a math symbol or command']";
-    for (const { source, choose, change, expected } of [
+    const cases = [
       {
         source: "Take one tablet.",
         choose: async (view: import("prosemirror-view").EditorView) => {
@@ -558,16 +558,20 @@ describe("keyboard popups with the formatting row hidden", () => {
           applyAgentEdit(controller, (local) => local.replace("TARGET", "OTHER")),
         expected: targetDocument.replace("TARGET", "OTHER"),
       },
-    ]) {
+    ];
+    for (const [{ source, choose, change, expected }, start] of cases.flatMap((item) => [
+      [item, 200] as const,
+      [item, 800] as const,
+    ])) {
       await using resources = new AsyncDisposableStack();
       const { pane, controller, view } = await mountDocumentPane(
         resources,
-        { width: 200, height: 580 },
+        { width: start, height: 580 },
         source,
         { expanded: true },
       );
       const math = () => pane.querySelector("[data-dock-group='math']");
-      await vi.waitFor(() => expect(math()).toBeNull());
+      await vi.waitFor(() => expect(math() !== null).toBe(start === 800));
       await choose(view);
       await act(() => controller.mathInput.execute("math.palette"));
       await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
@@ -575,10 +579,8 @@ describe("keyboard popups with the formatting row hidden", () => {
       await change(controller, view);
       const draft = () => controller.session.session.draftSource.trimEnd();
       expect(draft()).toBe(expected);
-      for (const [width, inRow] of [
-        [800, true],
-        [200, false],
-      ] as const) {
+      for (const width of start === 800 ? [800, 200, 800] : [200, 800, 200]) {
+        const inRow = width === 800;
         pane.style.width = `${width}px`;
         await vi.waitFor(() => expect(math() !== null).toBe(inRow));
         const input = await vi.waitFor(() => {
