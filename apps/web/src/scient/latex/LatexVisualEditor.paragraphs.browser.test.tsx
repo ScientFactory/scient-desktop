@@ -157,6 +157,33 @@ describe("a new empty paragraph is written only once it has content", () => {
       await vi.waitFor(() => expect(editor.state.doc.childCount).toBe(blocks + 1));
       await userEvent.keyboard("Mid");
       await vi.waitFor(() => expect(latest).toBe(doc(typed)));
+      // A pause over half a second between keys starts a new undo step, as in ProseMirror.
+      for (let step = 0; step < 3 && latest.includes("M"); step++) {
+        const before = latest;
+        await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+        await vi.waitFor(() => expect(latest).not.toBe(before));
+      }
+      expect(latest).toBe(original);
+    },
+  );
+
+  it.each(AROUND)(
+    "a save between the letters typed after %s keeps them one undo step",
+    async (_case, body, typed) => {
+      await using stack = new AsyncDisposableStack();
+      const original = doc(body);
+      const { editor } = await mount(stack, original);
+      caretAfter(editor, "First.");
+      await userEvent.keyboard("{Enter}");
+      for (const [key, saved] of [
+        ["M", "M"],
+        ["i", "Mi"],
+      ] as const) {
+        await userEvent.keyboard(key);
+        await vi.waitFor(() => expect(latest).toContain(saved));
+      }
+      await userEvent.keyboard("d");
+      await vi.waitFor(() => expect(latest).toBe(doc(typed)));
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       await vi.waitFor(() => expect(latest).toBe(original));
     },
