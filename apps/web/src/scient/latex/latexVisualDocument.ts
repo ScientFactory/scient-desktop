@@ -8635,7 +8635,13 @@ export function applyLatexVisualDocumentChange(
       const rendered = serializeLatexVisualBlock(node);
       // A retained-source serializer already owns its unchanged whitespace.
       // Normalizing the whole result can alter mixed LF/CRLF table headers.
-      const retained = typeof node.attrs?.raw === "string" && node.attrs.raw.length > 0;
+      // A table inserted from Visual is new source: it takes the file's line endings.
+      const insertedTable =
+        node.type === "latexRichPreview" &&
+        node.attrs?.kind === "table" &&
+        !previous.some((block) => block.source === node.attrs?.raw);
+      const retained =
+        typeof node.attrs?.raw === "string" && node.attrs.raw.length > 0 && !insertedTable;
       return (retained ? rendered : rendered?.replace(/\r?\n/gu, eol)) ?? null;
     });
   if (serialized.some((value) => value === null)) return null;

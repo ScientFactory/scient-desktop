@@ -5,6 +5,7 @@ import {
   applyLatexVisualDocumentChange,
   latexTableInlineContent,
   latexVisualTablePresentation,
+  latexVisualTableSource,
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
 } from "./latexVisualDocument";
@@ -633,5 +634,34 @@ describe("row and column controls on an imported grid", () => {
         "\\end{tabular}",
       ]),
     );
+  });
+});
+
+describe("line endings", () => {
+  it("inserts a new table with the file's CRLF line endings", () => {
+    const source = document("Middle.", "", "\r\n");
+    const projection = projectLatexVisualDocument(source);
+    const doc = structuredClone(projection.content);
+    const table = projectLatexVisualDocument(latexVisualTableSource(2, 2, "grid")).content
+      .content![0]!;
+    doc.content!.splice(1, 0, table);
+    const change = applyLatexVisualDocumentChange(source, projection, doc);
+    expect(change?.source).toContain("\\begin{table}[htbp]\r\n\\centering\r\n");
+    expect(change?.source.replace(/\r\n/gu, "")).not.toContain("\n");
+    const before = source.slice(0, source.indexOf("Middle."));
+    expect(change?.source.startsWith(before)).toBe(true);
+    expect(change?.source.endsWith(source.slice(before.length))).toBe(true);
+  });
+
+  it("adds a row to a CRLF table with CRLF and to an LF table with LF", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const source = document(
+        ["\\begin{tabular}{ll}", "A & B\\\\", "\\end{tabular}"].join(eol),
+        "",
+        eol,
+      );
+      const next = control(source, { kind: "row", operation: "insert-after" });
+      expect(next).toBe(source.replace(`B\\\\${eol}`, `B\\\\${eol} & \\\\${eol}`));
+    }
   });
 });
