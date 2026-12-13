@@ -369,18 +369,19 @@ export function latexExamItemOpening(
     if (!title || /\r?\n[\t ]*\r?\n|%/u.test(title.value)) return "refused";
     at = title.end;
   }
-  const space = /^\s*/u.exec(source.slice(at))![0];
+  const space = pointsGap(source, at);
   let points: string | undefined;
-  if (source[at + space.length] === "[") {
+  if (source[at + Math.abs(space)] === "[") {
     // `\item[label]` replaces the label; Visual leaves such a list in source.
     if (name === "item") return "refused";
-    // The class looks for points past spaces and one line end, never past a blank line.
-    if (/\n[\t ]*\r?\n/u.test(space)) return "refused";
-    const argument = latexSourceArgument(source, at + space.length, "[", "]");
+    // The class looks for points past spaces, comments and one line end, never past a blank
+    // line.
+    if (space < 0) return "refused";
+    const argument = latexSourceArgument(source, at + space, "[", "]");
     if (!argument || /%|\r?\n[\t ]*\r?\n/u.test(argument.value)) return "refused";
     points = rule.points ? pointsText(argument.value, name, exam) : `[${argument.value}]`;
     at = argument.end;
-  } else if (/^\s*%[^\n]*\n\s*\[/u.test(source.slice(at))) return "refused";
+  }
   at += /^\s*/u.exec(source.slice(at))![0].length;
   const correct = /^(?:CorrectChoice|correctchoice)$/u.test(name);
   const written = source.slice(0, at).trimEnd();
@@ -425,6 +426,35 @@ export function latexExamOpeningIdentity(opening: unknown): unknown {
   return typeof opening === "string"
     ? opening.replace(/^\\(bonus)?(?:question|part|subpart|subsubpart)(?![A-Za-z@])/u, "\\$1@level")
     : opening;
+}
+
+/**
+ * How far past `at` TeX reads on for a points argument: spaces, comments with their line ends,
+ * and one more line end. Negative, at the same distance, when a blank line ends the paragraph
+ * first.
+ */
+function pointsGap(source: string, at: number): number {
+  let cursor = at;
+  // After a line end or a comment, TeX starts a new line: an empty one is a paragraph break.
+  let lineStart = false;
+  for (;;) {
+    cursor += /^[\t ]*/u.exec(source.slice(cursor))![0].length;
+    if (source[cursor] === "%") {
+      const end = source.indexOf("\n", cursor);
+      if (end < 0) return cursor - at;
+      cursor = end + 1;
+      lineStart = true;
+      continue;
+    }
+    const lineEnd = /^\r?\n/u.exec(source.slice(cursor));
+    if (!lineEnd) return cursor - at;
+    if (lineStart) {
+      cursor += lineEnd[0].length;
+      return -(cursor + /^\s*/u.exec(source.slice(cursor))![0].length - at);
+    }
+    cursor += lineEnd[0].length;
+    lineStart = true;
+  }
 }
 
 /** `(10 points)` as the class prints it by default; the argument as written otherwise. */

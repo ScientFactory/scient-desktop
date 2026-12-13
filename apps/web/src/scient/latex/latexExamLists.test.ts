@@ -523,9 +523,20 @@ describe("exam questions, parts and choices", () => {
     expect(lists(projectLatexVisualDocument(own).content)).toEqual([]);
   });
 
+  it("reads points past any run of comment lines, as the class does", () => {
+    const source = exam(
+      "\\begin{questions}\n\\question%one\n%two\n  [2] Beta\n\\question Gamma\n\\end{questions}",
+    );
+    const projection = expectUnchanged(source);
+    expect(items(projection.content)[0]!.attrs?.latexExamItem?.points).toBe("(2 points)");
+    expectNarrow(source, "Beta", "BetaZ");
+    // A blank line after a comment ends the paragraph before the points.
+    const ended = exam("\\begin{questions}\n\\question%one\n\n[2] Beta\n\\end{questions}");
+    expect(items(projectLatexVisualDocument(ended).content)).toEqual([]);
+  });
+
   it("leaves a list in source when an item's points or label could read differently", () => {
     for (const body of [
-      "\\begin{questions}\n\\question%\n[10] Text.\n\\end{questions}",
       "\\begin{questions}\n\\item[A] Text.\n\\end{questions}",
       "\\begin{questions}\nIntro.\n\\question Text.\n\\end{questions}",
     ]) {
