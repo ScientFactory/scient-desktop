@@ -1,0 +1,144 @@
+import { render as _fixtureRender } from "../../../test/render";
+import type { Editor } from "@tiptap/core";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { useState, type ReactNode } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vitest/browser";
+
+vi.mock("~/scient/presentation/ScientTooltip", () => ({
+  ScientTooltip: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+
+import { LatexVisualEditor } from "./LatexVisualEditor";
+import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { clearVisualDraft } from "./visualDrafts";
+import "./scient-latex.css";
+
+const draftKey = "browser-exam-keys";
+let latest = "";
+
+async function mount(stack: AsyncDisposableStack, initial: string) {
+  latest = initial;
+  clearVisualDraft(draftKey);
+  function Harness() {
+    const [source, setSource] = useState(initial);
+    const owner = useLatexVisualTestOwner(source);
+    return (
+      <LatexVisualEditor
+        sourceSnapshot={owner.snapshot}
+        draftKey={draftKey}
+        fileRevision="r1"
+        source={source}
+        disabled={false}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+        onEdit={(request) => {
+          const result = owner.edit(request);
+          if (result.accepted) {
+            latest = result.snapshot.source;
+            setSource(result.snapshot.source);
+          }
+          return result;
+        }}
+      />
+    );
+  }
+  await page.viewport(1400, 900);
+  const container = document.createElement("div");
+  Object.assign(container.style, { width: "1200px", height: "900px" });
+  document.body.append(container);
+  stack.defer(() => {
+    container.remove();
+    clearVisualDraft(draftKey);
+  });
+  stack.use(await _fixtureRender(<Harness />, { container, router: false }));
+  const host = () =>
+    container.querySelector(".scient-latex-visual-document") as
+      | (HTMLElement & { editor?: Editor })
+      | null;
+  await expect.poll(() => host()?.editor).toBeTruthy();
+  const editor = host()!.editor!;
+  await expect
+    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
+    .toBe(false);
+  return editor;
+}
+
+/** The position just after the first `text` in the document, or before it with `before`. */
+function position(editor: Editor, text: string, before = false): number {
+  let target = -1;
+  editor.state.doc.descendants((node, at) => {
+    if (target >= 0 || !node.isText) return target < 0;
+    const index = node.text!.indexOf(text);
+    if (index >= 0) target = at + index + (before ? 0 : text.length);
+    return false;
+  });
+  expect(target, text).toBeGreaterThan(0);
+  return target;
+}
+
+/** Selects the first node of `type` (and `kind`), as a click on a piece does. */
+function selectNode(editor: Editor, type: string, kind?: string) {
+  let at = -1;
+  editor.state.doc.descendants((node, offset) => {
+    if (at < 0 && node.type.name === type && (kind === undefined || node.attrs.kind === kind))
+      at = offset;
+    return at < 0;
+  });
+  expect(at, type).toBeGreaterThan(0);
+  editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)));
+  editor.view.focus();
+}
+
+function select(editor: Editor, from: number, to = from) {
+  editor.view.dispatch(
+    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)),
+  );
+  editor.view.focus();
+}
+
+const exam = (body: string) =>
+  `\\documentclass{exam}\n\\begin{document}\n\\begin{questions}\n${body}\n\\end{questions}\n\\end{document}\n`;
+
+it("deletes a whole item after a counter command that numbers it", async () => {
+  await using stack = new AsyncDisposableStack();
+  const original = exam("\\setcounter{question}{5}\n\\question Beta\n\\question Gamma");
+  const editor = await mount(stack, original);
+  // From the start of Beta to the start of Gamma: the whole item.
+  select(editor, position(editor, "Beta", true), position(editor, "Gamma", true));
+  await userEvent.keyboard("{Delete}");
+  await vi.waitFor(() => expect(latest).toBe(exam("\\setcounter{question}{5}\n\\question Gamma")));
+});
+
+it("makes a new item on Enter after a counter command in the item before", async () => {
+  await using stack = new AsyncDisposableStack();
+  const original = exam("\\question Alpha\\stepcounter{question}Beta\n\\question Gamma");
+  const editor = await mount(stack, original);
+  select(editor, position(editor, "Beta"));
+  await userEvent.keyboard("{Enter}Z");
+  await vi.waitFor(() =>
+    expect(latest).toBe(
+      exam("\\question Alpha\\stepcounter{question}Beta\n\\question Z\n\\question Gamma"),
+    ),
+  );
+});
+
+it("deletes a selected counter piece inside a question as it does outside a list", async () => {
+  await using stack = new AsyncDisposableStack();
+  const original = exam("\\question Alpha\\stepcounter{question}Beta\n\\question Gamma");
+  const editor = await mount(stack, original);
+  selectNode(editor, "latexInlineCommand");
+  await userEvent.keyboard("{Delete}");
+  await vi.waitFor(() => expect(latest).toBe(exam("\\question AlphaBeta\n\\question Gamma")));
+});
+
+it("deletes a selected counter piece outside a list", async () => {
+  await using stack = new AsyncDisposableStack();
+  const original =
+    "\\documentclass{exam}\n\\begin{document}\nAlpha\\stepcounter{question}Beta\n\\end{document}\n";
+  const editor = await mount(stack, original);
+  selectNode(editor, "latexInlineCommand");
+  await userEvent.keyboard("{Delete}");
+  await vi.waitFor(() => expect(latest).toBe(original.replace("\\stepcounter{question}", "")));
+});

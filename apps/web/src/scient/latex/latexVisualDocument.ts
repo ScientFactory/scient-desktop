@@ -600,10 +600,18 @@ function readsAsBefore(
   const previous = projection.blocks[blockIndex]!;
   const edited = next.blocks[blockIndex]!;
   const node = previous.sourceNode ?? previous.node;
-  // A structure's `raw` is its source, which the patch changes; its children are compared below.
+  // A structure's `raw` and a list's source offsets are its source, which the patch changes;
+  // its children are compared below.
   const attrs = (block: JSONContent) => {
-    const { raw: _raw, ...rest } = block.attrs ?? {};
-    return JSON.stringify(block.type === "latexScientific" ? rest : (block.attrs ?? {}));
+    const omitted =
+      block.type === "latexScientific"
+        ? "raw"
+        : ["bulletList", "orderedList"].includes(block.type ?? "")
+          ? "sourceMeta"
+          : null;
+    return JSON.stringify(
+      Object.fromEntries(Object.entries(block.attrs ?? {}).filter(([key]) => key !== omitted)),
+    );
   };
   if (
     edited.from !== previous.from ||
