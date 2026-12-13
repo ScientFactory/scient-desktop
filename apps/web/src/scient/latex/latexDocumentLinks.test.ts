@@ -22,4 +22,54 @@ describe("latexDocumentLinkColors", () => {
     expect(colors.linkFrame).toBe(linkFrame);
     expect(colors.urlFrame).toBe(urlFrame);
   });
+
+  it.each([
+    ["\\usepackage[draft]{hyperref}"],
+    ["\\usepackage[pdfborder = {0 0 0}]{hyperref}"],
+    ["\\usepackage[pdfborder={0 0 0} ]{hyperref}"],
+    ["\\usepackage[hidelinks]{hyperref}\\hypersetup{colorlinks=false}"],
+    ["\\usepackage[ocgcolorlinks]{hyperref}"],
+    ["\\usepackage[pdfborderstyle={/S/U/W 1}]{hyperref}"],
+    ["\\usepackage[colorlinks=maybe]{hyperref}"],
+  ])("draws neither frame nor colour for %s", (preamble) => {
+    expect(latexDocumentLinkColors(doc(preamble))).toEqual({
+      link: undefined,
+      citation: undefined,
+      url: undefined,
+      linkFrame: undefined,
+      citationFrame: undefined,
+      urlFrame: undefined,
+    });
+  });
+
+  it("colours every link with allcolors, after the defaults colorlinks would give", () => {
+    const colors = latexDocumentLinkColors(
+      doc("\\usepackage[colorlinks,allcolors=blue]{hyperref}"),
+    );
+    expect([colors.link, colors.citation, colors.url]).toEqual([
+      colors.link,
+      colors.link,
+      colors.link,
+    ]);
+    expect(colors.link).toBeDefined();
+    expect(colors.link).not.toBe(
+      latexDocumentLinkColors(doc("\\usepackage[colorlinks]{hyperref}")).link,
+    );
+  });
+
+  it("applies options in order, keeping commas inside braces in their value", () => {
+    const later = latexDocumentLinkColors(
+      doc("\\usepackage[pdftitle={A, B},hidelinks]{hyperref}\\hypersetup{pdfborder={0 0 1}}"),
+    );
+    expect(later.linkFrame).toBe("rgb(255, 0, 0)");
+    expect(later.citationFrame).toBe("rgb(0, 255, 0)");
+    const final = latexDocumentLinkColors(
+      "\\documentclass[draft]{article}\n\\usepackage[final]{hyperref}\n\\begin{document}\n\\end{document}",
+    );
+    expect(final.linkFrame).toBe("rgb(255, 0, 0)");
+    const draft = latexDocumentLinkColors(
+      "\\documentclass[draft]{article}\n\\usepackage{hyperref}\n\\begin{document}\n\\end{document}",
+    );
+    expect(draft.linkFrame).toBeUndefined();
+  });
 });
