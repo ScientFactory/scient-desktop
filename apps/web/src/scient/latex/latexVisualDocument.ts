@@ -12658,26 +12658,40 @@ function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
   });
 }
 
-/** A figure caption shown read-only is locked for every edit route, label renames included. */
+/**
+ * A figure caption shown read-only is locked for every edit route, label renames included,
+ * at any depth: a figure inside a container is found in the block's source by its bytes, in
+ * order, and when that cannot be told the whole block is locked.
+ */
 function lockedCaptionSpans(block: LatexVisualSourceBlock): LatexLockedSpan[] {
-  const { node } = block;
-  if (
-    node.type !== "latexRichPreview" ||
-    node.attrs?.kind !== "figure" ||
-    !node.attrs.sourceMeta?.captionLocked
-  )
-    return [];
-  const caption = commandFullRange(block.source, "caption");
-  const range = caption ?? { from: 0, to: block.source.length };
-  return [
-    {
-      from: block.from + range.from,
-      to: block.from + range.to,
-      raw: block.source.slice(range.from, range.to),
-      word: false,
-      open: [],
-    },
-  ];
+  const span = (from: number, to: number): LatexLockedSpan => ({
+    from: block.from + from,
+    to: block.from + to,
+    raw: block.source.slice(from, to),
+    word: false,
+    open: [],
+  });
+  const all = (node: JSONContent): JSONContent[] => [node, ...(node.content ?? []).flatMap(all)];
+  const figures = all(block.node).filter(
+    (node) =>
+      node.type === "latexRichPreview" &&
+      node.attrs?.kind === "figure" &&
+      node.attrs.sourceMeta?.captionLocked,
+  );
+  const spans: LatexLockedSpan[] = [];
+  let cursor = 0;
+  for (const figure of figures) {
+    const raw = figure === block.node ? block.source : String(figure.attrs?.raw ?? "");
+    const at = figure === block.node ? 0 : raw ? block.source.indexOf(raw, cursor) : -1;
+    const others = raw ? block.source.split(raw).length - 1 : 0;
+    const copies = figures.filter((other) => other.attrs?.raw === figure.attrs?.raw).length;
+    if (at < 0 || (figure !== block.node && others !== copies))
+      return [span(0, block.source.length)];
+    const caption = commandFullRange(raw, "caption");
+    spans.push(caption ? span(at + caption.from, at + caption.to) : span(at, at + raw.length));
+    cursor = at + raw.length;
+  }
+  return spans;
 }
 
 /**

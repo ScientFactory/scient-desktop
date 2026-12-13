@@ -1407,6 +1407,27 @@ describe("figures whose caption has maths, references or citations", () => {
     );
   });
 
+  it("refuses a label rename through a read-only caption of a figure inside a container", () => {
+    // The re-check's probe: inside center, both \label{b} and \ref{b} were written.
+    const original = document(
+      "\\section{T}\\label{a}\n\n\\begin{center}\n\\begin{figure}\n\\includegraphics{f}\n\\caption{\\mystery{x} and \\ref{a}.}\n\\end{figure}\n\\end{center}",
+      graphicx,
+    );
+    const renamed = renameLatexLabel(original, "a", "b");
+    if ("error" in renamed) throw new Error(renamed.error);
+    expect(renamed.edit.patches).toHaveLength(2);
+    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(original), renamed.edit)).toBe(
+      false,
+    );
+    // An editable nested caption's reference is renamed with the label.
+    const editable = original.replace("\\mystery{x}", "$x$");
+    const allowed = renameLatexLabel(editable, "a", "b");
+    if ("error" in allowed) throw new Error(allowed.error);
+    expect(latexSourceEditKeepsLocks(projectLatexVisualDocument(editable), allowed.edit)).toBe(
+      true,
+    );
+  });
+
   it("refuses a label rename that would write inside a read-only caption", () => {
     // The review's probe: the caption is locked, so its \\ref may not change either.
     const original = document(
