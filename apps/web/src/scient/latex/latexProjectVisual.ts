@@ -469,7 +469,7 @@ export function assembleVisualProject(
         result.incomplete = true;
         continue;
       }
-      const consumed = star + args[0].length;
+      const consumed = star + args[0]!.length;
       const rawTarget = expandMacros((imported ? args[2]! : args[1]!).trim());
       const rawDirectory = imported ? expandMacros(args[1]!.trim()) : "";
       if (rawTarget === null || rawDirectory === null) {
