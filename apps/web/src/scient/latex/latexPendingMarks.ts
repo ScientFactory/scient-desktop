@@ -54,13 +54,22 @@ function madeByEnter(tr: Transaction): number[] {
     );
   const covered = (from: number, to: number) =>
     inserted.some(([start, end]) => start <= from && end >= to);
+  // An empty paragraph inside a container `tr` inserted came with it, as an inserted theorem's
+  // body does: the source writes the container whole.
+  const insertedContainer = (pos: number) => {
+    const $pos = tr.doc.resolve(pos);
+    return $pos.depth > 0 && covered($pos.before(), $pos.after());
+  };
   const made: number[] = [];
   tr.doc.descendants((node, pos, parent) => {
     if (node.type.name !== "paragraph") return true;
     if (
       !node.content.size &&
       parent?.type.name !== "listItem" &&
-      ((split && !existing.has(pos) && (covered(pos, pos + 1) || covered(pos + 1, pos + 2))) ||
+      ((split &&
+        !existing.has(pos) &&
+        (covered(pos, pos + 1) || covered(pos + 1, pos + 2)) &&
+        !insertedContainer(pos)) ||
         lifted.has(pos))
     )
       made.push(pos);
