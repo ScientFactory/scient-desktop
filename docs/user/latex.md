@@ -731,11 +731,14 @@ exact LaTeX inside an editable paragraph. Text around it edits normally. The pie
 itself changes only on purpose: Backspace or Delete next to it selects it and a
 second press deletes it; Enter (or clicking it again) opens its LaTeX, where
 Ctrl/Cmd+Enter or Apply writes it and Escape or Cancel discards it. **Open Source**
-in a selected piece's footer shows its exact LaTeX in Source. Visual refuses
-edits that would move a piece, format across it, type over it, or join text to
-it, and Replace skips matches that include one. Copying whole paragraphs copies
-their exact LaTeX, comments included. Pasting LaTeX that would make a new piece,
-or that Visual would keep as source, is refused; paste it in Source. A command whose package is not
+in a selected piece's footer shows its exact LaTeX in Source. A piece moves
+whole: cut it and paste it elsewhere, or drag it. Only its own LaTeX moves, and
+the text it passes keeps its spelling, spaces and comments. Pasted LaTeX may
+bring new pieces when it reads back exactly as pasted. Visual still refuses an
+edit that would change a piece inside, format across it or join text to it, a
+paste that would define a label key a second time, and pasted LaTeX it would
+keep as source; make those in Source. Replace skips matches that include a
+piece. Copying whole paragraphs copies their exact LaTeX, comments included. A command whose package is not
 loaded, whose arguments cannot be bounded, or that is redefined elsewhere keeps
 its paragraph as source. Pieces appear in body paragraphs and list items; in
 headings, captions, notes and table cells the field stays source. Apply and
@@ -1349,9 +1352,9 @@ A numbered footnote such as `\footnote[2]{…}` shows its own number and keeps i
 when you edit its text; later footnotes continue as in the PDF. A value that is
 not a plain number shows no number. `\footnotemark`, `\footnotetext` and
 `\marginpar` appear as small note pieces in the paragraph; the text around them
-stays editable, and their own text is edited in Source. Pasting over, cutting,
-deleting or formatting one of these pieces is refused, and renaming a label used
-inside one is refused too.
+stays editable, and their own text is edited in Source. A note piece moves
+whole by cut and paste or by drag, taking its comments with it. Formatting one
+is refused, and so is renaming a label used inside one.
 
 Visual does not split an oversized note across pages like TeX. For long notes,
 minipage-specific notes or custom counters, inspect the compiled PDF and edit the
