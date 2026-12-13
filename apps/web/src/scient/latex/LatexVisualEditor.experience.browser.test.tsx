@@ -1,6 +1,6 @@
 import { render as _fixtureRender } from "../../../test/render";
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -133,3 +133,34 @@ it("Escape in the search field forgets the search and returns to the text", asyn
   await userEvent.keyboard("x");
   await vi.waitFor(() => expect(latest).toContain("x"));
 });
+
+it.each(["Backspace", "Delete"])(
+  "%s removes a source box an arrow key selected, as its Delete button does",
+  async (key) => {
+    await using stack = new AsyncDisposableStack();
+    const original = doc("\\section{Boxes}\nBefore the box.\n\n\\nocite{*}\n\nAfter the box.");
+    const { editor } = await mount(stack, original);
+    caretAfter(editor, key === "Backspace" ? "Before the box." : "");
+    if (key === "Delete") {
+      let after = -1;
+      editor.state.doc.forEach((node, offset) => {
+        if (node.textContent === "After the box.") after = offset + 1;
+      });
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
+      );
+    }
+    await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+    // A held key never deletes it.
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+    );
+    expect(latest).toBe(original);
+    await userEvent.keyboard(`{${key}}`);
+    await vi.waitFor(() => expect(latest).toBe(original.replace("\\nocite{*}", "")));
+    expect(editor.state.doc.textContent).not.toContain("nocite");
+    editor.commands.undo();
+    await vi.waitFor(() => expect(latest).toBe(original));
+  },
+);
