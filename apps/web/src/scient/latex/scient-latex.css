@@ -2433,7 +2433,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
     var(--scient-latex-description-leftmargin, 2.5em)
   );
   max-width: 100%;
-  padding-right: 0.5em;
+  /* \labelsep, on the side the text follows in either direction. */
+  padding-inline-end: 0.5em;
   font-weight: 700;
 }
 .scient-latex-rich-preview dd {
@@ -2451,7 +2452,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   max-width: calc(
     100% - var(--scient-description-left-margin, var(--scient-latex-description-leftmargin, 2.5em))
   );
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .scient-latex-rich-preview dt input,
 .scient-latex-rich-preview dd textarea,

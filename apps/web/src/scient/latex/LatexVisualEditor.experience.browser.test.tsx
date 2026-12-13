@@ -309,3 +309,32 @@ it.each([
     }
   },
 );
+
+it.each([
+  ["English", "Independent variable", "The one the study sets.", ""],
+  [
+    "Hebrew",
+    "משתנה בלתי תלוי",
+    "המשתנה שהמחקר קובע.",
+    "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{english}\n",
+  ],
+])(
+  "a description term keeps LaTeX's label gap before its text in %s",
+  async (_case, term, body, preamble) => {
+    await using stack = new AsyncDisposableStack();
+    const { container } = await mount(
+      stack,
+      doc(`\\begin{description}\n\\item[${term}] ${body}\n\\end{description}`, preamble),
+    );
+    const label = await vi.waitFor(() => {
+      const found = container.querySelector<HTMLInputElement>("[data-description-item-label]");
+      expect(found?.value).toBe(term);
+      return found!;
+    });
+    const text = container.querySelector<HTMLElement>("dd textarea")!;
+    const fontSize = Number.parseFloat(getComputedStyle(label).fontSize);
+    const [termBox, textBox] = [label.getBoundingClientRect(), text.getBoundingClientRect()];
+    const gap = preamble ? termBox.left - textBox.right : textBox.left - termBox.right;
+    expect(gap).toBeGreaterThanOrEqual(0.45 * fontSize);
+  },
+);
