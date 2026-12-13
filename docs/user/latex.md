@@ -192,12 +192,18 @@ would rewrite another group in the paragraph is refused.
 the heading levels, Quote and Long quotation, plus Part and Chapter where
 supported. **Text > Alignment** contains Left-aligned text and Right-aligned text.
 Quote is unavailable inside a list item. Backspace at the start of a paragraph
-inside a quote joins it to the paragraph before, as in the Markdown editor, so
-Enter followed by Backspace gives back the file as it was. A new empty paragraph
-is on the page only: the file gains it, with its blank line, once you type in it,
-so Enter followed by Backspace anywhere leaves the file untouched, and leaving a
-list with Enter changes only the list. A split and the join after it keep the
-paragraph's own line breaks and comments.
+inside a quote joins it to the paragraph before, as in the Markdown editor. A new
+empty paragraph made with Enter, at the top level or inside a quote or theorem, is
+on the page only: once you type in it, the file gains a blank line and your text
+right after the block before it, and the lines after stay as they were. With only
+spaces after the caret, as before a line comment, Enter starts the new paragraph
+after that line. Enter followed by Backspace, typing in the new paragraph and then
+erasing it, or splitting a paragraph (also inside formatting) and joining it
+again gives back the file's own bytes, while nothing beside that place changed
+and no other program changed the file in between. Clearing a paragraph removes
+it from the file, and its place stays editable. In a list, Enter adds an item at
+once, since an empty item is a real list change; Enter on an empty last item
+leaves the list and changes only the list.
 
 Long quotation and the two alignments format the current paragraph, or the
 selected paragraphs, by wrapping them in `quotation`, `flushleft` or
@@ -1327,8 +1333,9 @@ its own text is written `\url{…}`, which needs no package when `url` or
 ordinary text an address may contain `#` and `%`, written as typed inside
 `\url`. Links look as in the PDF: coloured with `colorlinks`, framed (cyan for
 addresses, red for internal links and green for citations) with plain
-`hyperref`, and plain with `hidelinks` or `draft`. Frame colours and widths set
-with options such as `allbordercolors` and `pdfborder` are followed. Click an existing link to
+`hyperref`, and plain with `hidelinks` or `draft`. Frame colours set with options
+such as `allbordercolors` are followed, and a frame is as many pixels wide as the
+width `pdfborder` gives, so `pdfborder={0 0 4}` draws 4 px. Click an existing link to
 edit its plain label on paper. **Text** activates the same editor, and **Address**
 opens a compact field with Apply; incomplete addresses remain local drafts. Formatted labels keep their LaTeX and are edited in Source. Imported `\hyperref[label]{text}` and
 `\hyperlink{name}{text}` navigate to a labelled section or other supported target,
