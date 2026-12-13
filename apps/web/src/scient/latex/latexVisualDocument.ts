@@ -1394,13 +1394,20 @@ function displayMathTexRange(source: string, tex: string): { from: number; to: n
 
 /**
  * Displays whose wrappers the editing path cannot keep byte for byte: `alignat` (its column
- * count), `eqnarray`, and `subequations` around one display. They render with their rows and
- * numbering, stay locked, and their source is written back unchanged.
+ * count), `eqnarray`, `subequations` around one display, and numbered displays with comments.
+ * They render with their rows and numbering, stay locked, and their source is written back
+ * unchanged.
  */
 const LOCKED_DISPLAY_MATH = /^\\begin\{(alignat\*?|eqnarray\*?|subequations)\}/u;
 
 export function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | null {
   const trimmed = source.trim();
+  const plain = trimmed.includes("%") ? withoutVisualComments(trimmed) : trimmed;
+  if (plain !== trimmed) {
+    // Comments inside a display: draw it without them and keep its source as written.
+    const display = parseLatexVisualMathSource(plain, true) ?? parseLockedDisplayMath(plain);
+    return display && { ...display, numberingSource: null, lockedSource: trimmed };
+  }
   const opening = LOCKED_DISPLAY_MATH.exec(trimmed);
   if (!opening || /\\(?:newcommand|renewcommand|def|catcode)\b/u.test(trimmed)) return null;
   const name = opening[1]!;
@@ -1596,6 +1603,8 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       )
         return index;
       if (body.startsWith("\\end{document}", index)) return index;
+      // `$$` display maths inside a paragraph is its own block, like `\[`.
+      if (body.startsWith("$$", index) && body[index - 1] !== "\\") return index;
       if (/^\r?\n[\t ]*\r?\n/u.test(body.slice(index))) return index;
       if (
         /^\\(?:begin\{|\[|maketitle\b|tableofcontents\b|newpage\b|clearpage\b|par\b|smallskip\b|medskip\b|bigskip\b|vfill\b|addcontentsline\b|(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\{)/u.test(

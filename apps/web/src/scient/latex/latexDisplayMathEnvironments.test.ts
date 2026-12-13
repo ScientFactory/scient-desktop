@@ -132,14 +132,24 @@ describe("more display maths environments", () => {
     expect(nested.attrs?.numbering).toEqual([["\\label{eq:w0}"], ["\\label{eq:wpm}"]]);
   });
 
-  it("keeps displays with comments, unknown wrappers or a missing column count as source", () => {
+  it("keeps displays with unknown wrappers or a missing column count as source", () => {
     for (const body of [
       r`\begin{alignat}x&=1\end{alignat}`,
-      r`\begin{eqnarray}x&=&1 % note
-\end{eqnarray}`,
       r`\begin{subequations}Text\end{subequations}`,
     ])
       expect(projectLatexVisualDocument(document(body)).rawBlocks).toBe(1);
+  });
+
+  it("draws a display with comments without them and keeps it locked", () => {
+    const body = r`\begin{eqnarray}x&=&1 % note
+\end{eqnarray}`;
+    const source = document(body);
+    expect(math(projectLatexVisualDocument(source).content).attrs).toMatchObject({
+      tex: "x&=&1",
+      environment: "eqnarray",
+      lockedSource: body,
+    });
+    expect(edited(source, () => {})).toBe(source);
   });
 });
 
