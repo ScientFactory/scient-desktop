@@ -80,6 +80,136 @@ export function latexTableRulePresentation(rule?: LatexTableRule) {
   };
 }
 
+/** Environments that place, center, scale or annotate one table grid. Arguments: o = [..], m = {..}. */
+const WRAPPER_ENVIRONMENTS = new Map([
+  ["table", "o"],
+  ["table*", "o"],
+  ["sidewaystable", "o"],
+  ["sidewaystable*", "o"],
+  ["wraptable", "omom"],
+  ["center", ""],
+  ["flushleft", ""],
+  ["flushright", ""],
+  ["threeparttable", "o"],
+  ["adjustbox", "m"],
+  ["landscape", ""],
+  ["ruledtabular", ""],
+  ["tiny", ""],
+  ["scriptsize", ""],
+  ["footnotesize", ""],
+  ["small", ""],
+  ["normalsize", ""],
+]);
+/** Box commands keep their last argument (the grid) out of this list; declarations take all of theirs. */
+const WRAPPER_COMMANDS = new Map([
+  ["resizebox", "*mm"],
+  ["scalebox", "mo"],
+  ["rotatebox", "om"],
+  ["adjustbox", "m"],
+  ["setlength", "mm"],
+  ["addtolength", "mm"],
+  ["captionsetup", "om"],
+  ["sisetup", "m"],
+  ["rowcolors", "*mmm"],
+  ["arrayrulecolor", "om"],
+  ["vspace", "*m"],
+  ["caption", "*om"],
+  ["label", "m"],
+  ...[
+    "centering",
+    "raggedright",
+    "raggedleft",
+    "tiny",
+    "scriptsize",
+    "footnotesize",
+    "small",
+    "normalsize",
+    "large",
+    "smallskip",
+    "medskip",
+    "bigskip",
+    "noindent",
+    "par",
+    "hfill",
+    "relax",
+    "null",
+  ].map((name) => [name, ""] as const),
+]);
+
+export interface LatexTableNote {
+  label: string;
+  text: string;
+}
+
+/**
+ * Reads the source around a grid that only places, centers, scales, sizes or
+ * spaces it, in any order, and the notes of a `threeparttable`. Returns null
+ * when anything else (prose, artwork, unknown commands) sits there.
+ */
+export function latexTableWrapper(outside: string): { notes: LatexTableNote[] } | null {
+  const notes: LatexTableNote[] = [];
+  const source = outside.replace(
+    /\\begin\{tablenotes\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{tablenotes\}/gu,
+    (_match, body: string) => {
+      const [before, ...items] = body.split(/\\item(?![A-Za-z@])/u);
+      for (const item of items) {
+        const label = arg(item, 0, "[", "]");
+        notes.push({ label: label?.value.trim() ?? "", text: item.slice(label?.end ?? 0).trim() });
+      }
+      return before ?? "";
+    },
+  );
+  let at = 0;
+  const take = (pattern: string) => {
+    for (const kind of pattern) {
+      if (kind === "*") {
+        const star = /^\s*\*/u.exec(source.slice(at));
+        if (star) at += star[0].length;
+        continue;
+      }
+      const value = kind === "o" ? arg(source, at, "[", "]") : arg(source, at);
+      if (kind === "m" && !value) return false;
+      if (value) at = value.end;
+    }
+    return true;
+  };
+  while (at < source.length) {
+    if (/[\s{}]/u.test(source[at]!)) {
+      at++;
+      continue;
+    }
+    const command = /^\\([A-Za-z@]+)/u.exec(source.slice(at));
+    if (!command) return null;
+    const name = command[1]!;
+    at += command[0].length;
+    if (name === "begin" || name === "end") {
+      const environment = arg(source, at);
+      const pattern = environment && WRAPPER_ENVIRONMENTS.get(environment.value);
+      if (pattern === undefined || pattern === null) return null;
+      at = environment!.end;
+      if (name === "begin" && !take(pattern)) return null;
+    } else if (name === "renewcommand" || name === "def") {
+      // Only the row height factor: `\renewcommand{\arraystretch}{1.2}` or `\def\arraystretch{1.2}`.
+      const target = /^\s*\*?\s*(?:\{\s*\\arraystretch\s*\}|\\arraystretch(?![A-Za-z@]))/u.exec(
+        source.slice(at),
+      );
+      if (!target) return null;
+      at += target[0].length;
+      if (!take("m")) return null;
+    } else if (WRAPPER_COMMANDS.has(name)) {
+      if (!take(WRAPPER_COMMANDS.get(name)!)) return null;
+    } else {
+      // A local register assignment such as `\tabcolsep=3pt`.
+      const assignment = /^\s*=\s*-?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex|bp|sp)?/u.exec(
+        source.slice(at),
+      );
+      if (!assignment) return null;
+      at += assignment[0].length;
+    }
+  }
+  return { notes };
+}
+
 export function latexTableSourceShape(source: string) {
   for (const command of latexSourceCommands(source)) {
     if (command.name !== "begin") continue;

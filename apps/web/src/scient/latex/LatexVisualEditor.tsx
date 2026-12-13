@@ -4910,6 +4910,25 @@ function LatexRichPreviewView({
               </tbody>
             </table>
           </div>
+          {tablePresentation.notes.length ? (
+            <div className="scient-latex-table-notes">
+              {tablePresentation.notes.map((note, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- notes are read-only source order; equal text is not an identity.
+                <p key={index}>
+                  {note.label ? (
+                    <sup>
+                      <LatexProsePreview source={note.label} rootSource={tablePreamble} />
+                    </sup>
+                  ) : null}
+                  <LatexProsePreview
+                    source={note.text}
+                    editor={editor}
+                    rootSource={tablePreamble}
+                  />
+                </p>
+              ))}
+            </div>
+          ) : null}
           {tablePresentation.captionAfter && tableCaption}
         </figure>
       )}

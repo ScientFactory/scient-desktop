@@ -28,6 +28,7 @@ import {
 import { setLatexEnvironmentOption } from "./latexObjectProperties";
 import {
   latexTableColumns,
+  latexTableWrapper,
   latexTableRowPrefix,
   latexTableRowTerminator,
   latexTableSourceShape,
@@ -2398,12 +2399,14 @@ export function latexVisualTablePresentation(source: string, rootSource = "") {
   );
   const arrayStretch = Number(
     [
-      ...declarations.matchAll(/\\renewcommand\s*\{\s*\\arraystretch\s*\}\s*\{\s*([\d.]+)\s*\}/gu),
+      ...declarations.matchAll(
+        /\\(?:renewcommand\s*\*?\s*\{?\s*\\arraystretch\s*\}?|def\s*\\arraystretch)\s*\{\s*([\d.]+)\s*\}/gu,
+      ),
     ].at(-1)?.[1] ?? "1",
   );
   const dimension = (name: string, fallback: string) => {
     const pattern = new RegExp(
-      String.raw`\\setlength\s*\{\s*\\` + name + String.raw`\s*\}\s*\{\s*([^{}]+)\s*\}`,
+      String.raw`\\setlength\s*\{?\s*\\` + name + String.raw`\s*\}?\s*\{\s*([^{}]+)\s*\}`,
       "gu",
     );
     const value = [...declarations.matchAll(pattern)].at(-1)?.[1] ?? fallback;
@@ -2412,7 +2415,7 @@ export function latexVisualTablePresentation(source: string, rootSource = "") {
     return /^(?:\d+(?:\.\d*)?|\.\d+)\s*(?:em|ex)$/u.test(value.trim()) ? value.trim() : fallback;
   };
   const declaredSize = [
-    ...prefix.matchAll(/\\(tiny|scriptsize|footnotesize|small|normalsize)\b/gu),
+    ...prefix.matchAll(/\\(?:begin\{)?(tiny|scriptsize|footnotesize|small|normalsize)\b/gu),
   ].at(-1)?.[1];
   const size = declaredSize ?? "normalsize";
   const spec = body?.columnSpec ?? "";
@@ -2441,7 +2444,12 @@ export function latexVisualTablePresentation(source: string, rootSource = "") {
     columnJustified: columns.map((column) => column.justified),
     captionAfter: caption !== null && body !== null && caption.from > body.to,
     hasCaption: caption !== null,
-    hasFloat: /\\begin\{table\*?\}/u.test(source),
+    hasFloat: /\\begin\{(?:table|sidewaystable|wraptable)\*?\}/u.test(source),
+    notes: body
+      ? (latexTableWrapper(
+          latexWithoutComments(source.slice(0, body.openingFrom) + source.slice(body.endingTo)),
+        )?.notes ?? [])
+      : [],
     width: relativeWidth
       ? `${Number(relativeWidth[1] || "1") * 100}%`
       : absoluteWidth !== null
@@ -3049,29 +3057,10 @@ function parseTablePreview(
   if (!/\\begin\{(?:table\*?|tabularx|tabular|tabulary|longtable)\}/u.test(source)) return null;
   const body = preparedBody ?? tabularBody(source);
   if (body === null || body.source.length > 100_000) return null;
-  // A table grid does not own arbitrary surrounding prose, notes, or artwork.
-  // A compositional float renders them; otherwise retain the entire block as source.
+  // A table grid owns the floats, centering, boxes and declarations around it,
+  // but not arbitrary prose or artwork: a compositional float renders those.
   const outside = source.slice(0, body.openingFrom) + source.slice(body.endingTo);
-  let remainder = latexWithoutComments(outside)
-    .replace(/\\(?:begin|end)\{table\*?\}(?:\[[htbpH!]*\])?/gu, "")
-    .replace(/\\(?:centering|tiny|scriptsize|footnotesize|small|normalsize)\b/gu, "")
-    .replace(/\\renewcommand\s*\{\s*\\arraystretch\s*\}\s*\{\s*(?:\d+(?:\.\d*)?|\.\d+)\s*\}/gu, "")
-    .replace(
-      /\\setlength\s*\{\s*\\(?:tabcolsep|extrarowheight)\s*\}\s*\{\s*(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|mm|cm|in|em|ex)\s*\}/gu,
-      "",
-    );
-  for (let count = 0; count < 8; count++) {
-    const metadata = /\\(?:caption|label)\b/u.exec(remainder);
-    if (!metadata) break;
-    const option = latexSourceArgument(remainder, metadata.index + metadata[0].length, "[", "]");
-    const value = latexSourceArgument(
-      remainder,
-      option?.end ?? metadata.index + metadata[0].length,
-    );
-    if (!value) return null;
-    remainder = remainder.slice(0, metadata.index) + remainder.slice(value.end);
-  }
-  if (remainder.trim()) return null;
+  if (!latexTableWrapper(latexWithoutComments(outside))) return null;
   if (body.environment === "longtable" && !preparedBody)
     return parseLongTablePreview(source, body, setup);
   // Partial rules, spacing and colors are read by the source-preserving grid.
@@ -3136,7 +3125,7 @@ function parseTablePreview(
     labelArgument && safeLatexLabel(labelArgument.source) !== null
       ? { display: labelArgument.source, from: labelArgument.from, to: labelArgument.to }
       : null;
-  const hasFloat = /\\begin\{table\*?\}/u.test(source);
+  const hasFloat = /\\begin\{(?:table|sidewaystable|wraptable)\*?\}/u.test(source);
   const hasHeader =
     /\\midrule\b/u.test(body.source) ||
     Boolean(
@@ -3840,6 +3829,13 @@ function parseRichPreview(
     parseFigurePreview(source) ??
     parseScientificEnvironment(source)
   );
+}
+
+/** A centered grid is one table, with its declarations, rather than a layout around one. */
+function centeredTablePreview(source: string, setup: LatexVisualSetup): JSONContent | null {
+  if (!/^\s*\\begin\{center\}/u.test(source)) return null;
+  const table = parseTablePreview(source, setup);
+  return table?.attrs?.editable === true ? table : null;
 }
 
 function parseTikzPreview(source: string, setup: LatexVisualSetup): JSONContent | null {
@@ -4767,6 +4763,7 @@ function classifyBlock(
       attrs: { kind: "spacing", environment: spacing, raw: source, editable: true },
     };
   return (
+    centeredTablePreview(source, setup) ??
     parsePageLayoutStructure(source, depth, setup) ??
     parseScientificStructure(source, depth, setup) ??
     parseHeading(source) ??

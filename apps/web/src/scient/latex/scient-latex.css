@@ -2578,6 +2578,19 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-rich-preview[data-kind="table"]:has(figure[data-table-float]) {
   margin-block: calc(12 * 96px / 72.27);
 }
+/* threeparttable notes: read-only, footnote size, under the grid. */
+.scient-latex-table-notes {
+  margin: 0.4em auto 0;
+  max-width: 100%;
+  font-size: var(--scient-latex-size-footnotesize, 0.8em);
+}
+.scient-latex-table-notes > p {
+  margin: 0;
+  text-indent: 0;
+}
+.scient-latex-table-notes sup {
+  margin-inline-end: 0.25em;
+}
 .scient-latex-rich-preview[data-kind="table"] figcaption[data-placement] {
   margin: calc(10 * 96px / 72.27) 0 0;
 }

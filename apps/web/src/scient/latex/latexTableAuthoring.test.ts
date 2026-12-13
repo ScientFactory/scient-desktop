@@ -4,6 +4,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   applyLatexVisualDocumentChange,
   latexTableInlineContent,
+  latexVisualTablePresentation,
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
 } from "./latexVisualDocument";
@@ -262,5 +263,103 @@ describe("cells the field cannot edit", () => {
     expect(table.attrs?.rows[1]).toEqual(["D", "", ""]);
     expect(table.attrs?.sourceMeta.lockedCells[1]).toEqual([null, "", ""]);
     expect(typeInCell(source, 1, 0)).toBe(source.replace("D\\\\", "DX\\\\"));
+  });
+});
+
+describe("wrappers around the grid", () => {
+  const grid = (indent = "") =>
+    [
+      `${indent}\\begin{tabular}{lr}`,
+      `${indent}\\toprule`,
+      `${indent}Site & Size\\\\`,
+      `${indent}\\midrule`,
+      `${indent}North & 12\\\\`,
+      `${indent}\\bottomrule`,
+      `${indent}\\end{tabular}`,
+    ].join("\n");
+  const wrapped = [
+    [
+      "\\resizebox with declarations in any order",
+      `\\begin{table}[htbp]\n\\small\n\\renewcommand{\\arraystretch}{1.2}\n\\centering\n\\setlength{\\tabcolsep}{4pt}\n\\caption{Sites}\\label{tab:sites}\n\\resizebox{\\textwidth}{!}{%\n${grid()}%\n}\n\\end{table}`,
+    ],
+    [
+      "\\scalebox",
+      `\\begin{table}\n\\centering\n\\scalebox{0.8}{\n${grid("  ")}\n}\n\\caption{Sites}\n\\end{table}`,
+    ],
+    [
+      "an adjustbox environment",
+      `\\begin{table*}[t]\n\\begin{adjustbox}{max width=\\textwidth}\n${grid()}\n\\end{adjustbox}\n\\end{table*}`,
+    ],
+    [
+      "the \\adjustbox command",
+      `\\begin{table}\n\\adjustbox{max width=\\linewidth}{${grid()}}\n\\end{table}`,
+    ],
+    [
+      "a sidewaystable with \\begin{center}",
+      `\\begin{sidewaystable}\n\\begin{center}\n\\footnotesize\n${grid()}\n\\end{center}\n\\end{sidewaystable}`,
+    ],
+    [
+      "a centered grid with local assignments",
+      `\\begin{center}\n  \\tabcolsep=3pt\n  \\renewcommand\\arraystretch{1.5}\n${grid("  ")}\n\\end{center}`,
+    ],
+    ["a size group", `{\\small\n${grid()}\n}`],
+    [
+      "threeparttable notes",
+      `\\begin{table}\n\\begin{threeparttable}\n\\caption{Sites}\n${grid()}\n\\begin{tablenotes}\n\\small\n\\item[a] Counted twice.\n\\item Rounded.\n\\end{tablenotes}\n\\end{threeparttable}\n\\end{table}`,
+    ],
+  ] as const;
+  const preamble = "\\usepackage{booktabs,graphicx,adjustbox,rotating,threeparttable}";
+  it.each(wrapped)("opens %s with editable cells and keeps the wrapper", (_name, body) => {
+    for (const eol of ["\n", "\r\n"]) {
+      const source = document(body.replaceAll("\n", eol), preamble, eol);
+      const { table } = open(source);
+      expect(table.attrs?.rows).toEqual([
+        ["Site", "Size"],
+        ["North", "12"],
+      ]);
+      expect(typeInCell(source, 1, 1)).toBe(source.replace("12\\\\", "12X\\\\"));
+      expect(typeInCell(source, 0, 0)).toBe(source.replace("Site &", "SiteX &"));
+      expect(
+        control(
+          source,
+          { kind: "row", operation: "insert-after" },
+          {
+            firstRow: 1,
+            lastRow: 1,
+            firstColumn: 0,
+            lastColumn: 0,
+          },
+        ),
+      ).toBe(
+        source.replace(
+          `North & 12\\\\${eol}`,
+          `North & 12\\\\${eol}${/^ +North/mu.test(body) ? "  " : ""} & \\\\${eol}`,
+        ),
+      );
+    }
+  });
+
+  it("edits a caption inside a wrapper without touching the wrapper", () => {
+    const source = document(wrapped[0][1], preamble);
+    expect(
+      edit(source, (table) => {
+        table.attrs!.caption = "All sites";
+      }),
+    ).toBe(source.replace("\\caption{Sites}", "\\caption{All sites}"));
+  });
+
+  it("reads threeparttable notes for display under the table", () => {
+    const { table } = open(document(wrapped[7][1], preamble));
+    expect(latexVisualTablePresentation(String(table.attrs!.raw)).notes).toEqual([
+      { label: "a", text: "Counted twice." },
+      { label: "", text: "Rounded." },
+    ]);
+  });
+
+  it("does not take prose around the grid into the table", () => {
+    const source = document(`\\begin{table}\nSee the notes.\n${grid()}\n\\end{table}`, preamble);
+    const projection = projectLatexVisualDocument(source);
+    const table = nodes(projection.content).find((node) => node.attrs?.kind === "table");
+    expect(table?.attrs?.raw ?? "").not.toContain("See the notes.");
   });
 });
