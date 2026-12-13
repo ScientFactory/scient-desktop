@@ -4918,12 +4918,24 @@ function statementUnits(nodes: readonly JSONContent[]): StatementUnit[] {
         locked: false,
         math: false,
       }));
-    const key = JSON.stringify([node.type, attrs]);
+    const key = JSON.stringify(
+      math
+        ? [
+            node.type,
+            String(node.attrs?.tex ?? ""),
+            node.type === "latexDisplayMath"
+              ? displayMathWrapper(node)
+              : String(node.attrs?.wrapper ?? "paren"),
+            node.attrs?.numbering ?? null,
+            node.attrs?.lockedSource ?? null,
+          ]
+        : [node.type, attrs],
+    );
     if (!node.content || node.type === "latexScientific" || math)
       return [
         {
           key: node.type === "latexScientific" ? JSON.stringify(node) : key,
-          locked: node.attrs?.locked === true,
+          locked: node.attrs?.locked === true || typeof node.attrs?.lockedSource === "string",
           math,
         },
       ];
@@ -9070,6 +9082,13 @@ export function applyLatexVisualDocumentChange(
   const newChanged = next.slice(prefix, next.length - suffix);
   if (oldChanged.some((block) => !block.editable)) return null;
   if (newChanged.some(nestsOuterDisplay)) return null;
+  if (
+    !keepsLockedMath(
+      oldChanged.map((block) => block.node),
+      newChanged,
+    )
+  )
+    return null;
   const retainedOpaque = protectedLatexSources(newChanged);
   for (const raw of protectedLatexSources(oldChanged.map((block) => block.node))) {
     const at = retainedOpaque.indexOf(raw);

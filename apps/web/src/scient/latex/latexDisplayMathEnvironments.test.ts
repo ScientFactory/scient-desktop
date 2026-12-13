@@ -380,3 +380,46 @@ describe("changing where a multline sits", () => {
     );
   });
 });
+
+describe("a locked display outside statements", () => {
+  const body = r`\begin{alignat}{1}x&=1\label{x}\end{alignat}`;
+  const source = document(`Before.\n\n${body}\n\nAfter.`);
+  const at = (content: JSONContent) =>
+    content.content!.findIndex((block) => block.type === "latexDisplayMath");
+
+  it("refuses other maths pasted over it", () => {
+    expect(
+      edited(source, (content) => {
+        content.content![at(content)] = {
+          type: "latexDisplayMath",
+          attrs: { tex: "z", wrapper: "bracket" },
+        };
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses an attribute change that keeps its source", () => {
+    for (const change of [{ wrapper: "double-dollar" }, { environment: "align" }])
+      expect(
+        edited(source, (content) => {
+          Object.assign(math(content).attrs!, change);
+        }),
+      ).toBeNull();
+  });
+
+  it("can be deleted or replaced by text", () => {
+    expect(
+      edited(source, (content) => {
+        content.content!.splice(at(content), 1);
+      }),
+    ).toBe(document("Before.\n\nAfter."));
+    expect(
+      edited(source, (content) => {
+        content.content![at(content)] = {
+          type: "paragraph",
+          content: [{ type: "text", text: "Gone." }],
+        };
+      }),
+    ).toBe(document("Before.\n\nGone.\n\nAfter."));
+  });
+});
