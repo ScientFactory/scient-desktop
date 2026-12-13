@@ -911,8 +911,8 @@ function equationReferences(
       )
         ? node.attrs.numbering
         : (projected?.commands ?? [[]]);
-    // `multline` numbers the whole display once, on its last row.
-    const single = /^multline$/u.test(environment);
+    // `multline` (starred too) is one equation: its tag, label and number go on its last row.
+    const single = latexDisplayMathKind(environment)?.unit === "display";
     const commands = single
       ? [...rowCommands.slice(0, -1).map(() => []), rowCommands.flat()]
       : rowCommands;
@@ -929,9 +929,7 @@ function equationReferences(
     let letters = 0;
     if (subequations) {
       counter++;
-      const label = /^\\begin\{subequations\}\s*\\label\{([^{}\\%\s]+)\}/u.exec(
-        String(node.attrs.lockedSource),
-      )?.[1];
+      const label = typeof node.attrs.groupLabel === "string" ? node.attrs.groupLabel : null;
       if (label)
         addLabel(label, {
           position,
@@ -1027,9 +1025,9 @@ function referenceInput(node: DocumentNode): string {
       )
         ? node.attrs.numbering
         : (projected?.commands ?? [[]]);
-    const shared = /^\\begin\{subequations\}\s*(?:\\label\{[^{}]*\})?/u.exec(
-      String(node.attrs.lockedSource ?? ""),
-    )?.[0];
+    const shared = /^\\begin\{subequations\}/u.test(String(node.attrs.lockedSource ?? ""))
+      ? ["subequations", node.attrs.groupLabel ?? null]
+      : null;
     value = JSON.stringify([
       type,
       node.attrs.environment,

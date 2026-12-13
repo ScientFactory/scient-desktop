@@ -5011,6 +5011,7 @@ const LatexDisplayMath = Node.create<MathReadingNodeOptions>({
       numbering: { default: null, rendered: false },
       numberingSource: { default: null, rendered: false },
       lockedSource: { default: null, rendered: false },
+      groupLabel: { default: null, rendered: false },
       locked: { default: null, rendered: false },
     };
   },

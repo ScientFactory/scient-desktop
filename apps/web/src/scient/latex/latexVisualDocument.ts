@@ -1343,6 +1343,8 @@ export interface LatexVisualMathAttributes {
   readonly numberingSource?: string | null;
   /** Exact source of a display the math field draws but cannot edit; it is saved unchanged. */
   readonly lockedSource?: string | null;
+  /** The shared label of a `subequations` group, read when the group was parsed. */
+  readonly groupLabel?: string | null;
 }
 
 export function latexVisualMathSource(
@@ -1554,13 +1556,18 @@ export function parseLockedDisplayMath(source: string): LatexVisualMathAttribute
   );
   if (name === "subequations") {
     // One labelled display; its rows take the letters of the shared number.
-    const label = /^\s*(?:\\label\{[^{}\\%\s]+\}\s*)?/u.exec(body)![0];
-    const inner = body.slice(label.length).trim();
+    const label = /^\s*(?:\\label\{([^{}\\%\s]+)\}\s*)?/u.exec(body)!;
+    const inner = body.slice(label[0].length).trim();
     const display = /^\\begin\{subequations\}/u.test(inner)
       ? null
       : (parseLatexVisualMathSource(inner, true) ?? parseLockedDisplayMath(inner));
     if (!display?.environment) return null;
-    return { ...display, numberingSource: null, lockedSource: trimmed };
+    return {
+      ...display,
+      numberingSource: null,
+      lockedSource: trimmed,
+      groupLabel: label[1] ?? null,
+    };
   }
   const tex = body.trim();
   const commands = /\\(?:label|tag|notag|nonumber)\b/u.test(tex);

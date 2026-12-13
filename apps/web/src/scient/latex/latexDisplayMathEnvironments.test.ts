@@ -168,6 +168,7 @@ const schema = new Schema({
         environment: { default: null },
         numbering: { default: null },
         lockedSource: { default: null },
+        groupLabel: { default: null },
       },
     },
   },
@@ -183,6 +184,7 @@ function numbers(body: string) {
           environment: node.attrs?.environment ?? null,
           numbering: node.attrs?.numbering ?? null,
           lockedSource: node.attrs?.lockedSource ?? null,
+          groupLabel: node.attrs?.groupLabel ?? null,
         })
       : schema.node("paragraph"),
   );
@@ -451,5 +453,24 @@ describe("two displays in one group", () => {
         .map((node) => node.attrs?.tex),
     ).toEqual(["c"]);
     expect(edited(source, () => {})).toBe(source);
+  });
+});
+
+describe("numbering edge cases", () => {
+  it("puts a starred multline's tag and label on its one equation", () => {
+    expect(numbers(r`\begin{multline*}\tag{Z}a\\b\label{star}\end{multline*}`)).toEqual({
+      rows: [[null, "Z"]],
+      labels: { star: "Z" },
+    });
+  });
+
+  it("finds a subequations label after a comment", () => {
+    const group =
+      "\\begin{subequations}% group\n\\label{parent}\\begin{align}x&=y\\label{a}\\\\z&=t\\label{b}\\end{align}\\end{subequations}";
+    const body = `${r`\begin{equation}p\end{equation}`}\n\n${r`\begin{equation}q\end{equation}`}\n\n${group}`;
+    expect(numbers(body)).toEqual({
+      rows: [["1"], ["2"], ["3a", "3b"]],
+      labels: { parent: "3", a: "3a", b: "3b" },
+    });
   });
 });
