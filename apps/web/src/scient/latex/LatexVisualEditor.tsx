@@ -10120,6 +10120,7 @@ function LatexVisualEditorReady(
       currentSetupSource.current,
       typed?.edit ?? null,
       visualDocumentJson(expected.doc),
+      props.canEditRoot === true ? (currentSnapshot.current.rootSource ?? null) : null,
     );
     return !!edit && commitDocumentSource(edit, undefined, expected.selection.from);
   };

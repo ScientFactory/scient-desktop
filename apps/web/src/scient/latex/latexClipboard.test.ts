@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import { Schema } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it } from "vite-plus/test";
+import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   LATEX_PASTE_MARKER,
@@ -237,9 +238,19 @@ describe("pasted LaTeX", () => {
 describe("pasted LaTeX written as its own bytes", () => {
   const source = "\\documentclass{article}\n\\begin{document}\nX\n\nY\n\\end{document}\n";
   /** Pastes `bytes` at the start of Y: the marker typed there finds the place. */
-  const paste = (bytes: string) => {
-    const projection = projectLatexVisualDocument(source);
-    const blocks = latexClipboardBlocks(bytes, source);
+  const paste = (bytes: string, document = source, setup = document, root: string | null = null) =>
+    pasted(bytes, document, setup, root, (edit) =>
+      applyDocumentSourcePatches(edit.source, edit.patches),
+    );
+  function pasted<T>(
+    bytes: string,
+    source: string,
+    setup: string,
+    root: string | null,
+    read: (edit: LatexSourceEdit) => T,
+  ) {
+    const projection = projectLatexVisualDocument(source, 0, setup);
+    const blocks = latexClipboardBlocks(bytes, setup);
     if (!Array.isArray(blocks)) return blocks;
     const at = (text: (y: JSONContent[]) => JSONContent[]) => {
       const content = structuredClone(projection.content);
@@ -251,10 +262,11 @@ describe("pasted LaTeX written as its own bytes", () => {
       source,
       projection,
       at((y) => [{ type: "text", text: LATEX_PASTE_MARKER }, ...y]),
+      { setupSource: setup },
     );
     const edit = latexExactPasteEdit(
       bytes,
-      source,
+      setup,
       typed?.edit ?? null,
       // As the editor holds it: neighbouring text with the same marks is one node.
       at((y) =>
@@ -270,9 +282,10 @@ describe("pasted LaTeX written as its own bytes", () => {
           return nodes;
         }, []),
       ),
+      root,
     );
-    return edit && applyDocumentSourcePatches(edit.source, edit.patches);
-  };
+    return edit && read(edit);
+  }
 
   it("pastes a paragraph Visual would respell as the bytes that were copied", () => {
     // The review's probe: a cut paragraph with \textit moves by paste.
@@ -282,6 +295,30 @@ describe("pasted LaTeX written as its own bytes", () => {
     expect(paste("A  \\textit{kept} % comment\nB.")).toBe(
       source.replace("\nY\n", "\nA  \\textit{kept} % comment\nB.Y\n"),
     );
+  });
+
+  it("adds the packages the pasted bytes need", () => {
+    // The review's probes: hyperref was missing after an exact paste.
+    const article = source.replace("\\begin{document}", "\\usepackage{amsmath}\n\\begin{document}");
+    for (const bytes of [
+      "X  \\href{https://x.org}{link}",
+      "\\textit{X} \\href{https://x.org}{link}",
+    ])
+      expect(paste(bytes, article), bytes).toBe(
+        article
+          .replace("\\usepackage{amsmath}\n", "\\usepackage{amsmath}\n\\usepackage{hyperref}\n")
+          .replace("\nY\n", `\n${bytes}Y\n`),
+      );
+    // A file whose preamble is its root's: the root gains it, or the paste is refused.
+    const body = "X\n\nY\n";
+    const root = "\\documentclass{article}\n\\begin{document}\n\\input{body}\n\\end{document}\n";
+    const bytes = "X  \\href{https://x.org}{link}";
+    expect(
+      pasted(bytes, body, root, root, (edit) =>
+        applyDocumentSourcePatches(edit.root!.source, edit.root!.patches),
+      ),
+    ).toBe(root.replace("\\begin{document}", "\\usepackage{hyperref}\n\\begin{document}"));
+    expect(paste(bytes, body, root, null)).toBeNull();
   });
 
   it("refuses bytes the destination would read otherwise, and protected pieces", () => {

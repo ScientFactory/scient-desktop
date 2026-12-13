@@ -1,7 +1,13 @@
 import type { JSONContent } from "@tiptap/core";
-import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import {
+  applyDocumentSourcePatches,
+  type DocumentSourcePatch,
+} from "@scientfactory/scient-document";
 import { Slice, type Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { latexSourceLineEnding } from "./latexBlockConversion";
 import { latexHrefNode } from "./latexInsertion";
+import { activeLatexSource } from "./latexLiteral";
+import { ensureLatexPackages, newLatexCommandPackages } from "./latexPackages";
 import {
   escapeText,
   isLatexBodyDefinition,
@@ -20,6 +26,8 @@ import {
   type LatexVisualMathAttributes,
 } from "./latexVisualDocument";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
+import { latexDocumentBoundary } from "./latexSourceSyntax";
+import { newMathSymbolPackages } from "./mathSymbols";
 
 /** A copied formula carries its whole source: wrapper arguments, labels and comments. */
 export function latexMathNodeSource(
@@ -108,28 +116,43 @@ export function latexClipboardBlocks(
 export const LATEX_PASTE_MARKER = "\uE000";
 
 /**
- * LaTeX Visual would respell (`\\textit` as `\\emph`) pasted as its own bytes: `typed` is the
- * edit that types the marker at the caret, and the bytes take the marker's place. Null unless
- * the document then reads as `expected`, the document with the pasted content inserted.
+ * Pasted LaTeX as its own bytes, in place of the marker `typed` puts at the caret, with the
+ * packages they need in the preamble or in the writable `root`. Null unless the document then
+ * reads as `expected`, the document with the pasted content inserted.
  */
 export function latexExactPasteEdit(
   bytes: string,
   setupSource: string,
   typed: LatexSourceEdit | null,
   expected: JSONContent,
+  root: string | null = null,
 ): LatexSourceEdit | null {
   if (!typed || typed.root?.patches.length) return null;
   const marked = typed.patches.filter((patch) => patch.replacement.includes(LATEX_PASTE_MARKER));
   if (marked.length !== 1 || marked[0]!.replacement.split(LATEX_PASTE_MARKER).length !== 2)
     return null;
-  const edit: LatexSourceEdit = {
-    source: typed.source,
-    patches: typed.patches.map((patch) =>
-      patch === marked[0]
-        ? { ...patch, replacement: patch.replacement.replace(LATEX_PASTE_MARKER, () => bytes) }
-        : patch,
-    ),
-  };
+  const patches = typed.patches.map((patch) =>
+    patch === marked[0]
+      ? { ...patch, replacement: patch.replacement.replace(LATEX_PASTE_MARKER, () => bytes) }
+      : patch,
+  );
+  const packages = latexPastedPackages(bytes, setupSource);
+  const own = latexDocumentBoundary(typed.source) !== null;
+  const declarations: DocumentSourcePatch[] = [];
+  const record = (added: readonly DocumentSourcePatch[]) => declarations.push(...added);
+  const eol = latexSourceLineEnding(typed.source);
+  if (own) ensureLatexPackages(typed.source, packages, eol, record, setupSource);
+  else if (ensureLatexPackages(setupSource, packages, eol) !== setupSource) {
+    if (root === null || latexDocumentBoundary(root) === null) return null;
+    ensureLatexPackages(root, packages, eol, record, setupSource);
+  }
+  const edit: LatexSourceEdit = own
+    ? { source: typed.source, patches: [...declarations, ...patches] }
+    : {
+        source: typed.source,
+        patches,
+        ...(declarations.length ? { root: { source: root!, patches: declarations } } : {}),
+      };
   const read = projectLatexVisualDocument(
     applyDocumentSourcePatches(edit.source, edit.patches),
     0,
@@ -138,6 +161,15 @@ export function latexExactPasteEdit(
   return latexVisualNodeSignature(read.content) === latexVisualNodeSignature(expected)
     ? edit
     : null;
+}
+
+/** The packages pasted LaTeX needs, as for typed text. */
+function latexPastedPackages(bytes: string, setupSource: string): Set<string> {
+  const active = activeLatexSource(bytes);
+  return new Set([
+    ...newLatexCommandPackages("", active, setupSource),
+    ...newMathSymbolPackages("", active),
+  ]);
 }
 
 const pastedText = (element: Element) => (element.textContent ?? "").replace(/\s+/gu, " ").trim();
