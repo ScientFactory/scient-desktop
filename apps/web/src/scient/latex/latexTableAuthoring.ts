@@ -1114,8 +1114,19 @@ export function editLatexTable(
     const title = arg(source, short?.end ?? caption.to);
     if (!title) return fail("This caption needs a Source edit.");
     let to = title.end;
-    const labelCommand = /^\s*\\label/u.exec(source.slice(to));
+    // The label travels with the caption that sets its number, across comments too.
+    const labelCommand = /^(?:\s|%[^\r\n]*)*\\label/u.exec(source.slice(to));
     if (labelCommand) to = arg(source, to + labelCommand[0].length)?.end ?? to;
+    if (
+      latexSourceCommands(source).some(
+        (command) =>
+          command.name === "label" &&
+          command.depth === 0 &&
+          command.from >= to &&
+          (command.from < shape.from || command.from >= shape.to),
+      )
+    )
+      return fail("This caption needs a Source edit.");
     // Outside any box or group holding the grid: a caption cannot sit in a box.
     const slot = latexTableCaptionSlot(source, shape, caption.from);
     if (!slot) return fail("This caption needs a Source edit.");

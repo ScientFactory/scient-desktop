@@ -960,6 +960,18 @@ describe("a caption beside a scaled grid", () => {
     );
   });
 
+  it("moves the caption with its label across a comment, or refuses", () => {
+    const grid = r`\begin{tabular}{ll}A&B\\\end{tabular}`;
+    const source = document(`\\begin{table}\\caption{Cap}% hello\n\\label{t}${grid}\\end{table}`);
+    expect(control(source, { kind: "caption-position", position: "below" })).toBe(
+      document(`\\begin{table}${grid}\n\\caption{Cap}% hello\n\\label{t}\n\\end{table}`),
+    );
+    refused(document(`\\begin{table}\\caption{Cap}\\centering\\label{t}${grid}\\end{table}`), {
+      kind: "caption-position",
+      position: "below",
+    });
+  });
+
   it("adds a new caption before the whole box", () => {
     const source = document(`\\begin{table}${box}\\end{table}`, graphicx);
     expect(
