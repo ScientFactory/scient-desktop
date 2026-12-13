@@ -1,5 +1,4 @@
 import type { JSONContent } from "@tiptap/core";
-import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 import {
@@ -9,6 +8,7 @@ import {
 } from "./latexExamLists";
 import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
 import { visualProjectContext } from "./latexProjectContext";
+import latexCss from "./scient-latex.css?raw";
 
 const exam = (body: string, options = "", preamble = "", documentClass = "exam") =>
   `\\documentclass${options ? `[${options}]` : ""}{${documentClass}}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
@@ -284,7 +284,7 @@ describe("exam questions, parts and choices", () => {
         items.splice(at, 0, {
           type: "listItem",
           attrs: { latexExamItem: latexExamItemFromElement(element) },
-          content: cut!.content,
+          ...(cut!.content ? { content: cut!.content } : {}),
         });
       });
     const choices = exam(
@@ -421,7 +421,7 @@ describe("exam questions, parts and choices", () => {
       "data-latex-exam-answers": "",
       "data-latex-exam-emphasis": "unknown",
     });
-    const css = NodeFS.readFileSync(new URL("./scient-latex.css", import.meta.url), "utf8");
+    const css = latexCss;
     expect(css).toMatch(
       /ol\[data-latex-exam-answers\]:not\(\[data-latex-exam-emphasis\]\)\s*>\s*li\[data-latex-exam-correct\] \{\s*font-weight: bold;/u,
     );
@@ -446,7 +446,7 @@ describe("exam questions, parts and choices", () => {
     expect(
       read("\\qformat{Question \\thequestion\\hfill}\n").list["data-latex-exam-titles"],
     ).toBeUndefined();
-    const css = NodeFS.readFileSync(new URL("./scient-latex.css", import.meta.url), "utf8");
+    const css = latexCss;
     expect(css).toMatch(
       /ol\[data-latex-exam-titles\] > li\[data-latex-exam-title\]::marker \{\s*content: attr\(data-latex-exam-title\)/u,
     );

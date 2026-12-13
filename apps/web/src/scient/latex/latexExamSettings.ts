@@ -20,7 +20,7 @@ export interface LatexExamSettings {
 const ANSWER_SWITCH = /\\(no)?printanswers(true|false)?(?![A-Za-z@])/gu;
 
 /** Commands that change how points print. */
-export const LATEX_EXAM_POINT_FORMATS =
+const LATEX_EXAM_POINT_FORMATS =
   /\\(?:pointname|bonuspointname|pointpoints|bonuspointpoints|pointformat|bonuspointformat|bracketedpoints|boxedpoints|pointsinmargin|pointsinleftmargin|pointsinrightmargin|pointsdroppedatright|marksnotpoints|qformat|bonusqformat|marginpointname|marginbonuspointname|setpointsinmargin)(?![A-Za-z@])/u;
 
 // A change to what a list prints as its label: the label and counter macros, the hooks the
