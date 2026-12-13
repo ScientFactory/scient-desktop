@@ -1467,7 +1467,11 @@ describe("ProviderRuntimeManager", () => {
       assert.strictEqual((yield* registry.getProviders)[0]?.instanceId, INSTANCE);
       assert.deepInclude((yield* requests.list)[0], orphan);
       assert.deepInclude((yield* (yield* makeRequests()).list)[0], orphan);
-    }).pipe(Effect.provide(agentTestLayer("scient-manager-prune-denied-"))),
+    }).pipe(
+      // The manager's change streams can still be pruning the orphan when the assertions finish.
+      Effect.scoped,
+      Effect.provide(agentTestLayer("scient-manager-prune-denied-")),
+    ),
   );
 
   it.effect.each([
