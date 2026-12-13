@@ -5,6 +5,7 @@ import "../scient-markdown-editor.css";
 import { act, render } from "../../../../test/render";
 
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
+import { undo } from "prosemirror-history";
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
@@ -317,6 +318,97 @@ describe("keyboard popups with the formatting row hidden", () => {
         expect(view.dom.contains(document.activeElement)).toBe(true);
       });
       await act(() => controller.replaceUserSource(manyParagraphs("A paragraph of plain notes")));
+    }
+  });
+
+  const targetDocument = "First line.\n\nKeep TARGET here.";
+  const targetAt = (view: import("prosemirror-view").EditorView) => {
+    let at = -1;
+    view.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text!.includes("TARGET")) at = pos + node.text!.indexOf("TARGET");
+    });
+    return at;
+  };
+  const select = (view: import("prosemirror-view").EditorView, from: number, to = from) =>
+    act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)));
+      view.focus();
+    });
+
+  // An undo while Cmd+K's field had focus moved the selection back to the first line, and
+  // Enter linked `First` instead of the selected TARGET.
+  it("links the text Cmd+K opened on after an undo moves the selection", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view } = await mountDocumentPane(
+      resources,
+      { width: 400, height: 580 },
+      targetDocument,
+    );
+    await act(() => view.dispatch(view.state.tr.insertText("New", 1, 6)));
+    const at = targetAt(view);
+    await select(view, at, at + "TARGET".length);
+    await act(() => controller.requestLinkEdit());
+    const field = "input[aria-label='Link destination']";
+    await shownWithFocus(field, area);
+    await userEvent.keyboard("https://a.io");
+    await act(() => undo(view.state, view.dispatch));
+    expect(controller.session.session.draftSource).toContain("First line.");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(popupOf(field)).toBeFalsy());
+    expect(controller.session.session.draftSource).toContain("Keep [TARGET](https://a.io) here.");
+    expect(controller.session.session.draftSource).toContain("First line.");
+  });
+
+  // An outside edit to another word of the line rewrote the line's block, and both tools
+  // closed and sent the next keys into the document. The selected text is still there once.
+  it("keeps the draft and focus when an edit rewrites another word of the line", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view } = await mountDocumentPane(
+      resources,
+      { width: 400, height: 580 },
+      targetDocument,
+    );
+    for (const { field, open } of caretTools(controller)) {
+      const at = targetAt(view);
+      await select(view, at, at + "TARGET".length);
+      await act(open);
+      await shownWithFocus(field, area);
+      await userEvent.keyboard("abc");
+      await applyAgentEdit(controller, (local) => local.replace("here", "here today"));
+      expect(controller.session.session.draftSource).toContain("TARGET here today");
+      const input = await shownWithFocus(field, area);
+      await userEvent.keyboard("xyz");
+      expect(input.value).toBe("abcxyz");
+      expect(controller.session.session.draftSource).not.toContain("xyz");
+      await closeToText(field, view);
+    }
+  });
+
+  // Enter in the maths palette after an edit above refused to insert: "The document or
+  // selection changed". The palette inserts at its text where the edit moved it.
+  it("inserts from the maths palette after an edit lands above its text", async () => {
+    for (const selected of [true, false]) {
+      await using resources = new AsyncDisposableStack();
+      const { area, controller, view } = await mountDocumentPane(
+        resources,
+        { width: 400, height: 580 },
+        targetDocument,
+      );
+      const at = targetAt(view);
+      await select(view, at, selected ? at + "TARGET".length : at);
+      await act(() => controller.mathInput.execute("math.palette"));
+      const field = "input[aria-label='Find a math symbol or command']";
+      await shownWithFocus(field, area);
+      await userEvent.keyboard("alpha");
+      await applyAgentEdit(controller, (local) => `Added above.\n\n${local}`);
+      await shownWithFocus(field, area);
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(popupOf(field)).toBeFalsy());
+      const source = controller.session.session.draftSource;
+      expect(source).toMatch(
+        selected ? /Keep .*\\alpha.* here\./u : /Keep .*\\alpha.*TARGET here\./u,
+      );
+      expect(source.startsWith("Added above.")).toBe(true);
     }
   });
 

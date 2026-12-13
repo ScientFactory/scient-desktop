@@ -376,7 +376,10 @@ function accessibilityAttributes(
  * view props in place and never recreate, parse, or transact the document.
  */
 export class ScientMarkdownEditorView {
-  readonly mathInput = markdownMathController(() => this.editorView);
+  readonly mathInput = markdownMathController(
+    () => this.editorView,
+    () => this.selectPopupTarget(),
+  );
   private keyboardStatus: HTMLSpanElement | null = null;
   private readonly keyboardSequence = new ShortcutSequence("markdown", (hint) => {
     if (this.keyboardStatus) this.keyboardStatus.textContent = hint;
@@ -493,6 +496,24 @@ export class ScientMarkdownEditorView {
         .setMeta(scientMarkdownTransactionOriginKey, "system")
         .setMeta("addToHistory", false),
     );
+  }
+
+  /**
+   * Selects the followed text again, so a popup's action applies to it whatever moved the
+   * selection since it opened (an undo, an outside update). False when no text is followed.
+   */
+  selectPopupTarget(): boolean {
+    const view = this.editorView;
+    const target = view ? popupTarget(view.state) : null;
+    if (!view || target === null || target === "deleted") return false;
+    const { doc, selection } = view.state;
+    if (selection.from === target.from && selection.to === target.to) return true;
+    view.dispatch(
+      view.state.tr
+        .setSelection(TextSelection.between(doc.resolve(target.from), doc.resolve(target.to)))
+        .setMeta(scientMarkdownTransactionOriginKey, "system"),
+    );
+    return true;
   }
 
   /** Viewport box of the followed text, or null once edits removed it or replaced the document. */
@@ -881,6 +902,7 @@ export class ScientMarkdownEditorView {
   }
 
   setLink(href: string, title: string | null = null): boolean {
+    this.selectPopupTarget();
     const view = this.editorView;
     const link = scientMarkdownSchema.marks.link;
     if (!view || !link || !modeIsEditable(this.mode) || href.trim().length === 0) return false;
@@ -903,6 +925,7 @@ export class ScientMarkdownEditorView {
   }
 
   removeLink(): boolean {
+    this.selectPopupTarget();
     const view = this.editorView;
     const link = scientMarkdownSchema.marks.link;
     if (!view || !link || !modeIsEditable(this.mode)) return false;
