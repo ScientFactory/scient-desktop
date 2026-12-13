@@ -7076,9 +7076,11 @@ function LatexVisualEditorReady(
     props.disabled || unsynced || rereadStartup || (recovery !== null && !recovery.parked);
   const readOnly = surfaceReadOnly || loading;
   const editBlocked = useRef(readOnly);
+  const surfaceBlocked = useRef(surfaceReadOnly);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps a ref mirroring read-only state for editor plugins to read
   useLayoutEffect(() => {
     editBlocked.current = readOnly;
+    surfaceBlocked.current = surfaceReadOnly;
   });
   const refusedChanges = useRef(0);
   /** While set, an edit the owner refuses is not reported: it was the editor's own suggestion. */
@@ -10587,21 +10589,35 @@ function LatexVisualEditorReady(
       return () => cancelLatexReadingPosition(view);
     }
     view.dom.setAttribute("data-latex-loading", "true");
-    // Nested fields cannot be entered while blocks are still arriving.
-    const refuseFocus = (event: Event) => {
-      if (event.target !== view.dom && event.target instanceof HTMLElement) event.target.blur();
+    // Typing, pasting or entering a nested field loads the rest at once, so
+    // the input lands; a key never waits for slices or is dropped.
+    const completeForInput = () => loader.complete();
+    const completeForField = (event: Event) => {
+      if (event.target === view.dom || !(event.target instanceof HTMLElement)) return;
+      loader.complete();
+      if (loadingPlan.current) event.target.blur();
     };
-    view.dom.addEventListener("focusin", refuseFocus);
+    const inputEvents = ["keydown", "beforeinput", "paste", "drop"] as const;
+    for (const type of inputEvents)
+      view.dom.addEventListener(type, completeForInput, { capture: true });
+    view.dom.addEventListener("focusin", completeForField);
+    const stopListening = () => {
+      for (const type of inputEvents)
+        view.dom.removeEventListener(type, completeForInput, { capture: true });
+      view.dom.removeEventListener("focusin", completeForField);
+    };
     syncZoomFrameRef.current();
     restoreLatexReadingPosition(readingKey, view, plan.start);
     const finish = () => {
       loadingPlan.current = null;
       stopLoading.current = null;
-      view.dom.removeEventListener("focusin", refuseFocus);
+      // The input that ended loading is applied before React renders again.
+      editBlocked.current = surfaceBlocked.current;
+      stopListening();
       view.dom.removeAttribute("data-latex-loading");
       setLoading(false);
     };
-    const cancel = loadLatexVisualDocument(editor, plan, {
+    const loader = loadLatexVisualDocument(editor, plan, {
       onDone: (complete) => {
         if (editor.isDestroyed) {
           loadingPlan.current = null;
@@ -10614,14 +10630,14 @@ function LatexVisualEditorReady(
       },
     });
     stopLoading.current = () => {
-      cancel();
+      loader.cancel();
       finish();
     };
     return () => {
       cancelLatexReadingPosition(view);
-      cancel();
+      loader.cancel();
       stopLoading.current = null;
-      view.dom.removeEventListener("focusin", refuseFocus);
+      stopListening();
     };
   }, [editor, readingKey, installProjection]);
   // Page markers from the last build, placed while the source is exactly the

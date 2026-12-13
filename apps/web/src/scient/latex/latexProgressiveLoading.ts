@@ -76,7 +76,7 @@ export function loadLatexVisualDocument(
   editor: Editor,
   plan: LatexOpeningPlan,
   events: { readonly onDone: (complete: boolean) => void },
-): () => void {
+): { readonly cancel: () => void; readonly complete: () => void } {
   const { blocks } = plan;
   let before = plan.start;
   let after = plan.end;
@@ -152,9 +152,31 @@ export function loadLatexVisualDocument(
       if (!cancelled) finish(true);
     });
   } else schedule();
-  return () => {
+  const cancel = () => {
     cancelled = true;
     cancelAnimationFrame(frame);
     clearTimeout(timer);
   };
+  // Input must not wait for slices: the blocks still missing arrive in one transaction.
+  const complete = () => {
+    if (cancelled || editor.isDestroyed) return;
+    cancel();
+    if (editor.state.doc !== expected) {
+      events.onDone(false);
+      return;
+    }
+    const whole = latexWholeDocument(editor.schema, plan.document);
+    const nodes = (from: number, to: number) =>
+      Fragment.from(Array.from({ length: to - from }, (_, index) => whole.child(from + index)));
+    editor.view.dispatch(
+      editor.state.tr
+        .insert(editor.state.doc.content.size, nodes(after, blocks.length))
+        .insert(0, nodes(0, before))
+        .setMeta(LATEX_VISUAL_LOADING, "done")
+        .setMeta("addToHistory", false)
+        .setMeta("preventUpdate", true),
+    );
+    events.onDone(true);
+  };
+  return { cancel, complete };
 }
