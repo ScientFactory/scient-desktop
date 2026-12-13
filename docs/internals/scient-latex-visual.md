@@ -634,8 +634,9 @@ own counter. `\inputminted`, `\lstinputlisting`, `\verbatiminput` and
 Listing presentation combines supported root `lstset` with local options:
 language, simple captions/labels, common font/style/color settings, line-number
 placement/start/step, blank-line numbering, tab width, supported frames, wrapping,
-string-space visibility and caption position. Unknown options remain in source;
-named styles and executable TeX are not evaluated. Numbering is the bounded
+string-space visibility and caption position. Unknown options, named styles
+and escapes remain in source and are not evaluated; the listing then renders
+with the modelled options only, never as raw source. Numbering is the bounded
 Visual listing sequence rather than an arbitrary custom counter. fancyvrb and
 minted options map line numbers, frames, font size, first/step number, tab width
 and wrapping; Pygments styles and other options are approximated and stay in source.
@@ -646,8 +647,10 @@ leaves plain editable code. This adds no competing editor/session authority.
 `latexAlgorithm.ts` reads three dialects into one row model: algpseudocode
 (`\State`, `\Procedure`/`\Function`, inline `\Call`), uppercase algorithmic
 (`\STATE`, `\IF`, `\COMMENT`, inline `\AND`/`\TO`…) and algorithm2e (`\KwData`,
-`\SetKwInOut`, brace blocks `\For`/`\While`/`\If`/`\uIf`/`\eIf`/`\ElseIf`/`\Else`/
-`\Repeat`, `\tcp`, `\;`, `\LinesNumbered`). Each row keeps the source ranges of its
+`\SetKwInOut`, `\SetKwFunction`, `\SetKwProg` function/procedure blocks, brace
+blocks `\For`/`\While`/`\If`/`\uIf`/`\eIf`/`\ElseIf`/`\Else`/`\Repeat`, one-line
+`\lIf`/`\lFor`… forms, `\tcp`, `\;`, `\LinesNumbered`). An unended `\u…` chain or
+program closes with a hidden row so indentation stays computable. Each row keeps the source ranges of its
 text and comment. Dialect keywords, and text the inline mapper cannot edit
 exactly, become locked atoms that show their keyword and serialize their source;
 the rest of the row stays editable. A caption and label may precede or follow

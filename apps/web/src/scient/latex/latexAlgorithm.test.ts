@@ -301,21 +301,47 @@ describe("algorithm2e", () => {
     ).toBeNull();
   });
 
-  it("locks a statement piece it cannot map and keeps the rest editable", () => {
-    const unknown = document(
+  it("reads declared functions and programs, one-line forms and unended chains", () => {
+    const merge = document(
       [
-        "\\begin{algorithm}",
-        "\\SetKwFunction{Work}{Work}",
-        "\\Work{$x$}\\;",
-        "plain step\\;",
+        "\\begin{algorithm}[h]",
+        "\\SetKwFunction{FMerge}{Merge}\\SetKwFunction{FSort}{Sort}",
+        "\\SetKwProg{Fn}{Function}{:}{}",
+        "\\Fn{\\FSort{$A$}}{",
+        "  \\lIf{$|A|\\le1$}{\\Return $A$}",
+        "  \\ForEach{half $H$ of $A$}{sort $H$ recursively\\;}",
+        "  \\uIf{$x$}{one\\;}",
+        "  \\Return \\FMerge{$L$, $R$}\\;",
+        "}",
+        "\\caption{Merge sort}",
         "\\end{algorithm}",
       ].join("\n"),
       twoE,
     );
-    // Defining new keywords needs TeX evaluation; the float stays out of Visual editing.
-    expect(walk(project(unknown).content).some((node) => node.type === "latexScientific")).toBe(
-      false,
-    );
+    expect(lines(merge)).toEqual([
+      "KwFunction",
+      "KwLineIf",
+      "KwForEach",
+      "KwState",
+      "KwEnd",
+      "KwIf",
+      "KwState",
+      "KwBlockEnd",
+      "KwState",
+      "KwBlockEnd",
+    ]);
+    expect(atoms(merge)).toEqual([
+      ["\\FSort{$A$}", "Sort($A$)"],
+      ["}{", "\\textbf{then}"],
+      ["\\Return", "\\textbf{return} "],
+      ["\\Return", "\\textbf{return} "],
+      ["\\FMerge{$L$, $R$}", "Merge($L$, $R$)"],
+    ]);
+    fidelity(merge, "recursively", "in turn");
+    expect(save(merge, retype("one", "first"))).toBe(merge.replace("{one", "{first"));
+  });
+
+  it("locks a statement piece it cannot map and keeps the rest editable", () => {
     const macro = document(
       ["\\begin{algorithm}", "\\mystep{$x$} now\\;", "plain step\\;", "\\end{algorithm}"].join(
         "\n",

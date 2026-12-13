@@ -46,6 +46,16 @@ export const algorithmKeywords: Record<string, { prefix: string; suffix: string 
   KwEnd: { prefix: "end", suffix: "" },
   KwRepeat: { prefix: "repeat", suffix: "" },
   KwUntil: { prefix: "until", suffix: "" },
+  KwFunction: { prefix: "Function", suffix: "" },
+  KwProcedure: { prefix: "Procedure", suffix: "" },
+  /** The silent close of a block printed without an end line. */
+  KwBlockEnd: { prefix: "", suffix: "" },
+  KwLineIf: { prefix: "if", suffix: "" },
+  KwLineElseIf: { prefix: "else if", suffix: "" },
+  KwLineElse: { prefix: "else", suffix: "" },
+  KwLineFor: { prefix: "for", suffix: "" },
+  KwLineForEach: { prefix: "foreach", suffix: "" },
+  KwLineWhile: { prefix: "while", suffix: "" },
 };
 const argumentsRequired = new Set(["For", "ForAll", "While", "If", "ElsIf", "Until"]);
 const empty = new Set([
@@ -69,6 +79,7 @@ const blockEnds: Readonly<Record<string, string>> = {
   EndProcedure: "Procedure",
   EndFunction: "Function",
   KwEnd: "Kw",
+  KwBlockEnd: "Kw",
   KwUntil: "KwRepeat",
 };
 const blockOpeners: Readonly<Record<string, string>> = {
@@ -86,8 +97,11 @@ const blockOpeners: Readonly<Record<string, string>> = {
   KwWhile: "Kw",
   KwIf: "Kw",
   KwRepeat: "KwRepeat",
+  KwFunction: "Kw",
+  KwProcedure: "Kw",
 };
 const unnumbered = new Set([
+  "KwBlockEnd",
   "Require",
   "Ensure",
   "Statex",
@@ -118,7 +132,7 @@ const uppercase: Readonly<Record<string, string>> = {
   ENDLOOP: "EndLoop",
 };
 const bold = (word: string) => `\\textbf{${word}}`;
-/** Inline keywords: name → argument count and the TeX shown for the locked atom. */
+/** Inline keywords: name → argument count (-1: one optional) and the TeX the locked atom shows. */
 const inlineKeywords: Readonly<
   Record<AlgorithmDialect, Record<string, [number, (...values: string[]) => string]>>
 > = {
@@ -132,8 +146,8 @@ const inlineKeywords: Readonly<
   algorithm2e: {
     KwTo: [0, () => bold("to")],
     KwDownto: [0, () => bold("downto")],
-    KwRet: [1, (value) => `${bold("return")} ${value}`],
-    Return: [1, (value) => `${bold("return")} ${value}`],
+    KwRet: [-1, (value = "") => `${bold("return")} ${value}`],
+    Return: [-1, (value = "") => `${bold("return")} ${value}`],
     True: [0, () => bold("true")],
     False: [0, () => bold("false")],
     And: [0, () => bold("and")],
@@ -244,10 +258,11 @@ function segmentsOf(
   from: number,
   to: number,
   dialect: AlgorithmDialect,
+  extra: Readonly<Record<string, [number, (...values: string[]) => string]>> = {},
 ): AlgorithmSegment[] | null {
   while (from < to && /\s/u.test(source[from]!)) from++;
   while (to > from && /\s/u.test(source[to - 1]!)) to--;
-  const keywords = inlineKeywords[dialect];
+  const keywords = { ...inlineKeywords[dialect], ...extra };
   const result: AlgorithmSegment[] = [];
   let text = from;
   for (const command of commands(source.slice(from, to), new Set(Object.keys(keywords)))) {
@@ -255,8 +270,9 @@ function segmentsOf(
     const [count, show] = keywords[command.name]!;
     let end = from + command.end;
     const values: string[] = [];
-    for (let index = 0; index < count; index++) {
+    for (let index = 0; index < Math.abs(count); index++) {
       const value = argument(source, end);
+      if (count < 0 && (!value || value.end > to)) break;
       if (!value || value.end > to) return null;
       values.push(value.value);
       end = value.end;
@@ -405,10 +421,23 @@ function algorithm2eRows(source: string, from: number, to: number) {
   };
   let semicolons = true,
     numbered = false;
+  const functions: Record<string, [number, (...values: string[]) => string]> = {};
+  const programs = new Map<string, { kind: string; ends: boolean }>();
   const captions: { name: string; value: NonNullable<ReturnType<typeof argument>>; at: number }[] =
     [];
   const text = (range: Range | null) =>
-    range ? segmentsOf(source, range.from, range.to, "algorithm2e") : [];
+    range ? segmentsOf(source, range.from, range.to, "algorithm2e", functions) : [];
+  const lines: Readonly<Record<string, string>> = {
+    lIf: "KwLineIf",
+    lElseIf: "KwLineElseIf",
+    lElse: "KwLineElse",
+    lFor: "KwLineFor",
+    lForEach: "KwLineForEach",
+    lWhile: "KwLineWhile",
+  };
+  /** After an unended block (`\uIf`…), close it silently unless its chain continues. */
+  const continues = (at: number, end: number) =>
+    /^(?:\s|%[^\n]*\n)*\\u?(?:ElseIf|Else)(?![A-Za-z])/u.test(source.slice(at, end));
   const block = (start: number, end: number, depth: number): boolean => {
     if (depth > 32) return false;
     let at = start;
@@ -431,6 +460,66 @@ function algorithm2eRows(source: string, from: number, to: number) {
       const command = /^\\([A-Za-z]+)(\*)?/u.exec(source.slice(at, end));
       const name = command?.[1] ?? "";
       const after = at + (command?.[0].length ?? 0);
+      if (name === "SetKwFunction") {
+        const macro = argument(source, after);
+        const shown = macro && argument(source, macro.end);
+        if (!macro || !shown || shown.end > end || !/^\w+$/u.test(shown.value.trim())) return false;
+        const title = shown.value.trim();
+        functions[macro.value.trim()] = [-1, (values = "") => `${title}(${values})`];
+        at = shown.end;
+        continue;
+      }
+      if (name === "SetKwProg") {
+        const values: NonNullable<ReturnType<typeof argument>>[] = [];
+        let cursor = after;
+        for (let index = 0; index < 4; index++) {
+          const value = argument(source, cursor);
+          if (!value || value.end > end) return false;
+          values.push(value);
+          cursor = value.end;
+        }
+        const kind = { function: "KwFunction", procedure: "KwProcedure" }[
+          values[1]!.value.trim().toLowerCase()
+        ];
+        if (!kind) return false;
+        programs.set(values[0]!.value.trim(), { kind, ends: values[3]!.value.trim() !== "" });
+        at = cursor;
+        continue;
+      }
+      const program = programs.get(name);
+      if (program && !command?.[2]) {
+        const header = argument(source, after);
+        const body = header && argument(source, header.end);
+        const segments = text(header);
+        if (!header || !body || body.end > end || !segments) return false;
+        rows.push(row(source, program.kind, at, body.from, segments));
+        if (!block(body.from, body.to, depth + 1)) return false;
+        rows.push(row(source, program.ends ? "KwEnd" : "KwBlockEnd", body.to, body.end, []));
+        at = body.end;
+        continue;
+      }
+      const line = command?.[2] ? undefined : lines[name];
+      if (line) {
+        const condition = name === "lElse" ? null : argument(source, after);
+        const body = argument(source, condition?.end ?? after);
+        const head = text(condition);
+        const tail = body && text(body);
+        if ((name !== "lElse" && !condition) || !body || body.end > end || !head || !tail)
+          return false;
+        const marker =
+          name === "lElse"
+            ? []
+            : [
+                {
+                  from: condition!.to,
+                  to: body.from,
+                  display: bold(name.includes("If") ? "then" : "do"),
+                },
+              ];
+        rows.push(row(source, line, at, body.end, [...head, ...marker, ...tail]));
+        at = body.end;
+        continue;
+      }
       if (name === "SetKwInOut" || name === "SetKwInput") {
         const macro = argument(source, after);
         const shown = macro && argument(source, macro.end);
@@ -482,6 +571,8 @@ function algorithm2eRows(source: string, from: number, to: number) {
           last = second;
         }
         if (!name.startsWith("u")) rows.push(row(source, "KwEnd", last.to, last.end, []));
+        else if (!continues(last.end, end))
+          rows.push(row(source, "KwBlockEnd", last.end, last.end, []));
         at = last.end;
         continue;
       }
@@ -518,6 +609,8 @@ function algorithm2eRows(source: string, from: number, to: number) {
             }
             if (
               structure2e[token[1]!] ||
+              lines[token[1]!] ||
+              programs.has(token[1]!) ||
               keywords.has(token[1]!) ||
               ["caption", "label"].includes(token[1]!)
             ) {
@@ -536,7 +629,7 @@ function algorithm2eRows(source: string, from: number, to: number) {
         cursor++;
       }
       if (cursor === at || braces || math) return false;
-      const segments = segmentsOf(source, at, cursor, "algorithm2e");
+      const segments = segmentsOf(source, at, cursor, "algorithm2e", functions);
       if (!segments) return false;
       if (stop === "semicolon") {
         rows.push(row(source, semicolons ? "KwState" : "KwLine", at, cursor + 2, segments));

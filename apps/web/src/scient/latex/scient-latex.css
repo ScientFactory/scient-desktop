@@ -2902,6 +2902,9 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-algorithm[data-dialect="algorithm2e"] .scient-latex-algorithm-comment::before {
   content: "// ";
 }
+.scient-latex-algorithm-line[data-command="KwBlockEnd"] {
+  display: none;
+}
 .scient-latex-algorithm-line[data-command="KwComment"] .scient-latex-algorithm-comment {
   float: none;
   margin-left: 0;

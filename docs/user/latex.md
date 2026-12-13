@@ -800,7 +800,8 @@ supported root-preamble `\lstset` settings and local listing options for languag
 font size, syntax colors, frames, wrapping and line numbers. Captions appear as
 **Listing 1: …** above or below the code according to `captionpos`. Highlighting
 uses the editor's existing language parsers; no external highlighter is launched.
-Unsupported listing styles retain exact-source fallback. `minted` blocks show
+Listing styles and options Visual does not model are kept in the source and the
+code is shown with the options it does model. `minted` blocks show
 their language's highlighting, line numbers and frame; inside a `listing` float
 they show the float's numbered caption. A caption Visual cannot edit exactly,
 such as one with a formula, is shown but locked. Code included from a file with
