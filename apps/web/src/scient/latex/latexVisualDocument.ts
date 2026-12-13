@@ -97,6 +97,7 @@ import {
 } from "./latexDocumentMacros";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
+import { latexStrandsReferencedLabel } from "./latexNumberedLabels";
 import {
   latexAffiliationParts,
   latexDisplayWithoutComments,
@@ -12805,6 +12806,14 @@ function applyChange(
               ? splitAroundLockedCaptions(projection, change.edit.patches)
               : change.edit.patches;
           if (!keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source))
+            return null;
+          // A heading or numbered item taken from around a referenced label loses its number.
+          const kinds = (document: LatexVisualDocument) =>
+            document.blocks.map((block) => block.node.type).join();
+          if (
+            kinds(projection) !== kinds(change.projection) &&
+            latexStrandsReferencedLabel(projection, change.projection)
+          )
             return null;
           return patches === change.edit.patches
             ? change

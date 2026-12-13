@@ -435,6 +435,7 @@ import {
 } from "./latexObjectAuthoring";
 import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
 import { latexKeyboardLiftChange } from "./latexKeyboardLift";
+import { latexNumbersReferencedLabel } from "./latexNumberedLabels";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
 import { bibliographyPaths, withoutComments } from "./latexAuthoringModel";
@@ -8655,18 +8656,26 @@ function LatexVisualEditorReady(
   });
   const listState = useEditorState({
     editor,
-    selector: ({ editor: current }) =>
-      current && {
+    selector: ({ editor: current }) => {
+      if (!current) return current;
+      // Bullets would drop the number a reference prints.
+      const block = current.state.doc.maybeChild(current.state.selection.$from.index(0));
+      const numbered = latexNumbersReferencedLabel(
+        projection.current,
+        projection.current.blocks.findIndex((entry) => entry.id === block?.attrs.sourceId),
+      );
+      return {
         type: selectedLatexListType(current.state),
         available: {
-          bulletList: changeLatexList(current, "bulletList", false),
+          bulletList: !numbered && changeLatexList(current, "bulletList", false),
           orderedList: changeLatexList(current, "orderedList", false),
           description: changeLatexList(current, "description", false),
         },
         canRemove: changeLatexList(current, null, false),
         canIndent: current.can().sinkListItem("listItem"),
         canOutdent: current.can().liftListItem("listItem"),
-      },
+      };
+    },
   });
 
   const mathMenu = useEditorState({

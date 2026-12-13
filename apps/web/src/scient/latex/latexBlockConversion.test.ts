@@ -154,18 +154,34 @@ describe("LaTeX paragraphs from a heading or quote", () => {
     );
   });
 
-  it("refuses when a label, a short title or the following prose would change", () => {
+  it("refuses when a referenced label, a short title or the following prose would change", () => {
     // The review's probe: the reference would lose its label.
     expect(unwrap("\\section[Short]{Alpha}\\label{sec:a}\n\nSee \\ref{sec:a}.")).toBeNull();
     expect(unwrap("\\section{Alpha}\\label{sec:a}\n\nSee \\ref{sec:a}.")).toBeNull();
     expect(unwrap("\\section[Short]{Alpha}\n\nNext.")).toBeNull();
-    // The review's probes: the label inside the title or item takes its number from the wrapper.
-    expect(unwrap("\\section{A\\label{s}}\n\nSee \\ref{s}.")).toBeNull();
+    // The label inside the title or item, or standing right after the heading, takes its number
+    // from the wrapper; any reference command prints that number.
+    expect(unwrap("\\section{A\\label{s}}\n\nSee \\autoref{s}.")).toBeNull();
+    expect(unwrap("\\section{Alpha}\n\n\\label{s}\n\nSee \\ref{s}.")).toBeNull();
     expect(
-      unwrap("\\begin{enumerate}\n\\item A\\label{s}\n\\end{enumerate}\n\nSee \\ref{s}."),
+      unwrap("\\begin{enumerate}\n\\item A\\label{s}\n\\end{enumerate}\n\nSee \\cref{s}."),
     ).toBeNull();
+    // Another file of the project may refer to it.
+    expect(unwrap("\\section{Alpha}\\label{s}\n\n\\input{more}")).toBeNull();
     // A bullet item has no number: its label keeps the section's.
     expect(unwrap("\\begin{itemize}\n\\item A\\label{s}\n\\end{itemize}")).toBe(tex("A\\label{s}"));
+  });
+
+  it("lifts an unreferenced label with its text", () => {
+    expect(unwrap("\\section{Alpha}\\label{s}\n\nNext.")).toBe(tex("Alpha\\label{s}\n\nNext."));
+    expect(unwrap("\\section{Alpha}\n\\label{s}\n\nNext.")).toBe(tex("Alpha\n\\label{s}\n\nNext."));
+    expect(unwrap("\\section{A\\label{s}}\n\nNext.")).toBe(tex("A\\label{s}\n\nNext."));
+    expect(unwrap("\\section{Alpha}\n\n\\label{s}\n\nNext.")).toBe(
+      tex("Alpha\n\n\\label{s}\n\nNext."),
+    );
+    expect(unwrap("\\begin{enumerate}\n\\item A\\label{s}\n\\end{enumerate}")).toBe(
+      tex("A\\label{s}"),
+    );
   });
 
   it("keeps a lifted paragraph apart from the paragraphs next to it", () => {

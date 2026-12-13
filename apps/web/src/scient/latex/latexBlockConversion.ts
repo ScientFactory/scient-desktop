@@ -3,6 +3,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection, type EditorState } from "@tiptap/pm/state";
 import { latexHeadingSource } from "./latexHeadingSource";
 import { latexListOptionsSource } from "./latexListOptions";
+import { latexStrandsReferencedLabel, latexWithoutLabels } from "./latexNumberedLabels";
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import {
   LATEX_HEADING_STYLES,
@@ -329,14 +330,11 @@ interface ListSource {
   }[];
 }
 
-/** A label set by the heading or numbered item around it, which would lose its number. */
-const LABEL = /\\label(?![A-Za-z@])/u;
-
 /**
  * Paragraphs from one top-level heading, quote or list by removing only its wrapper; `children`
- * lifts paragraphs or items `[first, last)` alone. Null when it would lose a short title, a
- * label it numbers, a comment between paragraphs, an item's marker, text before the first
- * item, or an enumerate's numbering after the lifted items.
+ * lifts paragraphs or items `[first, last)` alone. Null when it would lose a short title, the
+ * number of a referenced label, a comment between paragraphs, an item's marker, text before the
+ * first item, or an enumerate's numbering after the lifted items.
  */
 export function latexBlockUnwrapEdit(
   context: LatexBlockSource,
@@ -368,10 +366,11 @@ function blockUnwrapEdit(
   let edges = { top: true, bottom: true };
   if (type === "heading") {
     const heading = latexHeadingSource(text);
-    if (!heading || heading.shortTitle || heading.label || text.slice(heading.end).trim())
-      return null;
-    replacement = text.slice(heading.title.from, heading.title.to);
-    if (LABEL.test(replacement)) return null;
+    if (!heading || heading.shortTitle || text.slice(heading.end).trim()) return null;
+    // A label after the title stays with its text.
+    replacement =
+      text.slice(heading.title.from, heading.title.to) +
+      (heading.label ? text.slice(heading.title.to + 1, heading.label.to) : "");
     expected = (original) => [{ type: "paragraph", content: original.content ?? [] }];
   } else if (type === "blockquote") {
     const opening = /^\\begin\{quote\}[\t ]*(?:\r?\n)?/u.exec(text);
@@ -427,10 +426,6 @@ function blockUnwrapEdit(
       (block.node.content ?? [])
         .slice(first, last)
         .some((item) => item.attrs?.sourceMeta?.itemSource !== undefined) ||
-      (type === "orderedList" &&
-        meta.items
-          .slice(first, last)
-          .some((item) => LABEL.test(text.slice(item.bodyFrom, item.to)))) ||
       (first === 0 && text.slice(meta.bodyFrom, meta.items[0]!.from).trim())
     )
       return null;
@@ -500,16 +495,31 @@ function blockUnwrapEdit(
   const original = proof?.targets[0];
   if (!proof || !original || original.type !== type) return null;
   const wanted = expected(original);
+  // A heading's label is part of its own source, not of its text.
+  const prose = (content: readonly JSONContent[] | undefined) =>
+    latexTrimmedInline(latexWithoutLabels(content ?? []));
   const proved =
     proof.result.length === wanted.length &&
     proof.result.every((node, index) => {
       const want = wanted[index]!;
       return node.type === "paragraph"
-        ? want.type === "paragraph" &&
-            same(latexTrimmedInline(node.content ?? []), latexTrimmedInline(want.content ?? []))
+        ? want.type === "paragraph" && same(prose(node.content), prose(want.content))
         : same(node, want);
     });
-  return proved ? latexBlockReplacement(source, block.from, block.to, replacement) : null;
+  if (!proved) return null;
+  const edit = latexBlockReplacement(source, block.from, block.to, replacement);
+  const numbered = source.slice(block.from, blocks[target.index + 1]?.to ?? block.to);
+  return numbered.includes("\\label") &&
+    latexStrandsReferencedLabel(
+      context.projection,
+      projectLatexVisualDocument(
+        source.slice(0, block.from) + replacement + source.slice(block.to),
+        0,
+        context.setup,
+      ),
+    )
+    ? null
+    : edit;
 }
 
 /** Which formats the selected top-level paragraphs can take exactly; null for other selections. */

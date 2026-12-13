@@ -492,7 +492,7 @@ describe("writing editor source transactions", () => {
 
     // The review's probes: spacing, dashes, commands and the comment's line stay as written.
     const labelled =
-      "\\section[Short]{Gamma}\\label{sec:g}\n\nSee \\ref{sec:g}.\n\n\\section{Delta}\\label{s}";
+      "\\section[Short]{Gamma}\\label{sec:g}\n\nSee \\ref{sec:g}.\n\n\\section{Delta}\\label{s}\n\nSee \\ref{s}.";
     await mount(
       _fixture,
       `\\section{A -- B  C \\textit{kept}}\n\n\\begin{quote}\nAlpha % note\nBeta\n\\end{quote}\n\n${labelled}`,
@@ -534,6 +534,22 @@ describe("writing editor source transactions", () => {
     await act(() => none.click());
     await advance();
     expect(current).toBe(tex(`A  B % c\n\nA B\n\nNext.\n\n${marked}`));
+  });
+
+  it("keeps a referenced item's number: its list cannot become bullets or plain paragraphs", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: bullets and lifting wrote the label without its number.
+    const body = "\\begin{enumerate}\n\\item Alpha\\label{s}\n\\end{enumerate}\n\nSee \\ref{s}.";
+    await mount(_fixture, body);
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    for (const choice of ["Bullet list", "No list"]) {
+      const row = await openMenu(_fixture, "List: Numbered", [choice]);
+      expect(row.getAttribute("aria-disabled"), choice).toBe("true");
+    }
+    expect(current).toBe(tex(body));
   });
 
   it("disables a paragraph style it cannot write exactly, and leaves that prefix literal", async (testContext) => {
