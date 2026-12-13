@@ -411,6 +411,18 @@ describe("document preparation without a mounted Visual editor", () => {
     }
   });
 
+  it("writes every file under the revision it read", async () => {
+    // A chapter changed on disk after its draft began is not overwritten by that draft.
+    const h = setup({ "main.tex": "\\input{a}", "a.tex": "Old." });
+    const chapter = await h.open("a.tex");
+    chapter.change("New.", chapter.getSnapshot().editVersion);
+    h.disk.set("a.tex", "Theirs.");
+    expect((await prepareLatexDocument(target, h.options)).ok).toBe(false);
+    expect(h.disk.get("a.tex")).toBe("Theirs.");
+    expect(h.writes).toEqual([]);
+    chapter.release();
+  });
+
   it("refuses an unfinished field in a separately opened included chapter", async () => {
     const h = setup({ "main.tex": "\\input{chapter}", "chapter.tex": "old" });
     h.inputs.register({
