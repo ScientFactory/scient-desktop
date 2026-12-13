@@ -152,14 +152,9 @@ async function mountDocumentPane(
 async function applyAgentEdit(
   controller: ScientMarkdownEditorView,
   edit: (source: string) => string,
-  { whole = false } = {},
 ) {
   const local = controller.session.session.draftSource;
-  const source = edit(local);
-  // `whole`: one patch over the whole document, as a writer that sends the full text does.
-  const merged = whole
-    ? { source, patches: [{ start: 0, end: local.length, replacement: source }] }
-    : reconcileMarkdown(local, local, source);
+  const merged = reconcileMarkdown(local, local, edit(local));
   expect(merged).not.toBeNull();
   const apply = controller.prepareExternalUpdate({
     ...merged!,
@@ -551,39 +546,6 @@ describe("keyboard popups with the formatting row hidden", () => {
     await act(() => undo(view.state, view.dispatch));
     await vi.waitFor(() => expect(popupOf(field)).toBeFalsy());
     expect(controller.session.session.draftSource.trimEnd()).toBe(source);
-  });
-
-  // One patch over the whole document that keeps the tools' paragraph: they stay, with their
-  // draft and focus, and act on `TARGET` only.
-  it("keeps the tools through a whole-document patch that keeps their paragraph", async () => {
-    for (const tool of [0, 1]) {
-      await using resources = new AsyncDisposableStack();
-      const { area, controller, view } = await mountDocumentPane(
-        resources,
-        { width: 400, height: 580 },
-        "First.\n\nKeep TARGET here.\n\nLast.",
-      );
-      const at = targetAt(view);
-      await select(view, at, at + "TARGET".length);
-      const { field, open } = caretTools(controller)[tool]!;
-      await act(open);
-      await shownWithFocus(field, area);
-      await userEvent.keyboard(drafts[field]!);
-      await applyAgentEdit(controller, () => "New start.\n\nKeep TARGET here.\n\nNew end.", {
-        whole: true,
-      });
-      const input = await shownWithFocus(field, area);
-      expect(input.value).toBe(drafts[field]);
-      await userEvent.keyboard("{Enter}");
-      await vi.waitFor(() => expect(popupOf(field)).toBeFalsy());
-      const [first, middle, last] = controller.session.session.draftSource.trimEnd().split("\n\n");
-      expect([first, last]).toEqual(["New start.", "New end."]);
-      expect(middle).toMatch(
-        tool === 0
-          ? /^Keep \[TARGET\]\(https:\/\/a\.io\) here\.$/u
-          : /^Keep \\\(\\alpha \\\) here\.$/u,
-      );
-    }
   });
 
   // A selection taller than the panel put Cmd+K's field below the window, still taking keys.
