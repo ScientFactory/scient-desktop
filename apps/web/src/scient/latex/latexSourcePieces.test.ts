@@ -193,6 +193,35 @@ See \cref{sec:a} and \todo{x}.`);
     expect(keeps(marks, String.raw`A\footnotemark[3] Bee\footnotemark[4] C`)).toBe(true);
   });
 
+  it("saves edits on both sides of a note in one change, and never moves the note", () => {
+    /** Replaces the paragraph's text runs, in order, keeping every other node. */
+    const retype = (body: string, texts: readonly string[]) => {
+      const original = document(body);
+      const projection = projectLatexVisualDocument(original);
+      const content = structuredClone(projection.content);
+      const nodes = content.content![0]!.content!;
+      let at = 0;
+      for (const node of nodes) if (node.type === "text") node.text = texts[at++]!;
+      return applyLatexVisualDocumentChange(original, projection, content)?.source ?? null;
+    };
+    // The review's probe: ZA and BY in one snapshot.
+    expect(retype(String.raw`A\marginpar{R} B`, ["ZA", " BY"])).toBe(
+      document(String.raw`ZA\marginpar{R} BY`),
+    );
+    expect(retype(String.raw`A\footnotemark[3] B\footnotetext[3]{N} C`, ["ZA", " B", " CY"])).toBe(
+      document(String.raw`ZA\footnotemark[3] B\footnotetext[3]{N} CY`),
+    );
+    // Notes that change places are still refused.
+    const original = document(String.raw`A\marginpar{R} B\marginpar{S} C`);
+    const projection = projectLatexVisualDocument(original);
+    const content = structuredClone(projection.content);
+    const nodes = content.content![0]!.content!;
+    const notes = nodes.flatMap((node, index) => (node.type === "text" ? [] : [index]));
+    [nodes[notes[0]!], nodes[notes[1]!]] = [nodes[notes[1]!]!, nodes[notes[0]!]!];
+    nodes[0]!.text = "ZA";
+    expect(applyLatexVisualDocumentChange(original, projection, content)).toBeNull();
+  });
+
   it("never takes the second slash of a line break for a piece", () => {
     // The review's probe: \\data is a line break, then text; it is no copy of \data.
     const original = document(

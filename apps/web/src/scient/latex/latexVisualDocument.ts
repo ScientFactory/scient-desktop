@@ -11898,7 +11898,8 @@ function keepsLockedSpans(
 /**
  * Whether an edit keeps every locked atom where it was: each lies in the unchanged start
  * or end of the changed blocks' inline content, read as one sequence across block
- * breaks. A moved, retyped, reformatted or deleted atom changes its position or key.
+ * breaks, or between edits that leave it common to both in order. A moved, retyped,
+ * reformatted or deleted atom changes its position or key.
  */
 function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONContent[]): boolean {
   // Note marks, separate note texts and margin notes keep their order and place too.
@@ -11930,10 +11931,29 @@ function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONC
     beforeKeys.at(-1 - suffix) === afterKeys.at(-1 - suffix)
   )
     suffix++;
-  return (
-    !before.slice(prefix, before.length - suffix).some(held) &&
-    !after.slice(prefix, after.length - suffix).some(held)
-  );
+  const changedBefore = before.slice(prefix, before.length - suffix);
+  const changedAfter = after.slice(prefix, after.length - suffix);
+  if (!changedBefore.some(held) && !changedAfter.some(held)) return true;
+  // Separate edits on both sides of one: every held unit is common to both, in order.
+  const was = beforeKeys.slice(prefix, before.length - suffix);
+  const now = afterKeys.slice(prefix, after.length - suffix);
+  if (was.length * now.length > 250_000) return false;
+  const lengths = Array.from({ length: was.length + 1 }, () => new Uint32Array(now.length + 1));
+  for (let i = was.length - 1; i >= 0; i--)
+    for (let j = now.length - 1; j >= 0; j--)
+      lengths[i]![j] =
+        was[i] === now[j]
+          ? lengths[i + 1]![j + 1]! + 1
+          : Math.max(lengths[i + 1]![j]!, lengths[i]![j + 1]!);
+  for (let i = 0, j = 0; i < was.length || j < now.length;) {
+    if (i < was.length && j < now.length && was[i] === now[j]) {
+      i++;
+      j++;
+    } else if (j >= now.length || (i < was.length && lengths[i + 1]![j]! >= lengths[i]![j + 1]!)) {
+      if (held(changedBefore[i++]!)) return false;
+    } else if (held(changedAfter[j++]!)) return false;
+  }
+  return true;
 }
 
 /**
