@@ -17,7 +17,9 @@ import * as Schema from "effect/Schema";
 
 // SCIENT-FORK: the service's Node must satisfy the server package's engines range.
 import serverPackageJson from "../../package.json" with { type: "json" };
+import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
@@ -31,7 +33,7 @@ import {
   launcherOwnsVersionsDir,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
-  PinnedRuntimeInstallError,
+  type PinnedRuntimePreflightBlockedError,
 } from "./pinnedRuntime.ts";
 import {
   SERVICE_LAUNCHER_FILE,
@@ -817,7 +819,8 @@ export type BootServiceError =
   | BootServiceUpdatePendingError
   | BootServiceDowngradeRefusedError
   // SCIENT-FORK: a desktop-app CLI found no Node.js to run the service with.
-  | BootServiceNodeUnavailableError;
+  | BootServiceNodeUnavailableError
+  | PinnedRuntimePreflightBlockedError;
 
 export interface BootServiceStatus {
   readonly supported: boolean;
@@ -908,6 +911,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         };
   const host = input.host ?? { execPath: hostExecPath, electronVersion: process.versions.electron };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion);
+  const { dbPath } = yield* ServerConfig.deriveServerPaths(input.baseDir, undefined);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const isInside = (parent: string, child: string) => {
@@ -1463,34 +1467,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       path,
       runner,
       validate: (runtime) =>
-        runner
-          .run({
-            command: nodePath,
-            args: [runtime.entryPath, "--version"],
-            timeout: Duration.seconds(30),
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new PinnedRuntimeInstallError({
-                  step: "verifying the pinned t3 runtime",
-                  cause,
-                }),
-            ),
-            Effect.flatMap((result) => {
-              const reportedVersion = /\bv(\S+)\s*$/.exec(result.stdout)?.[1];
-              return result.code === 0 && reportedVersion === input.cliVersion
-                ? Effect.void
-                : Effect.fail(
-                    new PinnedRuntimeInstallError({
-                      step: "verifying the pinned t3 runtime",
-                      exitCode: Number(result.code),
-                      stdoutLength: result.stdout.length,
-                      stderrLength: result.stderr.length,
-                    }),
-                  );
-            }),
-          ),
+        runStagedServicePreflight({
+          runner,
+          runtime,
+          nodePath,
+          targetVersion: input.cliVersion,
+          databasePath: dbPath,
+        }),
     }).pipe(
       Effect.mapError((error) =>
         error._tag === "PinnedRuntimeInstallError"
@@ -1501,7 +1484,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               stderrLength: error.stderrLength,
               cause: error,
             })
-          : new BootServiceInstallError({ cause: error }),
+          : error,
       ),
     );
     const launcherSource = yield* fs

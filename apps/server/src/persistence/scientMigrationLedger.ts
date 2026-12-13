@@ -1,7 +1,3 @@
-import * as Migrator from "effect/sql/Migrator";
-import * as Effect from "effect/Effect";
-import * as SqlClient from "effect/sql/SqlClient";
-
 /** Why this build must refuse a recorded ledger, or undefined when it can run. Rejects
  * incompatible shipped names, ordering, and missing steps; tolerates intentionally retired ids.
  * The service preflight runs the same check on the history it reads. */
@@ -56,22 +52,3 @@ export function scientMigrationLedgerProblem(
   }
   return undefined;
 }
-
-export const validateScientMigrationLedger = Effect.fn("validateLedger")(function* (
-  migrationEntries: ReadonlyArray<readonly [number, string]>,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const tables = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
-  `;
-  if (tables.length === 0) return; // Fresh database: nothing recorded yet.
-  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-    SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
-  `;
-  const problem = scientMigrationLedgerProblem(
-    rows.map((row) => ({ id: row.migration_id, name: row.name })),
-    migrationEntries,
-  );
-  if (problem === undefined) return;
-  return yield* new Migrator.MigrationError({ kind: "BadState", message: problem });
-});

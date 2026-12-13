@@ -14759,18 +14759,6 @@
   "9864e63ca4ff358a": "Close composer",
   "29fb3b6df867952f": "Comment",
   "3b15f9504d621ef8": "The review could not be submitted",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " approved"
-  ],
   "ea920c951eb5d3d8": "Resolve conflicts",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -21838,7 +21826,6 @@
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
   "3945df5ce3096fc9": ["Sign out of ", ["server"]],
   "ca1bdac0c5379462": ["Check ", ["server"], " again"],
-  "4f9386d0bebc066a": ["More for ", ["server"]],
   "68175de4e6df4d1d": ["Remove ", ["server"], "?"],
   "dc58470bd286fa15": ["Turn ", ["server"], " back on for agents in Scient"],
   "ed16b7112186fcee": "Found in your agents",
@@ -21869,13 +21856,10 @@
   "e0f1789c4964d62c": "Address or command",
   "27e7ad8e58037a82": "The MCP gateway is off, so you can't sign in here.",
   "19eb5d33bba23381": "The MCP gateway is off, so agents don't use these sign-ins.",
-  "412211be51fc42c1": "The MCP gateway is off. Turn it on in Labs to use sign-ins here.",
-  "96a93da2b0cbb58c": "Open Labs",
   "1513719fec2eab1c": "Signed in",
   "09699211838572a5": "Needs sign-in",
   "4cfc9c05b5b568d7": "Other servers",
   "ce3e67b64d87bb9c": "Signing out…",
-  "ad35e43764feb2bd": "Agents stop getting it from Scient, and Scient signs out of it.",
   "71cc9b919808a205": "Agents stop getting it from Scient.",
   "6e033e6754f40bdd": "Turn on",
   "efd7fbea2c099611": "Servers your agents load from their own configs. Add one to Scient and every agent gets it, with one sign-in kept by Scient. The agent's own config stays as it is.",
@@ -36783,5 +36767,22 @@
   "fadae63d02b89470": "Paper downloads",
   "fdeb8debb460d4f9": ["An agent needs access to ", ["site"]],
   "fee8544263caa20a": ["Removed ", ["count"], " of ", ["total"], " copies of ", ["name"]],
-  "ff20ee2f57de4955": [["sites"], " asked Scient to slow down"]
+  "ff20ee2f57de4955": [["sites"], " asked Scient to slow down"],
+  "f398801cdffd7c63": "You approved",
+  "7a05b13179a956f4": "Without write access, your approval is visible but doesn't count toward required reviews.",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP server needs attention"],
+        "other": [["count"], " MCP servers need attention"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": [["provider"], " needs a sign-in"],
+  "30a9a76e5bc07697": ["Failed to start in ", ["provider"]],
+  "86339a80a4d50672": ["Remove ", ["server"], " from Scient"],
+  "4bdc02176bd7b1f4": "Agents in Scient will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+  "0e455940ce415bdc": "Scient signs out unless another configuration uses this sign-in."
 }

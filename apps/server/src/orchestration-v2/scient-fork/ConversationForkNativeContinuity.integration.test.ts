@@ -525,7 +525,7 @@ it.live("retained native continuity preserves the frozen prefix: native-failure"
         const repeated = yield* forkConversation(forkCommand);
         assert.equal(repeated.sequence, receipt.sequence);
         assert.lengthOf((yield* orchestrator.getThreadProjection(targetId)).contextTransfers, 1);
-      }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped, Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
   ),
 );
@@ -605,8 +605,8 @@ it.live(
               threadId: sourceId,
             });
             return { command, receipt };
-          }).pipe(Effect.provide(beforeLayer)),
-        );
+          }),
+        ).pipe(Effect.provide(beforeLayer));
 
         const after = {
           ...decoded,
@@ -664,8 +664,8 @@ it.live(
             assert.equal(target.contextTransfers[0]?.resolution?.strategy, "native_fork");
             assert.lengthOf(target.contextHandoffs, 0);
             assert.lengthOf(target.providerThreads, 1);
-          }).pipe(Effect.provide(afterLayer)),
-        );
+          }),
+        ).pipe(Effect.provide(afterLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
     ),
 );
@@ -979,7 +979,11 @@ it.live(
           const replayState = yield* Ref.get(driver.state);
           assert.isNull(replayState.failure);
           assert.equal(replayState.cursor, driverTranscript.entries.length);
-        }).pipe(Effect.ensuring(Effect.sync(() => gate.releaseAll())), Effect.provide(layer));
+        }).pipe(
+          Effect.ensuring(Effect.sync(() => gate.releaseAll())),
+          Effect.scoped,
+          Effect.provide(layer),
+        );
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
 );

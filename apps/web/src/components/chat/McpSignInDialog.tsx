@@ -32,17 +32,18 @@ type SignIn =
  * address it lands on, which is often a localhost page on another machine. Callers decide who
  * signs in, the agent or T3.
  */
-export function useMcpSignInDialog(options: {
-  readonly server: string;
-  readonly start: () => Promise<McpSignInStep<string | null>>;
-  readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
-  /**
-   * SCIENT-FORK: a browser on the agent's computer reaches its callback page itself, so the
-   * sign-in finishes when the agent reports it; pasting stays for other setups.
-   */
-  readonly awaitBrowser?: (() => Promise<McpSignInStep<unknown>>) | undefined;
-}) {
-  const { server } = options;
+export function useMcpSignInDialog(
+  options: {
+    readonly server: string;
+    readonly start: () => Promise<McpSignInStep<string | null>>;
+    readonly complete: (callbackUrl: string) => Promise<McpSignInStep<unknown>>;
+    /**
+     * SCIENT-FORK: a browser on the agent's computer reaches its callback page itself, so the
+     * sign-in finishes when the agent reports it; pasting stays for other setups.
+     */
+    readonly awaitBrowser?: (() => Promise<McpSignInStep<unknown>>) | undefined;
+  } | null,
+) {
   const gt = useGT();
   const formId = useId();
   const { copyToClipboard, isCopied } = useCopyToClipboard();
@@ -52,54 +53,60 @@ export function useMcpSignInDialog(options: {
   const attempt = useRef(0);
   // SCIENT-FORK: the attempt already waiting for the agent's report; see awaitBrowser.
   const awaiting = useRef(-1);
+  // A second thread may report the same failure while the browser is open.
+  const [active, setActive] = useState<typeof options>(null);
 
   const close = () => {
     attempt.current += 1;
     setSignIn(null);
+    setActive(null);
   };
-  const done = () => {
+  const done = (server: string) => {
     close();
     toastManager.add({ type: "success", title: gt`Signed in to ${{ server }}` });
   };
   const begin = async () => {
+    const flow = active ?? options;
+    if (!flow) return;
     const current = ++attempt.current;
+    setActive(flow);
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
-    const result = await options.start();
+    const result = await flow.start();
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url: null, message: result.message });
     } else if (result.value === null) {
-      done();
+      done(flow.server);
     } else {
       setSignIn({ phase: "ready", url: result.value });
     }
   };
   const finish = async (url: string) => {
-    if (callbackUrl.trim().length === 0) return;
+    if (!active || callbackUrl.trim().length === 0) return;
     const current = attempt.current;
     setSignIn({ phase: "finishing", url });
-    const result = await options.complete(callbackUrl.trim());
+    const result = await active.complete(callbackUrl.trim());
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url, message: result.message });
     } else {
-      done();
+      done(active.server);
     }
   };
   // SCIENT-FORK:START — see the awaitBrowser option.
   const awaitBrowser = async () => {
     const current = attempt.current;
-    if (options.awaitBrowser === undefined || awaiting.current === current) return;
+    if (active?.awaitBrowser === undefined || awaiting.current === current) return;
     awaiting.current = current;
-    const result = await options.awaitBrowser();
+    const result = await active.awaitBrowser();
     if (current !== attempt.current || !result.ok) return;
-    done();
+    done(active.server);
   };
   // SCIENT-FORK:END
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
 
-  const dialog = (
+  const dialog = active && (
     <Dialog
       open={signIn !== null}
       onOpenChange={(open) => {
@@ -108,7 +115,7 @@ export function useMcpSignInDialog(options: {
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{gt`Sign in to ${{ server }}`}</DialogTitle>
+          <DialogTitle>{gt`Sign in to ${{ server: active.server }}`}</DialogTitle>
           <DialogDescription>
             <T>
               Approve access in your browser. It then opens a page that may not load: copy that

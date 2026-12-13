@@ -27,8 +27,9 @@ export function useHasSecretProvidersEnvironment() {
 }
 
 /**
- * Any environment with the Labs MCP gateway on; gates the Tools page, nav and search.
- * @public SCIENT-FORK: upstream's settings nav imports it; Scient's nav has no Tools page.
+ * Decision A in UPSTREAM.md keeps Tools out of navigation and search while the gateway
+ * is off. A startup warning can still open the page directly.
+ * @public SCIENT-FORK: Scient uses this hook only for settings search.
  */
 export function useHasMcpGatewayEnvironment() {
   const { environments } = useEnvironments();

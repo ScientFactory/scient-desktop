@@ -57,7 +57,7 @@ it.live.each(
       assert.equal(oldOwner === null, startup);
       const prefixEvents: Array<ProviderAdapterV2Event> = [];
       const prefix = oldOwner
-        ? yield* (yield* oldOwner.subscribeEvents!).events.pipe(
+        ? yield* (yield* oldOwner.subscribeEvents!()).events.pipe(
             Stream.tap((event) =>
               Effect.sync(() => {
                 prefixEvents.push(event);

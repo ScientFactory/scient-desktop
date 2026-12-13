@@ -16,13 +16,6 @@
     "%). Scient restarts when the download is done."
   ],
   "3805a962e42f625b": ["Installing ", ["version"], ". Scient restarts when it is done."],
-  "bf2b26aeee1552f1": [
-    "Version ",
-    ["version"],
-    " started correctly on this computer. Download it and install it to go back."
-  ],
-  "518893f91e445430": ["Download ", ["version"]],
-  "60372d4553a730fd": "Get a different version from the releases page.",
   "c53bda742e62e95f": "Open releases",
   "a6971a3309e3a4da": "Your organization's managed policy stopped Scient from starting. Send the details below to your IT administrator.",
   "35a56e9d556a56de": "Scient could not start",
@@ -219,5 +212,23 @@
   "3dc72d36f773ee32": "Leave",
   "21da1557b49dac2b": "Stay",
   "91e43e48467582a4": "Leave this page?",
-  "024cc23f99870bbd": "Changes you made may not be saved."
+  "024cc23f99870bbd": "Changes you made may not be saved.",
+  "a296e790f9a214aa": ["Switch to ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Switching will close ",
+    ["runningApp"],
+    ". Commands in local terminals will stop, and running agents may be interrupted."
+  ],
+  "ca6445ddae9080f7": ["Switch to ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["Can't switch to ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Check that the app is still installed and you have permission to open it.",
+  "bc6141a0927f0417": [
+    ["runningApp"],
+    " will close after this message. Open ",
+    ["requestedApp"],
+    " yourself to continue."
+  ],
+  "542df728e6d87def": "Check the releases page for updates.",
+  "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
+  "6c3f08d4b41e1e24": "This version of Scient does not support the database’s migration history. Use the build that last wrote to the database or install a compatible update."
 }

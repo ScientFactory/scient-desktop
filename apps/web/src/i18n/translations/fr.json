@@ -13276,17 +13276,6 @@
   "9864e63ca4ff358a": "Fermer la zone de saisie",
   "29fb3b6df867952f": "Commentaire",
   "3b15f9504d621ef8": "Impossible de soumettre la revue",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Demande de modification approuvée",
-        "mr": "Merge request approuvée",
-        "other": "Pull request approuvée"
-      }
-    ]
-  ],
   "ea920c951eb5d3d8": "Résoudre les conflits",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -19102,7 +19091,6 @@
   "e63d54d19bfab6c5": [["server"], " retiré"],
   "3945df5ce3096fc9": ["Se déconnecter de ", ["server"]],
   "ca1bdac0c5379462": ["Revérifier ", ["server"]],
-  "4f9386d0bebc066a": ["Plus d’options pour ", ["server"]],
   "68175de4e6df4d1d": ["Retirer ", ["server"], " ?"],
   "dc58470bd286fa15": ["Réactiver ", ["server"], " pour les agents dans Scient"],
   "ed16b7112186fcee": "Trouvés dans vos agents",
@@ -19133,13 +19121,10 @@
   "e0f1789c4964d62c": "Adresse ou commande",
   "27e7ad8e58037a82": "La passerelle MCP est désactivée, vous ne pouvez donc pas vous connecter ici.",
   "19eb5d33bba23381": "La passerelle MCP est désactivée, les agents n'utilisent donc pas ces connexions.",
-  "412211be51fc42c1": "La passerelle MCP est désactivée. Activez-la dans Labs pour utiliser les connexions ici.",
-  "96a93da2b0cbb58c": "Ouvrir Labs",
   "1513719fec2eab1c": "Connecté",
   "09699211838572a5": "Connexion requise",
   "4cfc9c05b5b568d7": "Autres serveurs",
   "ce3e67b64d87bb9c": "Déconnexion…",
-  "ad35e43764feb2bd": "Les agents ne le reçoivent plus de Scient, et Scient s’y déconnecte.",
   "71cc9b919808a205": "Les agents ne le reçoivent plus de Scient.",
   "6e033e6754f40bdd": "Activer",
   "efd7fbea2c099611": "Serveurs que vos agents chargent depuis leur propre configuration. Ajoutez-en un à Scient et chaque agent le reçoit, avec une seule connexion conservée par Scient. La configuration propre de l’agent reste inchangée.",
@@ -32566,5 +32551,22 @@
   "fadae63d02b89470": "Téléchargements d’articles",
   "fdeb8debb460d4f9": ["Un agent a besoin d’accéder à ", ["site"]],
   "fee8544263caa20a": [["count"], " copies de ", ["name"], " sur ", ["total"], " supprimées"],
-  "ff20ee2f57de4955": [["sites"], " ont demandé à Scient de ralentir"]
+  "ff20ee2f57de4955": [["sites"], " ont demandé à Scient de ralentir"],
+  "f398801cdffd7c63": "Vous avez approuvé",
+  "7a05b13179a956f4": "Sans accès en écriture, votre approbation est visible mais ne compte pas pour les revues requises.",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serveur MCP requiert votre attention"],
+        "other": [["count"], " serveurs MCP requièrent votre attention"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": ["Connexion requise pour ", ["provider"]],
+  "30a9a76e5bc07697": ["Échec du démarrage dans ", ["provider"]],
+  "86339a80a4d50672": ["Retirer ", ["server"], " de Scient"],
+  "4bdc02176bd7b1f4": "Les agents de Scient ne chargeront plus ce serveur. La configuration d’origine est conservée. Vous pouvez le réactiver dans « Trouvés dans vos agents ».",
+  "0e455940ce415bdc": "Scient vous déconnecte sauf si une autre configuration utilise cette connexion."
 }

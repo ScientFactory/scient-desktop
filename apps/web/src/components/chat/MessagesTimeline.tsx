@@ -545,6 +545,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onPositionedThreadKeyChange,
   // SCIENT-FORK:END
   onFooterGrow,
+  syncing = false,
   hideEmptyPlaceholder = false,
   // SCIENT-FORK:START — the restore waits while older history loads.
   positionHistoryLoading = false,
@@ -1041,13 +1042,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // SCIENT-FORK:END
   const restoringAlwaysRender =
     restoringThreadPosition && restoreRowIndex >= 0 ? { indices: [restoreRowIndex] } : undefined;
-  const showsEmptyState =
+  const empty =
     rows.length === 0 &&
     unmatchedPendingApprovals.length === 0 &&
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
     footer === null;
+  // The Scient viewport restores reading position separately. Keep the measured list
+  // across cold switches, with no rows from the previous thread.
+  const [listMounted, setListMounted] = useState(!empty);
+  const loading = empty && syncing && hideEmptyPlaceholder;
+  const showsEmptyState = empty && !(loading && listMounted);
+  if (listMounted === showsEmptyState) setListMounted(!showsEmptyState);
   const viewportRef = useRef<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lends the read-aloud player a way back to a reply that virtualization unmounted.
@@ -2285,6 +2292,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ref={attachTimelineViewportElement}
               className="relative h-full min-h-0"
               data-assistant-citation-viewport="true"
+              data-timeline-loading={loading ? "true" : undefined}
               // Scopes the find ::highlight rules in index.css to a timeline that is searching.
               data-thread-find-highlights={findActive ? "" : undefined}
               // SCIENT-FORK:START — Legend coalesces public scroll callbacks into a later frame.

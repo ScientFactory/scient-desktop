@@ -13335,14 +13335,6 @@
   "9864e63ca4ff358a": "Cerrar el cuadro de mensaje",
   "29fb3b6df867952f": "Comentario",
   "3b15f9504d621ef8": "No se pudo enviar la revisión",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      { "cr": "Solicitud de cambios", "mr": "Merge request", "other": "Pull request" }
-    ],
-    " aprobada"
-  ],
   "ea920c951eb5d3d8": "Resolver conflictos",
   "d5c847f276c0b2f0": [
     ["label"],
@@ -19085,7 +19077,6 @@
   "e63d54d19bfab6c5": [["server"], " quitado"],
   "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
   "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
-  "4f9386d0bebc066a": ["Más opciones de ", ["server"]],
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
   "dc58470bd286fa15": ["Volver a activar ", ["server"], " para los agentes en Scient"],
   "ed16b7112186fcee": "Encontrados en tus agentes",
@@ -19116,13 +19107,10 @@
   "e0f1789c4964d62c": "Dirección o comando",
   "27e7ad8e58037a82": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
   "19eb5d33bba23381": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
-  "412211be51fc42c1": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
-  "96a93da2b0cbb58c": "Abrir Experimentos",
   "1513719fec2eab1c": "Con sesión iniciada",
   "09699211838572a5": "Requiere inicio de sesión",
   "4cfc9c05b5b568d7": "Otros servidores",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "ad35e43764feb2bd": "Los agentes dejan de recibirlo de Scient, y Scient cierra su sesión en él.",
   "71cc9b919808a205": "Los agentes dejan de recibirlo de Scient.",
   "6e033e6754f40bdd": "Activar",
   "efd7fbea2c099611": "Servidores que tus agentes cargan desde su propia configuración. Añade uno a Scient y todos los agentes lo reciben, con un único inicio de sesión que guarda Scient. La configuración propia del agente no cambia.",
@@ -32379,5 +32367,22 @@
   "fadae63d02b89470": "Descargas de artículos",
   "fdeb8debb460d4f9": ["Un agente necesita acceso a ", ["site"]],
   "fee8544263caa20a": ["Se eliminaron ", ["count"], " de ", ["total"], " copias de ", ["name"]],
-  "ff20ee2f57de4955": [["sites"], " han pedido a Scient que reduzca el ritmo"]
+  "ff20ee2f57de4955": [["sites"], " han pedido a Scient que reduzca el ritmo"],
+  "f398801cdffd7c63": "Aprobaste",
+  "7a05b13179a956f4": "Sin acceso de escritura, tu aprobación es visible, pero no cuenta para las revisiones requeridas.",
+  "88159ef0732ea254": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor MCP requiere atención"],
+        "other": [["count"], " servidores MCP requieren atención"]
+      }
+    ]
+  ],
+  "7acaee18e3a7470e": [["provider"], " requiere iniciar sesión"],
+  "30a9a76e5bc07697": ["No se pudo iniciar en ", ["provider"]],
+  "86339a80a4d50672": ["Quitar ", ["server"], " de Scient"],
+  "4bdc02176bd7b1f4": "Los agentes de Scient dejarán de cargar este servidor. Se conserva la configuración original. Puedes volver a activarlo en «Encontrados en tus agentes».",
+  "0e455940ce415bdc": "Scient cierra la sesión a menos que otra configuración la use."
 }

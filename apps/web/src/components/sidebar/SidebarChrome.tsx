@@ -7,7 +7,6 @@ import {
   // SCIENT-FORK:END
   EllipsisVerticalIcon,
   ImportIcon,
-  SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -25,6 +24,8 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+// SCIENT-FORK: the footer and the optional icon rail show the same startup warning.
+import { SidebarSettingsIcon } from "../../scient/sidebar/SidebarSettingsIcon";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 // SCIENT-FORK:START — the environment checks moved with the utility actions.
 import { cn } from "../../lib/utils";
@@ -360,7 +361,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               secondary
             />
             <SidebarUtilityItem
-              icon={<SettingsIcon />}
+              icon={<SidebarSettingsIcon />}
               label={gt`Settings`}
               onClick={handleSettingsClick}
             />

@@ -28,7 +28,6 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -69,6 +68,7 @@ import {
   IdAllocatorV2,
   layer as idAllocatorLayer,
 } from "@t3tools/provider-core/server/IdAllocator";
+import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { ProjectStoreV2 } from "./ProjectStore.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
@@ -470,27 +470,8 @@ const runConjunction = () =>
           createdBy: "user",
           creationSource: "web",
         });
-        const waitFor = Effect.fnUntraced(function* (
-          predicate: (projection: OrchestrationV2ThreadProjection) => boolean,
-        ) {
-          const cursor = yield* orchestrator.getThreadEventSequence(threadId);
-          const pull = yield* Stream.toPull(
-            orchestrator.streamStoredEventsFrom({
-              threadId,
-              afterSequence: cursor,
-            }),
-          );
-          const found = yield* Stream.concat(
-            Stream.fromEffect(orchestrator.getThreadProjection(threadId)),
-            Stream.fromPull(Effect.succeed(pull)).pipe(
-              Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
-            ),
-          ).pipe(Stream.filter(predicate), Stream.runHead, Effect.timeout("15 seconds"));
-          assert.isTrue(Option.isSome(found));
-          if (Option.isNone(found))
-            return yield* Effect.die("Canonical native state did not converge");
-          return found.value;
-        });
+        const waitFor = (predicate: (projection: OrchestrationV2ThreadProjection) => boolean) =>
+          awaitThreadProjection(threadId, predicate).pipe(Effect.timeout("15 seconds"));
         const finish = Effect.fnUntraced(function* (turnId: string, ordinal: number) {
           yield* Queue.offer(
             peerInput,

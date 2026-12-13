@@ -1,3 +1,4 @@
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as PlatformError from "effect/PlatformError";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
@@ -139,6 +140,7 @@ import { layerWsRpc, WS_RPC_SERVER_OPTIONS } from "./ws.ts";
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcDependencies = Layer.mergeAll(
+  McpProviderSessions.layer,
   layerScientRpcUnusedDependencies,
   Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
   Layer.mock(DocumentText.DocumentText)({}),
