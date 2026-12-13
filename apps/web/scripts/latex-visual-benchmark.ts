@@ -73,9 +73,22 @@ function instrument() {
     events: { name: string; start: number; duration: number; interaction: number }[];
     scrolls: { t: number; kind: string; delta: number; caret: boolean; stack: string }[];
     harness: boolean;
+    keyFrames: { t: number; ms: number }[];
   };
-  const bench: Bench = { loaf: [], events: [], scrolls: [], harness: false };
+  const bench: Bench = { loaf: [], events: [], scrolls: [], harness: false, keyFrames: [] };
   Object.assign(window, { __bench: bench });
+  // Key to the second frame after it: what a person waits before the next key
+  // can paint, including work deferred to just after the first paint.
+  document.addEventListener(
+    "keydown",
+    () => {
+      const t = performance.now();
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => bench.keyFrames.push({ t, ms: performance.now() - t })),
+      );
+    },
+    { capture: true },
+  );
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries() as (PerformanceEntry & {
       blockingDuration: number;
@@ -636,6 +649,17 @@ async function interactions(page: Page, from: number, keys: number) {
         p95Ms: at(0.95),
         maxMs: at(1),
         over32: slow.filter((d) => d > 32).length,
+        keyToSecondFrameMs: (() => {
+          const frames = (
+            window as unknown as { __bench: { keyFrames: { t: number; ms: number }[] } }
+          ).__bench.keyFrames
+            .filter((frame) => frame.t >= start)
+            .map((frame) => frame.ms)
+            .toSorted((a, b) => a - b);
+          const pick = (p: number) =>
+            Math.round(frames[Math.min(frames.length - 1, Math.floor(p * frames.length))] ?? 0);
+          return { p50: pick(0.5), p90: pick(0.9), max: pick(1) };
+        })(),
       };
     },
     [from, keys] as const,
