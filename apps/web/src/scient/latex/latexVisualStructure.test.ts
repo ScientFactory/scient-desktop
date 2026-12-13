@@ -879,13 +879,20 @@ describe("list item splits", () => {
   };
 
   it("refuses a split that would move the item's comment outside the list", () => {
-    for (const body of [
-      "\\begin{itemize}\n\\item Alpha\n\\item Beta % keep\n\\item Gamma\n\\end{itemize}",
-      "\\begin{enumerate}\n\\item[X] Beta\n% \\item Hidden\n\\end{enumerate}",
-    ])
-      bothEndings(body, (body) => {
-        expect(edit(document(body), split("Beta", 2)), body).toBeNull();
-      });
+    const body = "\\begin{enumerate}\n\\item[X] Beta\n% \\item Hidden\n\\end{enumerate}";
+    bothEndings(body, (body) => {
+      expect(edit(document(body), split("Beta", 2)), body).toBeNull();
+    });
+  });
+
+  it("splits an item at the caret and keeps a comment after its text once, on the last part", () => {
+    const body = "\\begin{itemize}\n\\item Alpha\n\\item Beta % keep\n\\item Gamma\n\\end{itemize}";
+    bothEndings(body, (body) => {
+      const eol = body.includes("\r\n") ? "\r\n" : "\n";
+      expect(edit(document(body), split("Beta", 2)), body).toBe(
+        document(body.replace("\\item Beta % keep", `\\item Be${eol}\\item ta % keep`)),
+      );
+    });
   });
 
   it("still splits an item without comments", () => {

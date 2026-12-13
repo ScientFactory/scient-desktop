@@ -4173,6 +4173,15 @@ function hasLatexComment(source: string): boolean {
   return source.includes("%") && latexCommentRanges(source).length > 0;
 }
 
+/** The one comment at the end of `source`, from its `%`; null for any other comment. */
+function latexTrailingComment(source: string): string | null {
+  const ranges = source.includes("%") ? latexCommentRanges(source) : [];
+  const last = ranges.at(-1);
+  return ranges.length === 1 && last && !source.slice(last.to).trim()
+    ? source.slice(last.from)
+    : null;
+}
+
 export function latexTableInlineContent(source: string): JSONContent[] | null {
   // The nested field drops comments when it writes its content back.
   if (hasLatexComment(source)) return null;
@@ -11727,6 +11736,8 @@ function serializeLosslessList(
   const splitValues = new Map<number, string>();
   // Items kept whole by Enter at their end.
   const keptWhole = new Set<number>();
+  // The parts of a split item before its last, which end with a line break, not the item's end.
+  const splitEarlier = new Set<number>();
   // An item belongs to a range by its offset and authored bytes: offsets count
   // from each list's start, so an item moved in from another list can share one.
   const owns = (item: JSONContent, range: LatexListItemSource) =>
@@ -11762,16 +11773,22 @@ function serializeLosslessList(
       keptWhole.add(descendants[0]!.index);
       continue;
     }
-    // A split cannot place the item's comments: refuse instead of moving them
-    // after the list.
-    if (hasLatexComment(meta.raw.slice(range.bodyFrom, range.bodyTo))) return null;
+    // A comment after the item's text stays once, after the last part; any other comment
+    // cannot be placed by a split, so it is refused rather than moved.
+    const block = range.blocks[0]!;
+    const trail = latexTrailingComment(block.source);
+    const commented = hasLatexComment(meta.raw.slice(range.bodyFrom, range.bodyTo));
+    if (commented && trail === null) return null;
     const split = splitParagraphSource(
-      range.blocks[0]!,
+      trail ? { ...block, source: block.source.slice(0, -trail.length) } : block,
       descendants.map(({ item }) => item.content![0]!),
     );
+    if (!split && commented) return null;
     if (split)
       descendants.forEach(({ index }, at) => {
-        splitValues.set(index, split[at]!);
+        const last = at === descendants.length - 1;
+        splitValues.set(index, split[at]! + (last ? (trail ?? "") : ""));
+        if (!last) splitEarlier.add(index);
       });
   }
   for (const [index, item] of (node.content ?? []).entries()) {
@@ -11840,19 +11857,43 @@ function serializeLosslessList(
         ? meta.raw.slice(range.from, range.bodyFrom)
         : authoredItemPrefix({}, meta.environment);
       if (opening === null) return null;
-      values.push(opening + split + meta.raw.slice(owner.bodyTo, owner.to));
+      // The item's end (its own-line comments and line break) follows its last part only;
+      // an earlier part ends with the line break and the indentation before the next item.
+      const end = meta.raw.slice(owner.bodyTo, owner.to);
+      const indent = end.slice(end.lastIndexOf("\n") + 1);
+      values.push(
+        opening +
+          split +
+          (!splitEarlier.has(index)
+            ? end
+            : end.includes("\n") && !indent.trim()
+              ? eol + indent
+              : eol),
+      );
       continue;
     }
     const children: string[] = [];
     const oldChildren = oldItems[oldIndex]?.content ?? [];
-    const usedChildren = new Set<number>();
+    // A paragraph unchanged in its own place keeps it, so another paragraph typed into the
+    // same text never takes its source.
+    const inPlace = new Set<number>(
+      (item.content ?? []).flatMap((child, at) =>
+        oldChildren[at] &&
+        latexVisualNodeSignature(oldChildren[at]) === latexVisualNodeSignature(child)
+          ? [at]
+          : [],
+      ),
+    );
+    const usedChildren = new Set<number>(inPlace);
     const bound: number[] = [];
     for (const [childIndex, child] of (item.content ?? []).entries()) {
-      let before = oldChildren.findIndex(
-        (old, at) =>
-          !usedChildren.has(at) &&
-          latexVisualNodeSignature(old) === latexVisualNodeSignature(child),
-      );
+      let before = inPlace.has(childIndex)
+        ? childIndex
+        : oldChildren.findIndex(
+            (old, at) =>
+              !usedChildren.has(at) &&
+              latexVisualNodeSignature(old) === latexVisualNodeSignature(child),
+          );
       if (
         before < 0 &&
         oldChildren.length === item.content?.length &&

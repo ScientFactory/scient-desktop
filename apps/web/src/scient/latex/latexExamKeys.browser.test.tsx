@@ -198,3 +198,39 @@ it("deletes a selected counter piece outside a list", async () => {
   await userEvent.keyboard("{Delete}");
   await vi.waitFor(() => expect(latest).toBe(original.replace("\\stepcounter{question}", "")));
 });
+
+it("types into its own paragraph when another paragraph of the item gets the same text", async () => {
+  await using stack = new AsyncDisposableStack();
+  const body = "\\question Alpha   Beta\n\nAlpha BetaZ\n\\question Gamma";
+  const editor = await mount(stack, exam(body));
+  select(editor, position(editor, "Beta"));
+  await userEvent.keyboard("Z");
+  await vi.waitFor(() => expect(latest).toBe(exam(body.replace("Beta\n", "BetaZ\n"))));
+});
+
+it.each([
+  [
+    "a comment on its own line",
+    "\\question AlphaBeta\n% KEEP\n\\question Gamma",
+    "\\question Alpha\n\\question Beta\n% KEEP\n\\question Gamma",
+  ],
+  [
+    "points and a comment on its own line",
+    "\\question[4] AlphaBeta\n% KEEP\n\\question Gamma",
+    "\\question[4] Alpha\n\\question Beta\n% KEEP\n\\question Gamma",
+  ],
+  [
+    "a comment after its text",
+    "\\question AlphaBeta% KEEP\n\\question Gamma",
+    "\\question Alpha\n\\question Beta% KEEP\n\\question Gamma",
+  ],
+])(
+  "splits a question with %s at the caret, keeping the comment once",
+  async (_case, body, split) => {
+    await using stack = new AsyncDisposableStack();
+    const editor = await mount(stack, exam(body));
+    select(editor, position(editor, "Beta", true));
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(latest).toBe(exam(split)));
+  },
+);
