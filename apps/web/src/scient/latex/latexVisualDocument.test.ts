@@ -660,7 +660,11 @@ Value & \\unsupported{x^2} \\\\
     expect(projection.blocks.map((block) => block.node.type)).toEqual([
       "latexRichPreview",
       "paragraph",
-      "latexRawBlock",
+      "latexScientific",
+    ]);
+    // The unknown environment opens as a container whose body is only the uncommented text.
+    expect(projection.blocks[2]!.node.content?.map((node) => node.content?.[0]?.text)).toEqual([
+      "keep",
     ]);
     const nodes = structuredClone(projection.content.content!);
     nodes[1] = paragraph("Changed");

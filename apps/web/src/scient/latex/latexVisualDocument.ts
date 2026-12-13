@@ -100,6 +100,12 @@ import {
   latexPreambleDefinedNames,
   readLatexSignature,
 } from "./latexCommandSignatures";
+import {
+  latexEnvironmentContainer,
+  latexEnvironmentContainerDefinitions,
+  latexEnvironmentContainerLayout,
+  latexProtectedSourceKept,
+} from "./latexEnvironmentContainers";
 import { latexListOptionsSource, parseLatexListOptions } from "./latexListOptions";
 import {
   latexPageLayoutOpening,
@@ -217,6 +223,7 @@ interface LatexVisualSetup {
   readonly declarations: ReturnType<typeof latexEnvironmentDeclarations>;
   readonly tableColumnTypes: ReturnType<typeof latexTableColumnTypes>;
   readonly algorithm2e: ReturnType<typeof latexAlgorithm2eOptions>;
+  readonly environmentDefinitions: ReturnType<typeof latexEnvironmentContainerDefinitions>;
   /** Names defined in the body that Visual never expands; set only while projecting. */
   readonly opaque?: LatexOpaqueNames;
 }
@@ -255,6 +262,7 @@ function visualSetup(source: string): LatexVisualSetup {
     declarations: latexEnvironmentDeclarations(input),
     tableColumnTypes: latexTableColumnTypes(input),
     algorithm2e: latexAlgorithm2eOptions(input),
+    environmentDefinitions: latexEnvironmentContainerDefinitions(input),
   };
   if (key !== undefined && key.length <= 131072) {
     visualSetups.set(input, { preamble: input, characters: key.length, setup });
@@ -4786,6 +4794,8 @@ function patchPageLayoutStructure(
   setup: LatexVisualSetup,
   rootSource: string | null,
 ): string | null {
+  if (next.attrs?.layout?.kind === "environment")
+    return patchEnvironmentContainer(raw, next, setup, rootSource);
   if (
     ["contentGroup", "fullWidthTitle", "macroHeading", "sourceColumns", "contentFloat"].includes(
       String(next.attrs?.layout?.kind),
@@ -5104,6 +5114,60 @@ function patchPageLayoutStructure(
         changed.source +
         `\\end{${replacement.environment}}`
     : raw.slice(0, from) + changed.source + raw.slice(to);
+}
+
+/** An environment with no rule of its own: protected wrapper lines around ordinary blocks. */
+function parseEnvironmentContainer(
+  source: string,
+  depth: number,
+  setup: LatexVisualSetup,
+): JSONContent | null {
+  if (depth >= 32) return null;
+  const range = latexEnvironmentContainer(source, setup.environmentDefinitions);
+  if (
+    !range ||
+    SCIENTIFIC_ENVIRONMENTS.has(range.environment) ||
+    setup.declarations.environments.has(range.environment)
+  )
+    return null;
+  const body = projectLatexVisualDocument(source.slice(range.from, range.to), depth + 1, setup);
+  // A body that opens only as source gains nothing from a container around it.
+  if (!body.blocks.some((block) => block.editable)) return null;
+  return {
+    type: "latexScientific",
+    attrs: {
+      environment: range.environment,
+      title: "",
+      raw: source,
+      layout: latexEnvironmentContainerLayout(range.environment),
+    },
+    content: body.content.content ?? [{ type: "paragraph" }],
+  };
+}
+
+/** Only the body changes; the opening and closing source are kept byte for byte. */
+function patchEnvironmentContainer(
+  raw: string,
+  next: JSONContent,
+  setup: LatexVisualSetup,
+  rootSource: string | null,
+): string | null {
+  const range = latexEnvironmentContainer(raw, setup.environmentDefinitions);
+  if (
+    !range ||
+    next.attrs?.environment !== range.environment ||
+    JSON.stringify(next.attrs.layout) !==
+      JSON.stringify(latexEnvironmentContainerLayout(range.environment))
+  )
+    return null;
+  const body = raw.slice(range.from, range.to);
+  const changed = applyLatexVisualDocumentChange(
+    body,
+    projectLatexVisualDocument(body, 0, setup),
+    { type: "doc", content: next.content ?? [] },
+    { rootSource, allowRootUpdates: false },
+  );
+  return changed ? raw.slice(0, range.from) + changed.source + raw.slice(range.to) : null;
 }
 
 function parseScientificStructure(
@@ -5645,9 +5709,14 @@ export function projectLatexVisualDocument(
         ? parseRichPreview(raw, source, blockSetup)
         : null;
     const preview = candidate?.attrs?.editable === true ? candidate : null;
+    const container =
+      classified === null && candidate === null && !dynamicSyntax
+        ? parseEnvironmentContainer(raw, depth, setup)
+        : null;
     const node = withSourceId(
       classified ??
-        preview ?? {
+        preview ??
+        container ?? {
           type: "latexRawBlock",
           attrs: {
             raw,
@@ -5674,7 +5743,7 @@ export function projectLatexVisualDocument(
       to,
       node,
       source: raw,
-      editable: classified !== null || preview?.attrs?.editable === true,
+      editable: classified !== null || preview?.attrs?.editable === true || container !== null,
     });
     cursor = rawEnd;
   }
@@ -10340,14 +10409,19 @@ function planLatexVisualDocumentChange(
     return null;
   // Body definitions change how later blocks read: revalidate the whole document.
   const definitions = previous.some((block) => isLatexBodyDefinition(block.node));
-  const retainedOpaque = [...protectedLatexSources(newChanged), ...lockedInlineSources(newChanged)];
-  for (const raw of [
-    ...protectedLatexSources(oldChanged.map((block) => block.node)),
-    ...lockedInlineSources(oldChanged.map((block) => block.node)),
-  ]) {
-    const at = retainedOpaque.indexOf(raw);
+  if (
+    !latexProtectedSourceKept(
+      oldChanged.map((block) => block.node),
+      newChanged,
+      latexVisualNodeSignature,
+    )
+  )
+    return null;
+  const retainedLocked = lockedInlineSources(newChanged);
+  for (const raw of lockedInlineSources(oldChanged.map((block) => block.node))) {
+    const at = retainedLocked.indexOf(raw);
     if (at < 0) return null;
-    retainedOpaque.splice(at, 1);
+    retainedLocked.splice(at, 1);
   }
   if (
     oldChanged.length === newChanged.length &&

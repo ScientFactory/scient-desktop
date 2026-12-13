@@ -223,6 +223,7 @@ import {
   LatexAlgorithmLine,
   LatexAlgorithmComment,
 } from "./LatexAlgorithmView";
+import { LatexEnvironmentContainerView } from "./LatexEnvironmentContainerView";
 import { latexColorCss, latexDocumentColors, latexColorBoxOpening } from "./latexColorBoxes";
 import { LatexInlineField } from "./LatexInlineField";
 import {
@@ -5269,6 +5270,8 @@ function LatexScientificView(props: NodeViewProps) {
   const documentEditing = useContext(LatexMathEditingContext);
   const editable = useEditorEditable(editor);
   const environment = String(node.attrs.environment);
+  if (node.attrs.layout?.kind === "environment")
+    return <LatexEnvironmentContainerView node={node} />;
   if (environment === "abstract")
     return (
       <NodeViewWrapper className="scient-latex-abstract-preview">
@@ -5863,6 +5866,7 @@ const LatexScientific = Node.create({
             oldNode.attrs.environment === "abstract" ||
             [
               "direction",
+              "environment",
               "basicBox",
               "boxRegion",
               "minipage",
