@@ -247,6 +247,21 @@ describe("interjected text", () => {
     });
   });
 
+  // Re-check B9: the display inside subequations follows the same rule.
+  it("letters the rows around \\intertext inside subequations", () => {
+    const group = r`\begin{subequations}\label{p}\begin{align}a&=b \intertext{and} c&=d\label{c}\end{align}\end{subequations}`;
+    expect(numbers(group)).toEqual({
+      rows: [["1a", null, "1b"]],
+      labels: { p: "1", c: "1b" },
+    });
+    expect(math(projectLatexVisualDocument(document(group)).content).attrs).toMatchObject({
+      tex: "a&=b \\\\\n\\text{and} \\\\\nc&=d",
+      lockedSource: group,
+      groupLabel: "p",
+    });
+    expect(edited(document(group), () => {})).toBe(document(group));
+  });
+
   it("keeps an explicit break before \\intertext and saves the display unchanged", () => {
     const align = r`\begin{align}
 a &= b \tag{A}\\

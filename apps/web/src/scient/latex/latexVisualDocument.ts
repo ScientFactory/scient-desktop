@@ -1992,9 +1992,10 @@ function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | nul
     // One labelled display; its rows take the letters of the shared number.
     const label = /^\s*(?:\\label\{([^{}\\%\s]+)\}\s*)?/u.exec(body)!;
     const inner = body.slice(label[0].length).trim();
+    // The inner display is read as a display of its own, `\intertext` rows included.
     const display = /^\\begin\{subequations\}/u.test(inner)
       ? null
-      : (parseLatexVisualMathSource(inner, true) ?? parseLockedDisplayMath(inner));
+      : parseLatexVisualDisplayMath(inner);
     if (!display?.environment) return null;
     return {
       ...display,
