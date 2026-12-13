@@ -533,24 +533,33 @@ Display formulas inside list items and quotes are patched by position like
 top-level ones, and a quote patches only its changed block.
 
 A definition in the body changes only what reads its names. `bodyDefinitionSpan`
-in `latexVisualDocument.ts` accepts a run of literal `\newcommand`,
-`\renewcommand` (with or without `*`, no optional default) or `\def\name` with
-`#1…#9` parameters (`latexBodyDefinitionRun` in `latexDocumentMacros.ts`) on lines
-of its own, at the top level, when no defined name is one Visual interprets and
-every replacement is inert: it uses only parameters, text and math symbols,
-accents, argument-taking marks, a short list of self-contained commands, earlier
-body definitions and inert preamble macros. The exact span becomes a zero-height
-`documentCommand` control (`environment: "definition"`) that serializes its
-source; lines before it in the same block are classified on their own unless they
-are paragraph text. Its names, and preamble macros whose definitions mention them,
-join an opaque set; only a later block whose active source mentions one falls back.
-Everything else keeps the earlier rule and turns every later block into exact
-source: `\catcode`, `\obeylines`, `\obeyspaces`, `\obeycr`, `\obeytabs`,
-`\endlinechar`, `\everypar`, `\global`, `\gdef`, `\edef`, `\xdef`, `\let`, environment
-definitions, delimited parameters, optional defaults, declarations or groups that reach past the call (`\bfseries`,
-`\begin{center}`), anything that defines, counts or measures, a definition inside
-a paragraph or a nested body, and a redefinition of an interpreted name such as
-`\section` or `\thesection`. `applyLatexVisualDocumentChange` refuses any
+in `latexVisualDocument.ts` accepts, on lines of their own at group depth 0
+(`groupDepth`), a run read by `latexBodyStatementRun` in `latexDocumentMacros.ts`:
+literal definitions (`latexBodyDefinitionRun`), `\providecommand`,
+`\DeclareRobustCommand`, `\DeclareMathOperator` (read as `\operatorname{…}`),
+`\gdef`, `\let`, counter changes, and, between `\makeatletter` and a closing
+`\makeatother`, `@` names and `\frontmatter`/`\pagestyle`-style page commands. A
+block starting such a run is extended to the run's end, so `\clearpage` inside it
+does not split it. Each name becomes opaque with its inert replacement (a `\let`
+copies its target's), or opaque and leaky (`setup.opaque.leaky`) when the
+replacement is not inert. Names Visual interprets, TeX primitives and kernel
+registers refuse the run unless `PRESENTATION_NAMES` lists them (`\the…`, `\p@…`,
+`…name`, running heads, `ps@…`, `toclevel@…`, page breaks); an `@` name outside that
+list must be a temporary that a later `\let` restores from. Preamble macros whose
+definitions mention a body name join its set. The exact span becomes a
+zero-height `documentCommand` control (`environment: "definition"`) that
+serializes its source; lines before it in the same block are classified on their
+own unless they are paragraph text. A later block whose active source mentions an
+inert name keeps it as a piece; the first block that mentions a leaky name, and
+every block after it, is exact source (`usesLeakyName`). A run that changes
+numbering (`latexChangesNumbering`: counter commands, `\frontmatter`, a redefined
+`\the…`) stops manual heading numbers in the projection and marks every later
+number unreliable in `latexEquationReferences.ts`. Everything else keeps the
+earlier rule and turns every later block into exact source: `\catcode`,
+`\obeylines`, `\obeyspaces`, `\obeycr`, `\obeytabs`, `\endlinechar`,
+`\everypar`, `\global`, `\edef`, `\xdef`, environment definitions, an unclosed
+`\makeatletter`, a definition inside a group or a paragraph, and a redefinition of
+an interpreted name such as `\section`. `applyLatexVisualDocumentChange` refuses any
 published patch that touches a definition span, so Visual never changes, moves or
 deletes one; a document containing one skips the single-block and local
 validation paths and is always reprojected whole. Backspace or Delete next to a
@@ -581,7 +590,12 @@ fills an empty optional argument and no backslash precedes it. Explicit edits go
 through `latexSourcePieceEdit` and `commitDocumentSource` from
 `LatexSourcePiece.tsx` (Apply, Command/Control-Enter; Enter is a newline; only
 Escape or Cancel discards a changed draft) and from the selected-piece
-Backspace/Delete in `LatexSourcePieceKeys`. The chip footer's Open Source sends the
+Backspace/Delete in `LatexSourcePieceKeys`. When `lockedAtomOffsets` cannot tell
+a block's equal locked pieces apart, `latexSourcePieceEdit` tries the chip's
+candidate copies in order (`atomCopies`) and writes the first whose result
+`readsAsBefore` proves; typing still locks every copy. `readsAsBefore` ignores the
+`raw` attribute of a composed `latexScientific` block such as a two-column
+wrapper, which always equals its changed source. The chip footer's Open Source sends the
 chip through the editor's source reveal (`scient-latex-reveal-source`), which maps
 the selected atom to its exact interval. `latexSourceEditKeepsLocks` refuses a
 label rename that would write inside a locked atom, definition or source block,
@@ -865,7 +879,10 @@ included, across comments and one line break and in either case; a keyword TeX w
 reading leaves the block as source. An edit to the block after a switch is
 refused when the switch would no longer end where it did. A declaration-led block that would make the rest of the
 document source keeps its switch as a piece too, so the blocks after it stay open
-until the command that really changes syntax. A size is shown only where its
+until the command that really changes syntax. A style declaration that runs from its
+block to `\end{document}` over a `\maketitle` or a sectioning command is kept as a
+switch piece as well instead of one declaration group over the whole paper, so
+the title and headings after it project on their own, unstyled. A size is shown only where its
 scope is provable: a size environment, a declaration running to the end of the
 document or group, or a size switch that opens a container body with no later
 size command in it. A declaration group that a later paragraph in its scope,

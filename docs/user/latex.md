@@ -643,15 +643,24 @@ included file. Optional/default arguments, conditional or recursive definitions,
 paired-delimiter declarations and commands requiring TeX execution remain
 controlled in Source and PDF.
 
-A simple `\newcommand`, `\renewcommand` or `\def` on its own line in the body,
-after `\begin{document}`, no longer turns the rest of the paper into source. It
-prints nothing in Visual, as in the PDF, and only the passages that use the name it
-defines show as source. Visual edits never change or remove it: Backspace next to
-it selects it, and Enter shows its source, where you can change or delete it.
-Definitions that change TeX syntax, such as `\catcode`, switch fonts, such as
-`\newcommand{\strong}{\bfseries}`, or redefine commands Visual reads, such as
-`\section`, still show everything after them as source. So do `\obeylines` and
-`\obeyspaces` outside a group, since every later line end or space then prints.
+A definition in the body, after `\begin{document}`, no longer turns the rest of
+the paper into source. This covers a line, or a run of lines, of `\newcommand`,
+`\renewcommand`, `\providecommand`, `\def`, `\let`, `\DeclareMathOperator`,
+`\setcounter` or `\addtocounter`, also between `\makeatletter` and
+`\makeatother`. The run shows as one small piece that prints nothing, as in the
+PDF, and the passages after it draw as before. Visual edits never change or
+remove it: Backspace next to it selects it, and Enter shows its source, where you
+can change or delete it. Names that only shape the printed page, such as
+`\thesection`, `\chaptername`, running heads or page styles, change nothing in
+Visual. A name defined as plain text or an operator shows as a piece where it is
+used; from the first use of any other name it defines, such as
+`\newcommand{\strong}{\bfseries}`, the rest of the paper shows as source. After a
+counter change or a redefined `\the…` number, Visual numbers no later headings
+or equations; the PDF shows them. Definitions that change TeX syntax, such as
+`\catcode`, an unclosed `\makeatletter`, a definition inside a `\begingroup`, or
+one that redefines a command Visual reads, such as `\section`, still show
+everything after them as source. So do `\obeylines` and `\obeyspaces` outside a
+group, since every later line end or space then prints.
 
 A command Visual cannot draw no longer turns its whole paragraph into source when
 its arguments are known: a call such as `\SI{3}{\metre}`, `\qty{4}{\second}`,
@@ -668,7 +677,10 @@ their exact LaTeX, comments included. Pasting LaTeX that would make a new piece,
 or that Visual would keep as source, is refused; paste it in Source. A command whose package is not
 loaded, whose arguments cannot be bounded, or that is redefined elsewhere keeps
 its paragraph as source. Pieces appear in body paragraphs and list items; in
-headings, captions, notes and table cells the field stays source.
+headings, captions, notes and table cells the field stays source. Apply and
+Delete also work on a piece whose exact LaTeX appears again nearby, and in
+two-column papers; typing beside such a piece in a long paragraph may still be
+refused.
 
 <a id="insert-document-elements"></a>
 
@@ -1323,8 +1335,10 @@ Layout commands standing on their own, such as `\footnotesize`, `\centering`,
 `\vspace{1ex}` or `\setlength{\parindent}{0pt}`, show as a small grey piece in
 place, and the text after them stays editable. Visual shows a size or alignment
 only where it certainly applies, such as a size command at the start of an environment or
-one that runs to the end of the document. Elsewhere the text keeps its normal
-size, and the PDF shows the result.
+one that runs to the end of a document without headings. Elsewhere the text keeps its normal
+size, and the PDF shows the result. A layout command right after
+`\begin{document}`, such as `\setlength{\parskip}{1em}`, is such a piece too: the
+title, headings and text after it stay separate and editable.
 
 Visual can keep unsupported nested content as source while leaving separable
 surrounding text editable. Unsupported structures appear as protected source
