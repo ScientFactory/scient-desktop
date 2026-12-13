@@ -10,6 +10,7 @@ import {
   latexExactPasteEdit,
   latexSelectedBlocksSource,
   latexSelectionClipboard,
+  latexSelectionHoldsProtectedSource,
 } from "./latexClipboard";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -50,6 +51,18 @@ const schema = new Schema({
     bulletList: { group: "block", content: "listItem+", attrs: { sourceMeta: { default: null } } },
     listItem: { content: "paragraph block*", attrs: { sourceMeta: { default: null } } },
     latexRawBlock: { group: "block", atom: true, attrs: { raw: { default: "" } } },
+    latexRichPreview: {
+      group: "block",
+      atom: true,
+      attrs: {
+        kind: { default: "" },
+        environment: { default: null },
+        raw: { default: "" },
+        body: { default: "" },
+        editable: { default: false },
+        sourceId: { default: null },
+      },
+    },
   },
   marks: { bold: {}, italic: {}, latexEnglish: {}, latexHebrew: {} },
 });
@@ -275,5 +288,19 @@ describe("pasted LaTeX written as its own bytes", () => {
     // A comment at the end would hide Y.
     expect(paste(String.raw`A \textit{word}. % note`)).toBeNull();
     expect(latexClipboardBlocks(String.raw`\mbox{x}`, source)).toBe("source");
+  });
+});
+
+describe("a body definition between partial paragraphs", () => {
+  it("copies the definition whole and refuses a cut", () => {
+    const doc = document(String.raw`Before.
+
+\setcounter{section}{3}
+
+After.`);
+    // From "fore." through "Afte".
+    const slice = TextSelection.create(doc, 3, 15).content();
+    expect(latexSelectionClipboard(slice)).toBe("fore.\n\n\\setcounter{section}{3}\n\nAfte");
+    expect(latexSelectionHoldsProtectedSource(slice)).toBe(true);
   });
 });

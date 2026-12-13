@@ -55,7 +55,9 @@ function protectedSourceNode(
   const layout = attrs?.layout as { readonly kind?: unknown } | null | undefined;
   return (
     name === "latexRawBlock" ||
-    (name === "latexRichPreview" && ["switch", "spacing"].includes(String(attrs?.kind))) ||
+    (name === "latexRichPreview" &&
+      (["switch", "spacing"].includes(String(attrs?.kind)) ||
+        (attrs?.kind === "documentCommand" && attrs.environment === "definition"))) ||
     (name === "latexScientific" && ["environment", "contentGroup"].includes(String(layout?.kind)))
   );
 }
