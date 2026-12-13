@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vite-plus/test";
 import {
+  latexMathTokenKeys,
   mathFieldKeptAfter,
   mathFieldKeptFrom,
   mathFieldKeptInside,
@@ -12,15 +13,26 @@ import {
 
 const r = String.raw;
 
-/** The authored formula after inputs, each [spelling before its range, after it, result]. */
+/** Tokens of a spelling, or a count as given. */
+const count = (part: string | number) =>
+  typeof part === "number" ? part : latexMathTokenKeys(part).length;
+
+/**
+ * The authored formula after inputs, each [tokens before its range, after it, result], the
+ * tokens as their spelling or their count.
+ */
 function edit(
   authored: string,
   baseline: string,
-  ...inputs: (readonly [string, string, string])[]
+  ...inputs: (readonly [string | number, string | number, string])[]
 ) {
   let state = mathFieldKeptFrom(baseline);
   for (const [head, rest, after] of inputs)
-    state = mathFieldKeptAfter(state, { spelling: state.spelling, head, rest }, after);
+    state = mathFieldKeptAfter(
+      state,
+      { spelling: state.spelling, head: count(head), rest: count(rest) },
+      after,
+    );
   return narrowMathFieldEdit(authored, baseline, state.spelling, state.kept);
 }
 
@@ -111,18 +123,24 @@ describe("mapping a field edit onto the authored formula", () => {
     expect(edit(r`x^{2} + b`, "x^2+b", ["", "^2+b", "d^2+b"], ["d^2+", "", "d^2+e"])).toBe(
       r`d^{2} + e`,
     );
+    // Re-check R21: deleted at the end, the tokens take the spaces before them too.
+    expect(edit("x + x", "x+x", [2, 0, "x+"], [1, 0, "x"])).toBe("x");
+    expect(edit("x + x", "x+x", [2, 0, "x+"])).toBe("x +");
+    expect(edit("x_{i + 1}", "x_{i+1}", [6, 1, "x_{i+1+}"], [7, 1, "x_{i+1+1}"])).toBe(
+      "x_{i + 1+1}",
+    );
     // A range that does not bear out leaves the edit unplaced: compared, and refused if ambiguous.
-    expect(edit("a + b", "a+b", ["c", "", "a+b+b"])).toBeNull();
+    expect(edit("a + b", "a+b", [3, 1, "a+b+b"])).toBeNull();
     expect(edit("a + b", "a+b", ["a+b", "", "a+b+"], ["a", "+b+", "a+b+b"])).toBeNull();
     expect(edit("a + b", "a+b", ["a+b", "", "a+b+"], ["a+b", "+", "a+b+b"])).toBeNull();
   });
 
-  // Re-check R11: a range MathLive spells inside a script or fraction is compared instead.
+  // Re-check R11: an input inside a script or fraction is placed by its tokens there.
   it.each([
-    [r`x^{2}`, "x^2", ["x^2", "", "x^{23}"], r`x^{23}`],
-    ["x_i", "x_i", ["x_i", "", "x_{i3}"], "x_{i3}"],
-    [r`\frac{a}{b}`, r`\frac{a}{b}`, [r`\frac{a}{b}`, "", r`\frac{a}{b3}`], r`\frac{a}{b3}`],
-    [r`x^{2} + y`, "x^2+y", ["x^2", "+y", "x^{23}+y"], r`x^{23} + y`],
+    [r`x^{2}`, "x^2", [4, 1, "x^{23}"], r`x^{23}`],
+    ["x_i", "x_i", [4, 1, "x_{i3}"], "x_{i3}"],
+    [r`\frac{a}{b}`, r`\frac{a}{b}`, [6, 1, r`\frac{a}{b3}`], r`\frac{a}{b3}`],
+    [r`x^{2} + y`, "x^2+y", [4, 3, "x^{23}+y"], r`x^{23} + y`],
   ] as const)("saves typing inside %s", (authored, baseline, input, saved) => {
     expect(edit(authored, baseline, input)).toBe(saved);
   });
@@ -133,7 +151,7 @@ describe("mapping a field edit onto the authored formula", () => {
     let state = mathFieldKeptFrom(`${open}a+a${close}`);
     state = mathFieldKeptAfter(
       state,
-      { spelling: `${open}a+a${close}`, head: `${open}a`, rest: `+a${close}` },
+      { spelling: `${open}a+a${close}`, head: count(`${open}a`), rest: count(`+a${close}`) },
       `${open}a+a+a${close}`,
     );
     const kept = mathFieldKeptInside(

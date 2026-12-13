@@ -208,48 +208,33 @@ export function narrowMathFieldEdit(
   return others.every((other) => other === first) ? first : null;
 }
 
-/** The spelling around one input, read just before it: all of it, before and after its range. */
+/**
+ * One input, read just before it: the whole spelling, and how many of its tokens stand before
+ * the input's range and after it (see `mathInputPlace`).
+ */
 export interface MathFieldInput {
   readonly spelling: string;
-  readonly head: string;
-  readonly rest: string;
+  readonly head: number;
+  readonly rest: number;
 }
 
+/** The token keys of a field spelling, as the edit mapping reads them. */
+export const latexMathTokenKeys = (spelling: string): string[] =>
+  mathTokens(spelling).tokens.map((token) => token.key);
+
 /**
- * The runs of tokens one input kept: those of `head` and of `rest`, when both spellings start
- * with `head` and end with `rest` on token boundaries. Null otherwise.
+ * The runs of tokens one input kept: its `head` and `rest` tokens, when the spelling after it
+ * starts and ends with the same ones. Null otherwise.
  */
 function inputKept(input: MathFieldInput, after: string): LatexKeptRuns | null {
-  const sides = [input.spelling, after].map((spelling) => {
-    const { tokens } = mathTokens(spelling);
-    if (!spelling.startsWith(input.head) || !spelling.endsWith(input.rest)) return null;
-    const end = spelling.length - input.rest.length;
-    if (end < input.head.length) return null;
-    // An implied brace at a boundary belongs to the argument beside it, which may change.
-    const head = tokens.filter(
-      (token) =>
-        token.to <= input.head.length &&
-        !(token.virtual && token.key === "{" && token.from === input.head.length),
-    );
-    const rest = tokens.filter(
-      (token) => token.from >= end && !(token.virtual && token.key === "}" && token.from === end),
-    );
-    return tokens.slice(0, head.length).every((token, index) => token === head[index]) &&
-      tokens.slice(tokens.length - rest.length).every((token, index) => token === rest[index])
-      ? { keys: tokens.map((token) => token.key), head: head.length, rest: rest.length }
-      : null;
-  });
-  const [old, next] = sides;
-  if (!old || !next || old.head !== next.head || old.rest !== next.rest) return null;
-  if (old.head + old.rest > Math.min(old.keys.length, next.keys.length)) return null;
+  const old = mathTokens(input.spelling).tokens;
+  const next = mathTokens(after).tokens;
+  const { head, rest } = input;
+  if (head < 0 || rest < 0 || head + rest > Math.min(old.length, next.length)) return null;
   const same = (from: number, to: number, at: number) =>
-    old.keys.slice(from, to).every((key, index) => key === next.keys[at + index]);
-  if (
-    !same(0, old.head, 0) ||
-    !same(old.keys.length - old.rest, old.keys.length, next.keys.length - old.rest)
-  )
-    return null;
-  return latexKeptEnds(old.head, old.rest, old.keys.length, next.keys.length);
+    old.slice(from, to).every((token, index) => token.key === next[at + index]!.key);
+  if (!same(0, head, 0) || !same(old.length - rest, old.length, next.length - rest)) return null;
+  return latexKeptEnds(head, rest, old.length, next.length);
 }
 
 /** What the field's inputs since its acknowledged `spelling` kept of its tokens. */
@@ -267,10 +252,11 @@ export const mathFieldKeptFrom = (spelling: string): MathFieldKept => ({
 /** `state` after an input read as `input` that gave `after`; unknown once an input is. */
 export function mathFieldKeptAfter(
   state: MathFieldKept,
-  input: MathFieldInput,
+  input: MathFieldInput | null,
   after: string,
 ): MathFieldKept {
-  const step = state.kept && input.spelling === state.spelling ? inputKept(input, after) : null;
+  const step =
+    state.kept && input && input.spelling === state.spelling ? inputKept(input, after) : null;
   return { spelling: after, kept: step && latexKeptThrough(state.kept!, step) };
 }
 
@@ -346,9 +332,13 @@ function mappedRuns(
       from = token.from;
       to = token.to;
     }
-    // A deleted token takes the spaces after it, as it took them in the drawing.
-    else if (!inserted.length && first < last && a[last]?.key !== " ")
+    // A deleted token takes the spaces after it, as it took them in the drawing; at the end
+    // of the formula, the spaces before it too, which nothing would follow.
+    else if (!inserted.length && first < last && a[last]?.key !== " ") {
       to += /^[\t ]*/u.exec(authored.slice(to))![0].length;
+      const gap = authored.slice(a[first - 1]?.to ?? 0, from);
+      if (last === a.length && to === authored.length && /^\s*$/u.test(gap)) from -= gap.length;
+    }
     // A comment between edited tokens would be lost with them.
     if (original.comments.some(([start, stop]) => start < to && stop > from)) return null;
     // Keep control words from running into the letters beside them.

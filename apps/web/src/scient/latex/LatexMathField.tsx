@@ -58,11 +58,13 @@ import { installLatexMathViewport } from "./latexMathViewport";
 import { installMathSelectionSession } from "./mathSelectionSession";
 import type { LatexKeptRuns } from "./latexEditRanges";
 import {
+  latexMathTokenKeys,
   mathFieldKeptAfter,
   mathFieldKeptFrom,
   type MathFieldInput,
   type MathFieldKept,
 } from "./latexMathFieldEdit";
+import { mathInputPlace } from "./mathFieldInputPlace";
 import {
   latexSelectionCommand,
   runLatexSelectionCommand,
@@ -682,13 +684,15 @@ export const LatexMathField = forwardRef<
       };
       // MathLive announces an input before it edits and reports it a task later, after any
       // keys since. Its range is read here and what it changed right after the edit.
-      const beforeInput = () => {
-        const [start, end] = math.selection.ranges[0] ?? [math.position, math.position];
-        const input: MathFieldInput = {
-          spelling: fieldSource(math),
-          head: fieldSource(math, 0, Math.min(start, end)),
-          rest: fieldSource(math, Math.max(start, end)),
-        };
+      const beforeInput = (event: InputEvent) => {
+        const spelling = fieldSource(math);
+        const place = mathInputPlace(
+          math,
+          event.inputType,
+          (from, to) => fieldSource(math, from, to),
+          latexMathTokenKeys,
+        );
+        const input: MathFieldInput | null = place && { spelling, ...place };
         queueMicrotask(() => {
           if (field.current !== math) return;
           edits.current = mathFieldKeptAfter(

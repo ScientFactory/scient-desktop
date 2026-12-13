@@ -133,6 +133,17 @@ describe("an edit in the mounted math field", () => {
     ["x_i", "{ArrowLeft}3", "x_{i3}"],
     ["\\frac{a}{b}", "{ArrowLeft}3", "\\frac{a}{b3}"],
     ["x^{2} + y", "{ArrowLeft}{ArrowLeft}{ArrowLeft}3", "x^{23} + y"],
+    // Re-check R21 as written: quick keys among repeats, placed by the caret's structure.
+    ["x + x", "{Backspace}{Backspace}", "x"],
+    ["x + x", "{Backspace}", "x +"],
+    ["x_{i + 1}", "{ArrowLeft}+1", "x_{i + 1+1}"],
+    ["x^{n + 1}", "{ArrowLeft}+1", "x^{n + 1+1}"],
+    ["\\frac{1}{1 + x}", "{ArrowLeft}+x", "\\frac{1}{1 + x+x}"],
+    // The rule: each key acts where MathLive's caret is, in any argument, either direction.
+    ["a + a + b", "{ArrowLeft}{ArrowLeft}{Backspace}{Backspace}", "a + b"],
+    ["\\sqrt{a + a}", "{ArrowLeft}{Backspace}", "\\sqrt{a + }"],
+    ["a + a + b", "{Home}{Delete}{Delete}", "a + b"],
+    ["\\frac{a + a}{a}", "{ArrowLeft}{ArrowLeft}{ArrowLeft}+a", "\\frac{a + a+a}{a}"],
   ])("saves %s after the keys %s where they typed", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
