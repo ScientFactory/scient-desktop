@@ -103,6 +103,20 @@ describe("block-level switches", () => {
     ).toBe(source);
   });
 
+  it("keeps headings after a size declaration in a two-column body editable", () => {
+    const source = document(
+      "\\begin{multicols}{2}\n\\subsection{Spaces}\nFirst words. % kept\n\\small{\\[\nx^2\n\\]}\r\nAfter.\n\\subsection{Operators}\nLast words.\n\\end{multicols}",
+    );
+    const projection = projectLatexVisualDocument(source);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.edit
+        .patches,
+    ).toEqual([]);
+    expectNarrow(source, "Spaces", "Vector spaces");
+    expectNarrow(source, "Operators", "Linear operators");
+    expectNarrow(source, "Last words", "Final words");
+  });
+
   it("keeps a switch apart when a definition follows in the body", () => {
     const source = document("\\footnotesize\nSmall words.\n\n\\newcommand{\\x}{y}\nMore words.");
     const projection = projectLatexVisualDocument(source);
