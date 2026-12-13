@@ -102,8 +102,8 @@ const AUTHOR_BLOCK_OPTIONS = new Set([
 ]);
 
 /** Ignore comments and grouped macro definitions; the last declaration before maketitle wins. */
-export function latexTitleDeclarations(source: string) {
-  return latexTitleDeclarationList(source).last;
+export function latexTitleDeclarations(source: string, own?: ReadonlySet<string>) {
+  return latexTitleDeclarationList(source, own).last;
 }
 
 /**
@@ -111,10 +111,12 @@ export function latexTitleDeclarations(source: string) {
  * last one of each name. Several authors (authblk) and affiliation, email and
  * ORCID declarations together form the printed author block.
  */
-export function latexTitleDeclarationList(source: string) {
+export function latexTitleDeclarationList(
+  source: string,
+  own: ReadonlySet<string> = latexDocumentOwnNames(source),
+) {
   const all: NonNullable<ReturnType<typeof latexDocumentCommand>>[] = [];
   const declarations = new Map<string, NonNullable<ReturnType<typeof latexDocumentCommand>>>();
-  const own = latexDocumentOwnNames(source);
   // A title, author or date declaration Visual cannot read: its field is locked, never absent.
   const unread = new Set<string>();
   let depth = 0;

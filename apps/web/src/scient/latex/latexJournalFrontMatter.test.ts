@@ -481,6 +481,20 @@ describe("the document's own commands", () => {
     const declared = document("\\maketitle", "acmart", "\\title{T}\n\\email{x@y.org}");
     expect(JSON.stringify(title(declared).attrs?.frontMatter ?? [])).toContain("x@y.org");
   });
+
+  it("asks the document's definitions inside the frontmatter environment too", () => {
+    const source = document(
+      "\\begin{frontmatter}\n\\title{T}\n\\author{Ann}\n\\address{Bad}\n\\end{frontmatter}\nBody.",
+      "elsarticle",
+      "\\renewcommand{\\address}[1]{}",
+    );
+    expect(JSON.stringify(title(source).attrs)).not.toContain("Bad");
+    expect(all(source).some((node) => node.attrs?.environment === "address")).toBe(false);
+    const projection = projectLatexVisualDocument(source);
+    expect(
+      applyLatexVisualDocumentChange(source, projection, projection.content)?.edit.patches,
+    ).toEqual([]);
+  });
 });
 
 describe("split title declarations", () => {

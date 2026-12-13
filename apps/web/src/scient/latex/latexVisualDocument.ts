@@ -3094,14 +3094,23 @@ export function metadataText(value: string): string | null {
  * those count once. Unless authors add up (authblk, AMS, Elsevier, REVTeX),
  * a later declaration replaces an earlier one of the same name.
  */
+/** The names a document defines itself, read the same way by a fragment's view and writer. */
+function frontMatterOwnNames(source: string, setup = ""): ReadonlySet<string> {
+  return new Set([...latexDocumentOwnNames(setup), ...latexDocumentOwnNames(source)]);
+}
+
 function authorBlockDeclarations(source: string, setupPreamble: string) {
   const text = (value: string) => latexDisplayWithoutComments(value).replace(/\s+/gu, " ").trim();
   const key = (command: { name: string; option: string | null; value: string }) =>
     `${command.name}\u0000${command.option ?? ""}\u0000${text(command.value)}`;
-  const own = latexTitleDeclarationList(source).all.map((command, index) => ({ command, index }));
+  const names = frontMatterOwnNames(source, setupPreamble);
+  const own = latexTitleDeclarationList(source, names).all.map((command, index) => ({
+    command,
+    index,
+  }));
   const remaining = own.map(({ command }) => key(command));
   const inherited = setupPreamble
-    ? latexTitleDeclarationList(setupPreamble)
+    ? latexTitleDeclarationList(setupPreamble, names)
         .all.filter((command) => {
           const index = remaining.indexOf(key(command));
           if (index < 0) return true;
@@ -3526,7 +3535,7 @@ function parseDocumentFrontMatter(
     };
   const command = latexClassCommand(
     latexDocumentCommand(source.trim()),
-    latexDocumentOwnNames(documentSource),
+    frontMatterOwnNames(documentSource, setupPreamble),
   );
   if (command && command.end === source.trim().length) {
     const keywords = command.name === "keywords" ? metadataText(command.value) : null;
@@ -5586,7 +5595,9 @@ function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONC
  * edits in place, and the closing shows the letter's signer (see `environmentContainerLayout`).
  */
 function parseLetterLine(source: string, setup: LatexVisualSetup): JSONContent | null {
-  const line = setup.letter ? latexLetterCommand(source.trim()) : null;
+  const line = setup.letter
+    ? latexClassCommand(latexLetterCommand(source.trim()), documentOwnNames(source, setup))
+    : null;
   if (!line || line.end !== source.trim().length) return null;
   const plain = metadataText(line.value);
   return {
@@ -6373,6 +6384,7 @@ function environmentContainerLayout(
   range: NonNullable<ReturnType<typeof latexEnvironmentContainer>>,
   setup: LatexVisualSetup,
   before: LatexLetterValues | null = setup.letter,
+  own = documentOwnNames(source, setup),
 ) {
   const layout = latexEnvironmentContainerLayout(source, range);
   if (range.environment !== "letter" || !before) return layout;
@@ -6383,6 +6395,8 @@ function environmentContainerLayout(
     const found = new RegExp(`\\\\${command}(?![A-Za-z@])`, "u").exec(masked);
     return found ? found.index : source.length;
   };
+  // The head is what the letter class's \opening prints: none for one the document redefines.
+  if (own.has("opening") || at("opening") === source.length) return layout;
   const opening = latexLetterDeclarations(source, before, at("opening"));
   const closing = latexLetterDeclarations(source, before, at("closing"));
   return {
@@ -6398,9 +6412,14 @@ function environmentContainerLayout(
 }
 
 /** Letters read the sender and signer current where they stand, after body declarations. */
-function resolveLetterValues(blocks: LatexVisualSourceBlock[], setup: LatexVisualSetup) {
+function resolveLetterValues(
+  blocks: LatexVisualSourceBlock[],
+  setup: LatexVisualSetup,
+  documentSource: string,
+) {
   let current = setup.letter;
   if (!current) return;
+  const own = documentOwnNames(documentSource, setup);
   for (const [index, block] of blocks.entries()) {
     const range =
       block.node.type === "latexScientific" && block.node.attrs?.environment === "letter"
@@ -6413,7 +6432,7 @@ function resolveLetterValues(blocks: LatexVisualSourceBlock[], setup: LatexVisua
           ...block.node,
           attrs: {
             ...block.node.attrs,
-            layout: environmentContainerLayout(block.source, range, setup, current),
+            layout: environmentContainerLayout(block.source, range, setup, current, own),
           },
         },
       };
@@ -7758,7 +7777,7 @@ function projectWithSetup(
   }
   anchorTitleBlock(blocks, source, setup.math.packages.preamble);
   placeLatexTopMatterLines(blocks, source, setup.math.packages.preamble, latexKeywordsText);
-  if (depth === 0) resolveLetterValues(blocks, setup);
+  if (depth === 0) resolveLetterValues(blocks, setup, source);
   if (blocks.length === 0) {
     const id = sourceId(0);
     blocks.push({
@@ -10803,9 +10822,10 @@ function setPreambleCommandArgument(
   value: string,
   eol: string,
   onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  own?: ReadonlySet<string>,
 ): string | null {
   // An existing declaration changes where it stands, also in an environment's body.
-  const range = latexTitleDeclarations(source).get(command);
+  const range = latexTitleDeclarations(source, own).get(command);
   if (range) {
     const patch = latexOwnedSourcePatch(source, range.from, range.to, value);
     if (patch) onPatches?.([patch]);
@@ -10828,6 +10848,7 @@ function updateTitleMetadata(
   previous: JSONContent,
   node: JSONContent,
   onPatches?: (patches: readonly DocumentSourcePatch[]) => void,
+  setupSource = "",
 ): string | null {
   if (
     typeof node.attrs?.title !== "string" ||
@@ -10864,7 +10885,8 @@ function updateTitleMetadata(
     return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   let changed = source;
-  const { last: declarations, unread } = latexTitleDeclarationList(source);
+  const own = frontMatterOwnNames(source, setupSource === source ? "" : setupSource);
+  const { last: declarations, unread } = latexTitleDeclarationList(source, own);
   // A declaration Visual cannot read is never absent: writing would add a second one.
   for (const [name, keys] of [
     ["title", ["title"]],
@@ -10896,7 +10918,7 @@ function updateTitleMetadata(
     const after = entries(node);
     const at = after.findIndex((entry, index) => entry.text !== before[index]?.text);
     const entry = before[at];
-    const declaration = entry ? latexTitleDeclarationList(source).all[entry.index] : undefined;
+    const declaration = entry ? latexTitleDeclarationList(source, own).all[entry.index] : undefined;
     if (
       after.length !== before.length ||
       after.some(
@@ -10925,7 +10947,7 @@ function updateTitleMetadata(
   if (authorSource === null || titleSource === null) return null;
   // A field that cannot be written refuses the edit: the view never shows what the source lacks.
   const write = (command: string, value: string) =>
-    setPreambleCommandArgument(changed, command, value, eol, onPatches);
+    setPreambleCommandArgument(changed, command, value, eol, onPatches, own);
   if (node.attrs.title !== previous.attrs?.title) {
     const titled = write("title", titleSource);
     if (titled === null) return null;
@@ -13601,6 +13623,7 @@ function planLatexVisualDocumentChange(
       (patches) => {
         stages.push(patches);
       },
+      context?.setupSource ?? undefined,
     );
     if (changedSource === null) return null;
     // Declarations other files make stay in force; the edited preamble is the document's own.

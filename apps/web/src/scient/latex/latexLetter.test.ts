@@ -103,6 +103,13 @@ describe("letter class", () => {
       head.replace("\\signature{Old Sign}", "\\name{Good}\n\\signature{}"),
     );
     expect(letterOf(emptied)[0]?.signature).toBe("Good");
+    // A letter whose \\opening the document redefines has no letter head.
+    const replaced = document(
+      "\\begin{letter}{Pat}\n\\opening{Hi}\n\\closing{Bye}\n\\end{letter}",
+      "\\documentclass{letter}\n\\address{East}\n\\renewcommand{\\opening}[1]{}",
+    );
+    expect(all(replaced).some((node) => node.attrs?.layout?.letter)).toBe(false);
+    expect(all(replaced).some((node) => node.attrs?.environment === "opening")).toBe(false);
     // A declaration between letters changes the letters after it, not those before.
     const two = document(
       "\\begin{letter}{A}\n\\opening{Hi,}\n\\closing{Bye,}\n\\end{letter}\n\\signature{Second}\n\\begin{letter}{B}\n\\opening{Hi,}\n\\closing{Bye,}\n\\end{letter}",
