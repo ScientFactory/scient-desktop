@@ -10973,9 +10973,33 @@ function LatexVisualEditorReady(
         return null;
       }
     };
+    // A click in the same batch as the keys has moved the browser's caret, but
+    // the editor reads it only after this listener; loading maps the old one.
+    const readLiveSelection = () => {
+      const live = (view.root as Document).getSelection?.();
+      const { anchorNode, focusNode } = live ?? {};
+      if (!live || !anchorNode || !focusNode) return;
+      const inside = (node: globalThis.Node) => {
+        const element = node instanceof HTMLElement ? node : node.parentElement;
+        return element?.closest("[contenteditable]") === view.dom;
+      };
+      if (!inside(anchorNode) || !inside(focusNode)) return;
+      try {
+        const anchor = view.posAtDOM(anchorNode, live.anchorOffset);
+        const head = view.posAtDOM(focusNode, live.focusOffset);
+        const { selection, doc } = view.state;
+        if (selection.anchor === anchor && selection.head === head) return;
+        view.dispatch(
+          view.state.tr.setSelection(TextSelection.between(doc.resolve(anchor), doc.resolve(head))),
+        );
+      } catch {
+        // A point the editor does not draw keeps the editor's own selection.
+      }
+    };
     const completeForInput = (event: Event) => {
       const pointer =
         event instanceof DragEvent ? { left: event.clientX, top: event.clientY } : null;
+      if (!pointer) readLiveSelection();
       const target = pointer ? view.posAtCoords(pointer)?.pos : view.state.selection.head;
       const top = target === undefined ? null : topOf(target);
       const mapping = loader.complete();

@@ -197,18 +197,14 @@ describe("typing while a long document loads", () => {
     expect(Math.abs((await settledTop(mounted, context)) - mounted.top)).toBeLessThan(2);
   });
 
-  it("types where the caret is placed, though blocks load above it", async (context) => {
+  it("types where a click placed the caret, though blocks load above it", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await reopenMidway(context);
-    const view = mounted.editor.view;
-    await act(() => {
-      const hit = view.posAtCoords({ left: mounted.point.x, top: mounted.point.y })!;
-      mounted.editor.commands.setTextSelection(hit.pos);
-      view.focus();
-    });
-    await batch(typing("XYZ"));
+    using input = loadingAtFirstInput(mounted.editor.view);
+    await batch([...click(mounted.point.x, mounted.point.y), ...typing("XYZ")]);
 
     await expect.poll(() => mounted.shown.source).toContain(`${mounted.line} XYZalpha`);
+    expect(input.loading).toBe(true);
     expect(mounted.shown.source.match(/XYZ/g)).toHaveLength(1);
     expect(Math.abs((await settledTop(mounted, context)) - mounted.top)).toBeLessThan(2);
   });
