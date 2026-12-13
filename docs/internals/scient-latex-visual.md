@@ -816,7 +816,10 @@ document source keeps its switch as a piece too, so the blocks after it stay ope
 until the command that really changes syntax. A size is shown only where its
 scope is provable: a size environment, a declaration running to the end of the
 document or group, or a size switch that opens a container body with no later
-size command in it.
+size command in it. A declaration group that a later block in its scope
+declares again (`\centering` … `\raggedright`, `\small` … `\normalsize`) is not
+formed: the leading run stays a switch and the text after it is shown unstyled,
+since what applies past the second declaration is not shown reliably.
 
 `latexProtectedSourceKept` replaces the old multiset check on raw pieces. Raw
 blocks, switches and spacing nodes are pieces keyed by their bytes; containers

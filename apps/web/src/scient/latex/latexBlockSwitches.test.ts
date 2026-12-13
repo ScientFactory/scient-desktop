@@ -218,3 +218,36 @@ describe("sizes in a switch run", () => {
     expect(size("\\small\nText.\n\n\\Huge\n\nMore.")).toBeUndefined();
   });
 });
+
+describe("a declaration declared again", () => {
+  const styled = (body: string) =>
+    walk(projectLatexVisualDocument(document(body)).content)
+      .filter(
+        (node) =>
+          node.attrs?.layout?.alignment ||
+          (node.attrs?.layout?.size && node.attrs.layout.size !== "normalsize"),
+      )
+      .map((node) =>
+        walk(node)
+          .flatMap((child) => (child.text ? [child.text] : []))
+          .join(" "),
+      );
+
+  it("does not carry centering past a later alignment switch", () => {
+    for (const body of [
+      "\\begin{widget}\n\\centering\nCentered.\n\n\\raggedright\nLeft.\n\\end{widget}",
+      "\\centering\nCentered.\n\n\\raggedright\nLeft.",
+      "\\small\nSmall.\n\n\\normalsize\nNormal.",
+    ]) {
+      expect(styled(body).join(" "), body).not.toContain("Left.");
+      expect(styled(body).join(" "), body).not.toContain("Normal.");
+    }
+    const source = document(
+      "\\begin{widget}\n\\centering\nCentered.\n\n\\raggedright\nLeft.\n\\end{widget}",
+    );
+    expectNarrow(source, "Left.", "Right.");
+    expectNarrow(source, "Centered.", "Middle.");
+    // With nothing declared again, the group still shows its alignment to the end.
+    expect(styled("\\centering\nCentered.\n\nAlso.")).toEqual(["Centered. Also."]);
+  });
+});

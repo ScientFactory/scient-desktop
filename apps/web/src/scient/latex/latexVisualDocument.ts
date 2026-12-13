@@ -117,6 +117,7 @@ import {
   isLatexBlockSwitch,
   latexBlockSwitchEnd,
   latexBlockSwitchNode,
+  latexRedeclaredSwitchEnd,
 } from "./latexBlockSwitches";
 import {
   latexCommandSignature,
@@ -5801,6 +5802,13 @@ export function projectLatexVisualDocument(
         keepSwitch(leadingSwitch);
         continue;
       }
+    }
+    const redeclared = dynamicSyntax ? null : latexRedeclaredSwitchEnd(raw);
+    if (redeclared !== null) {
+      keepSwitch(redeclared);
+      continue;
+    }
+    if (!dynamicSyntax && changesFollowingSyntax(raw)) {
       // Nested bodies keep today's rule: their container falls back whole.
       const definition = depth === 0 ? bodyDefinitionSpan(raw, depth, blockSetup) : null;
       if (definition?.from === 0) {

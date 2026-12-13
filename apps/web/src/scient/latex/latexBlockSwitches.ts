@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import { latexSourceArgument } from "./latexSourceSyntax";
+import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
 
 /**
  * Bare declarations and spacing commands standing at block level: `\footnotesize`,
@@ -188,6 +188,66 @@ export function latexBlockSwitchRun(
     if (!NEUTRAL.has(name)) visible = true;
   }
   return visible && end > 0 ? { end, commands } : null;
+}
+
+/** Commands that set what a declaration group shows: size, weight, shape, alignment, color. */
+const STYLE = new Set([
+  "tiny",
+  "scriptsize",
+  "footnotesize",
+  "small",
+  "normalsize",
+  "large",
+  "Large",
+  "LARGE",
+  "huge",
+  "Huge",
+  "fontsize",
+  "selectfont",
+  "bfseries",
+  "mdseries",
+  "itshape",
+  "upshape",
+  "slshape",
+  "scshape",
+  "normalfont",
+  "rmfamily",
+  "sffamily",
+  "ttfamily",
+  "bf",
+  "it",
+  "rm",
+  "sf",
+  "tt",
+  "sc",
+  "sl",
+  "em",
+  "centering",
+  "raggedright",
+  "raggedleft",
+  "RaggedRight",
+  "RaggedLeft",
+  "Centering",
+  "justifying",
+  "color",
+  "normalcolor",
+  "setlength",
+  "addtolength",
+]);
+
+/**
+ * The end of a leading style switch that a later block in `source` declares again, or null.
+ * Shown as a group to the end, its style would also cover text after `\raggedright`; past
+ * that point what applies is uncertain, so the switch stays a piece and the text is unstyled.
+ */
+export function latexRedeclaredSwitchEnd(source: string): number | null {
+  const run = latexBlockSwitchRun(source);
+  if (!run?.commands.some((name) => STYLE.has(name))) return null;
+  for (const blank of latexWithoutComments(source).matchAll(/\r?\n[\t ]*\r?\n\s*/gu)) {
+    const later = latexBlockSwitchRun(source.slice(blank.index + blank[0].length));
+    if (later?.commands.some((name) => STYLE.has(name))) return run.end;
+  }
+  return null;
 }
 
 export function latexBlockSwitchNode(source: string): JSONContent {

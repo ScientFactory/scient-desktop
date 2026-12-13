@@ -1307,8 +1307,8 @@ commands, comments or generated material.
 
 Layout commands standing on their own, such as `\footnotesize`, `\centering`,
 `\vspace{1ex}` or `\setlength{\parindent}{0pt}`, show as a small grey piece in
-place, and the text after them stays editable. Visual shows a size only where it
-certainly applies, such as a size command at the start of an environment or
+place, and the text after them stays editable. Visual shows a size or alignment
+only where it certainly applies, such as a size command at the start of an environment or
 one that runs to the end of the document. Elsewhere the text keeps its normal
 size, and the PDF shows the result.
 
