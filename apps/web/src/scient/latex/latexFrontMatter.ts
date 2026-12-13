@@ -1,4 +1,5 @@
 import { latexCommentRanges, latexSourceArgument } from "./latexSourceSyntax";
+import { MATH_SYMBOLS } from "./mathSymbols";
 
 /** Declarations that add to a paper's author block, beyond `\author{…}`. */
 export const LATEX_AUTHOR_BLOCK_COMMANDS = [
@@ -48,6 +49,7 @@ function replaceCommand(
   source: string,
   name: string,
   replace: (argument: string, option: string | null) => string,
+  argumentCount = 1,
 ): string {
   const pattern = new RegExp(`\\\\${name}(?![A-Za-z@])\\*?`, "gu");
   let result = "";
@@ -60,9 +62,14 @@ function replaceCommand(
     if (option) at = option.end;
     const argument = /^\s*\{/u.test(source.slice(at)) ? latexSourceArgument(source, at) : null;
     if (!argument) continue;
+    let end = argument.end;
+    for (let extra = 1; extra < argumentCount; extra++) {
+      const next = /^\s*\{/u.test(source.slice(end)) ? latexSourceArgument(source, end) : null;
+      if (next) end = next.end;
+    }
     result += source.slice(cursor, match.index) + replace(argument.value, option?.value ?? null);
-    cursor = argument.end;
-    pattern.lastIndex = argument.end;
+    cursor = end;
+    pattern.lastIndex = end;
   }
   return result + source.slice(cursor);
 }
@@ -75,7 +82,9 @@ function replaceCommand(
 export function latexFrontMatterText(source: string): string {
   // A single line break in source is a space; printed breaks come from commands.
   let text = latexDisplayWithoutComments(source).replace(/\s+/gu, " ");
-  text = replaceCommand(text, "texorpdfstring", (argument) => argument);
+  // \texorpdfstring{TeX}{PDF} prints its first argument.
+  text = replaceCommand(text, "texorpdfstring", (argument) => argument, 2);
+  text = latexMathGlyphs(text);
   for (const name of ["thanks", "footnote", "corref", "fnref"])
     text = replaceCommand(text, name, () => "*");
   for (const name of ["textsuperscript", "IEEEauthorrefmark"])
@@ -119,4 +128,21 @@ export function latexDisplayWithoutComments(source: string): string {
     cursor = comment.to + (/^\r?\n[\t ]*/u.exec(source.slice(comment.to))?.[0].length ?? 0);
   }
   return result + source.slice(cursor);
+}
+
+let mathGlyphs: Map<string, string> | undefined;
+
+/** Math symbols such as `\alpha` or `\leq` as the characters they print. Display only. */
+export function latexMathGlyphs(text: string): string {
+  mathGlyphs ??= new Map(
+    MATH_SYMBOLS.flatMap((symbol) =>
+      symbol.glyph && /^\\[A-Za-z]+$/u.test(symbol.command)
+        ? [[symbol.command.slice(1), symbol.glyph] as const]
+        : [],
+    ),
+  );
+  return text.replace(
+    /\\([A-Za-z]+)(?![A-Za-z@])/gu,
+    (command, name: string) => mathGlyphs!.get(name) ?? command,
+  );
 }

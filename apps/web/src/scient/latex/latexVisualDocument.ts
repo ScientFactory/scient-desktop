@@ -87,7 +87,11 @@ import {
 } from "./latexDocumentMacros";
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
-import { latexDisplayWithoutComments, latexFrontMatterText } from "./latexFrontMatter";
+import {
+  latexDisplayWithoutComments,
+  latexFrontMatterText,
+  latexMathGlyphs,
+} from "./latexFrontMatter";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import {
   latexCommandSignature,
@@ -1519,8 +1523,7 @@ function parseList(
 function latexItemLabelText(label: string): string {
   const text = metadataText(label);
   if (text !== null) return text;
-  return label
-    .replace(/\\(?:ref|eqref|cref|Cref|autoref)\{[^{}]*\}/gu, "??")
+  return latexMathGlyphs(label.replace(/\\(?:ref|eqref|cref|Cref|autoref)\{[^{}]*\}/gu, "??"))
     .replace(/\\[A-Za-z@]+\*?/gu, "")
     .replace(/[{}$_^~]/gu, (character) => (character === "~" ? "\u00a0" : ""))
     .trim();

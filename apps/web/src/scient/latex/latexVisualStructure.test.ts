@@ -926,3 +926,19 @@ describe("copying and pasting headings", () => {
     );
   });
 });
+
+describe("titles and markers with maths", () => {
+  it("shows the printed form of \\texorpdfstring and maths symbols", () => {
+    const [title] = blocks(
+      document(
+        "\\title{$\\alpha$ and \\texorpdfstring{TeX}{PDF}}\n\\maketitle",
+        "\\usepackage{hyperref}",
+      ),
+    ).filter((node) => node.attrs?.kind === "title");
+    expect(title?.attrs?.title).toBe("α and TeX");
+    const [list] = blocks(
+      document("\\begin{enumerate}\n\\item[$\\alpha$] Hi\n\\item Second\n\\end{enumerate}"),
+    );
+    expect(list?.content?.[0]?.attrs?.sourceMeta?.itemLabel).toBe("α");
+  });
+});
