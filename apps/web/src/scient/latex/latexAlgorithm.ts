@@ -832,6 +832,25 @@ function pseudocodeSetup(preamble: string) {
   return { inputOutput: usual.every(Boolean), pseudocodeRedefined: redefined };
 }
 
+/**
+ * Whether the document defines a pseudocode word itself, by any definition the shared
+ * own-names test reads: the algorithm then stays in source. The usual Input/Output lines
+ * (`inputOutput`) are the one definition Visual draws.
+ */
+export function latexAlgorithmWordsDefined(
+  own: ReadonlySet<string>,
+  options?: Algorithm2eOptions,
+): boolean {
+  const usual = options?.inputOutput
+    ? new Set(["Input", "Output", "algorithmicinput", "algorithmicoutput"])
+    : new Set<string>();
+  return [...own].some(
+    (name) =>
+      !usual.has(name) &&
+      (/^algorithmic[a-z]*$/u.test(name) || name in algorithmKeywords || name in uppercase),
+  );
+}
+
 type Argument = NonNullable<ReturnType<typeof argument>> & { commandFrom: number };
 
 export function parseLatexAlgorithm(source: string, options?: Algorithm2eOptions) {

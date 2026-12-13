@@ -63,6 +63,7 @@ import {
 import { latexGraphicsOptions, latexGraphicsLength } from "./latexGraphics";
 import { isLatexTikz, latexTikzEnd } from "./latexTikz";
 import {
+  latexAlgorithmWordsDefined,
   parseLatexAlgorithm,
   algorithmLineSource,
   algorithmRowIdentity,
@@ -5913,7 +5914,9 @@ function parsePageLayoutStructure(
       content: body.content.content ?? [{ type: "paragraph" }],
     };
   }
-  const algorithm = parseLatexAlgorithm(source, setup.algorithm2e);
+  const algorithm = latexAlgorithmWordsDefined(documentOwnNames(source, setup), setup.algorithm2e)
+    ? null
+    : parseLatexAlgorithm(source, setup.algorithm2e);
   // TikZ marks and overlays depend on the complete algorithm's TeX layout.
   if (
     !algorithm &&

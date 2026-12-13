@@ -787,6 +787,23 @@ describe("pseudocode keywords the preamble defines", () => {
       projectLatexVisualDocument(document(body, `${pseudocode}\n${preamble}`)).content,
     ).includes('"type":"latexAlgorithmLine"');
 
+  it("keeps an algorithm in source when the document defines one of its words", () => {
+    const required = "\\begin{algorithmic}[1]\n\\Require Apples\n\\State Done\n\\end{algorithmic}";
+    const lines = (source: string) =>
+      JSON.stringify(projectLatexVisualDocument(source).content).includes('"latexAlgorithmLine"');
+    expect(lines(document(required, pseudocode))).toBe(true);
+    // A document-command definition in the preamble.
+    expect(
+      lines(
+        document(required, `${pseudocode}\n\\RenewDocumentCommand{\\algorithmicrequire}{}{Data:}`),
+      ),
+    ).toBe(false);
+    // A definition in the body, before the algorithm.
+    expect(
+      lines(document(`\\renewcommand{\\algorithmicrequire}{Data:}\n\n${required}`, pseudocode)),
+    ).toBe(false);
+  });
+
   it("keeps an algorithm in source when its input line is not the usual definition", () => {
     // A different definition prints another word on a numbered line.
     expect(drawn("\\algnewcommand\\Input{\\State \\textbf{Data:}}")).toBe(false);
