@@ -1218,6 +1218,50 @@ describe("retiring the project's recovery copy", () => {
     expect(visual.props?.sourceSnapshot.setupSource).toContain("\\newcommand{\\myop}{x}");
   });
 
+  it("opens a sibling subfile inside its root and saves an edit to it", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: \subfile{a} with a.tex beside the root.
+    const root = tex("Before.\n\n\\subfile{a}\n\nAfter.").replace(
+      "\\begin{document}",
+      "\\usepackage{subfiles}\n\\begin{document}",
+    );
+    const chapter =
+      "\\documentclass[main]{subfiles}\n\\begin{document}\nChapter text.\n\\end{document}\n";
+    disk.set(path, { source: root, revision: "r1" });
+    disk.set("a.tex", { source: chapter, revision: "a1" });
+    const selected = acquire(path);
+    await mount(_fixture, <Surface lease={selected} />);
+    await settle(20);
+    expect(visual.props?.source).toContain("Chapter text.");
+    expect(visual.props?.source).not.toContain("\\subfile{a}");
+
+    const source = visual.props!.source;
+    const projection = projectLatexVisualDocument(source);
+    const content = structuredClone(projection.content);
+    const edit = (node: JSONContent): boolean => {
+      if (node.type === "text" && node.text === "Chapter text.") {
+        node.text = "Chapter words.";
+        return true;
+      }
+      return (node.content ?? []).some(edit);
+    };
+    if (!edit(content)) throw new Error("Missing fixture prose");
+    const change = applyLatexVisualDocumentChange(source, projection, content);
+    if (!change) throw new Error("The edit was refused before the project saw it");
+    let outcome!: LatexVisualEditOutcome;
+    await act(async () => {
+      outcome = visual.props!.onEdit({ snapshot: visual.props!.sourceSnapshot, edit: change.edit });
+    });
+    expect(outcome).toMatchObject({ accepted: true });
+    expect(acquire("a.tex").getSnapshot().draftSource).toBe(
+      chapter.replace("Chapter text.", "Chapter words."),
+    );
+    expect(selected.getSnapshot().draftSource).toBe(root);
+  });
+
   it("opens a chapter no document is found for on its own, its includes in place", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

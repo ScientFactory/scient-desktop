@@ -196,6 +196,9 @@ export function assembleVisualProject(
   };
   const directories = options.directories?.length ? options.directories : [directory(root)];
   const rootDirectory = directories[0]!;
+  // An import directory, relative to where TeX runs; an empty one is that directory.
+  const importDirectory = (entry: string) =>
+    entry ? resolveLatexPath(rootDirectory, entry) : rootDirectory;
   const visited = new Set<string>();
   const absent = new Set<string>();
   // Literal macro values by name; null once a definition is not provably literal.
@@ -493,7 +496,7 @@ export function assembleVisualProject(
         if (nextSubfile) target = target.slice(split);
         if (extension && !extension.endsWith("/")) extension += "/";
         const current = name.startsWith("sub") ? (imports[0] ?? "") : "";
-        if (resolveLatexPath(rootDirectory, `${current}${extension}`) === null) {
+        if (importDirectory(`${current}${extension}`) === null) {
           result.incomplete = true;
           continue;
         }
@@ -515,7 +518,7 @@ export function assembleVisualProject(
       }
       const bases = nextImports.length
         ? [
-            ...nextImports.map((entry) => resolveLatexPath(rootDirectory, entry)!),
+            ...nextImports.map((entry) => importDirectory(entry)!),
             ...directories.slice(1),
             rootDirectory,
           ]
