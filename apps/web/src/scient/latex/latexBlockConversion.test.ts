@@ -163,6 +163,13 @@ describe("LaTeX paragraphs from a heading or quote", () => {
     expect(unwrap("\\section[Short]{Alpha}\\label{sec:a}\n\nSee \\ref{sec:a}.")).toBeNull();
     expect(unwrap("\\section{Alpha}\\label{sec:a}\n\nSee \\ref{sec:a}.")).toBeNull();
     expect(unwrap("\\section[Short]{Alpha}\n\nNext.")).toBeNull();
+    // The review's probes: the label inside the title or item takes its number from the wrapper.
+    expect(unwrap("\\section{A\\label{s}}\n\nSee \\ref{s}.")).toBeNull();
+    expect(
+      unwrap("\\begin{enumerate}\n\\item A\\label{s}\n\\end{enumerate}\n\nSee \\ref{s}."),
+    ).toBeNull();
+    // A bullet item has no number: its label keeps the section's.
+    expect(unwrap("\\begin{itemize}\n\\item A\\label{s}\n\\end{itemize}")).toBe(tex("A\\label{s}"));
     // Without the closing line Beta would join the next paragraph.
     expect(unwrap("\\begin{quote}\nBeta\n\\end{quote}\nNext.")).toBeNull();
   });

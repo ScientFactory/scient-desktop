@@ -328,11 +328,14 @@ interface ListSource {
   }[];
 }
 
+/** A label set by the heading or numbered item around it, which would lose its number. */
+const LABEL = /\\label(?![A-Za-z@])/u;
+
 /**
  * Paragraphs from one top-level heading, quote or list by removing only its wrapper; `children`
- * lifts paragraphs or items `[first, last)` alone. Null when the wrapper holds what would be
- * lost: a short title, a label, a comment between paragraphs, an item's marker, text before the
- * first item, or an enumerate's numbering after the lifted items.
+ * lifts paragraphs or items `[first, last)` alone. Null when what would be lost: a short title,
+ * a label it numbers, a comment between paragraphs, an item's marker, text before the first
+ * item, or an enumerate's numbering after the lifted items.
  */
 export function latexBlockUnwrapEdit(
   context: LatexBlockSource,
@@ -353,6 +356,7 @@ export function latexBlockUnwrapEdit(
     if (!heading || heading.shortTitle || heading.label || text.slice(heading.end).trim())
       return null;
     replacement = text.slice(heading.title.from, heading.title.to);
+    if (LABEL.test(replacement)) return null;
     expected = (original) => [{ type: "paragraph", content: original.content ?? [] }];
   } else if (type === "blockquote") {
     const opening = /^\\begin\{quote\}[\t ]*(?:\r?\n)?/u.exec(text);
@@ -406,6 +410,10 @@ export function latexBlockUnwrapEdit(
       (block.node.content ?? [])
         .slice(first, last)
         .some((item) => item.attrs?.sourceMeta?.itemSource !== undefined) ||
+      (type === "orderedList" &&
+        meta.items
+          .slice(first, last)
+          .some((item) => LABEL.test(text.slice(item.bodyFrom, item.to)))) ||
       (first === 0 && text.slice(meta.bodyFrom, meta.items[0]!.from).trim()) ||
       (last < count && meta.environment !== "itemize")
     )
