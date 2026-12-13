@@ -212,3 +212,18 @@ export function latexCounterLabel(value: number, style: string): string {
   }
   return String(value);
 }
+
+/** A letter class line in a letter: `\opening{…}`, `\closing{…}`, `\cc{…}`, `\encl{…}`, `\ps{…}`. */
+export function latexLetterCommand(source: string, from = 0) {
+  const match = /^\\(opening|closing|cc|encl|ps)(?![A-Za-z@*])\s*/u.exec(source.slice(from));
+  if (!match || source[from + match[0].length] !== "{") return null;
+  const argument = latexSourceArgument(source, from + match[0].length);
+  if (!argument) return null;
+  return {
+    name: match[1]!,
+    from: argument.from,
+    to: argument.to,
+    end: argument.end,
+    value: argument.value,
+  };
+}

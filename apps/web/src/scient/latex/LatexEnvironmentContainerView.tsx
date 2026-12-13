@@ -4,6 +4,9 @@ import { useGT } from "gt-react";
 import { latexWithoutComments } from "./latexSourceSyntax";
 import "./latexEnvironmentContainer.css";
 
+/** `\today`, as the letter prints it on the day it is drawn. */
+const todayText = () => new Date().toLocaleDateString();
+
 /**
  * A quiet frame around an environment Visual has no rule for. The body is ordinary editable
  * content; the environment name and its opening arguments appear once, as written, in a small
@@ -14,6 +17,9 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
   const environment = String(node.attrs.environment ?? "");
   const label = typeof node.attrs.layout?.label === "string" ? node.attrs.layout.label : "";
   const size = typeof node.attrs.layout?.size === "string" ? node.attrs.layout.size : null;
+  const letter = node.attrs.layout?.letter as
+    | { address: string | null; date: string | null; recipient: string }
+    | undefined;
   return (
     <NodeViewWrapper
       className="scient-latex-environment-container"
@@ -27,10 +33,21 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
           : undefined
       }
     >
-      <div className="scient-latex-environment-label" contentEditable={false}>
-        {environment}
-        {label ? <span>{label}</span> : null}
-      </div>
+      {letter ? (
+        // What the letter class prints above the letter: sender and date, then the recipient.
+        <div className="scient-latex-letter-head" contentEditable={false}>
+          <div className="scient-latex-letter-sender">
+            {letter.address ? <div>{letter.address}</div> : null}
+            <div>{letter.date ?? todayText()}</div>
+          </div>
+          <div className="scient-latex-letter-recipient">{letter.recipient}</div>
+        </div>
+      ) : (
+        <div className="scient-latex-environment-label" contentEditable={false}>
+          {environment}
+          {label ? <span>{label}</span> : null}
+        </div>
+      )}
       <NodeViewContent
         className="scient-latex-environment-body"
         aria-label={gt`${{ environment }} content`}

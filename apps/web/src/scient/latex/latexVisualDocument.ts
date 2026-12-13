@@ -78,6 +78,7 @@ import {
   isLatexTitleBlockCommand,
   latexCounterLabel,
   latexDocumentCommand,
+  latexLetterCommand,
   latexTitleDeclarations,
   latexTitleDeclarationList,
 } from "./latexDocumentStructure";
@@ -290,6 +291,7 @@ interface LatexVisualSetup {
   readonly algorithm2e: ReturnType<typeof latexAlgorithm2eOptions>;
   readonly environmentDefinitions: ReturnType<typeof latexEnvironmentContainerDefinitions>;
   readonly beamer: ReturnType<typeof latexBeamerSetup>;
+  readonly letter: LatexLetterSetup | null;
   /** Names defined in the body that Visual never expands; set only while projecting. */
   readonly opaque?: LatexOpaqueNames;
 }
@@ -307,6 +309,29 @@ const visualSetups = new Map<
   { readonly preamble: string; readonly characters: number; readonly setup: LatexVisualSetup }
 >();
 let visualSetupCharacters = 0;
+
+/** What the letter class prints around each letter, from the preamble. Display only. */
+interface LatexLetterSetup {
+  readonly address: string | null;
+  readonly signature: string | null;
+  /** The printed date; null for `\\today`, which the view writes as today's date. */
+  readonly date: string | null;
+}
+
+function latexLetterSetup(preamble: string): LatexLetterSetup | null {
+  if (!/\\documentclass\s*(?:\[[^\]]*\])?\s*\{letter\}/u.test(latexWithoutComments(preamble)))
+    return null;
+  const text = (name: string) => {
+    const value = commandArgument(preamble, name);
+    return value === null ? null : latexFrontMatterText(value);
+  };
+  const date = commandArgument(preamble, "date");
+  return {
+    address: text("address"),
+    signature: text("signature"),
+    date: date === null || date.trim() === "\\today" ? null : latexFrontMatterText(date),
+  };
+}
 
 function visualSetup(source: string): LatexVisualSetup {
   const preamble = source.slice(0, latexPreambleEnd(source));
@@ -332,6 +357,7 @@ function visualSetup(source: string): LatexVisualSetup {
     algorithm2e: latexAlgorithm2eOptions(input),
     environmentDefinitions: latexEnvironmentContainerDefinitions(input),
     beamer: latexBeamerSetup(input),
+    letter: latexLetterSetup(input),
   };
   if (key !== undefined && key.length <= 131072) {
     visualSetups.set(input, { preamble: input, characters: key.length, setup });
@@ -2518,7 +2544,8 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
       body.slice(from),
     );
   if (standalone) return from + standalone[0].length;
-  const documentCommand = latexDocumentCommand(body, from);
+  const documentCommand =
+    latexDocumentCommand(body, from) ?? (setup?.letter ? latexLetterCommand(body, from) : null);
   if (documentCommand) return documentCommand.end;
   const bibliography =
     /^\\(?:bibliography\s*\{[^{}]+\}|printbibliography(?![A-Za-z@])(?![\t ]*\[))/u.exec(
@@ -2583,6 +2610,7 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
         (body[index] === "\\" &&
           Object.keys(latexContentDeclarations(body.slice(index)).style).length > 0) ||
         latexDocumentCommand(body, index) ||
+        (setup?.letter && latexLetterCommand(body, index)) ||
         /^\\(?:listoffigures|listoftables|bibliography|printbibliography)\b/u.test(
           body.slice(index),
         )
@@ -2991,7 +3019,7 @@ function latexKeywordsSource(raw: string, text: string): string | null {
   const environment = latexKeywordEnvironment(raw.trim());
   const list = environment
     ? { ...environment, from: environment.from + leading, to: environment.to + leading }
-    : latexDocumentCommand(raw, leading);
+    : (latexDocumentCommand(raw, leading) ?? latexLetterCommand(raw, leading));
   if (!list || metadataText(list.value) === null) return null;
   const patched = patchedPlainFieldSource(list.value, text);
   return patched === null ? null : raw.slice(0, list.from) + patched + raw.slice(list.to);
@@ -5190,6 +5218,32 @@ function parseCommentEnvironment(source: string, setup: LatexVisualSetup): JSONC
   return latexBlockSwitchNode(source);
 }
 
+/**
+ * A letter's opening, closing and notes, drawn as the letter class prints them;
+ * plain text edits in place, and the closing shows the preamble's signature.
+ */
+function parseLetterLine(source: string, setup: LatexVisualSetup): JSONContent | null {
+  const line = setup.letter ? latexLetterCommand(source.trim()) : null;
+  if (!line || line.end !== source.trim().length) return null;
+  const plain = metadataText(line.value);
+  return {
+    type: "latexRichPreview",
+    attrs: {
+      kind: "documentCommand",
+      raw: source,
+      environment: line.name,
+      body: plain ?? latexFrontMatterText(line.value),
+      sourceMeta: {
+        ...(plain === null ? {} : { bodyEditable: true }),
+        ...(line.name === "closing" && setup.letter?.signature
+          ? { signature: setup.letter.signature }
+          : {}),
+      },
+      editable: true,
+    },
+  };
+}
+
 function parseRichPreview(
   source: string,
   documentSource: string,
@@ -5198,6 +5252,7 @@ function parseRichPreview(
   return (
     parseCommentEnvironment(source, setup) ??
     parseDocumentFrontMatter(source, documentSource, setup.math.packages.preamble) ??
+    parseLetterLine(source, setup) ??
     parsePartPreview(source) ??
     parseSimpleLayout(source, setup.math.packages.preamble) ??
     parseBibliographyPreview(source) ??
@@ -5954,6 +6009,25 @@ function patchPageLayoutStructure(
     : raw.slice(0, from) + changed.source + raw.slice(to);
 }
 
+/** A letter also shows what the class prints above it: the sender, the date and the recipient. */
+function environmentContainerLayout(
+  source: string,
+  range: NonNullable<ReturnType<typeof latexEnvironmentContainer>>,
+  setup: LatexVisualSetup,
+) {
+  const layout = latexEnvironmentContainerLayout(source, range);
+  if (range.environment !== "letter" || !setup.letter) return layout;
+  const recipient = latexSourceArgument(source, "\\begin{letter}".length);
+  return {
+    ...layout,
+    letter: {
+      address: setup.letter.address,
+      date: setup.letter.date,
+      recipient: recipient ? latexFrontMatterText(recipient.value) : "",
+    },
+  };
+}
+
 /** An environment with no rule of its own: protected wrapper lines around ordinary blocks. */
 function parseEnvironmentContainer(
   source: string,
@@ -5977,7 +6051,7 @@ function parseEnvironmentContainer(
       environment: range.environment,
       title: "",
       raw: source,
-      layout: latexEnvironmentContainerLayout(source, range),
+      layout: environmentContainerLayout(source, range, setup),
     },
     content: body.content.content ?? [{ type: "paragraph" }],
   };
@@ -5995,7 +6069,7 @@ function patchEnvironmentContainer(
     !range ||
     next.attrs?.environment !== range.environment ||
     JSON.stringify(next.attrs.layout) !==
-      JSON.stringify(latexEnvironmentContainerLayout(raw, range))
+      JSON.stringify(environmentContainerLayout(raw, range, setup))
   )
     return null;
   const body = raw.slice(range.from, range.to);
@@ -12681,9 +12755,9 @@ function planLatexVisualDocumentChange(
             latexVisualNodeSignature(block.node) === latexVisualNodeSignature(node),
         );
         if (originals.length === 1) return originals[0]!.source;
-        // A plain keyword list changes only its own argument.
+        // A plain keyword list or letter line changes only its own argument.
         if (
-          node.attrs?.environment === "keywords" &&
+          previousBlock?.node.attrs?.environment === node.attrs?.environment &&
           previousBlock?.node.attrs?.sourceMeta?.bodyEditable === true
         )
           return latexKeywordsSource(previousBlock.source, String(node.attrs.body ?? ""));

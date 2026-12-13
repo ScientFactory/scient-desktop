@@ -973,6 +973,41 @@ describe("writing editor source transactions", () => {
     expect(numbered.style.counterReset).toBe("list-item 6");
   });
 
+  it("draws a letter as the letter class prints it and writes its opening narrowly", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "letter";
+
+    const body =
+      "\\begin{letter}{Research Office\\\\Internal mail}\n\\opening{Dear colleagues,}\nFor your records.\n\\closing{With thanks,}\n\\encl{Form}\n\\end{letter}";
+    const preamble = "\\signature{Yara}\n\\address{12 College Road}\n\\date{4 May}\n";
+    await mount(_fixture, body, preamble);
+    expect(_fixture.container.querySelector("[data-latex-raw]")).toBeNull();
+    expect(_fixture.container.querySelector(".scient-latex-letter-sender")?.textContent).toBe(
+      "12 College Road4 May",
+    );
+    expect(_fixture.container.querySelector(".scient-latex-letter-recipient")?.textContent).toBe(
+      "Research Office\nInternal mail",
+    );
+    expect(_fixture.container.querySelector(".scient-latex-letter-signature")?.textContent).toBe(
+      "Yara",
+    );
+    expect(_fixture.container.querySelector('[data-letter-line="encl"]')?.textContent).toContain(
+      "encl:",
+    );
+    const opening = _fixture.container.querySelector<HTMLTextAreaElement>(
+      '[data-letter-line="opening"] textarea',
+    )!;
+    await setField(opening, "Dear all,");
+    expect(current).toBe(
+      tex(body.replace("Dear colleagues,", "Dear all,")).replace(
+        "\\begin{document}",
+        preamble + "\\begin{document}",
+      ),
+    );
+  });
+
   it("types in a reference list entry and writes only the typed text", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

@@ -86,7 +86,6 @@ const OWNED_ENVIRONMENTS = new Set([
   "actionenv",
   "beamercolorbox",
   "beamerboxesrounded",
-  "letter",
   "CD",
   "prooftree",
   "bprooftree",

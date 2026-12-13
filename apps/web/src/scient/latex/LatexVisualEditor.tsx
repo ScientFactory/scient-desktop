@@ -619,6 +619,9 @@ const LatexSourceAttributes = Extension.create({
   },
 });
 
+/** The letter class's lines in a letter, drawn where they stand. */
+const LATEX_LETTER_LINES = new Set(["opening", "closing", "cc", "encl", "ps"]);
+
 function useEditorEditable(editor: Editor): boolean {
   const subscribe = (changed: () => void) => {
     editor.on("update", changed);
@@ -4121,6 +4124,30 @@ function LatexRichPreviewView({
   // A running head or footer line prints away from here: a small locked piece.
   if (kind === "documentCommand" && LATEX_RUNNING_FRONT_MATTER.has(String(node.attrs.environment)))
     return <LatexBlockSwitchView source={String(node.attrs.raw ?? "")} />;
+  if (kind === "documentCommand" && LATEX_LETTER_LINES.has(String(node.attrs.environment))) {
+    const line = String(node.attrs.environment);
+    const printedName =
+      line === "cc" ? languageLabels.cc : line === "encl" ? languageLabels.encl : null;
+    const signature = typeof sourceMeta?.signature === "string" ? sourceMeta.signature : null;
+    return (
+      <NodeViewWrapper
+        className="scient-latex-letter-line"
+        data-letter-line={line}
+        contentEditable={false}
+      >
+        {printedName ? <span>{printedName}: </span> : null}
+        <LatexTextField
+          aria-label={printedName ?? line}
+          draftKey={fieldDraft("body")}
+          disabled={!editorEditable || !structureEditable || sourceMeta?.bodyEditable !== true}
+          rows={1}
+          value={String(node.attrs.body ?? "")}
+          onValueChange={(body) => updateAttributes({ body })}
+        />
+        {signature ? <div className="scient-latex-letter-signature">{signature}</div> : null}
+      </NodeViewWrapper>
+    );
+  }
   if (
     kind === "documentCommand" &&
     (node.attrs.environment === "keywords" || node.attrs.environment === "ccsdesc")

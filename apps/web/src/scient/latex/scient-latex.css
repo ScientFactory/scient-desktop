@@ -4499,6 +4499,32 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   font: 12px/1.5 var(--font-mono);
 }
 /* A keyword list or acmart concept, where it stands: a run-in label, then the text. */
+/* A letter's opening, closing and notes, laid out as the letter class prints them. */
+.scient-latex-letter-line {
+  margin-block: 1em;
+  text-indent: 0;
+}
+.scient-latex-letter-line[data-letter-line="closing"] {
+  margin-inline-start: 50%;
+}
+.scient-latex-letter-line:is([data-letter-line="cc"], [data-letter-line="encl"]) {
+  display: flex;
+  gap: 0.25em;
+  margin-block: 0.5em;
+}
+.scient-latex-letter-line textarea {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  resize: none;
+}
+.scient-latex-letter-signature {
+  margin-block-start: 3em;
+  white-space: pre-line;
+  user-select: none;
+}
 .scient-latex-keywords {
   display: flex;
   flex-wrap: wrap;

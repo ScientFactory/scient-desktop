@@ -251,6 +251,8 @@ export function latexLanguageLabels(language: string) {
         references: "מקורות",
         keywords: "מילות מפתח",
         concepts: "CCS Concepts",
+        cc: "העתקים",
+        encl: 'רצ"ב',
       }
     : {
         abstract: "Abstract",
@@ -262,6 +264,8 @@ export function latexLanguageLabels(language: string) {
         references: "References",
         keywords: "Keywords",
         concepts: "CCS Concepts",
+        cc: "cc",
+        encl: "encl",
       };
 }
 
