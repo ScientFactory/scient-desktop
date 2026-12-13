@@ -1154,6 +1154,116 @@ describe("writing editor source transactions", () => {
     expect(writes.mock.lastCall?.[1]).toContain("\\title{Keep this title}");
     expect(writes.mock.lastCall?.[1]).toContain("ChangedX paragraph");
   });
+
+  /** Runs a Rows & columns menu item with the cell at `row`, `column` focused. */
+  async function tableMenu(
+    _fixture: _Fixture,
+    row: number,
+    column: number,
+    submenu: "Rows" | "Columns",
+    label: string,
+  ) {
+    const field = _fixture.container.querySelector<HTMLElement>(
+      `[data-table-cell="${row}-${column}"]`,
+    ) as (HTMLElement & { editor?: Editor }) | null;
+    expect(field?.editor).toBeDefined();
+    await act(() => field!.editor!.commands.focus("end"));
+    await advance();
+    const menu = await vi.waitFor(() => {
+      const button = document.body.querySelector<HTMLButtonElement>(
+        'button[aria-label="Rows & columns"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    await act(() => menu.click());
+    const item = async (text: string) =>
+      await vi.waitFor(() => {
+        const found = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (element) => element.textContent?.trim() === text,
+        );
+        expect(found).toBeDefined();
+        return found!;
+      });
+    const sub = await item(submenu);
+    await act(() => sub.click());
+    const action = await item(label);
+    await act(() => action.click());
+    await advance();
+  }
+  const failure = "This change could not be applied";
+
+  it("refuses a column insert it cannot patch and leaves the table as written", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const table = "\\begin{tabular}{*{2}{c}}\n  A  &  B\\\\[3pt]\n  C  &  D\\\\\n\\end{tabular}";
+    await mount(_fixture, table);
+    const before = current;
+    await tableMenu(_fixture, 0, 0, "Columns", "Insert right");
+    expect(current).toBe(before);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it("inserts a column before the first one in place", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const table = "\\begin{tabular}{@{}l r@{}}\n  A  &  B\\\\[3pt]\n  C  &  D\\\\\n\\end{tabular}";
+    await mount(_fixture, table);
+    const before = current;
+    await tableMenu(_fixture, 0, 0, "Columns", "Insert left");
+    expect(current).toBe(
+      before
+        .replace("{@{}l r@{}}", "{@{}ll r@{}}")
+        .replace("  A  &", "  & A  &")
+        .replace("  C  &", "  & C  &"),
+    );
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain(failure);
+  });
+
+  it.for([
+    ["Rows", "Insert below", (source: string) => source.replace("A&B\\\\C", "A&B\\\\\n & \\\\C")],
+    ["Rows", "Delete row", (source: string) => source.replace("A&B\\\\C&D", "C&D")],
+    ["Columns", "Delete column", (source: string) => source.replace("{ll}A&B\\\\C&D", "{l}B\\\\D")],
+  ] as const)(
+    "applies %s › %s once without a failure notice",
+    async ([submenu, label, expected], testContext) => {
+      await using _fixture = _createFixture(testContext);
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+      await mount(_fixture, "\\begin{tabular}{ll}A&B\\\\C&D\\\\\\end{tabular}");
+      const before = current;
+      await tableMenu(_fixture, 0, 0, submenu, label);
+      expect(current).toBe(expected(before));
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(document.body.textContent).not.toContain(failure);
+    },
+  );
+
+  it("adds a row in place when Tab leaves the last cell of a ruled table", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(
+      _fixture,
+      "\\begin{tabular}{ll}\n\\hline\nA&B\\\\\nC&D\\\\\n\\hline\n\\end{tabular}",
+    );
+    const before = current;
+    const field = _fixture.container.querySelector<HTMLElement>('[data-table-cell="1-1"]') as
+      | (HTMLElement & { editor?: Editor })
+      | null;
+    await act(() => field!.editor!.commands.focus("end"));
+    await act(() =>
+      field!.editor!.view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+      ),
+    );
+    await advance();
+    expect(current).toBe(before.replace("C&D\\\\\n", "C&D\\\\\n & \\\\\n"));
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
 });
 
 function _createFixture(context: TestContext) {

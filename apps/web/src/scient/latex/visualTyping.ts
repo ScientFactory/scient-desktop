@@ -222,7 +222,20 @@ export function rebindVisualTypingContent(
     (!detachedTable ||
       (baseline.attrs?.kind === "table" && baseline.attrs.raw === content.attrs?.raw));
   const sourceId = sameOwner ? baseline.attrs?.sourceId : undefined;
-  const sourceMeta = sameOwner ? baseline.attrs?.sourceMeta : detachedTableSourceMeta(content);
+  // A row or column change replaces a table's source in place. Its new
+  // metadata describes that new source; the old metadata never does.
+  const replacedTable =
+    content.type === "latexRichPreview" &&
+    content.attrs?.kind === "table" &&
+    baseline.attrs?.kind === "table" &&
+    typeof content.attrs.raw === "string" &&
+    content.attrs.raw !== baseline.attrs.raw &&
+    content.attrs.sourceMeta != null;
+  const sourceMeta = sameOwner
+    ? replacedTable
+      ? content.attrs!.sourceMeta
+      : baseline.attrs?.sourceMeta
+    : detachedTableSourceMeta(content);
   const changedAttrs =
     content.attrs?.sourceId !== sourceId || content.attrs?.sourceMeta !== sourceMeta;
   let attrs = content.attrs;

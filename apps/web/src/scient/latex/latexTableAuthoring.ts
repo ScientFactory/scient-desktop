@@ -1017,7 +1017,7 @@ export function editLatexTable(
   action: LatexTableAction,
   /** Cells Visual shows as source: formatting and merging never rewrite them. */
   options: {
-    locked?: (cell: string) => boolean;
+    locked?: (cell: string, row: number, column: number) => boolean;
     types?: ReadonlyMap<string, LatexTableColumnType>;
   } = {},
 ): { source: string } | { error: string } {
@@ -1385,7 +1385,8 @@ export function editLatexTable(
       return fail("Choose a starting row inside the table.");
     if (stripe && grid.some((row) => row!.some((cell) => cell && cell.rowSpan > 1)))
       return fail("Set colors on merged rows individually.");
-    const locked = options.locked ?? defaultLocked;
+    const locked = (cell: string, row: number, column: number) =>
+      defaultLocked(cell) || options.locked?.(cell, row, column) === true;
     for (const [r, cells] of grid.entries())
       for (const cell of cells!) {
         if (!cell) continue;
@@ -1411,7 +1412,7 @@ export function editLatexTable(
             : action.second
           : action.color;
         let body = source.slice(cell.bodyFrom, cell.bodyTo);
-        if (locked(source.slice(cell.from, cell.to)))
+        if (locked(source.slice(cell.from, cell.to), r, cell.column))
           return fail("Cells shown as source keep their formatting. Change them in Source.");
         const prefix = /^\s*/u.exec(body)![0],
           suffix = /\s*$/u.exec(body)![0];
@@ -1518,10 +1519,16 @@ export function editLatexTable(
           (cell) => cell && cell.column >= bounds.firstColumn && cell.column <= bounds.lastColumn,
         ),
       );
-    if (
-      selected.some((cell) => (options.locked ?? defaultLocked)(source.slice(cell!.from, cell!.to)))
-    )
-      return fail("Cells shown as source cannot be merged. Change them in Source.");
+    for (let r = bounds.firstRow; r <= bounds.lastRow; r++)
+      for (const cell of grid[r]!)
+        if (
+          cell &&
+          cell.column >= bounds.firstColumn &&
+          cell.column <= bounds.lastColumn &&
+          (defaultLocked(source.slice(cell.from, cell.to)) ||
+            options.locked?.(source.slice(cell.from, cell.to), r, cell.column))
+        )
+          return fail("Cells shown as source cannot be merged. Change them in Source.");
     const contents = selected
       .map((cell) => source.slice(cell!.from, cell!.to).trim())
       .filter(Boolean);

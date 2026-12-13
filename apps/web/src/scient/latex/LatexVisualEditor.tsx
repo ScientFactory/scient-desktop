@@ -386,8 +386,8 @@ import { renameLatexLabel } from "./latexLabelAuthoring";
 import { latexDisplayWithoutComments } from "./latexFrontMatter";
 import {
   editLatexTable,
+  latexTableColumnTypes,
   latexTableRulePresentation,
-  latexTableStructureEditable,
 } from "./latexTableAuthoring";
 import {
   LatexAuthoringContext,
@@ -3016,6 +3016,9 @@ function LatexRichPreviewView({
       : "";
   });
   const tableStructureEditable = tableEditable && sourceMeta?.preserveStructure !== true;
+  // Only a grid Visual already rewrote may be rebuilt from its cells; any
+  // other table changes through source patches or not at all.
+  const tableRebuildable = tableStructureEditable && node.attrs.tableCanonical === true;
   const drawingRootPath = useContext(LatexRootContext);
   const longtable = sourceMeta?.longtable as
     | { head: LongTableBand; foot: LongTableBand; lastFoot: LongTableBand }
@@ -3389,10 +3392,16 @@ function LatexRichPreviewView({
       );
     } else field.focus({ preventScroll: true });
   };
+  // Structural and formatting edits count the document's defined columns and
+  // never rewrite a cell the table shows as source.
+  const tableEditOptions = {
+    types: latexTableColumnTypes(tablePreamble),
+    locked: (_cell: string, row: number, column: number) => tableCellLocked(row, column),
+  };
   /**
-   * A grid whose rows and columns the source reader can address changes through
-   * source patches, so its rules, spacing, comments and other cells keep their
-   * bytes. Returns null when the grid needs the attribute path instead.
+   * Rows and columns change through source patches, so rules, spacing,
+   * comments and other cells keep their bytes. A refused patch leaves the
+   * source as it is. Returns null only for a grid Visual already rewrote.
    */
   const narrowTableStructure = (
     kind: "row" | "column-structure",
@@ -3400,45 +3409,41 @@ function LatexRichPreviewView({
     row: number,
     column: number,
   ) => {
-    const position = getPos();
-    const current = typeof position === "number" ? editor.state.doc.nodeAt(position) : null;
-    const source = current?.type === node.type ? serializeLatexVisualBlock(current.toJSON()) : null;
-    if (!editorEditable || !tableEditable || !source || !latexTableStructureEditable(source))
-      return null;
-    const bounds = { firstRow: row, lastRow: row, firstColumn: column, lastColumn: column };
-    const check = editLatexTable(source, bounds, { kind, operation });
-    if ("error" in check) {
-      // A grid Visual wrote itself (column modifiers, flexible widths) keeps the attribute path.
-      if (tableStructureEditable) return null;
-      authoring.reportError?.(check.error);
-      return false;
-    }
+    if (tableRebuildable) return null;
+    if (!editorEditable || !tableEditable) return false;
     if (!authoring.prepare()) return false;
+    const bounds = { firstRow: row, lastRow: row, firstColumn: column, lastColumn: column };
     const error = editLatexObjectSource(editor, getPos(), authoring.source, (value) =>
-      editLatexTable(value, bounds, { kind, operation }),
+      editLatexTable(value, bounds, { kind, operation }, tableEditOptions),
     );
     authoring.reportError?.(error);
     return error === null;
   };
-  const addTableRow = (afterRow?: number) => {
-    const after = afterRow ?? selectedCell.row;
-    const narrow = narrowTableStructure("row", "insert-after", after, selectedCell.column);
+  const addTableRow = (
+    index: number = selectedCell.row,
+    operation: "insert-before" | "insert-after" = "insert-after",
+  ) => {
+    const insertion = operation === "insert-before" ? index : index + 1;
+    const narrow = narrowTableStructure("row", operation, index, selectedCell.column);
     if (narrow !== null) {
       if (!narrow) return;
-      setSelectedCell({ row: after + 1, column: 0 });
-      focusTableCell(after + 1, 0);
+      setSelectedCell({ row: insertion, column: 0 });
+      focusTableCell(insertion, 0);
       return;
     }
     if (!editorEditable || !tableStructureEditable || rows.length === 0) return;
-    const insertion = Math.min(rows.length, Math.max(0, after + 1));
     const nextRows = rows.map((row) => [...row]);
     const nextRowIds = [...rowIds];
     nextRows.splice(
-      insertion,
+      Math.min(rows.length, Math.max(0, insertion)),
       0,
       Array.from({ length: rows[0]!.length }, () => ""),
     );
-    nextRowIds.splice(insertion, 0, nextGeneratedId("table-row-new"));
+    nextRowIds.splice(
+      Math.min(rows.length, Math.max(0, insertion)),
+      0,
+      nextGeneratedId("table-row-new"),
+    );
     if (!updateTableStructure({ rows: nextRows, rowIds: nextRowIds })) return;
     setSelectedCell({ row: insertion, column: 0 });
     focusTableCell(insertion, 0);
@@ -3462,22 +3467,20 @@ function LatexRichPreviewView({
     setSelectedCell(nextSelection);
     focusTableCell(nextSelection.row, nextSelection.column);
   };
-  const addTableColumn = (afterColumn?: number) => {
-    const after = afterColumn ?? selectedCell.column;
-    const narrow = narrowTableStructure(
-      "column-structure",
-      "insert-after",
-      selectedCell.row,
-      after,
-    );
+  const addTableColumn = (
+    index: number = selectedCell.column,
+    operation: "insert-before" | "insert-after" = "insert-after",
+  ) => {
+    const target = operation === "insert-before" ? index : index + 1;
+    const narrow = narrowTableStructure("column-structure", operation, selectedCell.row, index);
     if (narrow !== null) {
       if (!narrow) return;
-      setSelectedCell({ row: selectedCell.row, column: after + 1 });
-      focusTableCell(selectedCell.row, after + 1);
+      setSelectedCell({ row: selectedCell.row, column: target });
+      focusTableCell(selectedCell.row, target);
       return;
     }
     if (!tableStructureEditable || rows.length === 0) return;
-    const insertion = Math.min(rows[0]!.length, Math.max(0, after + 1));
+    const insertion = Math.min(rows[0]!.length, Math.max(0, target));
     const nextRows = rows.map((row) => {
       const next = [...row];
       next.splice(insertion, 0, "");
@@ -4619,7 +4622,7 @@ function LatexRichPreviewView({
                     lastColumn: selectedCell.column,
                   };
               const error = editLatexObjectSource(editor, getPos(), authoring.source, (source) =>
-                editLatexTable(source, bounds, action),
+                editLatexTable(source, bounds, action, tableEditOptions),
               );
               authoring.reportError?.(error);
             }}
@@ -4900,8 +4903,7 @@ function LatexRichPreviewView({
                               );
                               const next = tableCells[current + direction];
                               if (next) focusTableCell(next.row, next.column);
-                              else if (direction > 0 && tableStructureEditable)
-                                addTableRow(rows.length - 1);
+                              else if (direction > 0 && tableEditable) addTableRow(rows.length - 1);
                               else leaveObject(direction);
                             }}
                             onExit={leaveObject}
