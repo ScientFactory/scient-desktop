@@ -60,6 +60,7 @@ interface Entry {
   readonly measurement: Measurement;
   readonly region?: Region | undefined;
 }
+import { latexSpacingShift } from "./latexSpacingShift";
 import {
   latexPagedKey,
   pagedLayoutProgress,
@@ -1202,7 +1203,8 @@ export const LatexPagedPresentation = Extension.create<{
               oldGapHeight = 0,
               oldTableHeight = 0,
               oldCompressedHeight = 0,
-              regionDelta = 0;
+              regionDelta = 0,
+              spacingShift = 0;
             let lastEntry: Entry | undefined;
             for (let index = 0; index < plan.placements.length; index++) {
               if (performance.now() > deadline) {
@@ -1263,10 +1265,19 @@ export const LatexPagedPresentation = Extension.create<{
                     oldGapHeight -
                     oldTableHeight +
                     oldCompressedHeight +
-                    regionDelta -
+                    regionDelta +
+                    spacingShift -
                     (parseFloat(
                       entry.element.style.getPropertyValue("--scient-paged-flow-offset"),
                     ) || 0);
+                // Spacing published below moves later blocks once it applies.
+                if (!reusable.has(entry))
+                  spacingShift += latexSpacingShift(
+                    view,
+                    entry.element,
+                    entry.measurement.wordSpacing,
+                    scale,
+                  );
                 origin = {
                   natural,
                   placed: placement.top,
