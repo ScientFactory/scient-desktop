@@ -8099,6 +8099,14 @@ function LatexVisualEditorReady(
     }),
   });
 
+  // Read on every transaction: typing changes what Undo can do without rendering the toolbar.
+  const historyState = useEditorState({
+    editor,
+    selector: ({ editor: current }) => ({
+      undo: current?.can().undo() ?? false,
+      redo: current?.can().redo() ?? false,
+    }),
+  });
   const listState = useEditorState({
     editor,
     selector: ({ editor: current }) =>
@@ -10789,14 +10797,14 @@ function LatexVisualEditorReady(
         label={messages(WRITING_COMMAND_LABELS.undo)}
         shortcut={scientMarkdownShortcut("undo")}
         icon={<WritingCommandIcon command="undo" />}
-        disabled={readOnly || (!mathActive && !editor?.can().undo())}
+        disabled={readOnly || (!mathActive && !historyState?.undo)}
         onClick={undo}
       />
       <DockButton
         label={messages(WRITING_COMMAND_LABELS.redo)}
         shortcut={scientMarkdownShortcut("redo")}
         icon={<WritingCommandIcon command="redo" />}
-        disabled={readOnly || (!mathActive && !editor?.can().redo())}
+        disabled={readOnly || (!mathActive && !historyState?.redo)}
         onClick={redo}
       />
       <DockDivider />
@@ -11102,18 +11110,14 @@ function LatexVisualEditorReady(
                                   overflow: (
                                     <>
                                       <DockCommandItem
-                                        disabled={
-                                          readOnly || (!mathActive && !editor?.can().undo())
-                                        }
+                                        disabled={readOnly || (!mathActive && !historyState?.undo)}
                                         onClick={undo}
                                       >
                                         <WritingCommandIcon command="undo" />{" "}
                                         {messages(WRITING_COMMAND_LABELS.undo)}
                                       </DockCommandItem>
                                       <DockCommandItem
-                                        disabled={
-                                          readOnly || (!mathActive && !editor?.can().redo())
-                                        }
+                                        disabled={readOnly || (!mathActive && !historyState?.redo)}
                                         onClick={redo}
                                       >
                                         <WritingCommandIcon command="redo" />{" "}

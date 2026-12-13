@@ -517,6 +517,29 @@ describe("writing editor source transactions", () => {
     }
   });
 
+  it("enables the toolbar Undo once text is typed", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "Alpha.");
+    const undo = () =>
+      _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
+    expect(undo().disabled).toBe(true);
+    const published = nextWriteReceipt(_fixture, (source) => source === tex("New Alpha."));
+    await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
+    await typeAtCaret(_fixture, "New ");
+    // Enabled while the typing is still being written to the source, and after.
+    expect(undo().disabled).toBe(false);
+    await settleTyping(published);
+    expect(current).toBe(tex("New Alpha."));
+    expect(undo().disabled).toBe(false);
+    await act(() => undo().click());
+    await advance();
+    expect(current).toBe(tex("Alpha."));
+    expect(undo().disabled).toBe(true);
+  });
+
   it("aligns the current paragraph from the Text menu, shows it, and a second choice removes it", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
