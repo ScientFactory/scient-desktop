@@ -232,6 +232,29 @@ describe("typing beside pieces whose bytes repeat", () => {
     );
   });
 
+  it("applies and deletes a chip whose bytes also stand where no chip is", () => {
+    // Too long to tell the copies apart on every key; an explicit edit tries them in order.
+    const filler = "Plain words fill the paragraph. ".repeat(2500);
+    const body = String.raw`${filler}A $x\NCand$, $y\NCand$, $z\NCand$, $w\NCand$, then \NCand{} and \mbox{\NCand} end.`;
+    const source = document(body, numbers);
+    expect(pieceEdit(source, 0, String.raw`\NCand`, String.raw`\NCandLtSeven`)).toBe(
+      source.replace(String.raw`then \NCand{}`, String.raw`then \NCandLtSeven{}`),
+    );
+    expect(pieceEdit(source, 0, String.raw`\NCand`, "")).toBe(
+      source.replace(String.raw`then \NCand{}`, "then {}"),
+    );
+  });
+
+  it("applies and deletes a chip in a two-column paper", () => {
+    const source = `\\documentclass[twocolumn]{article}\n${numbers}\\begin{document}\nWe test \\NCand\\ candidates.\r\n\r\nMore   text.\n\\end{document}\n`;
+    expect(pieceEdit(source, 0, String.raw`\NCand`, String.raw`\NCandLtSeven`)).toBe(
+      source.replace(String.raw`\NCand\ `, String.raw`\NCandLtSeven\ `),
+    );
+    expect(pieceEdit(source, 0, String.raw`\NCand`, "")).toBe(
+      source.replace(String.raw`\NCand\ `, String.raw`\ `),
+    );
+  });
+
   it("locks every copy, not the whole block, when the pieces cannot be told apart", () => {
     // Too long to read again for each copy on every key.
     const filler = "Plain words fill the paragraph. ".repeat(2500);

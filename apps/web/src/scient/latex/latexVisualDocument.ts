@@ -403,25 +403,51 @@ export function latexSourcePieceEdit(
     .slice(0, blockIndex)
     .flatMap((item) => (isLatexBodyDefinition(item.node) ? [`${item.source}\u0000`] : []))
     .join("");
-  const span = blockLockedSpans(block, blockReadingSetups(projection)[blockIndex]!, definitions)?.[
-    occurrence
-  ];
-  if (!span || span.raw !== original || source.slice(span.from, span.to) !== original) return null;
-  const before = source.slice(0, span.from);
-  const after = source.slice(span.to);
-  // TeX reads a letter after a control word as part of its name and skips spaces there.
-  const word = /\\[A-Za-z]+$/u;
-  const leading =
-    replacement && word.test(before) && /^[\p{L}\p{M}]/u.test(replacement) ? "{}" : "";
-  const joined = word.test(before + replacement) && /^[\p{L}\p{M}\s]/u.test(after) ? "{}" : "";
-  const written = leading + replacement + joined;
-  const patch = latexOwnedSourcePatch(source, span.from, span.to, written);
-  if (!patch) return { source, patches: [] };
   const setup = blockReadingSetups(projection)[blockIndex]!;
-  const atom = lockedAtoms(block.sourceNode ?? block.node)[occurrence]!;
-  return readsAsBefore(projection, blockIndex, atom, written, setup(), patch)
-    ? { source, patches: [patch] }
-    : null;
+  const atoms = lockedAtoms(block.sourceNode ?? block.node);
+  const atom = atoms[occurrence];
+  if (!atom || atom.attrs?.raw !== original) return null;
+  if (replacement === original) return { source, patches: [] };
+  const located = blockLockedSpans(block, setup, definitions);
+  // Where equal bytes elsewhere hide the atom's place, each copy that may be it is tried in
+  // order: the reading of the result, checked below, proves the place.
+  const spans = located
+    ? [located[occurrence]!]
+    : atomCopies(block, atoms, occurrence)
+        .slice(0, 8)
+        .map((at) => lockedSpan(atom, block.from + at));
+  for (const span of spans) {
+    if (source.slice(span.from, span.to) !== original) continue;
+    const before = source.slice(0, span.from);
+    const after = source.slice(span.to);
+    // TeX reads a letter after a control word as part of its name and skips spaces there.
+    const word = /\\[A-Za-z]+$/u;
+    const leading =
+      replacement && word.test(before) && /^[\p{L}\p{M}]/u.test(replacement) ? "{}" : "";
+    const joined = word.test(before + replacement) && /^[\p{L}\p{M}\s]/u.test(after) ? "{}" : "";
+    const written = leading + replacement + joined;
+    const patch = latexOwnedSourcePatch(source, span.from, span.to, written);
+    if (!patch) return { source, patches: [] };
+    if (readsAsBefore(projection, blockIndex, atom, written, setup(), patch))
+      return { source, patches: [patch] };
+  }
+  return null;
+}
+
+/**
+ * Block offsets of the copies of an atom's bytes that may hold it: the k-th atom with
+ * these bytes is at the k-th copy or later, leaving a copy for each later one.
+ */
+function atomCopies(
+  block: LatexVisualSourceBlock,
+  atoms: readonly JSONContent[],
+  occurrence: number,
+): number[] {
+  const raw = String(atoms[occurrence]!.attrs?.raw ?? "");
+  const equal = atoms.filter((atom) => atom.attrs?.raw === raw);
+  const before = atoms.slice(0, occurrence).filter((atom) => atom.attrs?.raw === raw).length;
+  const places = atomPlaces(maskLatexSource(block.source, { literals: true }), raw);
+  return places.slice(before, places.length - (equal.length - before - 1));
 }
 
 /** Inline content as comparable units: graphemes, atoms and block breaks. */
@@ -482,10 +508,15 @@ function readsAsBefore(
   const previous = projection.blocks[blockIndex]!;
   const edited = next.blocks[blockIndex]!;
   const node = previous.sourceNode ?? previous.node;
+  // A structure's `raw` is its source, which the patch changes; its children are compared below.
+  const attrs = (block: JSONContent) => {
+    const { raw: _raw, ...rest } = block.attrs ?? {};
+    return JSON.stringify(block.type === "latexScientific" ? rest : (block.attrs ?? {}));
+  };
   if (
     edited.from !== previous.from ||
     edited.node.type !== node.type ||
-    JSON.stringify(edited.node.attrs ?? {}) !== JSON.stringify(node.attrs ?? {})
+    attrs(edited.node) !== attrs(node)
   )
     return false;
   const inserted = parseInline(written, [], false, setup);
