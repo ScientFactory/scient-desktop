@@ -9,7 +9,11 @@ import {
   projectLatexVisualDocument,
   serializeLatexVisualBlock,
 } from "./latexVisualDocument";
-import { editLatexTable, type LatexTableAction } from "./latexTableAuthoring";
+import {
+  editLatexTable,
+  latexTableColumnTypes,
+  type LatexTableAction,
+} from "./latexTableAuthoring";
 
 // Real-world tables open in Visual; an accepted edit changes only the bytes the
 // person changed, and no-change saves are byte-identical.
@@ -1053,5 +1057,57 @@ describe("printed material beside the grid", () => {
         { kind: "column-structure", operation: "next" },
       ),
     ).toHaveProperty("error");
+  });
+});
+
+describe("a defined column that stands for several", () => {
+  const preamble = "\\usepackage{array}\n\\newcolumntype{Q}{rc}";
+  const first = { firstRow: 0, lastRow: 0, firstColumn: 0, lastColumn: 0 };
+  it("shows the missing cells of uniformly short rows, locked", () => {
+    const source = document(r`\begin{tabular}{Ql}A&B\\C&D\\\end{tabular}`, preamble);
+    const { table } = open(source);
+    expect(table.attrs?.rows).toEqual([
+      ["A", "B", ""],
+      ["C", "D", ""],
+    ]);
+    expect(table.attrs?.sourceMeta.lockedCells[0]).toEqual([null, null, ""]);
+    expect(typeInCell(source, 1, 1)).toBe(source.replace("D\\\\", "DX\\\\"));
+  });
+
+  it.each([r`A&B\\C&D\\`, r`A&B&Z\\C&D&W\\`])("refuses column changes on %s", (rows) => {
+    const raw = `\\begin{tabular}{Ql}${rows}\\end{tabular}`;
+    const types = latexTableColumnTypes(preamble);
+    for (const operation of ["delete", "next", "insert-after"] as const) {
+      expect(
+        editLatexTable(raw, first, { kind: "column-structure", operation }, { types }),
+      ).toHaveProperty("error");
+      expect(editLatexTable(raw, first, { kind: "column-structure", operation })).toHaveProperty(
+        "error",
+      );
+    }
+  });
+
+  it("adds a row as wide as the resolved columns", () => {
+    const raw = r`\begin{tabular}{Ql}A&B&Z\\\end{tabular}`;
+    const types = latexTableColumnTypes(preamble);
+    expect(
+      editLatexTable(raw, first, { kind: "row", operation: "insert-after" }, { types }),
+    ).toEqual({
+      source: "\\begin{tabular}{Ql}A&B&Z\\\\\n &  & \\\\\\end{tabular}",
+    });
+  });
+});
+
+describe("tables that read the preamble", () => {
+  it("edits and copies a table with a defined column type and a custom color", () => {
+    const preamble =
+      "\\usepackage{array,makecell,xcolor,colortbl}\n\\newcolumntype{P}{r}\n\\definecolor{brand}{RGB}{10,20,30}";
+    const source = document(
+      r`\begin{tabular}{Pl}\rowcolor{brand}A&B\\C&\makecell{a}\\\end{tabular}`,
+      preamble,
+    );
+    const { table } = open(source);
+    expect(serializeLatexVisualBlock(table)).toBe(table.attrs?.raw);
+    expect(typeInCell(source, 0, 0)).toBe(source.replace("}A&", "}AX&"));
   });
 });

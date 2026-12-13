@@ -17,8 +17,9 @@ export interface LatexTableColumn extends LatexSourceRange {
   background: string;
   justified: boolean;
   /**
-   * The column comes from `*{n}{…}` or a `\newcolumntype` letter. Its range is
-   * that whole token, shared with its siblings, so it cannot be edited alone.
+   * The column comes from `*{n}{…}`, a `\newcolumntype` letter or a letter this
+   * reader does not know. Its range is that whole token, possibly shared with
+   * its siblings, so it cannot be edited alone.
    */
   derived: boolean;
 }
@@ -198,7 +199,8 @@ export function latexTableColumns(
               : (builtin?.alignment ?? "left"),
       left: before.includes("|"),
       right: false,
-      derived: first.derived || last.derived,
+      // An unknown letter may stand for several columns: it is not edited alone either.
+      derived: first.derived || last.derived || !builtin,
     });
     positions.push({ from, to });
     prefix = to;
@@ -515,7 +517,11 @@ const GRID_ENVIRONMENTS = new Map([
   ["mpsupertabular*", true],
 ]);
 
-export function latexTableSourceShape(source: string) {
+export function latexTableSourceShape(
+  source: string,
+  /** The document's `\newcolumntype` letters, so a defined letter counts its real columns. */
+  types: ReadonlyMap<string, LatexTableColumnType> = new Map(),
+) {
   for (const command of latexSourceCommands(source)) {
     if (command.name !== "begin") continue;
     const env = arg(source, command.to);
@@ -539,7 +545,7 @@ export function latexTableSourceShape(source: string) {
     const end = environmentEnd(source, command.from, env.value)?.from ?? -1;
     if (!spec || end < spec.end || latexTableHasUnclosedLiteral(source.slice(spec.end, end)))
       return null;
-    const columns = latexTableColumns(spec.value);
+    const columns = latexTableColumns(spec.value, types);
     if (!columns) return null;
     // `>{\raggedright}` without `\arraybackslash` makes `\\` a line break inside
     // that column's cells, so `\\` no longer tells where a row ends.
@@ -937,8 +943,11 @@ function tableRows(source: string, shape: NonNullable<ReturnType<typeof latexTab
 }
 
 /** Structural controls use the same source grid as styling; colors do not make a table immutable. */
-export function latexTableStructureEditable(source: string) {
-  const shape = latexTableSourceShape(source);
+export function latexTableStructureEditable(
+  source: string,
+  types?: ReadonlyMap<string, LatexTableColumnType>,
+) {
+  const shape = latexTableSourceShape(source, types);
   if (
     !shape ||
     /\\(?:multirow|multicolumn|rowcolor|endfirsthead|endhead|endfoot|endlastfoot)\b/u.test(
@@ -1007,9 +1016,12 @@ export function editLatexTable(
   bounds: LatexTableBounds,
   action: LatexTableAction,
   /** Cells Visual shows as source: formatting and merging never rewrite them. */
-  options: { locked?: (cell: string) => boolean } = {},
+  options: {
+    locked?: (cell: string) => boolean;
+    types?: ReadonlyMap<string, LatexTableColumnType>;
+  } = {},
 ): { source: string } | { error: string } {
-  const shape = latexTableSourceShape(source);
+  const shape = latexTableSourceShape(source, options.types);
   const fail = (error: string) => ({ error });
   if (!shape) return fail("This column specification needs a Source edit.");
   const { columns } = shape;
@@ -1209,7 +1221,7 @@ export function editLatexTable(
     return fail("This table has unsupported row structure. Keep its exact structure in Source.");
   const patches: (LatexSourceRange & { value: string })[] = [];
   if (action.kind === "row" || action.kind === "column-structure") {
-    if (!latexTableStructureEditable(source))
+    if (!latexTableStructureEditable(source, options.types))
       return fail("Split spans or edit custom table bands before reordering its grid.");
     if (action.kind === "row") {
       const index = bounds.firstRow,

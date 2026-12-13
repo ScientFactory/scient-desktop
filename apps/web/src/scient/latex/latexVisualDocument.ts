@@ -3488,6 +3488,25 @@ function parseSpannedTable(
   };
 }
 
+const TABLE_STRUCTURE_ATTRIBUTES = [
+  "rowIds",
+  "columnIds",
+  "columnAlignments",
+  "tableStyle",
+  "tableKind",
+  "hasHeader",
+] as const;
+
+/** A short fingerprint tying table metadata to the exact source it was read from. */
+function tableSourceDigest(source: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < source.length; index++) {
+    hash ^= source.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${source.length}:${(hash >>> 0).toString(36)}`;
+}
+
 function parseLongTablePreview(
   source: string,
   body: TabularBody,
@@ -3620,11 +3639,15 @@ function parseTablePreview(
         .filter((row) => row.terminated || row.rows.some(Boolean));
   // A plain grid with a cell the field cannot hold, or with a short row, opens
   // with only those cells locked.
+  // A defined letter can stand for several columns: rows are as wide as the
+  // resolved spec, not as each other.
+  const specWidth = latexTableColumns(body.columnSpec, setup.tableColumnTypes)?.length;
   if (
     plainRows &&
     !plainRows.every(
       (row) =>
-        row.rows.length === plainRows[0]!.rows.length && row.ranges.every((cell) => cell !== null),
+        row.rows.length === (specWidth ?? plainRows[0]!.rows.length) &&
+        row.ranges.every((cell) => cell !== null),
     )
   )
     spanned = parseSpannedTable(body, setup.colors, setup.tableColumnTypes);
@@ -3670,6 +3693,14 @@ function parseTablePreview(
       : body.long
         ? "long"
         : "fixed";
+  const structure = {
+    rowIds: rows.map((_, index) => `table-row-${index}`),
+    columnIds: Array.from({ length: width }, (_, index) => `table-column-${index}`),
+    columnAlignments: tableAlignments(body.columnSpec, width, setup.tableColumnTypes),
+    tableStyle,
+    tableKind,
+    hasHeader,
+  };
   return {
     type: "latexRichPreview",
     attrs: {
@@ -3680,16 +3711,14 @@ function parseTablePreview(
       label: labelCell?.display ?? exactMetadataSource(commandArgument(source, "label") ?? ""),
       rows,
       cellRanges: editable ? parsedRows.map((row) => row.ranges) : null,
-      rowIds: rows.map((_, index) => `table-row-${index}`),
-      columnIds: Array.from({ length: width }, (_, index) => `table-column-${index}`),
-      columnAlignments: tableAlignments(body.columnSpec, width, setup.tableColumnTypes),
-      tableStyle,
-      tableKind,
-      hasHeader,
+      ...structure,
       tableCanonical: false,
       sourceMeta: editable
         ? {
             preserveStructure: spanned !== null,
+            ...(spanned
+              ? { originalAttributes: structure, rawDigest: tableSourceDigest(source) }
+              : {}),
             tableLayout: spanned?.layout ?? null,
             lockedCells: spanned?.locked ?? null,
             originalCells: parsedRows.map((row) => row.sources),
@@ -7846,22 +7875,18 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
       return physicalLongTablePatches(raw, meta.virtualRaw, meta.expansions, patches);
     }
     if (sourceMeta?.preserveStructure === true) {
-      const original = parseTablePreview(raw)?.attrs;
-      if (!original || node.attrs.tableCanonical === true || rows.length !== original.rows.length)
-        return null;
-      for (const key of [
-        "rowIds",
-        "columnIds",
-        "columnAlignments",
-        "tableStyle",
-        "tableKind",
-        "hasHeader",
-      ])
-        if (JSON.stringify(node.attrs[key]) !== JSON.stringify(original[key])) return null;
+      // The layout was read with the document's colors and column types; reading
+      // the block alone would differ. The metadata must belong to this source.
+      const original = sourceMeta.originalAttributes;
       if (
-        JSON.stringify(sourceMeta.tableLayout) !== JSON.stringify(original.sourceMeta.tableLayout)
+        !original ||
+        sourceMeta.rawDigest !== tableSourceDigest(raw) ||
+        node.attrs.tableCanonical === true ||
+        rows.length !== original.rowIds?.length
       )
         return null;
+      for (const key of TABLE_STRUCTURE_ATTRIBUTES)
+        if (JSON.stringify(node.attrs[key]) !== JSON.stringify(original[key])) return null;
     }
     if (node.attrs.tableCanonical === true) {
       if (
