@@ -591,6 +591,12 @@ describe("review findings", () => {
     // Which of two equal lines was removed decides the endings left behind: refused.
     const twins = document("\\begin{minted}{python}\nq\nx\r\nx\nz\n\\end{minted}");
     expect(setBody(twins, "Q\nx\nZ")).toBeNull();
+    // Re-check BD5: so is deleting one of them alone, which could keep either ending.
+    expect(setBody(twins, "q\nx\nz")).toBeNull();
+    expect(setBody(twins, "q\nx\nx\nz!")).toBe(twins.replace("z\n", "z!\n"));
+    // With equal endings either place gives the same bytes and saves.
+    const same = document("\\begin{minted}{python}\nq\r\nx\r\nx\r\nz\r\n\\end{minted}");
+    expect(setBody(same, "q\nx\nz")).toBe(same.replace("x\r\nx\r\n", "x\r\n"));
   });
 
   // Finding 9: rendering shows exactly the lines TeX prints.

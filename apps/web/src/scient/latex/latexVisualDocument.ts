@@ -7416,15 +7416,38 @@ function splicedLiteralBody(original: string, next: string, fallbackEol: string)
   const before = original.replace(/\r\n/gu, "\n");
   const after = next.replace(/\r\n/gu, "\n");
   if (before === after) return original;
-  let prefix = 0,
-    suffix = 0;
-  while (prefix < Math.min(before.length, after.length) && before[prefix] === after[prefix])
-    prefix++;
-  while (
-    suffix < Math.min(before.length, after.length) - prefix &&
-    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
-  )
-    suffix++;
+  const start = (limit: number) => {
+    let length = 0;
+    while (length < limit && before[length] === after[length]) length++;
+    return length;
+  };
+  const end = (limit: number) => {
+    let length = 0;
+    while (
+      length < limit &&
+      before[before.length - 1 - length] === after[after.length - 1 - length]
+    )
+      length++;
+    return length;
+  };
+  // Which of two equal lines changed is unknown: placed after the longest common start or
+  // before the longest common end, the change must give the same bytes, as it does unless
+  // those lines end differently.
+  const shorter = Math.min(before.length, after.length);
+  const [prefix, suffix] = [start(shorter), end(shorter)];
+  const first = splicedAt(original, before, after, fallbackEol, prefix, end(shorter - prefix));
+  const last = splicedAt(original, before, after, fallbackEol, start(shorter - suffix), suffix);
+  return first === last ? first : null;
+}
+
+function splicedAt(
+  original: string,
+  before: string,
+  after: string,
+  fallbackEol: string,
+  prefix: number,
+  suffix: number,
+) {
   const rawIndex = (index: number) => {
     let at = 0;
     for (let character = 0; character < index; character++)
