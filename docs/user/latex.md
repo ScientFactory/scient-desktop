@@ -340,7 +340,8 @@ Babel or Polyglossia in the document root. Hebrew documents use right-to-left
 flow; formulas and source fields retain left-to-right entry. Supported English,
 Hebrew, LTR and RTL environments and inline language switches remain editable,
 including `\textenglish`, `\texthebrew`, `\LR`, `\RL` and
-`\foreignlanguage`. Existing language wrappers survive supported edits.
+`\foreignlanguage`. An `otherlanguage` passage in any language reads in that
+language's direction. Existing language wrappers survive supported edits.
 In Visual, **Text > Direction** offers compact **LTR** and **RTL** controls for
 the current paragraph or selected paragraphs. They save explicit `LTR`/`RTL`
 environments, preserving inline formatting and math, and support Undo. Existing
@@ -903,6 +904,15 @@ Simple zero-argument `\newenvironment` quote wrappers, such as a `note` containi
 content while preserving the custom environment name. More complex definitions
 retain exact-source editing and compiler rendering in PDF.
 
+Other environments Visual has no rule for, such as an `exercise`, `explain` or a
+size environment like `\begin{small}`, open as a quiet box: a thin line at the
+side and the environment's name as a small label. Its text edits on paper like
+any other text, and Enter at its end stays inside. The `\begin` and `\end` lines,
+with their options, never change in Visual; change them in Source. Select the box
+to delete or copy it whole. An environment whose content is not ordinary text,
+such as a table-like grid, verbatim text or a definition that changes TeX's
+rules, stays as source.
+
 Grouped legacy math-font commands such as `K_{\rm LQR}` remain usable in
 supported statement bodies. References in proof headings can navigate to their
 targets. Some rich objects whose content depends on root-only declarations can display
@@ -1248,12 +1258,21 @@ right after it, adds `{}` so the command keeps its meaning, and Visual keeps
 text from joining a source piece. Check Source after edits around custom
 commands, comments or generated material.
 
+Layout commands standing on their own, such as `\footnotesize`, `\centering`,
+`\vspace{1ex}` or `\setlength{\parindent}{0pt}`, show as a small grey piece in
+place, and the text after them stays editable. Visual shows a size only where it
+certainly applies, such as a size command at the start of an environment or
+one that runs to the end of the document. Elsewhere the text keeps its normal
+size, and the PDF shows the result.
+
 Visual can keep unsupported nested content as source while leaving separable
 surrounding text editable. Unsupported structures appear as protected source
 blocks. A document selection cannot delete across a protected preview/source
 block or an included-file boundary; use the owning Source file for that change.
 Typing at the very start or end of an included file, with or without a final
 line break, is saved to that file, also when it is the file you opened.
+Protected pieces also keep their order: an edit that would move one past another
+is not applied.
 Protection applies to those specific regions, not every possible unsupported
 TeX program.
 

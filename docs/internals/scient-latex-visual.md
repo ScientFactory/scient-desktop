@@ -398,6 +398,7 @@ record important exceptions; no row means arbitrary package support.
 | Tables                                      | Supported ordinary, stretch, spanned and longtable projections.                                                       | Inline cell content and bounded source-owned structure/styles. Generated/imported grids have stricter operations.                                                   |
 | Figures and images                          | Supported image/boxed/subfigure layout.                                                                               | Image selection/import, captions and owned properties; unsupported structural artwork remains source-owned.                                                         |
 | Statements and abstract                     | Editable native body with generated heading/counter presentation.                                                     | Supported prose/math/children, literal title/label and available declaration conversion. Unsupported formulas lock alone; dynamic definitions remain source-only.   |
+| Unknown environments and block switches     | Generic container with protected wrapper lines and a muted name label; switches as small protected pieces.            | Body-only narrow patches; whole-container delete/copy. Wrapper changes are Source-only. Refused bodies (grids, literal, catcode, formula) stay exact source.        |
 | Columns, minipages and alignment containers | Bounded CSS layout with editable children.                                                                            | Owned body/property changes; TeX global flow remains approximate.                                                                                                   |
 | Color/frame boxes                           | Bounded literal options and editable regions.                                                                         | Supported content/title/appearance; generators have separate materialization limits.                                                                                |
 | Literal code                                | Exact body with optional syntax backdrop and listing/fancyvrb presentation; included code files as locked references. | Native body/caption fields; closing the environment through body input is refused. Captions the text mapper cannot edit stay locked.                                |
@@ -759,6 +760,37 @@ argument-heavy wrappers, custom theorem styles and unsupported title syntax
 remain exact source. Root macro/environment setup must be carried into nested
 projection and validation; accepting a wrapper does not prove every child or
 property edit is supported.
+
+Environments with no rule of their own use `latexEnvironmentContainers.ts`. When
+neither a classifier nor a rich preview claims a block, an environment opens as a
+`latexScientific` node with layout `{ kind: "environment" }`. The `\begin` line
+keeps its balanced arguments, plus a `[…]` starting the next line; braces on
+later lines are never bound. The `\end` line is protected source too. The body
+is projected recursively and patched through `patchEnvironmentContainer`, so
+edits are narrow and only inside the body. The container is refused, leaving exact source
+for that environment only, for: names owned by other adapters (lists, Beamer,
+statements, floats, math, literal and drawing environments); a body with
+top-level `&`, `^`, `_`, `#`, a stray `\end`, unbalanced braces or syntax-changing
+commands; a preamble definition that is not a plain wrapper (verbatim,
+`\BODY`, boxes, conditionals, catcodes, math or nested owned environments); and
+a body with no editable block.
+
+Block-level switches (`latexBlockSwitches.ts`) are runs of known declarations,
+skips and spacing commands with their exact argument count. A run at block level
+becomes a `latexRichPreview` of kind `switch` that serializes its raw source.
+In front of content that would otherwise be raw, the run is split off and the
+rest projects on its own. A declaration-led block that would make the rest of the
+document source keeps its switch as a piece too, so the blocks after it stay open
+until the command that really changes syntax. A size is shown only where its
+scope is provable: a size environment, a declaration running to the end of the
+document or group, or a size switch that opens a container body with no later
+size command in it.
+
+`latexProtectedSourceKept` replaces the old multiset check on raw pieces.
+Raw blocks and switches must survive as an ordered subsequence. Containers are
+matched by their wrapper source, never by parser ids, and may disappear only
+whole. When containers disappear, the remaining ones must be unchanged, so two
+bodies cannot be joined across a lost `\end`/`\begin` pair.
 
 ### Columns, panels and boxes
 
