@@ -746,6 +746,13 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`807bfad2907755452ed62589abd4fc84b98593b0` is recorded in
+[the 2026-12-13 807bfad2907 receipt](docs/internals/t3-upstream-sync-20261213-807bfad2907.md), Scient PR #1360.
+Literal merge `21c52f8804ffc807dc4e58ce6ceb0df735c8ea2e` retains the 98 official commits after
+`335a33ed708` from owned base `6bb3c0d2abf7567d0f23cca4d1fdc94ed28a88b0`.
+It unblocks threads after failed or stopped runs, repairs the database only on the requested restart and fixes right-to-left names.
+
+The previous committed alignment through
 `335a33ed7086f15259c96f9160feefe06ae2af14` is recorded in
 [the 2026-12-13 receipt](docs/internals/t3-upstream-sync-20261213-335a33ed708.md), Scient PR #1353.
 Literal merge `e824865bf874e1caee2196ad29a207aaab3f0e4d` retains the 146 official commits after
@@ -3094,3 +3101,17 @@ each is reviewed against them rather than taken:
 
 Tests: `apps/web/src/scient/bidi/`, `apps/web/src/i18n/runtime.scient.test.ts`,
 `scripts/lib/i18n-isolate.test.ts` and the rule's tests in `oxlint-plugin-t3code`.
+
+## Labs without T3's warning
+
+T3 #54902 asks first-time Labs visitors to accept that its features are unstable. The owner
+decided on 2026-12-13 that Scient opens Labs without that warning. `labsWarningAccepted` decodes
+to `true` in `packages/contracts/src/settings.ts`, and the mobile Labs screen shows the warning
+only for a stored `false`, which Scient never writes. T3's warning code stays in place.
+
+## Stop holds a steer that missed its turn
+
+Since T3 #54053 every late steer follow-up names its source run, and T3 drops it once Stop reached
+that run. Scient keeps it: a steer sent before Stop, declined or arriving after the turn ended,
+waits held in its place ahead of later queued messages until Send or Resume. It never starts a run
+on a stopped thread. The seam is the `steerFollowUpOfRunId` branch of `Orchestrator.ts`.
