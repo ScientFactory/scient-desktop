@@ -348,6 +348,22 @@ export function latexBlockUnwrapEdit(
   );
 }
 
+/**
+ * Whether lifting `children` is refused only because the numbered items after them need a
+ * start this plan cannot write: the list command counts them and adds the package instead.
+ */
+export function latexUnwrapNeedsListCommand(
+  context: LatexBlockSource,
+  target: LatexBlockTarget,
+  children: { readonly first: number; readonly last: number } | undefined,
+): boolean {
+  return (
+    !latexBlockUnwrapEdit(context, target, children) &&
+    Boolean(needsListCommand.get(context.projection)?.has(`${target.index}:${children?.first}`))
+  );
+}
+const needsListCommand = new WeakMap<LatexVisualDocument, Set<string>>();
+
 function blockUnwrapEdit(
   context: LatexBlockSource,
   target: LatexBlockTarget,
@@ -446,7 +462,12 @@ function blockUnwrapEdit(
         context.projection.setup?.math.packages.loaded.has("enumitem")
           ? latexListOptionsSource(head[1], start, false)
           : null;
-      if (!head || !options) return null;
+      if (!head) return null;
+      if (!options) {
+        const refused = needsListCommand.get(context.projection) ?? new Set<string>();
+        needsListCommand.set(context.projection, refused.add(`${target.index}:${first}`));
+        return null;
+      }
       opening = `\\begin{enumerate}${options}${opening.slice(head[0].length)}`;
       numbering = { start, latexListOptions: options.slice(1, -1) };
     }

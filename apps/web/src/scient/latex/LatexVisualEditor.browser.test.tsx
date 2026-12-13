@@ -332,6 +332,37 @@ Body.
     await expect.poll(saved).toBe(original.replace(body, "Before.\n\nAlpha \\textit{B}\n\nAfter."));
   });
 
+  it("lifts a middle numbered item with Shift-Tab and keeps the next number, in one undo", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: Shift-Tab at Alpha restarted C at 1.
+    const body = "Intro.\n\n\\begin{enumerate}\n\\item A\n\\item Alpha\n\\item C\n\\end{enumerate}";
+    const original = `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
+    const saved = await mountSource(_fixture, original);
+    const live = readMountedLatexVisualTestEditor(_fixture.container)!;
+    let alpha = 0;
+    live.state.doc.descendants((node, position) => {
+      if (node.text === "Alpha") alpha = position;
+    });
+    live.commands.setTextSelection(alpha + 2);
+    live.view.focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect
+      .poll(saved)
+      .toBe(
+        original
+          .replace("\\begin{document}", "\\usepackage{enumitem}\n\\begin{document}")
+          .replace(
+            body,
+            "Intro.\n\n\\begin{enumerate}\n\\item A\n\\end{enumerate}\n\nAlpha\n\n\\begin{enumerate}[start=3]\n\\item C\n\\end{enumerate}",
+          ),
+      );
+    await undoKeyboard();
+    await expect.poll(saved).toBe(original);
+  });
+
   /** Mounts the editor on `original`; returns the saved source as it changes. */
   async function mountSource(_fixture: _Fixture, original: string) {
     let current = original;

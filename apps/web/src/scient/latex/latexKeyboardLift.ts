@@ -4,6 +4,7 @@ import { latexBlockUnwrapEdit, type LatexBlockSource } from "./latexBlockConvers
 import {
   latexVisualNodeSignature,
   projectLatexVisualDocument,
+  type LatexVisualDocument,
   type LatexVisualDocumentChange,
 } from "./latexVisualDocument";
 
@@ -71,4 +72,74 @@ function liftedChildren(wrapper: JSONContent, lifted: readonly JSONContent[]) {
     );
   if (!same) return undefined;
   return first === 0 && last === all.length ? null : { first, last };
+}
+
+/**
+ * `next` with the numbered items after a keyboard lift out of one top-level numbered list
+ * starting where they were, as No list numbers them: Shift-Tab on a middle item copies the
+ * list's own start to the items after it.
+ */
+export function latexContinuedNumbering(
+  projection: LatexVisualDocument,
+  next: JSONContent,
+): JSONContent {
+  const before = projection.content.content ?? [];
+  const after = next.content ?? [];
+  const index = before.findIndex(
+    (node, position) =>
+      latexVisualNodeSignature(node) !== latexVisualNodeSignature(after[position] ?? {}),
+  );
+  const list = before[index];
+  if (list?.type !== "orderedList") return next;
+  const items = list.content ?? [];
+  const tail = after.length - before.length + index;
+  const rest = after[tail];
+  const lifted = after.slice(index, tail);
+  const head = lifted[0]?.type === "orderedList" ? (lifted[0].content?.length ?? 0) : 0;
+  const last = items.length - (rest?.type === "orderedList" ? (rest.content?.length ?? 0) : 0);
+  const expected = [
+    ...(head > 0 ? [{ ...list, content: items.slice(0, head) }] : []),
+    ...items.slice(head, last).flatMap((item) => item.content ?? []),
+    { ...list, content: items.slice(last) },
+  ];
+  const signature = (node: JSONContent) => latexVisualNodeSignature({ ...node, attrs: {} });
+  if (
+    head >= last ||
+    last >= items.length ||
+    expected.length !== lifted.length + 1 ||
+    ![...lifted, rest!].every((node, at) => signature(node) === signature(expected[at]!)) ||
+    after.slice(tail + 1).length !== before.slice(index + 1).length
+  )
+    return next;
+  const start = listStart(before, index) + automaticItems(items.slice(0, last));
+  const content = [...after];
+  content[tail] = { ...rest!, attrs: { ...rest!.attrs, sourceId: null, start, resume: false } };
+  return { ...next, content };
+}
+
+/** Items that step the counter: `\item[marker]` does not. */
+const automaticItems = (items: readonly JSONContent[]) =>
+  items.filter((item) => typeof item.attrs?.sourceMeta?.itemLabel !== "string").length;
+
+/** The number of the first item of top-level numbered list `index`, as enumerate counts. */
+function listStart(blocks: readonly JSONContent[], index: number): number {
+  const counters = new Map<number, number>();
+  let result = 1;
+  const visit = (node: JSONContent, level: number, target: boolean) => {
+    if (node.type === "orderedList") {
+      level += 1;
+      const start =
+        node.attrs?.resume === true
+          ? (counters.get(level) ?? 0) + 1
+          : Number(node.attrs?.start ?? 1);
+      counters.set(level, start + automaticItems(node.content ?? []) - 1);
+      if (target) {
+        result = start;
+        return;
+      }
+    }
+    for (const child of node.content ?? []) visit(child, level, false);
+  };
+  blocks.slice(0, index + 1).forEach((node, position) => visit(node, 0, position === index));
+  return result;
 }

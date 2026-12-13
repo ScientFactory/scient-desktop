@@ -381,6 +381,7 @@ import {
   latexBlockStart,
   latexBlockTarget,
   latexBlockUnwrapEdit,
+  latexUnwrapNeedsListCommand,
   latexParagraphFormatChoices,
   latexParagraphFormatEdit,
   latexParagraphSelection,
@@ -434,7 +435,7 @@ import {
   useLatexActionNotice,
 } from "./latexObjectAuthoring";
 import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
-import { latexKeyboardLiftChange } from "./latexKeyboardLift";
+import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexNumbersReferencedLabel } from "./latexNumberedLabels";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
@@ -7265,13 +7266,19 @@ function LatexVisualEditorReady(
             )
           : undefined;
       if (lift !== undefined) return lift;
-      return applyLatexVisualDocumentChange(source, document, content, {
-        rootSource: currentSnapshot.current.rootSource ?? null,
-        setupSource: currentSetupSource.current,
-        allowRootUpdates: canEditRoot,
-        onMissingRequirement: (message) => setNotice(message),
-        ...(hint?.editEnd ? { editEnd: hint.editEnd } : {}),
-      });
+      // Shift-Tab on a middle item keeps the numbers of the items after it.
+      return applyLatexVisualDocumentChange(
+        source,
+        document,
+        latexContinuedNumbering(document, content),
+        {
+          rootSource: currentSnapshot.current.rootSource ?? null,
+          setupSource: currentSetupSource.current,
+          allowRootUpdates: canEditRoot,
+          onMissingRequirement: (message) => setNotice(message),
+          ...(hint?.editEnd ? { editEnd: hint.editEnd } : {}),
+        },
+      );
     };
   });
   const rawInputRecovery = useRef<LatexVisualRecovery | null>(null);
@@ -8658,7 +8665,7 @@ function LatexVisualEditorReady(
     editor,
     selector: ({ editor: current }) => {
       if (!current) return current;
-      // Bullets would drop the number a reference prints.
+      // Bullets or no list would drop the number a reference prints.
       const block = current.state.doc.maybeChild(current.state.selection.$from.index(0));
       const numbered = latexNumbersReferencedLabel(
         projection.current,
@@ -8671,7 +8678,7 @@ function LatexVisualEditorReady(
           orderedList: changeLatexList(current, "orderedList", false),
           description: changeLatexList(current, "description", false),
         },
-        canRemove: changeLatexList(current, null, false),
+        canRemove: !numbered && changeLatexList(current, null, false),
         canIndent: current.can().sinkListItem("listItem"),
         canOutdent: current.can().liftListItem("listItem"),
       };
@@ -9393,8 +9400,8 @@ function LatexVisualEditorReady(
     if (changed) editor.view.focus();
     return changed;
   };
-  // Whether Paragraph and No list can lift the selection: null when they would not lift it, false
-  // only when the lift's own plan fails.
+  // Whether Paragraph and No list can lift the selection: null when they would not lift it or the
+  // list command does, false only when the lift's own plan fails.
   const unwrapChoices = useEditorState({
     editor,
     selector: ({ editor: current }) => {
@@ -9409,7 +9416,9 @@ function LatexVisualEditorReady(
           lift.index,
           lift.index,
         );
-        return Boolean(target && latexBlockUnwrapEdit(context, target, lift.children));
+        if (target && latexBlockUnwrapEdit(context, target, lift.children)) return true;
+        // The numbered items after the lift need a start only the list command writes.
+        return target && latexUnwrapNeedsListCommand(context, target, lift.children) ? null : false;
       };
       return { text: lifts(["heading", "blockquote"]), list: lifts(["bulletList", "orderedList"]) };
     },
@@ -9515,7 +9524,9 @@ function LatexVisualEditorReady(
       (target === "bulletList" || target === "orderedList"
         ? formatParagraphs({ kind: "list", list: target })
         : target === null
-          ? unwrapBlock(["bulletList", "orderedList"])
+          ? unwrapChoices?.list === null
+            ? null
+            : unwrapBlock(["bulletList", "orderedList"])
           : null) ?? changeLatexList(editor, target);
     if (changed && target === "description") {
       requestAnimationFrame(() => {

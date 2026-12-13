@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   latexBlockUnwrapEdit,
   latexParagraphFormatEdit,
+  latexUnwrapNeedsListCommand,
   type LatexParagraphFormat,
 } from "./latexBlockConversion";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
@@ -249,6 +250,28 @@ describe("LaTeX paragraphs from a list", () => {
     expect(lift(list.replace("{enumerate}\n", "{enumerate}[start=4]\n"), 0, 1)).toBe(
       source("Intro.\n\nA\n\n\\begin{enumerate}[start=5]\n\\item B\n\\item C\n\\end{enumerate}"),
     );
+  });
+
+  it("leaves only a later number it cannot write to the list command", () => {
+    const needs = (body: string, children: { first: number; last: number }) => {
+      const source = tex(body);
+      const projection = projectLatexVisualDocument(source);
+      return latexUnwrapNeedsListCommand(
+        { projection, setup: source },
+        { index: 0, count: 1 },
+        children,
+      );
+    };
+    const list = "\\begin{enumerate}\n\\item A\n\\item B\n\\item C\n\\end{enumerate}";
+    // No enumitem, or a resumed list: the list command counts and adds the package.
+    expect(needs(list, { first: 1, last: 2 })).toBe(true);
+    expect(
+      needs(list.replace("{enumerate}\n", "{enumerate}[resume]\n"), { first: 1, last: 2 }),
+    ).toBe(true);
+    // The last item, a marker or bullets are not about numbering.
+    expect(needs(list, { first: 2, last: 3 })).toBe(false);
+    expect(needs(list.replace("\\item B", "\\item[*] B"), { first: 1, last: 2 })).toBe(false);
+    expect(needs(list.replaceAll("enumerate", "itemize"), { first: 1, last: 2 })).toBe(false);
   });
 
   it("refuses when a marker, leading text or later numbering would be lost", () => {

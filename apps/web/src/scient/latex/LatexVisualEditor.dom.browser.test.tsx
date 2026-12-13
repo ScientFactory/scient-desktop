@@ -536,6 +536,26 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(`A  B % c\n\nA B\n\nNext.\n\n${marked}`));
   });
 
+  it("lifts a middle numbered item with No list and adds the package the next number needs", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: without enumitem, No list was disabled on selected Alpha.
+    await mount(
+      _fixture,
+      "Intro.\n\n\\begin{enumerate}\n\\item A\n\\item Alpha\n\\item C\n\\end{enumerate}",
+    );
+    const alpha = textPosition(_fixture, "Alpha");
+    await act(() => editor(_fixture).commands.setTextSelection({ from: alpha, to: alpha + 5 }));
+    await chooseMenu(_fixture, "List: Numbered", ["No list"]);
+    expect(current).toBe(
+      tex(
+        "Intro.\n\n\\begin{enumerate}\n\\item A\n\\end{enumerate}\n\nAlpha\n\n\\begin{enumerate}[start=3]\n\\item C\n\\end{enumerate}",
+      ).replace("\\begin{document}", "\\usepackage{enumitem}\n\\begin{document}"),
+    );
+  });
+
   it("keeps a referenced item's number: its list cannot become bullets or plain paragraphs", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

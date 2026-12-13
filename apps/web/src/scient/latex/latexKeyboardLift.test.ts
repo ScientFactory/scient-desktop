@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { JSONContent } from "@tiptap/core";
-import { latexKeyboardLiftChange } from "./latexKeyboardLift";
-import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
 
 const document = (body: string) =>
   `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
@@ -62,5 +62,69 @@ describe("Backspace lifting a quote", () => {
         { type: "paragraph", content: [{ type: "text", text: "Other" }] },
       ]),
     ).toBeUndefined();
+  });
+});
+
+describe("Shift-Tab on a middle numbered item", () => {
+  const article = (body: string, packages = "") =>
+    `\\documentclass{article}\n${packages}\\begin{document}\n${body}\n\\end{document}\n`;
+  /** What Shift-Tab builds for item `at` of list `index`: the list before, the item's text, the rest. */
+  function outdent(source: string, index: number, at: number) {
+    const projection = projectLatexVisualDocument(source);
+    const blocks = projection.content.content ?? [];
+    const list = blocks[index]!;
+    const items = list.content ?? [];
+    const content = [
+      ...blocks.slice(0, index),
+      ...(at > 0 ? [{ ...list, content: items.slice(0, at) }] : []),
+      ...(items[at]!.content ?? []),
+      { ...list, content: items.slice(at + 1) },
+      ...blocks.slice(index + 1),
+    ];
+    const next = latexContinuedNumbering(projection, { type: "doc", content });
+    return applyLatexVisualDocumentChange(source, projection, next, { setupSource: source })
+      ?.source;
+  }
+  const list = "Intro.\n\n\\begin{enumerate}\n\\item A\n\\item Alpha\n\\item C\n\\end{enumerate}";
+  const lifted =
+    "Intro.\n\n\\begin{enumerate}\n\\item A\n\\end{enumerate}\n\nAlpha\n\n\\begin{enumerate}[start=3]\n\\item C\n\\end{enumerate}";
+
+  it("lifts only the caret's item and the rest keeps its numbers", () => {
+    // The review's probe, with and without enumitem: C stays 3.
+    expect(outdent(article(list, "\\usepackage{enumitem}\n"), 1, 1)).toBe(
+      article(lifted, "\\usepackage{enumitem}\n"),
+    );
+    expect(outdent(article(list), 1, 1)).toBe(article(lifted, "\\usepackage{enumitem}\n"));
+  });
+
+  it("counts from where the list starts or resumes", () => {
+    const enumitem = "\\usepackage{enumitem}\n";
+    expect(
+      outdent(article(list.replace("{enumerate}\n", "{enumerate}[start=4]\n"), enumitem), 1, 1),
+    ).toContain("\\begin{enumerate}[start=6]\n\\item C");
+    // One item in an earlier list, then a resumed list: C is item 4.
+    const resumed = `\\begin{enumerate}\n\\item Z\n\\end{enumerate}\n\n${list.replace("{enumerate}\n", "{enumerate}[resume]\n")}`;
+    expect(outdent(article(resumed, enumitem), 2, 1)).toContain(
+      "\\begin{enumerate}[start=4]\n\\item C",
+    );
+    // A marker item does not step the counter.
+    expect(outdent(article(list.replace("\\item A", "\\item[*] A"), enumitem), 1, 1)).toContain(
+      "\\begin{enumerate}[start=2]\n\\item C",
+    );
+  });
+
+  it("keeps the numbers after the first item too and leaves bullet lists alone", () => {
+    expect(outdent(article(list), 1, 0)).toBe(
+      article(
+        "Intro.\n\nA\n\n\\begin{enumerate}[start=2]\n\\item Alpha\n\\item C\n\\end{enumerate}",
+        "\\usepackage{enumitem}\n",
+      ),
+    );
+    const bullets = article(list.replaceAll("enumerate", "itemize"));
+    expect(outdent(bullets, 1, 1)).toBe(
+      article(
+        "Intro.\n\n\\begin{itemize}\n\\item A\n\\end{itemize}\n\nAlpha\n\n\\begin{itemize}\n\\item C\n\\end{itemize}",
+      ),
+    );
   });
 });
