@@ -38,7 +38,6 @@ self.addEventListener("message", (event: MessageEvent<VisualProcessingRequest>) 
           setupSource: input.setupSource,
           allowRootUpdates: input.allowRootUpdates,
           onMissingRequirement: (notice) => notices.push(notice),
-          ...(input.editEnd ? { editEnd: input.editEnd } : {}),
         }),
         notices,
       };

@@ -12,6 +12,12 @@ import { afterEditorPaint } from "./afterEditorPaint";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
 import { installLatexTextSelectionSession } from "./latexTextSelectionSession";
 import { createLatexFieldJournal } from "./latexFieldJournal";
+import {
+  latexKeptAll,
+  latexKeptEnds,
+  latexKeptThrough,
+  type LatexKeptRuns,
+} from "./latexEditRanges";
 
 export const LatexDraftContext = createContext<{
   reportDraft: (id: string, pending: boolean) => void;
@@ -28,9 +34,30 @@ export function replaceLatexFieldDraft(field: HTMLElement, value: string): void 
   field.dispatchEvent(new CustomEvent("scient-latex-replace-field-draft", { detail: value }));
 }
 
+/**
+ * What one input kept: from where the selection started or the caret ended, whichever is
+ * first, to where the caret ended, it changed. Null when unknown, or the text around it does
+ * not bear that out.
+ */
+function inputKept(
+  before: { readonly text: string; readonly start: number; readonly history: boolean } | null,
+  text: string,
+  caret: number | null,
+): LatexKeptRuns | null {
+  if (!before || before.history || caret === null) return null;
+  const prefix = Math.min(before.start, caret);
+  const suffix = text.length - caret;
+  return prefix + suffix <= Math.min(before.text.length, text.length) &&
+    before.text.slice(0, prefix) === text.slice(0, prefix) &&
+    before.text.slice(before.text.length - suffix) === text.slice(caret)
+    ? latexKeptEnds(prefix, suffix, before.text.length, text.length)
+    : null;
+}
+
 type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & {
   value: string;
-  onValueChange: (value: string, fieldId?: string) => void;
+  /** `kept` are the runs of `value` the new text keeps; null when that is unknown. */
+  onValueChange: (value: string, fieldId?: string, kept?: LatexKeptRuns | null) => void;
   commitOn?: "idle" | "blur";
   /** An extra delete press in an empty field returns to its owning object. */
   onRemoveEmpty?: (direction: -1 | 1) => void;
@@ -76,7 +103,14 @@ export function LatexTextField({
   useLayoutEffect(() => journal.observe(draftKey, value), [journal, draftKey, value]);
   const [draft, setDraft] = useState(() => restoredLatexFieldDraft(draftKey, value));
   const previousValue = useRef(value);
-  const pending = useRef(draft === value ? null : { key: draftKey, base: value, text: draft });
+  const pending = useRef<{
+    key: string | undefined;
+    base: string;
+    text: string;
+    kept: LatexKeptRuns | null;
+  } | null>(draft === value ? null : { key: draftKey, base: value, text: draft, kept: null });
+  // The text and selection before the input being read, from `beforeinput`.
+  const beforeInput = useRef<{ text: string; start: number; history: boolean } | null>(null);
   const composing = useRef(false);
   const [publication] = useState(() => createEditorBackgroundTask(180));
   const cancelJournal = useRef<(() => void) | null>(null);
@@ -102,7 +136,7 @@ export function LatexTextField({
     )
       return;
     const change = () =>
-      commitOn === "blur" ? publish.current(entry.text, id) : publish.current(entry.text);
+      publish.current(entry.text, commitOn === "blur" ? id : undefined, entry.kept);
     if (commit) commit(change);
     else change();
   };
@@ -135,8 +169,20 @@ export function LatexTextField({
       if (element) element.value = event.detail;
       journal.clear(draftKey);
     };
+    const read = (event: InputEvent) => {
+      if (element)
+        beforeInput.current = {
+          text: element.value,
+          start: element.selectionStart,
+          history: event.inputType.startsWith("history"),
+        };
+    };
     element?.addEventListener("scient-latex-replace-field-draft", replace);
-    return () => element?.removeEventListener("scient-latex-replace-field-draft", replace);
+    element?.addEventListener("beforeinput", read);
+    return () => {
+      element?.removeEventListener("scient-latex-replace-field-draft", replace);
+      element?.removeEventListener("beforeinput", read);
+    };
   }, [draftKey, id, journal, publication, reportDraft]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists pending input to the journal on pagehide and checkpoint window events until unmount
   useEffect(() => {
@@ -191,12 +237,20 @@ export function LatexTextField({
     }
     previousValue.current = value;
   }, [draft, draftKey, value, id, journal, reportDraft]);
-  const retain = (text: string) => {
-    const entry = pending.current ?? { key: draftKey, base: value, text };
+  const retain = (text: string, step: LatexKeptRuns | null) => {
+    const entry = pending.current ?? {
+      key: draftKey,
+      base: value,
+      text: value,
+      // The field shows line breaks as LF.
+      kept: latexKeptAll(value.replace(/\r\n?/gu, "\n").length),
+    };
+    // Several inputs before one publication: what none of them changed is unchanged.
+    const kept = entry.kept && step ? latexKeptThrough(entry.kept, step) : null;
     pending.current =
       !composing.current && entry.key === draftKey && entry.base === value && text === value
         ? null
-        : { ...entry, text };
+        : { ...entry, text, kept };
     if (pending.current === null) journal.clear(draftKey);
     reportDraft(id, pending.current !== null || composing.current);
     setDraft(text);
@@ -259,8 +313,11 @@ export function LatexTextField({
         onKeyDown?.(event);
       }}
       onChange={(event) => {
-        const text = event.currentTarget.value;
-        retain(text);
+        const element = event.currentTarget;
+        const text = element.value;
+        const caret = element.selectionStart === element.selectionEnd ? element.selectionEnd : null;
+        retain(text, inputKept(beforeInput.current, text, caret));
+        beforeInput.current = null;
         if (!composing.current) schedule();
       }}
       onInput={onInput}
@@ -272,7 +329,8 @@ export function LatexTextField({
       }}
       onCompositionEnd={(event) => {
         composing.current = false;
-        retain(event.currentTarget.value);
+        const text = event.currentTarget.value;
+        retain(text, text === pending.current?.text ? latexKeptAll(text.length) : null);
         schedule();
         onCompositionEnd?.(event);
       }}

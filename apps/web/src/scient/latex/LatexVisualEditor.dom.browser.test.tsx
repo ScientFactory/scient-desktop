@@ -350,6 +350,184 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex("A test  note."));
   });
 
+  /** Where `text` starts in the `index`th text node containing it. */
+  function nthTextPosition(_fixture: _Fixture, text: string, index: number) {
+    const found: number[] = [];
+    editor(_fixture).state.doc.descendants((node, position) => {
+      for (let at = node.isText ? (node.text ?? "").indexOf(text) : -1; at >= 0;) {
+        found.push(position + at);
+        at = node.text!.indexOf(text, at + 1);
+      }
+    });
+    expect(found.length).toBeGreaterThan(index);
+    return found[index]!;
+  }
+  async function deleteRange(_fixture: _Fixture, from: number, to: number) {
+    await act(() => editor(_fixture).commands.setTextSelection({ from, to }));
+    await act(() => {
+      const view = editor(_fixture).view;
+      view.dispatch(view.state.tr.deleteSelection());
+    });
+  }
+
+  // Re-check R1: Undo and Redo are edits like any other; the next deletion starts afresh.
+  it.for(["undo", "redo"] as const)(
+    "deletes the first repeated word where the editor deleted it after %s",
+    async (history, testContext) => {
+      await using _fixture = _createFixture(testContext);
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+
+      await mount(_fixture, "A test test  note.\n\nOther.");
+      await act(() =>
+        editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Other") + 5),
+      );
+      const typed = nextWriteReceipt(_fixture, (source) => source.includes("Other!"));
+      await typeAtCaret(_fixture, "!");
+      await settleTyping(typed);
+      const undone = nextWriteReceipt(_fixture, (source) => !source.includes("Other!"));
+      await act(() => editor(_fixture).commands.undo());
+      await settleTyping(undone);
+      if (history === "redo") {
+        const redone = nextWriteReceipt(_fixture, (source) => source.includes("Other!"));
+        await act(() => editor(_fixture).commands.redo());
+        await settleTyping(redone);
+      }
+      const other = history === "redo" ? "Other!." : "Other.";
+      const published = nextWriteReceipt(_fixture, (source) => !source.includes("test test"));
+      const from = textPosition(_fixture, "test");
+      await deleteRange(_fixture, from, from + 5);
+      await settleTyping(published);
+      expect(current).toBe(tex(`A test  note.\n\n${other}`));
+    },
+  );
+
+  // Re-check R2: a refused publication keeps its ranges; the retry offers the same bytes.
+  it("retries a refused deletion of a repeated word with the same bytes", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    let finish: (() => boolean) | null = null;
+    await mount(_fixture, "A test test  note.\n\nOther.", "", null, (value) => {
+      finish = value;
+    });
+    const offered: string[] = [];
+    const refused = Promise.withResolvers<void>();
+    refuseResult = (source) => {
+      offered.push(source);
+      refused.resolve();
+      return offered.length === 1;
+    };
+    const from = textPosition(_fixture, "test");
+    await deleteRange(_fixture, from, from + 5);
+    await advance();
+    await waitForTestReceipt(_fixture.context.signal, refused.promise);
+    expect(current).toBe(tex("A test test  note.\n\nOther."));
+    // Finishing retries it, with the same bytes.
+    await act(() => finish!());
+    await advance();
+    expect(offered).toEqual([tex("A test  note.\n\nOther."), tex("A test  note.\n\nOther.")]);
+    expect(current).toBe(tex("A test  note.\n\nOther."));
+  });
+
+  // Re-check R3: each edit of one transaction keeps its own place.
+  it.for([
+    ["Other", "A test test  note.\n\nOther.", "A test  note.\n\nOther!."],
+    ["note", "A test test  note.\n\nOther.", "A test  note!.\n\nOther."],
+  ] as const)(
+    "deletes the first repeated word and types after %s in one transaction",
+    async ([word, body, expected], testContext) => {
+      await using _fixture = _createFixture(testContext);
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+
+      await mount(_fixture, body);
+      const published = nextWriteReceipt(_fixture, (source) => !source.includes("test test"));
+      const from = textPosition(_fixture, "test");
+      const after = textPosition(_fixture, word) + word.length;
+      await act(() => {
+        const view = editor(_fixture).view;
+        view.dispatch(view.state.tr.insertText("!", after).delete(from, from + 5));
+      });
+      await settleTyping(published);
+      expect(current).toBe(tex(expected));
+    },
+  );
+
+  it("deletes a different repeated word in each of two equal paragraphs", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "A test test  note.\n\nA test test  note.");
+    const published = nextWriteReceipt(_fixture, (source) => !source.includes("test test"));
+    const second = nthTextPosition(_fixture, "test", 1);
+    const third = nthTextPosition(_fixture, "test", 2);
+    await act(() => {
+      const view = editor(_fixture).view;
+      view.dispatch(view.state.tr.delete(third, third + 5).delete(second, second + 5));
+    });
+    await settleTyping(published);
+    expect(current).toBe(tex("A test note.\n\nA test  note."));
+  });
+
+  /** One native input in a text field: it replaces `from`–`to` with `text`, caret after it. */
+  async function fieldInput(field: HTMLTextAreaElement, from: number, to: number, text: string) {
+    await act(() => {
+      field.focus();
+      field.setSelectionRange(from, to);
+      field.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: text ? "insertText" : "deleteContentBackward",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        field,
+        field.value.slice(0, from) + text + field.value.slice(to),
+      );
+      field.setSelectionRange(from + text.length, from + text.length);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  // Re-check BD5, R6, R13: the code field says which line it deleted, across several inputs.
+  it.for([
+    ["q\nx\r\nx\nz", [[2, 4, ""]], "q\nx\nz"],
+    ["q\nx\r\nx\nz", [[4, 6, ""]], "q\nx\r\nz"],
+    [
+      "q\nx\r\nx\nz",
+      [
+        [2, 4, ""],
+        [5, 5, "!"],
+      ],
+      "q\nx\nz!",
+    ],
+    ["q\nx\r\nz", [[2, 4, ""]], "q\nz"],
+  ] as const)(
+    "saves code %j after the field's inputs %j",
+    async ([body, inputs, saved], testContext) => {
+      await using _fixture = _createFixture(testContext);
+      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+      await _setupFixture0(_fixture);
+
+      const listing = (code: string) => `\\begin{minted}{python}\n${code}\n\\end{minted}`;
+      await mount(_fixture, listing(body), "\\usepackage{minted}\n");
+      const field = _fixture.container.querySelector<HTMLTextAreaElement>(
+        "textarea[aria-label='Code listing']",
+      )!;
+      expect(field).not.toBeNull();
+      const published = nextWriteReceipt(_fixture, (source) => !source.includes(body));
+      for (const [from, to, text] of inputs) await fieldInput(field, from, to, text);
+      await settleTyping(published);
+      expect(current).toBe(
+        tex(listing(saved)).replace("\\begin{document}", "\\usepackage{minted}\n\\begin{document}"),
+      );
+    },
+  );
+
   it("maps # to the first level the menu offers for the document class", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

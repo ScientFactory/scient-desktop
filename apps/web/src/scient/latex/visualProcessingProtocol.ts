@@ -1,9 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import type {
-  LatexVisualDocument,
-  LatexVisualDocumentChange,
-  LatexVisualEditEnd,
-} from "./latexVisualDocument";
+import type { LatexVisualDocument, LatexVisualDocumentChange } from "./latexVisualDocument";
 import type { LatexReferenceChoice } from "./latexAuthoringModel";
 
 export type VisualProcessingInput =
@@ -17,7 +13,6 @@ export type VisualProcessingInput =
       content: JSONContent;
       rootSource: string | null;
       allowRootUpdates: boolean;
-      editEnd?: LatexVisualEditEnd;
     }
   | { kind: "references"; source: string }
   | { kind: "bibliography"; source: string; path: string };
@@ -44,7 +39,6 @@ export type VisualChangeDelta = {
   content: JSONContent;
   rootSource: string | null;
   allowRootUpdates: boolean;
-  editEnd?: LatexVisualEditEnd;
 };
 
 export type VisualProcessingRequest = {

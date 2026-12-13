@@ -4,6 +4,7 @@ import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./la
 import { inlineLatexLiteralOutsideArguments, inlineLatexLiteralSource } from "./latexLiteral";
 import { renameLatexLabel } from "./latexLabelAuthoring";
 import { assembleVisualProject } from "./latexProjectVisual";
+import { latexKeptEnds, type LatexKeptRuns } from "./latexEditRanges";
 
 const document = (body: string, preamble = "\\usepackage{minted,listings,fancyvrb}") =>
   `\\documentclass{article}\n${preamble}\n\\begin{document}\n${body}\n\nAfter text.\n\\end{document}\n`;
@@ -667,6 +668,40 @@ describe("review findings", () => {
     // With equal endings either place gives the same bytes and saves.
     const same = document("\\begin{minted}{python}\nq\r\nx\r\nx\r\nz\r\n\\end{minted}");
     expect(setBody(same, "q\nx\nz")).toBe(same.replace("x\r\nx\r\n", "x\r\n"));
+  });
+
+  // Re-check BD5, R6, R13: the field's own ranges say which line changed.
+  it("saves line deletions where the code field made them", () => {
+    const setKept = (source: string, body: string, same: LatexKeptRuns) =>
+      save(source, (content) => {
+        const node = codeBlock(content);
+        Object.assign(node, {
+          latexEdit: { kind: "code", base: String(node.attrs!.body), same },
+        });
+        node.attrs!.body = body;
+      });
+    const twins = document("\\begin{minted}{python}\nq\nx\r\nx\nz\n\\end{minted}");
+    expect(setKept(twins, "q\nx\nz", latexKeptEnds(2, 3, 7, 5))).toBe(
+      twins.replace("x\r\nx\n", "x\n"),
+    );
+    expect(setKept(twins, "q\nx\nz", latexKeptEnds(4, 1, 7, 5))).toBe(
+      twins.replace("x\r\nx\n", "x\r\n"),
+    );
+    // Then ! after z, before publication: the deletion stays where it was made.
+    expect(setKept(twins, "q\nx\nz!", latexKeptEnds(2, 3, 7, 5))).toBe(
+      twins.replace("x\r\nx\nz", "x\nz!"),
+    );
+    expect(
+      setKept(twins, "Q\nx\nZ", [
+        [1, 1, 1],
+        [4, 2, 2],
+      ]),
+    ).toBe(twins.replace("q\nx\r\nx\nz", "Q\nx\nZ"));
+    const unique = document("\\begin{minted}{python}\nq\nx\r\nz\n\\end{minted}");
+    expect(setBody(unique, "q\nz")).toBeNull();
+    expect(setKept(unique, "q\nz", latexKeptEnds(2, 1, 5, 3))).toBe(unique.replace("x\r\n", ""));
+    // Ranges that do not hold for the text fall back to comparing it.
+    expect(setKept(twins, "q\nx\nz", latexKeptEnds(3, 3, 7, 5))).toBeNull();
   });
 
   // Finding 9: rendering shows exactly the lines TeX prints.

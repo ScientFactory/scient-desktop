@@ -18,7 +18,9 @@ import {
   prepareLatexDocumentTitle,
   latexVisualBlockSourceEdit,
   latexVisualNodeSourceRange,
+  latexVisualNodeSignature,
 } from "./latexVisualDocument";
+import { latexKeptEnds, withLatexEdit } from "./latexEditRanges";
 
 const text = (value: string): JSONContent => ({ type: "text", text: value });
 const paragraph = (value: string): JSONContent => ({
@@ -209,18 +211,54 @@ def square(x):
   });
 
   it("deletes the repeated word the editor changed, keeping the other's spacing", () => {
-    const source = document("A test test  note.");
+    const source = document("A test test  note.\n\nA test test  note.");
     const projection = projectLatexVisualDocument(source);
-    const block = paragraph(projection.blocks[0]!.node.content![0]!.text!.replace("test ", ""));
-    const after = [text(block.content![0]!.text!.slice(2))];
+    const [first, second] = projection.blocks.map((block) => block.node);
+    const base = latexVisualNodeSignature({ content: first!.content! });
+    const length = first!.content![0]!.text!.length;
+    // The editor removed the units [from, from + 5) of each block.
+    const deleted = (node: JSONContent, from: number | null) =>
+      from === null
+        ? node
+        : withLatexEdit(
+            paragraph(
+              `${node.content![0]!.text!.slice(0, from)}${node.content![0]!.text!.slice(from + 5)}`,
+            ),
+            {
+              kind: "prose",
+              base,
+              same: latexKeptEnds(from, length - from - 5, length, length - 5),
+            },
+          );
+    const save = (one: number | null, two: number | null) =>
+      applyLatexVisualDocumentChange(source, projection, {
+        type: "doc",
+        content: [deleted(first!, one), deleted(second!, two)],
+      })?.source;
+    expect(save(2, null)).toBe(document("A test  note.\n\nA test test  note."));
+    expect(save(7, null)).toBe(document("A test note.\n\nA test test  note."));
+    // Two blocks, two places, one change.
+    expect(save(7, 2)).toBe(document("A test note.\n\nA test  note."));
+    // Without the editor's ranges either word could be the one deleted: refused.
+    const plain = (node: JSONContent) => paragraph(node.content![0]!.text!.replace("test ", ""));
     expect(
-      applyLatexVisualDocumentChange(
-        source,
-        projection,
-        { type: "doc", content: [block] },
-        { editEnd: { block, after } },
-      )?.source,
-    ).toBe(document("A test  note."));
+      applyLatexVisualDocumentChange(source, projection, {
+        type: "doc",
+        content: [plain(first!), second!],
+      }),
+    ).toBeNull();
+    // Ranges of another block's content are ignored.
+    const stale = withLatexEdit(plain(first!), {
+      kind: "prose",
+      base: "other",
+      same: latexKeptEnds(2, length - 7, length, length - 5),
+    });
+    expect(
+      applyLatexVisualDocumentChange(source, projection, {
+        type: "doc",
+        content: [stale, second!],
+      }),
+    ).toBeNull();
   });
 
   it("accepts spaces while typing without losing session offsets", () => {

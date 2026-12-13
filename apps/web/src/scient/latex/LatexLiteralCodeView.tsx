@@ -3,6 +3,7 @@ import { HighlightStyle, LanguageDescription, type Language } from "@codemirror/
 import { languages } from "@codemirror/language-data";
 import { highlightTree, tags } from "@lezer/highlight";
 import { LatexTextField, restoredLatexFieldDraft } from "./LatexTextField";
+import type { LatexKeptRuns } from "./latexEditRanges";
 import type { LatexListingPresentation } from "./latexLiteral";
 import { T, useGT, Var } from "gt-react";
 
@@ -87,7 +88,8 @@ export function LatexLiteralCodeView(props: {
   disabled: boolean;
   bodyDraftKey?: string | undefined;
   captionDraftKey?: string | undefined;
-  onBodyChange: (value: string) => void;
+  /** `kept` are the runs of `body` the new value keeps; null when that is unknown. */
+  onBodyChange: (value: string, kept: LatexKeptRuns | null) => void;
   onCaptionChange: (value: string) => void;
   onCaptionEditing: (editing: boolean) => void;
   onExit: () => void;
@@ -246,7 +248,7 @@ export function LatexLiteralCodeView(props: {
           disabled={props.disabled || props.bodyLocked === true}
           draftKey={props.bodyDraftKey}
           onInput={(event) => setLive(event.currentTarget.value)}
-          onValueChange={props.onBodyChange}
+          onValueChange={(value, _field, kept) => props.onBodyChange(value, kept ?? null)}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();

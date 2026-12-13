@@ -154,6 +154,16 @@ import {
   type LatexBeamerHooks,
 } from "./latexBeamer";
 import {
+  latexCodeEdit,
+  latexKeptEnds,
+  latexKeptPairs,
+  latexKeptRunsHold,
+  latexKeptStretch,
+  latexProseEdit,
+  withLatexEdit,
+  type LatexCodeEdit,
+} from "./latexEditRanges";
+import {
   isLatexBlockSwitch,
   latexBlockSwitchEnd,
   latexDocumentDefines,
@@ -8249,10 +8259,43 @@ function sourcePieceNeedsSeam(
  * The edited code body in its file's bytes. The field reports LF line breaks; only the
  * changed stretch is replaced, and a new break takes the nearest existing line ending.
  */
-function splicedLiteralBody(original: string, next: string, fallbackEol: string) {
+function splicedLiteralBody(
+  original: string,
+  next: string,
+  fallbackEol: string,
+  edit: LatexCodeEdit | null,
+) {
   const before = original.replace(/\r\n/gu, "\n");
   const after = next.replace(/\r\n/gu, "\n");
   if (before === after) return original;
+  // The field's own ranges: only the stretches between the runs it kept changed.
+  if (
+    edit?.base.replace(/\r\n/gu, "\n") === before &&
+    latexKeptRunsHold(edit.same, before, after)
+  ) {
+    let result = original;
+    let changed = before;
+    const runs = [[0, 0, 0], ...edit.same, [before.length, after.length, 0]] as const;
+    for (let index = runs.length - 1; index > 0; index--) {
+      const [old, next] = runs[index]!;
+      const [oldStart, nextStart, length] = runs[index - 1]!;
+      if (old === oldStart + length && next === nextStart + length) continue;
+      const spliced = splicedAt(
+        result,
+        changed,
+        changed.slice(0, oldStart + length) +
+          after.slice(nextStart + length, next) +
+          changed.slice(old),
+        fallbackEol,
+        oldStart + length,
+        changed.length - old,
+      );
+      if (spliced === null) return null;
+      result = spliced;
+      changed = result.replace(/\r\n/gu, "\n");
+    }
+    return result;
+  }
   const start = (limit: number) => {
     let length = 0;
     while (length < limit && before[length] === after[length]) length++;
@@ -8267,7 +8310,7 @@ function splicedLiteralBody(original: string, next: string, fallbackEol: string)
       length++;
     return length;
   };
-  // Which of two equal lines changed is unknown: placed after the longest common start or
+  // Without it, which of two equal lines changed is unknown: placed after the longest common start or
   // before the longest common end, the change must give the same bytes, as it does unless
   // those lines end differently.
   const shorter = Math.min(before.length, after.length);
@@ -9510,7 +9553,12 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
           return null;
         const captionOption = range.caption;
         const eol = raw.includes("\r\n") ? "\r\n" : "\n";
-        let bodyValue = splicedLiteralBody(raw.slice(range.bodyFrom, range.bodyTo), body, eol);
+        let bodyValue = splicedLiteralBody(
+          raw.slice(range.bodyFrom, range.bodyTo),
+          body,
+          eol,
+          latexCodeEdit(node),
+        );
         if (bodyValue === null) return null;
         // An empty body without a line of its own gets one before the closing line.
         if (bodyValue && range.bodyFrom === range.bodyTo && range.bodyTo === range.closingLineFrom)
@@ -11837,29 +11885,60 @@ function minimallyPatchedBlock(
   if (!oldUnits) return null;
   const nextUnits = inlineEditorUnits(next.content ?? []);
   const keys = nextUnits.map(latexVisualNodeSignature);
-  // The editor's edit ended before the block's last `tail` units: they keep their source, which
-  // places an edit among repeated text (the first `test ` of `test test`, not the second).
-  const tail = editEnd?.signature === latexVisualNodeSignature(next) ? editEnd.tail : 0;
-  let suffix =
-    tail <= oldUnits.length &&
-    tail <= keys.length &&
-    keys
-      .slice(keys.length - tail)
-      .every((key, index) => key === oldUnits[oldUnits.length - tail + index]!.key)
-      ? tail
-      : 0;
   let prefix = 0;
-  while (
-    prefix < Math.min(oldUnits.length, keys.length) - suffix &&
-    oldUnits[prefix]!.key === keys[prefix]
-  )
+  while (prefix < oldUnits.length && prefix < keys.length && oldUnits[prefix]!.key === keys[prefix])
     prefix++;
+  let suffix = 0;
   while (
     suffix < oldUnits.length - prefix &&
     suffix < keys.length - prefix &&
     oldUnits.at(-1 - suffix)!.key === keys.at(-1 - suffix)
   )
     suffix++;
+  // The editor's own ranges: every unit it did not change keeps its source.
+  const base = latexVisualNodeSignature({ content: block.node.content ?? [] });
+  const edit = latexProseEdit(next);
+  const kept =
+    edit?.base === base
+      ? latexKeptPairs(
+          edit.same,
+          oldUnits.map((unit) => unit.key),
+          keys,
+        )
+      : null;
+  const stretch = kept && latexKeptStretch(kept, oldUnits.length, keys.length);
+  let stretches: { unit: InlineSourceUnit; index: number; position: number }[] | null = null;
+  // One changed stretch: the units before it and after it, as in the editor.
+  if (stretch) ({ prefix, suffix } = stretch);
+  else if (kept) {
+    stretches = kept.map(([index, position]) => ({ unit: oldUnits[index]!, index, position }));
+  } else {
+    // Without them, where a change among repeated units happened is unknown: placed after
+    // the longest common start or before the longest common end, it must give the same bytes.
+    const shorter = Math.min(oldUnits.length, keys.length);
+    let endSuffix = 0;
+    while (endSuffix < shorter && oldUnits.at(-1 - endSuffix)!.key === keys.at(-1 - endSuffix))
+      endSuffix++;
+    let endPrefix = 0;
+    while (endPrefix < shorter - endSuffix && oldUnits[endPrefix]!.key === keys[endPrefix])
+      endPrefix++;
+    const unchanged = prefix === oldUnits.length && prefix === keys.length;
+    if (!unchanged && (endPrefix !== prefix || endSuffix !== suffix)) {
+      const placed = (head: number, tail: number) =>
+        minimallyPatchedBlock(
+          block,
+          withLatexEdit(next, {
+            kind: "prose",
+            base,
+            same: latexKeptEnds(head, tail, oldUnits.length, keys.length),
+          }),
+          preserveIslands,
+          onCommandPart,
+        );
+      const first = placed(prefix, suffix);
+      return first !== null && first === placed(endPrefix, endSuffix) ? first : null;
+    }
+  }
   // An edit to some of the graphemes one command prints replaces that command's whole span:
   // deleting one em space of \qquad leaves \quad, never an unchanged \qquad.
   const sameCommand = (left?: InlineSourceUnit, right?: InlineSourceUnit) =>
@@ -11952,6 +12031,7 @@ function minimallyPatchedBlock(
       position: prefix + j,
     }));
   };
+  if (stretches) return patchedAround(stretches);
   if (preserveIslands) {
     const [start = null, end = null] = [false, true].map((fromEnd) => {
       const anchors = common(fromEnd);
@@ -13016,34 +13096,7 @@ function sourceEditLocks(projection: LatexVisualDocument, source: string): Latex
   ];
 }
 
-/** Where the editor's edits since the accepted source end: a text block and its content after. */
-export interface LatexVisualEditEnd {
-  readonly block: JSONContent;
-  readonly after: readonly JSONContent[];
-}
-/** The edit end of the change being planned, for the prose writer. */
-let editEnd: { readonly signature: string; readonly tail: number } | null = null;
-
 export function applyLatexVisualDocumentChange(
-  source: string,
-  projection: LatexVisualDocument,
-  nextContent: JSONContent,
-  context?: Parameters<typeof planLatexVisualDocumentChange>[3] & { editEnd?: LatexVisualEditEnd },
-): LatexVisualDocumentChange | null {
-  if (!context?.editEnd) return applyChange(source, projection, nextContent, context);
-  const outer = editEnd;
-  editEnd = {
-    signature: latexVisualNodeSignature(context.editEnd.block),
-    tail: inlineEditorUnits(context.editEnd.after).length,
-  };
-  try {
-    return applyChange(source, projection, nextContent, context);
-  } finally {
-    editEnd = outer;
-  }
-}
-
-function applyChange(
   source: string,
   projection: LatexVisualDocument,
   nextContent: JSONContent,
