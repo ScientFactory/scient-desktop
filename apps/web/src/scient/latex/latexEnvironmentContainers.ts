@@ -8,7 +8,7 @@ import { latexSourceArgument, latexWithoutComments } from "./latexSourceSyntax";
  * content. The `\begin` line with its arguments and the `\end` line are protected source:
  * they are never rewritten, and only Source changes them. Nothing here evaluates TeX.
  */
-export const LATEX_ENVIRONMENT_CONTAINER = "environment";
+const LATEX_ENVIRONMENT_CONTAINER = "environment";
 
 const SIZES = new Set([
   "tiny",
@@ -240,7 +240,7 @@ export function latexEnvironmentContainerDefinitions(
 }
 
 /** True when a name belongs to another adapter or announces content that is not prose. */
-export function latexEnvironmentIsOwned(environment: string): boolean {
+function latexEnvironmentIsOwned(environment: string): boolean {
   const name = environment.replace(/\*$/u, "");
   return (
     OWNED_ENVIRONMENTS.has(name) ||

@@ -10,7 +10,7 @@ import { latexColorMarkSource, latexInlineColor } from "./latexColorBoxes";
  */
 
 /** Container layouts this module projects and patches. */
-export const LATEX_SLIDE_LAYOUTS = [
+const LATEX_SLIDE_LAYOUTS = [
   "slide",
   "slideTitle",
   "slideColumns",
@@ -595,7 +595,7 @@ function nextColumnStart(source: string, from: number, to: number): number | nul
 }
 
 /** A fraction of the line, as a CSS percentage; other widths leave the columns equal. */
-export function latexSlideColumnWidth(width: string): string | null {
+function latexSlideColumnWidth(width: string): string | null {
   const match =
     /^\s*(\d*\.?\d+)?\s*\\(?:textwidth|linewidth|columnwidth|paperwidth|hsize)\s*$/u.exec(width);
   if (!match) return null;
@@ -987,7 +987,7 @@ const OVERLAY_STYLE_COMMANDS = new Set([
 ]);
 
 /** `\alert{…}`, `\only<2>{…}`, `\textbf<2>{…}`: content stays editable, the prefix exact. */
-export function latexBeamerInlineWrapper(source: string, at: number) {
+function latexBeamerInlineWrapper(source: string, at: number) {
   const command = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(source.slice(at, at + 32));
   const name = command?.[1] ?? "";
   if (!command || (!WRAPPER_COMMANDS.has(name) && !OVERLAY_STYLE_COMMANDS.has(name))) return null;

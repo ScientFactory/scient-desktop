@@ -70,10 +70,6 @@
   font-size: 1.05em;
   font-weight: 400;
 }
-[data-latex-page-layout="slideTitle"]:has(+ [data-latex-page-layout="slideTitle"])
-  > .scient-latex-slide-title[data-role="title"] {
-  margin-bottom: 0;
-}
 [data-latex-page-layout="slideTitle"]:has(> .scient-latex-slide-title:not([data-role="block"])) {
   margin-bottom: 0.6em;
 }

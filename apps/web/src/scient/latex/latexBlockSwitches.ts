@@ -141,7 +141,3 @@ export function latexBlockSwitchEnd(source: string): number | null {
 export function latexBlockSwitchNode(source: string): JSONContent {
   return { type: "latexRichPreview", attrs: { kind: "switch", raw: source, editable: true } };
 }
-
-export function isLatexBlockSwitch(node: JSONContent): boolean {
-  return node.type === "latexRichPreview" && node.attrs?.kind === "switch";
-}
