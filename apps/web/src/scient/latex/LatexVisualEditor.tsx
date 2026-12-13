@@ -4037,9 +4037,9 @@ function LatexRichPreviewView({
       >
         <h2>
           {
-            // \refname in the document's language; Visual has no Hebrew \bibname.
+            // \bibname in book and report, \refname otherwise, in the document's language.
             bibliographyPresentation?.title === "Bibliography"
-              ? bibliographyPresentation.title
+              ? languageLabels.bibliography
               : languageLabels.references
           }
         </h2>
