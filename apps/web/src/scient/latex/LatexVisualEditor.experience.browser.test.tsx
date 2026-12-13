@@ -338,3 +338,43 @@ it.each([
     expect(gap).toBeGreaterThanOrEqual(0.45 * fontSize);
   },
 );
+
+it("draws a number range left to right in a Hebrew line, as the PDF prints it", async () => {
+  await using stack = new AsyncDisposableStack();
+  const source = doc(
+    "נבדקו משתתפים בגילאים 18--65 ומקדם 0.35--0.49 בסך הכול.",
+    "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{english}\n",
+  );
+  const { editor } = await mount(stack, source);
+  for (const [first, last] of [
+    ["18", "65"],
+    ["0.35", "0.49"],
+  ] as const) {
+    const box = (text: string) => {
+      let found: DOMRect | null = null;
+      editor.state.doc.descendants((node, position) => {
+        const at = node.isText ? node.text!.indexOf(`${first}\u2013${last}`) : -1;
+        if (found || at < 0) return !found;
+        const offset = at + (text === first ? 0 : first.length + 1);
+        const range = document.createRange();
+        const start = editor.view.domAtPos(position + offset);
+        range.setStart(start.node, start.offset);
+        const end = editor.view.domAtPos(position + offset + text.length);
+        range.setEnd(end.node, end.offset);
+        found = range.getBoundingClientRect();
+        return false;
+      });
+      expect(found, text).not.toBeNull();
+      return found!;
+    };
+    expect(box(first).left, first).toBeLessThan(box(last).left);
+  }
+  expect(latest).toBe(source);
+  const ranges = () => editor.view.dom.querySelectorAll("[data-latex-number-range]").length;
+  expect(ranges()).toBe(2);
+  caretAfter(editor, "בסך");
+  editor.view.dispatch(editor.state.tr.insertText(" 7\u20139"));
+  expect(ranges()).toBe(3);
+  editor.view.dispatch(editor.state.tr.insertText("x", editor.state.selection.from - 2));
+  expect(ranges()).toBe(2);
+});
