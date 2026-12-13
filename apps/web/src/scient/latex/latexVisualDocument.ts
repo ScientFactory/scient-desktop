@@ -8579,8 +8579,16 @@ function splicedAt(
   return middle === null ? null : original.slice(0, from) + middle + original.slice(to);
 }
 
-/** For each line of `lines`, the line of `old` it keeps, matching from the start or the end. */
-function keptLines(old: readonly string[], lines: readonly string[], fromEnd: boolean) {
+/**
+ * For each line of `lines`, the line of `old` it keeps, matching from the start or the end;
+ * `skipNew` breaks ties toward the other of two lines that could be kept.
+ */
+function keptLines(
+  old: readonly string[],
+  lines: readonly string[],
+  fromEnd: boolean,
+  skipNew = false,
+) {
   const a = fromEnd ? [...old].reverse() : old;
   const b = fromEnd ? [...lines].reverse() : lines;
   const lengths = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
@@ -8596,7 +8604,12 @@ function keptLines(old: readonly string[], lines: readonly string[], fromEnd: bo
     if (a[i] === b[j]) {
       anchors.push([i, j]);
       kept[j++] = i++;
-    } else if (lengths[i + 1]![j]! >= lengths[i]![j + 1]!) i++;
+    } else if (
+      skipNew
+        ? lengths[i + 1]![j]! > lengths[i]![j + 1]!
+        : lengths[i + 1]![j]! >= lengths[i]![j + 1]!
+    )
+      i++;
     else j++;
   }
   anchors.push([a.length, b.length]);
@@ -8612,7 +8625,7 @@ function keptLines(old: readonly string[], lines: readonly string[], fromEnd: bo
 /**
  * The new middle of a code body (LF) in the old one's place: a line kept (unchanged or edited
  * in place) keeps its own ending, a new line takes `eol`. Null when matching the lines from
- * the start and from the end disagree.
+ * the start and from the end, or with ties broken either way, disagree.
  */
 function middleWithBreaks(old: string, next: string, eol: string): string | null {
   const parts = old.split(/(\r?\n)/u);
@@ -8621,17 +8634,20 @@ function middleWithBreaks(old: string, next: string, eol: string): string | null
   const oldLines = parts.filter((_, index) => index % 2 === 0);
   const lines = next.split("\n");
   if (oldLines.length * lines.length > 4_000_000) return null;
-  const [start, end] = [false, true].map((fromEnd) => {
-    const kept = keptLines(oldLines, lines, fromEnd);
-    return lines
-      .map((line, index) => {
-        if (index === 0) return line;
-        const above = kept[index - 1]!;
-        return (above >= 0 ? (breaks[above] ?? eol) : eol) + line;
-      })
-      .join("");
-  });
-  return start === end ? start! : null;
+  // Every way of matching the lines must agree: two old lines either could keep is refused.
+  const [start, ...others] = [false, true].flatMap((fromEnd) =>
+    [false, true].map((skipNew) => {
+      const kept = keptLines(oldLines, lines, fromEnd, skipNew);
+      return lines
+        .map((line, index) => {
+          if (index === 0) return line;
+          const above = kept[index - 1]!;
+          return (above >= 0 ? (breaks[above] ?? eol) : eol) + line;
+        })
+        .join("");
+    }),
+  );
+  return others.every((other) => other === start) ? start! : null;
 }
 
 /** Keywords and text the mapper cannot edit exactly are locked atoms that keep their source. */

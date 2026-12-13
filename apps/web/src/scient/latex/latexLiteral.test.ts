@@ -773,6 +773,9 @@ describe("review findings", () => {
     expect(setKept(unique, "q\nz", latexKeptEnds(2, 1, 5, 3))).toBe(unique.replace("x\r\n", ""));
     // Ranges that do not hold for the text fall back to comparing it.
     expect(setKept(twins, "q\nx\nz", latexKeptEnds(3, 3, 7, 5))).toBeNull();
+    // Re-check R15: a field whose runs an Undo lost keeps none; every line matching must agree.
+    expect(setKept(twins, "q\nx\nz?", [])).toBeNull();
+    expect(setKept(twins, "q\nx\nx\nz?", [])).toBe(twins.replace("z\n", "z?\n"));
   });
 
   // Finding 9: rendering shows exactly the lines TeX prints.

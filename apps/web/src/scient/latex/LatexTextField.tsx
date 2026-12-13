@@ -54,6 +54,19 @@ function inputKept(
     : null;
 }
 
+/** The nearest state in the history's direction from `at` whose text is `text`, else -1. */
+function historyState(
+  states: readonly { readonly text: string }[],
+  at: number,
+  text: string,
+  direction: "undo" | "redo",
+) {
+  const step = direction === "undo" ? -1 : 1;
+  for (let index = at + step; index >= 0 && index < states.length; index += step)
+    if (states[index]!.text === text) return index;
+  return -1;
+}
+
 type Props = Omit<ComponentPropsWithoutRef<"textarea">, "value" | "onChange"> & {
   value: string;
   /** `kept` are the runs of `value` the new text keeps; null when that is unknown. */
@@ -110,7 +123,19 @@ export function LatexTextField({
     kept: LatexKeptRuns | null;
   } | null>(draft === value ? null : { key: draftKey, base: value, text: draft, kept: null });
   // The text and selection before the input being read, from `beforeinput`.
-  const beforeInput = useRef<{ text: string; start: number; history: boolean } | null>(null);
+  const beforeInput = useRef<{
+    text: string;
+    start: number;
+    history: boolean;
+    redo: boolean;
+  } | null>(null);
+  // Each text since the source was last accepted, with the runs it kept: Undo returns to one.
+  const run = useRef<{
+    key: string | undefined;
+    base: string;
+    states: { text: string; kept: LatexKeptRuns | null }[];
+    at: number;
+  } | null>(null);
   const composing = useRef(false);
   const [publication] = useState(() => createEditorBackgroundTask(180));
   const cancelJournal = useRef<(() => void) | null>(null);
@@ -181,6 +206,7 @@ export function LatexTextField({
           text: element.value,
           start: element.selectionStart,
           history: event.inputType.startsWith("history"),
+          redo: event.inputType === "historyRedo",
         };
     };
     element?.addEventListener("scient-latex-replace-field-draft", replace);
@@ -243,16 +269,42 @@ export function LatexTextField({
     }
     previousValue.current = value;
   }, [draft, draftKey, value, id, journal, reportDraft]);
-  const retain = (text: string, step: LatexKeptRuns | null) => {
+  const retain = (
+    text: string,
+    step: LatexKeptRuns | null,
+    history: "undo" | "redo" | null = null,
+  ) => {
+    // The field shows line breaks as LF.
+    const shown = value.replace(/\r\n?/gu, "\n");
     const entry = pending.current ?? {
       key: draftKey,
       base: value,
       text: value,
-      // The field shows line breaks as LF.
-      kept: latexKeptAll(value.replace(/\r\n?/gu, "\n").length),
+      kept: latexKeptAll(shown.length),
     };
+    const states =
+      run.current && run.current.key === draftKey && run.current.base === value
+        ? run.current
+        : {
+            key: draftKey,
+            base: value,
+            states: [{ text: shown, kept: latexKeptAll(shown.length) }],
+            at: 0,
+          };
+    run.current = states;
     // Several inputs before one publication: what none of them changed is unchanged.
-    const kept = entry.kept && step ? latexKeptThrough(entry.kept, step) : null;
+    let kept = entry.kept && step ? latexKeptThrough(entry.kept, step) : null;
+    const found = history ? historyState(states.states, states.at, text, history) : -1;
+    if (found >= 0) {
+      // Undo and Redo bring back an earlier text with the runs it kept.
+      states.at = found;
+      kept = states.states[found]!.kept;
+    } else {
+      // An Undo to a text this run never had has lost its runs: none is known kept.
+      if (history) kept = [];
+      states.states.splice(states.at + 1, Infinity, { text, kept });
+      states.at = states.states.length - 1;
+    }
     pending.current =
       !composing.current && entry.key === draftKey && entry.base === value && text === value
         ? null
@@ -322,7 +374,12 @@ export function LatexTextField({
         const element = event.currentTarget;
         const text = element.value;
         const caret = element.selectionStart === element.selectionEnd ? element.selectionEnd : null;
-        retain(text, inputKept(beforeInput.current, text, caret));
+        const history = beforeInput.current?.history
+          ? beforeInput.current.redo
+            ? "redo"
+            : "undo"
+          : null;
+        retain(text, inputKept(beforeInput.current, text, caret), history);
         beforeInput.current = null;
         if (!composing.current) schedule();
       }}

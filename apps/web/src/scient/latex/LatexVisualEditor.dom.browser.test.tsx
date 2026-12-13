@@ -473,13 +473,19 @@ describe("writing editor source transactions", () => {
   });
 
   /** One native input in a text field: it replaces `from`–`to` with `text`, caret after it. */
-  async function fieldInput(field: HTMLTextAreaElement, from: number, to: number, text: string) {
+  async function fieldInput(
+    field: HTMLTextAreaElement,
+    from: number,
+    to: number,
+    text: string,
+    inputType = text ? "insertText" : "deleteContentBackward",
+  ) {
     await act(() => {
       field.focus();
       field.setSelectionRange(from, to);
       field.dispatchEvent(
         new InputEvent("beforeinput", {
-          inputType: text ? "insertText" : "deleteContentBackward",
+          inputType,
           bubbles: true,
           cancelable: true,
         }),
@@ -506,6 +512,38 @@ describe("writing editor source transactions", () => {
       "q\nx\nz!",
     ],
     ["q\nx\r\nz", [[2, 4, ""]], "q\nz"],
+    // Re-check R15 as written: Undo brings back the runs its text had, and so does Redo.
+    [
+      "q\nx\r\nx\nz",
+      [
+        [2, 4, ""],
+        [5, 5, "!"],
+        [5, 6, "", "historyUndo"],
+        [5, 5, "?"],
+      ],
+      "q\nx\nz?",
+    ],
+    [
+      "q\nx\r\nx\nz",
+      [
+        [2, 4, ""],
+        [5, 5, "!"],
+        [5, 6, "", "historyUndo"],
+        [5, 5, "!", "historyRedo"],
+        [6, 6, "?"],
+      ],
+      "q\nx\nz!?",
+    ],
+    [
+      "q\nx\r\nx\nz",
+      [
+        [4, 6, ""],
+        [2, 4, ""],
+        [2, 2, "x\n", "historyUndo"],
+        [5, 5, "?"],
+      ],
+      "q\nx\r\nz?",
+    ],
   ] as const)(
     "saves code %j after the field's inputs %j",
     async ([body, inputs, saved], testContext) => {
@@ -520,13 +558,33 @@ describe("writing editor source transactions", () => {
       )!;
       expect(field).not.toBeNull();
       const published = nextWriteReceipt(_fixture, (source) => !source.includes(body));
-      for (const [from, to, text] of inputs) await fieldInput(field, from, to, text);
+      for (const [from, to, text, inputType] of inputs)
+        await fieldInput(field, from, to, text, inputType);
       await settleTyping(published);
       expect(current).toBe(
         tex(listing(saved)).replace("\\begin{document}", "\\usepackage{minted}\n\\begin{document}"),
       );
     },
   );
+
+  // Round 4 rule: an Undo to a text the field never had has lost its runs, and an
+  // ambiguous line ending is refused rather than picked.
+  it("refuses code whose runs an Undo lost when a line ending is ambiguous", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const listing = (code: string) => `\\begin{minted}{python}\n${code}\n\\end{minted}`;
+    await mount(_fixture, listing("q\nx\r\nx\nz"), "\\usepackage{minted}\n");
+    const before = current;
+    const field = _fixture.container.querySelector<HTMLTextAreaElement>(
+      "textarea[aria-label='Code listing']",
+    )!;
+    await fieldInput(field, 7, 7, "?");
+    await fieldInput(field, 2, 4, "", "historyUndo");
+    for (let index = 0; index < 4; index++) await advance();
+    expect(current).toBe(before);
+  });
 
   it("maps # to the first level the menu offers for the document class", async (testContext) => {
     await using _fixture = _createFixture(testContext);
