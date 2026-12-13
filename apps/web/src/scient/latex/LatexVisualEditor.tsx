@@ -10245,6 +10245,12 @@ function LatexVisualEditorReady(
     // since, the revision-checked save refuses and the bar shows the new state.
     const patch = latexOwnedSourcePatch(comparedSource, 0, comparedSource.length, recovery.source);
     const edit: LatexSourceEdit = { source: comparedSource, patches: patch ? [patch] : [] };
+    // Recovered work never writes over a locked piece, a definition or a source block; the
+    // record stays for Compare and Copy.
+    if (!latexSourceEditKeepsLocks(projection.current, edit)) {
+      setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+      return false;
+    }
     const outcome = acceptSourceEdit(edit);
     if (!outcome.accepted) return false;
     if (editor) {
