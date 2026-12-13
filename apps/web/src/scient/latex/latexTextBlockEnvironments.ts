@@ -20,7 +20,7 @@ export type LatexTextBlockEnvironment = "flushleft" | "flushright" | "quotation"
 
 const WRAPPED = /^\\begin\{(flushleft|flushright|quotation)\}/u;
 
-export function isLatexTextBlockEnvironment(value: unknown): value is LatexTextBlockEnvironment {
+function isLatexTextBlockEnvironment(value: unknown): value is LatexTextBlockEnvironment {
   return value === "flushleft" || value === "flushright" || value === "quotation";
 }
 

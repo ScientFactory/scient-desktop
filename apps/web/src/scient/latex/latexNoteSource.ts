@@ -1,12 +1,7 @@
 import { latexSourceArgument } from "./latexSourceSyntax";
 
 /** Notes Visual keeps in editable prose. Only `\footnote` text is edited in place. */
-export const LATEX_NOTE_COMMANDS = [
-  "footnote",
-  "footnotemark",
-  "footnotetext",
-  "marginpar",
-] as const;
+const LATEX_NOTE_COMMANDS = ["footnote", "footnotemark", "footnotetext", "marginpar"] as const;
 export type LatexNoteCommand = (typeof LATEX_NOTE_COMMANDS)[number];
 
 export interface LatexNoteSource {

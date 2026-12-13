@@ -1,15 +1,5 @@
 import { latexSourceArgument } from "./latexSourceSyntax";
 
-/** Sectioning commands that Visual shows as headings, in level order. */
-export const LATEX_HEADING_COMMANDS = [
-  "chapter",
-  "section",
-  "subsection",
-  "subsubsection",
-  "paragraph",
-  "subparagraph",
-] as const;
-
 interface Range {
   readonly from: number;
   readonly to: number;

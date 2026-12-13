@@ -1768,7 +1768,7 @@ export function parseLatexVisualDisplayMath(source: string): LatexVisualMathAttr
   return parseLatexVisualMathSource(source, true) ?? parseLockedDisplayMath(source);
 }
 
-export function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | null {
+function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | null {
   const trimmed = source.trim();
   const uncommented = mathDrawingSource(trimmed);
   const plain = interjectedRowsSource(uncommented) ?? uncommented;

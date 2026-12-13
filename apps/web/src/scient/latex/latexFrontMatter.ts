@@ -1,16 +1,6 @@
 import { latexCommentRanges, latexSourceArgument } from "./latexSourceSyntax";
 import { MATH_SYMBOLS } from "./mathSymbols";
 
-/** Declarations that add to a paper's author block, beyond `\author{…}`. */
-export const LATEX_AUTHOR_BLOCK_COMMANDS = [
-  "affil",
-  "institute",
-  "email",
-  "orcid",
-  "address",
-  "affiliation",
-] as const;
-
 // TeX ligatures and ties, as printed.
 const EM_DASH = String.fromCodePoint(0x2014);
 const EN_DASH = String.fromCodePoint(0x2013);
