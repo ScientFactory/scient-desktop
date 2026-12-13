@@ -3084,6 +3084,38 @@ function serializeTableCellValue(value: string): string {
   return latexTableInlineContent(value) ? value : escapeText(value);
 }
 
+const SIUNITX_NUMBER = String.raw`[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)`;
+/** The number siunitx reads in an S column, with optional uncertainty and exponent. */
+const SIUNITX_CELL = new RegExp(
+  String.raw`^\s*${SIUNITX_NUMBER}\s*(?:\(\d+(?:[.,]\d+)?\))?(?:\s*\\pm\s*${SIUNITX_NUMBER})?(?:\s*[eEdD]\s*[+-]?\d+)?\s*$`,
+  "u",
+);
+
+/**
+ * siunitx stops the document when the number in an S column cell does not
+ * parse (3.0.1, or "ee" in "three"), unless the cell is braced. A finished
+ * edit there must keep a readable number or stay grouped text.
+ */
+function numericCellRefuses(
+  columnKinds: readonly string[] | undefined,
+  column: number,
+  source: string,
+  range: { readonly from: number; readonly to: number },
+  value: string,
+): boolean {
+  if (columnKinds?.[column] !== "S") return false;
+  if (source[range.from - 1] === "{" && source[range.to] === "}") return false;
+  if (/^\s*\{[\s\S]*\}\s*$/u.test(value)) return false;
+  // Text before and after the number is printed as is; the number itself must parse.
+  const number = value.replace(/^[^\d.,+\-eEdD()\\]*/u, "").replace(/[^\d.,+\-eEdD()]*$/u, "");
+  return number.trim() !== "" && !SIUNITX_CELL.test(number);
+}
+
+function tableColumnKinds(raw: string): string[] | undefined {
+  const body = tabularBody(raw);
+  return body ? latexTableColumns(body.columnSpec)?.map((column) => column.kind) : undefined;
+}
+
 /**
  * A cell edit keeps the source spelling of the text it leaves unchanged.
  * Null when the cell has source but no exact patch exists: refuse the edit.
@@ -7848,6 +7880,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         if (JSON.stringify(node.attrs[key]) !== JSON.stringify(value)) return null;
       const patches = tableMetadataPatches(node, meta.virtualRaw);
       if (patches === null) return null;
+      const columnKinds = tableColumnKinds(meta.virtualRaw);
       for (const [rowIndex, row] of rows.entries()) {
         if (row.length !== ranges[rowIndex]?.length) return null;
         for (const [cellIndex, value] of row.entries()) {
@@ -7865,11 +7898,12 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
             typeof range.original !== "string"
           )
             return null;
-          if (value !== range.original) {
-            const written = tableCellPatchValue(meta.virtualRaw, range, value);
-            if (written === null) return null;
-            patches.push({ from: range.from, to: range.to, value: written });
-          }
+          if (value === range.original) continue;
+          const patched = tableCellPatchValue(meta.virtualRaw, range, value);
+          if (patched === null) return null;
+          if (numericCellRefuses(columnKinds, cellIndex, meta.virtualRaw, range, patched))
+            return null;
+          patches.push({ from: range.from, to: range.to, value: patched });
         }
       }
       return physicalLongTablePatches(raw, meta.virtualRaw, meta.expansions, patches);
@@ -7976,6 +8010,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
       return null;
     const replacements = tableMetadataPatches(node, raw);
     if (replacements === null) return null;
+    const columnKinds = tableColumnKinds(raw);
     for (const [rowIndex, row] of rows.slice(0, ranges.length).entries()) {
       const rowRanges = ranges[rowIndex];
       if (!Array.isArray(row) || !Array.isArray(rowRanges) || row.length !== rowRanges.length)
@@ -8000,6 +8035,15 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         if (value === range.original) continue;
         const escaped = tableCellPatchValue(raw, range, value);
         if (escaped === null) return null;
+        const layout = sourceMeta.tableLayout?.[rowIndex]?.[cellIndex];
+        if (
+          (!layout || layout.colSpan === 1) &&
+          !String(sourceMeta.originalCells?.[rowIndex]?.[cellIndex]?.raw ?? "").startsWith(
+            "\\multicolumn",
+          ) &&
+          numericCellRefuses(columnKinds, cellIndex, raw, range, escaped)
+        )
+          return null;
         const needsRuleSeparator =
           range.from === range.to &&
           /\\(?:toprule|midrule|bottomrule|hline)$/u.test(raw.slice(0, range.from));

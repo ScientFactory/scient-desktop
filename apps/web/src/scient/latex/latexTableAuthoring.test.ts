@@ -1111,3 +1111,30 @@ describe("tables that read the preamble", () => {
     expect(typeInCell(source, 0, 0)).toBe(source.replace("}A&", "}AX&"));
   });
 });
+
+describe("numbers in an S column", () => {
+  const siunitx = "\\usepackage{siunitx}";
+  const source = document(r`\begin{tabular}{lS[table-format=1.1]}A&3.0\\\end{tabular}`, siunitx);
+  const set = (input: string, value: string, column = 1) =>
+    edit(input, (table) => {
+      table.attrs!.rows[0][column] = value;
+    });
+  it("refuses a value siunitx cannot read as a number", () => {
+    expect(set(source, "3.0.1")).toBeNull();
+    expect(set(source, "three")).toBeNull();
+  });
+  it("accepts numbers, signs, exponents and uncertainties", () => {
+    for (const value of ["3.1", "-2,5", "1.2e3", "1.2(3)", "+4.5e-2", "3.0X", "X", ""])
+      expect(set(source, value)).toBe(source.replace("&3.0\\\\", `&${value}\\\\`));
+  });
+  it("leaves a text column beside it alone", () => {
+    expect(set(source, "3.0.1", 0)).toBe(
+      source.replace("{lS[table-format=1.1]}A", "{lS[table-format=1.1]}3.0.1"),
+    );
+  });
+  it("keeps grouped text grouped", () => {
+    const grouped = document(r`\begin{tabular}{lS}A&{Header}\\\end{tabular}`, siunitx);
+    const result = set(grouped, open(grouped).table.attrs!.rows[0][1].replace("Header", "Head"));
+    expect(result).toBe(grouped.replace("{Header}", "{Head}"));
+  });
+});
