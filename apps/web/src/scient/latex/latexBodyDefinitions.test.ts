@@ -602,6 +602,25 @@ Secret.`),
     ).toBe("latexRawBlock");
   });
 
+  it("stops at a counter value that calls a command", () => {
+    expect(
+      kinds(
+        document(String.raw`\newcommand{\startnum}{1\gdef\emph##1{}}
+\setcounter{section}{\startnum}
+
+\emph{Secret.}`),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+    // Numbers and counter values are read where they stand.
+    expect(
+      kinds(
+        document(String.raw`\setcounter{section}{\value{figure} + 2}
+
+\emph{Shown.}`),
+      ),
+    ).toEqual(["latexRichPreview", "paragraph"]);
+  });
+
   it("stops at a running head whose replacement changes definitions", () => {
     expect(
       kinds(

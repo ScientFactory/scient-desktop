@@ -371,7 +371,14 @@ function bodyStatement(
     const counter = group(masked, cursor);
     if (!counter || !/^\s*[A-Za-z@*]+\s*$/u.test(counter.body)) return null;
     const value = /^(?:set|addto)counter$/u.test(command) ? group(masked, counter.end) : counter;
-    return value ? { statement: { name: null, definition: null }, end: value.end } : null;
+    // A value of numbers and `\value{…}`: any other command in it runs here.
+    return value &&
+      (value === counter ||
+        /^(?:[\s\d+\-*/()]|\\value\s*\{\s*[A-Za-z@*]+\s*\}|\\(?:numexpr|relax)(?![A-Za-z@]))*$/u.test(
+          value.body,
+        ))
+      ? { statement: { name: null, definition: null }, end: value.end }
+      : null;
   }
   if (masked[cursor] === "*" && !["def", "gdef", "let"].includes(command)) cursor++;
   const named = definedName(masked, cursor, letters);
