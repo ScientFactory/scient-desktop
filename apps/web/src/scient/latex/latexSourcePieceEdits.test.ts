@@ -193,6 +193,52 @@ Later.`,
   });
 });
 
+describe("typing beside pieces whose bytes repeat", () => {
+  const numbers = String.raw`\newcommand{\NCand}{12}
+\newcommand{\NCandLtSeven}{5}
+`;
+  const typed = (source: string, from: string, to: string) => {
+    const projection = projectLatexVisualDocument(source);
+    return applyLatexVisualDocumentChange(
+      source,
+      projection,
+      replaceText(projection.content, from, to),
+    )?.source;
+  };
+
+  it("does not take the start of a longer command for another piece", () => {
+    // A paper's own number macros: \NCand is also how \NCandLtSeven begins.
+    const source = document(
+      String.raw`We found \NCand{} candidates, \NCandLtSeven{} of them faint.`,
+      numbers,
+    );
+    expect(typed(source, "of them faint.", "of them faintX.")).toBe(
+      source.replace("faint.", "faintX."),
+    );
+    expect(pieceEdit(source, 0, String.raw`\NCand`, "")).toBe(
+      source.replace(String.raw`\NCand{}`, "{}"),
+    );
+  });
+
+  it("locks every copy, not the whole block, when the pieces cannot be told apart", () => {
+    // Too long to read again for each copy on every key.
+    const filler = "Plain words fill the paragraph. ".repeat(2500);
+    const body = String.raw`${filler}A \NCand{} in $x\NCand$, $y\NCand$, $z\NCand$, $w\NCand$ and \mbox{\NCand} end.`;
+    const source = document(body, numbers);
+    expect(typed(source, " end.", " endX.")).toBe(source.replace(" end.", " endX."));
+    // The formula's copy may be the piece, so it stays as it is.
+    const projection = projectLatexVisualDocument(source);
+    const patched = source.replace(String.raw`$x\NCand$`, "$x$");
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        projectLatexVisualDocument(patched).content,
+      ),
+    ).toBeNull();
+  });
+});
+
 const contents = (source: string) =>
   projectLatexVisualDocument(source).blocks.flatMap((block) =>
     block.node.attrs?.kind === "toc"

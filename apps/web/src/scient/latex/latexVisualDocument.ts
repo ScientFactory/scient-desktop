@@ -10686,6 +10686,15 @@ function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisual
 
 const atomOffsetCache = new Map<string, readonly number[] | null>();
 
+/** Where the source holds these bytes as a whole token, never as the start of a longer control word. */
+function atomPlaces(masked: string, raw: string): number[] {
+  const word = /\\[A-Za-z]+$/u.test(raw);
+  const found: number[] = [];
+  for (let at = masked.indexOf(raw); at >= 0; at = masked.indexOf(raw, at + 1))
+    if (!word || !/[A-Za-z]/u.test(masked[at + raw.length] ?? "")) found.push(at);
+  return found;
+}
+
 /**
  * Offsets of the block's locked atoms in document order, or null when unproved. When
  * the bytes occur more often than the atoms (in a note, in math), each copy is tested
@@ -10701,11 +10710,7 @@ function lockedAtomOffsets(
   if (raws.some((raw) => !raw)) return null;
   const masked = maskLatexSource(source, { literals: true });
   const places = new Map<string, number[]>();
-  for (const raw of new Set(raws)) {
-    const found: number[] = [];
-    for (let at = masked.indexOf(raw); at >= 0; at = masked.indexOf(raw, at + 1)) found.push(at);
-    places.set(raw, found);
-  }
+  for (const raw of new Set(raws)) places.set(raw, atomPlaces(masked, raw));
   const counts = new Map<string, number>();
   for (const raw of raws) counts.set(raw, (counts.get(raw) ?? 0) + 1);
   const ambiguous = [...counts].filter(([raw, count]) => places.get(raw)!.length !== count);
@@ -10713,8 +10718,10 @@ function lockedAtomOffsets(
     const cached = atomOffsetCache.get(key);
     if (cached !== undefined) return cached;
     let proved: readonly number[] | null = null;
-    // Too many equal copies to test each one: the block stays locked whole.
-    if (ambiguous.every(([raw]) => places.get(raw)!.length <= 64)) {
+    // Each test reads the block again, and typing asks on every key: past this cost
+    // the atoms stay unproved.
+    const tests = ambiguous.reduce((sum, [raw]) => sum + places.get(raw)!.length, 0);
+    if (tests * source.length <= 400_000) {
       const read = (text: string) =>
         projectLatexVisualDocument(text, 0, setup()).blocks.flatMap((block) =>
           lockedAtoms(block.node).map((atom) => String(atom.attrs?.raw ?? "")),
@@ -10804,9 +10811,29 @@ function blockLockedSpans(
 }
 
 /**
+ * Every whole copy of the bytes of the block's locked atoms: what stays locked when the
+ * atoms cannot be told from equal bytes elsewhere in the block. Null when a copy is missing.
+ */
+function blockCopySpans(block: LatexVisualSourceBlock): LatexLockedSpan[] | null {
+  const masked = maskLatexSource(block.source, { literals: true });
+  const atoms = new Map<string, JSONContent[]>();
+  for (const atom of lockedAtoms(block.sourceNode ?? block.node)) {
+    const raw = String(atom.attrs?.raw ?? "");
+    atoms.set(raw, [...(atoms.get(raw) ?? []), atom]);
+  }
+  const spans: LatexLockedSpan[] = [];
+  for (const [raw, equal] of atoms) {
+    const places = raw ? atomPlaces(masked, raw) : [];
+    if (places.length < equal.length) return null;
+    for (const at of places) spans.push(lockedSpan(equal[0]!, block.from + at));
+  }
+  return spans;
+}
+
+/**
  * Source ranges no Visual edit may touch: body definitions and locked atoms. They change
- * only through an explicit source edit. A block whose atoms cannot be located is locked
- * whole.
+ * only through an explicit source edit. Where a block's atoms cannot be located, every
+ * copy of their bytes is locked, and the whole block when even a copy is missing.
  */
 function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
   const setups = blockReadingSetups(projection);
@@ -10817,7 +10844,7 @@ function lockedSourceSpans(projection: LatexVisualDocument): LatexLockedSpan[] {
       definitions += `${block.source}\u0000`;
       return [whole];
     }
-    return blockLockedSpans(block, setups[index]!, definitions) ?? [whole];
+    return blockLockedSpans(block, setups[index]!, definitions) ?? blockCopySpans(block) ?? [whole];
   });
 }
 
