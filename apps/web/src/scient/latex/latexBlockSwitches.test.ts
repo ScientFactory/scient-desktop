@@ -57,6 +57,37 @@ describe("block-level switches", () => {
     expectNarrow(source, "More words", "Most words");
   });
 
+  it("keeps a paper's title and headings apart from a layout declaration in front of them", () => {
+    const paper = (declaration: string) =>
+      `\\documentclass{article}\n\\title{Old}\n\\author{Ann}\n\\date{May}\n\\begin{document}\n${declaration}\n\\maketitle\n\n\\section{One}\nText  here.\n\\end{document}\n`;
+    for (const declaration of [
+      "\\setlength{\\parskip}{1em} % gaps",
+      "\\small",
+      "\\setlength{\\parskip}{1em}\n\\footnotesize",
+    ])
+      for (const source of [paper(declaration), paper(declaration).replaceAll("\n", "\r\n")]) {
+        const projection = projectLatexVisualDocument(source);
+        expect(
+          projection.content.content!.map((node) => node.attrs?.kind ?? node.type),
+          declaration,
+        ).toEqual(["switch", "title", "heading", "paragraph"]);
+        expect(projection.blocks[0]!.source.replaceAll("\r\n", "\n")).toBe(
+          declaration.replace(" % gaps", ""),
+        );
+        expect(
+          applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))
+            ?.source,
+        ).toBe(source);
+        // Front matter edits change one field.
+        const content = structuredClone(projection.content);
+        Object.assign(content.content![1]!.attrs!, { author: "Bo" });
+        expect(applyLatexVisualDocumentChange(source, projection, content)?.source).toBe(
+          source.replace("{Ann}", "{Bo}"),
+        );
+        expectNarrow(source, "here.", "there.");
+      }
+  });
+
   it("keeps a switch apart when a definition follows in the body", () => {
     const source = document("\\footnotesize\nSmall words.\n\n\\newcommand{\\x}{y}\nMore words.");
     const projection = projectLatexVisualDocument(source);

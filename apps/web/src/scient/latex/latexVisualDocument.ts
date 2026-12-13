@@ -6261,6 +6261,24 @@ function projectWithSetup(
     };
     // A use of a body definition whose effect Visual cannot bound changes what follows it.
     if (!dynamicSyntax && usesLeakyName(raw, blockSetup)) dynamicSyntax = true;
+    // A leading declaration would hold the rest of the paper, title and headings too, as one
+    // group in which the title cannot be edited; it stays a piece in front of ordinary blocks.
+    const layoutEnd =
+      !dynamicSyntax &&
+      depth === 0 &&
+      rawEnd >= body.length &&
+      Object.keys(latexContentDeclarations(raw).style).length > 0
+        ? latexBlockSwitchEnd(raw)
+        : null;
+    if (
+      layoutEnd !== null &&
+      /\\(?:maketitle|part|chapter|section|subsection|subsubsection)(?![A-Za-z@])/u.test(
+        withoutVisualComments(raw.slice(layoutEnd)),
+      )
+    ) {
+      keepSwitch(layoutEnd);
+      continue;
+    }
     if (!dynamicSyntax && changesFollowingSyntax(raw)) {
       const leadingSwitch = latexBlockSwitchEnd(raw);
       if (leadingSwitch !== null && !changesFollowingSyntax(raw.slice(0, leadingSwitch))) {
