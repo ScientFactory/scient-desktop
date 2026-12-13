@@ -161,10 +161,15 @@ extension dropped, so `\jobname.pyg` names nothing. An include whose file a pack
 reads, or whose path contains those pieces in order, stays in place (option
 `held`): it has two owners.
 
-Conditions are read by `latexOpensConditional` and `latexLoopEnd` in
-`latexSourceSyntax.ts`, shared with the package filter and environment
-declarations. Every `\if…` name but `\iff` opens a condition, whatever follows it;
-no name is taken to read its branches as arguments. A literal `\iffalse` branch is
+Conditions are read by `latexOpensConditional` in `latexDocumentOwnCommands.ts`
+and `latexLoopEnd` in `latexSourceSyntax.ts`, shared by the assembler, the package
+filter, the exam settings scan and environment declarations. Every `\if…` name but
+`\iff` opens a condition, except a documented argument test of ifthen, etoolbox or
+xifthen (`\ifthenelse`, `\ifdef`, `\ifbool`, …; the list is `ARGUMENT_TESTS`)
+followed by a brace group: it reads its branches as arguments and no `\fi` closes
+it. One the project's own text (every file it has) declares with `\newif`, defines
+or lets is a condition again; a local package doing so leaves a `\newif` or
+`\let` of the name in the setup, so readers of the setup see it. A literal `\iffalse` branch is
 skipped and a literal `\iftrue` branch read; any other condition leaves its
 includes in place. The file of an include kept in place (a group, a box, an
 argument, a condition, several candidates, a package's file) is assembled on its
