@@ -1,4 +1,5 @@
 import { Extension, type Editor } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
@@ -15,10 +16,20 @@ import { isLatexBodyDefinition, isLatexLockedAtom } from "./latexVisualDocument"
 
 export const LATEX_PROJECTION_METADATA_REPAIR = "latexProjectionMetadataRepair";
 
+/** A locked atom or a definition is a hard match boundary: Find and Replace never span one. */
+function unlocked(doc: ProseMirrorNode, match: { readonly from: number; readonly to: number }) {
+  let locked = false;
+  doc.nodesBetween(match.from, match.to, (node) => {
+    locked = locked || isLatexLockedAtom(node) || isLatexBodyDefinition(node);
+    return !locked;
+  });
+  return !locked;
+}
+
 /** Reuse document-text search without sending search transactions through the save lane. */
 export const LatexVisualSearch = Extension.create({
   name: "latexVisualSearch",
-  addProseMirrorPlugins: () => [scientMarkdownSearchPlugin()],
+  addProseMirrorPlugins: () => [scientMarkdownSearchPlugin(unlocked)],
 });
 
 /**
@@ -145,17 +156,10 @@ export function useLatexVisualSearch(
       if (!editor || !editable) return false;
       const search = scientMarkdownSearchState(editor.state);
       const doc = editor.state.doc;
-      // A locked atom is a hard match boundary: Replace never writes over one.
+      // Found matches already skip locked atoms; checked again against the current document.
       const targets = (
         all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1)
-      ).filter((match) => {
-        let locked = false;
-        doc.nodesBetween(match.from, match.to, (node) => {
-          locked = locked || isLatexLockedAtom(node) || isLatexBodyDefinition(node);
-          return !locked;
-        });
-        return !locked;
-      });
+      ).filter((match) => unlocked(doc, match));
       if (targets.length === 0) return false;
       stopReplacing.current();
       stopReplacing.current = replaceByBlock(editor, targets, replacement, commit);

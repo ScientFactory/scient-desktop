@@ -32,11 +32,18 @@ const scientMarkdownSearchPluginKey = new PluginKey<ScientMarkdownSearchState>(
   "scientMarkdownSearch",
 );
 
+/** Whether a match may be found and replaced; an editor can make some nodes boundaries. */
+export type ScientSearchMatchFilter = (
+  doc: ProseMirrorNode,
+  match: ScientMarkdownSearchMatch,
+) => boolean;
+
 function documentMatches(
   doc: ProseMirrorNode,
   query: string,
   caseSensitive: boolean,
   wholeWord: boolean,
+  accepts?: ScientSearchMatchFilter,
 ): ReadonlyArray<ScientMarkdownSearchMatch> {
   if (query.length === 0) return [];
   const matches: ScientMarkdownSearchMatch[] = [];
@@ -47,7 +54,8 @@ function documentMatches(
     if (!node.inlineContent) return;
     const text = node.textBetween(0, node.content.size, "\uFFFC", "\uFFFC");
     for (const match of markdownTextMatches(text, query, caseSensitive, wholeWord)) {
-      matches.push({ from: position + 1 + match.from, to: position + 1 + match.to });
+      const found = { from: position + 1 + match.from, to: position + 1 + match.to };
+      if (!accepts || accepts(doc, found)) matches.push(found);
     }
     return false;
   });
@@ -81,8 +89,9 @@ function configuredState(
     readonly query: string;
     readonly wholeWord: boolean;
   },
+  accepts?: ScientSearchMatchFilter,
 ): ScientMarkdownSearchState {
-  const matches = documentMatches(doc, input.query, input.caseSensitive, input.wholeWord);
+  const matches = documentMatches(doc, input.query, input.caseSensitive, input.wholeWord, accepts);
   const activeIndex =
     matches.length === 0 ? 0 : Math.min(Math.max(0, input.activeIndex), matches.length - 1);
   return {
@@ -93,34 +102,43 @@ function configuredState(
   };
 }
 
-export function scientMarkdownSearchPlugin(): Plugin<ScientMarkdownSearchState> {
+export function scientMarkdownSearchPlugin(
+  accepts?: ScientSearchMatchFilter,
+): Plugin<ScientMarkdownSearchState> {
   return new Plugin<ScientMarkdownSearchState>({
     key: scientMarkdownSearchPluginKey,
     state: {
       init: (_config, state) =>
-        configuredState(state.doc, {
-          activeIndex: 0,
-          caseSensitive: false,
-          query: "",
-          wholeWord: false,
-        }),
+        configuredState(
+          state.doc,
+          { activeIndex: 0, caseSensitive: false, query: "", wholeWord: false },
+          accepts,
+        ),
       apply: (transaction, previous) => {
         const meta: SearchMeta | undefined = transaction.getMeta(scientMarkdownSearchPluginKey);
         if (meta?.action === "clear") {
-          return configuredState(transaction.doc, {
-            activeIndex: 0,
-            caseSensitive: previous.caseSensitive,
-            query: "",
-            wholeWord: previous.wholeWord,
-          });
+          return configuredState(
+            transaction.doc,
+            {
+              activeIndex: 0,
+              caseSensitive: previous.caseSensitive,
+              query: "",
+              wholeWord: previous.wholeWord,
+            },
+            accepts,
+          );
         }
         if (meta?.action === "configure") {
-          return configuredState(transaction.doc, {
-            activeIndex: 0,
-            caseSensitive: meta.caseSensitive,
-            query: meta.query,
-            wholeWord: meta.wholeWord,
-          });
+          return configuredState(
+            transaction.doc,
+            {
+              activeIndex: 0,
+              caseSensitive: meta.caseSensitive,
+              query: meta.query,
+              wholeWord: meta.wholeWord,
+            },
+            accepts,
+          );
         }
         if (meta?.action === "navigate") {
           const activeIndex =
@@ -135,7 +153,7 @@ export function scientMarkdownSearchPlugin(): Plugin<ScientMarkdownSearchState> 
           };
         }
         if (!transaction.docChanged) return previous;
-        return configuredState(transaction.doc, previous);
+        return configuredState(transaction.doc, previous, accepts);
       },
     },
     props: {

@@ -830,6 +830,29 @@ describe("writing editor source transactions", () => {
     }
   });
 
+  // regression: Find counted a match across a LaTeX piece that Replace then skipped.
+  it("never finds a match across a locked piece", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const headerSlot = document.createElement("div");
+    document.body.append(headerSlot);
+    try {
+      await mount(_fixture, "Alpha \\mbox{check} beta.\n\nAlso a b.", "", headerSlot);
+      await openFindAndReplace(_fixture, headerSlot);
+      const bar = _fixture.container.querySelector(".scient-markdown-find-bar")!;
+      const find = bar.querySelector<HTMLInputElement>("input[aria-label='Find text']")!;
+      await setField(find, "a \uFFFC b");
+      expect(bar.textContent).toContain("No results");
+      expect(_fixture.container.querySelector("[data-scient-markdown-search-match]")).toBeNull();
+      await setField(find, "a b");
+      expect(bar.textContent).toContain("1 of 1");
+    } finally {
+      headerSlot.remove();
+    }
+  });
+
   it("keeps Backspace typed in the title inside the title, whatever the document selects", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
