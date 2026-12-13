@@ -2120,9 +2120,13 @@ function patchedChildBlock(block: LatexVisualSourceBlock, child: JSONContent): s
     )
       return null;
   }
+  // Written anew, the child would respell its untouched source or lose its wrapper: refuse.
   return (
     minimallyPatchedBlock(block, child) ??
-    (modernizesLegacyFonts(block) ? null : serializeLatexVisualBlock(child))
+    (respellsProse(block) ||
+    (SOURCE_WRAPPERS.has(block.node.type ?? "") && block.node.type !== child.type)
+      ? null
+      : serializeLatexVisualBlock(child))
   );
 }
 
@@ -10119,6 +10123,19 @@ function serializeLosslessList(
   return opening + leading + values.join("") + tail;
 }
 
+/** Blocks whose label, marker or wrapper exists only in their own source. */
+const SOURCE_WRAPPERS = new Set(["heading", "blockquote", "bulletList", "orderedList"]);
+
+/**
+ * Prose whose source the serializer would not write back byte for byte: written anew, its
+ * untouched comments, spaces and commands would change.
+ */
+function respellsProse(block: { readonly node: JSONContent; readonly source: string }) {
+  if (!["paragraph", ...SOURCE_WRAPPERS].includes(block.node.type ?? "")) return false;
+  const eol = block.source.includes("\r\n") ? "\r\n" : "\n";
+  return serializeLatexVisualBlock(block.node)?.replace(/\r?\n/gu, eol) !== block.source;
+}
+
 /** A prose block whose rewrite would spell its legacy `{\\bf …}` groups anew. */
 function modernizesLegacyFonts(block: { readonly node: JSONContent; readonly source: string }) {
   return (
@@ -10199,7 +10216,8 @@ export function patchLatexInlineSource(source: string, paragraph: JSONContent): 
   };
   const patched = content ? minimallyPatchedBlock(block, paragraph) : null;
   if (patched !== null) return patched;
-  if (modernizesLegacyFonts(block)) return null;
+  // Written anew, the field would respell its untouched source.
+  if (paragraph.content?.length && (!content || respellsProse(block))) return null;
   return paragraph.content?.length ? serializeLatexVisualBlock(paragraph) : "";
 }
 
@@ -10481,6 +10499,17 @@ function minimallyPatchedBlock(
   const right = oldUnits[oldEnd];
   const starts = prefix < oldEnd ? [oldUnits[prefix]!.from] : [left?.to ?? from, right?.from ?? to];
   const ends = prefix < oldEnd ? [oldUnits[oldEnd - 1]!.to] : [...starts];
+  // Formatting text that ends or starts inside a command, such as A and the B of
+  // `A \emph{B}`, replaces that whole command rather than the paragraph around it.
+  if (prefix < oldEnd) {
+    const first = oldUnits[prefix]!;
+    const opened = first.wrappers.join("");
+    if (opened && block.source.slice(first.from - opened.length, first.from) === opened)
+      starts.push(first.from - opened.length);
+    const last = oldUnits[oldEnd - 1]!;
+    const closed = "}".repeat(last.wrappers.length);
+    if (closed && block.source.startsWith(closed, last.to)) ends.push(last.to + closed.length);
+  }
   // Formatting text that contains a comment would rewrite the text and move
   // the comment after it: refuse rather than move the author's comment.
   const unmarked = (node: JSONContent) =>
@@ -11603,13 +11632,62 @@ function planLatexVisualDocumentChange(
   // Retained headings keep their own source (short title, label, separators):
   // each is matched by its source owner, which only one heading may inherit.
   const claimedHeadings = new Set<LatexVisualSourceBlock>();
+  // Joined paragraphs keep their own bytes: the join removes only the break between them.
+  const joined =
+    !split &&
+    oldChanged.length > 1 &&
+    newChanged.length === 1 &&
+    newChanged[0]!.type === "paragraph" &&
+    oldChanged.every(
+      (block, index) =>
+        block.node.type === "paragraph" &&
+        (!index || !source.slice(oldChanged[index - 1]!.to, block.from).trim()),
+    )
+      ? minimallyPatchedBlock(
+          {
+            ...oldChanged[0]!,
+            source: oldChanged.map((block) => block.source).join(""),
+            node: {
+              ...oldChanged[0]!.node,
+              content: oldChanged.flatMap((block) => block.node.content ?? []),
+            },
+          },
+          newChanged[0]!,
+        )
+      : null;
+  // When blocks are added or removed, an unchanged block keeps its source, and the first and
+  // last changed blocks keep the bytes outside the edit.
+  const keptBlocks = new Set<LatexVisualSourceBlock>();
+  const resized = oldChanged.length !== newChanged.length;
   const serialized =
     split ??
+    (joined === null ? null : [joined]) ??
     newChanged.map((liveNode, index) => {
       const [previousBlock, node] =
         oldChanged.length === newChanged.length && oldChanged[index]
           ? rebasedOnSource(oldChanged[index]!, liveNode)
           : [null, liveNode];
+      if (resized) {
+        const same = oldChanged.find(
+          (block) =>
+            !keptBlocks.has(block) &&
+            latexVisualNodeSignature(block.node) === latexVisualNodeSignature(node),
+        );
+        if (same) {
+          keptBlocks.add(same);
+          return same.source;
+        }
+      }
+      const edge = resized
+        ? (index === 0
+            ? [oldChanged[0]]
+            : index === newChanged.length - 1
+              ? [oldChanged.at(-1)]
+              : []
+          )
+            .filter((block) => block && block.node.type === node.type && node.content?.length)
+            .at(0)
+        : undefined;
       const owners =
         node.type === "heading" && node.attrs?.sourceId != null
           ? oldChanged.filter(
@@ -11693,11 +11771,13 @@ function planLatexVisualDocumentChange(
         if (quote !== null) return quote;
       }
       let commandPart = false;
-      const minimal = previousBlock
-        ? minimallyPatchedBlock(previousBlock, node, true, () => {
+      const patched = previousBlock ?? edge;
+      const minimal = patched
+        ? minimallyPatchedBlock(patched, node, true, () => {
             commandPart = true;
           })
         : null;
+      if (minimal !== null && edge) keptBlocks.add(edge);
       // Part of a command's printed text changed and no narrow patch proves it: refuse
       // rather than rewrite the paragraph around it.
       if (minimal === null && commandPart) return null;
@@ -11731,6 +11811,17 @@ function planLatexVisualDocumentChange(
       if (oldChanged.some((block) => modernizesLegacyFonts(block))) return null;
       if (node.type === "heading" && typeof node.attrs?.latexSource === "string")
         return latexAuthoredHeadingSource(node)?.replace(/\r?\n/gu, eol) ?? null;
+      // No narrow patch: writing an edited block anew would respell its untouched source, and
+      // a heading, quote or list made into other blocks would lose its label, marker or wrapper.
+      if (
+        previousBlock &&
+        (SOURCE_WRAPPERS.has(previousBlock.node.type ?? "")
+          ? previousBlock.node.type !== node.type || respellsProse(previousBlock)
+          : respellsProse(previousBlock) &&
+            (node.type === previousBlock.node.type ||
+              nodeText(node).includes(nodeText(previousBlock.node))))
+      )
+        return null;
       const rendered = serializeLatexVisualBlock(node);
       // Retained source keeps its own line endings; only a new table takes the
       // file's. A table is new unless it replaces its own table block: equal
@@ -11750,6 +11841,22 @@ function planLatexVisualDocumentChange(
       return (retained ? rendered : rendered?.replace(/\r?\n/gu, eol)) ?? null;
     });
   if (serialized.some((value) => value === null)) return null;
+  // A block that was neither kept nor patched was written anew: refuse when that respells it.
+  // The first and last may keep part of their text; another one survives whole or not at all.
+  if (resized && newChanged.length && !split && joined === null) {
+    const changedText = newChanged.map(nodeText).join("\n");
+    if (
+      oldChanged.some(
+        (block, index) =>
+          !keptBlocks.has(block) &&
+          respellsProse(block) &&
+          (index === 0 ||
+            index === oldChanged.length - 1 ||
+            (nodeText(block.node) && changedText.includes(nodeText(block.node)))),
+      )
+    )
+      return null;
+  }
   let from = oldChanged[0]?.from ?? previous[prefix]?.from ?? previous.at(-1)?.to ?? source.length;
   let to = oldChanged.at(-1)?.to ?? from;
   const sourceGaps = oldChanged

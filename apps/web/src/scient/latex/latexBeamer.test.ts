@@ -933,8 +933,10 @@ describe("locked overlays survive every edit", () => {
         index < 2 ? { ...node, marks: [...(node.marks ?? []), { type: "bold" }] } : node,
       );
     });
-    // Across the wrapper only a whole-paragraph rewrite could save it, which collapsed `}  after`.
-    expect(bold).toBeNull();
+    // Across the wrapper the selection's own commands are replaced; `}  after` stays.
+    expect(bold).toBe(
+      source.replace("Before   \\only<2>{AB}", "\\textbf{Before }\\only<2>{\\textbf{AB}}"),
+    );
     const inside = editSlide(source, (nodes) => {
       const paragraph = firstParagraph(nodes);
       paragraph.content = paragraph.content!.map((node, index) =>

@@ -231,15 +231,18 @@ it("refuses Enter inside a wrapper, which would write it twice", () =>
     await userEvent.keyboard("{Enter}");
   }));
 
-it("refuses bold across a wrapper, which only a paragraph rewrite could save", () =>
-  refusesOverlayEdit(async (editor) => {
-    editor
-      .chain()
-      .focus()
-      .setTextSelection(textRange(editor, "Before AB"))
-      .toggleMark("bold")
-      .run();
-  }));
+it("bolds across a wrapper by replacing only the selected text and its command", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  const editor = await mount(_fixture, overlayInput);
+  editor.chain().focus().setTextSelection(textRange(editor, "Before AB")).toggleMark("bold").run();
+  // `}  after` keeps its two spaces.
+  await expect
+    .poll(() => source)
+    .toBe(
+      overlayInput.replace("Before   \\only<2>{AB}", "\\textbf{Before }\\only<2>{\\textbf{AB}}"),
+    );
+});
 
 it("refuses a copy of a pause", () =>
   refusesOverlayEdit(async (editor) => {

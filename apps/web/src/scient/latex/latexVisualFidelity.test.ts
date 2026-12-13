@@ -981,6 +981,74 @@ describe("a second edit to the same field", () => {
   });
 });
 
+describe("edits that touch part of a block", () => {
+  const bold = (node: JSONContent): JSONContent => ({
+    ...node,
+    marks: [...(node.marks ?? []), { type: "bold" }],
+  });
+  /** Bolds the first two runs of the first paragraph inside the first block. */
+  const boldAB = (body: string, preamble = "") =>
+    edit(document(body, preamble), (block) => {
+      const paragraph = block.content![0]!;
+      paragraph.content = paragraph.content!.map((node, index) => (index < 2 ? bold(node) : node));
+    });
+
+  it("formats across a command in a quote or box and keeps the rest of the line", () => {
+    // The review's probe: the comment and the two spaces after B stayed in place only in prose.
+    expect(boldAB("\\begin{quote}\nA \\emph{B}  %note\nC\n\\end{quote}")).toBe(
+      document("\\begin{quote}\n\\textbf{A }\\emph{\\textbf{B}}  %note\nC\n\\end{quote}"),
+    );
+    const widget = "\\newenvironment{widget}{\\begin{center}}{\\end{center}}";
+    expect(boldAB("\\begin{widget}\nA \\emph{B}  %note\nC\n\\end{widget}", widget)).toBe(
+      document("\\begin{widget}\n\\textbf{A }\\emph{\\textbf{B}}  %note\nC\n\\end{widget}", widget),
+    );
+  });
+
+  it("joins paragraphs by removing only the break between them", () => {
+    // The review's probe: untouched `A{}   line.` became `A line.`.
+    const join = (paragraphs: JSONContent[]) => [
+      { ...paragraphs[0]!, content: paragraphs.flatMap((node) => node.content ?? []) },
+    ];
+    expect(
+      edit(document("A{}   line.\n\nB."), (_, doc) => {
+        doc.content = join(doc.content!);
+      }),
+    ).toBe(document("A{}   line.B."));
+    expect(
+      edit(document("\\begin{quote}\nA{}   line.\n\nB.\n\\end{quote}"), (quote) => {
+        quote.content = join(quote.content!);
+      }),
+    ).toBe(document("\\begin{quote}\nA{}   line.B.\n\\end{quote}"));
+  });
+
+  it("keeps the untouched text around paragraphs pasted into a paragraph", () => {
+    expect(
+      edit(document("A{}   one \\textit{two} three."), (paragraph, doc) => {
+        const [head, italic, tail] = paragraph.content!;
+        doc.content = [
+          { type: "paragraph", content: [head!, { type: "text", text: "X" }] },
+          { type: "paragraph", content: [{ type: "text", text: "Y" }, italic!, tail!] },
+        ];
+      }),
+    ).toBe(document("A{}   one X\n\nY\\textit{two} three."));
+  });
+
+  it("refuses an edit it could save only by writing a block anew", () => {
+    // A heading made a paragraph through typing would lose its label.
+    expect(
+      edit(document("\\section{Alpha}\\label{sec:a}\n\nSee \\ref{sec:a}."), (heading, doc) => {
+        doc.content![0] = { type: "paragraph", content: heading.content! };
+      }),
+    ).toBeNull();
+    // A quote lifted through typing would move its comment.
+    expect(
+      edit(document("\\begin{quote}\nAlpha % note\nBeta\n\\end{quote}"), (quote, doc) => {
+        doc.content = quote.content!;
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("list items lifted to paragraphs", () => {
   /** Lifts every item of the first list to top-level paragraphs, as List > None does. */
   const lift = (body: string) =>
