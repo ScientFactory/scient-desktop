@@ -3924,8 +3924,10 @@ function LatexRichPreviewView({
       >
         <h2>
           {
-            // oxlint-disable-next-line t3code/no-untranslated-copy -- LaTeX's printed \\refname, which follows the document like the PDF
-            bibliographyPresentation?.title ?? "References"
+            // \refname in the document's language; Visual has no Hebrew \bibname.
+            bibliographyPresentation?.title === "Bibliography"
+              ? bibliographyPresentation.title
+              : languageLabels.references
           }
         </h2>
         {external && sourceMeta?.biblatex !== true && !bibliographyPresentation?.items && (

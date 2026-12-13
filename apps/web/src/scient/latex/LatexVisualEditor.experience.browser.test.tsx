@@ -378,3 +378,25 @@ it("draws a number range left to right in a Hebrew line, as the PDF prints it", 
   editor.view.dispatch(editor.state.tr.insertText("x", editor.state.selection.from - 2));
   expect(ranges()).toBe(2);
 });
+
+it.each([
+  ["", "References"],
+  [
+    "\\usepackage{polyglossia}\n\\setdefaultlanguage{hebrew}\n\\setotherlanguage{english}\n",
+    "מקורות",
+  ],
+])("the bibliography heading follows the document's language (%j)", async (preamble, heading) => {
+  await using stack = new AsyncDisposableStack();
+  const { container } = await mount(
+    stack,
+    doc(
+      "Text \\cite{a}.\n\n\\begin{thebibliography}{9}\n\\bibitem{a} A. Author. Title. 2020.\n\\end{thebibliography}",
+      preamble,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(container.querySelector(".scient-latex-bibliography-preview h2")?.textContent).toBe(
+      heading,
+    ),
+  );
+});
