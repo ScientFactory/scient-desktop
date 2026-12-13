@@ -45,6 +45,7 @@ import { HttpClient } from "effect/http";
 import * as yazl from "yazl";
 
 import * as ServerConfig from "../../config.ts";
+import { resolveAntigravityUserHome } from "../../provider/Drivers/AntigravitySkills.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { latestHistory } from "../storage/FolderHistory.ts";
 import {
@@ -239,6 +240,11 @@ const make = Effect.fn("PersonalSkills.make")(function* () {
   // Other agents' folders are found from the home folder and environment Scient started with.
   const home = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
+  // agy resolves its own home (USERPROFILE first on Windows, HOME elsewhere), so use the same rule.
+  const antigravityHome = NodePath.join(
+    resolveAntigravityUserHome(yield* HostProcess.Platform, env, home),
+    ".gemini",
+  );
   const analytics = Option.getOrUndefined(yield* Effect.serviceOption(AnalyticsService));
   const otherApps: ReadonlyArray<readonly [ImportableSkill["app"], string, string]> = [
     [
@@ -248,6 +254,9 @@ const make = Effect.fn("PersonalSkills.make")(function* () {
     ],
     ["codex", "Codex", NodePath.join(env.CODEX_HOME ?? NodePath.join(home, ".codex"), "skills")],
     ["cursor", "Cursor", NodePath.join(home, ".cursor", "skills")],
+    // agy's user skill folders, as `antigravityUserSkillDirectories` names them.
+    ["antigravity", "Antigravity", NodePath.join(antigravityHome, "config", "skills")],
+    ["antigravity", "Antigravity", NodePath.join(antigravityHome, "antigravity-cli", "skills")],
     ["agents", "Other agents", NodePath.join(home, ".agents", "skills")],
   ];
 
@@ -761,7 +770,12 @@ const make = Effect.fn("PersonalSkills.make")(function* () {
     const mine = new Set((yield* published).map((release) => release.name));
     return yield* Effect.promise(async () => {
       const found: ImportableSkill[] = [];
+      // A folder linked to another one already read lists its skills once.
+      const read = new Set<string>();
       for (const [app, appLabel, folder] of otherApps) {
+        const real = await NodeFSP.realpath(folder).catch(() => undefined);
+        if (real === undefined || read.has(real)) continue;
+        read.add(real);
         const entries = await NodeFSP.readdir(folder, { withFileTypes: true }).catch(() => []);
         for (const entry of entries) {
           if (!entry.isDirectory() || entry.name.startsWith(".")) continue;

@@ -1941,6 +1941,11 @@ support this operation; Claude workflow stopping remains separate. The native ad
 the owning session and sends Oh My Pi's `cancel_subagent` with the task's protocol ID, leaving
 the parent turn intact. Native lifecycle events own the resulting child state.
 
+Scient also reads the Antigravity CLI's MCP configuration in
+`apps/server/src/mcp/AgentMcpServers.ts` for explicit server import. Project
+lookup failure in `ProviderSessionManager` skips connector delivery because a
+project can exclude an otherwise shared account.
+
 Scient Extensions owns `apps/server/src/scient/extensions` and
 `apps/web/src/scient/extensions`. Connected services stay on the Scient server:
 agents reach them only through the per-connector proxy route
