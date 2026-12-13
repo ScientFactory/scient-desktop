@@ -1874,6 +1874,12 @@ function LatexInlineCommandView({
       return page === null ? null : String(page);
     },
   });
+  const referenceValue =
+    name === "pageref"
+      ? referencePage
+      : name === "subref"
+        ? equationReference?.panelNumber
+        : equationReference?.number;
   const footnoteNumber = useLatexReferenceState(name === "footnote" ? editor : null, (current) => {
     const position = getPos();
     return current && typeof position === "number"
@@ -2326,12 +2332,12 @@ function LatexInlineCommandView({
             <span>{argument.replace(/\\([%#&])/gu, "$1")}</span>
           ) : equationReference ? (
             <ScientTooltip content={gt`${{ target: referenceGoTo }} (${{ key: argument }})`}>
-              <span className="scient-latex-equation-reference">
-                {(name === "pageref"
-                  ? referencePage
-                  : name === "subref"
-                    ? equationReference.panelNumber
-                    : equationReference.number) == null
+              <span
+                className="scient-latex-equation-reference"
+                // hyperref links, and frames, only a reference that resolves.
+                data-resolved={referenceValue != null || undefined}
+              >
+                {referenceValue == null
                   ? `[${argument}]`
                   : name === "pageref"
                     ? referencePage
@@ -10455,6 +10461,7 @@ function LatexVisualEditorReady(
     "--scient-latex-url-color": documentLinks.url,
     "--scient-latex-link-frame": documentLinks.linkFrame,
     "--scient-latex-url-frame": documentLinks.urlFrame,
+    "--scient-latex-citation-frame": documentLinks.citationFrame,
     ...Object.fromEntries(
       Object.entries(latexVisualFontMetrics(layout.baseFontPt)).flatMap(
         ([name, [size, baseline]]) => [

@@ -151,3 +151,42 @@ describe("an address with a fragment or a percent escape", () => {
     expect(latest).not.toContain("\\url");
   });
 });
+
+describe("hyperref frames references and citations as in the PDF", () => {
+  const body =
+    "\\section{Intro}\\label{sec:intro}\n\nSee \\ref{sec:intro}, \\ref{missing} and \\cite{knuth}.\n\n\\begin{thebibliography}{9}\n\\bibitem{knuth} D. Knuth. The TeXbook.\n\\end{thebibliography}";
+  it.each([
+    ["", "rgb(255, 0, 0)", "rgb(0, 255, 0)"],
+    ["[draft]", null, null],
+    ["[colorlinks]", null, null],
+    ["[pdfborder = {0 0 0}]", null, null],
+  ])("with hyperref%s", async (options, linkFrame, citationFrame) => {
+    await using stack = new AsyncDisposableStack();
+    const { container } = await mount(stack, doc(body, `\\usepackage${options}{hyperref}\n`));
+    const reference = await vi.waitFor(() => {
+      const found = container.querySelector<HTMLElement>(
+        ".scient-latex-equation-reference[data-resolved]",
+      );
+      expect(found?.textContent).toBe("1");
+      return found!;
+    });
+    const citation = container.querySelector<HTMLElement>(
+      ".scient-latex-citation button[data-citation-target]",
+    )!;
+    expect(citation.textContent).toBe("1");
+    const frame = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      return style.outlineStyle === "solid" && style.outlineColor !== "rgba(0, 0, 0, 0)"
+        ? style.outlineColor
+        : null;
+    };
+    expect(frame(reference)).toBe(linkFrame);
+    expect(frame(citation)).toBe(citationFrame);
+    // An unresolved reference is no link in the PDF.
+    const missing = [
+      ...container.querySelectorAll<HTMLElement>(".scient-latex-visual-command *"),
+    ].filter((element) => element.textContent === "[missing]");
+    expect(missing.length).toBeGreaterThan(0);
+    for (const element of missing) expect(frame(element)).toBe(null);
+  });
+});

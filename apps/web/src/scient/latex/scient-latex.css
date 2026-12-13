@@ -1813,6 +1813,14 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   outline: 1px solid var(--scient-latex-url-frame, transparent);
   outline-offset: 1px;
 }
+.scient-latex-equation-reference[data-resolved] {
+  outline: 1px solid var(--scient-latex-link-frame, transparent);
+  outline-offset: 1px;
+}
+.scient-latex-citation button[data-citation-target] {
+  outline: 1px solid var(--scient-latex-citation-frame, transparent);
+  outline-offset: 1px;
+}
 .scient-latex-visual-command[data-anchor] > button {
   color: inherit;
 }
