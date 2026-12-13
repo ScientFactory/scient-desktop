@@ -598,12 +598,12 @@ const LatexSourceAttributes = Extension.create({
             renderHTML: (attributes: Record<string, unknown>) =>
               latexExamListAttributes(attributes.latexExamList),
           },
-          // Numbers a counter command makes unknown are left out.
+          // Numbers that are not proved (an unread counter value, a resumed list) are left out.
           latexListNumbers: {
             default: null,
             renderHTML: (attributes: Record<string, unknown>) =>
-              attributes.latexListNumbers === "unknown"
-                ? { "data-latex-list-numbers": "unknown" }
+              typeof attributes.latexListNumbers === "string"
+                ? { "data-latex-list-numbers": attributes.latexListNumbers }
                 : {},
           },
         },

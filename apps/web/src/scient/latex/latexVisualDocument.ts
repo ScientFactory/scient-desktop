@@ -2284,8 +2284,13 @@ function parseList(
       ...(options.start !== 1 ? { start: options.start } : {}),
       ...(optionRange ? { latexListOptions: optionRange.source } : {}),
       ...(withoutVisualComments(lead).trim() ? { latexListLead: lead } : {}),
-      // A counter value Visual cannot read leaves the list's numbers out.
-      ...(numbersKnown ? {} : { latexListNumbers: "unknown" }),
+      // A counter value Visual cannot read leaves the list's numbers out, and so does resuming a
+      // list Visual does not read here: its start is not proved.
+      ...(!numbersKnown
+        ? { latexListNumbers: "unknown" }
+        : options.resume
+          ? { latexListNumbers: "resumed" }
+          : {}),
       ...(exam ? { latexExamList: setup.exam!.lists[exam.kind] } : {}),
     },
     content: items,

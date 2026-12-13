@@ -177,6 +177,18 @@ describe("counter commands in numbered lists", () => {
     expect(steps(outer)).toEqual([null, null, "counter-set: list-item 5"]);
   });
 
+  it("draws no numbers for a resumed list, whose start it cannot prove", () => {
+    const source = article(
+      "\\begin{enumerate}[start=4]\n\\item Alpha\\setcounter{enumi}{7}\n\\item Beta\n\\end{enumerate}\n\nText.\n\n\\begin{enumerate}[resume]\n\\item Gamma\n\\end{enumerate}",
+    );
+    const lists = projectLatexVisualDocument(source).content.content!.filter(
+      (node) => node.type === "orderedList",
+    );
+    expect(lists.map((list) => list.attrs?.latexListNumbers ?? null)).toEqual([null, "resumed"]);
+    expect(steps(lists[0]!)).toEqual([null, "counter-set: list-item 8"]);
+    expectNarrow(source, "Gamma", "Gamma ray");
+  });
+
   it("starts after enumitem's start option when setup sets the counter", () => {
     const source = article(
       "\\begin{enumerate}[start=3]\n\\setcounter{enumi}{3}\n\\item B\n\\end{enumerate}",

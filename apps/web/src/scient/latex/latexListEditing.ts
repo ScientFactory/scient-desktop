@@ -6,7 +6,7 @@ import { projectLatexVisualDocument, serializeLatexVisualBlock } from "./latexVi
 export type LatexListType = "bulletList" | "orderedList" | "description";
 
 function hasCounterSteps(node: ProseMirrorNode): boolean {
-  if (node.attrs.latexListNumbers) return true;
+  if (node.attrs.latexListNumbers === "unknown") return true;
   for (let index = 0; index < node.childCount; index++)
     if (node.child(index).attrs.latexCounterStep) return true;
   return false;
