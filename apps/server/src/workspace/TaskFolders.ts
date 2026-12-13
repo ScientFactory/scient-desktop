@@ -20,7 +20,10 @@ import {
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
-import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
+import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
+// SCIENT-FORK:START — worktree containment keeps a POSIX name's edge whitespace.
+import { isSameOrInsideWorktreePath } from "@t3tools/shared/scientWorktreePath";
+// SCIENT-FORK:END
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -387,11 +390,13 @@ export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadId
   return bindings
     .filter(
       (binding) =>
-        isSameOrInsideProjectPath(worktreePath, binding.worktreePath) ||
-        isSameOrInsideProjectPath(
+        // SCIENT-FORK:START — `feature /nested` lies inside `feature `; `feature` does not.
+        isSameOrInsideWorktreePath(worktreePath, binding.worktreePath) ||
+        isSameOrInsideWorktreePath(
           worktreeRealPath,
           realPaths.get(binding.worktreePath) ?? binding.worktreePath,
         ),
+      // SCIENT-FORK:END
     )
     .map((binding) => binding.threadId);
 });
@@ -1881,8 +1886,11 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(fail("remove", "Could not check which projects use the worktree")));
     for (const project of shells) {
       const projectPaths = yield* withRealPath(path.resolve(project.workspaceRoot));
-      const inside = removedPaths.some((removedPath) =>
-        projectPaths.some((projectPath) => isSameOrInsideProjectPath(removedPath, projectPath)),
+      const inside = removedPaths.some(
+        (removedPath) =>
+          // SCIENT-FORK:START — the same literal containment for projects inside the worktree.
+          projectPaths.some((projectPath) => isSameOrInsideWorktreePath(removedPath, projectPath)),
+        // SCIENT-FORK:END
       );
       if (inside) {
         return yield* new TaskFolderError({

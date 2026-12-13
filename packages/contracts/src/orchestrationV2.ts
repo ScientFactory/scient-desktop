@@ -47,6 +47,7 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
+  NonBlankString,
   TrimmedNonEmptyString,
   TurnItemId,
   ThreadSectionId,
@@ -646,7 +647,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
-  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  worktreePath: Schema.NullOr(NonBlankString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -951,29 +952,38 @@ export const OrchestrationV2RunBackgroundWorkCancelled = Schema.Struct({
 export type OrchestrationV2RunBackgroundWorkCancelled =
   typeof OrchestrationV2RunBackgroundWorkCancelled.Type;
 
-export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
+const WorktreeLaunchStrategy = Schema.Struct({
+  type: Schema.Literal("worktree"),
+  baseRef: GitRefName,
+  branch: Schema.optional(GitRefName),
+  startFromOrigin: Schema.optional(Schema.Boolean),
+  // SCIENT-FORK:START — keep edge whitespace: tracked folders `feature ` and `feature` differ.
+  repositories: Schema.optional(
+    Schema.Array(Schema.Struct({ path: NonBlankString }))
+      .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
+      .annotate({
+        description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
+      }),
+  ),
+  // SCIENT-FORK:END
+});
+
+const ExistingWorkspaceLaunchStrategies = [
   Schema.Struct({
     type: Schema.Literal("root"),
     branch: Schema.optional(GitRefName),
   }),
   Schema.Struct({
     type: Schema.Literal("existing_worktree"),
-    worktreePath: TrimmedNonEmptyString,
+    // SCIENT-FORK:START — an existing worktree as written; `/repo/feature ` is not `/repo/feature`.
+    worktreePath: NonBlankString,
+    // SCIENT-FORK:END
     branch: Schema.optional(GitRefName),
   }),
-  Schema.Struct({
-    type: Schema.Literal("worktree"),
-    baseRef: GitRefName,
-    branch: Schema.optional(GitRefName),
-    startFromOrigin: Schema.optional(Schema.Boolean),
-    repositories: Schema.optional(
-      Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
-        .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
-        .annotate({
-          description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
-        }),
-    ),
-  }),
+] as const;
+export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
+  ...ExistingWorkspaceLaunchStrategies,
+  WorktreeLaunchStrategy,
 ]);
 export type OrchestrationV2ThreadLaunchWorkspaceStrategy =
   typeof OrchestrationV2ThreadLaunchWorkspaceStrategy.Type;
@@ -1288,7 +1298,10 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
   kind: Schema.Literals(["root_run", "subagent", "tool", "provider_thread", "manual"]),
   ordinalWithinParent: NonNegativeInt,
   advancesAppRunCount: Schema.Boolean,
-  cwd: TrimmedNonEmptyString,
+  // SCIENT-FORK:START — a workspace-bound root hashes this folder into its id; a worktree can end
+  // in whitespace, so decoding must not trim it.
+  cwd: NonBlankString,
+  // SCIENT-FORK:END
   /** Repository scopes: the folder's display name. */
   label: Schema.optionalKey(TrimmedNonEmptyString),
   /**
@@ -2856,7 +2869,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
-  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  worktreePath: Schema.NullOr(NonBlankString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -3720,7 +3733,9 @@ export const OrchestrationV2Command = Schema.Union([
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     branch: Schema.NullOr(GitRefName),
-    worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    // SCIENT-FORK:START — the worktree as written, as the thread stores it.
+    worktreePath: Schema.NullOr(NonBlankString),
+    // SCIENT-FORK:END
     toolOverrides: Schema.optional(ThreadToolOverrides),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
@@ -3908,8 +3923,10 @@ export const OrchestrationV2Command = Schema.Union([
     title: Schema.optional(TrimmedNonEmptyString),
     regenerateTitle: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.NullOr(GitRefName)),
-    worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-    expectedWorktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    // SCIENT-FORK:START — the worktree as written, as the thread stores it.
+    worktreePath: Schema.optional(Schema.NullOr(NonBlankString)),
+    expectedWorktreePath: Schema.optional(Schema.NullOr(NonBlankString)),
+    // SCIENT-FORK:END
     expectedBranch: Schema.optional(Schema.NullOr(GitRefName)),
     /** A message queued in the same commit, so a workspace change cannot settle the thread first. */
     continuation: Schema.optional(Schema.Struct({ messageId: MessageId, text: Schema.String })),
@@ -3993,7 +4010,9 @@ export const OrchestrationV2Command = Schema.Union([
     expected: Schema.Struct({
       workspaceRoot: TrimmedNonEmptyString,
       branch: Schema.NullOr(GitRefName),
-      worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+      // SCIENT-FORK:START — the worktree as written, as the thread stores it.
+      worktreePath: Schema.NullOr(NonBlankString),
+      // SCIENT-FORK:END
       linkedPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
       branchPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
     }),
@@ -4744,7 +4763,14 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
-  workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  workspaceStrategy: Schema.Union([
+    ...ExistingWorkspaceLaunchStrategies,
+    WorktreeLaunchStrategy.mapFields((fields) => ({
+      ...fields,
+      baseRef: Schema.optionalKey(GitRefName),
+      plainProjectBaseRef: Schema.optionalKey(GitRefName),
+    })),
+  ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
   initialMessage: Schema.optional(
@@ -4880,7 +4906,9 @@ export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
 export type OrchestrationV2ThreadLinkMetadata = typeof OrchestrationV2ThreadLinkMetadata.Type;
 
 export const OrchestrationV2GetWorktreeThreadIdsInput = Schema.Struct({
-  worktreePath: TrimmedNonEmptyString,
+  // SCIENT-FORK:START — the worktree as written; `/repo/feature ` is not `/repo/feature`.
+  worktreePath: NonBlankString,
+  // SCIENT-FORK:END
 });
 export type OrchestrationV2GetWorktreeThreadIdsInput =
   typeof OrchestrationV2GetWorktreeThreadIdsInput.Type;

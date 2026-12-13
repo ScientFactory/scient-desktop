@@ -150,7 +150,9 @@ function MenuSearchInput({
         )}
         <Input
           {...props}
+          // SCIENT-FORK:START — the text starts past the icon on the inline-start side.
           className="rounded-none bg-transparent text-sm [&_input]:h-6.5 [&_input]:ps-5 [&_input]:font-sans [&_input]:leading-6.5"
+          // SCIENT-FORK:END
           size="sm"
           unstyled
           onKeyDown={(event) => {

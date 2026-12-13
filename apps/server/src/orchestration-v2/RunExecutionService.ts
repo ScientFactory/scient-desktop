@@ -1252,6 +1252,15 @@ export const layer: Layer.Layer<
                   pendingStartOwner: { ...input.pendingStartOwner, effects: [] },
                 }),
             effects: finalization.effects,
+            // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
+            ...(persistedStatus === "failed"
+              ? {
+                  cancelUnsettledEffects: {
+                    effectTypes: ["provider-turn.steer"],
+                    reason: `Run ${input.run.id} failed during steer delivery.`,
+                  },
+                }
+              : {}),
             keepStoredContextUsage: true,
           });
           if (!result.committed) {

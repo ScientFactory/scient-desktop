@@ -215,6 +215,7 @@ import {
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
   isScratchProject,
+  isUnrepresentablePickedProjectPath,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
@@ -2470,6 +2471,8 @@ function OpenCommandPaletteDialog(props: {
       readonly currentProjectCwd: string | null;
       readonly prepared: PreparedConnection | null;
       readonly analyticsMethod: "picker" | "drag-drop" | "recent" | "unknown";
+      /** A native or WSL picker returned this physical folder instead of typed text. */
+      readonly pathSource?: "typed" | "picked";
     },
     navigationIntent: NewThreadNavigationIntent,
     handoff: () => void,
@@ -2711,6 +2714,24 @@ function OpenCommandPaletteDialog(props: {
     input: Parameters<typeof performProjectOpening>[0],
     closeProjectView = captureProjectViewClose(),
   ) => {
+    // The trimmed path would name the folder's sibling and open or create the wrong project.
+    if (
+      input.pathSource === "picked" &&
+      isUnrepresentablePickedProjectPath(input.rawCwd, input.platform)
+    ) {
+      // SCIENT-FORK:START
+      recordScientProjectAddFailed(input.environmentId, "validation");
+      // SCIENT-FORK:END
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to add project`,
+          description: gt`This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.`,
+        }),
+      );
+      return;
+    }
+
     await runProjectOpening(
       JSON.stringify([
         input.environmentId,
@@ -2750,6 +2771,7 @@ function OpenCommandPaletteDialog(props: {
     rawCwd: string,
     analyticsMethod: "picker" | "drag-drop" | "recent" | "unknown" = "picker",
     closeProjectView?: () => void,
+    pathSource: "typed" | "picked" = "typed",
   ) => {
     if (!browseEnvironmentId) return;
     if (workspaceFolder !== null) {
@@ -2809,6 +2831,7 @@ function OpenCommandPaletteDialog(props: {
         currentProjectCwd: currentProjectCwdForBrowse,
         prepared: Option.getOrNull(browsePreparedConnection),
         analyticsMethod,
+        pathSource,
       },
       closeProjectView,
     );
@@ -3808,6 +3831,7 @@ function OpenCommandPaletteDialog(props: {
               ? Option.getOrNull(browsePreparedConnection)
               : null,
           analyticsMethod: "picker",
+          pathSource: "picked",
         },
         closeProjectView,
       );
@@ -3823,7 +3847,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    await handleAddProject(pickedPath, "picker", closeProjectView);
+    await handleAddProject(pickedPath, "picker", closeProjectView, "picked");
   };
 
   const submitButtonId = useId();

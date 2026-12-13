@@ -14447,5 +14447,14 @@
   "1d712cbfb1c36bc6": "Group name",
   "2cec26b48868bb17": "Create",
   "24f4b84c739c460f": ["Ungroup ", ["name"], "?"],
-  "3399ff8d8652ca56": "Threads stay in their current lists."
+  "3399ff8d8652ca56": "Threads stay in their current lists.",
+  "d168aa43f84324d6": "Check project and base branch",
+  "dea49c81fa97b424": "Labs features are not stable",
+  "1e238b283c385d38": "Turn on only what you want to try. You can turn any of them off here later.",
+  "2d4a87c5a5983b82": "I understand",
+  "73620f3c287e81a6": "Still being built",
+  "0c4be7438a3bdded": "Features here can change or go away in any update.",
+  "7d2f836f6eff012a": "Things can break",
+  "a5c40a364c408a84": "Some act on your threads and machines, so expect rough edges.",
+  "d0a912f64f4ba86f": "You stay in control"
 }

@@ -48,18 +48,21 @@ const runServerCommand = Effect.fnUntraced(function* (
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
+  if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
+    return yield* new CliError.UserError({
+      // SCIENT-FORK:START — Scient product name.
+      cause:
+        "Project paths cannot end in whitespace. Rename the folder or start Scient from another directory.",
+      // SCIENT-FORK:END
+    });
+  }
   const run = Effect.raceFirst(
-    runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
-    awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
-  ).pipe(
-    // Settings' Reclaim stops the server; repair once the database is closed, before the restart.
-    Effect.ensuring(
-      // SCIENT-FORK:START — the repair holds server ownership until it finishes.
-      DatabaseMaintenance.runRequestedReclaim(config.dbPath, config.serverRuntimeStatePath).pipe(
-        // SCIENT-FORK:END
-        Effect.provide(DatabaseMaintenance.layer),
-      ),
+    DatabaseMaintenance.withReclaimOnExit(
+      config,
+      runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
     ),
+    awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
   );
   if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
   return yield* stopOnLauncherLoss(run).pipe(
