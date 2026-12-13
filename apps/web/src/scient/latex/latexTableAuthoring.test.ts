@@ -1163,6 +1163,14 @@ describe("numbers in an S column", () => {
       source.replace("{lS[table-format=1.1]}A", "{lS[table-format=1.1]}3.0.1"),
     );
   });
+  it("refuses an invalid number in a column the document defines as S", () => {
+    const defined = document(
+      r`\begin{tabular}{lQ}A&3.0\\\end{tabular}`,
+      "\\usepackage{siunitx,array}\n\\newcolumntype{Q}{S}",
+    );
+    expect(set(defined, "3.0.1")).toBeNull();
+    expect(set(defined, "3.1")).toBe(defined.replace("&3.0", "&3.1"));
+  });
   it("keeps grouped text grouped", () => {
     const grouped = document(r`\begin{tabular}{lS}A&{Header}\\\end{tabular}`, siunitx);
     const result = set(grouped, open(grouped).table.attrs!.rows[0][1].replace("Header", "Head"));

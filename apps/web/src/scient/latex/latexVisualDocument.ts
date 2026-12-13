@@ -3328,11 +3328,6 @@ function numericCellRefuses(
   return number.trim() !== "" && !SIUNITX_CELL.test(number);
 }
 
-function tableColumnKinds(raw: string): string[] | undefined {
-  const body = tabularBody(raw);
-  return body ? latexTableColumns(body.columnSpec)?.map((column) => column.kind) : undefined;
-}
-
 /**
  * A cell edit keeps the source spelling of the text it leaves unchanged.
  * Null when the cell has source but no exact patch exists: refuse the edit.
@@ -4000,6 +3995,11 @@ function parseTablePreview(
               : {}),
             tableLayout: spanned?.layout ?? null,
             lockedCells: spanned?.locked ?? null,
+            // Read with the document's column types: a defined S column checks numbers too.
+            columnKinds:
+              latexTableColumns(body.columnSpec, setup.tableColumnTypes)?.map(
+                (column) => column.kind,
+              ) ?? null,
             originalCells: parsedRows.map((row) => row.sources),
             originalHasHeader: hasHeader,
             captionRange: captionCell
@@ -8278,7 +8278,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         if (JSON.stringify(node.attrs[key]) !== JSON.stringify(value)) return null;
       const patches = tableMetadataPatches(node, meta.virtualRaw);
       if (patches === null) return null;
-      const columnKinds = tableColumnKinds(meta.virtualRaw);
+      const columnKinds = sourceMeta.columnKinds ?? undefined;
       for (const [rowIndex, row] of rows.entries()) {
         if (row.length !== ranges[rowIndex]?.length) return null;
         for (const [cellIndex, value] of row.entries()) {
@@ -8408,7 +8408,7 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
       return null;
     const replacements = tableMetadataPatches(node, raw);
     if (replacements === null) return null;
-    const columnKinds = tableColumnKinds(raw);
+    const columnKinds = sourceMeta.columnKinds ?? undefined;
     for (const [rowIndex, row] of rows.slice(0, ranges.length).entries()) {
       const rowRanges = ranges[rowIndex];
       if (!Array.isArray(row) || !Array.isArray(rowRanges) || row.length !== rowRanges.length)
