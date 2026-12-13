@@ -1623,30 +1623,40 @@ Document > Title & authors focuses them if a title block exists; otherwise Add a
 title explicitly creates/restores the standard block without clearing effective
 metadata. Editing metadata does not itself insert a title block, and there is no
 paragraph-to-title command. Clearing author/date can hide the corresponding
-field. Default/today date presentation intentionally uses the current date; it
-is not evidence of an unwanted source mutation. Custom title formatting/pages
-remain Source-owned. `latexTitleDeclarationList` collects every title-block
-declaration before `\maketitle`; the setup preamble's copy of a root's own
-declarations is matched against the document and counted once, and unless
-authblk or an AMS, Elsevier or REVTeX class adds authors a later declaration
-replaces an earlier one of the same name. Adding a title creates only missing
+field. Nothing undeclared is drawn: no date without `\date`, and `\date{\today}`
+is a locked entry. Custom title formatting/pages remain Source-owned.
+`latexTitleDeclarationList` collects every title-block declaration before
+`\maketitle`; the setup preamble's copy of a root's own declarations is matched
+against the document and counted once, and every repeated declaration is kept.
+`frontMatterDeclarations` gives a declaration the fragment does not own (an
+Elsevier `frontmatter` read with the preamble) index -1, and it is locked.
+Adding a title creates only missing
 declarations, read with the same parser, and is refused when one exists that it
 cannot read. With several author-block declarations (authblk `\author[1]`,
 `\affil`, `\institute`, `\email`, `\orcid`, `\address`, `\affiliation`, REVTeX,
 Elsevier, acmart and LNCS forms) the title node carries `frontMatter`: one entry
-per declaration with its index among the document's own declarations. One
-changed entry patches only that declaration's argument, after its name is checked
-against `latexTitleDeclarationList(source).all[index]`; entries that hold
-commands are display-only (`latexFrontMatterText`: names, `\and`, `\\`, `\thanks`,
-superscript marks, logos by name, no lengths or image arguments) and refuse
-edits. Elsevier named labels print as letters in affiliation order.
-`anchorTitleBlock` moves the title node to the first declaration when one
-`\maketitle` (or an Elsevier `frontmatter`) follows, so a journal title block
-appears where it is declared. Running heads, `\preprint`, `\received` and
+per declaration, in source order, with its index among the document's own
+declarations and its argument as `pieces` (`latexFieldPieces.ts`). Each literal
+run of text is an editable piece; commands, class marks, `\and`, `\sep`, comments
+and optional arguments are locked pieces that show their source (logos by name,
+`\textsuperscript` and `\inst` as superscripts), and a wrapper such as
+`\institution{…}` or Elsevier's `city={…}` locks only its name and braces. A
+command in the document's own-names set is shown as source. A command with no
+text argument is a switch shown as a locked piece. `latexFieldPiecesEdit` accepts
+one changed editable piece and patches only its range, after the entry's name is
+checked against `latexTitleDeclarationList(source).all[index]`. A title that is
+not one plain piece carries `titlePieces` the same way. The scalar author and
+date fields remain for a plain block of at most one own author and date, so the
+add-author and add-date flows keep working. Elsevier named labels print as letters
+in affiliation order. `latexFrontMatterRegion` walks back from `\maketitle` over
+document commands and abstracts for every class, and `anchorTitleBlock` moves the
+title node to the start of that run (or into an Elsevier `frontmatter`), so a
+journal title block appears where it is declared and each block in the run keeps
+its own place and source. Running heads, `\preprint`, `\received` and
 `CCSXML` are small locked pieces. `\keywords`, `keyword`/`keywords`/`IEEEkeywords`
-environments and `\ccsdesc` are labelled lines; a plain list is editable and
-patched by `latexKeywordsSource`. Journal classes that print no date hide it
-unless `\date` is declared. Those commands inside `document` are hidden
+environments and `\ccsdesc` are labelled lines; a plain list is patched by
+`latexKeywordsSource` and any other list by its pieces
+(`latexKeywordPiecesSource`). Those commands inside `document` are hidden
 document-command blocks. `\title[Short]{Long}` patches only the long title, and
 `\abstract{…}` is read like the `abstract` environment.
 

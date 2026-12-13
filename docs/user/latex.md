@@ -332,30 +332,32 @@ a title block is never added silently. There is no separate title footer.
 Standard `\title`, `\author` and `\date` metadata appears at `\maketitle`.
 Edit it directly on paper; fields grow with their text. Editing one line of a
 title with a line break changes only that line. Clear the author field
-to remove its text. The date can be automatic, custom or hidden. Typing in an
-automatic date makes it custom; an omitted declaration follows LaTeX's current-date
-default, and `\date{}` hides it. Placeholders appear only while the block is active.
-Standard report metadata declared inside `document` is also supported.
+to remove its text. A date appears only when the document declares one: `\date{}`
+hides it and `\date{\today}` is shown as written. Placeholders appear only while
+the block is active. Standard report metadata declared inside `document` is also
+supported.
 
-Author blocks from journal and conference classes appear at `\maketitle` roughly
-as printed: several authors with `\and` or the authblk package (`\author[1]`,
-`\affil[1]`), line breaks, `\thanks` and superscript affiliation marks, IEEE
-author blocks, and `\institute`, `\email`, `\orcid`, `\address` and
-`\affiliation`. As in the PDF, a later `\author` replaces an earlier one unless
-the class or authblk adds authors, repeated authors stay, and commented text is
-not shown. Each author, affiliation, address or note is its own line on paper;
-typing in a plain line changes only that declaration's text. Lines and titles
-with math, formatting or several declarations' parts are shown as text (maths
-symbols such as α as characters), logos by name, and edited in Source. A title
-with a short version (`\title[Short]{Long}`) edits its long title.
+Author blocks from journal and conference classes appear in the order they are
+declared. Every `\author`, affiliation, address, email or note is its own line,
+including repeated and empty ones; authblk labels (`\author[1]`, `\affil[1]`)
+show as superscripts and commented text is not shown. In a line or a title, the
+text is editable and everything else is shown as written and locked: commands
+such as `\thanks{…}` or `\inst{1}`, maths, formatting, separators such as `\and`
+and optional arguments. So the names in `\author{Ann\inst{1} \and Bo\inst{2}}`,
+an acmart `\institution{…}` or an Elsevier city can be edited, and typing changes
+only the text typed in. A command with no text, such as `\noaffiliation`, is
+shown as written. A value declared before an Elsevier `frontmatter` environment
+is shown locked. A title with a short version (`\title[Short]{Long}`) edits its
+long title.
 
 REVTeX, Elsevier (`frontmatter`), acmart and LNCS title blocks appear where they
 are declared, with `\subtitle`, Elsevier's lettered affiliation marks and acmart's
 address parts. `\keywords` and the `keyword` and `IEEEkeywords` environments show
-a labelled keyword line, editable when plain; acmart's CCS concepts show under
+a labelled keyword line with each keyword editable; acmart's CCS concepts show under
 their heading and are locked. Running heads, `\preprint` and `\received` show as
-small locked pieces. Journal classes that print no date show none unless `\date`
-is given. **Add a title** adds
+small locked pieces. An abstract, figure or `\pacs` line between the title
+declarations and `\maketitle` stays where it is, and the abstract stays editable.
+**Add a title** adds
 only the declarations that are missing and leaves existing ones as written.
 
 Abstracts support ordinary paragraphs and inline or display math, written as
