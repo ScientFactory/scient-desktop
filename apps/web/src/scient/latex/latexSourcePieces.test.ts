@@ -238,6 +238,34 @@ See \cref{sec:a} and \todo{x}.`);
     expect(applyLatexVisualDocumentChange(original, projection, content)).toBeNull();
   });
 
+  it("gives a moved note the same answer in both directions", () => {
+    const retype = (body: string, texts: readonly string[]) => {
+      const original = document(body);
+      const projection = projectLatexVisualDocument(original);
+      const content = structuredClone(projection.content);
+      let at = 0;
+      for (const node of content.content![0]!.content!)
+        if (node.type === "text") node.text = texts[at++]!;
+      return applyLatexVisualDocumentChange(original, projection, content)?.source ?? null;
+    };
+    // The review's probe: the mark moved before the period, but not back.
+    for (const note of [
+      String.raw`\footnotemark[3]`,
+      String.raw`\marginpar{R}`,
+      String.raw`\footnotetext[3]{N}`,
+    ]) {
+      expect(retype(`One.${note} Two.`, ["One", ". Two."]), note).toBe(
+        document(`One${note}. Two.`),
+      );
+      expect(retype(`One${note}. Two.`, ["One.", " Two."]), note).toBe(
+        document(`One.${note} Two.`),
+      );
+      // Past more text than itself, a note would be retyped elsewhere: refused both ways.
+      expect(retype(`One${note} two. Three.`, ["One two.", " Three."]), note).toBeNull();
+      expect(retype(`One two.${note} Three.`, ["One", " two. Three."]), note).toBeNull();
+    }
+  });
+
   it("never takes the second slash of a line break for a piece", () => {
     // The review's probe: \\data is a line break, then text; it is no copy of \data.
     const original = document(

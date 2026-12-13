@@ -12721,7 +12721,14 @@ function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONC
     if (i < was.length && j < now.length && was[i] === now[j]) {
       i++;
       j++;
-    } else if (j >= now.length || (i < was.length && lengths[i + 1]![j]! >= lengths[i]![j + 1]!)) {
+    } else if (
+      j >= now.length ||
+      (i < was.length &&
+        (lengths[i + 1]![j]! > lengths[i]![j + 1]! ||
+          // Of two equal alignments, the one that keeps a held unit: a move reads the same both ways.
+          (lengths[i + 1]![j]! === lengths[i]![j + 1]! &&
+            (held(changedAfter[j]!) || !held(changedBefore[i]!)))))
+    ) {
       if (held(changedBefore[i++]!)) return false;
     } else if (held(changedAfter[j++]!)) return false;
   }
