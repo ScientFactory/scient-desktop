@@ -119,6 +119,7 @@ import {
 import { latexHeadingSource, patchLatexHeadingSource } from "./latexHeadingSource";
 import { latexNoteSource } from "./latexNoteSource";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
+import { latexRepeatsLabel } from "./latexLabelKeys";
 import {
   latexAffiliationParts,
   latexDisplayWithoutComments,
@@ -13458,10 +13459,11 @@ export function applyLatexVisualDocumentChange(
                 )
               : change.edit.patches;
           if (!keepsLockedSpans(spans, patches, source, change.source, true)) return null;
-          // A referenced label that stays keeps what numbers it.
+          // A referenced label that stays keeps what numbers it, and no key is defined twice.
           if (
             change.edit.source === source &&
-            latexMovesReferencedLabel(source, change.source, patches)
+            (latexMovesReferencedLabel(source, change.source, patches) ||
+              latexRepeatsLabel(source, change.source))
           )
             return null;
           return patches === change.edit.patches

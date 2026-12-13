@@ -247,6 +247,57 @@ it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async
   }
 });
 
+it("never writes a label key twice, and numbers no reference to a repeated key", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const pasteLatex = (editor: Editor, text: string) => {
+    editor.commands.setTextSelection(after(editor, "Next."));
+    const transfer = new DataTransfer();
+    transfer.setData("application/x-latex", text);
+    transfer.setData("text/plain", text);
+    clipboard(editor, "paste", transfer);
+  };
+  // The review's probes: whatever owns either label, and with or without a reference yet.
+  for (const [body, packages] of [
+    ["\\section{First}\\label{s}\n\n\\section{Second}\nNext.", undefined],
+    ["\\begin{tcolorbox}\\label{s}Box\\end{tcolorbox}\n\nSee \\ref{s}. Next.", "tcolorbox"],
+  ] as const) {
+    for (const pasted of [
+      String.raw`\marginpar{\label{s}} See \ref{s}.`,
+      String.raw`\label{s} See.`,
+    ]) {
+      const editor = await mount(_fixture, body, false, packages);
+      const original = source;
+      pasteLatex(editor, pasted);
+      await expect
+        .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
+        .toBeVisible();
+      expect(source).toBe(original);
+      expect(edits).toBe(0);
+      await _cleanupFixture0(_fixture);
+    }
+  }
+  // A new key pastes as before.
+  let editor = await mount(_fixture, "\\section{First}\\label{s}\n\nNext.");
+  pasteLatex(editor, String.raw`\label{t}`);
+  await expect.poll(() => source).toBe(document("\\section{First}\\label{s}\n\nNext.\\label{t}"));
+  await _cleanupFixture0(_fixture);
+  // A reference to a key defined twice shows no number, whatever owns the second label.
+  for (const [second, shown] of [
+    ["", "See 1."],
+    ["\\marginpar{\\label{s}}", "See [s]."],
+  ] as const) {
+    editor = await mount(_fixture, `\\section{First}\\label{s}\n\nSee \\ref{s}.${second}`);
+    await expect
+      .poll(() => editor.view.dom.querySelector("p")?.textContent?.slice(0, shown.length), {
+        timeout: 10000,
+      })
+      .toBe(shown);
+    await _cleanupFixture0(_fixture);
+  }
+});
+
 it("preserves existing formula and table copy events", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));

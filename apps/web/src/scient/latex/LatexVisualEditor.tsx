@@ -452,6 +452,7 @@ import { latexPastedTableSlice } from "./latexPastedTables";
 import { latexRecoveryEdit } from "./latexRecoveryEdit";
 import { latexContinuedNumbering, latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { latexMovesReferencedLabel } from "./latexLabelOwners";
+import { latexRepeatsLabel } from "./latexLabelKeys";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
 import { bibliographyPaths, withoutComments } from "./latexAuthoringModel";
@@ -9460,8 +9461,11 @@ function LatexVisualEditorReady(
     }
     if (!edit.patches.length && !edit.root?.patches.length) return true;
     const source = applyDocumentSourcePatches(edit.source, edit.patches);
-    // A referenced label that stays keeps what numbers it, whatever wrote the edit.
-    if (latexMovesReferencedLabel(edit.source, source, edit.patches)) {
+    // A referenced label that stays keeps what numbers it, and no key is defined twice.
+    if (
+      latexMovesReferencedLabel(edit.source, source, edit.patches) ||
+      latexRepeatsLabel(edit.source, source)
+    ) {
       if (!quiet) setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
       return false;
     }
