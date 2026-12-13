@@ -181,6 +181,26 @@ describe("providerConnectionPresentation", () => {
     expect(isProviderAccountConnected(repairing)).toBe(true);
     expect(isProviderAccountPresentedAsConnected(repairing)).toBe(true);
 
+    // A change that waits for running work has touched nothing yet.
+    const waiting: ServerProvider = {
+      ...repairing,
+      connection: {
+        ...repairing.connection!,
+        runtime: {
+          ...repairing.connection!.runtime!,
+          operation: {
+            ...repairing.connection!.runtime!.operation!,
+            action: "update",
+            status: "activating",
+            waitingForIdle: true,
+          },
+        },
+      },
+    };
+    expect(providerConnectionPresentation(waiting).kind).toBe("connected");
+    expect(hasActiveProviderRuntimeOperation(waiting)).toBe(false);
+    expect(isProviderAccountPresentedAsConnected(waiting)).toBe(true);
+
     const missingRuntime = {
       ...repairing,
       installed: false,
