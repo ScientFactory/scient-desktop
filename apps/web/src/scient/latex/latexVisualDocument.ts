@@ -124,6 +124,7 @@ import {
   latexMathGlyphs,
 } from "./latexFrontMatter";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import { latexExamBodySettings } from "./latexExamBody";
 import {
   latexExamCommandSignature,
   latexExamItemCommand,
@@ -7834,6 +7835,8 @@ function projectWithSetup(
     flush();
     blocks.splice(0, blocks.length, ...composed);
   }
+  if (depth === 0 && setup.exam)
+    blocks.splice(0, blocks.length, ...latexExamBodySettings(blocks, setup.exam));
   return {
     source,
     setup,
@@ -10251,12 +10254,20 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
               : // An item's own marker is content; its source offsets are not.
                 node.type === "listItem" && key === "sourceMeta"
                 ? ((value as { itemLabel?: unknown } | null)?.itemLabel ?? null)
-                : node.type === "latexInlineCommand" &&
-                    node.attrs?.name === "footnote" &&
-                    key === "argument"
-                  ? // The note's field and its source spell the same text differently (– and --).
-                    (latexTableInlineContent(String(value ?? "")) ?? value)
-                  : value,
+                : // What answer and point settings make of a solution, a list or points is read
+                  // again from the whole document; a block alone reads them from its preamble.
+                  key === "layout" && node.type === "latexScientific" && value
+                  ? { ...(value as object), hidden: undefined }
+                  : key === "latexExamList"
+                    ? (value as { kind?: unknown } | null)?.kind
+                    : key === "latexExamItem" && value
+                      ? { ...(value as object), points: undefined }
+                      : node.type === "latexInlineCommand" &&
+                          node.attrs?.name === "footnote" &&
+                          key === "argument"
+                        ? // The note's field and its source spell the same text differently (– and --).
+                          (latexTableInlineContent(String(value ?? "")) ?? value)
+                        : value,
           ] as const,
       )
       .filter(([key, value]) => {

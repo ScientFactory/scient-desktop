@@ -356,6 +356,7 @@ Two.
           {
             kind: "environment",
             solution: true,
+            printsWithAnswers: true,
             ...(hidden ? { hidden: true } : {}),
             opening: "\\begin{solutionorlines}[4cm]".length,
             closing: "\\end{solutionorlines}".length,
@@ -367,6 +368,7 @@ Two.
           {
             kind: "environment",
             solution: true,
+            printsWithAnswers: true,
             ...(hidden ? { hidden: true } : {}),
             opening: "\\begin{solution}".length,
             closing: "\\end{solution}".length,
@@ -375,6 +377,72 @@ Two.
         ],
       ]);
     }
+  });
+
+  const muted = (source: string) =>
+    boxes(projectLatexVisualDocument(source).content).map(
+      (box) => box.attrs?.layout?.hidden === true,
+    );
+
+  it("applies answer settings in the body to what follows them, to the end of their group", () => {
+    const solution = (text: string) => `\\begin{solution}${text}\\end{solution}`;
+    // A switch between two solutions changes only the second.
+    expect(muted(exam(`${solution("A")}\n\\printanswers\n${solution("B")}`))).toEqual([
+      true,
+      false,
+    ]);
+    expect(
+      muted(
+        exam(
+          `${solution("A")}\n\\noprintanswers\n\\begin{solutionorbox}[2in]B\\end{solutionorbox}`,
+          "answers",
+        ),
+      ),
+    ).toEqual([false, true]);
+    expect(muted(exam(`\\printanswerstrue\n${solution("A")}`))).toEqual([false]);
+    // Inside a list, a switch holds to the end of the list, as TeX's group does.
+    const list = `\\begin{questions}\n\\question One\n\\noprintanswers\n\\question Two\n${solution("A")}\n\\end{questions}\n${solution("B")}`;
+    expect(muted(exam(list, "answers"))).toEqual([true, false]);
+    // Correct choices stand out only where answers print.
+    const choices = `\\begin{questions}\n\\question Pick.\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}\n\\end{questions}`;
+    const marked = (source: string) =>
+      lists(projectLatexVisualDocument(source).content).map(
+        (node) => node.attrs?.latexExamList.answers === true,
+      );
+    expect(marked(exam(`\\printanswers\n${choices}`))).toEqual([true, true]);
+    expect(marked(exam(`${choices}\n\\printanswers`))).toEqual([false, false]);
+  });
+
+  it("leaves a solution unmuted where an answer setting may or may not have run", () => {
+    const solution = "\\begin{solution}A\\end{solution}";
+    // An unused definition changes nothing; a use of it leaves answers unknown from there.
+    const key = "\\newcommand{\\answerkey}{\\printanswers}\n";
+    expect(muted(exam(solution, "", key))).toEqual([true]);
+    expect(muted(exam(`\\answerkey\n${solution}`, "", key))).toEqual([false]);
+    expect(muted(exam(`${solution}\n\\answerkey\n${solution}`, "", key))).toEqual([true, false]);
+    // In a condition or a group, a setting may or may not hold.
+    expect(muted(exam(solution, "", "\\ifdefined\\key\\printanswers\\fi\n"))).toEqual([false]);
+    expect(muted(exam(`\\ifdefined\\key\\printanswers\\fi\n${solution}`))).toEqual([false]);
+    expect(muted(exam(`Text {\\printanswers} more.\n\n${solution}`))).toEqual([false]);
+    // A switch written as text is not a setting.
+    expect(muted(exam(`\\verb|\\printanswers| % \\printanswers\n\n${solution}`))).toEqual([true]);
+  });
+
+  it("shows points as written after a body setting changes how they print", () => {
+    const question = (points: number) =>
+      `\\begin{questions}\n\\question[${points}] One\n\\end{questions}`;
+    const shown = (source: string) =>
+      items(projectLatexVisualDocument(source).content).map(
+        (item) => item.attrs?.latexExamItem?.points,
+      );
+    expect(shown(exam(`${question(2)}\n\\bracketedpoints\n${question(3)}`))).toEqual([
+      "(2 points)",
+      "[3]",
+    ]);
+    expect(shown(exam(`\\pointname{ marks}\n${question(3)}`))).toEqual(["[3]"]);
+    // The edited source stays the same; the points are presentation.
+    expectUnchanged(exam(`${question(2)}\n\\bracketedpoints\n${question(3)}`));
+    expectNarrow(exam(`${question(2)}\n\\bracketedpoints\n${question(3)}`), "One", "Uno");
   });
 
   it("edits a solution's text narrowly and keeps its space argument", () => {

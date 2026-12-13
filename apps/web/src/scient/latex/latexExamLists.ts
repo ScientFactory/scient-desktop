@@ -1,3 +1,4 @@
+import { latexExamNested, latexExamSettingsAfter } from "./latexExamSettings";
 import { latexSourceArgument, maskLatexSource } from "./latexSourceSyntax";
 
 /**
@@ -136,9 +137,6 @@ const COUNTER_STYLES: Readonly<Record<string, string>> = {
 };
 
 /** Preamble commands that change how points print, which Visual then shows as written. */
-const POINT_FORMATS =
-  /\\(?:pointname|bonuspointname|pointpoints|bonuspointpoints|pointformat|bonuspointformat|bracketedpoints|boxedpoints|pointsinmargin|pointsinleftmargin|pointsinrightmargin|pointsdroppedatright|marksnotpoints|qformat|bonusqformat|marginpointname|marginbonuspointname|setpointsinmargin)(?![A-Za-z@])/u;
-
 /** Commands that make every question print another label. */
 const QUESTION_FORMATS = /\\(?:qformat|bonusqformat)(?![A-Za-z@])/u;
 
@@ -156,12 +154,21 @@ export interface LatexExamSetup {
   readonly lists: Readonly<Record<LatexExamListKind, LatexExamListPresentation>>;
   /** Points print the class's default way: `(10 points)`. */
   readonly defaultPoints: boolean;
-  /** Solutions print: true or false when the class options and preamble say so. */
-  readonly answers: boolean;
+  /** Solutions print: true or false when the class options and preamble say so, else null. */
+  readonly answers: boolean | null;
+  /** Commands the preamble defines that change whether answers print. */
+  readonly answerMacros: readonly string[];
 }
 
-/** A preamble definition of `\name`: its replacement text, or undefined when there is none. */
-function definition(preamble: string, name: string): string | null | undefined {
+/**
+ * A preamble definition of `\name`: its replacement text, undefined when there is none, or null
+ * when it cannot be read or is not certain to run.
+ */
+function definition(
+  preamble: string,
+  name: string,
+  nested: (index: number) => boolean,
+): string | null | undefined {
   const pattern = new RegExp(
     `\\\\(?:(?:renew|provide|new)command\\*?\\s*\\{?\\s*\\\\${name}\\s*\\}?|g?def\\s*\\\\${name})(?![A-Za-z@])`,
     "gu",
@@ -169,17 +176,21 @@ function definition(preamble: string, name: string): string | null | undefined {
   let found: string | null | undefined;
   for (const match of preamble.matchAll(pattern)) {
     const body = latexSourceArgument(preamble, match.index + match[0].length);
-    found = body ? body.value.trim() : null;
+    found = body && !nested(match.index) ? body.value.trim() : null;
   }
   return found;
 }
 
 /** How the document prints one kind of list's labels, from the class default and the preamble. */
-function presentation(kind: LatexExamListKind, preamble: string): LatexExamListPresentation {
+function presentation(
+  kind: LatexExamListKind,
+  preamble: string,
+  nested: (index: number) => boolean,
+): LatexExamListPresentation {
   const rule = RULES[kind];
   const none = { kind, style: null, prefix: "", suffix: "" };
   if (kind === "questions" && QUESTION_FORMATS.test(preamble)) return none;
-  const label = definition(preamble, rule.label);
+  const label = definition(preamble, rule.label, nested);
   if (!rule.counter) {
     // A redefined checkbox symbol is read only when it is the class's own.
     return label === undefined && !/\\checkboxchar(?![A-Za-z@])/u.test(preamble)
@@ -187,7 +198,7 @@ function presentation(kind: LatexExamListKind, preamble: string): LatexExamListP
       : none;
   }
   let style = rule.style;
-  const counter = definition(preamble, `the${rule.counter}`);
+  const counter = definition(preamble, `the${rule.counter}`, nested);
   if (counter !== undefined) {
     const read =
       counter === null
@@ -206,6 +217,12 @@ function presentation(kind: LatexExamListKind, preamble: string): LatexExamListP
           "u",
         ).exec(label);
   return parts ? { kind, style, prefix: parts[1]!, suffix: parts[2]! } : none;
+}
+
+/** Whether the class options print answers. */
+function classAnswers(classLine: RegExpExecArray | null): boolean {
+  const options = (classLine?.[1] ?? "").split(",").map((option) => option.trim());
+  return options.includes("answers") && !options.includes("noanswers");
 }
 
 /**
@@ -227,19 +244,31 @@ export function latexExamSetup(preamble: string): LatexExamSetup | null {
   if (classLine && classLine[2] !== "exam" && !loads && !unread) return null;
   // A document that defines the lists itself is not the class's.
   if (/\\(?:new|renew)environment\s*\*?\s*\{\s*questions\s*\}/u.test(masked)) return null;
-  const options = (classLine?.[1] ?? "").split(",").map((option) => option.trim());
-  let answers = options.includes("answers") && !options.includes("noanswers");
-  for (const toggle of masked.matchAll(/\\(no)?printanswers(?![A-Za-z@])/gu)) answers = !toggle[1];
+  const settings = latexExamSettingsAfter(masked, {
+    answers: unread ? null : classAnswers(classLine),
+    pointsAsWritten: false,
+    labelsKnown: true,
+    answerMacros: [],
+  });
+  const answers = settings.answers;
+  const nested = latexExamNested(masked);
   const lists = Object.fromEntries(
     (Object.keys(RULES) as LatexExamListKind[]).map((kind) => [
       kind,
       {
-        ...(unread ? { kind, style: null, prefix: "", suffix: "" } : presentation(kind, masked)),
+        ...(unread
+          ? { kind, style: null, prefix: "", suffix: "" }
+          : presentation(kind, masked, nested)),
         ...(answers ? { answers: true as const } : {}),
       },
     ]),
   ) as Record<LatexExamListKind, LatexExamListPresentation>;
-  return { lists, defaultPoints: !unread && !POINT_FORMATS.test(masked), answers };
+  return {
+    lists,
+    defaultPoints: !unread && !settings.pointsAsWritten,
+    answers,
+    answerMacros: settings.answerMacros,
+  };
 }
 
 /** The exam list a block opens, with the opening's length. */

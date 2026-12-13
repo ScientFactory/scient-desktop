@@ -509,7 +509,7 @@ function ordinaryBody(body: string): boolean {
 export interface LatexEnvironmentContainerRange {
   readonly environment: string;
   /** A solution or answer, and whether it prints here: null when that is unknown. */
-  readonly solution?: { readonly printed: boolean | null };
+  readonly solution?: { readonly printed: boolean | null; readonly withAnswers?: true };
   /** Body start: the opening line and its arguments end here. */
   readonly from: number;
   /** Body end: the `\end{…}` line starts here. */
@@ -625,7 +625,14 @@ export function latexEnvironmentContainer(
   if (!ordinaryBody(body)) return null;
   return {
     environment,
-    ...(solution ? { solution: { printed: solution.printed } } : {}),
+    ...(solution
+      ? {
+          solution: {
+            printed: solution.printed,
+            ...(solution.withAnswers ? { withAnswers: true as const } : {}),
+          },
+        }
+      : {}),
     from,
     to,
     arguments: latexWithoutComments(source.slice(opening[0].length, from)).trim(),
@@ -641,12 +648,17 @@ function solutionContainer(
   environment: string,
   definitions: ReadonlyMap<string, LatexEnvironmentDefinition> | undefined,
   exam: LatexExamSetup | null | undefined,
-): { definition: LatexEnvironmentDefinition; printed: boolean | null } | null {
+): {
+  definition: LatexEnvironmentDefinition;
+  printed: boolean | null;
+  withAnswers?: true;
+} | null {
   const declared = definitions?.get(environment);
   if (exam && EXAM_SOLUTIONS.has(environment) && !declared)
     return {
       definition: { kind: "plain", signature: ["o"], spacedOptional: true },
       printed: exam.answers,
+      withAnswers: true,
     };
   if (!ANSWER_NAMES.has(environment)) return null;
   if (!declared)
@@ -696,7 +708,12 @@ export function latexEnvironmentContainerLayout(
     ...(size && size !== "normalsize" ? { size } : {}),
     // A solution is its own kind of box; one the document does not print here is muted.
     ...(range.solution
-      ? { solution: true, ...(range.solution.printed === false ? { hidden: true } : {}) }
+      ? {
+          solution: true,
+          // Exam's solutions print as the answer settings where they stand say.
+          ...(range.solution.withAnswers ? { printsWithAnswers: true } : {}),
+          ...(range.solution.printed === false ? { hidden: true } : {}),
+        }
       : {}),
     // Lengths of the wrapper source, which body edits never change.
     opening: range.from,
