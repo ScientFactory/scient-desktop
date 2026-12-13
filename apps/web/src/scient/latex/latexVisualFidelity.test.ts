@@ -1554,6 +1554,31 @@ describe("figures whose caption has maths, references or citations", () => {
     ).toBe(source.replace("Rate $x$ end.", ""));
   });
 
+  it("changes a width whose value holds a space", () => {
+    // The re-check's probe: the value runs to the next comma or the options' end.
+    for (const value of ["2 cm", "0.8 \\textwidth"]) {
+      const source = document(
+        `\\begin{figure}\n\\includegraphics[width=${value}, angle=0]{f}\n\\caption{A \\mystery{x}}\n\\end{figure}`,
+        graphicx,
+      );
+      expect(
+        edit(source, (node) => {
+          node.attrs!.figureWidth = "3cm";
+        }),
+        value,
+      ).toBe(source.replace(`width=${value},`, "width=3cm,"));
+    }
+    const plain = document(
+      "\\begin{figure}\n\\includegraphics[width=2 cm]{f}\n\\end{figure}",
+      graphicx,
+    );
+    expect(
+      edit(plain, (node) => {
+        node.attrs!.figureWidth = "3cm";
+      }),
+    ).toBe(plain.replace("width=2 cm", "width=3cm"));
+  });
+
   it("changes only the width's own bytes when the image options hold a comment", () => {
     // The re-check's probes: the comment moved after \end{figure}, or a second width appeared.
     const after = document(
@@ -1567,8 +1592,8 @@ describe("figures whose caption has maths, references or citations", () => {
           node.attrs!.figureWidth = "3cm";
         }),
       ).toBe(source.replace("width=2cm", "width=3cm"));
-    // A value Visual cannot bound exactly is refused, and removing the key never cuts a comment.
-    const split = after.replace("width=2cm% keep this\n", "width=2\ncm");
+    // A value with a comment inside is refused, and removing the key never cuts a comment.
+    const split = after.replace("width=2cm% keep this\n", "width=2% split\ncm");
     expect(
       edit(split, (node) => {
         node.attrs!.figureWidth = "3cm";
