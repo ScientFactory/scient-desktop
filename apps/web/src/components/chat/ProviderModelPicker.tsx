@@ -134,7 +134,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   isProviderSetupAvailable?: (entry: ProviderInstanceEntry) => boolean;
   renderProviderSetup?: (entry: ProviderInstanceEntry) => ReactNode;
   renderProviderFooter?: (entry: ProviderInstanceEntry) => ReactNode;
-  statusLabel?: string;
   onContinueInNewChat?: () => void;
   continueInNewChatDisabled?: boolean;
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
@@ -229,18 +228,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     selectedModel && group && !selectedModel.isUnavailable
       ? { ...selectedModel, name: group.name, shortName: group.name }
       : selectedModel;
-  const triggerTitle =
-    props.statusLabel ??
-    (triggerModel
-      ? getTriggerDisplayModelName(triggerModel, activeEntry?.driverKind)
-      : unresolvedTitle);
+  const triggerTitle = triggerModel
+    ? getTriggerDisplayModelName(triggerModel, activeEntry?.driverKind)
+    : unresolvedTitle;
   const withUnavailable = (model: string, isUnavailable: boolean | undefined) =>
     isUnavailable ? gt`${{ model }} (Unavailable)` : model;
-  const triggerLabel =
-    props.statusLabel ??
-    (triggerModel
-      ? withUnavailable(getDisplayModelName(triggerModel), triggerModel.isUnavailable)
-      : triggerTitle);
+  const triggerLabel = triggerModel
+    ? withUnavailable(getDisplayModelName(triggerModel), triggerModel.isUnavailable)
+    : triggerTitle;
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
 
@@ -364,7 +359,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ...ownDirectionProps(triggerText),
     // SCIENT-FORK:END
     // SCIENT-FORK:START — a model name too narrow to read leaves only the provider icon.
-    "data-model-trigger-text": props.statusLabel ? undefined : "true",
+    "data-model-trigger-text": "true",
     // SCIENT-FORK:END
   } as const;
 
@@ -450,11 +445,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 aria-label={[
                   props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
                   // SCIENT-FORK:START — a hidden model name keeps its cost in the trigger's name.
-                  props.modelNameHidden && !props.statusLabel && selectedModel?.providerCostLabel
+                  props.modelNameHidden && selectedModel?.providerCostLabel
                     ? gt`Costs ${{ cost: selectedModel.providerCostLabel }} of the provider's base token rate`
                     : null,
                   // SCIENT-FORK:END
-                  props.statusLabel ? null : props.triggerDetail,
+                  props.triggerDetail,
                 ]
                   .filter(Boolean)
                   .join(", ")}
@@ -569,7 +564,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                       {triggerText}
                     </SharedTooltipTrigger>
                   )}
-                  {!props.statusLabel && selectedModel?.providerCostLabel ? (
+                  {selectedModel?.providerCostLabel ? (
                     <Tooltip>
                       <TooltipTrigger
                         render={
@@ -591,9 +586,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                       </TooltipPopup>
                     </Tooltip>
                   ) : null}
-                  {props.statusLabel ? null : props.triggerSuffix}
-                  {!props.statusLabel &&
-                  !selectedEntries &&
+                  {props.triggerSuffix}
+                  {!selectedEntries &&
                   props.triggerLabel === undefined &&
                   selectedModel?.isUnavailable ? (
                     <Badge variant="outline" size="sm">
@@ -602,7 +596,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   ) : null}
                   {/* SCIENT-FORK:START — an icon-only trigger keeps an unavailable model's badge. */}
                   {props.modelNameHidden &&
-                  !props.statusLabel &&
                   props.triggerLabel === undefined &&
                   selectedEntries?.some((selection) => selection.isUnavailable) ? (
                     <Badge data-model-trigger-hidden-status variant="outline" size="sm">
