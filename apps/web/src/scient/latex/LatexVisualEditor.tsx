@@ -8424,7 +8424,8 @@ function LatexVisualEditorReady(
                 event.clipboardData?.getData("text/plain") ?? "",
                 view.state.schema,
                 view.someProp("clipboardParser"),
-                $from.depth === 1 && $from.parent.type.name === "paragraph",
+                $from.parent.type.name === "paragraph" &&
+                  ["doc", "listItem"].includes($from.node(-1).type.name),
               );
         if (tables === "ambiguous") {
           event.preventDefault();

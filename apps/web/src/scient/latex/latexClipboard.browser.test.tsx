@@ -394,18 +394,50 @@ it("pastes another app's link, table and spaces with their structure", async () 
     "several see \\href{https://x.org/a\\%20b}{link} here words.",
   );
   await expect.poll(() => source).toBe(linked);
-  // A table was run together as "abcd": in a list item its rows are lines, cells a tab apart.
-  const table = "<table><tr><td>a</td><td>b &amp; c</td></tr><tr><td>d</td><td>e</td></tr></table>";
+  // The review's probe: in a list item the caption, the link and the second row were lost.
+  const totals = `<table><caption>Totals</caption><tr><td><a href="https://x.org">Source</a></td>
+    <td>20</td></tr><tr><td>B</td><td>30</td></tr></table>`;
   // After "Item.": past the list, item and paragraph openings.
-  paste(editor.state.doc.child(0).nodeSize + 3 + "Item.".length, "a\tb & c\nd\te", table);
-  const lines = linked.replace("Item.", "Item.a\tb \\& c\n\nd\te");
+  paste(editor.state.doc.child(0).nodeSize + 3 + "Item.".length, "Source\t20\nB\t30", totals);
   await expect.poll(() => source).not.toBe(linked);
-  expect(source).toBe(lines);
+  const item = projectLatexVisualDocument(source).content.content![1]!.content![0]!;
+  expect(item.content!.map((node) => node.attrs?.kind ?? node.type)).toEqual([
+    "paragraph",
+    "table",
+  ]);
+  expect(item.content![1]!.attrs).toMatchObject({
+    caption: "Totals",
+    rows: [
+      ["\\href{https://x.org}{Source}", "20"],
+      ["B", "30"],
+    ],
+  });
   // In a paragraph it is a table, as Insert › Table writes one.
+  const lines = source;
+  const table = "<table><tr><td>a</td><td>b &amp; c</td></tr><tr><td>d</td><td>e</td></tr></table>";
   paste(2, "a\tb & c\nd\te", table);
   await expect.poll(() => source).not.toBe(lines);
   expect(source).toContain(
     "\\begin{tabular}{|l|l|}\n\\hline\na & b \\& c \\\\\n\\hline\nd & e \\\\\n\\hline\n\\end{tabular}",
+  );
+  // A list holding the table, pasted into prose, keeps the table whole.
+  const tabled = source;
+  paste(2, "Here.\nSource\t20\nB\t30", `<ul><li><p>Here.</p>${totals}</li></ul>`);
+  await expect.poll(() => source).not.toBe(tabled);
+  expect(source).toContain("AHere.\n\n\\begin{table}[htbp]\n\\centering\n\\caption{Totals}");
+  // Where no table can go, its caption and rows are lines, each link kept.
+  const listed = source;
+  editor.commands.setTextSelection(1);
+  editor.commands.setNode("heading", { level: 1 });
+  await expect.poll(() => source).not.toBe(listed);
+  const headed = source;
+  paste(2, "Source\t20\nB\t30", totals);
+  await expect.poll(() => source).not.toBe(headed);
+  expect(source).toBe(
+    headed.replace(
+      "\\section{AHere.}",
+      "\\section{ATotals}\n\n\\href{https://x.org}{Source}\t20\n\nB\t30Here.",
+    ),
   );
 });
 
