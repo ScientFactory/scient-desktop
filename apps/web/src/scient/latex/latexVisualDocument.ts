@@ -6739,8 +6739,12 @@ function patchedPlainFieldSource(source: string, text: string): string | null {
  * exactly: the field then keeps its previous value.
  */
 export function latexFootnoteSource(raw: string, argument: string): string | null {
-  if (!/^\\footnote(?![A-Za-z*[])/u.test(raw)) return null;
-  const previous = requiredArgument(raw, "\\footnote".length);
+  if (!/^\\footnote(?![A-Za-z*])/u.test(raw)) return null;
+  // A numbered note keeps its number: the text follows `[2]`.
+  const note = latexNoteSource(raw, 0);
+  const previous = note?.text
+    ? { ...note.text, source: raw.slice(note.text.from, note.text.to), next: note.end }
+    : requiredArgument(raw, "\\footnote".length);
   if (!previous || previous.next !== raw.length) return null;
   const patched = fieldPatch(previous.source, latexTableInlineContent(argument), () => argument);
   return patched === null ? null : raw.slice(0, previous.from) + patched + raw.slice(previous.to);

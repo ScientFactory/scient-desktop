@@ -351,6 +351,23 @@ describe("notes", () => {
       });
   });
 
+  it("saves typing in a numbered footnote's text field and keeps its number", () => {
+    bothEndings("A\\footnote[2]{Hello world.} B", (body) => {
+      expect(
+        edit(document(body), (paragraph) => {
+          const attrs = note(paragraph, "footnote").attrs!;
+          const value = patchLatexInlineSource(attrs.argument, {
+            type: "paragraph",
+            content: [{ type: "text", text: "Hello world.Z" }],
+          })!;
+          attrs.raw = latexFootnoteSource(attrs.raw, value);
+          expect(attrs.raw).toBe("\\footnote[2]{Hello world.Z}");
+          attrs.argument = value;
+        }),
+      ).toBe(document(body.replace("world.", "world.Z")));
+    });
+  });
+
   it("keeps note marks, separate note texts and margin notes in editable prose", () => {
     for (const body of [
       "Beta\\footnotemark{} end.\n\\footnotetext{The note $x$.}",
