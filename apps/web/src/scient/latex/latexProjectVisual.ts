@@ -85,8 +85,14 @@ const DEFINITION_COMMANDS = new Set([
   "xdef",
   "let",
 ]);
+const PACKAGE_LOADS = new Set(["usepackage", "RequirePackage", "documentclass", "LoadClass"]);
 const INSPECTED = new Set([
   ...DEFINITION_COMMANDS,
+  ...PACKAGE_LOADS,
+  "begingroup",
+  "endgroup",
+  "bgroup",
+  "egroup",
   "newif",
   "csname",
   "end",
@@ -230,6 +236,30 @@ export function assembleVisualProject(
       }
     return { path: null, tried };
   };
+  const forgotten = new Set<string>();
+  /** Make unknown every name a project package or class file defines, and those it loads. */
+  const forgetPackage = (bases: readonly string[], name: string, extension: string) => {
+    if (!name || /[\\#{}$%]/u.test(name)) return;
+    const file = name.endsWith(extension) ? name : `${name}${extension}`;
+    const path = bases
+      .map((base) => resolveLatexPath(base, file))
+      .find((candidate) => candidate !== null && files.has(candidate));
+    if (!path || forgotten.has(path)) return;
+    forgotten.add(path);
+    const clean = maskLatexSource(files.get(path)!.contents, { literals: true });
+    // A name built from text can be any name.
+    if (/\\(?:csname|@namedef)(?![A-Za-z@])/u.test(clean))
+      for (const known of macros.keys()) macros.set(known, null);
+    for (const match of clean.matchAll(
+      /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)command|DeclareRobustCommand|(?:New|Renew|Provide|Declare)DocumentCommand)\s*\*?\s*\{?\s*\\([A-Za-z@]+)/gu,
+    ))
+      macros.set(match[1]!, null);
+    for (const load of clean.matchAll(
+      /\\(usepackage|RequirePackage|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/gu,
+    ))
+      for (const item of load[2]!.split(","))
+        forgetPackage(bases, item.trim(), load[1] === "LoadClass" ? ".cls" : ".sty");
+  };
   /**
    * `imports` is the import package's path list as TeX holds it while reading this file: the
    * directories of the enclosing `\import`, `\subimport` and `\subfile` commands, innermost
@@ -274,6 +304,8 @@ export function assembleVisualProject(
     let cursor = start;
     const firstSpan = result.spans.length;
     let depth = 0;
+    // `\begingroup` and `\bgroup` groups: definitions made in them are local.
+    let local = 0;
     let conditional = 0;
     let skipTo = start;
     const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
@@ -314,8 +346,29 @@ export function assembleVisualProject(
         if (built) macros.set(built[1]!, null);
         continue;
       }
+      if (name === "begingroup" || name === "bgroup") {
+        local++;
+        continue;
+      }
+      if (name === "endgroup" || name === "egroup") {
+        local = Math.max(0, local - 1);
+        continue;
+      }
+      if (PACKAGE_LOADS.has(name)) {
+        // A project's own package or class can redefine any name; what it defines is unknown.
+        const loaded = /^\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/u.exec(rest);
+        for (const item of loaded?.[1]?.split(",") ?? [])
+          forgetPackage(directories, item.trim(), /class/iu.test(name) ? ".cls" : ".sty");
+        continue;
+      }
       if (DEFINITION_COMMANDS.has(name)) {
-        skipTo = definition(name, clean, after, end, depth === 0 && conditional === 0);
+        skipTo = definition(
+          name,
+          clean,
+          after,
+          end,
+          depth === 0 && local === 0 && conditional === 0,
+        );
         tokens.lastIndex = Math.max(tokens.lastIndex, skipTo);
         continue;
       }
@@ -491,14 +544,15 @@ export function assembleVisualProject(
     // A command that includes files when used makes the inputs unknowable here.
     if (INCLUDE_PATTERN.test(body)) result.incomplete = true;
     if (command === "providecommand" && macros.has(name)) return bodyEnd;
+    const literal =
+      certain &&
+      !parameters &&
+      !/[{}#%]/u.test(body) &&
+      /^[^\\]*(?:\\[A-Za-z]+(?![A-Za-z])[^\\]*)*$/u.test(body);
+    // `\edef` and `\xdef` keep the value their body has now, not what its macros mean later.
     macros.set(
       name,
-      certain &&
-        !parameters &&
-        !/[{}#%]/u.test(body) &&
-        /^[^\\]*(?:\\[A-Za-z]+(?![A-Za-z])[^\\]*)*$/u.test(body)
-        ? body.trim()
-        : null,
+      !literal ? null : /^[ex]def$/u.test(command) ? expandMacros(body.trim()) : body.trim(),
     );
     return bodyEnd;
   };

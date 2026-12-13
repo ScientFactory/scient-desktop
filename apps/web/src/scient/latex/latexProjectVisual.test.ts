@@ -996,6 +996,35 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.paths).toContain("chapters/two.tex");
   });
 
+  it("reads a path macro as TeX holds it: frozen by \\edef, restored by a group, open to packages", () => {
+    // The review's probes: each would have opened a.tex.
+    const opened = (preamble: string, extra: Record<string, string> = {}) =>
+      assemble("main.tex", {
+        "main.tex": `\\documentclass{article}\n${preamble}\n\\begin{document}\n\\input{\\saved}\n\\end{document}`,
+        "a.tex": "Start.\n",
+        "b.tex": "Right.\n",
+        ...extra,
+      }).assembled;
+    const frozen = opened("\\def\\dest{b}\\edef\\saved{\\dest}\\def\\dest{a}");
+    expect(frozen.source).toContain("Right.");
+    expect(frozen.paths).toEqual(["main.tex", "b.tex"]);
+    // Inside a group the definition is local; Visual does not follow either value.
+    const grouped = opened("\\def\\saved{b}\\begingroup\\def\\saved{a}\\endgroup");
+    expect(grouped.paths).toEqual(["main.tex"]);
+    expect(grouped.incomplete).toBe(true);
+    // A project package may redefine the name: it is unknown after the package loads.
+    const packaged = opened("\\def\\saved{b}\\usepackage{notes}", {
+      "notes.sty": "\\def\\saved{a}\n",
+    });
+    expect(packaged.paths).toEqual(["main.tex"]);
+    expect(packaged.incomplete).toBe(true);
+    // A package that defines other names leaves the value alone.
+    const unrelated = opened("\\def\\saved{b}\\usepackage{notes}", {
+      "notes.sty": "\\newcommand{\\other}{a}\n",
+    });
+    expect(unrelated.paths).toEqual(["main.tex", "b.tex"]);
+  });
+
   it("keeps an include with an unprovable macro path in place as the parent's source", () => {
     const root =
       "\\documentclass{book}\n\\newcommand{\\dir}{a}\n\\ifdraft\\renewcommand{\\dir}{b}\\fi\n\\newcommand{\\file}[1]{#1}\n\\begin{document}\n\\input{\\dir/x}\n\n\\input{\\file{y}}\n\n\\input{\\unknown/z}\n\n\\input{ok}\n\\end{document}";
