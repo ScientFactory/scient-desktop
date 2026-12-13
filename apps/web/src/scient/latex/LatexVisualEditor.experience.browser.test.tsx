@@ -139,7 +139,7 @@ it.each(["Backspace", "Delete"])(
   "%s removes a source box an arrow key selected, as its Delete button does",
   async (key) => {
     await using stack = new AsyncDisposableStack();
-    const original = doc("\\section{Boxes}\nBefore the box.\n\n\\nocite{*}\n\nAfter the box.");
+    const original = doc("\\section{Boxes}\nBefore the box.\n\n\\mystery{*}\n\nAfter the box.");
     const { editor } = await mount(stack, original);
     caretAfter(editor, key === "Backspace" ? "Before the box." : "");
     if (key === "Delete") {
@@ -159,8 +159,8 @@ it.each(["Backspace", "Delete"])(
     );
     expect(latest).toBe(original);
     await userEvent.keyboard(`{${key}}`);
-    await vi.waitFor(() => expect(latest).toBe(original.replace("\\nocite{*}", "")));
-    expect(editor.state.doc.textContent).not.toContain("nocite");
+    await vi.waitFor(() => expect(latest).toBe(original.replace("\\mystery{*}", "")));
+    expect(editor.state.doc.textContent).not.toContain("mystery");
     editor.commands.undo();
     await vi.waitFor(() => expect(latest).toBe(original));
   },
@@ -168,14 +168,14 @@ it.each(["Backspace", "Delete"])(
 
 it("Escape cancels an open source box's draft from its field or from the text", async () => {
   await using stack = new AsyncDisposableStack();
-  const original = doc("Before the box.\n\n\\nocite{*}\n\nAfter the box.");
+  const original = doc("Before the box.\n\n\\mystery{*}\n\nAfter the box.");
   const { editor } = await mount(stack, original);
   for (const from of ["field", "text"]) {
     await page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
     const field = page.getByRole("textbox", { name: "Block LaTeX source" });
     await expect.element(field).toHaveFocus();
     await userEvent.keyboard("qzp");
-    await expect.element(field).toHaveValue("qzp\\nocite{*}");
+    await expect.element(field).toHaveValue("qzp\\mystery{*}");
     if (from === "text") caretAfter(editor, "After the box.");
     await userEvent.keyboard("{Escape}");
     await expect.element(field).not.toBeInTheDocument();
@@ -184,12 +184,12 @@ it("Escape cancels an open source box's draft from its field or from the text", 
   await page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
   await expect
     .element(page.getByRole("textbox", { name: "Block LaTeX source" }))
-    .toHaveValue("\\nocite{*}");
+    .toHaveValue("\\mystery{*}");
 });
 
 it("copies a selected source box with its source as the HTML part's text too", async () => {
   await using stack = new AsyncDisposableStack();
-  const { editor } = await mount(stack, doc("Before.\n\n\\nocite{*} % all\n\nAfter."));
+  const { editor } = await mount(stack, doc("Before.\n\n\\mystery{*} % all\n\nAfter."));
   caretAfter(editor, "Before.");
   await userEvent.keyboard("{ArrowDown}");
   expect(editor.state.selection).toBeInstanceOf(NodeSelection);
@@ -197,9 +197,9 @@ it("copies a selected source box with its source as the HTML part's text too", a
   editor.view.dom.dispatchEvent(
     new ClipboardEvent("copy", { clipboardData: transfer, bubbles: true, cancelable: true }),
   );
-  expect(transfer.getData("text/plain")).toBe("\\nocite{*} % all");
+  expect(transfer.getData("text/plain")).toBe("\\mystery{*} % all");
   const html = new DOMParser().parseFromString(transfer.getData("text/html"), "text/html");
-  expect(html.body.textContent).toBe("\\nocite{*} % all");
+  expect(html.body.textContent).toBe("\\mystery{*} % all");
 });
 
 it.each([1200, 540, 300])(
