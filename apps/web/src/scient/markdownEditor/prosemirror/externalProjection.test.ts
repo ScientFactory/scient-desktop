@@ -20,6 +20,31 @@ describe("incremental rich external updates", () => {
     commit!();
     return update;
   };
+  // A rewritten block is no longer replaced whole: only its changed text is, so the caret and
+  // the undo history inside it hold. The document and the block identities are as before.
+  it("replaces only the changed text of a block an agent rewrote", () => {
+    const base = "First paragraph.\n\nSecond paragraph here.\n";
+    const session = new ScientProseMirrorSession({ source: base, revision: "r0" });
+    const second = session.state.doc.child(0).nodeSize + 1;
+    session.applyTransaction(session.state.tr.insertText("My ", second), "user");
+    const local = session.session.draftSource;
+    const caret = second + "My Second".length;
+    session.applyTransaction(
+      session.state.tr.setSelection(TextSelection.create(session.state.doc, caret)),
+      "user",
+    );
+    const ids = [0, 1].map((index) => session.state.doc.child(index).attrs.sourceId as string);
+    apply(session, local, local.replace("here.", "here today."));
+    expect(session.session.draftSource).toBe(
+      "First paragraph.\n\nMy Second paragraph here today.\n",
+    );
+    expect(session.state.selection.from).toBe(caret);
+    expect(session.state.doc.child(0).attrs.sourceId).toBe(ids[0]);
+    expect(session.state.doc.child(1).attrs.sourceId).not.toBe(ids[1]);
+    expect(session.state.doc.child(1).attrs.sourceId).toMatch(/^external-/u);
+    undo(session.state, (tr) => session.applyTransaction(tr, "user"));
+    expect(session.session.draftSource).toBe("First paragraph.\n\nSecond paragraph here today.\n");
+  });
   it("keeps the local selection and undo/redo while an agent appends", () => {
     const session = new ScientProseMirrorSession({ source, revision: "r0" });
     session.applyTransaction(session.state.tr.insertText("My ", 1), "user");
