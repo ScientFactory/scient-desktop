@@ -400,3 +400,28 @@ it.each([
     ),
   );
 });
+
+it.each([
+  ["itemize", "", ""],
+  ["enumerate", "", "\n\n\\begin{itemize}\n\\item Next\n\\end{itemize}"],
+  ["itemize", "\\maketitle\n\n", "\n\nLater."],
+  ["enumerate", "\\maketitle\n\n", ""],
+])(
+  "Enter on an empty last %s item leaves the list, as in Markdown (%j before, %j after)",
+  async (kind, top, after) => {
+    await using stack = new AsyncDisposableStack();
+    const list = `\\begin{${kind}}\n\\item One\n\\item Two\n\\end{${kind}}`;
+    const preamble = top ? "\\title{Stress}\n\\author{Ada}\n" : "";
+    const original = doc(`${top}Before.\n\n${list}${after}`, preamble);
+    const { editor } = await mount(stack, original);
+    caretAfter(editor, "Two");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(editor.state.selection.$from.depth).toBe(1);
+    await userEvent.keyboard("After list.");
+    await vi.waitFor(() =>
+      expect(latest).toBe(doc(`${top}Before.\n\n${list}\n\nAfter list.${after}`, preamble)),
+    );
+  },
+);

@@ -285,6 +285,9 @@ export function rebindVisualTypingContent(
           });
         }
         originalIndex = origins.get(key) ?? -1;
+        // A list item's blocks number their ids from zero too: a paragraph lifted out of
+        // the list is not the document block of another kind that shares its id.
+        if (before.content?.[originalIndex]?.type !== node.type) originalIndex = -1;
       }
     }
     if (originalIndex < 0 && sameOwner) originalIndex = baseline.content?.indexOf(node) ?? -1;
