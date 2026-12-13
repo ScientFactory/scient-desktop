@@ -114,6 +114,7 @@ import {
   latexInlineWrapperSource,
   parseLatexBeamerBlock,
   patchLatexBeamerBlock,
+  withinLatexSlideBody,
   withLatexBeamerSetup,
   type LatexBeamerHooks,
 } from "./latexBeamer";
@@ -5860,12 +5861,15 @@ function beamerHooks(
   return {
     project: (source) => projectLatexVisualDocument(source, depth + 1, setup).content.content ?? [],
     apply: (source, content) =>
-      applyLatexVisualDocumentChange(
-        source,
-        projectLatexVisualDocument(source, 0, setup),
-        { type: "doc", content },
-        { rootSource, allowRootUpdates: false },
-      )?.source ?? null,
+      withinLatexSlideBody(
+        () =>
+          applyLatexVisualDocumentChange(
+            source,
+            projectLatexVisualDocument(source, 0, setup),
+            { type: "doc", content },
+            { rootSource, allowRootUpdates: false },
+          )?.source ?? null,
+      ),
     parseInline: (source) => parseInline(source, [], false, setup),
     patchInline: (source, previous, next) =>
       minimallyPatchedBlock(

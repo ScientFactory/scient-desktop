@@ -1007,3 +1007,14 @@ describe("statements the class options leave out", () => {
     );
   });
 });
+
+describe("title page and contents in a slide", () => {
+  it("keeps the command locked and the text after it editable", () => {
+    for (const command of ["\\tableofcontents", "\\maketitle", "\\titlepage"]) {
+      const source = deck(`\\begin{frame}\n${command}\n\nBody\n\\end{frame}`);
+      expect(pieces(source)).toEqual([command]);
+      fidelity(source, ["Body", "BodyX"]);
+      expect(editSlide(source, (nodes) => nodes.slice(1))).toBeNull();
+    }
+  });
+});

@@ -451,6 +451,20 @@ export function withLatexBeamerSetup<T>(beamer: LatexBeamerSetup, read: () => T)
   }
 }
 
+// A slide body is patched as a document of its own, at depth 0, yet it is still inside the slide:
+// the patch must read its title-page and contents commands as projection did.
+let insideSlide = 0;
+
+/** Runs `patch` on a slide body, whose commands are read as inside the slide. */
+export function withinLatexSlideBody<T>(patch: () => T): T {
+  insideSlide++;
+  try {
+    return patch();
+  } finally {
+    insideSlide--;
+  }
+}
+
 /** Whether `name` is Beamer's own command here; without a document every reader keeps it. */
 function beamerCommand(name: string, beamer: LatexBeamerSetup | null = reading): boolean {
   return !beamer || (beamer.enabled && !beamer.redefined.has(name));
@@ -1013,7 +1027,7 @@ function pieceCommands(source: string, depth: number, beamer: LatexBeamerSetup):
       (name === "pause" ||
         SETUP_COMMANDS.has(name ?? "") ||
         name === "titlepage" ||
-        (depth > 0 && (name === "maketitle" || name === "tableofcontents")));
+        ((depth > 0 || insideSlide > 0) && (name === "maketitle" || name === "tableofcontents")));
     if (!name || !allowed) return null;
     const end = commandWithArguments(source, at);
     if (end === null) return null;
