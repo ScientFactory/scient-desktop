@@ -39,3 +39,18 @@ export function normalizeMarkdownReadSnapshot(
   }
   throw new MarkdownReadSnapshotError({ reason: "encoding" });
 }
+
+/** The file's text whose UTF-8 bytes are exactly the file's, its BOM put back, or null. */
+export function exactUtf8Text(snapshot: ProjectReadFileResult): string | null {
+  if (snapshot.truncated) return null;
+  const encoder = new TextEncoder();
+  for (const contents of [snapshot.contents, `\uFEFF${snapshot.contents}`]) {
+    const bytes = encoder.encode(contents);
+    if (
+      bytes.byteLength === snapshot.byteLength &&
+      `sha256:${bytesToHex(sha256(bytes))}` === snapshot.revision
+    )
+      return contents;
+  }
+  return null;
+}

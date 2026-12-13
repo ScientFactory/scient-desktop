@@ -6,6 +6,7 @@ import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { toastManager } from "~/components/ui/toast";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { markdownPersistenceRegistry } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
+import { exactUtf8Text } from "~/scient/markdownEditor/persistence/markdownReadSnapshot";
 import { DockCommandItem } from "~/scient/writing/dockChrome";
 import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -58,9 +59,10 @@ export function useTemplateSaving(input: {
   if (!key || !lease || !/\.tex$/iu.test(key.relativePath))
     return { menuItems: null, dialog: null };
 
+  /** A file's text, only when it writes back as the same bytes: a new document copies it. */
   const read = async (path: string): Promise<string | null> => {
     const result = await readFile({ environmentId, input: { cwd, relativePath: path } });
-    return result._tag === "Success" && !result.value.truncated ? result.value.contents : null;
+    return result._tag === "Success" ? exactUtf8Text(result.value) : null;
   };
   /** Writes a file's edits out first, waiting briefly for a field still being typed in. */
   const flush = async (path: string) => {
