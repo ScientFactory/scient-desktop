@@ -140,6 +140,9 @@ Complex layout and delayed restoration can still move the view.
 Use the minus and plus controls for five-percentage-point zoom steps between
 25% and 500%. Click the percentage to fit the page to the pane width; the fit
 follows pane resizing. Zoom affects only the screen, not LaTeX paper dimensions.
+Fit never sets body text smaller than about 12 pixels: in a narrow pane the page
+on screen becomes as wide as the pane, its margins shrink first and the text
+then wraps to the narrower page. The PDF keeps the document's paper.
 
 In Visual, pinch a trackpad or hold Ctrl while scrolling to zoom around the
 pointer. Ordinary two-finger scrolling moves through the document. Formula
@@ -183,7 +186,10 @@ would rewrite another group in the paragraph is refused.
 **Text > Paragraph style** contains Paragraph,
 the heading levels, Quote and Long quotation, plus Part and Chapter where
 supported. **Text > Alignment** contains Left-aligned text and Right-aligned text.
-Quote is unavailable inside a list item.
+Quote is unavailable inside a list item. Backspace at the start of a paragraph
+inside a quote joins it to the paragraph before, as in the Markdown editor, so
+Enter followed by Backspace gives back the file as it was. A split and the join
+after it keep the paragraph's own line breaks and comments.
 
 Long quotation and the two alignments format the current paragraph, or the
 selected paragraphs, by wrapping them in `quotation`, `flushleft` or
@@ -256,7 +262,8 @@ items. Choosing the active type leaves it unchanged. No list
 keeps the content, including supported equations and description terms.
 
 In bulleted and numbered lists, Enter creates an item; Enter on an empty item
-leaves that level. Tab and Shift+Tab indent and outdent. Description lists have
+leaves that level, and Enter on an empty last item leaves the list, as in the
+Markdown editor. Tab and Shift+Tab indent and outdent. Description lists have
 editable term and body fields: Enter in a term moves to its body, Enter in the
 body starts another item, and Enter in an empty item returns to ordinary text.
 There is no description-list creation item in the current Lists menu; add a new
@@ -281,6 +288,13 @@ continuing a previous list. A numbering change rewrites only that option; the
 other options, their order and the spaces and line breaks between them stay as written. Description lists have an **Items** menu for inserting
 or deleting the current item. Common enumitem layout such as `style=nextline`
 and literal `leftmargin` settings is reflected in the canvas.
+
+Nested lists show LaTeX's standard markers: –, ∗ and · for the second to fourth
+bullet levels, and (a), i. and A. for numbered ones. Each kind counts its own
+depth, so a bullet list inside a numbered list starts with •. A document that
+redefines a label command (`\labelitemii`, `\theenumii` and the like) or sets an
+enumitem `label` shows the plain marker instead; the PDF shows its own labels.
+A description term keeps a small gap before its text in either direction.
 
 ### Title, authors, date and abstract
 
@@ -348,7 +362,10 @@ the current paragraph or selected paragraphs. They save explicit `LTR`/`RTL`
 environments, preserving inline formatting and math, and support Undo. Existing
 language blocks retain their language and font when a paragraph's direction is
 overridden. If the root has no bidi support, the first direction action adds
-`bidi` and selects XeLaTeX, or adds `luabidi` when LuaLaTeX is already selected.
+`bidi` and selects XeLaTeX, or adds `luabidi` when LuaLaTeX is already selected;
+Undo removes the setup together with the direction. A compiler the document
+already names is never changed: with XeLaTeX, LuaLaTeX or Tectonic only the
+package is added, and with pdfLaTeX the direction is refused.
 The document's language and fonts are retained. Controls are disabled in object
 fields and unsupported paragraph containers; a separate root must be editable
 when its setup needs updating.
@@ -360,6 +377,9 @@ including after you have written in the body. Apply preserves the body and
 explicit language passages, updates the root preamble, and can be undone with
 the document's Undo command. Existing Hebrew fonts are retained; first enabling
 Hebrew uses Times New Roman and selects a Unicode compiler when needed.
+Number ranges such as `18--65` read left to right in right-to-left lines, as the
+PDF prints them. An article's bibliography is headed in the document's language,
+as Figure and Table are.
 Babel and custom language setups show their current language but stay controlled
 in Source. Compiler and font configuration can also be edited there. Changing a
 document's language does not change the language default for new documents.
@@ -369,9 +389,11 @@ for this document's compiler.
 ### Find and replace
 
 Click the header search field or press Ctrl/Cmd+F. Type a query to show the
-match count and navigation arrows; Enter advances and Escape clears the search.
-Visual's **Document > Find and replace** opens the full bar under the writing
-toolbar, with Replace and Replace all.
+match count and navigation arrows; Enter advances, and Escape clears the search
+and returns to the text. Visual's **Document > Find & Replace** opens the full
+bar under the writing toolbar, with Replace and Replace all. The menu items
+**Find & Replace** and **Symbols & structures** have the same names and shortcuts
+as in the Markdown editor.
 
 Visual search covers text in the main document editor. It does not search every
 visible field: titles, captions, table cells and other nested object fields are
@@ -1244,13 +1266,17 @@ workflow. See [Library](./sources.md).
 
 ### Links and document references
 
-Links use `\href` and the document's hyperlink setup. Click an existing link to
+Links use `\href` and the document's hyperlink setup; a link inserted without
+its own text is written `\url{…}`, which needs no package when `url` or
+`hyperref` is loaded. Links look as in the PDF: coloured with `colorlinks`,
+framed (cyan for addresses, red for internal links) with plain `hyperref`, and
+plain with `hidelinks`. Click an existing link to
 edit its plain label on paper. **Text** activates the same editor, and **Address**
 opens a compact field with Apply; incomplete addresses remain local drafts. Formatted labels keep their LaTeX and are edited in Source. Imported `\hyperref[label]{text}` and
 `\hyperlink{name}{text}` navigate to a labelled section or other supported target,
 including a literal `\hypertarget{name}{text}`. Section references display their
 number, and `\pageref` displays the target's page in the last matching PDF
-build, or the label in brackets without one. These commands retain their source syntax during supported edits. Links read as ordinary document text.
+build, or the label in brackets without one. These commands retain their source syntax during supported edits.
 
 ### Footnotes
 
@@ -1385,10 +1411,12 @@ Protection applies to those specific regions, not every possible unsupported
 TeX program.
 
 Click a source-only block to edit its source in place. **Apply LaTeX** and
-**Cancel** appear inside it; Ctrl/Cmd+Enter applies and Escape cancels. Apply
-checks whether the document changed underneath the draft. **Delete** in the
-block header explicitly removes the block and any open draft, with document
-undo. Resize its field down to one line when needed; longer text remains
+**Cancel** appear inside it; Ctrl/Cmd+Enter applies and Escape cancels, also
+after you have clicked back into the text. Apply checks whether the document
+changed underneath the draft. **Delete** in the block header explicitly removes
+the block and any open draft, with document undo. The arrow keys select a block,
+and Backspace or Delete then removes it, also undoable. Copying a selected block
+copies its LaTeX source, also into apps that paste rich text. Resize its field down to one line when needed; longer text remains
 scrollable. **Source** opens the owning file. These blocks have no object footer.
 Their LaTeX is shown left to right in a monospace face and one size, also on a
 title page or in right-to-left text; hold the pointer over a block to see why

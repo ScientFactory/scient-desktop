@@ -278,7 +278,10 @@ than the source before the first edit. Metadata attributes are
 compared by value. Source acknowledgements preserve current field text and caret;
 an external projection can map a surviving selection through changed content,
 with a nearby caret fallback if its content disappeared. Reused parser IDs alone
-are not sufficient selection evidence.
+are not sufficient selection evidence. A list item's own blocks number their
+`sourceId`s from zero like the document's, so `rebindVisualTypingContent` binds a
+moved top-level node to an origin only of the same node type; a paragraph Enter
+lifts out of an empty last item is new, not the title or block sharing its id.
 
 ### Local input, conversion and save boundaries
 
@@ -439,17 +442,17 @@ Reader page, zoom and search controls belong in the header. Common object action
 are inline. Other tools use the stable portal destination in a named nonmodal
 inspector. The hidden inspector is inert; Escape returns to its trigger.
 
-| Active content                    | Current tools                                                                                                                                                                                   |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Heading / Part                    | Heading label; heading numbering in Text. Part has its own numbering and label controls.                                                                                                        |
-| Title                             | No separate title footer. Document > Title & authors focuses title, author or date on paper.                                                                                                    |
-| Equation                          | Edit LaTeX, display numbering/label where supported, and Rows & columns at an array caret. Placement and Symbols remain in Math.                                                                |
-| Table                             | Rows & columns (including Delete table), Cells (merge/split), Appearance, Caption and a label for a captioned table, subject to source constraints.                                             |
-| Figure                            | Replace, Appearance, Caption and a label for a captioned figure. Appearance contains width/alignment, supported caption position, placement and Delete figure. Caption text is edited on paper. |
-| Statement / proof                 | Available statement type, title and label; proof title.                                                                                                                                         |
-| References, links and footnotes   | Supported target/key/body/argument editing; bibliography records open the References panel.                                                                                                     |
-| Box, layout, listing or algorithm | Their supported source-owned appearance/body/row actions; recognition alone does not enable arbitrary structural changes.                                                                       |
-| Exact-source block                | Source navigation, Apply LaTeX, Cancel and Delete in the block; no duplicate contextual footer.                                                                                                 |
+| Active content                    | Current tools                                                                                                                                                                                                                                |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Heading / Part                    | Heading label; heading numbering in Text. Part has its own numbering and label controls.                                                                                                                                                     |
+| Title                             | No separate title footer. Document > Title & authors focuses title, author or date on paper.                                                                                                                                                 |
+| Equation                          | Edit LaTeX, display numbering/label where supported, and Rows & columns at an array caret. Placement and Symbols remain in Math.                                                                                                             |
+| Table                             | Rows & columns (including Delete table), Cells (merge/split), Appearance, Caption and a label for a captioned table, subject to source constraints.                                                                                          |
+| Figure                            | Replace, Appearance, Caption and a label for a captioned figure. Appearance contains width/alignment, supported caption position, placement and Delete figure. Caption text is edited on paper.                                              |
+| Statement / proof                 | Available statement type, title and label; proof title.                                                                                                                                                                                      |
+| References, links and footnotes   | Supported target/key/body/argument editing; bibliography records open the References panel.                                                                                                                                                  |
+| Box, layout, listing or algorithm | Their supported source-owned appearance/body/row actions; recognition alone does not enable arbitrary structural changes.                                                                                                                    |
+| Exact-source block                | Source navigation, Apply LaTeX, Cancel and Delete in the block; no duplicate contextual footer. Escape from the text closes an open draft; Backspace/Delete on the selected block removes it. Its clipboard HTML is `<pre>` with the source. |
 
 The nearest active object wins, including nested math over its containing table or
 statement. Activation is scoped to the Visual workspace. A plain object click
@@ -485,6 +488,11 @@ its own undo step. It stops on refusal, composition, typing, undo, outside
 adoption, closing/restarting find or another semantic document change.
 Position-neutral metadata repairs can continue the operation. The hook requires
 a stable commit callback so a render does not redefine that boundary.
+
+The header field's `onLeave` returns focus to the editor on Escape, after
+clearing an active query. The Document menu names the bar "Find & Replace" with
+the `pdf.find` shortcut, and the math palette "Symbols & structures", reusing
+the Markdown editor's catalog entries.
 
 ## Construct coverage
 
@@ -541,6 +549,27 @@ heading is saved from it via `latexAuthoredHeadingSource`, patched to any title
 change. Contents entries use its short title. Formatting a span that contains a
 comment is refused rather than letting `preserveSourceComments` move the comment.
 Headings with an inline `\texorpdfstring` still depend on the inline parser.
+
+Splitting a paragraph keeps the bytes between its inline units (line breaks,
+spaces, comments) when the wrappers are unchanged, and the planner adds no
+blank line beside a kept part. Joining two paragraphs uses
+`exactlyJoinedParagraphs`: when the joined content is exactly the two inline
+sequences, it removes one blank line (or nothing) between them and keeps the
+rest, validated by round trip. Tiptap's Blockquote Backspace, which lifts a
+later paragraph out of the quote, is replaced by ProseMirror's join, as in the
+Markdown editor; only the Mod-Shift-b shortcut is kept.
+
+Nested `ul`/`ol` levels draw LaTeX's standard labels from CSS when the paper
+carries `data-standard-itemize`/`data-standard-enumerate`
+(`latexStandardListLabels`): any `\labelitem…`, `\labelenum…`, `\theenum…` or
+an enumitem `label` setting turns that kind off. Per-list labels and
+`\item[…]` keep precedence. Description terms use logical padding, so the
+`\labelsep` gap follows the text direction.
+
+`latexNumberRanges.ts` draws digit–dash–digit runs (`18–65`, `0.35–0.49`) in an
+LTR isolate (`dir="ltr"` inline decoration). Unicode bidi would otherwise put the
+en dash on the right-to-left side; TeX keeps the order. The plugin recomputes
+only text blocks a transaction touched.
 
 Lists read `\item[label]` in `itemize` and `enumerate`: the label stays in the
 item's retained prefix bytes and its plain-text form is `sourceMeta.itemLabel`,
@@ -712,7 +741,11 @@ language/direction environments can change paragraph direction. Alignment follow
 that direction, with math and source glyph flow isolated LTR. Unsupported or
 unresolved setup shows a notice and automatic direction rather than claiming a
 resolved language. Text > Direction exposes bounded paragraph LTR/RTL actions,
-not a general language/macro manager.
+not a general language/macro manager. `prepareLatexParagraphDirectionSetup` adds
+`bidi` or `luabidi` only without a bidi provider, writes an engine comment only
+where none exists, and returns null for a declared pdfLaTeX, so the direction is
+refused rather than the engine changed. The setup patches are part of the same
+edit, so one Undo removes both.
 
 Bilingual source wrappers are retained across styled runs and inline math.
 Supported `texthebrew`/`textenglish` in math use screen-only language/font spans
@@ -1304,7 +1337,12 @@ Changing keys retains the existing command and optional notes. This does not
 provide project-wide key renaming.
 
 `href`, supported hyperlink/hypertarget and optional-label hyperref retain their
-argument structure. Plain link fields can be edited in the footer; formatted
+argument structure. `latexDocumentLinkColors` also reports hyperref's default
+frames (`linkbordercolor`, `urlbordercolor`) when hyperref is loaded without
+`colorlinks`, `hidelinks` or `pdfborder={0 0 0}`; link buttons carry `data-link`
+(`url` or `internal`) and draw the frame as a 1px outline. The Link dialog
+writes `\url{u}` when the text equals the address and the address has no
+`\{}%#` or space, so the url package (or hyperref, which provides it) is enough. Plain link fields can be edited in the footer; formatted
 labels use the supported read-only/source path rather than being flattened into
 plain text. Navigation shares temporary highlighting and does not add source or
 history. Same-file heading-label rename plans can update known reference
@@ -1604,6 +1642,14 @@ Minipage semantics and oversized notes are not generally fragmented/reconciled.
 Simple running headers/footers can show supported page/section tokens, first-page
 style and odd/even fields outside the editor model. Custom executable page styles
 remain compiler-owned.
+
+Fit has a readability floor: when the fit scale would draw body text under
+12 CSS pixels, the editor zooms to 12 pixels instead and passes a narrower
+screen page (`LatexScreenPage`) to `LatexPagedPresentation` through its
+`screenPage` option. Its width is the pane's, and the left and right margins
+shrink first, down to two body-text widths, keeping their ratio. Fit still
+measures the document's own paper; landscape pages and fixed zoom keep it.
+The screen page changes only drawing and paging, never source.
 
 Visual shares reader zoom stepping, 25–500% manual range, fit-width calculation,
 stable scrollbar gutter and navigation sidebar geometry with PDF. Fit uses a
