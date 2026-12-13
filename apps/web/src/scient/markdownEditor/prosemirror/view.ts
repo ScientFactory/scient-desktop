@@ -500,20 +500,22 @@ export class ScientMarkdownEditorView {
 
   /**
    * Selects the followed text again, so a popup's action applies to it whatever moved the
-   * selection since it opened (an undo, an outside update). False when no text is followed.
+   * selection since it opened (an undo, an outside update). "lost" once an edit changed that
+   * text, and the action must not run; null when no text is followed.
    */
-  selectPopupTarget(): boolean {
+  selectPopupTarget(): "selected" | "lost" | null {
     const view = this.editorView;
     const target = view ? popupTarget(view.state) : null;
-    if (!view || target === null || target === "deleted") return false;
+    if (!view || target === null) return null;
+    if (target === "deleted") return "lost";
     const { doc, selection } = view.state;
-    if (selection.from === target.from && selection.to === target.to) return true;
+    if (selection.from === target.from && selection.to === target.to) return "selected";
     view.dispatch(
       view.state.tr
         .setSelection(TextSelection.between(doc.resolve(target.from), doc.resolve(target.to)))
         .setMeta(scientMarkdownTransactionOriginKey, "system"),
     );
-    return true;
+    return "selected";
   }
 
   /** Viewport box of the followed text, or null once edits removed it or replaced the document. */
@@ -902,7 +904,7 @@ export class ScientMarkdownEditorView {
   }
 
   setLink(href: string, title: string | null = null): boolean {
-    this.selectPopupTarget();
+    if (this.selectPopupTarget() === "lost") return false;
     const view = this.editorView;
     const link = scientMarkdownSchema.marks.link;
     if (!view || !link || !modeIsEditable(this.mode) || href.trim().length === 0) return false;
@@ -925,7 +927,7 @@ export class ScientMarkdownEditorView {
   }
 
   removeLink(): boolean {
-    this.selectPopupTarget();
+    if (this.selectPopupTarget() === "lost") return false;
     const view = this.editorView;
     const link = scientMarkdownSchema.marks.link;
     if (!view || !link || !modeIsEditable(this.mode)) return false;

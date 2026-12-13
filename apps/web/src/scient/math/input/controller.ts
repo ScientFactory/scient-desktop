@@ -40,9 +40,9 @@ export interface MathInputAdapter {
   focus(): void;
   /**
    * Selects again the text the open palette works on, where edits since it opened moved it.
-   * False when the host does not follow that text.
+   * "lost" once an edit changed that text; null when the host does not follow it.
    */
-  retarget?(): boolean;
+  retarget?(): "selected" | "lost" | null;
 }
 interface PanelState {
   readonly open: boolean;
@@ -130,10 +130,17 @@ export class MathInputController {
     this.contextCache = { source: snapshot.source, from, to, format: snapshot.format, region };
     return region === null ? null : { snapshot, region };
   }
-  /** A palette whose text the host follows works on that text where it is now. */
-  private retarget(): void {
-    if (!this.panel.open || !this.paletteSnapshot || !this.adapter.retarget?.()) return;
-    this.paletteSnapshot = this.context()?.snapshot ?? this.paletteSnapshot;
+  /**
+   * A palette whose text the host follows works on that text where it is now. False once an
+   * edit changed that text: the command must not run, and the snapshot stays as it was.
+   */
+  private retarget(): boolean {
+    if (!this.panel.open || !this.paletteSnapshot || !this.adapter.retarget) return true;
+    const result = this.adapter.retarget();
+    if (result === "lost") return false;
+    if (result === "selected")
+      this.paletteSnapshot = this.context()?.snapshot ?? this.paletteSnapshot;
+    return true;
   }
   private commit(edit: MathEdit, display: boolean): boolean {
     const current = this.context();
@@ -183,7 +190,7 @@ export class MathInputController {
     return false;
   }
   execute(id: string): boolean {
-    this.retarget();
+    if (!this.retarget()) return false;
     const current = this.context();
     if (!current) return false;
     if (id === "math.palette") {
@@ -266,7 +273,7 @@ export class MathInputController {
     );
   }
   matrix(environment: MatrixEnvironment, rows: number, columns: number): boolean {
-    this.retarget();
+    if (!this.retarget()) return false;
     const current = this.context();
     if (!current) return false;
     if (

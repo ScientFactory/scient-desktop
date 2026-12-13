@@ -22,7 +22,7 @@ function focusMathSource(
  * Existing equation fields register their own (inner) adapter. */
 export function markdownMathController(
   getView: () => EditorView | null,
-  retarget?: () => boolean,
+  retarget?: () => "selected" | "lost" | null,
 ): MathInputController {
   const read = (): MathInputSnapshot | null => {
     const view = getView();
