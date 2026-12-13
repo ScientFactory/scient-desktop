@@ -916,8 +916,8 @@ side and the environment's name as a small label. Its text edits on paper like
 any other text, and Enter at its end stays inside. The `\begin` and `\end` lines,
 with their options, never change in Visual; change them in Source. Select the box
 to delete or copy it whole. An environment whose content is not ordinary text,
-such as a table-like grid, verbatim text or a definition that changes TeX's
-rules, stays as source.
+such as a table-like grid or rows ended by `\\`, verbatim text, text inside a
+condition, or a definition that changes TeX's rules, stays as source.
 
 Grouped legacy math-font commands such as `K_{\rm LQR}` remain usable in
 supported statement bodies. References in proof headings can navigate to their

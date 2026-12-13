@@ -790,8 +790,10 @@ is projected recursively and patched through `patchEnvironmentContainer`, so
 edits are narrow and only inside the body. The container is refused, leaving exact source
 for that environment only, for: names owned by other adapters (lists, Beamer,
 statements, floats, math, literal and drawing environments); a body with
-top-level `&`, `^`, `_`, `#`, a stray `\end`, unbalanced braces or syntax-changing
-commands; a preamble definition that is not a plain wrapper (verbatim,
+top-level `&`, `^`, `_`, `#`, a row ending (`\\`, `\cr`), a stray `\end`,
+unbalanced braces or explicit groups, a conditional (any `\if…`, `\fi`) that could
+hide the real `\end`, or commands that change how TeX reads characters and lines
+(catcodes, `\obeylines`, `\everypar`); a preamble definition that is not a plain wrapper (verbatim,
 `\BODY` or an xparse `b`, boxes, conditionals, catcodes, character handling such
 as `\obeylines`, math or nested owned environments, classified once every
 definition in the preamble is read, so order does not matter); and a body with no

@@ -392,17 +392,22 @@ function environmentEnd(source: string, from: number, depth = 0): number | null 
   return null;
 }
 
-/** Commands that change how TeX reads the following characters, or that end the document. */
+/**
+ * Commands that change how TeX reads the following characters or lines, that decide by
+ * condition what TeX reads at all (an `\\end` inside a false branch is not the end), that end
+ * an alignment row, or that end the document.
+ */
 const SYNTAX_CHANGES =
-  /^(?:catcode|makeatletter|makeatother|verbatim|endverbatim|iffalse|iftrue|fi|else|or|csname|endcsname|expandafter|begin@document|enddocument|documentclass|usepackage)$/u;
+  /^(?:catcode|makeatletter|makeatother|verbatim|endverbatim|if[A-Za-z@]*|unless|fi|else|or|csname|endcsname|expandafter|obeylines|obeyspaces|obeycr|obeytabs|everypar|endlinechar|newlinechar|scantokens|cr|crcr|tabularnewline|begin@document|enddocument|documentclass|usepackage)$/u;
 
 /**
- * Whether the body is ordinary content at its own level: balanced groups, nested
- * environments, inline or display formulas, but no alignment `&`, no script characters
- * or parameters outside a formula, and no syntax changes.
+ * Whether the body is ordinary content at its own level: balanced groups, explicit groups
+ * and nested environments, inline or display formulas, but no alignment `&` or row ending
+ * `\\\\`, no script characters or parameters outside a formula, and no syntax changes.
  */
 function ordinaryBody(body: string): boolean {
   let depth = 0;
+  let groups = 0;
   const skipTo = (closing: string, from: number) => {
     for (let at = from; at < body.length; at++) {
       if (body[at] === "%") {
@@ -442,9 +447,14 @@ function ordinaryBody(body: string): boolean {
         at = end - 1;
         continue;
       }
+      // A row ending: in a wrapper of a grid, the body is cells, not lines of text.
+      if (body[at + 1] === "\\") return false;
       const command = /^\\([A-Za-z@]+)/u.exec(body.slice(at));
       if (command) {
-        if (SYNTAX_CHANGES.test(command[1]!)) return false;
+        const name = command[1]!;
+        if (SYNTAX_CHANGES.test(name)) return false;
+        if (name === "begingroup" || name === "bgroup") groups++;
+        else if ((name === "endgroup" || name === "egroup") && --groups < 0) return false;
         at += command[0].length - 1;
       } else at++;
       continue;
@@ -461,7 +471,7 @@ function ordinaryBody(body: string): boolean {
     else if (character === "&" || character === "^" || character === "_" || character === "#")
       return false;
   }
-  return depth === 0;
+  return depth === 0 && groups === 0;
 }
 
 export interface LatexEnvironmentContainerRange {

@@ -471,3 +471,52 @@ describe("environment definitions", () => {
     });
   });
 });
+
+describe("bodies Visual cannot read as text", () => {
+  const boxes = (body: string, preamble = "\\newenvironment{widget}{}{}\n") =>
+    containers(projectLatexVisualDocument(document(body, preamble)).content);
+
+  it("keeps a body whose end a conditional or an open group could move as source", () => {
+    const hidden =
+      "Before.\n\n\\begin{widget}\nVisible.\n\n\\ifnum 1=0\n\nHidden.\n\\end{widget}\n\\fi\nRest.\n\\end{widget}\n\nAfter.";
+    const projection = projectLatexVisualDocument(
+      document(hidden, "\\newenvironment{widget}{}{}\n"),
+    );
+    expect(containers(projection.content)).toHaveLength(0);
+    expect(() => editText(projection.content, "Hidden", "Shown")).toThrow();
+    for (const body of [
+      "Key.\n\n\\begingroup\nRest.",
+      "Key.\n\\endgroup\nRest.",
+      "Key.\n\n\\bgroup Rest.",
+      "\\ifdefined\\foo Key.\\fi",
+      "\\unless\\ifx a b Key.\\fi",
+    ])
+      expect(boxes(`\\begin{widget}\n${body}\n\\end{widget}`), body).toHaveLength(0);
+    // Balanced explicit groups are ordinary content.
+    expect(boxes("\\begin{widget}\n\\begingroup Key.\\endgroup\n\\end{widget}")).toHaveLength(1);
+  });
+
+  it("keeps a body with row endings as source, whatever wraps it", () => {
+    const preamble = [
+      "\\newenvironment{widget}{\\begin{otherbox}}{\\end{otherbox}}",
+      "\\newenvironment{otherbox}{\\begin{tabular}{c}}{\\end{tabular}}",
+      "",
+    ].join("\n");
+    for (const definitions of ["", preamble])
+      for (const body of [
+        "Key\\\\\nBody.",
+        "Key\\\\[2pt]\nBody.",
+        "{Key\\\\ Body.}",
+        "Key\\cr Body.",
+      ])
+        expect(boxes(`\\begin{widget}\n${body}\n\\end{widget}`, definitions), body).toHaveLength(0);
+  });
+
+  it("keeps a body that changes how lines are read as source", () => {
+    for (const command of ["\\obeylines", "\\obeyspaces", "\\everypar{x}"])
+      expect(
+        boxes(`\\begin{widget}\n${command}\n\nKey\nBody.\n\\end{widget}`),
+        command,
+      ).toHaveLength(0);
+  });
+});
