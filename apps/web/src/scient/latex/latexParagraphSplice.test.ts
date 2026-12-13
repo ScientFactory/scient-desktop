@@ -41,3 +41,23 @@ describe("Enter splits a paragraph as a splice, and Backspace joins it back", ()
     );
   });
 });
+
+describe("a block inserted after another keeps the source around it", () => {
+  it.each([
+    [
+      "\\begin{enumerate}\n\\item One\n\\end{enumerate} % end list",
+      "\\begin{enumerate}\n\\item One\n\\end{enumerate} % end list\n\nX",
+    ],
+    [
+      "\\begin{itemize}\n\\item One\n\\end{itemize} % end list\n\n  After.",
+      "\\begin{itemize}\n\\item One\n\\end{itemize} % end list\n\nX\n\n  After.",
+    ],
+    [
+      "\\begin{itemize}\n\\item One\n\\end{itemize}\n\n  After.",
+      "\\begin{itemize}\n\\item One\n\\end{itemize}\n\nX\n\n  After.",
+    ],
+    ["\\section{Head}\nText.", "\\section{Head}\n\nX\n\nText."],
+  ])("%j", (original, inserted) => {
+    expect(change(document(original), document(inserted))).toBe(document(inserted));
+  });
+});

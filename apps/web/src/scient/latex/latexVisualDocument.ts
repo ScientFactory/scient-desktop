@@ -1,6 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
-import { latexParagraphSplice } from "./latexParagraphSplice";
+import { latexBlockInsertion, latexParagraphSplice } from "./latexParagraphSplice";
 import {
   introducesLatexParagraphDirection,
   latexParagraphDirectionSupported,
@@ -13675,6 +13675,14 @@ function planLatexVisualDocumentChange(
       to = after.from;
     else if (!replacement && !after)
       to += /^[\t ]*%[^\r\n]*/u.exec(source.slice(to))?.[0].length ?? 0;
+    const inserted =
+      before?.node.type === "latexDisplayMath" || after?.node.type === "latexDisplayMath"
+        ? null
+        : latexBlockInsertion(source, from, oldChanged.length, before, after, eol);
+    if (inserted && replacement) {
+      from = to = inserted.at;
+      replacement = inserted.before + replacement + inserted.after;
+    }
     // A split or join keeps the spacing around the paragraph; an empty part takes a blank line.
     // Otherwise an edge block that stays the same kind keeps the gap it had.
     const same = (index: number) =>
@@ -13682,8 +13690,10 @@ function planLatexVisualDocumentChange(
       joined === null &&
       !!replacement &&
       oldChanged.at(index)?.node.type === newChanged.at(index)?.type;
-    const keepsBefore = joined !== null || (split !== null && split[0] !== "\\par") || same(0);
-    const keepsAfter = joined !== null || (split !== null && split.at(-1) !== "\\par") || same(-1);
+    const keepsBefore =
+      !!inserted || joined !== null || (split !== null && split[0] !== "\\par") || same(0);
+    const keepsAfter =
+      !!inserted || joined !== null || (split !== null && split.at(-1) !== "\\par") || same(-1);
     if (!keepsBefore && before && /^\s*$/u.test(source.slice(before.to, from))) from = before.to;
     if (!keepsAfter && after && /^\s*$/u.test(source.slice(to, after.from))) to = after.from;
     const originalGap = before && after ? source.slice(before.to, after.from) : "";
@@ -13719,7 +13729,7 @@ function planLatexVisualDocumentChange(
     if (deletion.after && deletion.gap !== eol && !/\r?\n[\t ]*\r?\n$/u.test(replacement))
       replacement += eol;
   } else replacement = withComments;
-  if (replacement && from > 0 && source[from - 1] !== "\n") {
+  if (replacement && from > 0 && source[from - 1] !== "\n" && !/^\r?\n/u.test(replacement)) {
     const precedingLine = source.slice(source.lastIndexOf("\n", from - 1) + 1, from);
     if (
       precedingLine.includes("%") &&

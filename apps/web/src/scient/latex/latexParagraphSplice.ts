@@ -48,3 +48,28 @@ export function latexParagraphSplice(
     next.wrappers.slice(0, open).join("") + source.slice(at),
   ];
 }
+
+/**
+ * Where blocks inserted after another go: after its closing line, comment included, so the
+ * gap before the next block and its indentation stay as they were. The inserted text takes a
+ * blank line before it and, unless the gap already has one, after it.
+ */
+export function latexBlockInsertion(
+  source: string,
+  from: number,
+  removed: number,
+  before: { readonly to: number } | undefined,
+  after: { readonly from: number } | undefined,
+  eol: string,
+): { at: number; before: string; after: string } | null {
+  if (removed || !before || (after && after.from !== from) || (!after && before.to !== from))
+    return null;
+  const at = before.to + (/^[\t ]*%[^\r\n]*/u.exec(source.slice(before.to))?.[0].length ?? 0);
+  const gap = after ? source.slice(at, after.from) : "";
+  if (!/^\s*$/u.test(gap)) return null;
+  return {
+    at,
+    before: eol + eol,
+    after: !after || /\r?\n[\t ]*\r?\n/u.test(gap) ? "" : /^\r?\n/u.test(gap) ? eol : eol + eol,
+  };
+}
