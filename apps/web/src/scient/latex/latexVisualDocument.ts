@@ -113,7 +113,11 @@ import {
   patchLatexBeamerBlock,
   type LatexBeamerHooks,
 } from "./latexBeamer";
-import { latexBlockSwitchEnd, latexBlockSwitchNode } from "./latexBlockSwitches";
+import {
+  isLatexBlockSwitch,
+  latexBlockSwitchEnd,
+  latexBlockSwitchNode,
+} from "./latexBlockSwitches";
 import {
   latexCommandSignature,
   latexPreambleDefinedNames,
@@ -10872,6 +10876,16 @@ function planLatexVisualDocumentChange(
       replacement = eol + replacement;
   }
   let changedSource = source.slice(0, from) + replacement + source.slice(to);
+  // Text right after a switch can extend it: X typed after \raggedright{} or "plus 2pt"
+  // after \vskip 1pt. The switch must still end where it did.
+  const switchBefore = previous[prefix - 1];
+  if (
+    switchBefore &&
+    isLatexBlockSwitch(switchBefore.node) &&
+    latexBlockSwitchEnd(changedSource.slice(switchBefore.from)) !==
+      latexBlockSwitchEnd(source.slice(switchBefore.from))
+  )
+    return null;
   let rootEdit: LatexSourceEdit["root"];
   const previousNodes = oldChanged.map((block) => block.node);
   const ownPreamble = latexDocumentBoundary(source) !== null;

@@ -793,7 +793,11 @@ Block-level switches (`latexBlockSwitches.ts`) are runs of known declarations,
 skips and spacing commands with their exact argument count. A run at block level
 becomes a `latexRichPreview` of kind `switch` that serializes its raw source.
 In front of content that would otherwise be raw, the run is split off and the
-rest projects on its own. A declaration-led block that would make the rest of the
+rest projects on its own. An empty group `{}` ending a command name belongs to
+the switch. `\vskip`/`\hskip` glue is read whole, `plus` and `minus` parts
+included, across one line break and in either case; a keyword TeX would keep
+reading leaves the block as source. An edit to the block after a switch is
+refused when the switch would no longer end where it did. A declaration-led block that would make the rest of the
 document source keeps its switch as a piece too, so the blocks after it stay open
 until the command that really changes syntax. A size is shown only where its
 scope is provable: a size environment, a declaration running to the end of the

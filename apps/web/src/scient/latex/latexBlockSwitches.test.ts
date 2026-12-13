@@ -145,3 +145,58 @@ describe("block-level switches", () => {
     expect(kinds).toEqual(["paragraph", "pagebreak", "paragraph"]);
   });
 });
+
+describe("switch boundaries", () => {
+  it("keeps typed text out of the command before it", () => {
+    const source = document("\\raggedright{}Outside.");
+    const kinds = projectLatexVisualDocument(source).content.content!.map(
+      (node) => node.attrs?.raw ?? node.type,
+    );
+    expect(kinds).toEqual(["\\raggedright{}", "paragraph"]);
+    expectNarrow(source, "Outside.", "XOutside.");
+    expectNarrow(document("\\raggedright Outside."), "Outside.", "XOutside.");
+    expectNarrow(document("\\raggedright{}Text."), "Text.", "XText.");
+    // A reopened edit is the same switch and paragraph.
+    const reopened = projectLatexVisualDocument(document("\\raggedright{}XText."));
+    expect(reopened.rawBlocks).toBe(0);
+  });
+
+  it("refuses text that would extend a skip", () => {
+    const source = document("\\vskip 1pt Text.");
+    for (const typed of ["plus 2pt Text.", "minus 1pt Text.", "plusText.", "PLUS 1fil Text."])
+      expect(
+        applyLatexVisualDocumentChange(
+          source,
+          projectLatexVisualDocument(source),
+          editText(projectLatexVisualDocument(source).content, "Text.", typed),
+        ),
+        typed,
+      ).toBeNull();
+    // A word that only starts like a keyword is ordinary text after the skip.
+    expectNarrow(source, "Text.", "pretty Text.");
+  });
+
+  it("reads the whole glue of a skip, across a line break and in any unit", () => {
+    expect(latexBlockSwitchEnd("\\vskip 1pt\nplus 2pt\nText")).toBe("\\vskip 1pt\nplus 2pt".length);
+    expect(latexBlockSwitchEnd("\\vskip 1pt plus 2sp Text")).toBe("\\vskip 1pt plus 2sp".length);
+    expect(latexBlockSwitchEnd("\\vskip 1pt plus 1fill minus 2bp Text")).toBe(
+      "\\vskip 1pt plus 1fill minus 2bp".length,
+    );
+    expect(latexBlockSwitchEnd("\\hskip 1 true cm Text")).toBe("\\hskip 1 true cm".length);
+    // Glue TeX would keep reading, or reads differently, stays source.
+    for (const uncertain of [
+      "\\vskip 1pt plus Text",
+      "\\vskip 1pt pluses",
+      "\\vskip 1pt plus 1fil l Text",
+      "\\vskip 1,5pt Text",
+      "\\vskip 2\\baselineskip Text",
+    ])
+      expect(latexBlockSwitchEnd(uncertain), uncertain).toBeNull();
+    const projection = projectLatexVisualDocument(document("\\vskip 1pt\nplus 2pt\nText."));
+    expect(projection.content.content!.map((node) => node.attrs?.raw ?? node.type)).toEqual([
+      "\\vskip 1pt\nplus 2pt",
+      "paragraph",
+    ]);
+    expectNarrow(document("\\vskip 1pt\nplus 2pt\nText."), "Text.", "Words.");
+  });
+});
