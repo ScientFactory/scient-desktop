@@ -302,13 +302,45 @@ Body.
     // The review's probe: the next keystroke replaced the empty note.
     const original =
       "\\documentclass{article}\n\\begin{document}\nDelta paragraph mentions Equation.\n\\end{document}";
+    const saved = await mountSource(_fixture, original);
+    const live = readMountedLatexVisualTestEditor(_fixture.container)!;
+    live.commands.setTextSelection(1 + "Delta paragraph mentions".length);
+    live.view.focus();
+    await userEvent.click(page.getByRole("button", { name: "Insert", exact: true }));
+    await userEvent.click(page.getByRole("menuitem", { name: "References" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /^Footnote/u }));
+    await expect
+      .poll(() => document.activeElement?.closest("[data-footnote-editor]") != null)
+      .toBe(true);
+    await userEvent.keyboard("New note.");
+    await expect.poll(saved).toBe(original.replace("mentions", "mentions\\footnote{New note.}"));
+  });
+
+  it("lifts quoted prose with Backspace as Paragraph does, keeping its bytes", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // The review's probe: Backspace at Alpha made no write.
+    const body = "Before.\n\\begin{quote}\nAlpha \\textit{B}\n\\end{quote}\nAfter.";
+    const original = `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
+    const saved = await mountSource(_fixture, original);
+    const live = readMountedLatexVisualTestEditor(_fixture.container)!;
+    live.commands.setTextSelection(1 + "Before.".length + 1 + 2);
+    live.view.focus();
+    await userEvent.keyboard("{Backspace}");
+    await expect.poll(saved).toBe(original.replace(body, "Before.\n\nAlpha \\textit{B}\n\nAfter."));
+  });
+
+  /** Mounts the editor on `original`; returns the saved source as it changes. */
+  async function mountSource(_fixture: _Fixture, original: string) {
     let current = original;
     function Harness() {
       const [source, setSource] = useState(current);
       const owner = useLatexVisualTestOwner(source);
       return (
         <LatexVisualEditor
-          draftKey="browser-footnote-insert-test"
+          draftKey="browser-keyboard-test"
           fileRevision="r1"
           source={source}
           sourceSnapshot={owner.snapshot}
@@ -327,20 +359,8 @@ Body.
     }
     await _fixture.root0.rerender(<Harness />);
     await readingViewReady(_fixture);
-    const live = readMountedLatexVisualTestEditor(_fixture.container)!;
-    live.commands.setTextSelection(1 + "Delta paragraph mentions".length);
-    live.view.focus();
-    await userEvent.click(page.getByRole("button", { name: "Insert", exact: true }));
-    await userEvent.click(page.getByRole("menuitem", { name: "References" }));
-    await userEvent.click(page.getByRole("menuitem", { name: /^Footnote/u }));
-    await expect
-      .poll(() => document.activeElement?.closest("[data-footnote-editor]") != null)
-      .toBe(true);
-    await userEvent.keyboard("New note.");
-    await expect
-      .poll(() => current)
-      .toBe(original.replace("mentions", "mentions\\footnote{New note.}"));
-  });
+    return () => current;
+  }
 
   it("edits the exact source of a scientific block with unsupported commands", async () => {
     await using _fixture = _createFixture();

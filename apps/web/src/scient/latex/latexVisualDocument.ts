@@ -13254,15 +13254,10 @@ function planLatexVisualDocumentChange(
         return latexAuthoredHeadingSource(node)?.replace(/\r?\n/gu, eol) ?? null;
       // No narrow patch: writing an edited block anew would respell its untouched source, and
       // a heading, quote or list made into other blocks would lose its label, marker or wrapper.
-      // A quote lifted to its one paragraph loses only the wrapper the lift removes.
-      const lifted =
-        previousBlock?.node.type === "blockquote" &&
-        previousBlock.node.content?.length === 1 &&
-        latexVisualNodeSignature(previousBlock.node.content[0]!) === latexVisualNodeSignature(node);
       if (
         previousBlock &&
         (SOURCE_WRAPPERS.has(previousBlock.node.type ?? "")
-          ? (previousBlock.node.type !== node.type && !lifted) || respellsProse(previousBlock)
+          ? previousBlock.node.type !== node.type || respellsProse(previousBlock)
           : respellsProse(previousBlock) &&
             (node.type === previousBlock.node.type ||
               nodeText(node).includes(nodeText(previousBlock.node))))
@@ -13361,20 +13356,6 @@ function planLatexVisualDocumentChange(
         after: !!after && to === after.from,
       };
     }
-  }
-  // A block lifted to a paragraph next to another one needs the blank line its wrapper gave it.
-  if (
-    oldChanged.length === 1 &&
-    newChanged.length === 1 &&
-    newChanged[0]!.type === "paragraph" &&
-    oldChanged[0]!.node.type !== "paragraph"
-  ) {
-    const before = previous[prefix - 1];
-    const after = previous[prefix + 1];
-    const joins = (neighbour: (typeof previous)[number] | undefined, gap: string) =>
-      neighbour?.node.type === "paragraph" && !/\r?\n[\t ]*\r?\n/u.test(gap);
-    if (joins(before, source.slice(before?.to ?? 0, from))) replacement = eol + replacement;
-    if (joins(after, source.slice(to, after?.from ?? to))) replacement += eol;
   }
   const withComments = preserveSourceComments(
     source.slice(from, to),

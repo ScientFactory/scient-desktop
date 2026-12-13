@@ -102,28 +102,3 @@ describe("partial edits to a command that prints several characters", () => {
     }
   });
 });
-
-describe("a quote lifted to its paragraph", () => {
-  /** Backspace at the start of the quoted paragraph: the quote becomes its one paragraph. */
-  const lift = (body: string) => {
-    const source = document(body);
-    const projection = projectLatexVisualDocument(source);
-    const content = (projection.content.content ?? []).flatMap((node) =>
-      node.type === "blockquote" ? (node.content ?? []) : [node],
-    );
-    return applyLatexVisualDocumentChange(source, projection, { type: "doc", content })?.source;
-  };
-  const paragraphs = (source: string | undefined) =>
-    projectLatexVisualDocument(source ?? "").blocks.map((block) => block.node.type);
-
-  it("stays apart from the paragraphs next to it", () => {
-    // The review's probes: without a blank line Alpha would join After, and Before too.
-    const after = lift("\\begin{quote}\nAlpha\n\\end{quote}\nAfter.");
-    expect(after).toBe(document("Alpha\n\nAfter."));
-    expect(paragraphs(after)).toEqual(["paragraph", "paragraph"]);
-    const both = lift("Before.\n\\begin{quote}\nAlpha\n\\end{quote}\nAfter.");
-    expect(both).toBe(document("Before.\n\nAlpha\n\nAfter."));
-    expect(paragraphs(both)).toEqual(["paragraph", "paragraph", "paragraph"]);
-    expect(lift("\\begin{quote}\nAlpha\n\\end{quote}\n\nAfter.")).toBe(document("Alpha\n\nAfter."));
-  });
-});

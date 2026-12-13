@@ -434,6 +434,7 @@ import {
   useLatexActionNotice,
 } from "./latexObjectAuthoring";
 import { insertLatexBlock, latexHrefNode } from "./latexInsertion";
+import { latexKeyboardLiftChange } from "./latexKeyboardLift";
 import { LatexBibliographyDialog } from "./LatexBibliographyDialog";
 import { LatexLinkDialog } from "./LatexLinkDialog";
 import { bibliographyPaths, withoutComments } from "./latexAuthoringModel";
@@ -7246,14 +7247,31 @@ function LatexVisualEditorReady(
   useLayoutEffect(() => {
     explicitSourceChange.current = (edit, content) =>
       projectLatexSourceEdit(edit, content, currentSetupSource.current, projection.current);
-    applyDocumentChange.current = (source, document, content, hint) =>
-      applyLatexVisualDocumentChange(source, document, content, {
+    applyDocumentChange.current = (source, document, content, hint) => {
+      // Backspace lifting a quote writes what Paragraph writes.
+      const resolveOwner = props.resolveSourceOwner;
+      const lift =
+        document.source === source
+          ? latexKeyboardLiftChange(
+              {
+                projection: document,
+                setup: document.setup ?? currentSetupSource.current,
+                ...(resolveOwner
+                  ? { owns: (from: number, to: number) => resolveOwner(source, from, to) !== null }
+                  : {}),
+              },
+              content,
+            )
+          : undefined;
+      if (lift !== undefined) return lift;
+      return applyLatexVisualDocumentChange(source, document, content, {
         rootSource: currentSnapshot.current.rootSource ?? null,
         setupSource: currentSetupSource.current,
         allowRootUpdates: canEditRoot,
         onMissingRequirement: (message) => setNotice(message),
         ...(hint?.editEnd ? { editEnd: hint.editEnd } : {}),
       });
+    };
   });
   const rawInputRecovery = useRef<LatexVisualRecovery | null>(null);
   const rawInputPersistedRecovery = useRef<LatexVisualRecovery | null>(null);

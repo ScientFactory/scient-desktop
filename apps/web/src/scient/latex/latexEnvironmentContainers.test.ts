@@ -9,6 +9,7 @@ import {
   latexEnvironmentContainer,
   latexEnvironmentContainerDefinitions,
 } from "./latexEnvironmentContainers";
+import { latexKeyboardLiftChange } from "./latexKeyboardLift";
 
 const document = (body: string, preamble = "") =>
   `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
@@ -349,10 +350,16 @@ describe("protected wrappers and pieces", () => {
         box,
       ).not.toBeNull();
     }
+    // Lifting the quote's paragraph out is Backspace's lift, written as Paragraph writes it.
     const quoted = document("Before.\n\n\\begin{quote}\nFirst line.\n\\end{quote}");
-    expect(changeBody(quoted, ([before, quote]) => [before!, ...quote!.content!])?.source).toBe(
-      document("Before.\n\nFirst line."),
-    );
+    const projection = projectLatexVisualDocument(quoted);
+    const [before, quote] = projection.content.content!;
+    expect(
+      latexKeyboardLiftChange(
+        { projection, setup: quoted },
+        { type: "doc", content: [before!, ...quote!.content!] },
+      )?.source,
+    ).toBe(document("Before.\n\nFirst line."));
     const frames = (body: string) =>
       `\\documentclass{beamer}\n\\begin{document}\n${body}\n\\end{document}\n`;
     const slides = frames(
