@@ -1580,7 +1580,10 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
   if (standalone) return from + standalone[0].length;
   const documentCommand = latexDocumentCommand(body, from);
   if (documentCommand) return documentCommand.end;
-  const bibliography = /^\\bibliography\s*\{[^{}]+\}/u.exec(body.slice(from));
+  const bibliography =
+    /^\\(?:bibliography\s*\{[^{}]+\}|printbibliography(?![A-Za-z@])(?:[\t ]*\[[^[\]\r\n%]*\])?)/u.exec(
+      body.slice(from),
+    );
   if (bibliography) return from + bibliography[0].length;
   const codeFile = latexLiteralFileInput(body, from);
   if (codeFile) return codeFile.end;
@@ -1640,7 +1643,9 @@ function nextBlockEnd(body: string, from: number, setup?: LatexVisualSetup): num
         (body[index] === "\\" &&
           Object.keys(latexContentDeclarations(body.slice(index)).style).length > 0) ||
         latexDocumentCommand(body, index) ||
-        /^\\(?:listoffigures|listoftables|bibliography)\b/u.test(body.slice(index))
+        /^\\(?:listoffigures|listoftables|bibliography|printbibliography)\b/u.test(
+          body.slice(index),
+        )
       )
         return index;
       if (body.startsWith("\\end{document}", index)) return index;
@@ -2208,7 +2213,10 @@ export function latexRomanNumber(value: number): string {
 }
 
 function parseBibliographyPreview(source: string): JSONContent | null {
-  if (/^(?:\\bibliographystyle\s*\{[^{}]+\}\s*)?\\bibliography\s*\{[^{}]+\}\s*$/u.test(source))
+  if (
+    /^(?:\\bibliographystyle\s*\{[^{}]+\}\s*)?\\bibliography\s*\{[^{}]+\}\s*$/u.test(source) ||
+    /^\\printbibliography(?![A-Za-z@])(?:[\t ]*\[[^[\]\r\n%]*\])?\s*$/u.test(source)
+  )
     return {
       type: "latexRichPreview",
       attrs: {

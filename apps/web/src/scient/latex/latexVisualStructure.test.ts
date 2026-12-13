@@ -210,3 +210,71 @@ describe("lists", () => {
     );
   });
 });
+
+describe("back matter", () => {
+  const biblatex = "\\usepackage{biblatex}\n\\addbibresource{refs.bib}";
+
+  it("shows \\printbibliography with or without options as the bibliography", () => {
+    for (const command of [
+      "\\printbibliography",
+      "\\printbibliography[title={References}]",
+      "\\printbibliography [heading=bibintoc]",
+    ]) {
+      bothEndings(`Text.\n\n${command}\n\nAfter.`, (body) => {
+        const source = document(body, biblatex);
+        const [, bibliography] = blocks(source);
+        expect(bibliography?.type, command).toBe("latexRichPreview");
+        expect(bibliography?.attrs?.kind).toBe("bibliography");
+        expect(bibliography?.attrs?.sourceMeta?.externalBibliography).toBe(true);
+        expect(edit(source, append("Text.", "X"))).toBe(
+          document(body.replace("Text.", "Text.X"), biblatex),
+        );
+        expect(edit(source, append("After.", "X"), 2)).toBe(
+          document(body.replace("After.", "After.X"), biblatex),
+        );
+      });
+    }
+  });
+
+  it("treats \\bibliography and \\bibliographystyle alike in either order", () => {
+    for (const body of [
+      "\\bibliographystyle{plain}\n\\bibliography{refs}",
+      "\\bibliography{refs}\n\\bibliographystyle{plain}",
+    ]) {
+      const kinds = blocks(document(body)).map((node) => node.attrs?.kind);
+      expect(kinds.toSorted()).toEqual(["bibliography", "documentCommand"]);
+    }
+  });
+
+  it("keeps generated lists and the appendix as compact document commands", () => {
+    for (const command of [
+      "\\appendix",
+      "\\printindex",
+      "\\printindex[names]",
+      "\\printglossary",
+      "\\printglossary[type=main, title={Terms}]",
+      "\\printglossaries",
+      "\\printacronyms",
+    ]) {
+      bothEndings(`Text.\n\n${command}\n\nAfter.`, (body) => {
+        const source = document(body);
+        const [, generated] = blocks(source);
+        expect(generated?.attrs?.kind, command).toBe("documentCommand");
+        expect(edit(source, append("After.", "X"), 2)).toBe(
+          document(body.replace("After.", "After.X")),
+        );
+      });
+    }
+    for (const command of ["\\tableofcontents", "\\listoffigures", "\\listoftables"])
+      expect(blocks(document(command))[0]?.attrs?.kind).toBe("toc");
+  });
+
+  it("renders a manual reference list with editable plain entries", () => {
+    const body =
+      "\\begin{thebibliography}{9}\n\\bibitem{a} A. Author, Title.\n\\bibitem[B99]{b} B. Author, Other.\n\\end{thebibliography}";
+    const [list] = blocks(document(body));
+    expect(list?.attrs?.kind).toBe("bibliography");
+    expect(list?.attrs?.editable).toBe(true);
+    expect(list?.attrs?.items.map((item: { label: string }) => item.label)).toEqual(["a", "b"]);
+  });
+});
