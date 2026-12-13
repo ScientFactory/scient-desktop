@@ -622,6 +622,25 @@ describe("table captions with a short caption", () => {
       }),
     ).toBeNull();
   });
+
+  it("edits a cell beside a caption Visual shows but cannot edit", () => {
+    for (const caption of [r`\caption{A \texttt{wide} table.}`, r`\caption{(\ref{eq:mean})}`]) {
+      const body = table(caption);
+      const source = document(body);
+      expect(
+        edit(source, (float) => {
+          float.attrs!.rows[0][0] = "b";
+        }),
+        caption,
+      ).toBe(document(body.replace("{l}a", "{l}b")));
+      expect(
+        edit(source, (float) => {
+          float.attrs!.caption = "New";
+        }),
+        caption,
+      ).toBeNull();
+    }
+  });
 });
 
 describe("figure appearance", () => {

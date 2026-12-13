@@ -6755,14 +6755,16 @@ function tableMetadataPatches(node: JSONContent, source: string) {
     }
   }
   if (removeCaption) return patches;
-  const addCaption = meta.captionRange === null && caption !== "";
-  const addLabel = meta.labelRange === null && label !== "";
-  // An unreadable caption or label is not missing: never add a second one.
-  if (
-    (addCaption && hasLiveCommand(source, "caption")) ||
-    (addLabel && hasLiveCommand(source, "label"))
-  )
-    return null;
+  // An unreadable caption or label is not missing: it stays as written, and a
+  // changed value is refused rather than added as a second command.
+  const missing = (name: "caption" | "label", range: unknown, value: string) => {
+    if (range !== null || value === "") return false;
+    if (!hasLiveCommand(source, name)) return true;
+    return value === exactMetadataSource(commandArgument(source, name) ?? "") ? false : null;
+  };
+  const addCaption = missing("caption", meta.captionRange, caption);
+  const addLabel = missing("label", meta.labelRange, label);
+  if (addCaption === null || addLabel === null) return null;
   if (!addCaption && !addLabel) return patches;
   if (!meta.hasFloat && !meta.longtable) return null;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
