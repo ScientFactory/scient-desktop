@@ -19,6 +19,50 @@ import { clearTypingDraft } from "./visualTyping";
 
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
+// Publication renders the editor with the new source. How often it runs while
+// keys arrive depends on the machine's speed, so it waits until typing ends.
+const publication = vi.hoisted(() => ({ held: false, waiting: new Set<() => void>() }));
+vi.mock("./editorBackgroundTask", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./editorBackgroundTask")>();
+  return {
+    createEditorBackgroundTask: (quietMs?: number, maximumWaitMs?: number) => {
+      const task = actual.createEditorBackgroundTask(quietMs, maximumWaitMs);
+      let held: (() => void) | undefined;
+      const release = () => {
+        const callback = held;
+        held = undefined;
+        if (callback) task.schedule(callback);
+      };
+      return {
+        schedule: (callback: () => void) => {
+          if (!publication.held) return task.schedule(callback);
+          held = callback;
+          publication.waiting.add(release);
+        },
+        cancel: () => {
+          held = undefined;
+          task.cancel();
+        },
+      };
+    },
+  };
+});
+
+/** Types `keys` with publication held; returns the React commits the keys caused. */
+async function typeCounting(renders: { count: number }, keys: string, afterKey = () => {}) {
+  renders.count = 0;
+  publication.held = true;
+  for (const key of keys) {
+    await userEvent.keyboard(key);
+    await act(afterKey);
+  }
+  const count = renders.count;
+  publication.held = false;
+  for (const release of publication.waiting) release();
+  publication.waiting.clear();
+  return count;
+}
+
 const KEY = "typing-renders";
 const TYPED = " quick brown fox jumps over the lazy dog";
 const document_ = (body: string) => String.raw`\documentclass{article}
@@ -101,7 +145,7 @@ async function mountAt(source: string, anchor: string) {
 // A key changes one paragraph and ProseMirror draws it. React work per key (a
 // toolbar or a whole-editor render) is what made Visual lag behind Markdown.
 describe("typing in LaTeX Visual", () => {
-  it("renders nothing for a key or its page plan; only publication renders", async () => {
+  it("renders nothing for a key or its page plan", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const anchor = "sits in the text.";
     await using mounted = await mountAt(
@@ -124,15 +168,12 @@ Closing paragraph with $x^2$ inline.`),
           .setMeta("addToHistory", false),
       );
     };
-    for (const character of TYPED) {
-      await userEvent.keyboard(character);
-      await act(publishPlan);
-    }
+    const renders = await typeCounting(mounted.renders, TYPED, publishPlan);
     await expect.poll(() => mounted.shown.source).toContain(`${anchor}${TYPED}`);
 
     // Before: the plan's revision was editor state, so each key rendered the
-    // whole editor (here at least once per key).
-    expect(mounted.renders.count).toBeLessThan(TYPED.length / 2);
+    // whole editor (here at least once per key). Starting to type renders a few times.
+    expect(renders).toBeLessThan(10);
   });
 
   it.each([
@@ -182,11 +223,10 @@ We bound the error for every n.
           .setMeta("addToHistory", false),
       );
     });
-    mounted.renders.count = 0;
-    for (const character of TYPED) await userEvent.keyboard(character);
+    const renders = await typeCounting(mounted.renders, TYPED);
     await expect.poll(() => mounted.shown.source).toContain(`${place.anchor}${TYPED}`);
     // Before: each key re-rendered the statement view or list controls, and
     // a node view's render also re-rendered every node view portal.
-    expect(mounted.renders.count).toBeLessThan(TYPED.length / 2);
+    expect(renders).toBeLessThan(10);
   });
 });
