@@ -208,6 +208,21 @@ def square(x):
     expect(projected.rawBlocks).toBe(1);
   });
 
+  it("deletes the repeated word the editor changed, keeping the other's spacing", () => {
+    const source = document("A test test  note.");
+    const projection = projectLatexVisualDocument(source);
+    const block = paragraph(projection.blocks[0]!.node.content![0]!.text!.replace("test ", ""));
+    const after = [text(block.content![0]!.text!.slice(2))];
+    expect(
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        { type: "doc", content: [block] },
+        { editEnd: { block, after } },
+      )?.source,
+    ).toBe(document("A test  note."));
+  });
+
   it("accepts spaces while typing without losing session offsets", () => {
     let source = document("Hello");
     let projection = projectLatexVisualDocument(source);

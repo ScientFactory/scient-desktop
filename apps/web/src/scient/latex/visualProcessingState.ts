@@ -33,6 +33,7 @@ export function visualChangeDelta(
     content: { ...input.content, content: after.slice(prefix, after.length - suffix) },
     rootSource: input.rootSource,
     allowRootUpdates: input.allowRootUpdates,
+    ...(input.editEnd ? { editEnd: input.editEnd } : {}),
   };
 }
 
@@ -87,6 +88,7 @@ export function createVisualProcessingState(maxEntries = 4, maxBytes = 8 * 1024 
         },
         rootSource: delta.rootSource,
         allowRootUpdates: delta.allowRootUpdates,
+        ...(delta.editEnd ? { editEnd: delta.editEnd } : {}),
       };
     },
   };

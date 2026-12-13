@@ -331,6 +331,23 @@ describe("writing editor source transactions", () => {
     },
   );
 
+  it("deletes the first of two repeated words where the editor deleted it", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    await mount(_fixture, "A test test  note.");
+    const published = nextWriteReceipt(_fixture, (source) => !source.includes("test test"));
+    const from = textPosition(_fixture, "test");
+    await act(() => editor(_fixture).commands.setTextSelection({ from, to: from + 5 }));
+    await act(() => {
+      const view = editor(_fixture).view;
+      view.dispatch(view.state.tr.deleteSelection());
+    });
+    await settleTyping(published);
+    expect(current).toBe(tex("A test  note."));
+  });
+
   it("maps # to the first level the menu offers for the document class", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

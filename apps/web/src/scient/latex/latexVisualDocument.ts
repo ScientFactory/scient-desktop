@@ -10833,10 +10833,23 @@ function minimallyPatchedBlock(
   if (!oldUnits) return null;
   const nextUnits = inlineEditorUnits(next.content ?? []);
   const keys = nextUnits.map(latexVisualNodeSignature);
+  // The editor's edit ended before the block's last `tail` units: they keep their source, which
+  // places an edit among repeated text (the first `test ` of `test test`, not the second).
+  const tail = editEnd?.signature === latexVisualNodeSignature(next) ? editEnd.tail : 0;
+  let suffix =
+    tail <= oldUnits.length &&
+    tail <= keys.length &&
+    keys
+      .slice(keys.length - tail)
+      .every((key, index) => key === oldUnits[oldUnits.length - tail + index]!.key)
+      ? tail
+      : 0;
   let prefix = 0;
-  while (prefix < oldUnits.length && prefix < keys.length && oldUnits[prefix]!.key === keys[prefix])
+  while (
+    prefix < Math.min(oldUnits.length, keys.length) - suffix &&
+    oldUnits[prefix]!.key === keys[prefix]
+  )
     prefix++;
-  let suffix = 0;
   while (
     suffix < oldUnits.length - prefix &&
     suffix < keys.length - prefix &&
@@ -11843,7 +11856,34 @@ export function latexSourceEditKeepsLocks(
   );
 }
 
+/** Where the editor's edits since the accepted source end: a text block and its content after. */
+export interface LatexVisualEditEnd {
+  readonly block: JSONContent;
+  readonly after: readonly JSONContent[];
+}
+/** The edit end of the change being planned, for the prose writer. */
+let editEnd: { readonly signature: string; readonly tail: number } | null = null;
+
 export function applyLatexVisualDocumentChange(
+  source: string,
+  projection: LatexVisualDocument,
+  nextContent: JSONContent,
+  context?: Parameters<typeof planLatexVisualDocumentChange>[3] & { editEnd?: LatexVisualEditEnd },
+): LatexVisualDocumentChange | null {
+  if (!context?.editEnd) return applyChange(source, projection, nextContent, context);
+  const outer = editEnd;
+  editEnd = {
+    signature: latexVisualNodeSignature(context.editEnd.block),
+    tail: inlineEditorUnits(context.editEnd.after).length,
+  };
+  try {
+    return applyChange(source, projection, nextContent, context);
+  } finally {
+    editEnd = outer;
+  }
+}
+
+function applyChange(
   source: string,
   projection: LatexVisualDocument,
   nextContent: JSONContent,

@@ -294,6 +294,7 @@ import { processVisualDocument } from "./visualProcessing";
 import { LatexInputPriority } from "./latexInputPriority";
 import { createVisualTypingJournal, prepareVisualTypingRecovery } from "./visualTypingJournal";
 import { visualDocumentJson } from "./visualDocumentJson";
+import { latexEditEndAfter, latexEditEndHint, type LatexEditEndState } from "./latexVisualEditEnd";
 import { visualProjectionCache } from "./visualProjectionCache";
 import { latexNavigationEntries } from "./latexNavigationEntries";
 import {
@@ -6940,6 +6941,8 @@ function LatexVisualEditorReady(
   // The ProseMirror plugins live for the editor's lifetime. Keep their source
   // adapter current across renderer hot updates without resetting user edits.
   const applyDocumentChange = useRef(applyLatexVisualDocumentChange);
+  // Where the edits since the accepted projection end; it places an edit among repeated text.
+  const editEnd = useRef<LatexEditEndState | null>(null);
   const explicitSourceChange = useRef(projectLatexSourceEdit);
   const accepted = useRef<{
     doc: ProseMirrorNode;
@@ -7021,12 +7024,13 @@ function LatexVisualEditorReady(
   useLayoutEffect(() => {
     explicitSourceChange.current = (edit, content) =>
       projectLatexSourceEdit(edit, content, currentSetupSource.current, projection.current);
-    applyDocumentChange.current = (source, document, content) =>
+    applyDocumentChange.current = (source, document, content, hint) =>
       applyLatexVisualDocumentChange(source, document, content, {
         rootSource: currentSnapshot.current.rootSource ?? null,
         setupSource: currentSetupSource.current,
         allowRootUpdates: canEditRoot,
         onMissingRequirement: (message) => setNotice(message),
+        ...(hint?.editEnd ? { editEnd: hint.editEnd } : {}),
       });
   });
   const rawInputRecovery = useRef<LatexVisualRecovery | null>(null);
@@ -7174,6 +7178,7 @@ function LatexVisualEditorReady(
   const installProjection = useStableCallback(
     (next: LatexVisualDocument, resetEditor: boolean, acceptedRepair: boolean = false) => {
       projection.current = next;
+      editEnd.current = null;
       setDisplayedTitle(next.blocks.some((block) => block.node.attrs?.kind === "title"));
       const editor = editorRef.current;
       if (!resetEditor || !editor || editor.isDestroyed) return;
@@ -7195,6 +7200,7 @@ function LatexVisualEditorReady(
         },
         () => {
           applying.current = false;
+          editEnd.current = null;
         },
       );
     },
@@ -7442,8 +7448,14 @@ function LatexVisualEditorReady(
         changed = cached.change;
       else {
         const content = retainLiveText ? pendingVisualContent(doc) : visualDocumentJson(doc);
+        const end = latexEditEndHint(editEnd.current, doc);
         changed = content
-          ? applyDocumentChange.current(expected, projection.current, content)
+          ? applyDocumentChange.current(
+              expected,
+              projection.current,
+              content,
+              end ? { editEnd: end } : undefined,
+            )
           : null;
       }
       accepted.current = null;
@@ -7606,6 +7618,7 @@ function LatexVisualEditorReady(
           editor.view.composing
         )
           return;
+        const end = latexEditEndHint(editEnd.current, doc);
         cancelConversion.current = processVisualDocument(
           {
             kind: "change",
@@ -7614,6 +7627,7 @@ function LatexVisualEditorReady(
             projection: document,
             content,
             ...context,
+            ...(end ? { editEnd: end } : {}),
           },
           (result) => {
             cancelConversion.current = null;
@@ -7734,6 +7748,14 @@ function LatexVisualEditorReady(
       return math ? nextState.tr.replaceWith(from, to, math) : null;
     },
   );
+  // The edit end with `transaction` applied, before the editor holds it.
+  const editEndContext = useStableCallback((transaction: Transaction) => {
+    const end = latexEditEndHint(
+      latexEditEndAfter(editEnd.current, [transaction]),
+      transaction.doc,
+    );
+    return end ? { editEnd: end } : undefined;
+  });
   const guardSourceFilter = useStableCallback((transaction: Transaction) => {
     if (isLatexVisualLoading(transaction)) return true;
     if (transaction.getMeta("scientLatexAcceptedProjection") === currentSnapshot.current.id)
@@ -7787,7 +7809,12 @@ function LatexVisualEditorReady(
           ? explicitSourceChange.current(nativeEdit, visualDocumentJson(transaction.doc))
           : null
         : content
-          ? applyDocumentChange.current(expected, projection.current, content)
+          ? applyDocumentChange.current(
+              expected,
+              projection.current,
+              content,
+              editEndContext(transaction),
+            )
           : null;
     const edit = nativeEdit ?? change?.edit;
     if (
@@ -8142,7 +8169,13 @@ function LatexVisualEditorReady(
       if (ordinaryDocuments.current.has(doc)) queueTyping(doc);
       else handleUpdateRef.current(doc);
     },
-    onTransaction: ({ transaction, editor: updated }) => {
+    onTransaction: ({ transaction, appendedTransactions, editor: updated }) => {
+      // Loading builds the accepted projection; other replacements lose track of the edit end.
+      if (isLatexVisualLoading(transaction)) editEnd.current = null;
+      else if (transaction.docChanged || appendedTransactions.length)
+        editEnd.current = applying.current
+          ? { doc: updated.state.doc, end: null }
+          : latexEditEndAfter(editEnd.current, [transaction, ...appendedTransactions]);
       if (isLatexVisualLoading(transaction)) return;
       // Setup-only steps can leave the projected body equal. Tiptap omits
       // onUpdate for those transactions, but their source and undo still belong
