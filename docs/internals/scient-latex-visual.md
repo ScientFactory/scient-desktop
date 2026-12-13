@@ -571,18 +571,33 @@ Headings with an inline `\texorpdfstring` still depend on the inline parser.
 
 Splitting a paragraph keeps the bytes between its inline units (line breaks,
 spaces, comments) when the wrappers are unchanged, and the planner adds no
-blank line beside a kept part. Joining two paragraphs uses
+blank line beside a kept part. `latexParagraphSplice` splits at the mapped gap
+itself, closing and reopening only the wrappers open there; a gap of only
+spaces keeps the older path, where Enter takes the space. A block inserted
+after another (`latexBlockInsertion`) goes after that block's closing line and
+its trailing comment and keeps the following gap.
+
+A new empty top-level paragraph is pending: `latexPendingParagraphs` tells it
+from an authored empty paragraph (an authored `\par` keeps its source id) and
+every write path drops it, so the source gains nothing until it has text, and
+then only the separator and the text. Each reprojection puts it back after the
+block it followed (`withLatexPendingParagraphs`), which carries it through Undo
+and outside source changes; a lost anchor drops it. Projection block lookups by
+live index go through `projectedBlockAt`, which skips pending paragraphs. Joining two paragraphs uses
 `exactlyJoinedParagraphs`: when the joined content is exactly the two inline
 sequences, it removes one blank line (or nothing) between them and keeps the
 rest, validated by round trip. Tiptap's Blockquote Backspace, which lifts a
 later paragraph out of the quote, is replaced by ProseMirror's join, as in the
 Markdown editor; only the Mod-Shift-b shortcut is kept.
 
-Nested `ul`/`ol` levels draw LaTeX's standard labels from CSS when the paper
-carries `data-standard-itemize`/`data-standard-enumerate`
-(`latexStandardListLabels`): any `\labelitem…`, `\labelenum…`, `\theenum…` or
-an enumitem `label` setting turns that kind off. Per-list labels and
-`\item[…]` keep precedence. Description terms use logical padding, so the
+Nested `ul`/`ol` levels draw their `::marker` from the paper variables
+`--scient-latex-{itemize|enumerate}-label-{1..4}` (`latexListLabelStyle`). It
+reads enumitem `\setlist`, `\setenumerate` and `\setitemize` labels in
+enumitem's precedence (global, level, kind, kind and level; last wins), and
+picks the counters the main language prints: Latin counters for left-to-right
+languages without their own script, decimal and Hebrew letters for Polyglossia
+Hebrew. A label it cannot prove, including a redefined label command, is drawn
+as its source text. Per-list labels and `\item[…]` keep precedence. Description terms use logical padding, so the
 `\labelsep` gap follows the text direction.
 
 Number ranges get no forced order: XeTeX's bidi sets `18--65` in a Hebrew line as
@@ -801,8 +816,10 @@ unresolved setup shows a notice and automatic direction rather than claiming a
 resolved language. Text > Direction exposes bounded paragraph LTR/RTL actions,
 not a general language/macro manager. `prepareLatexParagraphDirectionSetup` adds
 `bidi` or `luabidi` only without a bidi provider, writes an engine comment only
-where none exists, and returns null for a declared pdfLaTeX, so the direction is
-refused rather than the engine changed. The setup patches are part of the same
+where none exists, and returns null for a declared pdfLaTeX or an unrecognised
+compiler declaration, so the direction is refused rather than the engine
+changed. Its patches are insertions only (`latexWrappingPatches` turns a wrap
+into two), so no other byte is rewritten. The setup patches are part of the same
 edit, so one Undo removes both.
 
 Bilingual source wrappers are retained across styled runs and inline math.
@@ -1407,11 +1424,18 @@ provide project-wide key renaming.
 
 `href`, supported hyperlink/hypertarget and optional-label hyperref retain their
 argument structure. `latexDocumentLinkColors` also reports hyperref's default
-frames (`linkbordercolor`, `urlbordercolor`) when hyperref is loaded without
-`colorlinks`, `hidelinks` or `pdfborder={0 0 0}`; link buttons carry `data-link`
-(`url` or `internal`) and draw the frame as a 1px outline. The Link dialog
-writes `\url{u}` when the text equals the address and the address has no
-`\{}%#` or space, so the url package (or hyperref, which provides it) is enough. Plain link fields can be edited in the footer; formatted
+frames (`linkbordercolor`, `urlbordercolor`, `citebordercolor`) when hyperref
+is loaded without `colorlinks`, `hidelinks` or a zero `pdfborder`. Options are
+split brace-aware and applied in order; `draft`, `final`, `allcolors`,
+`allbordercolors` and three-number `pdfborder` are read, and any other unknown
+option gives no frame and no colour. Link buttons carry `data-link` (`url` or
+`internal`); they, resolved references and citation buttons draw the frame as a
+1px outline. The Link dialog writes `\url{u}` when the text equals the address
+and the address has no `\{}` or space, so the url package (or hyperref, which
+provides it) is enough. `#` and `%` are allowed only where `\url` is in ordinary
+text (`latexUrlAddressFits`: no marks, only paragraph, list and quote
+ancestors), where the shared lexer reads a top-level `\url` argument as literal
+(`latexVerbatimArgumentEnd`). A label with formatting becomes the `\href` text. Plain link fields can be edited in the footer; formatted
 labels use the supported read-only/source path rather than being flattened into
 plain text. Navigation shares temporary highlighting and does not add source or
 history. Same-file heading-label rename plans can update known reference
@@ -1687,7 +1711,11 @@ formula/image/font completion invalidates affected measurements. Cached heights
 and immutable-node measurements survive cancelled batches when still valid.
 
 `latexPagedFlow.ts` checkpoints continuation state and backs up affected keep
-and elastic groups before reusing an equal suffix. Display skips can shrink
+and elastic groups before reusing an equal suffix.
+
+Interword shrink published in a pass changes its paragraph's height only once it
+applies, after the following origins are read from the DOM; `latexSpacingShift`
+measures that change on the live paragraph and adds it to every later origin. Display skips can shrink
 within a bounded allowance rather than scaling the formula. Global profile
 changes invalidate measurements. Work yields in batches, rejects obsolete
 generations, waits through composition and skips panes without usable geometry.
@@ -1740,7 +1768,12 @@ Fit has a readability floor: when the fit scale would draw body text under
 screen page (`LatexScreenPage`) to `LatexPagedPresentation` through its
 `screenPage` option. Its width is the pane's, and the left and right margins
 shrink first, down to two body-text widths, keeping their ratio. Fit still
-measures the document's own paper; landscape pages and fixed zoom keep it.
+measures the document's own paper; fixed zoom keeps it. A landscape sheet stays
+turned only when the fit for the landscape canvas keeps the floor; otherwise the
+editor passes a screen page (the paper's own one when portrait pages fit), the
+presentation marks no sheet landscape, and the region is measured at its
+natural height on a page of its own, upright at the page's width
+(`--scient-latex-landscape-width`).
 The screen page changes only drawing and paging, never source.
 
 Visual shares reader zoom stepping, 25–500% manual range, fit-width calculation,

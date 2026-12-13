@@ -144,7 +144,10 @@ Use the minus and plus controls for five-percentage-point zoom steps between
 follows pane resizing. Zoom affects only the screen, not LaTeX paper dimensions.
 Fit never sets body text smaller than about 12 pixels: in a narrow pane the page
 on screen becomes as wide as the pane, its margins shrink first and the text
-then wraps to the narrower page. The PDF keeps the document's paper.
+then wraps to the narrower page. The PDF keeps the document's paper. A landscape
+page is drawn turned only when the pane shows it at that size; otherwise the
+portrait pages keep their fit and the landscape content takes a page of its own
+at their width.
 
 In Visual, pinch a trackpad or hold Ctrl while scrolling to zoom around the
 pointer. Ordinary two-finger scrolling moves through the document. Formula
@@ -190,8 +193,11 @@ the heading levels, Quote and Long quotation, plus Part and Chapter where
 supported. **Text > Alignment** contains Left-aligned text and Right-aligned text.
 Quote is unavailable inside a list item. Backspace at the start of a paragraph
 inside a quote joins it to the paragraph before, as in the Markdown editor, so
-Enter followed by Backspace gives back the file as it was. A split and the join
-after it keep the paragraph's own line breaks and comments.
+Enter followed by Backspace gives back the file as it was. A new empty paragraph
+is on the page only: the file gains it, with its blank line, once you type in it,
+so Enter followed by Backspace anywhere leaves the file untouched, and leaving a
+list with Enter changes only the list. A split and the join after it keep the
+paragraph's own line breaks and comments.
 
 Long quotation and the two alignments format the current paragraph, or the
 selected paragraphs, by wrapping them in `quotation`, `flushleft` or
@@ -302,9 +308,12 @@ and literal `leftmargin` settings is reflected in the canvas.
 
 Nested lists show LaTeX's standard markers: –, ∗ and · for the second to fourth
 bullet levels, and (a), i. and A. for numbered ones. Each kind counts its own
-depth, so a bullet list inside a numbered list starts with •. A document that
-redefines a label command (`\labelitemii`, `\theenumii` and the like) or sets an
-enumitem `label` shows the plain marker instead; the PDF shows its own labels.
+depth, so a bullet list inside a numbered list starts with •. Labels set in the
+preamble with enumitem's `\setlist`, `\setenumerate` or `\setitemize` are drawn
+when they are plain counters and text, such as `label=\alph*)`, and Hebrew
+documents using Polyglossia number in Hebrew letters where the PDF does. A label
+Visual cannot read, such as one from a redefined `\labelenumii`, is drawn as its
+LaTeX source.
 A description term keeps a small gap before its text in either direction.
 
 ### Title, authors, date and abstract
@@ -387,7 +396,8 @@ overridden. If the root has no bidi support, the first direction action adds
 `bidi` and selects XeLaTeX, or adds `luabidi` when LuaLaTeX is already selected;
 Undo removes the setup together with the direction. A compiler the document
 already names is never changed: with XeLaTeX, LuaLaTeX or Tectonic only the
-package is added, and with pdfLaTeX the direction is refused.
+package is added, and with pdfLaTeX or a compiler Scient does not recognise the
+direction is refused.
 The document's language and fonts are retained. Controls are disabled in object
 fields and unsupported paragraph containers; a separate root must be editable
 when its setup needs updating.
@@ -1310,9 +1320,12 @@ workflow. See [Library](./sources.md).
 
 Links use `\href` and the document's hyperlink setup; a link inserted without
 its own text is written `\url{…}`, which needs no package when `url` or
-`hyperref` is loaded. Links look as in the PDF: coloured with `colorlinks`,
-framed (cyan for addresses, red for internal links) with plain `hyperref`, and
-plain with `hidelinks`. Click an existing link to
+`hyperref` is loaded. A label with formatting is kept as the `\href` text. In
+ordinary text an address may contain `#` and `%`, written as typed inside
+`\url`. Links look as in the PDF: coloured with `colorlinks`, framed (cyan for
+addresses, red for internal links and green for citations) with plain
+`hyperref`, and plain with `hidelinks` or `draft`. Frame colours and widths set
+with options such as `allbordercolors` and `pdfborder` are followed. Click an existing link to
 edit its plain label on paper. **Text** activates the same editor, and **Address**
 opens a compact field with Apply; incomplete addresses remain local drafts. Formatted labels keep their LaTeX and are edited in Source. Imported `\hyperref[label]{text}` and
 `\hyperlink{name}{text}` navigate to a labelled section or other supported target,
