@@ -1181,6 +1181,19 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.absent).toContain("part1/sec/part1/sec/species.tex");
   });
 
+  it("keeps an include of a file with unreadable inline code in place and opens the rest", () => {
+    // The review's probe: an included file with `\\verb|oops` blocked the whole document.
+    const { assembled } = assemble("main.tex", {
+      "main.tex": document("Before.\n\n\\input{a}\n\nAfter."),
+      "a.tex": "\\verb|oops\n",
+    });
+    expect(assembled.errors).toEqual([]);
+    expect(assembled.source).toContain("\\input{a}");
+    expect(assembled.source).toContain("After.");
+    expect(assembled.incomplete).toBe(true);
+    expect(assembled.paths).toContain("a.tex");
+  });
+
   it("keeps an include of a file it may not read in place, trying no other file", () => {
     const map = files({
       "main.tex": document("Before.\n\n\\input{locked}"),

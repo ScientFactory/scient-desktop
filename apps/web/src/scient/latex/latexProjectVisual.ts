@@ -208,6 +208,8 @@ export function assembleVisualProject(
   const chunks: string[] = [];
   let length = 0;
   let last = "";
+  // Whether a file has inline code Visual cannot read exactly, by path.
+  const uncertain = new Map<string, boolean>();
   // Every file an include has asked for, found or not.
   const asked = new Set<string>();
   const append = (text: string, path: string | null, sourceFrom: number, occurrence: number) => {
@@ -538,10 +540,14 @@ export function assembleVisualProject(
       // Read in batches; the rest stay in place until those arrive.
       if (!included && result.missing.length >= BATCH_LIMIT) continue;
       const circular = [...stack, path].includes(targetPath);
+      // An unbounded inline code span may hide or expose an include: the file is not read here.
+      if (included && !uncertain.has(targetPath))
+        uncertain.set(targetPath, latexUncertainLiterals(included.contents).length > 0);
       const tail = reserve + end - (after + consumed);
       if (
         circular ||
         included?.truncated ||
+        uncertain.get(targetPath) === true ||
         stack.length + 1 >= DEPTH_LIMIT ||
         occurrences >= INCLUDE_LIMIT ||
         (included && length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT)
