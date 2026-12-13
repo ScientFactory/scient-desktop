@@ -489,13 +489,15 @@ export class ScientMarkdownEditorView {
    * Starts or stops following the selection through edits to the document, for a popup opened at
    * it. While it is followed, `popupTargetRect` measures where it has moved.
    */
-  followPopupTarget(follow: boolean): void {
+  followPopupTarget(follow: boolean, link = false): void {
     const view = this.editorView;
     if (!view) return;
     this.popupTargetFollowed = follow;
-    const { from, to } = view.state.selection;
+    const { from, to, empty } = view.state.selection;
+    // Cmd+K at a caret in or beside a link edits that link: its whole run, as it is now.
+    const target = (link && empty && selectedMarkdownLink(view.state)) || { from, to };
     view.dispatch(
-      setPopupTarget(view.state.tr, follow ? { from, to } : null)
+      setPopupTarget(view.state.tr, follow ? { from: target.from, to: target.to } : null)
         .setMeta(scientMarkdownTransactionOriginKey, "system")
         .setMeta("addToHistory", false),
     );
@@ -510,16 +512,23 @@ export class ScientMarkdownEditorView {
     return this.popupTargetFollowed && (target === null || target === "deleted");
   }
 
+  /** Where the followed text is now; "lost" once an edit changed it; null when none is followed. */
+  private followedPopupRange(): { readonly from: number; readonly to: number } | "lost" | null {
+    if (this.popupTargetLost()) return "lost";
+    const target = this.editorView ? popupTarget(this.editorView.state) : null;
+    return target === "deleted" ? "lost" : target;
+  }
+
   /**
    * Selects the followed text again, so a popup's action applies to it whatever moved the
    * selection since it opened (an undo, an outside update). "lost" once an edit changed that
    * text, and the action must not run; null when no text is followed.
    */
   selectPopupTarget(): "selected" | "lost" | null {
-    if (this.popupTargetLost()) return "lost";
     const view = this.editorView;
-    const target = view ? popupTarget(view.state) : null;
-    if (!view || target === null || target === "deleted") return null;
+    const target = this.followedPopupRange();
+    if (!view || target === null) return null;
+    if (target === "lost") return "lost";
     const { doc, selection } = view.state;
     if (selection.from === target.from && selection.to === target.to) return "selected";
     view.dispatch(
@@ -916,15 +925,15 @@ export class ScientMarkdownEditorView {
   }
 
   setLink(href: string, title: string | null = null): boolean {
-    if (this.selectPopupTarget() === "lost") return false;
+    const followed = this.followedPopupRange();
+    if (followed === "lost") return false;
     const view = this.editorView;
     const link = scientMarkdownSchema.marks.link;
     if (!view || !link || !modeIsEditable(this.mode) || href.trim().length === 0) return false;
     const destination = scientMarkdownParser.tokenizer.normalizeLink(href.trim());
     if (!scientMarkdownParser.tokenizer.validateLink(destination)) return false;
-    const current = selectedMarkdownLink(view.state);
-    const range = view.state.selection.empty && current ? current : view.state.selection;
     const mark = link.create({ href: destination, title });
+    const range = this.linkActionRange(followed);
     view.dispatch(
       range.from === range.to
         ? view.state.tr.addStoredMark(mark)
@@ -934,17 +943,29 @@ export class ScientMarkdownEditorView {
     return true;
   }
 
+  /**
+   * The range Apply and Remove act on: a followed target exactly as Cmd+K opened on it, never a
+   * link that arrived since, leaving the selection alone unless the target is a caret.
+   */
+  private linkActionRange(followed: { readonly from: number; readonly to: number } | null) {
+    const view = this.editorView!;
+    if (followed && followed.from === followed.to) this.selectPopupTarget();
+    if (followed) return followed;
+    const current = selectedMarkdownLink(view.state);
+    return view.state.selection.empty && current ? current : view.state.selection;
+  }
+
   currentLink(): ReturnType<typeof selectedMarkdownLink> {
     return this.editorView ? selectedMarkdownLink(this.editorView.state) : null;
   }
 
   removeLink(): boolean {
-    if (this.selectPopupTarget() === "lost") return false;
+    const followed = this.followedPopupRange();
+    if (followed === "lost") return false;
     const view = this.editorView;
     const link = scientMarkdownSchema.marks.link;
     if (!view || !link || !modeIsEditable(this.mode)) return false;
-    const current = selectedMarkdownLink(view.state);
-    const range = view.state.selection.empty && current ? current : view.state.selection;
+    const range = this.linkActionRange(followed);
     const transaction = view.state.tr.removeMark(range.from, range.to, link).removeStoredMark(link);
     if (!transaction.docChanged && !transaction.storedMarksSet) return false;
     view.dispatch(transaction);

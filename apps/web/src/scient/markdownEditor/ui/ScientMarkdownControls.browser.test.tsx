@@ -560,6 +560,113 @@ describe("keyboard popups with the formatting row hidden", () => {
     expect(controller.session.session.draftSource.trimEnd()).toBe(source);
   });
 
+  /**
+   * Opens Cmd+K on the link `choose` picks, checks it shows `href`, types another destination
+   * and makes `change` to that link. Cmd+K stays open but cannot act: Apply and Remove are
+   * disabled or gone, Enter writes nothing, Escape closes it. The document reads `expected`.
+   */
+  const linkInertOnChange = async (options: {
+    readonly source: string;
+    readonly href: string;
+    readonly choose: (view: import("prosemirror-view").EditorView) => Promise<unknown>;
+    readonly change: (
+      controller: ScientMarkdownEditorView,
+      view: import("prosemirror-view").EditorView,
+    ) => Promise<unknown>;
+    readonly expected: string;
+  }) => {
+    await using resources = new AsyncDisposableStack();
+    const { area, controller, view } = await mountDocumentPane(
+      resources,
+      { width: 400, height: 580 },
+      options.source,
+    );
+    await options.choose(view);
+    await act(() => controller.requestLinkEdit());
+    const field = "input[aria-label='Link destination']";
+    const input = await shownWithFocus(field, area);
+    expect(input.value).toBe(options.href);
+    await userEvent.fill(input, "https://mine.io");
+    await options.change(controller, view);
+    const source = () => controller.session.session.draftSource.trimEnd();
+    expect(source()).toBe(options.expected);
+    await shownWithFocus(field, area);
+    expect(input.value).toBe("https://mine.io");
+    const buttons = [...popupOf(field)!.querySelectorAll("button")];
+    const apply = buttons.find((button) => button.textContent === "Apply")!;
+    const remove = buttons.find((button) => button.textContent === "Remove");
+    expect(apply.disabled).toBe(true);
+    expect(remove?.disabled ?? true).toBe(true);
+    await act(() => remove?.click());
+    await userEvent.keyboard("{Enter}");
+    expect(source()).toBe(options.expected);
+    await closeToText(field, view);
+    expect(source()).toBe(options.expected);
+  };
+
+  // A link replaced at the caret's side got Cmd+K's destination: `See [new](https://mine.io)`.
+  it("never applies Cmd+K to a link that replaced the one it opened on", async () => {
+    for (const side of [0, 3]) {
+      await linkInertOnChange({
+        source: "See [old](https://old.io) today.",
+        href: "https://old.io",
+        choose: (view) => select(view, textAt(view, "old") + side),
+        change: (controller) =>
+          applyAgentEdit(controller, () => "See [new](https://new.io) today."),
+        expected: "See [new](https://new.io) today.",
+      });
+    }
+  });
+
+  // With the caret inside a link that an outside edit then extended, Apply relinked and Remove
+  // unlinked all of `old and new`.
+  it("never applies Cmd+K to a link that grew around its caret", async () => {
+    await linkInertOnChange({
+      source: "See [old](https://old.io) today.",
+      href: "https://old.io",
+      choose: (view) => select(view, textAt(view, "old") + 1),
+      change: (controller) =>
+        applyAgentEdit(controller, () => "See [old and new](https://old.io) today."),
+      expected: "See [old and new](https://old.io) today.",
+    });
+    // The same growth by an undo, beside the caret rather than over it.
+    await linkInertOnChange({
+      source: "See [old and new](https://old.io) today.",
+      href: "https://old.io",
+      choose: async (view) => {
+        const at = textAt(view, " and new");
+        await act(() => view.dispatch(view.state.tr.delete(at, at + 8)));
+        await select(view, textAt(view, "old") + 1);
+      },
+      change: (_controller, view) => act(() => undo(view.state, view.dispatch)),
+      expected: "See [old and new](https://old.io) today.",
+    });
+  });
+
+  // An undo that restored a link's old destination moves no text: Apply overwrote and Remove
+  // stripped the restored link.
+  it("never applies Cmd+K after an undo changes only its link's destination", async () => {
+    await linkInertOnChange({
+      source: "See [old](https://old.io) today.",
+      href: "https://new.io",
+      choose: async (view) => {
+        const at = textAt(view, "old");
+        await act(() =>
+          view.dispatch(
+            view.state.tr.addMark(
+              at,
+              at + 3,
+              view.state.schema.marks.link!.create({ href: "https://new.io" }),
+            ),
+          ),
+        );
+        await select(view, at, at + 3);
+      },
+      change: (_controller, view) => act(() => undo(view.state, view.dispatch)),
+      expected: "See [old](https://old.io) today.",
+    });
+  });
+
   // A selection taller than the panel put Cmd+K's field below the window, still taking keys.
   it("keeps Cmd+K's field in the panel for a selection taller than it", async () => {
     await using resources = new AsyncDisposableStack();

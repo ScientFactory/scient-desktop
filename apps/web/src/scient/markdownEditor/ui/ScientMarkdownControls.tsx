@@ -945,7 +945,7 @@ function LinkEditorPopup({
     handle.close();
   };
   const popupRef = useRef<HTMLDivElement | null>(null);
-  const caretAnchor = useCaretPopupAnchor(controller, documentArea, open, popupRef);
+  const caretAnchor = useCaretPopupAnchor(controller, documentArea, open, popupRef, true);
   const lost = usePopupTargetLost(controller, open);
 
   const submit = (event: FormEvent) => {
@@ -1789,12 +1789,14 @@ const CARET_POPUP_MIN_HEIGHT = 160;
  * A caret popup sits beside its text when it fits in the document area, else pinned inside the
  * area at the nearest edge: never hidden or outside the panel while it holds focus. The text is
  * followed through edits; once they change it, the popup stays where it was, unable to act.
+ * With `link`, a caret in or beside a link follows that whole link.
  */
 function useCaretPopupAnchor(
   controller: ScientMarkdownEditorView,
   area: HTMLElement | null,
   open: boolean,
   popupRef: RefObject<HTMLDivElement | null>,
+  link = false,
 ) {
   const [anchor, setAnchor] = useState<{
     readonly contextElement: Element;
@@ -1804,7 +1806,7 @@ function useCaretPopupAnchor(
   useLayoutEffect(() => {
     const dom = controller.view?.dom;
     if (!open || !dom) return;
-    controller.followPopupTarget(true);
+    controller.followPopupTarget(true, link);
     const last: { rect: DOMRect | null } = { rect: null };
     const target = () => {
       last.rect = controller.popupTargetRect() ?? last.rect;
@@ -1824,7 +1826,7 @@ function useCaretPopupAnchor(
       stopObserving();
       controller.followPopupTarget(false);
     };
-  }, [area, controller, open, popupRef]);
+  }, [area, controller, link, open, popupRef]);
   return open ? (anchor ?? undefined) : undefined;
 }
 
