@@ -603,7 +603,8 @@ definitions included (`latexSelectedBlocksSource`), while the blocks still match
 the current source and projection. Otherwise document copy/cut uses the source
 serializer when a selection contains math,
 recognized inline-command atoms (including supported references/links/notes), a
-table, or a whole environment box, switch, spacing piece or exact-source block. If
+table, or a whole environment box, switch, spacing piece, body definition or
+exact-source block. If
 the selected structure cannot be serialized, it falls back to text. Plain prose and
 formatting-only selections use text export. Copy does not publish; cut is an
 ordinary guarded deletion/history action, refused when the selection holds a
@@ -644,23 +645,36 @@ literal definitions (`latexBodyDefinitionRun`), `\providecommand`,
 block starting such a run is extended to the run's end, so `\clearpage` inside it
 does not split it. Each name becomes opaque with its inert replacement (a `\let`
 copies its target's), or opaque and leaky (`setup.opaque.leaky`) when the
-replacement is not inert. Names Visual interprets, TeX primitives and kernel
-registers refuse the run unless `PRESENTATION_NAMES` lists them (`\the…`, `\p@…`,
-`…name`, running heads, `ps@…`, `toclevel@…`, page breaks); an `@` name outside that
-list must be a temporary that a later `\let` restores from. Preamble macros whose
-definitions mention a body name join its set. The exact span becomes a
+replacement is not inert. A replacement that defines, copies, changes category
+codes, counters or registers, directly or through a readable macro it calls
+(`leavesStateAlone`, `STATE_COMMANDS`), refuses the run whatever its name, since the
+class may call it. Names Visual interprets, TeX primitives and kernel registers
+refuse the run unless `PRESENTATION_NAMES` lists them (`\the…`, `\p@…`, `…name`,
+running heads, `ps@…`, `toclevel@…`, page breaks); a presentation name also needs
+every macro it calls to be readable. An `@` name outside that list must be saved by a
+`\let` before the run changes it and restored from that save by the run's end; a
+copy of a changed name restores nothing. After each run every body macro is checked
+again against the current meanings, so a wrapper whose inner name changed its
+arguments or delimiters turns leaky. Preamble macros whose definitions mention a
+body name join its set. The exact span becomes a
 zero-height `documentCommand` control (`environment: "definition"`) that
 serializes its source; lines before it in the same block are classified on their
 own unless they are paragraph text. A later block whose active source mentions an
-inert name keeps it as a piece; the first block that mentions a leaky name, and
-every block after it, is exact source (`usesLeakyName`). A run that changes
+inert name keeps it as a piece; the first block that runs a leaky name, and every
+block after it, is exact source (`usesLeakyName`). `calledNames` counts control
+words, the `X` and `endX` an environment's `\begin` and `\end` run, and names built
+with `\csname`; a built name it cannot read counts as every name. A definition run
+copying or mentioning a leaky name does not run it. Nested readers (generic
+environments, quotes, captions, notes) read with the block's current setup. A run that changes
 numbering (`latexChangesNumbering`: counter commands, `\frontmatter`, a redefined
-`\the…`) stops manual heading numbers in the projection and marks every later
-number unreliable in `latexEquationReferences.ts`. Everything else keeps the
+`\the…`, read past comments) stops manual heading numbers in the projection and
+marks every later number unreliable in `latexEquationReferences.ts`, whose checks of
+the whole source skip definition spans so the numbers before one stay known. Everything else keeps the
 earlier rule and turns every later block into exact source: `\catcode`,
 `\obeylines`, `\obeyspaces`, `\obeycr`, `\obeytabs`, `\endlinechar`,
 `\everypar`, `\global`, `\edef`, `\xdef`, environment definitions, an unclosed
-`\makeatletter`, a definition inside a group or a paragraph, and a redefinition of
+`\makeatletter`, a definition inside a group or a paragraph, a definition inside an
+argument that a macro may pass on unbraced (`onlyArguments`), and a redefinition of
 an interpreted name such as `\section`. `applyLatexVisualDocumentChange` refuses any
 published patch that touches a definition span, so Visual never changes, moves or
 deletes one; a document containing one skips the single-block and local
@@ -693,9 +707,10 @@ through `latexSourcePieceEdit` and `commitDocumentSource` from
 `LatexSourcePiece.tsx` (Apply, Command/Control-Enter; Enter is a newline; only
 Escape or Cancel discards a changed draft) and from the selected-piece
 Backspace/Delete in `LatexSourcePieceKeys`. When `lockedAtomOffsets` cannot tell
-a block's equal locked pieces apart, `latexSourcePieceEdit` tries the chip's
-candidate copies in order (`atomCopies`) and writes the first whose result
-`readsAsBefore` proves; typing still locks every copy. `readsAsBefore` ignores the
+a block's equal locked pieces apart, `latexSourcePieceEdit` tries every candidate
+copy of the chip (`atomCopies`, at most eight) and writes the edit only when exactly
+one result `readsAsBefore` proves; two passing places, or more copies, refuse it.
+Typing still locks every copy. `readsAsBefore` ignores the
 `raw` attribute of a composed `latexScientific` block such as a two-column
 wrapper, which always equals its changed source. The chip footer's Open Source sends the
 chip through the editor's source reveal (`scient-latex-reveal-source`), which maps
@@ -1025,7 +1040,9 @@ document source keeps its switch as a piece too, so the blocks after it stay ope
 until the command that really changes syntax. A style declaration that runs from its
 block to `\end{document}` over a `\maketitle` or a sectioning command is kept as a
 switch piece as well instead of one declaration group over the whole paper, so
-the title and headings after it project on their own, unstyled. A size is shown only where its
+the title and headings after it project on their own, unstyled. A shape
+declaration (`\itshape`, `\slshape`, `\upshape`) keeps its group: unstyled text
+around `\emph` would show the emphasis inverted. A size is shown only where its
 scope is provable: a size environment, a declaration running to the end of the
 document or group, or a size switch that opens a container body with no later
 size command in it. A declaration group that a later paragraph in its scope,

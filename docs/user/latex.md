@@ -696,12 +696,16 @@ can change or delete it. Names that only shape the printed page, such as
 `\thesection`, `\chaptername`, running heads or page styles, change nothing in
 Visual. A name defined as plain text or an operator shows as a piece where it is
 used; from the first use of any other name it defines, such as
-`\newcommand{\strong}{\bfseries}`, the rest of the paper shows as source. After a
-counter change or a redefined `\the…` number, Visual numbers no later headings
-or equations; the PDF shows them. Definitions that change TeX syntax, such as
-`\catcode`, an unclosed `\makeatletter`, a definition inside a `\begingroup`, or
-one that redefines a command Visual reads, such as `\section`, still show
-everything after them as source. So do `\obeylines` and `\obeyspaces` outside a
+`\newcommand{\strong}{\bfseries}`, the rest of the paper shows as source. A use
+counts wherever the name runs: inside another of your macros, through
+`\csname`, or as an environment's `\begin` and `\end`. After a counter change or
+a redefined `\the…` number, Visual numbers no later headings or equations; the PDF
+shows them. Definitions that change TeX syntax, such as `\catcode`, an unclosed
+`\makeatletter`, a definition inside a `\begingroup` or inside an argument, a
+definition whose replacement itself defines, copies or changes a counter, an
+internal `@` command the run does not save and restore, or one that redefines a
+command Visual reads, such as `\section`, still show everything after them as
+source. So do `\obeylines` and `\obeyspaces` outside a
 group, since every later line end or space then prints.
 
 A command Visual cannot draw no longer turns its whole paragraph into source when
@@ -720,9 +724,9 @@ or that Visual would keep as source, is refused; paste it in Source. A command w
 loaded, whose arguments cannot be bounded, or that is redefined elsewhere keeps
 its paragraph as source. Pieces appear in body paragraphs and list items; in
 headings, captions, notes and table cells the field stays source. Apply and
-Delete also work on a piece whose exact LaTeX appears again nearby, and in
-two-column papers; typing beside such a piece in a long paragraph may still be
-refused.
+Delete work in two-column papers. Where the same LaTeX appears more than once in a
+paragraph Visual cannot fully read, such as one with an inline listing, Apply and
+Delete are refused when another copy could be the one changed; edit it in Source.
 
 Kernel and package commands inside a paragraph are read the same way: `\mbox`,
 `\makebox`, `\raisebox`, `\linebreak`, `\nocite`, the `cleveref`, `varioref`,
