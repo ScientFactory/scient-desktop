@@ -10313,9 +10313,7 @@ function roundTripSignature(node: JSONContent): string {
                         value.attrs.sourceMeta?.captionRich === true &&
                         typeof item === "string" &&
                         latexTableInlineContent(item)
-                      ? comparableNode(
-                          normalize({ type: "paragraph", content: latexTableInlineContent(item)! }),
-                        )
+                      ? richCaptionSignature(latexTableInlineContent(item)!)
                       : ["title", "author", "date", "caption", "body"].includes(key) &&
                           typeof item === "string"
                         ? key === "author" && value.attrs?.authorEnabled === false
@@ -10419,6 +10417,12 @@ function roundTripSignature(node: JSONContent): string {
         : {}),
     };
   };
+  // Plain text compares as a plain caption shows it, so an edit that removes the last maths or
+  // formatting (and turns the caption plain) still matches.
+  const richCaptionSignature = (content: JSONContent[]) =>
+    content.every((child) => child.type === "text" && !child.marks?.length)
+      ? prose(content.map((child) => child.text ?? "").join("")).trim()
+      : comparableNode(normalize({ type: "paragraph", content }));
   const signature = JSON.stringify(comparableNode(normalize(node)));
   roundTripSignatures.set(node, signature);
   return signature;

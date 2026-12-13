@@ -1535,6 +1535,25 @@ describe("figures whose caption has maths, references or citations", () => {
     ).toBeNull();
   });
 
+  it("keeps a caption edit that leaves it without formatting or maths", () => {
+    // Deleting the maths, or every letter, turns a rich caption into a plain one; both
+    // readings must still compare equal, or an emptied caption can never be removed.
+    const source = document(
+      "\\begin{figure}\\includegraphics{f}\\caption[short]{Rate $x$ end.}\\label{a}\\end{figure}",
+      graphicx,
+    );
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption = "Rate  end.";
+      }),
+    ).toBe(source.replace("Rate $x$ end.", "Rate end."));
+    expect(
+      edit(source, (node) => {
+        node.attrs!.caption = "";
+      }),
+    ).toBe(source.replace("Rate $x$ end.", ""));
+  });
+
   it("changes only the width's own bytes when the image options hold a comment", () => {
     // The re-check's probes: the comment moved after \end{figure}, or a second width appeared.
     const after = document(
