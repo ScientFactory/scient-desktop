@@ -598,3 +598,54 @@ describe("table captions with a short caption", () => {
     ).toBeNull();
   });
 });
+
+describe("figure appearance", () => {
+  const graphicx = "\\usepackage{graphicx}";
+  const figure =
+    "\\begin{figure}[ht]\n\\centering\n\\includegraphics[width=0.5\\linewidth, angle=0]{a}\n\\caption[Short]{Long--text}\n\\label{f}\n\\end{figure}";
+  const change = (attrs: Record<string, unknown>) => (node: JSONContent) => {
+    Object.assign(node.attrs!, attrs);
+  };
+
+  it("changes only the bytes of width, placement, alignment, star and label", () => {
+    bothEndings(figure, (body, eol) => {
+      const source = document(body, graphicx);
+      const expected = (next: string) => document(next, graphicx);
+      expect(edit(source, change({ figureWidth: "0.7\\linewidth" }))).toBe(
+        expected(body.replace("0.5", "0.7")),
+      );
+      expect(edit(source, change({ figureWidth: "" }))).toBe(
+        expected(body.replace("width=0.5\\linewidth, ", "")),
+      );
+      expect(edit(source, change({ figurePlacement: "p" }))).toBe(
+        expected(body.replace("[ht]", "[p]")),
+      );
+      expect(edit(source, change({ figurePlacement: "" }))).toBe(
+        expected(body.replace("[ht]", "")),
+      );
+      expect(edit(source, change({ figureAlignment: "left" }))).toBe(
+        expected(body.replace("\\centering", "\\raggedright")),
+      );
+      expect(edit(source, change({ figureStarred: true }))).toBe(
+        expected(body.replaceAll("{figure}", "{figure*}")),
+      );
+      expect(edit(source, change({ label: "" }))).toBe(
+        expected(body.replace(`\\label{f}${eol}`, "")),
+      );
+      expect(edit(source, change({ figureWidth: "3cm", caption: "Long\u2013text more" }))).toBe(
+        expected(body.replace("0.5\\linewidth", "3cm").replace("Long--text", "Long--text more")),
+      );
+    });
+    const unlabelled = figure.replace("\n\\label{f}", "");
+    expect(edit(document(unlabelled, graphicx), change({ label: "f:new" }))).toBe(
+      document(unlabelled.replace("{Long--text}", "{Long--text}\\label{f:new}"), graphicx),
+    );
+  });
+
+  it("refuses a change that would rebuild the figure from display text", () => {
+    bothEndings(figure, (body) => {
+      const source = document(body, graphicx);
+      expect(edit(source, change({ figureCaptionPosition: "above" }))).toBeNull();
+    });
+  });
+});

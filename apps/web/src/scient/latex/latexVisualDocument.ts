@@ -6939,9 +6939,150 @@ function removedCommandRanges(
   });
 }
 
+const FIGURE_APPEARANCE = [
+  "figureWidth",
+  "figurePlacement",
+  "figureAlignment",
+  "figureStarred",
+] as const;
+
+/**
+ * Width, placement, alignment, star and label changes splice only their own
+ * bytes; captions (with any short caption), comments and option order stay.
+ * Undefined when a change needs more than a splice.
+ */
+function spliceFigureAppearance(node: JSONContent): string | null | undefined {
+  const raw = node.attrs?.raw;
+  if (typeof raw !== "string" || node.attrs?.captionRemoved === true) return undefined;
+  const original = parseFigurePreview(raw)?.attrs;
+  if (!original?.editable || !original.sourceMeta) return undefined;
+  const label = safeLatexLabel(node.attrs?.label ?? "");
+  // Adding or removing a label; renaming one is a field patch.
+  const labelChanged =
+    label !== null && label !== original.label && (label === "" || original.label === "");
+  if (!labelChanged && FIGURE_APPEARANCE.every((key) => node.attrs?.[key] === original[key]))
+    return undefined;
+  const patches: { from: number; to: number; value: string }[] = [];
+  const opening = /^\\begin\{(figure\*?)\}(?:\[([^\]]*)\])?/u.exec(raw)!;
+  const endingFrom = raw.lastIndexOf(`\\end{${opening[1]}}`);
+  if (node.attrs?.figureStarred !== original.figureStarred) {
+    const name = node.attrs?.figureStarred === true ? "figure*" : "figure";
+    patches.push({
+      from: "\\begin{".length,
+      to: "\\begin{".length + opening[1]!.length,
+      value: name,
+    });
+    patches.push({
+      from: endingFrom + "\\end{".length,
+      to: endingFrom + "\\end{".length + opening[1]!.length,
+      value: name,
+    });
+  }
+  if (node.attrs?.figurePlacement !== original.figurePlacement) {
+    const placement = safeLatexArgument(node.attrs?.figurePlacement ?? "");
+    if (placement === null || !/^[htbpH!]*$/u.test(placement)) return null;
+    const at = "\\begin{".length + opening[1]!.length + 1;
+    patches.push({ from: at, to: opening[0].length, value: placement ? `[${placement}]` : "" });
+  }
+  if (node.attrs?.figureAlignment !== original.figureAlignment) {
+    const commands = latexSourceCommands(raw).filter((command) =>
+      ["centering", "raggedleft", "raggedright"].includes(command.name),
+    );
+    const alignment = node.attrs?.figureAlignment;
+    const name =
+      alignment === "left" ? "raggedright" : alignment === "right" ? "raggedleft" : "centering";
+    if (commands.length !== 1) return undefined;
+    patches.push({ from: commands[0]!.from + 1, to: commands[0]!.to, value: name });
+  }
+  if (node.attrs?.figureWidth !== original.figureWidth) {
+    const width = safeGraphicsWidth(node.attrs?.figureWidth ?? "");
+    if (width === null) return null;
+    const include = /\\includegraphics(?:\[([^\]]*)\])?/u.exec(raw)!;
+    if (include[1] === undefined) {
+      if (width)
+        patches.push({
+          from: include.index + include[0].length,
+          to: include.index + include[0].length,
+          value: `[width=${width}]`,
+        });
+    } else {
+      const start = include.index + "\\includegraphics[".length;
+      const key = /(^|,)([\t ]*)width[\t ]*=[\t ]*([^,]*?)[\t ]*(?=,|$)/u.exec(include[1]);
+      if (key && width) {
+        const valueFrom = start + key.index + key[0].length - key[3]!.length;
+        patches.push({ from: valueFrom, to: valueFrom + key[3]!.length, value: width });
+      } else if (key) {
+        // Drop the key with one separating comma.
+        const after = include[1].slice(key.index + key[0].length);
+        patches.push({
+          from: start + key.index,
+          to:
+            start +
+            key.index +
+            key[0].length +
+            (key[1] ? 0 : (/^,[\t ]*/u.exec(after)?.[0].length ?? 0)),
+          value: "",
+        });
+      } else if (width)
+        patches.push({
+          from: start,
+          to: start,
+          value: `width=${width}${include[1].trim() ? "," : ""}`,
+        });
+    }
+  }
+  if (labelChanged) {
+    if (label === "") {
+      const command = commandFullRange(raw, "label");
+      if (!command) return null;
+      // A label alone on its line goes with that line.
+      const line = /(?:^|\r?\n)[\t ]*$/u.exec(raw.slice(0, command.from));
+      const rest = /^[\t ]*\r?\n/u.exec(raw.slice(command.to));
+      patches.push(
+        line && rest
+          ? {
+              from: command.from - line[0].replace(/^\r?\n/u, "").length,
+              to: command.to + rest[0].length,
+              value: "",
+            }
+          : { from: command.from, to: command.to, value: "" },
+      );
+    } else {
+      const caption = commandFullRange(raw, "caption");
+      if (!caption) return undefined;
+      patches.push({ from: caption.to, to: caption.to, value: `\\label{${label}}` });
+    }
+  }
+  let changed = raw;
+  let boundary = raw.length;
+  for (const patch of patches.sort((left, right) => right.from - left.from)) {
+    if (patch.to > boundary) return null;
+    changed = changed.slice(0, patch.from) + patch.value + changed.slice(patch.to);
+    boundary = patch.from;
+  }
+  // Caption, label and path text changes in the same edit patch their own text.
+  const figureOptions = parseFigurePreview(changed)?.attrs?.figureOptions;
+  const fields = patchFigurePreviewFields({
+    ...node,
+    attrs: { ...node.attrs, raw: changed, figureOptions },
+  });
+  return fields === undefined ? null : fields;
+}
+
 function serializeFigurePreview(node: JSONContent): string | null {
   const fields = patchFigurePreviewFields(node);
   if (fields !== undefined) return fields;
+  const spliced = spliceFigureAppearance(node);
+  if (spliced !== undefined) return spliced;
+  // Rebuilding writes captions and lines from display text: only a figure the
+  // rebuild reproduces byte for byte may be rebuilt.
+  const raw = node.attrs?.raw;
+  const original = typeof raw === "string" ? parseFigurePreview(raw) : null;
+  if (original && rebuildFigurePreview(original) !== raw) return null;
+  return rebuildFigurePreview(node);
+}
+
+function rebuildFigurePreview(node: JSONContent): string | null {
   const path = safeLatexArgument(node.attrs?.path);
   const width = safeGraphicsWidth(node.attrs?.figureWidth ?? "");
   const placement = safeLatexArgument(node.attrs?.figurePlacement ?? "");
