@@ -49,6 +49,9 @@ import {
   resolveManagedRuntimeRepairArtifact,
 } from "./ManagedRuntimeCatalog.ts";
 
+// An install that ignores its cancellation must not hold the provider for good.
+const CANCELLED_INSTALL_SETTLE_LIMIT = "30 seconds";
+
 export function detectTargetSafely(input: {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
@@ -705,9 +708,10 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
       return yield* runtimeError(`No qualified ${providerName} artifact is available.`);
     }
     const worthReporting = makeManagedRuntimeProgressFilter();
+    let installing: Promise<unknown> | undefined;
     yield* Effect.tryPromise({
       try: (signal) =>
-        runtime.install({
+        (installing = runtime.install({
           artifact: actionArtifact,
           signal,
           ...(input.qualify ? { qualify: input.qualify } : {}),
@@ -718,12 +722,21 @@ export const makeManagedProviderRuntimeResolution = Effect.fn(
               runFork(report(managedRuntimeProgressReport(providerName, progress)));
             }
           },
-        }),
+        })),
       catch: (cause) =>
         isProviderConnectionActionError(cause)
           ? cause
           : runtimeError(managedRuntimeInstallationFailureMessage(providerName, cause), cause),
-    });
+    }).pipe(
+      // A cancelled install still restores the previous runtime. Sessions held back for the
+      // switch must not start on files it is moving, so the cancellation waits for it.
+      Effect.onInterrupt(() =>
+        Effect.promise(() => (installing ?? Promise.resolve()).catch(() => undefined)).pipe(
+          Effect.timeoutOption(CANCELLED_INSTALL_SETTLE_LIMIT),
+          Effect.asVoid,
+        ),
+      ),
+    );
   });
 
   const run: ProviderManagedRuntimeActions["run"] = (
