@@ -801,6 +801,25 @@ describe("enumitem spacing options", () => {
   });
 });
 
+/** Two accepted edits in a row, the second applied to the first's result as the editor does. */
+function editTwice(
+  source: string,
+  first: (block: JSONContent) => void,
+  second: (block: JSONContent) => void,
+) {
+  const projection = projectLatexVisualDocument(source);
+  const doc = structuredClone(projection.content);
+  first(doc.content![0]!);
+  const change = applyLatexVisualDocumentChange(source, projection, doc);
+  if (!change) return null;
+  const next = structuredClone(change.projection.content);
+  second(next.content![0]!);
+  const again = applyLatexVisualDocumentChange(change.source, change.projection, next);
+  if (again)
+    expect(applyDocumentSourcePatches(change.source, again.edit.patches)).toBe(again.source);
+  return again?.source ?? null;
+}
+
 const graphicx = "\\usepackage{graphicx}";
 const simpleFigure = (caption: string) =>
   `\\begin{figure}\n\\centering\n\\includegraphics{f}\n\\caption{${caption}}\n\\end{figure}`;
@@ -917,5 +936,46 @@ describe("multiline titles", () => {
         );
       }
     }
+  });
+});
+
+describe("a second edit to the same field", () => {
+  const text = "Beta--one \\ae{} two";
+  const prepend = (value: string) => `X${value}`;
+
+  it("changes only the second edit's text", () => {
+    expect(
+      editTwice(
+        document(simpleFigure(text), graphicx),
+        (node) => {
+          node.attrs!.caption = prepend(node.attrs!.caption);
+        },
+        (node) => {
+          node.attrs!.caption += "Y";
+        },
+      ),
+    ).toBe(document(simpleFigure(`X${text}Y`), graphicx));
+    expect(
+      editTwice(
+        document(descriptionItem(text)),
+        (node) => {
+          node.attrs!.items[0].body = prepend(node.attrs!.items[0].body);
+        },
+        (node) => {
+          node.attrs!.items[0].body += "Y";
+        },
+      ),
+    ).toBe(document(descriptionItem(`X${text}Y`)));
+    expect(
+      editTwice(
+        document(oneCellTable(text)),
+        (node) => {
+          node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], prepend);
+        },
+        (node) => {
+          node.attrs!.rows[0][0] = fieldValue(node.attrs!.rows[0][0], (value) => `${value}Y`);
+        },
+      ),
+    ).toBe(document(oneCellTable(`X${text}Y`)));
   });
 });

@@ -144,6 +144,12 @@ export interface LatexVisualSourceBlock {
   readonly node: JSONContent;
   readonly source: string;
   readonly editable: boolean;
+  /**
+   * The node parsed from `source`, when `node` is the live editor's node
+   * kept after an edit. The live node keeps its identity and selection; its
+   * source ranges still describe the source before that edit.
+   */
+  readonly sourceNode?: JSONContent;
 }
 
 export interface LatexVisualDocument {
@@ -7139,10 +7145,10 @@ export function adoptLatexVisualContent(
           },
         }
       : {}),
-    blocks: parsed.blocks.map((block, index) => ({
-      ...block,
-      node: adopted.content?.[index] ?? block.node,
-    })),
+    blocks: parsed.blocks.map((block, index) => {
+      const node = adopted.content?.[index] ?? block.node;
+      return node === block.node ? block : { ...block, node, sourceNode: block.node };
+    }),
   };
 }
 
@@ -8671,6 +8677,54 @@ function projectLocalSourceEdit(
   );
 }
 
+/** Preview attributes that say where its fields sit in its source. */
+const SOURCE_OWNED_PREVIEW_ATTRIBUTES = [
+  "raw",
+  "sourceMeta",
+  "cellRanges",
+  "tableCanonical",
+  "editable",
+] as const;
+/** Ids that map live rows, columns and items to the source's ranges. */
+const SOURCE_MAPPED_IDS = ["itemIds", "rowIds", "columnIds"] as const;
+
+/**
+ * A preview edited before keeps its live node, whose ranges describe the
+ * source before that edit. Compare and patch against the last accepted source
+ * instead, so a second edit changes only its own text. Unchanged when the
+ * live node and its source no longer agree.
+ */
+function rebasedOnSource(
+  block: LatexVisualSourceBlock,
+  node: JSONContent,
+): [LatexVisualSourceBlock, JSONContent] {
+  const fresh = block.sourceNode;
+  const live = block.node;
+  if (
+    !fresh ||
+    fresh === live ||
+    live.type !== "latexRichPreview" ||
+    fresh.type !== live.type ||
+    node.type !== live.type ||
+    fresh.attrs?.kind !== live.attrs?.kind ||
+    node.attrs?.kind !== live.attrs?.kind ||
+    SOURCE_MAPPED_IDS.some(
+      (key) => JSON.stringify(fresh.attrs?.[key]) !== JSON.stringify(live.attrs?.[key]),
+    ) ||
+    roundTripSignature(fresh) !== roundTripSignature(live)
+  )
+    return [block, node];
+  const owned = Object.fromEntries(
+    SOURCE_OWNED_PREVIEW_ATTRIBUTES.filter((key) => fresh.attrs && key in fresh.attrs).map(
+      (key) => [key, fresh.attrs![key]],
+    ),
+  );
+  return [
+    { ...block, node: fresh },
+    { ...node, attrs: { ...node.attrs, ...owned } },
+  ];
+}
+
 export function applyLatexVisualDocumentChange(
   source: string,
   projection: LatexVisualDocument,
@@ -8833,8 +8887,11 @@ export function applyLatexVisualDocumentChange(
     : [];
   const serialized =
     split ??
-    newChanged.map((node, index) => {
-      const previousBlock = oldChanged.length === newChanged.length ? oldChanged[index] : null;
+    newChanged.map((liveNode, index) => {
+      const [previousBlock, node] =
+        oldChanged.length === newChanged.length && oldChanged[index]
+          ? rebasedOnSource(oldChanged[index]!, liveNode)
+          : [null, liveNode];
       if (
         previousBlock &&
         ["bulletList", "orderedList"].includes(previousBlock.node.type ?? "") &&
@@ -8905,10 +8962,7 @@ export function applyLatexVisualDocumentChange(
           { ...node.attrs, tex: String(node.attrs?.tex ?? "") },
           previousBlock.source,
         );
-      const minimal =
-        oldChanged.length === newChanged.length && oldChanged[index]
-          ? minimallyPatchedBlock(oldChanged[index]!, node)
-          : null;
+      const minimal = previousBlock ? minimallyPatchedBlock(previousBlock, node) : null;
       if (
         previousBlock?.node.type === "latexRichPreview" &&
         ["scientific", "abstract"].includes(String(previousBlock.node.attrs?.kind)) &&
@@ -9188,6 +9242,7 @@ export function applyLatexVisualDocumentChange(
                   : from + parsed.blocks[0]!.to,
               ...(newChanged[0]!.type === "paragraph" ? { source: replacement } : {}),
               node: newChanged[0]!,
+              sourceNode: parsed.blocks[0]!.node,
             }
           : index > prefix
             ? { ...block, from: block.from + delta, to: block.to + delta }
