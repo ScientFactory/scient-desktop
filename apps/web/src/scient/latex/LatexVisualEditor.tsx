@@ -4814,8 +4814,14 @@ function LatexRichPreviewView({
                           return null;
                         const format = tableFormatting[rowIndex]?.[cellIndex];
                         const columnKind = tableColumnKinds[cellIndex] ?? "natural";
-                        const topRule = latexTableRulePresentation(layout?.topRule);
-                        const bottomRule = latexTableRulePresentation(layout?.bottomRule);
+                        const topRule = latexTableRulePresentation(
+                          layout?.topRule,
+                          layout?.topWidth,
+                        );
+                        const bottomRule = latexTableRulePresentation(
+                          layout?.bottomRule,
+                          layout?.bottomWidth,
+                        );
                         const justified =
                           !node.attrs.tableCanonical &&
                           (layout

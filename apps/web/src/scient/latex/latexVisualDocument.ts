@@ -3221,6 +3221,9 @@ export interface LatexTableCellLayout {
   bottomColor?: string;
   topRule?: LatexTableRule;
   bottomRule?: LatexTableRule;
+  /** A rule width written in the source, such as `\toprule[2pt]`. */
+  topWidth?: string;
+  bottomWidth?: string;
   justified?: boolean;
   /** An upward `\multirow{-n}` is written in the span's last row, not its first. */
   sourceRow?: number;
@@ -3295,6 +3298,9 @@ function parseSpannedTable(
   const ruleKinds = Array.from({ length: count + 1 }, () =>
     Array.from({ length: width }, () => undefined as LatexTableRule | undefined),
   );
+  const ruleWidths = Array.from({ length: count + 1 }, () =>
+    Array.from({ length: width }, () => undefined as string | undefined),
+  );
   const colors: (string | null)[] = Array.from({ length: count }, () => null);
   let ruleColor = "currentColor";
   const ruleColors = Array.from({ length: count + 1 }, () => ruleColor);
@@ -3304,14 +3310,27 @@ function parseSpannedTable(
     const prefix = rowPrefix.end;
     for (const rule of rowPrefix.rules) {
       if (rowIndex > count) return null;
-      if (rule.kind === "full") {
-        rules[rowIndex]!.fill(true);
-        ruleKinds[rowIndex]!.fill(rule.rule);
-      } else if (rule.kind === "partial") {
-        if (rule.first < 0 || rule.last >= width || rule.first > rule.last) return null;
-        for (let column = rule.first; column <= rule.last; column++) {
+      if (rule.kind === "full" || rule.kind === "partial" || rule.kind === "columns") {
+        const covered =
+          rule.kind === "full"
+            ? Array.from({ length: width }, () => true)
+            : rule.kind === "columns"
+              ? rule.covered
+              : Array.from(
+                  { length: width },
+                  (_, column) => column >= rule.first && column <= rule.last,
+                );
+        if (
+          rule.kind === "partial" &&
+          (rule.first < 0 || rule.last >= width || rule.first > rule.last)
+        )
+          return null;
+        if (covered.length > width) return null;
+        for (const [column, drawn] of covered.entries()) {
+          if (!drawn) continue;
           rules[rowIndex]![column] = true;
           ruleKinds[rowIndex]![column] = rule.rule;
+          ruleWidths[rowIndex]![column] = rule.kind === "columns" ? undefined : rule.width;
         }
       } else if (rule.kind === "arrayrulecolor") {
         const color = latexColorCss(rule.color, documentColors);
@@ -3497,17 +3516,25 @@ function parseSpannedTable(
     for (const [column, cell] of row.entries()) {
       if (!cell) return null;
       if (cell.row !== rowIndex || cell.column !== column) continue;
-      // A rule TeX draws through part of a span is shown only where it covers the whole span.
-      const top = rules[rowIndex]!.slice(column, column + cell.colSpan);
-      const bottom = rules[rowIndex + cell.rowSpan]!.slice(column, column + cell.colSpan);
-      cell.top = top.every(Boolean);
-      cell.bottom = bottom.every(Boolean);
+      // The grid cannot draw a rule through part of a merged cell: keep that table as source.
+      for (let line = rowIndex; line <= rowIndex + cell.rowSpan; line++) {
+        const drawn = rules[line]!.slice(column, column + cell.colSpan);
+        const inside = line > rowIndex && line < rowIndex + cell.rowSpan;
+        if (inside ? drawn.some(Boolean) : drawn.some(Boolean) && !drawn.every(Boolean))
+          return null;
+      }
+      cell.top = rules[rowIndex]![column]!;
+      cell.bottom = rules[rowIndex + cell.rowSpan]![column]!;
       cell.topColor = ruleColors[rowIndex]!;
       cell.bottomColor = ruleColors[rowIndex + cell.rowSpan]!;
       const topRule = ruleKinds[rowIndex]![column];
       const bottomRule = ruleKinds[rowIndex + cell.rowSpan]![column];
       if (topRule) cell.topRule = topRule;
       if (bottomRule) cell.bottomRule = bottomRule;
+      const topWidth = ruleWidths[rowIndex]![column];
+      const bottomWidth = ruleWidths[rowIndex + cell.rowSpan]![column];
+      if (topWidth) cell.topWidth = topWidth;
+      if (bottomWidth) cell.bottomWidth = bottomWidth;
     }
   }
   return {

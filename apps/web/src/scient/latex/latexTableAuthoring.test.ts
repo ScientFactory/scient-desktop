@@ -14,6 +14,7 @@ import {
   editLatexTable,
   latexTableColumnTypes,
   type LatexTableAction,
+  latexTableRulePresentation,
 } from "./latexTableAuthoring";
 
 // Real-world tables open in Visual; an accepted edit changes only the bytes the
@@ -1204,5 +1205,40 @@ describe("line endings across several edits", () => {
     const change = applyLatexVisualDocumentChange(source, projection, doc);
     const added = change!.source.slice(change!.source.indexOf(table) + table.length);
     expect(added).toContain("\\begin{table}[htbp]\r\n\\centering\r\n");
+  });
+});
+
+describe("rule geometry in the preview", () => {
+  const layoutOf = (body: string) =>
+    open(document(`\\begin{tabular}{ll}${body}\\end{tabular}`, "\\usepackage{booktabs,hhline}"))
+      .table.attrs?.sourceMeta.tableLayout;
+  it("draws \\hhline only over the columns it covers", () => {
+    const layout = layoutOf(r`\hhline{~-}A&B\\`);
+    expect(layout[0][0].top).toBe(false);
+    expect(layout[0][1].top).toBe(true);
+  });
+
+  it("keeps the rule width written on a booktabs rule", () => {
+    expect(layoutOf(r`\toprule[2pt]A&B\\`)[0][0].topWidth).toBe("2pt");
+    expect(layoutOf(r`\toprule[3pt]A&B\\`)[0][0].topWidth).toBe("3pt");
+    expect(layoutOf(r`\toprule[2pt]A&B\\\midrule C&D\\`)[1][0].topWidth).toBeUndefined();
+    expect(latexTableRulePresentation("toprule", "2pt").width).toBe("calc(2 * 96px / 72.27)");
+    expect(latexTableRulePresentation("toprule", "\\heavyrulewidth").width).toBe(
+      "calc(0.8 * 96px / 72.27)",
+    );
+  });
+
+  it("keeps a table whose partial rule crosses a merged cell as source", () => {
+    const projection = projectLatexVisualDocument(
+      document(
+        r`\begin{tabular}{ll}\cmidrule(lr){1-1}\multicolumn{2}{c}{AB}\\\end{tabular}`,
+        "\\usepackage{booktabs}",
+      ),
+    );
+    expect(
+      nodes(projection.content).some(
+        (node) => node.attrs?.kind === "table" && node.attrs?.editable === true,
+      ),
+    ).toBe(false);
   });
 });

@@ -217,11 +217,24 @@ export function latexTableColumns(
 export type LatexTableRule = "hline" | "cline" | "toprule" | "midrule" | "bottomrule";
 
 /** TeX's default rule widths; booktabs also leaves space on both sides of its rules. */
-export function latexTableRulePresentation(rule?: LatexTableRule) {
+const CSS_RULE_WIDTH: Record<string, string> = {
+  pt: "96px / 72.27",
+  bp: "96px / 72",
+  mm: "1mm",
+  cm: "1cm",
+  in: "1in",
+  em: "1em",
+  ex: "1ex",
+};
+
+export function latexTableRulePresentation(rule?: LatexTableRule, written?: string) {
   const booktabs = rule === "toprule" || rule === "midrule" || rule === "bottomrule";
   const points = rule === "toprule" || rule === "bottomrule" ? 0.8 : rule === "midrule" ? 0.5 : 0.4;
+  const length = written && /^\s*(\d*\.?\d+)\s*(pt|bp|mm|cm|in|em|ex)\s*$/u.exec(written);
   return {
-    width: `calc(${points} * 96px / 72.27)`,
+    width: length
+      ? `calc(${length[1]} * ${CSS_RULE_WIDTH[length[2]!]})`
+      : `calc(${points} * 96px / 72.27)`,
     before: booktabs ? "0.4ex" : undefined,
     after: booktabs ? "0.65ex" : undefined,
   };
@@ -687,9 +700,21 @@ function latexWithoutLineComments(source: string) {
 }
 
 export type LatexTableRowRule =
-  | { kind: "full"; rule: LatexTableRule }
-  | { kind: "partial"; rule: LatexTableRule; first: number; last: number }
+  | { kind: "full"; rule: LatexTableRule; width?: string }
+  | { kind: "partial"; rule: LatexTableRule; first: number; last: number; width?: string }
+  | { kind: "columns"; rule: LatexTableRule; covered: boolean[] }
   | { kind: "rowcolor" | "arrayrulecolor"; color: string };
+
+/** Which columns an `\hhline` draws over: `-` and `=` draw, `~` skips, the rest sit between columns. */
+function hhlineColumns(spec: string) {
+  let expanded = spec.replace(/\s+/gu, "");
+  for (let pass = 0; expanded.includes("*") && pass < 8; pass++)
+    expanded = expanded.replace(/\*\{(\d+)\}\{([^{}*]*)\}/gu, (_, n: string, body: string) =>
+      body.repeat(Math.min(Number(n), 64)),
+    );
+  if (!/^[-=~|:#tb]*$/u.test(expanded)) return null;
+  return [...expanded].filter((char) => "-=~".includes(char)).map((char) => char !== "~");
+}
 
 const ROW_PREFIX_COMMAND =
   /^\\(hline|toprule|midrule|bottomrule|cline|cmidrule|addlinespace|specialrule|hhline|morecmidrules|rowcolor|arrayrulecolor|noalign)(?![A-Za-z@])/u;
@@ -719,11 +744,12 @@ export function latexTableRowPrefix(
     at += token[0].length;
     const name = token[1]!;
     if (name === "hline" || name === "toprule" || name === "midrule" || name === "bottomrule") {
-      if (name !== "hline") optional("[", "]");
-      rules.push({ kind: "full", rule: name });
+      const width = name === "hline" ? null : optional("[", "]");
+      rules.push({ kind: "full", rule: name, ...(width ? { width: width.value } : {}) });
     } else if (name === "cline" || name === "cmidrule") {
+      let width = null;
       if (name === "cmidrule") {
-        optional("[", "]");
+        width = optional("[", "]");
         optional("(", ")");
       }
       const range = required();
@@ -734,18 +760,24 @@ export function latexTableRowPrefix(
         rule: "cline",
         first: Number(columns[1]) - 1,
         last: Number(columns[2]) - 1,
+        ...(width ? { width: width.value } : {}),
       });
     } else if (name === "addlinespace") optional("[", "]");
     else if (name === "specialrule") {
-      if (!required() || !required() || !required()) return null;
-      rules.push({ kind: "full", rule: "midrule" });
+      const width = required();
+      if (!width || !required() || !required()) return null;
+      rules.push({ kind: "full", rule: "midrule", width: width.value });
     } else if (name === "hhline" || name === "noalign") {
       const value = required();
       if (!value) return null;
       // Only vertical space is known not to print: a box or text is a row of its own.
       if (name === "noalign" && !NOALIGN_SPACE.test(latexWithoutLineComments(value.value)))
         return null;
-      if (name === "hhline") rules.push({ kind: "full", rule: "hline" });
+      if (name === "hhline") {
+        const covered = hhlineColumns(value.value);
+        if (!covered) return null;
+        rules.push({ kind: "columns", rule: "hline", covered });
+      }
     } else if (name === "rowcolor" || name === "arrayrulecolor") {
       optional("[", "]");
       const color = required();
