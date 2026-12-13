@@ -148,7 +148,7 @@ function makeHarness(
     readonly isBusy?: ProviderActivityShape["isBusy"];
     readonly closeInstance?: ProviderSessionManagerV2Shape["closeInstance"];
     /** Whether the idle-only close before a switch found every session idle. Default: yes. */
-    readonly sessionsIdle?: Effect.Effect<boolean>;
+    readonly sessionsIdle?: Effect.Effect<boolean, ProviderSessionCloseError>;
     readonly requests?: ProviderRuntimeRequests["Service"];
     readonly agentPolicy?: AgentPolicy.ScientAgentRuntimePolicy["Service"];
     readonly observeRegistryChanges?: boolean;
@@ -996,7 +996,14 @@ describe("ProviderRuntimeManager", () => {
         {
           sessionsIdle: Ref.get(closeFails).pipe(
             Effect.flatMap((fails) =>
-              fails ? Effect.die("an idle session would not close") : Effect.succeed(true),
+              fails
+                ? Effect.fail(
+                    new ProviderSessionCloseError({
+                      providerSessionId: ProviderSessionId.make("test-session:idle"),
+                      cause: new Error("an idle session would not close"),
+                    }),
+                  )
+                : Effect.succeed(true),
             ),
           ),
         },
@@ -1019,6 +1026,56 @@ describe("ProviderRuntimeManager", () => {
       );
 
       assert.strictEqual(yield* Ref.get(stopCountRef), closedForSwitch);
+    }),
+  );
+
+  it.effect("waits for an instance added during the change before closing its sessions", () =>
+    Effect.gen(function* () {
+      const switched = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const busy = yield* Ref.make(false);
+      const actions: ProviderManagedRuntimeActions = {
+        getSummary: Effect.succeed(systemRuntime),
+        plan: () => Effect.succeed(installPlan()),
+        run: (_action, _revision, _report, awaitActivationWindow = Effect.void) =>
+          awaitActivationWindow.pipe(
+            Effect.andThen(Deferred.succeed(switched, undefined)),
+            Effect.andThen(Deferred.await(finish)),
+          ),
+      };
+      const { manager, providersRef, closedInstancesRef } = yield* makeHarness(
+        actions,
+        [systemProvider],
+        undefined,
+        undefined,
+        undefined,
+        { isBusy: () => Ref.get(busy) },
+      );
+      yield* manager.start({
+        instanceId: INSTANCE,
+        action: "install",
+        catalogRevision: "reviewed:1",
+      });
+      yield* Deferred.await(switched);
+
+      // A second account on the same runtime appears, and a turn starts on it. The switch holds
+      // only the first, so nothing kept that turn from starting.
+      yield* SubscriptionRef.update(providersRef, (providers) => [
+        ...providers,
+        { ...systemProvider, instanceId: SECOND_INSTANCE },
+      ]);
+      yield* Ref.set(busy, true);
+      yield* Deferred.succeed(finish, undefined);
+      for (let tick = 0; tick < 4; tick += 1) yield* TestClock.adjust("1 second");
+      assert.notInclude(yield* Ref.get(closedInstancesRef), SECOND_INSTANCE);
+
+      yield* Ref.set(busy, false);
+      for (let tick = 0; tick < 4; tick += 1) yield* TestClock.adjust("1 second");
+      yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.status === "succeeded",
+      );
+      assert.include(yield* Ref.get(closedInstancesRef), SECOND_INSTANCE);
     }),
   );
 

@@ -134,6 +134,13 @@ interface RuntimeStartup {
 type ActiveRuntimeCleanupMode = "complete" | "interrupt";
 
 /** Given up while a change waits for idle, so sign-in and setup stay available, then taken back. */
+/** What a runtime switch holds: these instances' new sessions, until `until` or the scope closes. */
+interface SwitchHold {
+  readonly scope: Scope.Closeable;
+  readonly instanceIds: ReadonlySet<ProviderInstanceId>;
+  readonly until: number;
+}
+
 interface SwitchReservation {
   readonly release: Effect.Effect<void>;
   readonly reserve: Effect.Effect<boolean>;
@@ -558,8 +565,8 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
   /**
    * One try at taking the provider for a runtime switch: new sessions are held back, nothing is
    * running, and the idle sessions are closed. Until `scope` closes, a message sent meanwhile
-   * starts afterwards, on the switched runtime. False, holding nothing, when work got there first.
-   * A provider that stays busy is never forced: the change waits as long as the work does.
+   * starts afterwards, on the switched runtime. Answers the instances it holds, or nothing,
+   * holding nothing, when work got there first. A provider that stays busy is never forced.
    */
   const tryEnterSwitch = Effect.fn("ProviderRuntimeManager.tryEnterSwitch")(function* (
     provider: ProviderDriverKind,
@@ -575,11 +582,11 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         .holdIfIdle(instanceIds)
         .pipe(Effect.provideService(Scope.Scope, hold));
       // Activity covers background work that no session turn shows.
-      if (!held || (yield* activity.isBusy(provider))) return false;
+      if (!held || (yield* activity.isBusy(provider))) return undefined;
       const closed = yield* Effect.forEach(instanceIds, (instanceId) =>
         providerSessions.closeIdleInstance(instanceId),
       );
-      return closed.every(Boolean);
+      return closed.every(Boolean) ? instanceIds : undefined;
     }).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) && exit.value ? Effect.void : Scope.close(hold, Exit.void),
@@ -611,9 +618,10 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         yield* waitForIdleTurns(input.provider, beginWaiting);
         const reserved =
           !state.waiting || input.reservation === undefined || (yield* input.reservation.reserve);
-        if (reserved && (yield* tryEnterSwitch(input.provider, input.instanceId, input.scope))) {
-          return;
-        }
+        const held = reserved
+          ? yield* tryEnterSwitch(input.provider, input.instanceId, input.scope)
+          : undefined;
+        if (held) return held;
         // Work or another setup step got there first; wait for it like any other.
         yield* beginWaiting;
         yield* Effect.sleep(IDLE_POLL_INTERVAL);
@@ -626,7 +634,10 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
       provider: ProviderDriverKind,
       target: ProviderInstanceId,
       // Runs before each instance's sessions are closed. A failure leaves that instance alone.
-      beforeInstance: Effect.Effect<void, ProviderSessionManagerV2Error> = Effect.void,
+      beforeInstance: (
+        instanceId: ProviderInstanceId,
+      ) => Effect.Effect<void, ProviderSessionManagerV2Error | { readonly message: string }> = () =>
+        Effect.void,
     ) {
       const providers = yield* affectedRuntimeInstances(provider, target);
       const refreshCauses = yield* Effect.forEach(
@@ -637,7 +648,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
             // Runtime selection happens while constructing the provider. Reload
             // first so removing a private runtime can discover a healthy system
             // fallback before the durable summary is published.
-            yield* beforeInstance;
+            yield* beforeInstance(candidate.instanceId);
             yield* providerSessions.closeInstance(candidate.instanceId);
             yield* providerRegistry.reloadInstanceStrict(candidate.instanceId);
             const actions = yield* providerRegistry.getProviderManagedRuntimeActionsForInstance(
@@ -908,28 +919,38 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     const displayName = PROVIDER_DISPLAY_NAMES[target.provider] ?? target.provider;
     // The switch owns the provider from its idle moment until the instances are reloaded.
     const switchScope = yield* Scope.make();
-    // When the hold on new sessions lapses; null while the switch does not hold the provider.
-    const switchHeldUntil = yield* Ref.make<number | null>(null);
+    // The hold on new sessions; null while the switch does not hold the provider.
+    const switchHeld = yield* Ref.make<SwitchHold | null>(null);
     const enterSwitch = Effect.fn("ProviderRuntimeManager.enterSwitch")(function* (
       onFirstWait: Effect.Effect<void>,
       waitReservation?: SwitchReservation,
     ) {
       const hold = yield* Scope.fork(switchScope);
-      yield* enterSwitchWhenIdle({
+      const instanceIds = yield* enterSwitchWhenIdle({
         provider: target.provider,
         instanceId: input.instanceId,
         scope: hold,
         onFirstWait,
         ...(waitReservation ? { reservation: waitReservation } : {}),
       });
-      yield* Ref.set(switchHeldUntil, (yield* Clock.currentTimeMillis) + SWITCH_HOLD_LIMIT_MS);
+      yield* Ref.set(switchHeld, {
+        scope: hold,
+        instanceIds: new Set(instanceIds),
+        until: (yield* Clock.currentTimeMillis) + SWITCH_HOLD_LIMIT_MS,
+      });
       // Past the limit sessions start again, and the reload waits for them as if never entered.
       yield* Effect.gen(function* () {
         while (true) {
           const now = yield* Clock.currentTimeMillis;
-          const remaining = yield* Ref.modify(switchHeldUntil, (until) =>
-            until !== null && until > now ? [until - now, until] : [0, null],
+          const remaining = yield* Ref.modify(switchHeld, (held) =>
+            held?.scope !== hold
+              ? [undefined, held]
+              : held.until > now
+                ? [held.until - now, held]
+                : [0, null],
           );
+          // Given up for a wider hold, which runs its own limit.
+          if (remaining === undefined) return;
           if (remaining === 0) break;
           yield* Effect.sleep(Duration.millis(remaining));
         }
@@ -939,14 +960,23 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         yield* Scope.close(hold, Exit.void);
       }).pipe(Effect.forkIn(switchScope));
     });
-    // Extends the hold by the whole limit. False when it has already lapsed.
-    const renewSwitchHold = Clock.currentTimeMillis.pipe(
-      Effect.flatMap((now) =>
-        Ref.modify(switchHeldUntil, (until) =>
-          until === null ? [false, null] : [true, now + SWITCH_HOLD_LIMIT_MS],
-        ),
-      ),
-    );
+    // Extends a hold that covers the instance by the whole limit. An instance added since the
+    // hold was taken is not covered: the hold is given up, to be taken again with it. False
+    // when the provider is no longer held.
+    const renewSwitchHold = Effect.fn("ProviderRuntimeManager.renewSwitchHold")(function* (
+      instanceId: ProviderInstanceId,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const outgrown = yield* Ref.modify(switchHeld, (held) =>
+        held === null
+          ? [null, null]
+          : held.instanceIds.has(instanceId)
+            ? [undefined, { ...held, until: now + SWITCH_HOLD_LIMIT_MS }]
+            : [held.scope, null],
+      );
+      if (outgrown) yield* Scope.close(outgrown, Exit.void);
+      return outgrown === undefined;
+    });
     const releaseReservation = lifecycleCoordinator.release({ operationId }).pipe(Effect.asVoid);
     // Before commit the staged change is still cancellable, so the wait is
     // reported as `waitingForIdle`.
@@ -1045,7 +1075,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
             // without the activation window, or a reload that outlived the hold, waits for turns
             // first. Reconciliation stays interruptible for layer shutdown.
             let reloadBegun = false;
-            const holdForReload = Effect.suspend(() => {
+            const holdForReload = Effect.fnUntraced(function* (instanceId: ProviderInstanceId) {
               // Progress carries the summary from before the change, which must not replace
               // the one a reloaded instance has already published.
               const onFirstWait = reloadBegun
@@ -1057,9 +1087,12 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
               reloadBegun = true;
               // Without the hold a turn can start at any moment, and the reload closes every
               // session. A failed re-entry therefore fails this instance's reload instead.
-              return renewSwitchHold.pipe(
-                Effect.flatMap((held) => (held ? Effect.void : enterSwitch(onFirstWait))),
-              );
+              if (yield* renewSwitchHold(instanceId)) return;
+              yield* enterSwitch(onFirstWait);
+              if (yield* renewSwitchHold(instanceId)) return;
+              return yield* Effect.fail({
+                message: `${displayName} could not be held while its sessions restart.`,
+              });
             });
             const reconciliation = yield* refreshRuntimeInstances(
               target.provider,
