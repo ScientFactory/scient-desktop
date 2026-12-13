@@ -3428,9 +3428,10 @@ function LatexRichPreviewView({
     return error === null;
   };
   const addTableRow = (
-    index: number = selectedCell.row,
+    requested?: number,
     operation: "insert-before" | "insert-after" = "insert-after",
   ) => {
+    const index = requested ?? selectedCell.row;
     const insertion = operation === "insert-before" ? index : index + 1;
     const narrow = narrowTableStructure("row", operation, index, selectedCell.column);
     if (narrow !== null) {
@@ -3476,9 +3477,10 @@ function LatexRichPreviewView({
     focusTableCell(nextSelection.row, nextSelection.column);
   };
   const addTableColumn = (
-    index: number = selectedCell.column,
+    requested?: number,
     operation: "insert-before" | "insert-after" = "insert-after",
   ) => {
+    const index = requested ?? selectedCell.column;
     const target = operation === "insert-before" ? index : index + 1;
     const narrow = narrowTableStructure("column-structure", operation, selectedCell.row, index);
     if (narrow !== null) {
@@ -8837,9 +8839,11 @@ function LatexVisualEditorReady(
     quietAdmission.current = quiet;
     try {
       editor.view.dispatch(tr);
-    } finally {
+    } catch (error) {
       quietAdmission.current = false;
+      throw error;
     }
+    quietAdmission.current = false;
     editor.view.dispatch(closeHistory(editor.state.tr));
     return (
       refusedChanges.current === refused && history.inverse !== null && flushSourceEditRef.current()
@@ -10495,7 +10499,7 @@ function LatexVisualEditorReady(
       doc.maybeChild(index)?.descendants((child, offset) => {
         if (occurrence >= 0) return false;
         if (start + offset === position) occurrence = seen;
-        else if (isLatexLockedAtom(child)) seen++;
+        else if (isLatexLockedAtom(child)) seen += 1;
         return occurrence < 0;
       });
       const edit =

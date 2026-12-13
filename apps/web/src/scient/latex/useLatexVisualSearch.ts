@@ -151,7 +151,7 @@ export function useLatexVisualSearch(
       ).filter((match) => {
         let locked = false;
         doc.nodesBetween(match.from, match.to, (node) => {
-          locked ||= isLatexLockedAtom(node) || isLatexBodyDefinition(node);
+          locked = locked || isLatexLockedAtom(node) || isLatexBodyDefinition(node);
           return !locked;
         });
         return !locked;
