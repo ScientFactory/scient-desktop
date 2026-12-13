@@ -54,6 +54,24 @@ const LATEX_TEXT_DECLARATIONS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * LaTeX 2.09 font switches, still defined by the standard classes. Each one starts from the
+ * normal font (`\bf` is `\normalfont\bfseries`), so it replaces the weight, shape and family
+ * around it; `\em` instead toggles italic like `\emph`. The parser reads them as declarations
+ * and the source keeps the author's spelling: only new formatting is written with modern commands.
+ */
+const LEGACY_FONT_SWITCHES: Readonly<Record<string, string>> = {
+  bf: "bold",
+  it: "italic",
+  sl: "latexSlanted",
+  sc: "latexSmallCaps",
+  rm: "latexRoman",
+  sf: "latexSans",
+  tt: "code",
+  em: "italic",
+};
+const LEGACY_FONT_SWITCH = "latexLegacyFont:";
+
+/**
  * A numeric size is one mark whose key carries its values (`latexFontSize:12/14.4`:
  * size and baseline in points), so the parser can keep working on plain string marks.
  */
@@ -161,7 +179,13 @@ export function latexTextDeclarationAt(source: string): { mark: string; length: 
       : null;
   }
   const simple = SIMPLE_DECLARATION.exec(source);
-  const mark = simple ? LATEX_TEXT_DECLARATIONS[simple[1]!] : undefined;
+  const legacy = simple && Object.hasOwn(LEGACY_FONT_SWITCHES, simple[1]!) ? simple[1] : undefined;
+  const mark =
+    legacy !== undefined
+      ? `${LEGACY_FONT_SWITCH}${legacy}`
+      : simple
+        ? LATEX_TEXT_DECLARATIONS[simple[1]!]
+        : undefined;
   return simple && mark !== undefined ? { mark, length: simple[0].length } : null;
 }
 
@@ -235,6 +259,20 @@ export function latexConflictingTextMarks(mark: string): readonly string[] {
 }
 
 export function withLatexTextMark(marks: readonly string[], mark: string): readonly string[] {
+  if (mark.startsWith(LEGACY_FONT_SWITCH)) {
+    const name = mark.slice(LEGACY_FONT_SWITCH.length);
+    if (name === "em")
+      return withLatexTextMark(
+        marks,
+        marks.some((type) => type === "italic" || type === "latexSlanted")
+          ? "latexUpright"
+          : "italic",
+      );
+    const kept = marks.filter(
+      (existing) => !["weight", "shape", "family"].includes(markGroup(existing)),
+    );
+    return [...kept, LEGACY_FONT_SWITCHES[name]!];
+  }
   return [...marks.filter((existing) => markGroup(existing) !== markGroup(mark)), mark];
 }
 
