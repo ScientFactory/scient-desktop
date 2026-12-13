@@ -645,3 +645,37 @@ describe("a document's own definitions win over built-in readers", () => {
     expect(atomsOf(source)[0]).toEqual([String.raw`\linenumbers`, "Printed"]);
   });
 });
+
+describe("a project's text macro drawn with TeX's token boundaries", () => {
+  const preview = (preamble: string, body: string) =>
+    projectLatexVisualDocument(document(body, preamble)).blocks[0]!.node.content?.find(
+      (node) => node.type === "latexInlineCommand",
+    )?.attrs;
+
+  it("keeps a control word argument apart from the letters after it", () => {
+    // The review's probe: \alpha and x must not become \alphax.
+    const attrs = preview(
+      String.raw`\newcommand{\foo}[1]{$#1x$}` + "\n",
+      String.raw`A \foo{\alpha} now.`,
+    );
+    expect([attrs?.name, attrs?.raw, attrs?.linkText]).toEqual([
+      "proseMacro",
+      String.raw`\foo{\alpha}`,
+      String.raw`$\alpha x$`,
+    ]);
+    // A space after the argument is a token TeX keeps, which text substitution would lose.
+    expect(
+      preview(String.raw`\newcommand{\spaced}[1]{#1 x}` + "\n", String.raw`A \spaced{\ldots} now.`)
+        ?.name,
+    ).toBe("source");
+  });
+
+  it("keeps a call as a piece when a comment in the definition joins its lines", () => {
+    // The review's probe: % ends "Hello" with no space before the argument.
+    const attrs = preview(
+      String.raw`\newcommand{\en}[1]{Hello%` + "\n" + String.raw`#1}` + "\n",
+      String.raw`A \en{x} now.`,
+    );
+    expect([attrs?.name, attrs?.raw]).toEqual(["source", String.raw`\en{x}`]);
+  });
+});

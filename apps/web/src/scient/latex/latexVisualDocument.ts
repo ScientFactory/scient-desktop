@@ -1643,7 +1643,9 @@ function drawnMacroAt(
   const opaque = setup.opaque?.commands ?? new Map<string, LatexBodyDefinition | null>();
   if (!call || opaque.has(call[1]!)) return null;
   const definition = preambleLiteralDefinitions(setup).get(call[1]!);
-  if (!definition?.args || definition.body.length > 16_384) return null;
+  // A line break in the read (comment-masked) body may be a comment that joins the lines.
+  if (!definition?.args || definition.body.length > 16_384 || /[\r\n]/u.test(definition.body))
+    return null;
   const read = readLatexSignature(source, at + call[0].length, "m".repeat(definition.args));
   if (!read) return null;
   const raw = source.slice(at, read.end);
@@ -1657,10 +1659,22 @@ function drawnMacroAt(
     values.push(argument.value);
     cursor = argument.end;
   }
+  // Substitution keeps TeX's token boundaries: an argument ending in a control word stays
+  // apart from following letters (a space TeX skips), and anything less certain is a piece.
+  let joined = false;
   const expansion = definition.body.replace(
     /#([1-9])/gu,
-    (_, index: string) => values[Number(index) - 1]!,
+    (_, index: string, offset: number, body: string) => {
+      const value = values[Number(index) - 1]!;
+      const after = body.slice(offset + 2);
+      if (ENDS_WITH_CONTROL_WORD.test(body.slice(0, offset)) && /^[\p{L}\p{M}\s]/u.test(value))
+        joined = true;
+      if (!ENDS_WITH_CONTROL_WORD.test(value)) return value;
+      if (/^\s/u.test(after)) joined = true;
+      return /^[\p{L}\p{M}]/u.test(after) ? `${value} ` : value;
+    },
   );
+  if (joined) return null;
   const content = parseInline(expansion, [], false, setup);
   if (!content || !drawableProse(content)) return null;
   return {
