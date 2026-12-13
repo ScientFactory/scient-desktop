@@ -928,13 +928,22 @@ function columnsContainer(source: string, beamer: LatexBeamerSetup): Container |
     at = options.end;
   }
   const slots: Slot[] = [];
+  let columns = 0;
+  // A column the deck's mode may not print stays locked source.
+  const column = (from: number, to: number): Slot => {
+    columns++;
+    const shape = columnContainer(source.slice(from, to));
+    const shown =
+      shape && shownInMode(maskLatexSource(openingSource(source.slice(from, to), shape)), beamer);
+    return { from, to, type: shown ? "child" : "fixed" };
+  };
   for (let count = 0; count < 64; count++) {
     const cursor = skipTrivia(masked, at, close);
     if (cursor >= close) break;
     if (masked.startsWith("\\begin{column}", cursor)) {
       const end = environmentEnd(masked, cursor, "column", close);
       if (end === null) return null;
-      slots.push({ from: cursor, to: end, type: "child" });
+      slots.push(column(cursor, end));
       at = end;
       continue;
     }
@@ -943,7 +952,7 @@ function columnsContainer(source: string, beamer: LatexBeamerSetup): Container |
       if (!head) return null;
       const end = nextColumnStart(masked, head.end, close);
       if (end === null) return null;
-      slots.push({ from: cursor, to: trimmed(source, cursor, end).to, type: "child" });
+      slots.push(column(cursor, trimmed(source, cursor, end).to));
       at = end;
       continue;
     }
@@ -954,7 +963,7 @@ function columnsContainer(source: string, beamer: LatexBeamerSetup): Container |
   }
   // A row Visual did not read to its end stays source, rather than losing its last columns.
   if (skipTrivia(masked, at, close) < close) return null;
-  if (!slots.some((slot) => slot.type === "child")) return null;
+  if (!columns) return null;
   return { environment: "columns", layout: { kind: "slideColumns" }, slots };
 }
 

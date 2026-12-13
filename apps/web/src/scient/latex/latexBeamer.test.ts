@@ -759,6 +759,23 @@ describe("column rows", () => {
     fidelity(source, ["Tail", "End"], ["Right", "Left"]);
   });
 
+  it("locks a column the deck's mode does not print", () => {
+    for (const hidden of [
+      "\\column<article>{.5\\textwidth}Hidden",
+      "\\begin{column}<article>{.5\\textwidth}Hidden\\end{column}",
+    ]) {
+      const alone = deck(`\\begin{frame}\n\\begin{columns}${hidden}\\end{columns}\n\\end{frame}`);
+      expect(texts(alone), hidden).not.toContain("Hidden");
+      expect(raws(alone), hidden).toEqual([]);
+      expect(save(alone, () => {})).toBe(alone);
+      const row = deck(
+        `\\begin{frame}\n\\begin{columns}\n${hidden}\n\\column{.5\\textwidth}Shown\n\\end{columns}\n\\end{frame}`,
+      );
+      expect(texts(row), hidden).toBe("Shown");
+      fidelity(row, ["Shown", "Seen"]);
+    }
+  });
+
   it("keeps a row it cannot read to its end as source", () => {
     const row =
       "\\begin{columns}" +
