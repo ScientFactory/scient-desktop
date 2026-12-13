@@ -62,9 +62,10 @@ interface ClassRules {
   readonly options: readonly string[];
   /** The class ignores any other option (`\OptionNotUsed`, or passed to article, which does). */
   readonly ignoresOthers: boolean;
-  readonly layout: (
-    options: ReadonlySet<string>,
-  ) => Omit<LatexFrontMatterLayout, "documentClass" | "verified" | "anonymous" | "concepts"> & {
+  readonly layout: (options: ReadonlySet<string>) => Omit<
+    LatexFrontMatterLayout,
+    "documentClass" | "verified" | "anonymous" | "concepts"
+  > & {
     readonly anonymous?: boolean;
     readonly verified?: boolean;
   };
@@ -319,4 +320,25 @@ function acmTopmatter(masked: string): { read: boolean; used: boolean; printccs:
     }
   }
   return { read, used, printccs };
+}
+
+/**
+ * Columns the class sets for the options in use, from its class file: IEEEtran is two-column
+ * unless `onecolumn` (IEEEtran.cls 374); elsarticle's `5p` is two-column and `1p` one
+ * (elsarticle.dtx 147-152); otherwise an explicit `twocolumn`.
+ */
+export function latexClassColumns(source: string): 1 | 2 {
+  const masked = maskLatexSource(source, { literals: true });
+  const declaration = /\\documentclass(?![A-Za-z@])\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}/u.exec(
+    masked,
+  );
+  const options = (declaration?.[1] ?? "").split(",").map((option) => option.trim());
+  const name = declaration?.[2]?.trim();
+  if (name === "IEEEtran")
+    return options.some((option) => ["onecolumn", "peerreview", "peerreviewca"].includes(option))
+      ? 1
+      : 2;
+  if (name === "elsarticle" && options.includes("1p")) return 1;
+  if (name === "elsarticle" && options.includes("5p")) return 2;
+  return options.includes("twocolumn") ? 2 : 1;
 }

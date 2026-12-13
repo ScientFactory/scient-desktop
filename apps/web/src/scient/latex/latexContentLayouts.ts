@@ -317,8 +317,14 @@ export function latexContentBoundary(
 ) {
   if (/^\\begingroup\b/u.test(source)) return latexExplicitGroupEnd(source);
   const column = /^\\(?:twocolumn|onecolumn)\b/u.exec(source);
-  if (column)
-    return latexSourceArgument(source, column[0].length, "[", "]")?.end ?? column[0].length;
+  if (column) {
+    const header = latexSourceArgument(source, column[0].length, "[", "]");
+    if (header) return header.end;
+    // A header whose bracket does not close is source up to the paragraph's end.
+    if (/^\s*\[/u.test(source.slice(column[0].length)))
+      return /\n[\t ]*\r?\n/u.exec(source)?.index ?? source.length;
+    return column[0].length;
+  }
   const length = /^\\(?:vspace\*?|rule)\b/u.exec(source);
   if (length) {
     const first = latexSourceArgument(source, length[0].length);

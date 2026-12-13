@@ -676,3 +676,61 @@ describe("where the title block is drawn", () => {
     expect(order(revtex).indexOf("paragraph")).toBeLessThan(order(revtex).indexOf("title", 1));
   });
 });
+
+describe("two-column headers", () => {
+  const shape = (source: string) =>
+    blocks(source).map((node) =>
+      node.attrs?.layout?.kind === "sourceColumns"
+        ? `columns(${(node.content ?? []).map((child) => child.type).join(",")})`
+        : node.type === "latexRichPreview" || node.type === "latexEnvironmentContainer"
+          ? String(node.attrs?.kind ?? node.attrs?.environment ?? node.type)
+          : node.type,
+    );
+  const unchanged = (source: string) => {
+    const projection = projectLatexVisualDocument(source);
+    expect(applyLatexVisualDocumentChange(source, projection, projection.content)?.source).toBe(
+      source,
+    );
+  };
+  const withOptions = (source: string, options: string) =>
+    source.replace("\\documentclass{", `\\documentclass[${options}]{`);
+
+  it("sets a verified class's whole header across the columns", () => {
+    const body =
+      "\\begin{frontmatter}\n\\title{T}\n\\author{A}\n\\end{frontmatter}\n\nFirst.\n\nSecond.";
+    for (const options of ["5p,twocolumn", "5p"]) {
+      const source = withOptions(document(body, "elsarticle"), options);
+      const drawn = shape(source);
+      expect(drawn.at(-1), options).toBe("columns(paragraph,paragraph)");
+      expect(
+        drawn.slice(0, -1).some((kind) => kind.startsWith("columns")),
+        options,
+      ).toBe(false);
+      unchanged(source);
+    }
+    // 1p is one column even with twocolumn given.
+    expect(shape(withOptions(document(body, "elsarticle"), "1p,twocolumn")).join()).not.toContain(
+      "columns",
+    );
+    // IEEEtran is two-column unless onecolumn.
+    const ieee = document("\\title{T}\n\\author{A}\n\\maketitle\n\nFirst.", "IEEEtran");
+    expect(shape(withOptions(ieee, "conference")).at(-1)).toBe("columns(paragraph)");
+    expect(shape(withOptions(ieee, "conference,onecolumn")).join()).not.toContain("columns");
+  });
+
+  it("keeps a header whose bracket does not close in source, outside the columns", () => {
+    const body =
+      "\\twocolumn[\n\\begin{minipage}{\\textwidth}\nHeader\n\\end{minipage}\n\\par\n\nIn 4,290 [51.0\\%] women.\n\nMore.";
+    const source = document(body, "article");
+    const drawn = shape(source);
+    expect(drawn[0]).toBe("latexRawBlock");
+    expect(blocks(source)[0]?.attrs?.raw).toBe(
+      "\\twocolumn[\n\\begin{minipage}{\\textwidth}\nHeader\n\\end{minipage}\n\\par",
+    );
+    expect(drawn.at(-1)).toBe("columns(paragraph,paragraph)");
+    unchanged(source);
+    // A balanced header is drawn across the columns.
+    const balanced = document("\\twocolumn[\nHeader\n]\n\nBody.", "article");
+    expect(JSON.stringify(blocks(balanced))).toContain("fullWidthTitle");
+  });
+});

@@ -6,7 +6,7 @@ import {
 } from "./latexParagraphDirectionSetup";
 import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
 import { latexClassCommand, latexDocumentOwnNames } from "./latexDocumentOwnCommands";
-import { latexFrontMatterLayout } from "./latexFrontMatterLayout";
+import { latexClassColumns, latexFrontMatterLayout } from "./latexFrontMatterLayout";
 import { placeLatexTopMatterLines } from "./latexTopMatterLines";
 import { latexTitleAnchorPlan } from "./latexTitleAnchor";
 import {
@@ -7583,18 +7583,19 @@ function projectWithSetup(
       node: { type: "paragraph", attrs: { sourceId: id }, content: [] },
     });
   }
-  const classOptions =
-    /\\documentclass\s*(?:\[([^\]]*)\])?/u
-      .exec(latexWithoutComments(source.slice(0, bodyFrom)))?.[1]
-      ?.split(",")
-      .map((option) => option.trim()) ?? [];
+  const classColumns = latexClassColumns(source.slice(0, bodyFrom));
   if (
     depth === 0 &&
     boundary !== null &&
-    (classOptions.includes("twocolumn") ||
+    (classColumns === 2 ||
       blocks.some((block) => /^\\(?:onecolumn|twocolumn)\b/u.test(block.source)))
   ) {
-    let columns = classOptions.includes("twocolumn") ? 2 : 1;
+    let columns: number = classColumns;
+    // A verified class sets its whole title block, frontmatter included, across the columns.
+    const layout = latexFrontMatterLayout(source.slice(0, bodyFrom));
+    const header = (node: JSONContent): boolean =>
+      node.attrs?.kind === "title" ||
+      (layout?.verified === true && layout.fullWidth && (node.content ?? []).some(header));
     const composed: LatexVisualSourceBlock[] = [];
     let group: LatexVisualSourceBlock[] = [];
     const flush = () => {
@@ -7636,7 +7637,7 @@ function projectWithSetup(
       } else if (
         block.node.attrs?.kind === "pagebreak" ||
         // \maketitle sets the title across both columns in twocolumn mode.
-        (columns === 2 && block.node.attrs?.kind === "title")
+        (columns === 2 && header(block.node))
       ) {
         flush();
         composed.push(block);
