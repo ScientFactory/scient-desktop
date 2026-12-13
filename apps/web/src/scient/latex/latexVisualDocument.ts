@@ -8837,6 +8837,8 @@ interface InlineSourceUnit {
   to: number;
   marks: readonly string[];
   wrappers: readonly string[];
+  /** The one source span shared by every grapheme a command prints, such as `\qquad`. */
+  command?: { readonly from: number; readonly to: number };
 }
 
 export interface LatexInlineEditingScope {
@@ -9030,6 +9032,7 @@ function inlineSourceUnits(
           node.type === "text"
             ? Array.from(textGraphemes.segment(node.text ?? ""), ({ segment }) => segment)
             : [];
+        const command = { from: offset + at, to: offset + piece.end };
         if (graphemes.length > 1)
           graphemes.forEach((text, index) => {
             const character = { ...node, text };
@@ -9040,6 +9043,7 @@ function inlineSourceUnits(
               to: offset + piece.end,
               marks: currentMarks,
               wrappers: currentWrappers,
+              command,
             });
           });
         else
@@ -9616,6 +9620,7 @@ function minimallyPatchedBlock(
   block: LatexVisualSourceBlock,
   next: JSONContent,
   preserveIslands = true,
+  onCommandPart?: () => void,
 ): string | null {
   const noIndentPrefix =
     block.node.type === "paragraph" && block.node.attrs?.latexNoIndent && next.attrs?.latexNoIndent
@@ -9630,6 +9635,7 @@ function minimallyPatchedBlock(
       },
       { ...next, attrs: { ...next.attrs, latexNoIndent: false } },
       preserveIslands,
+      onCommandPart,
     );
     return value === null ? null : noIndentPrefix[0] + value;
   }
@@ -9725,6 +9731,23 @@ function minimallyPatchedBlock(
     oldUnits.at(-1 - suffix)!.key === keys.at(-1 - suffix)
   )
     suffix++;
+  // An edit to some of the graphemes one command prints replaces that command's whole span:
+  // deleting one em space of \qquad leaves \quad, never an unchanged \qquad.
+  const sameCommand = (left?: InlineSourceUnit, right?: InlineSourceUnit) =>
+    left?.command !== undefined && left.command === right?.command;
+  let commandPart = false;
+  while (prefix > 0 && sameCommand(oldUnits[prefix - 1], oldUnits[prefix])) {
+    prefix--;
+    commandPart = true;
+  }
+  while (
+    suffix > 0 &&
+    sameCommand(oldUnits[oldUnits.length - suffix - 1], oldUnits[oldUnits.length - suffix])
+  ) {
+    suffix--;
+    commandPart = true;
+  }
+  if (commandPart) onCommandPart?.();
   const oldEnd = oldUnits.length - suffix;
   // A compound change can surround an unchanged formula or reference. Patch
   // each side independently so its authored wrappers need not be serialized.
@@ -9854,9 +9877,14 @@ function minimallyPatchedBlock(
             })),
           );
           // A new hard break uses the source's line ending.
-          const inserted = block.source.includes("\r\n")
+          let inserted = block.source.includes("\r\n")
             ? serialized.replace(/\\\\\n/gu, "\\\\\r\n")
             : serialized;
+          // A command that still prints part of its text keeps its own delimiter: \qquad B
+          // becomes \quad B.
+          const replaced = /^\\[A-Za-z]+(\s+|\{\})$/u.exec(block.source.slice(start, end));
+          const renamed = /^(\\[A-Za-z]+)\{\}$/u.exec(inserted);
+          if (commandPart && replaced && renamed) inserted = renamed[1]! + replaced[1]!;
           const before = block.source.slice(0, start);
           // Inserted or remaining text must not extend a control word: \foo test
           // without its space would run \footest.
@@ -9898,6 +9926,9 @@ function minimallyPatchedBlock(
               true,
             );
           if (matches(candidateUnits)) return candidate;
+          // The looser comparison trims edge spaces, so it cannot prove a change to printed
+          // spaces, and an unchanged source never carries a changed paragraph.
+          if (commandPart || candidate === block.source) continue;
           const reparsed = classifyBlock(candidate, 0);
           if (reparsed && roundTripSignature(reparsed) === roundTripSignature(next))
             return candidate;
@@ -10776,7 +10807,15 @@ function planLatexVisualDocumentChange(
         const quote = patchQuoteBody(previousBlock.source, node, setup);
         if (quote !== null) return quote;
       }
-      const minimal = previousBlock ? minimallyPatchedBlock(previousBlock, node) : null;
+      let commandPart = false;
+      const minimal = previousBlock
+        ? minimallyPatchedBlock(previousBlock, node, true, () => {
+            commandPart = true;
+          })
+        : null;
+      // Part of a command's printed text changed and no narrow patch proves it: refuse
+      // rather than rewrite the paragraph around it.
+      if (minimal === null && commandPart) return null;
       if (
         previousBlock?.node.type === "latexRichPreview" &&
         ["scientific", "abstract"].includes(String(previousBlock.node.attrs?.kind)) &&
