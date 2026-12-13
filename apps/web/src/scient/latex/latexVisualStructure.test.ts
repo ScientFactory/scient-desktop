@@ -862,6 +862,35 @@ describe("heading splits and moves", () => {
   });
 });
 
+describe("a quote inside a list item", () => {
+  const retype = (from: string, to: string) => (list: JSONContent) => {
+    const run = nodes(list).find((node) => node.text?.includes(from))!;
+    run.text = run.text!.replace(from, to);
+  };
+
+  it("patches the changed paragraph inside its quote and keeps both line breaks", () => {
+    for (const [quote, word] of [
+      ["\\begin{quote}\nfirst line\nsecond line\n\\end{quote}", "second"],
+      [
+        "\\begin{quote}\nDiscusses how actions behave.\nGeneralizes $\\Delta$-collections.\n\\end{quote}",
+        "Generalizes",
+      ],
+    ])
+      bothEndings(
+        `\\begin{itemize}\n\\item Romagny: \\emph{Actions}\n\\cite{r}\n${quote}\n\\item Next\n\\end{itemize}`,
+        (body) => {
+          const source = document(body);
+          const typed = word!.replace(/^(...)/u, "$1X");
+          const once = edit(source, retype(word!, typed));
+          expect(once).toBe(document(body.replace(word!, typed)));
+          expect(edit(once!, retype(typed, `${typed}Y`))).toBe(
+            document(body.replace(word!, `${typed}Y`)),
+          );
+        },
+      );
+  });
+});
+
 describe("list item splits", () => {
   /** Splits the item containing `text` after `at` characters, as Enter does. */
   const split = (text: string, at: number) => (list: JSONContent) => {

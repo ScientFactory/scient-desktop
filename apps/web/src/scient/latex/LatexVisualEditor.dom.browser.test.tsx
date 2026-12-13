@@ -1321,6 +1321,29 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(body.replace("{Ann}", "{AnnXX}").replace("{T}", "{Title}")));
   });
 
+  it("saves typing in a quote inside a list item and keeps its line breaks", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const body =
+      "\\begin{itemize}\n\\item Romagny\n\\begin{quote}\nfirst line\nsecond line\n\\end{quote}\n\\item Next\n\\end{itemize}";
+    await mount(_fixture, body);
+    for (const [at, typed, saved] of [
+      ["second", "X", "secXond"],
+      ["secXond", "Y", "secXYond"],
+    ] as const) {
+      const before = textPosition(_fixture, at) + at.indexOf("ond");
+      await act(() => editor(_fixture).commands.setTextSelection(before));
+      const published = nextWriteReceipt(_fixture, (source) => source.includes(saved));
+      await typeAtCaret(_fixture, typed);
+      await settleTyping(published);
+      await act(() => editor(_fixture).commands.blur());
+      await advance();
+      expect(_fixture.container.querySelector("blockquote")?.textContent).toContain(saved);
+      expect(current).toBe(tex(body.replace("second", saved)));
+    }
+  });
+
   it("draws enumitem marks, label fonts and a list's own counter setting", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

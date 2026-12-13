@@ -2746,6 +2746,13 @@ function patchedChildBlock(
     )
       return null;
   }
+  // A quote in a list is patched inside its own body, as a quote at the top level is.
+  if (setup && block.node.type === "blockquote" && child.type === "blockquote") {
+    const quote = patchedBlockquote(block, child, setup);
+    if (quote !== undefined) return quote;
+    const body = patchQuoteBody(block.source, child, setup);
+    if (body !== null) return body;
+  }
   // Written anew, the child would respell its untouched source or lose its wrapper: refuse.
   return (
     minimallyPatchedBlock(block, child) ??
