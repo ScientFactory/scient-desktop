@@ -1597,11 +1597,8 @@ Visual looks for a file in the project folder the way TeX does:
 - Folders TeX searches outside the project, such as the TeX distribution or
   `TEXINPUTS`, are not read; an include of such a file stays in place.
 
-A path may use a macro whose value Visual can prove. That means a definition without
-parameters and with literal text, made earlier at the top level and outside any
-condition, such as `\newcommand{\chapdir}{chapters/}`. `\edef` keeps the value the
-macro had when it was defined. A definition inside a group or condition, or one a
-project package or class may make, leaves the value unknown.
+A chapter is editable only when Visual can tell from the text which file TeX reads:
+the path is written out, and exactly one file in the folders searched matches it.
 
 Literal top-level `\includeonly` is supported. It is compared with the name
 `\include` is given, import folder included, and `\include` keeps its page breaks.
@@ -1624,8 +1621,14 @@ of the document opens. This covers:
 - A file that is not there, or one the workspace cannot read.
 - A file with inline code Visual cannot read exactly.
 - A cycle.
-- An include inside a group or condition. A closed `\loop … \repeat` is skipped whole.
-- A path built by a macro Visual cannot read.
+- An include inside a group, a condition or a loop. A flag a package declares with
+  `\newif` counts as a condition.
+- A path that uses a macro.
+- A name that matches files in more than one of the folders searched.
+- A bare `\input name` inside an imported file, where TeX does not search the import
+  folders.
+- Every include after the document or a project package sets `\input@path`, or after
+  a project package Visual cannot read.
 - Includes past Visual's limits in a very large project.
 
 A file created later is read once it exists, including one TeX tries before the

@@ -128,30 +128,42 @@ Paths resolve as TeX resolves them inside the project folder:
 Literal `includeonly` is compared with the name `include` receives, import path
 included, before the file is read.
 
-A path macro expands only when it is parameterless, unconditional, top-level and
-has a literal body. It may be defined with `\newcommand` or `\def`, in any file
-read earlier. `\edef` and `\xdef` store the value at the definition. Anything else
-is unprovable:
+An include is followed only when its file is proved by plain reading: a literal
+path, a lookup the assembler knows exactly, no search path it does not apply, no
+group, condition or loop around it, and exactly one existing candidate. Every
+candidate must be known (read, `absent` or `unreadable`) before that is decided;
+unknown ones are asked for and the include waits. Nothing about TeX's macros is
+modelled: a path with a macro in it stays in place.
 
-- A definition inside a `begingroup`/`bgroup` group or a condition.
-- A name built with `\csname`.
-- Any name that a project package or class loaded on the way may define, and every
-  name, if that file uses `\csname`.
+A bare `\input name` goes to TeX's primitive, which searches only where TeX runs.
+Inside an import or a subfile's second directory LaTeX's `\input` would search
+more, so there the bare form stays in place.
 
-A value longer than 4096 characters, or a macro that names itself, is also
-unprovable.
+Project packages and classes (`usepackage`, `RequirePackage`, `documentclass`,
+`LoadClass`) are looked up where TeX runs and read for what they do to inputs. One
+that mentions `\input@path`, one that exists but cannot be read, or one past the
+lookup limit keeps every later include in place, as does `\input@path` or a
+redefined include command in a read file. A package's own inputs mark the document
+`incomplete`. Read packages are listed in `packages`; ones not read yet in
+`pendingPackages`, which the document does not wait for (an edit that adds a
+`\usepackage` is not held up) but preparation reads before it trusts the files.
 
 Conditions are read by `latexOpensConditional` and `latexLoopEnd` in
 `latexSourceSyntax.ts`, shared with the package filter and environment
-declarations. TeX's primitive conditionals and names declared with `\newif` open a
-condition, whatever follows them, and a closed `\loop … \repeat` is skipped as one
-unit. `\endinput` ends the file after the rest of its line.
+declarations. Every `\if…` name opens a condition, whatever follows it, except
+`\iff` and a short list of package macros that take their branches as arguments
+(`ifthenelse`, etoolbox's tests, KOMA's `\ifoot`). A flag a package declares cannot
+be told from an unknown macro, so it is a condition. A closed `\loop … \repeat` is
+skipped as one unit; an include in its body marks the document `incomplete`. `\endinput` ends the file after the rest of its line.
 
 An include that cannot be followed stays in place as its parent's protected
 source. That covers:
 
-- An include inside a group or open conditional.
-- An unprovable or unparseable path.
+- An include inside a group, open conditional or loop.
+- A path with a macro in it, or one that cannot be parsed.
+- More than one existing candidate.
+- A bare `\input` inside an import.
+- Any include after a search path the assembler does not apply may be set.
 - A file known not to exist (option `absent`, from a read the server reports as not
   found).
 - A file that exists but could not be read (option `unreadable`); no later

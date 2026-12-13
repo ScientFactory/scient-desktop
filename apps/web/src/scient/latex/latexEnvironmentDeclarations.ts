@@ -99,7 +99,6 @@ export function latexEnvironmentDeclarations(source: string) {
   const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
   let depth = 0;
   let conditional = 0;
-  const conditionals = new Set<string>();
   let style: string = "plain";
   let token: RegExpExecArray | null;
   const resolveTitle = (value: string): string | null => {
@@ -173,11 +172,9 @@ export function latexEnvironmentDeclarations(source: string) {
     }
     if (depth !== 0) continue;
     if (command === "newif") {
+      // The flag it declares is not opened here.
       const name = /^\s*\\([A-Za-z]+)/u.exec(preamble.slice(tokens.lastIndex));
-      if (name) {
-        tokens.lastIndex += name[0].length;
-        conditionals.add(name[1]!);
-      }
+      if (name) tokens.lastIndex += name[0].length;
       continue;
     }
     if (command === "loop") {
@@ -186,14 +183,7 @@ export function latexEnvironmentDeclarations(source: string) {
       else tokens.lastIndex = loopEnd;
       continue;
     }
-    if (
-      command &&
-      latexOpensConditional(
-        command,
-        preamble.slice(tokens.lastIndex, tokens.lastIndex + 64),
-        conditionals,
-      )
-    ) {
+    if (command && latexOpensConditional(command)) {
       conditional++;
       continue;
     }

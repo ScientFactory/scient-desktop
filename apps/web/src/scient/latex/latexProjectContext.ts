@@ -197,7 +197,6 @@ export function readablePackageDeclarations(text: string): string {
   const tokens = /\\([A-Za-z@]+|[^\r\n])|[{}]/gu;
   let depth = 0;
   let conditional = 0;
-  const conditionals = new Set<string>();
   // What the kept statements declared, by kind: `c:` commands, `e:` environments, `n:` counters.
   const declared = new Set<string>();
   let stop = clean.length;
@@ -214,11 +213,9 @@ export function readablePackageDeclarations(text: string): string {
     const name = token[1] ?? "";
     const after = token.index + token[0].length;
     if (name === "newif") {
-      const declared = /^\s*\\([A-Za-z@]+)/u.exec(clean.slice(after, after + 256));
-      if (declared) {
-        tokens.lastIndex = after + declared[0].length;
-        conditionals.add(declared[1]!);
-      }
+      // The flag it declares is not opened here.
+      const flag = /^\s*\\[A-Za-z@]+/u.exec(clean.slice(after, after + 256));
+      if (flag) tokens.lastIndex = after + flag[0].length;
       continue;
     }
     if (name === "loop") {
@@ -227,7 +224,7 @@ export function readablePackageDeclarations(text: string): string {
       else tokens.lastIndex = loopEnd;
       continue;
     }
-    if (latexOpensConditional(name, clean.slice(after, after + 64), conditionals)) {
+    if (latexOpensConditional(name)) {
       conditional++;
       continue;
     }

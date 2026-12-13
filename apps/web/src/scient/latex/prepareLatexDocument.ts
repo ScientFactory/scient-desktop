@@ -153,8 +153,11 @@ export async function prepareLatexDocument(
       };
       await load(target.relativePath);
       let document = assembleVisualProject(target.relativePath, files, { absent });
-      while (document.missing.length > 0) {
-        await Promise.all(document.missing.map((path) => load(path)));
+      while (document.missing.length > 0 || document.pendingPackages.length > 0) {
+        await Promise.all([
+          ...document.missing.map((path) => load(path)),
+          ...document.pendingPackages.map((path) => load(path, true)),
+        ]);
         document = assembleVisualProject(target.relativePath, files, { absent });
       }
       // Project packages and classes, and a subfile's main document, are inputs too, never
@@ -186,7 +189,7 @@ export async function prepareLatexDocument(
         document = assembleVisualProject(target.relativePath, files, { absent });
         context = visualProjectContext(target.relativePath, document, files, { absent });
       }
-      const paths = new Set([...document.paths, ...(context?.paths ?? [])]);
+      const paths = new Set([...document.paths, ...document.packages, ...(context?.paths ?? [])]);
       if (options.selected && !paths.has(options.selected.target.relativePath)) {
         await load(options.selected.target.relativePath);
         paths.add(options.selected.target.relativePath);

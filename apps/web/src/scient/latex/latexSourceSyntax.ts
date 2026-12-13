@@ -133,57 +133,61 @@ export function composeLatexSourcePatches(
   return result;
 }
 
-// TeX's own conditionals, and the engine tests packages define with `\newif` or `\let`. Each is
-// closed by `\fi`, whatever follows it.
-const TEX_CONDITIONALS = new Set([
-  "if",
-  "ifcat",
-  "ifnum",
-  "ifdim",
-  "ifodd",
-  "ifvmode",
-  "ifhmode",
-  "ifmmode",
-  "ifinner",
-  "ifvoid",
-  "ifhbox",
-  "ifvbox",
-  "ifx",
-  "ifeof",
-  "iftrue",
-  "iffalse",
-  "ifcase",
-  "ifdefined",
-  "ifcsname",
-  "iffontchar",
-  "ifincsname",
-  "ifpdfprimitive",
-  "ifpdfabsnum",
-  "ifpdfabsdim",
-  "ifabsnum",
-  "ifabsdim",
-  "ifpdf",
-  "ifxetex",
-  "ifluatex",
-  "ifPDFTeX",
-  "ifXeTeX",
-  "ifLuaTeX",
+// `\if…` macros of LaTeX packages that read their branches as arguments (ifthen, etoolbox,
+// babel) instead of skipping to `\fi`.
+const ARGUMENT_CONDITIONALS = new Set([
+  "ifthenelse",
+  "ifboolexpr",
+  "ifboolexpe",
+  "ifbool",
+  "ifnotbool",
+  "iftoggle",
+  "ifnottoggle",
+  "ifdef",
+  "ifndef",
+  "ifcsdef",
+  "ifcsndef",
+  "ifundef",
+  "ifcsundef",
+  "ifdefmacro",
+  "ifcsmacro",
+  "ifdefempty",
+  "ifcsempty",
+  "ifdefvoid",
+  "ifcsvoid",
+  "ifdefequal",
+  "ifcsequal",
+  "ifdefstring",
+  "ifcsstring",
+  "ifdefstrequal",
+  "ifcsstrequal",
+  "ifstrequal",
+  "ifstrempty",
+  "ifblank",
+  "ifnumcomp",
+  "ifnumequal",
+  "ifnumgreater",
+  "ifnumless",
+  "ifnumodd",
+  "ifdimcomp",
+  "ifdimequal",
+  "ifdimgreater",
+  "ifdimless",
+  "ifinlist",
+  "ifinlistcs",
+  "iflanguage",
+  // KOMA-Script: the inner footer and its page test.
+  "ifoot",
+  "ifthispageodd",
 ]);
 
 /**
- * Whether the control word `\name` opens a conditional closed by `\fi`. TeX's own conditionals
- * and names declared with `\newif` do, whatever follows them. Another `\if…` name followed by a
- * brace group is a macro reading arguments (`\ifthenelse{`, etoolbox's `\ifdef{`), and `\iff` is
- * a relation symbol.
+ * Whether the control word `\name` may open a conditional closed by `\fi`. Every `\if…` name
+ * does except a known macro that reads its branches as arguments and `\iff`, a relation symbol:
+ * a flag a package declares cannot be told from an unknown macro, so it is read as a condition.
  */
-export function latexOpensConditional(
-  name: string,
-  following: string,
-  declared?: ReadonlySet<string>,
-): boolean {
-  if (!/^if[A-Za-z@]*$/u.test(name) || name === "iff") return false;
-  if (TEX_CONDITIONALS.has(name) || declared?.has(name)) return true;
-  return !/^\s*\{/u.test(following);
+export function latexOpensConditional(name: string): boolean {
+  return /^if[A-Za-z@]*$/u.test(name) && name !== "iff" && !ARGUMENT_CONDITIONALS.has(name);
 }
 
 /**

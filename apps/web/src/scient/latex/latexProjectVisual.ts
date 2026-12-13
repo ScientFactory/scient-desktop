@@ -35,6 +35,13 @@ export interface VisualProjectDocument {
   source: string;
   spans: SourceSpan[];
   paths: string[];
+  /** Project packages and classes the document loads: read for what they do, never written. */
+  packages: string[];
+  /**
+   * Packages and classes asked for and not read yet. The document does not wait for them, so
+   * an edit that loads one is not held up; preparation reads them before it trusts the files.
+   */
+  pendingPackages: string[];
   /** Included files not read yet; the document waits for them. */
   missing: string[];
   /**
@@ -78,8 +85,6 @@ const DEPTH_LIMIT = 32;
 // Files one assembly may ask for in all, and at once. Includes past them stay in place.
 const READ_LIMIT = 1024;
 const BATCH_LIMIT = 64;
-// The longest path a macro may expand to.
-const PATH_LIMIT = 4096;
 const INCLUDE_PATTERN =
   /\\(?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom)(?![A-Za-z])/u;
 const INCLUDE_COMMANDS = new Set([
@@ -109,18 +114,16 @@ const PACKAGE_LOADS = new Set(["usepackage", "RequirePackage", "documentclass", 
 const INSPECTED = new Set([
   ...DEFINITION_COMMANDS,
   ...PACKAGE_LOADS,
-  "begingroup",
-  "endgroup",
-  "bgroup",
-  "egroup",
   "newif",
   "loop",
-  "csname",
+  "fi",
   "end",
   "endinput",
   "includeonly",
 ]);
 const TEXT_EXTENSION = /\.[A-Za-z0-9_]{1,8}$/u;
+// A setting of the input search path, whose directories TeX tries before its own.
+const SEARCH_PATH = /\\input@path(?![A-Za-z@])/u;
 
 export const latexPathDirectory = (path: string) => path.split("/").slice(0, -1).join("/");
 const directory = latexPathDirectory;
@@ -176,9 +179,9 @@ function groupEnd(source: string, from: number): number | null {
 }
 
 /**
- * Assemble a root and the files it reads, as TeX reads them, with a source map to each file.
- * Only provable include paths are followed; any other include stays in place as the including
- * file's own source, which Visual shows protected.
+ * Assemble a root and the files it reads, with a source map to each file. An include is
+ * followed only when plain reading proves its file: a literal path, a known lookup, no condition
+ * around it and one existing candidate. Any other stays in place as its parent's locked source.
  */
 export function assembleVisualProject(
   root: string,
@@ -189,6 +192,8 @@ export function assembleVisualProject(
     source: "",
     spans: [],
     paths: [],
+    packages: [],
+    pendingPackages: [],
     missing: [],
     absent: [],
     incomplete: false,
@@ -201,11 +206,9 @@ export function assembleVisualProject(
     entry ? resolveLatexPath(rootDirectory, entry) : rootDirectory;
   const visited = new Set<string>();
   const absent = new Set<string>();
-  // Literal macro values by name; null once a definition is not provably literal.
-  const macros = new Map<string, string | null>();
   let includeOnly: Set<string> | null = null;
-  // Conditionals declared with `\newif` so far.
-  const conditionals = new Set<string>();
+  // Once a search path Visual does not apply may be set, no later include is proved.
+  let searchPath = false;
   let occurrences = 0;
   // The document's text so far, joined once at the end: its pieces, length and last character.
   const chunks: string[] = [];
@@ -213,7 +216,7 @@ export function assembleVisualProject(
   let last = "";
   // Whether a file has inline code Visual cannot read exactly, by path.
   const uncertain = new Map<string, boolean>();
-  // Every file an include has asked for, found or not.
+  // Every file asked for, found or not.
   const asked = new Set<string>();
   const append = (text: string, path: string | null, sourceFrom: number, occurrence: number) => {
     if (text.length === 0) return;
@@ -223,31 +226,69 @@ export function assembleVisualProject(
     last = text[text.length - 1]!;
     result.spans.push({ from, to: length, path, sourceFrom, occurrence });
   };
-  const expandMacros = (text: string): string | null => {
-    let value = text;
-    for (let round = 0; round < 8; round++) {
-      let unknown = false;
-      // Stop a value that grows past any path before building it.
-      let size = value.length;
-      const next = value.replace(/\\([A-Za-z]+) */gu, (match, name: string) => {
-        const literal = unknown ? null : macros.get(name);
-        if (literal == null) unknown = true;
-        else if ((size += literal.length - match.length) > PATH_LIMIT) unknown = true;
-        return unknown ? "" : literal!;
-      });
-      if (unknown) return null;
-      // A macro that names itself never ends.
-      if (next === value) return /\\/u.test(value) ? null : value;
-      value = next;
+  /** Ask for a file not known yet; false when a limit stops the request. */
+  const request = (path: string): boolean => {
+    if (!asked.has(path) && asked.size >= READ_LIMIT) return false;
+    asked.add(path);
+    if (!result.missing.includes(path)) {
+      if (result.missing.length >= BATCH_LIMIT) return false;
+      result.missing.push(path);
     }
-    return /\\/u.test(value) ? null : value;
+    return true;
   };
-  /** The file an include names: the first candidate not known to be absent. */
-  const locate = (
-    bases: readonly string[],
-    target: string,
-    texOnly: boolean,
-  ): { path: string | null; tried: string[] } => {
+  const packages = new Set<string>();
+  /**
+   * Read a project package or class for what it does to inputs: a search path makes later
+   * includes unproved, and an input of its own is a file Visual does not follow. One that is
+   * there but cannot be read could do either.
+   */
+  const loadPackage = (name: string, extension: string) => {
+    if (!name) return;
+    if (/[\\#{}$%]/u.test(name)) {
+      searchPath = true;
+      return;
+    }
+    const file = name.endsWith(extension) ? name : `${name}${extension}`;
+    for (const base of new Set(directories)) {
+      const path = resolveLatexPath(base, file);
+      if (path === null) continue;
+      const loaded = files.get(path);
+      if (loaded && !loaded.truncated) {
+        if (packages.has(path)) return;
+        packages.add(path);
+        const clean = maskLatexSource(loaded.contents, { literals: true });
+        if (SEARCH_PATH.test(clean)) searchPath = true;
+        if (
+          INCLUDE_PATTERN.test(clean) ||
+          /\\(?:InputIfFileExists|@@?input|@iinput|@input@)(?![A-Za-z@])/u.test(clean)
+        )
+          result.incomplete = true;
+        for (const load of clean.matchAll(
+          /\\(RequirePackage|usepackage|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/gu,
+        ))
+          for (const item of load[2]!.split(","))
+            loadPackage(item.trim(), load[1] === "LoadClass" ? ".cls" : ".sty");
+        return;
+      }
+      if (loaded || options.unreadable?.has(path)) {
+        packages.add(path);
+        searchPath = true;
+        result.incomplete = true;
+        return;
+      }
+      if (!options.absent?.has(path)) {
+        // Past a limit it stays unknown.
+        if (result.pendingPackages.length >= BATCH_LIMIT) searchPath = true;
+        else if (!result.pendingPackages.includes(path)) result.pendingPackages.push(path);
+        return;
+      }
+    }
+  };
+  /**
+   * The existing files an include may read, one per directory TeX tries: in each, the first of
+   * its names that exists. `unknown` is true while a name TeX would try first is not known yet.
+   */
+  const candidates = (bases: readonly string[], target: string, texOnly: boolean) => {
     // \include reads only `.tex` files; \input also takes the name as given.
     const names = target.endsWith(".tex")
       ? [target]
@@ -256,40 +297,27 @@ export function assembleVisualProject(
         : TEXT_EXTENSION.test(target)
           ? [target, `${target}.tex`]
           : [`${target}.tex`, target];
-    const tried: string[] = [];
+    const found: string[] = [];
+    let unknown = false;
     for (const base of new Set(bases))
       for (const name of names) {
         const candidate = resolveLatexPath(base, name);
-        if (candidate === null || tried.includes(candidate)) continue;
-        tried.push(candidate);
-        if (files.has(candidate) || !options.absent?.has(candidate))
-          return { path: candidate, tried };
+        if (candidate === null) continue;
+        if (files.has(candidate) || options.unreadable?.has(candidate)) {
+          asked.add(candidate);
+          found.push(candidate);
+          break;
+        }
+        if (!options.absent?.has(candidate)) {
+          if (request(candidate)) visited.add(candidate);
+          else result.incomplete = true;
+          unknown = true;
+          break;
+        }
+        asked.add(candidate);
+        absent.add(candidate);
       }
-    return { path: null, tried };
-  };
-  const forgotten = new Set<string>();
-  /** Make unknown every name a project package or class file defines, and those it loads. */
-  const forgetPackage = (bases: readonly string[], name: string, extension: string) => {
-    if (!name || /[\\#{}$%]/u.test(name)) return;
-    const file = name.endsWith(extension) ? name : `${name}${extension}`;
-    const path = bases
-      .map((base) => resolveLatexPath(base, file))
-      .find((candidate) => candidate !== null && files.has(candidate));
-    if (!path || forgotten.has(path)) return;
-    forgotten.add(path);
-    const clean = maskLatexSource(files.get(path)!.contents, { literals: true });
-    // A name built from text can be any name.
-    if (/\\(?:csname|@namedef)(?![A-Za-z@])/u.test(clean))
-      for (const known of macros.keys()) macros.set(known, null);
-    for (const match of clean.matchAll(
-      /\\(?:[gex]?def|let|futurelet|(?:new|renew|provide)command|DeclareRobustCommand|(?:New|Renew|Provide|Declare)DocumentCommand)\s*\*?\s*\{?\s*\\([A-Za-z@]+)/gu,
-    ))
-      macros.set(match[1]!, null);
-    for (const load of clean.matchAll(
-      /\\(usepackage|RequirePackage|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/gu,
-    ))
-      for (const item of load[2]!.split(","))
-        forgetPackage(bases, item.trim(), load[1] === "LoadClass" ? ".cls" : ".sty");
+    return { found: [...new Set(found)], unknown };
   };
   /**
    * `imports` is the import package's path list as TeX holds it while reading this file: the
@@ -340,8 +368,6 @@ export function assembleVisualProject(
     let cursor = start;
     const firstSpan = result.spans.length;
     let depth = 0;
-    // `\begingroup` and `\bgroup` groups: definitions made in them are local.
-    let local = 0;
     let conditional = 0;
     let skipTo = start;
     const tokens = /\\([A-Za-z]+|[^\r\n])|[{}]/gu;
@@ -363,62 +389,38 @@ export function assembleVisualProject(
       }
       const name = token[1]!;
       const after = at + token[0].length;
-      if (!(
-        name.startsWith("if") ||
-        name === "fi" ||
-        INCLUDE_COMMANDS.has(name) ||
-        INSPECTED.has(name)
-      ))
+      if (!(latexOpensConditional(name) || INCLUDE_COMMANDS.has(name) || INSPECTED.has(name)))
         continue;
       const rest = clean.slice(after, Math.min(end, after + 4096));
       if (name === "newif") {
-        const declaration = /^\s*\\(if[A-Za-z]+)/u.exec(rest);
-        if (declaration) {
-          skipTo = after + declaration[0].length;
-          conditionals.add(declaration[1]!);
-        }
+        // The flag it declares is not opened here.
+        const declaration = /^\s*\\[A-Za-z@]+/u.exec(rest);
+        if (declaration) skipTo = after + declaration[0].length;
         continue;
       }
       if (name === "loop") {
         const loopEnd = latexLoopEnd(clean, after);
         // An unclosed loop reads the rest of the file as its body.
         if (loopEnd === null) conditional++;
-        else skipTo = loopEnd;
-        continue;
-      }
-      if (name === "csname") {
-        // A name built here can define or change anything; never trust its literal value.
-        const built = /^\s*([A-Za-z]+)\s*\\endcsname/u.exec(rest);
-        if (built) macros.set(built[1]!, null);
-        continue;
-      }
-      if (name === "begingroup" || name === "bgroup") {
-        local++;
-        continue;
-      }
-      if (name === "endgroup" || name === "egroup") {
-        local = Math.max(0, local - 1);
+        else {
+          // How often the body runs is not known: an include in it reads what it reads.
+          if (INCLUDE_PATTERN.test(clean.slice(after, loopEnd))) result.incomplete = true;
+          skipTo = loopEnd;
+        }
         continue;
       }
       if (PACKAGE_LOADS.has(name)) {
-        // A project's own package or class can redefine any name; what it defines is unknown.
         const loaded = /^\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/u.exec(rest);
         for (const item of loaded?.[1]?.split(",") ?? [])
-          forgetPackage(directories, item.trim(), /class/iu.test(name) ? ".cls" : ".sty");
+          loadPackage(item.trim(), /class/iu.test(name) ? ".cls" : ".sty");
         continue;
       }
       if (DEFINITION_COMMANDS.has(name)) {
-        skipTo = definition(
-          name,
-          clean,
-          after,
-          end,
-          depth === 0 && local === 0 && conditional === 0,
-        );
+        skipTo = definition(name, clean, after, end);
         tokens.lastIndex = Math.max(tokens.lastIndex, skipTo);
         continue;
       }
-      if (latexOpensConditional(name, rest, conditionals)) {
+      if (latexOpensConditional(name)) {
         conditional++;
         continue;
       }
@@ -450,8 +452,13 @@ export function assembleVisualProject(
         continue;
       }
       if (!INCLUDE_COMMANDS.has(name)) continue;
+      if (name === "input" && rest.startsWith("@")) {
+        // `\input@path`, read with `@` as a letter.
+        if (rest.startsWith("@path")) searchPath = true;
+        continue;
+      }
       // From here on an include either expands or stays in place as source.
-      if (depth !== 0 || conditional !== 0 || options.fragment) {
+      if (depth !== 0 || conditional !== 0 || options.fragment || searchPath) {
         result.incomplete = true;
         continue;
       }
@@ -468,19 +475,21 @@ export function assembleVisualProject(
         : bare
           ? [source.slice(after, after + bare.length), bare.name]
           : /^\s*\{([^{}]+)\}/u.exec(rest);
-      if (!args) {
+      // A macro in the path, or a bare `\input` where TeX's primitive and LaTeX's lookup
+      // differ: an import's search list or a second directory.
+      if (
+        !args ||
+        /\\/u.test(args[1]!) ||
+        (imported && /\\/u.test(args[2]!)) ||
+        (bare && (imports.length > 0 || directories.length > 1))
+      ) {
         result.incomplete = true;
         continue;
       }
       const consumed = star + args[0]!.length;
-      const rawTarget = expandMacros((imported ? args[2]! : args[1]!).trim());
-      const rawDirectory = imported ? expandMacros(args[1]!.trim()) : "";
-      if (rawTarget === null || rawDirectory === null) {
-        result.incomplete = true;
-        continue;
-      }
       // A braced name may be quoted as a whole; any other quote is not a plain path.
-      let target = rawTarget.trim();
+      let target = (imported ? args[2]! : args[1]!).trim();
+      const rawDirectory = imported ? args[1]!.trim() : "";
       if (bare === null && /^".*"$/su.test(target)) target = target.slice(1, -1);
       if (/"/u.test(target)) {
         result.incomplete = true;
@@ -527,37 +536,39 @@ export function assembleVisualProject(
         result.incomplete = true;
         continue;
       }
-      const { path: targetPath, tried } = locate(bases, target, pageBreak);
-      for (const candidate of tried) {
-        asked.add(candidate);
-        // One created later is read instead.
-        if (candidate !== targetPath) absent.add(candidate);
+      const { found, unknown } = candidates(bases, target, pageBreak);
+      // Read in batches; the include stays in place until every candidate is known.
+      if (unknown || found.length === 0) continue;
+      if (found.length > 1) {
+        // Which file TeX reads depends on where it searches: none is proved.
+        for (const candidate of found) visited.add(candidate);
+        result.incomplete = true;
+        continue;
       }
-      if (targetPath === null) continue;
+      const targetPath = found[0]!;
       const included = files.get(targetPath);
-      if (!included && options.unreadable?.has(targetPath)) {
+      if (!included) {
+        // There, and the workspace refused the read.
         visited.add(targetPath);
         result.incomplete = true;
         continue;
       }
-      // Read in batches; the rest stay in place until those arrive.
-      if (!included && result.missing.length >= BATCH_LIMIT) continue;
       const circular = [...stack, path].includes(targetPath);
       // An unbounded inline code span may hide or expose an include: the file is not read here.
-      if (included && !uncertain.has(targetPath))
+      if (!uncertain.has(targetPath))
         uncertain.set(targetPath, latexUncertainLiterals(included.contents).length > 0);
       const tail = reserve + end - (after + consumed);
       if (
         circular ||
-        included?.truncated ||
+        included.truncated ||
         uncertain.get(targetPath) === true ||
         stack.length + 1 >= DEPTH_LIMIT ||
         occurrences >= INCLUDE_LIMIT ||
-        (included && length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT)
+        length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT
       ) {
         // Kept in place. A file already read stays part of the document's inputs; past a
         // limit its own includes are not known.
-        if (included) visited.add(targetPath);
+        visited.add(targetPath);
         if (!circular) result.incomplete = true;
         continue;
       }
@@ -577,22 +588,16 @@ export function assembleVisualProject(
     }
   };
   /**
-   * Record a macro definition starting after its command and return where it ends. Only a
-   * parameterless definition with a literal body, made at the top level and unconditionally,
-   * gives its name a usable value; any other definition makes the name unknown.
+   * Skip a definition starting after its command and return where it ends: its body is not
+   * read where it stands. A definition that includes files when used, or changes an include
+   * command or the search path, makes the inputs unknowable here.
    */
-  const definition = (
-    command: string,
-    clean: string,
-    after: number,
-    end: number,
-    certain: boolean,
-  ): number => {
+  const definition = (command: string, clean: string, after: number, end: number): number => {
     const rest = clean.slice(after, Math.min(end, after + 65536));
     if (command === "let") {
-      const assignment = /^\s*\\([A-Za-z@]+)\s*=?\s*(?:\\(?:[A-Za-z]+|[^\r\n])|[^\s])/u.exec(rest);
+      const assignment = /^\s*\\([A-Za-z@]+)\s*=?\s*(?:\\(?:[A-Za-z@]+|[^\r\n])|[^\s])/u.exec(rest);
       if (!assignment) return after;
-      macros.set(assignment[1]!, null);
+      if (INCLUDE_COMMANDS.has(assignment[1]!) || assignment[1] === "input@path") searchPath = true;
       return after + assignment[0].length;
     }
     const latex = !/^[gex]?def$/u.test(command);
@@ -603,32 +608,17 @@ export function assembleVisualProject(
       : /^\s*\\([A-Za-z@]+)([^{]*)/u.exec(rest);
     if (!head) return after;
     const name = (head[1] ?? head[2])!;
-    const parameters = latex ? head[3] !== undefined : (head[2] ?? "").trim() !== "";
+    if (INCLUDE_COMMANDS.has(name) || name === "input@path") searchPath = true;
     const bodyFrom = after + head[0].length;
     const bodyEnd = groupEnd(clean, bodyFrom);
-    if (bodyEnd === null) {
-      macros.set(name, null);
-      return bodyFrom;
-    }
-    const body = clean.slice(bodyFrom + 1, bodyEnd - 1);
-    // A command that includes files when used makes the inputs unknowable here.
-    if (INCLUDE_PATTERN.test(body)) result.incomplete = true;
-    if (command === "providecommand" && macros.has(name)) return bodyEnd;
-    const literal =
-      certain &&
-      !parameters &&
-      !/[{}#%]/u.test(body) &&
-      /^[^\\]*(?:\\[A-Za-z]+(?![A-Za-z])[^\\]*)*$/u.test(body);
-    // `\edef` and `\xdef` keep the value their body has now, not what its macros mean later.
-    macros.set(
-      name,
-      !literal ? null : /^[ex]def$/u.test(command) ? expandMacros(body.trim()) : body.trim(),
-    );
+    if (bodyEnd === null) return bodyFrom;
+    if (INCLUDE_PATTERN.test(clean.slice(bodyFrom, bodyEnd))) result.incomplete = true;
     return bodyEnd;
   };
   expand(root, [], [], false, 0);
   result.source = chunks.join("");
   result.paths = [...visited];
+  result.packages = [...packages];
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));
   result.errors = [...new Set(result.errors)];
@@ -930,6 +920,8 @@ export function planVisualFileEdit(
       source: file.contents,
       spans: [{ from: 0, to: file.contents.length, path, sourceFrom: 0, occurrence: 1 }],
       paths: [path],
+      packages: [],
+      pendingPackages: [],
       missing: [],
       absent: [],
       incomplete: false,

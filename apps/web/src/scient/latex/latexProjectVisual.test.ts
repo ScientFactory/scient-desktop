@@ -261,7 +261,7 @@ describe("owned physical LaTeX edits", () => {
     // The review's probe: `aa` of the root and `aa.` of a.tex read `aaaa.`; deleting the first
     // letter must not take a letter from a.tex, which the second paragraph also shows.
     const root =
-      "\\documentclass{article}\n\\def\\pa{a}\n\\begin{document}\naa\\input{\\pa}\n\n\\input{a}\n\\end{document}";
+      "\\documentclass{article}\n\\begin{document}\naa\\input{a}\n\n\\input{a}\n\\end{document}";
     const { files, assembled } = project(root, [["a.tex", "aa."]]);
     const projection = projectLatexVisualDocument(assembled.source);
     const edit = (from: string, to: string) => {
@@ -904,8 +904,9 @@ describe("include resolution as TeX reads it", () => {
     });
   });
 
-  it("reads a nested subfile and inputs in imported files through the import path list", () => {
-    // The review's probes. \subfile is \subimport: inside x/b.tex, \subfile{a} is x/a.tex.
+  it("reads a nested subfile and inputs in imported files only where one file can be read", () => {
+    // \subfile is \subimport: inside x/b.tex, \subfile{a} is x/a.tex, read by its whole path,
+    // so a namesake beside the root is not a candidate.
     const wrapped = (main: string, body: string) =>
       `\\documentclass[${main}]{subfiles}\n\\begin{document}\n${body}\n\\end{document}`;
     const nested = assemble("main.tex", {
@@ -917,17 +918,23 @@ describe("include resolution as TeX reads it", () => {
     expect(nested.assembled.source).toContain("Right.");
     expect(nested.assembled.source).not.toContain("Start.");
     expect(nested.assembled.paths).toEqual(["main.tex", "x/b.tex", "x/a.tex"]);
-    // With no innermost copy, the next import directory comes before the run directory.
-    const outer = assemble("main.tex", {
-      "main.tex": document("\\import{x/}{b}"),
-      "x/b.tex": "\\subimport{d/}{c}\n",
-      "x/d/c.tex": "\\input{a}\n",
-      "x/a.tex": "Right.\n",
-      "a.tex": "Start.\n",
-    });
-    expect(outer.assembled.source).toContain("Right.");
-    expect(outer.assembled.source).not.toContain("Start.");
-    expect(ownerOf(outer.assembled, "Right.")).toEqual({ path: "x/a.tex", at: 0 });
+    // An \input in an import searches the import directories, then where TeX runs. With one
+    // file among them it is read. With a namesake in another, which one TeX reads depends on a
+    // search Visual does not run: the command stays in place and neither file is editable.
+    const outer = (extra: Record<string, string>) =>
+      assemble("main.tex", {
+        "main.tex": document("\\import{x/}{b}"),
+        "x/b.tex": "\\subimport{d/}{c}\n",
+        "x/d/c.tex": "\\input{a}\n",
+        "x/a.tex": "Right.\n",
+        ...extra,
+      }).assembled;
+    expect(ownerOf(outer({}), "Right.")).toEqual({ path: "x/a.tex", at: 0 });
+    const ambiguous = outer({ "a.tex": "Start.\n" });
+    expect(ambiguous.source).not.toContain("Right.");
+    expect(ambiguous.source).not.toContain("Start.");
+    expect(ambiguous.source).toContain("\\input{a}");
+    expect(ambiguous.incomplete).toBe(true);
     // TeX reads `\import{x/}{b}` as x/b searched on the path list, x/x/b first: Visual waits to
     // know that file does not exist rather than guess.
     const imported = files({
@@ -937,7 +944,7 @@ describe("include resolution as TeX reads it", () => {
     });
     expect(assembleVisualProject("main.tex", imported).missing).toEqual(["x/x/b.tex"]);
     const known = assembleVisualProject("main.tex", imported, {
-      absent: new Set(["x/x/b.tex", "x/x/b"]),
+      absent: new Set(["x/x/b.tex", "x/x/b", "a.tex", "a"]),
     });
     expect(known.missing).toEqual([]);
     expect(known.paths).toEqual(["main.tex", "x/b.tex", "x/a.tex"]);
@@ -1008,51 +1015,137 @@ describe("include resolution as TeX reads it", () => {
     );
     expect(first.missing).toEqual(["notes.tex"]);
     const map = files({ "main.tex": document("\\input{notes}"), notes: "Bare file.\n" });
-    const second = assembleVisualProject("main.tex", map, { absent: new Set(["notes.tex"]) });
+    const second = assembleVisualProject("main.tex", map, {
+      absent: new Set(["notes.tex"]),
+    });
     expect(second.missing).toEqual([]);
     expect(second.source).toContain("Bare file.");
   });
 
-  it("follows a path built from a literal macro defined earlier, in another file too", () => {
-    const { assembled } = assemble("main.tex", {
-      "main.tex":
-        "\\documentclass{book}\n\\newcommand{\\base}{.}\n\\input{setup}\n\\begin{document}\n\\input{\\chapdir intro}\n\\input{\\base/\\chapdir/two}\n\\end{document}",
-      "setup.tex": "\\def\\chapdir{chapters/}\n",
-      "chapters/intro.tex": "Intro.\n",
-      "chapters/two.tex": "Two.\n",
-    });
-    expect(assembled.source).toContain("Intro.");
-    expect(assembled.source).toContain("Two.");
-    expect(assembled.paths).toContain("chapters/two.tex");
+  it("keeps an include in place where its lookup is not the one Visual knows", () => {
+    const opened = (
+      entries: Record<string, string>,
+      unreadable: readonly string[] = [],
+    ): ReturnType<typeof assembleVisualProject> => {
+      const map = files({ "a.tex": "Start.\n", ...entries });
+      return assembleVisualProject("main.tex", map, {
+        absent: absentUnless(map),
+        unreadable: new Set(unreadable),
+      });
+    };
+    const locked = (assembled: ReturnType<typeof assembleVisualProject>, command: string) => {
+      expect(assembled.source).toContain(command);
+      expect(assembled.source).not.toContain("Start.");
+      expect(assembled.paths).not.toContain("a.tex");
+      expect(assembled.paths).not.toContain("x/a.tex");
+      expect(assembled.incomplete).toBe(true);
+    };
+    // The review's probes. A bare \input goes to TeX's primitive, which ignores the import's
+    // search list: inside an import it is not the lookup LaTeX's \input makes.
+    locked(
+      opened({
+        "main.tex": document("\\usepackage{import}\\import{x/}{b}"),
+        "x/b.tex": '\\input "a" \n',
+        "x/a.tex": "Inner.\n",
+      }),
+      '\\input "a" ',
+    );
+    // A search path Visual does not apply, set in the document or a package, or possibly set
+    // by a package it may not read.
+    const searched = (preamble: string, extra: Record<string, string> = {}, denied = false) =>
+      opened(
+        {
+          "main.tex": `\\documentclass{article}\n${preamble}\n\\begin{document}\n\\input{a}\n\\end{document}`,
+          "shared/a.tex": "Shared.\n",
+          ...extra,
+        },
+        denied ? ["notes.sty"] : [],
+      );
+    for (const assembled of [
+      searched("\\makeatletter\\def\\input@path{{shared/}}\\makeatother"),
+      searched("\\makeatletter\\g@addto@macro\\input@path{{shared/}}\\makeatother"),
+      searched("\\usepackage{notes}", {
+        "notes.sty": "\\RequirePackage{paths}\n",
+        "paths.sty": "\\def\\input@path{{shared/}}\n",
+      }),
+      searched("\\usepackage{notes}", {}, true),
+    ]) {
+      locked(assembled, "\\input{a}");
+      expect(assembled.source).not.toContain("Shared.");
+    }
+    // A flag a package declares is a condition whose branch Visual cannot tell.
+    locked(
+      opened({
+        "main.tex": document("\\usepackage{flags}\n\\ifdraft{}\n\n\\input{a}\n\n\\fi"),
+        "flags.sty": "\\newif\\ifdraft\n",
+      }),
+      "\\input{a}",
+    );
+    // Neighbours that stay as they were: a bare \input outside an import, a package that sets
+    // no search path, and argument conditionals that close before the include.
+    for (const body of [
+      "\\input a \n",
+      "\\usepackage{notes}\n\\input{a}",
+      "\\ifthenelse{\\boolean{draft}}{}{}\n\\input{a}",
+      "\\ifoot{Page}\n\\input{a}",
+    ]) {
+      const assembled = opened({
+        "main.tex": document(body),
+        "notes.sty": "\\newcommand{\\note}{Note}\n",
+      });
+      expect(assembled.source).toContain("Start.");
+      expect(assembled.paths).toEqual(["main.tex", "a.tex"]);
+    }
   });
 
-  it("reads a path macro as TeX holds it: frozen by \\edef, restored by a group, open to packages", () => {
-    // The review's probes: each would have opened a.tex.
-    const opened = (preamble: string, extra: Record<string, string> = {}) =>
-      assemble("main.tex", {
-        "main.tex": `\\documentclass{article}\n${preamble}\n\\begin{document}\n\\input{\\saved}\n\\end{document}`,
+  it("marks inputs it does not follow as unknown: a loop body and a package's own input", () => {
+    for (const [body, extra] of [
+      ["\\loop\\input{a}\\iffalse\\repeat", {}],
+      ["\\usepackage{notes}", { "notes.sty": "\\input{a}\n" }],
+    ] as const) {
+      const { assembled } = assemble("main.tex", {
+        "main.tex": document(body),
+        "a.tex": "Start.\n",
+        ...extra,
+      });
+      expect(assembled.paths).toEqual(["main.tex"]);
+      expect(assembled.incomplete).toBe(true);
+    }
+  });
+
+  it("keeps an include whose path uses a macro in place, whatever the macro holds", () => {
+    // The review's probes: a value a skipped loop body or an unread package may change. No
+    // value is modelled, so none can be stale: the command stays in place and nothing opens.
+    const opened = (preamble: string, extra: Record<string, string> = {}, unreadable = false) => {
+      const map = files({
+        "main.tex": `\\documentclass{article}\n${preamble}\n\\begin{document}\n\\input{\\dest}\n\\end{document}`,
         "a.tex": "Start.\n",
         "b.tex": "Right.\n",
         ...extra,
-      }).assembled;
-    const frozen = opened("\\def\\dest{b}\\edef\\saved{\\dest}\\def\\dest{a}");
-    expect(frozen.source).toContain("Right.");
-    expect(frozen.paths).toEqual(["main.tex", "b.tex"]);
-    // Inside a group the definition is local; Visual does not follow either value.
-    const grouped = opened("\\def\\saved{b}\\begingroup\\def\\saved{a}\\endgroup");
-    expect(grouped.paths).toEqual(["main.tex"]);
-    expect(grouped.incomplete).toBe(true);
-    // A project package may redefine the name: it is unknown after the package loads.
-    const packaged = opened("\\def\\saved{b}\\usepackage{notes}", {
-      "notes.sty": "\\def\\saved{a}\n",
-    });
-    expect(packaged.paths).toEqual(["main.tex"]);
-    expect(packaged.incomplete).toBe(true);
-    // A package that defines other names leaves the value alone.
-    const unrelated = opened("\\def\\saved{b}\\usepackage{notes}", {
-      "notes.sty": "\\newcommand{\\other}{a}\n",
-    });
-    expect(unrelated.paths).toEqual(["main.tex", "b.tex"]);
+      });
+      return assembleVisualProject("main.tex", map, {
+        absent: absentUnless(map),
+        ...(unreadable ? { unreadable: new Set(["notes.sty"]) } : {}),
+      });
+    };
+    for (const assembled of [
+      opened("\\def\\dest{a}\\loop\\def\\dest{b}\\iffalse\\repeat"),
+      opened("\\def\\dest{a}\\usepackage{notes}", {}, true),
+      opened("\\def\\dest{b}\\edef\\saved{\\dest}"),
+      opened("\\newcommand{\\dest}{a}"),
+    ]) {
+      expect(assembled.paths).toEqual(["main.tex"]);
+      expect(assembled.missing).toEqual([]);
+      expect(assembled.incomplete).toBe(true);
+      expect(assembled.source).toContain("\\input{\\dest}");
+    }
+    // The same in an import's directory.
+    const imported = assemble("main.tex", {
+      "main.tex": document("\\def\\dir{x/}\\import{\\dir}{a}"),
+      "x/a.tex": "Never.\n",
+    }).assembled;
+    expect(imported.paths).toEqual(["main.tex"]);
+    expect(imported.incomplete).toBe(true);
   });
 
   it("keeps an include with an unprovable macro path in place as the parent's source", () => {

@@ -177,7 +177,7 @@ describe("declarations other files make for a document", () => {
     const section =
       "\\documentclass[../../include/main]{subfiles}\n\\begin{document}\n\\begin{defn}\nA term.\n\\end{defn}\n\\end{document}\n";
     const main =
-      "\\documentclass{book}\n\\newcommand{\\olpath}{../..}\n\\input{\\olpath/sty/envs.sty}\n\\input{shared}\n\\begin{document}\n\\end{document}\n";
+      "\\documentclass{book}\n\\input{../../sty/envs.sty}\n\\input{shared}\n\\begin{document}\n\\end{document}\n";
     const { document, context, projection } = open("content/part/section.tex", {
       "content/part/section.tex": section,
       "include/main.tex": main,
