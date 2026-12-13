@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 
-import { GitRefName, TrimmedNonEmptyString } from "./baseSchemas.ts";
+// SCIENT-FORK:START — reported worktree paths keep edge whitespace.
+import { GitRefName, NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
+// SCIENT-FORK:END
 
 /** Uses the managed worktree folder; handoff detaches the provider, ending this turn and resuming there next run. */
 export const WorktreeMcpHandoffInput = Schema.Struct({
@@ -64,7 +66,9 @@ export const WorktreeMcpContinuationStatus = Schema.Union([
 export type WorktreeMcpContinuationStatus = typeof WorktreeMcpContinuationStatus.Type;
 
 export const WorktreeMcpHandoffResult = Schema.Struct({
-  worktreePath: TrimmedNonEmptyString,
+  // SCIENT-FORK:START — the literal checkout path: `feature ` and `feature` are different worktrees.
+  worktreePath: NonBlankString,
+  // SCIENT-FORK:END
   branch: GitRefName,
   baseRef: GitRefName,
   startedFromOrigin: Schema.Boolean,
@@ -76,7 +80,9 @@ export type WorktreeMcpHandoffResult = typeof WorktreeMcpHandoffResult.Type;
 
 export const WorktreeMcpStatusResult = Schema.Struct({
   attached: Schema.Boolean,
-  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  // SCIENT-FORK:START — the literal checkout path: `feature ` and `feature` are different worktrees.
+  worktreePath: Schema.NullOr(NonBlankString),
+  // SCIENT-FORK:END
   branch: Schema.NullOr(GitRefName),
   projectWorkspaceRoot: TrimmedNonEmptyString,
   defaultStartFromOrigin: Schema.Boolean.annotate({
