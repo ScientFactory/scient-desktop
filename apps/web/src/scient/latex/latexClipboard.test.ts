@@ -189,6 +189,19 @@ describe("pasted LaTeX", () => {
     ]);
   });
 
+  it("refuses a note or piece that ordinary deletion could not remove", () => {
+    // The review's probes: the planner accepted each and refused deleting it again.
+    for (const piece of [
+      String.raw`\marginpar{check}`,
+      String.raw`\footnotemark[7]`,
+      String.raw`\footnotetext[2]{note}`,
+      String.raw`\marginpar{\todo{check}}`,
+    ])
+      expect(latexClipboardContent(piece, setup), piece).toBe("source");
+    const slides = "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n";
+    expect(latexClipboardContent(String.raw`A \pause B`, slides)).toBe("source");
+  });
+
   it("refuses LaTeX whose bytes it would not write back as they are", () => {
     // The review's probe: the comment was dropped, the spaces collapsed and \textit respelled.
     expect(latexClipboardContent("A  \\textit{kept} % comment\nB.", setup)).toBe("source");

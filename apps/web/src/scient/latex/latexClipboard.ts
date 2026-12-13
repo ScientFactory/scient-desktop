@@ -3,6 +3,7 @@ import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   isLatexBodyDefinition,
   isLatexGuardedAtom,
+  isLatexRetainedPiece,
   isSupportedLatexInlineCommand,
   latexAuthoredHeadingSource,
   latexVisualNodeSignature,
@@ -85,6 +86,7 @@ export function latexClipboardContent(
 function holdsProtectedSource(node: JSONContent): boolean {
   return (
     isLatexGuardedAtom(node) ||
+    isLatexRetainedPiece(node) ||
     isLatexBodyDefinition(node) ||
     protectedSourceNode(node.type, node.attrs) ||
     (node.content ?? []).some(holdsProtectedSource)

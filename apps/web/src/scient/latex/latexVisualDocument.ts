@@ -243,23 +243,29 @@ function lockedBeamerSources(nodes: readonly JSONContent[]): string[] {
   );
 }
 
+/** Note marks, separate note texts and margin notes: Visual keeps them locked. */
+function isLockedLatexNote(node: JSONContent): boolean {
+  return (
+    node.type === "latexInlineCommand" &&
+    ["footnotemark", "footnotetext", "marginpar"].includes(String(node.attrs?.name))
+  );
+}
+
 /**
- * Inline pieces Visual keeps locked (note marks, separate note texts, margin
- * notes), with their formatting: no edit may drop, replace or format one.
+ * Inline pieces Visual keeps locked, with their formatting: no edit may drop, replace or format
+ * one.
  */
 function lockedInlineSources(nodes: readonly JSONContent[]): string[] {
   return nodes.flatMap((node) =>
-    lockedNote(node)
+    isLockedLatexNote(node)
       ? [`${String(node.attrs?.raw ?? "")}\u0000${JSON.stringify(node.marks ?? [])}`]
       : lockedInlineSources(node.content ?? []),
   );
 }
 
-function lockedNote(node: JSONContent) {
-  return (
-    node.type === "latexInlineCommand" &&
-    ["footnotemark", "footnotetext", "marginpar"].includes(String(node.attrs?.name))
-  );
+/** A locked note or Beamer piece, which no edit may drop: a paste may not add one either. */
+export function isLatexRetainedPiece(node: JSONContent): boolean {
+  return isLockedLatexNote(node) || isProtectedLatexBeamerNode(node);
 }
 
 interface LatexVisualSetup {
@@ -11299,7 +11305,7 @@ function keepsLockedSpans(
  */
 function keepsLockedAtoms(previous: readonly JSONContent[], next: readonly JSONContent[]): boolean {
   // Note marks, separate note texts and margin notes keep their order and place too.
-  const held = (node: JSONContent) => guardedAtom(node) || lockedNote(node);
+  const held = (node: JSONContent) => guardedAtom(node) || isLockedLatexNote(node);
   const units = (nodes: readonly JSONContent[]): JSONContent[] =>
     nodes.flatMap((node) =>
       node.type === "text"
