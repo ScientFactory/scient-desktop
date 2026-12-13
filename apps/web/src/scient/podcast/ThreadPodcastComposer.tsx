@@ -4,8 +4,6 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { useAtomValue } from "@effect/atom-react";
 import {
   MAX_PODCAST_SCRIPT_CHARACTERS,
-  PODCAST_LANGUAGES,
-  supportsPodcastLanguage,
   type ModelSelection,
   type PodcastLanguage,
   type ScopedThreadRef,
@@ -147,7 +145,7 @@ export function ThreadPodcastComposer({
     browseNarrators: true,
   });
   const speech = podcastSpeechProvider(audio.narrator);
-  const languages = PODCAST_LANGUAGES.filter((code) => supportsPodcastLanguage(speech, code));
+  const languages = audio.languages;
   const spoken = language;
   const languageAvailable = languages.includes(spoken);
   const desktopModel = audio.narrator.kind === "desktop" ? audio.narrator.model : undefined;

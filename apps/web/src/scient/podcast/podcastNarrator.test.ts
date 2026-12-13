@@ -2,12 +2,15 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   type CloudDictationChoice,
+  type DesktopPodcastNarrator,
+  type PodcastLanguage,
   type ProviderConnectionAccount,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vitest";
 import {
   podcastGrokInstance,
+  podcastNarrationLanguages,
   podcastNarratorIssue,
   podcastSpeechProvider,
   resolvePodcastNarrator,
@@ -38,6 +41,51 @@ describe("podcast narrator availability", () => {
     expect(
       resolvePodcastNarrator({ podcastNarrationEngine: "auto" }, environmentId, undefined),
     ).toEqual({ kind: "phonon-unavailable" });
+  });
+
+  it.each([
+    { preference: {}, instance: phonon, english: "phonon" },
+    { preference: { podcastNarrationEngine: "auto" }, instance: undefined, english: "kokoro" },
+  ] as const)(
+    "lets desktop Automatic switch between $english and Hebrew",
+    ({ preference, instance, english }) => {
+      const installed: DesktopPodcastNarrator[] = [];
+      const narratorFor = (language: PodcastLanguage) =>
+        resolvePodcastNarrator(preference, environmentId, instance, undefined, {
+          installed,
+          kokoro: ["q8"],
+          phonon: false,
+          language,
+        });
+      expect(narratorFor("en").kind).toBe(english);
+      expect(podcastNarrationLanguages(narratorFor)).toEqual(["en", "he"]);
+      const hebrew = narratorFor("he");
+      expect(hebrew).toEqual({ kind: "desktop", model: "chatterbox", installed: false });
+      expect(podcastNarratorIssue(hebrew, "he", inventory, access)).toBe(
+        "desktop-model-unavailable",
+      );
+      installed.push("chatterbox");
+      expect(podcastNarratorIssue(narratorFor("he"), "he", inventory, access)).toBeNull();
+      expect(narratorFor("en").kind).toBe(english);
+    },
+  );
+
+  it("keeps language limits for explicit settings and Automatic without desktop models", () => {
+    for (const podcastNarrationEngine of ["phonon", "local"] as const) {
+      expect(
+        podcastNarrationLanguages((language) =>
+          resolvePodcastNarrator({ podcastNarrationEngine }, environmentId, phonon, undefined, {
+            installed: ["chatterbox"],
+            kokoro: ["q8"],
+            phonon: false,
+            language,
+          }),
+        ),
+      ).toEqual(["en"]);
+    }
+    expect(
+      podcastNarrationLanguages(() => resolvePodcastNarrator({}, environmentId, phonon)),
+    ).toEqual(["en"]);
   });
 
   it("requires the configured cloud key in the active environment", () => {

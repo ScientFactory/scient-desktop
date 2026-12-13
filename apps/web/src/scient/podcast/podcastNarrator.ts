@@ -1,6 +1,7 @@
 import {
   supportsPodcastLanguage,
   DesktopPodcastNarrator,
+  PODCAST_LANGUAGES,
   type CloudDictationChoice,
   type EnvironmentId,
   type PodcastLanguage,
@@ -107,6 +108,15 @@ export function podcastSpeechProvider(narrator: PodcastNarrator) {
     : narrator.kind === "grok"
       ? ("grok" as const)
       : undefined;
+}
+
+/** Automatic selects a narrator for each language. Downloads affect readiness, not the list. */
+export function podcastNarrationLanguages(
+  narratorFor: (language: PodcastLanguage) => PodcastNarrator,
+) {
+  return PODCAST_LANGUAGES.filter((language) =>
+    supportsPodcastLanguage(podcastSpeechProvider(narratorFor(language)), language),
+  );
 }
 
 export function podcastNarratorIssue(

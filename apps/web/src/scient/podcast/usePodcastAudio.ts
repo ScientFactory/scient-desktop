@@ -47,6 +47,7 @@ import {
 import {
   podcastCloudProviderNames,
   podcastGrokInstance,
+  podcastNarrationLanguages,
   podcastNarratorIssue,
   resolvePodcastNarrator,
 } from "./podcastNarrator";
@@ -206,15 +207,18 @@ export function usePodcastAudio({
   const kokoro = useInstalledPodcastModels();
   const installedPhononVoices = useInstalledPhononVoices();
   const language = draftLanguage ?? episode?.settings.language ?? "en";
-  const narrator = resolvePodcastNarrator(
-    preference,
-    environmentId,
-    phononInstance,
-    grokInstance,
-    supportsPodcastModelManagement()
-      ? { installed, kokoro, phonon: phononEnabled && installedPhononVoices.length > 0, language }
-      : undefined,
-  );
+  const local = supportsPodcastModelManagement()
+    ? { installed, kokoro, phonon: phononEnabled && installedPhononVoices.length > 0 }
+    : undefined;
+  const narratorFor = (candidate: PodcastLanguage) =>
+    resolvePodcastNarrator(
+      preference,
+      environmentId,
+      phononInstance,
+      grokInstance,
+      local && { ...local, language: candidate },
+    );
+  const narrator = narratorFor(language);
   const cloudChoices = useCloudRecordingChoices(
     narrator.kind === "cloud" || browseNarrators ? environmentId : null,
   );
@@ -617,6 +621,7 @@ export function usePodcastAudio({
     canStop: (Boolean(state.local) || (active && server?.phase !== "saving")) && !state.requesting,
     canStart: canStart && hasProject,
     usesPhonon: narrator.kind === "phonon" || narrator.kind === "local-phonon",
+    languages: podcastNarrationLanguages(narratorFor),
     narrator,
     narratorIssue,
     cloudChoices,
