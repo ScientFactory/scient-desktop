@@ -1725,7 +1725,9 @@ function parseList(
       attrs: {
         sourceMeta: {
           from: range.from,
-          // The marker's authored bytes travel with the item into other lists.
+          // The item's authored bytes (marker, body, comments, line end) travel
+          // with it into other lists.
+          source: body.slice(matches[index]!.index, end),
           ...(label === null ? {} : { itemLabel: latexItemLabelText(label), itemSource: label }),
         },
       },
@@ -8484,6 +8486,32 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
   if (node.type === "bulletList" || node.type === "orderedList") {
     if (node.attrs?.sourceMeta?.items) return serializeLosslessList(node);
     const environment = node.type === "bulletList" ? "itemize" : "enumerate";
+    // A new list of items from other lists (a partial conversion, an indent)
+    // writes each item from its authored bytes, as a list read from them would.
+    const authored = (node.content ?? []).flatMap((item) =>
+      typeof item.attrs?.sourceMeta?.source === "string"
+        ? [`${item.attrs.sourceMeta.from}\u0000${item.attrs.sourceMeta.source}`]
+        : [],
+    );
+    if (authored.length) {
+      // Two parts of one split item cannot tell which keeps its comments.
+      if (new Set(authored).size < authored.length) return null;
+      const eol = authored.some((item) => item.includes("\r\n")) ? "\r\n" : "\n";
+      let raw = `\\begin{${environment}}${eol}`;
+      const content = (node.content ?? []).map((item) => {
+        const source: unknown = item.attrs?.sourceMeta?.source;
+        if (typeof source !== "string") return item;
+        const from = raw.length;
+        raw += source;
+        return {
+          ...item,
+          attrs: { ...item.attrs, sourceMeta: { ...item.attrs!.sourceMeta, from } },
+        };
+      });
+      raw += `\\end{${environment}}`;
+      const list = parseList(raw, 0, visualSetup(raw));
+      return list ? serializeLosslessList({ ...node, content }, list) : null;
+    }
     const items = (node.content ?? []).map((item) => {
       const children = (item.content ?? []).map(serializeLatexVisualBlock);
       if (children.some((child) => child === null)) return null;

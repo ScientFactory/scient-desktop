@@ -840,6 +840,34 @@ describe("items with their own markers across lists", () => {
     );
   });
 
+  it("keeps an item's own bytes and comment when part of a list changes kind", () => {
+    for (const [item, kept] of [
+      ["\\item Beta--one % keep", "\\item Beta--one % keep"],
+      ["\\item[X] \\ae{} word", "\\item[X] \\ae{} word"],
+    ])
+      bothEndings(`\\begin{itemize}\n\\item A\n${item}\n\\end{itemize}`, (body, eol) => {
+        const source = document(body);
+        const projection = projectLatexVisualDocument(source);
+        const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+        const list = doc.content![0]!;
+        const [alpha, beta] = list.content!;
+        doc.content!.splice(
+          0,
+          1,
+          { ...list, content: [alpha!] },
+          { type: "orderedList", content: [beta!] },
+        );
+        expect(applyLatexVisualDocumentChange(source, projection, doc)?.source ?? null).toBe(
+          document(
+            `\\begin{itemize}\n\\item A\n\\end{itemize}\n\n\\begin{enumerate}\n${kept}\n\\end{enumerate}`.replace(
+              /\n/gu,
+              eol,
+            ),
+          ),
+        );
+      });
+  });
+
   it("keeps the marker when the item is indented into a new list", () => {
     const source = document(body);
     expect(
