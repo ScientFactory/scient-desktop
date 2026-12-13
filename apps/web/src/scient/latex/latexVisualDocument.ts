@@ -132,6 +132,7 @@ import {
   latexExamItemOpening,
   latexExamListCounter,
   latexExamListOpening,
+  latexExamNestedEnvironment,
   latexExamOpeningIdentity,
   latexExamOpeningIn,
   latexExamSetup,
@@ -10201,7 +10202,6 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
   }
   if (node.type === "bulletList" || node.type === "orderedList") {
     if (node.attrs?.sourceMeta?.items) return serializeLosslessList(node);
-    const environment = node.type === "bulletList" ? "itemize" : "enumerate";
     // A new list of items from other lists (a partial conversion, an indent)
     // writes each item from its authored bytes, as a list read from them would.
     const authored = (node.content ?? []).flatMap((item) =>
@@ -10209,19 +10209,30 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
         ? [`${item.attrs.sourceMeta.from}\u0000${item.attrs.sourceMeta.source}`]
         : [],
     );
+    // Exam items indented into a new list make the level below theirs: questions make parts.
+    const nested =
+      node.type === "orderedList"
+        ? latexExamNestedEnvironment(authored.map((item) => item.split("\u0000")[1]!))
+        : undefined;
+    if (nested === null) return null;
+    const environment = nested ?? (node.type === "bulletList" ? "itemize" : "enumerate");
     if (authored.length) {
       // Two parts of one split item cannot tell which keeps its comments.
       if (new Set(authored).size < authored.length) return null;
       const eol = authored.some((item) => item.includes("\r\n")) ? "\r\n" : "\n";
       let raw = `\\begin{${environment}}${eol}`;
       const content = (node.content ?? []).map((item) => {
-        const source: unknown = item.attrs?.sourceMeta?.source;
-        if (typeof source !== "string") return item;
+        const authoredSource: unknown = item.attrs?.sourceMeta?.source;
+        if (typeof authoredSource !== "string") return item;
+        // Only the item's command changes with its level.
+        const command = /^\\[A-Za-z]+/u.exec(authoredSource)?.[0] ?? "";
+        const written = nested ? latexExamOpeningIn(command, environment) : command;
+        const source = `${written ?? command}${authoredSource.slice(command.length)}`;
         const from = raw.length;
         raw += source;
         return {
           ...item,
-          attrs: { ...item.attrs, sourceMeta: { ...item.attrs!.sourceMeta, from } },
+          attrs: { ...item.attrs, sourceMeta: { ...item.attrs!.sourceMeta, from, source } },
         };
       });
       raw += `\\end{${environment}}`;
@@ -10414,6 +10425,16 @@ export function latexVisualNodeSignature(node: JSONContent): string {
 /** TeX collapses ordinary whitespace. Keep the live editor's whitespace in its
  * session projection, while checking structural round trips using TeX semantics. */
 const roundTripSignatures = new WeakMap<JSONContent, string>();
+/** The exam list a new list of exam items is written as, as its attributes; none otherwise. */
+function examNestedListAttributes(list: JSONContent): { attrs?: Record<string, unknown> } {
+  const kind = latexExamNestedEnvironment(
+    (list.content ?? []).flatMap((item) =>
+      typeof item.attrs?.sourceMeta?.source === "string" ? [item.attrs.sourceMeta.source] : [],
+    ),
+  );
+  return typeof kind === "string" ? { attrs: { ...list.attrs, latexExamList: { kind } } } : {};
+}
+
 function roundTripSignature(node: JSONContent): string {
   const cached = roundTripSignatures.get(node);
   if (cached !== undefined) return cached;
@@ -10449,6 +10470,10 @@ function roundTripSignature(node: JSONContent): string {
                 : {}),
             },
           }
+        : {}),
+      // Exam items indented into a new list are written as the list a level below theirs.
+      ...(value.type === "orderedList" && !value.attrs?.latexExamList && !value.attrs?.sourceMeta
+        ? examNestedListAttributes(value)
         : {}),
       // A Steps identity names where a row came from, not what it says.
       ...(value.type === "latexAlgorithmLine" && value.attrs?.source != null

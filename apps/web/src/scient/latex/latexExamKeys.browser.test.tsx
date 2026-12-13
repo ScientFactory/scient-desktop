@@ -145,6 +145,26 @@ it.each([
   await vi.waitFor(() => expect(latest).toBe(exam(`${first}${added}\\question Beta`)));
 });
 
+it.each([
+  [
+    "a question",
+    "\\question Alpha\n\\question Beta",
+    "\\question Alpha\n\n\\begin{parts}\n\\part Beta\n\\end{parts}",
+  ],
+  [
+    "a part",
+    "\\question Alpha\n\\begin{parts}\n\\part One\n\\part Two\n\\end{parts}",
+    "\\question Alpha\n\\begin{parts}\n\\part One\n\n\\begin{subparts}\n\\subpart Two\n\\end{subparts}\n\\end{parts}",
+  ],
+])("Tab on %s with nothing below it starts the next level", async (_case, body, tabbed) => {
+  await using stack = new AsyncDisposableStack();
+  const original = exam(body);
+  const editor = await mount(stack, original);
+  select(editor, position(editor, body.includes("Two") ? "Two" : "Beta"));
+  await userEvent.keyboard("{Tab}");
+  await vi.waitFor(() => expect(latest).toBe(exam(tabbed)));
+});
+
 it("deletes a selected counter piece outside a list", async () => {
   await using stack = new AsyncDisposableStack();
   const original =

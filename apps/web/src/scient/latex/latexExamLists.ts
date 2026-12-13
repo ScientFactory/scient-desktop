@@ -421,6 +421,29 @@ export function latexExamOpeningIn(opening: string, environment: string): string
   return `\\${level[1] ?? ""}${name}${opening.slice(command[0].length)}`;
 }
 
+const NEXT_LEVEL: Readonly<Record<string, string>> = {
+  question: "parts",
+  part: "subparts",
+  subpart: "subsubparts",
+};
+
+/**
+ * The list a new list of these items nests as, one level below theirs: `parts` for questions,
+ * `subparts` for parts. Undefined when none is an exam item, null when they do not share a level
+ * that has one below it.
+ */
+export function latexExamNestedEnvironment(sources: readonly string[]): string | null | undefined {
+  const levels = sources.map(
+    (source) =>
+      /^\\(?:bonus)?(?:titled)?(question|part|subpart|subsubpart|choice|CorrectChoice|correctchoice)(?![A-Za-z@])/u.exec(
+        source,
+      )?.[1],
+  );
+  if (levels.every((level) => level === undefined)) return undefined;
+  const level = levels[0];
+  return level && levels.every((other) => other === level) ? (NEXT_LEVEL[level] ?? null) : null;
+}
+
 /** An opening as identity: the same item a level up or down reads the same. */
 export function latexExamOpeningIdentity(opening: unknown): unknown {
   return typeof opening === "string"
