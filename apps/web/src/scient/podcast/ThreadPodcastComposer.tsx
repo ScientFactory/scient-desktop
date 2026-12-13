@@ -40,11 +40,6 @@ import { Textarea } from "~/components/ui/textarea";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { languageLabel } from "~/lib/languageLabel";
 import { newMessageId } from "~/lib/utils";
-import {
-  getTextGenerationModelOptionsByInstance,
-  resolveAppModelSelectionState,
-} from "~/modelSelection";
-import { applyProviderInstanceSettings, deriveProviderInstanceEntries } from "~/providerInstances";
 import { useEnvironmentProviders } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -68,6 +63,7 @@ import { PodcastSourceList } from "./PodcastSourceList";
 import { includedPodcastSources, PodcastSources, useReadEpisodeSources } from "./PodcastSources";
 import type { PodcastSourceResult } from "./podcastSourceReport";
 import { createPodcastWritingPrompts } from "./podcastWriting";
+import { resolvePodcastWriter } from "./podcastWriterModel";
 import {
   defaultEpisode,
   isTargetMinutes,
@@ -226,21 +222,14 @@ export function ThreadPodcastComposer({
   };
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
-  const model = writer ?? chatModel ?? resolveAppModelSelectionState(settings, providers);
-  const provider = providers.find((item) => item.instanceId === model.instanceId);
-  const writerEntries = applyProviderInstanceSettings(
-    deriveProviderInstanceEntries(
-      providers.filter((item) => item.supportsTextGeneration !== false),
-    ),
-    settings,
-    projectId,
-  ).filter((entry) => entry.enabled && entry.isAvailable);
-  const writerOptions = getTextGenerationModelOptionsByInstance(
+  const { model, writerEntries, writerOptions } = resolvePodcastWriter(
     settings,
     providers,
-    model.instanceId,
-    model.model,
+    projectId,
+    writer,
+    chatModel,
   );
+  const provider = providers.find((item) => item.instanceId === model.instanceId);
   const traits: TraitsSelectionInput | null = provider
     ? {
         provider: provider.driver,
@@ -256,11 +245,7 @@ export function ThreadPodcastComposer({
       }
     : null;
   const effort = describeComposerEffort(traits, settings.effortDisplay, "sm");
-  const writerReady = Boolean(
-    model.model &&
-    writerEntries.some((entry) => entry.instanceId === model.instanceId) &&
-    provider?.installed,
-  );
+  const writerReady = Boolean(model.model);
   const canWrite = useAtomValue(projectEnvironment.podcastText.permissionAtom(environmentId));
   const write = useAtomCommand(projectEnvironment.podcastText, { reportFailure: false });
   const readSources = useReadEpisodeSources(environmentId, sourceRoot);

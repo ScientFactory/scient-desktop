@@ -116,6 +116,10 @@ const withLivePresentation = (
   let current = created;
   const restamp = <S extends ServerProvider>(snapshot: S): S => {
     const next: { -readonly [K in keyof S]: S[K] } = { ...snapshot };
+    // Derive this from the same operation the podcast RPC dispatches.
+    if (typeof instance.textGeneration.generatePodcastText === "function")
+      next.supportsPodcastTextGeneration = true;
+    else delete next.supportsPodcastTextGeneration;
     for (const key of ["displayName", "accentColor"] as const) {
       const value = current[key];
       if (value === created[key]) continue;
