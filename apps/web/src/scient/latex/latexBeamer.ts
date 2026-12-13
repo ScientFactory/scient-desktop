@@ -511,11 +511,15 @@ function beamerCommand(name: string, beamer: LatexBeamerSetup | null = reading):
   return !beamer || (beamer.enabled && !beamer.redefined.has(name));
 }
 
-/** `\item` and, in a deck, its overlay specification, which stays with the item opening. */
-export function latexItemOpening(source: string): RegExpExecArray | null {
-  return beamerCommand("item")
-    ? /^\\item(?![a-zA-Z])\s*(?:<[^<>{}\r\n]*>\s*)?/u.exec(source)
-    : /^\\item(?![a-zA-Z])\s*/u.exec(source);
+/**
+ * The end of `\item` and, in a deck, its overlay specification, which stays with the item
+ * opening and which TeX finds past spaces, a line end and comments.
+ */
+export function latexItemOpeningEnd(source: string): number | null {
+  const item = /^\\item(?![a-zA-Z])\s*/u.exec(source);
+  if (!item) return null;
+  const spec = beamerCommand("item") ? overlaySpecification(source, skipSpaces(source, 5)) : null;
+  return spec === null ? item[0].length : spec + /^\s*/u.exec(source.slice(spec))![0].length;
 }
 
 interface Slot {
@@ -747,7 +751,7 @@ function blockContainer(source: string, beamer: LatexBeamerSetup): Container | n
   const title = latexSourceArgument(source, skipSpaces(source, at, close));
   if (!title || title.end > close) return null;
   at = title.end;
-  const after = skipBlanks(source, at, close);
+  const after = skipSpaces(source, at, close);
   at = overlaySpecification(source, after) ?? at;
   return {
     environment,
@@ -1295,7 +1299,9 @@ function itemLocks(node: JSONContent): string[] {
     seen.add(from);
     const range = meta.items!.find((candidate) => candidate.from === from);
     const opening = range ? raw.slice(range.from, range.bodyFrom) : "";
-    return /^\\item\s*</u.test(opening) ? [`item:${opening}`] : [];
+    return overlaySpecification(opening, skipSpaces(opening, 5)) === null
+      ? []
+      : [`item:${opening}`];
   });
 }
 
@@ -1512,7 +1518,8 @@ function beamerWrapperAt(source: string, at: number) {
   )
     return null;
   let cursor = at + command[0].length;
-  if (name === "onslide" && /^[+*]/u.test(source[cursor] ?? "")) cursor++;
+  if (name === "onslide" && /^[+*]/u.test(source[skipSpaces(source, cursor)] ?? ""))
+    cursor = skipSpaces(source, cursor) + 1;
   const leading = specificationAfter(source, cursor);
   if (leading) cursor = leading.to;
   cursor = skipSpaces(source, cursor);
@@ -1625,7 +1632,7 @@ export function latexBeamerInlineAtom(
     const count = source[next] === "[" ? latexSourceArgument(source, next, "[", "]") : null;
     if (count) end = count.end;
   } else if (name === "onslide") {
-    if (/^[+*]/u.test(source[end] ?? "")) end++;
+    if (/^[+*]/u.test(source[skipSpaces(source, end)] ?? "")) end = skipSpaces(source, end) + 1;
     const spec = specificationAfter(source, end);
     if (spec) end = spec.to;
     // `\onslide<2>{…}` is a wrapper, read before atoms.

@@ -797,6 +797,28 @@ describe("overlay syntax Beamer reads", () => {
     fidelity(starred, ["Z", "Y"]);
   });
 
+  it("reads a modifier and a specification past a comment, as TeX does", () => {
+    const atom = inFrame("A \\onslide%\n+<2-> B");
+    expect(atoms(atom)).toEqual(["\\onslide%\n+<2->"]);
+    expect(texts(atom)).not.toContain("2");
+    fidelity(atom, [" B", " C"]);
+    const wrapper = inFrame("A \\onslide%\n*<2->{Z} e");
+    expect(texts(wrapper)).toBe("A |Z| e");
+    const block = inFrame("\\begin{block}{T}%\n<2->X\\end{block}\n\nY");
+    expect(texts(block)).not.toContain("2");
+    expect(editSlide(block, ([, last]) => [last!])).toBeNull();
+    fidelity(block, ["X", "W"]);
+    const list = inFrame("\\begin{itemize}\n\\item%\n<2-> First\n\\item<3> Last\n\\end{itemize}");
+    expect(texts(list)).not.toContain("2");
+    expect(
+      editSlide(list, (nodes) => {
+        const items = nodes.flatMap(walk).find((node) => node.type === "bulletList")!;
+        items.content = items.content!.slice(1);
+      }),
+    ).toBeNull();
+    fidelity(list, ["First", "Initial"]);
+  });
+
   it("leaves text a wrapper does not read as text", () => {
     // Tectonic prints this `<2>` after \uncover, \visible and \textbf.
     const source = inFrame("A \\uncover{U}<2> e \\textbf{T}<3> f");

@@ -109,7 +109,7 @@ import {
   latexBeamerLocksRetained,
   latexBeamerSetup,
   latexInlineWrapper,
-  latexItemOpening,
+  latexItemOpeningEnd,
   latexInlineWrapperMark,
   latexInlineWrapperSource,
   parseLatexBeamerBlock,
@@ -1675,9 +1675,9 @@ function parseList(
       if (close === null) return null;
       cursor = close - 1;
     } else if (body[cursor] === "\\") {
-      const item = latexItemOpening(body.slice(cursor));
-      if (item) {
-        let length = item[0].length;
+      const item = latexItemOpeningEnd(body.slice(cursor));
+      if (item !== null) {
+        let length = item;
         let label: string | null = null;
         // TeX reads a marker after a comment too: such a list stays source.
         if (/^(?:%[^\n]*\n\s*)+\[/u.test(body.slice(cursor + length))) return null;
