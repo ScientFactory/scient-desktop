@@ -323,6 +323,7 @@ describe("kernel and package commands inside a paragraph", () => {
     String.raw`A \dag{} and \ddag{} and \slash{} now.`,
     // The same command inside and outside a font group.
     String.raw`Old {\it italic\/} and It\/ plain, \textbf{a \LaTeX} b \LaTeX{} now.`,
+    String.raw`Unprinted entries\nocite{a,b} stay listed now.`,
   ])("keeps %s an editable paragraph", (body) => {
     const source = document(body, preamble);
     const projection = projectLatexVisualDocument(source);

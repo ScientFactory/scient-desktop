@@ -48,7 +48,7 @@ const LATEX_COMMAND_SIGNATURES: ReadonlyMap<string, readonly LatexCommandSignatu
       "",
       "m",
       "mbox fbox hbox centerline phantom hphantom vphantom index glossary hyphenation t " +
-        "MakeUppercase MakeLowercase ensuremath",
+        "MakeUppercase MakeLowercase ensuremath nocite",
     ),
     ...signatures("", "oom", "makebox framebox"),
     ...signatures("", "moom", "raisebox"),
