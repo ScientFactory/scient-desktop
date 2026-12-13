@@ -1,7 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
-import { parseLatexListOptions } from "./latexListOptions";
+import { latexListOptionsWith, parseLatexListOptions } from "./latexListOptions";
 import {
   applyLatexVisualDocumentChange,
   latexInlineCommandSource,
@@ -603,6 +603,53 @@ describe("enumitem spacing options", () => {
         enumitem,
       );
       expect(firstBlock(source).type).toBe("latexRawBlock");
+    }
+  });
+
+  // What the Numbering controls send for the list's option text.
+  const numbering = (list: JSONContent, next: Parameters<typeof latexListOptionsWith>[1]) => {
+    list.attrs!.start = next.start;
+    list.attrs!.resume = next.resume;
+    list.attrs!.latexListOptions =
+      latexListOptionsWith(String(list.attrs!.latexListOptions ?? ""), next) || null;
+  };
+
+  it("changes only the start number's digits", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const body = `\\begin{enumerate}[nosep,  leftmargin=2em,${eol} start = 2, label={(\\alph*)}]${eol}\\item Beta${eol}\\end{enumerate}`;
+      expect(
+        edit(document(body, enumitem), (list) => {
+          numbering(list, { start: 3, resume: false, label: "(\\alph*)" });
+        }),
+      ).toBe(document(body.replace("start = 2", "start = 3"), enumitem));
+    }
+  });
+
+  it("adds or removes one numbering option and one separator", () => {
+    const cases: [string, Parameters<typeof latexListOptionsWith>[1], string][] = [
+      [
+        "[nosep,  leftmargin=2em]",
+        { start: 3, resume: false, label: null },
+        "[start=3,nosep,  leftmargin=2em]",
+      ],
+      ["[nosep,  start=2]", { start: 1, resume: false, label: null }, "[nosep]"],
+      ["[start=2,  nosep]", { start: 1, resume: false, label: null }, "[nosep]"],
+      ["[nosep, label=(\\alph*)]", { start: 1, resume: false, label: null }, "[nosep]"],
+      [
+        "[nosep, label=(\\alph*)]",
+        { start: 1, resume: false, label: "\\roman*." },
+        "[nosep, label=\\roman*.]",
+      ],
+      ["[start=2]", { start: 1, resume: false, label: null }, ""],
+      ["", { start: 4, resume: false, label: null }, "[start=4]"],
+    ];
+    for (const [options, next, expected] of cases) {
+      const body = `\\begin{enumerate}${options}\n\\item Beta\n\\end{enumerate}`;
+      expect(
+        edit(document(body, enumitem), (list) => {
+          numbering(list, next);
+        }),
+      ).toBe(document(body.replace(`{enumerate}${options}`, `{enumerate}${expected}`), enumitem));
     }
   });
 });

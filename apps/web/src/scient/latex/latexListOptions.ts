@@ -67,29 +67,107 @@ export function latexListOptionsSource(
   return options ? `[${options}]` : "";
 }
 
+/** Top-level options with their trimmed source spans; commas inside braces stay in their option. */
+function optionTokens(source: string): { from: number; to: number; text: string }[] {
+  const tokens: { from: number; to: number; text: string }[] = [];
+  let depth = 0;
+  let begin = 0;
+  for (let at = 0; at <= source.length; at++) {
+    const character = source[at];
+    if (character === "\\" && at + 1 < source.length) at++;
+    else if (character === "{") depth++;
+    else if (character === "}") depth--;
+    else if (at === source.length || (character === "," && depth === 0)) {
+      const raw = source.slice(begin, at);
+      const text = raw.trim();
+      if (text) {
+        const from = begin + raw.length - raw.trimStart().length;
+        tokens.push({ from, to: from + text.length, text });
+      }
+      begin = at + 1;
+    }
+  }
+  return tokens;
+}
+
 /**
- * Rewrites only the numbering options. Spacing and other options keep their
- * source spelling, so changing the numbering never drops `nosep` or a margin.
+ * Changes only the numbering options' own text. Every other option, the order,
+ * the gaps and the line breaks between options keep their source bytes; a
+ * removed option takes one separator with it and a new one goes first.
  */
 export function latexListOptionsWith(
   original: string,
   next: { start: number; resume: boolean; label: string | null },
 ): string {
-  const options = original
-    .split(",")
-    .map((option) => option.trim())
-    .filter(Boolean);
-  const numbering = (option: string) => option === "resume" || /^(?:start|label)\s*=/u.test(option);
-  const label = options.find((option) => /^label\s*=/u.test(option));
-  return [
-    ...(next.resume ? ["resume"] : next.start !== 1 ? [`start=${next.start}`] : []),
-    ...(next.label === null
-      ? []
-      : [
-          label && parseLatexListOptions(label)?.label === next.label
-            ? label
-            : `label=${next.label}`,
-        ]),
-    ...options.filter((option) => !numbering(option)),
-  ].join(",");
+  const tokens = optionTokens(original);
+  const resume = tokens.find((token) => token.text === "resume");
+  const start = tokens.find((token) => /^start\s*=/u.test(token.text));
+  const label = tokens.find((token) => /^label\s*=/u.test(token.text));
+  const edits: { from: number; to: number; value: string }[] = [];
+  const removed = new Set<(typeof tokens)[number]>();
+  const inserts: string[] = [];
+  const wantStart = !next.resume && next.start !== 1;
+  const startOption = `start=${next.start}`;
+  if (next.resume) {
+    if (!resume && start) edits.push({ from: start.from, to: start.to, value: "resume" });
+    else if (!resume) inserts.push("resume");
+    else if (start) removed.add(start);
+  } else {
+    if (resume && wantStart && !start)
+      edits.push({ from: resume.from, to: resume.to, value: startOption });
+    else if (resume) removed.add(resume);
+    if (start && !wantStart) removed.add(start);
+    else if (start) {
+      const digits = /\d+$/u.exec(start.text);
+      if (!digits || Number(digits[0]) !== next.start)
+        edits.push(
+          digits
+            ? { from: start.to - digits[0].length, to: start.to, value: String(next.start) }
+            : { from: start.from, to: start.to, value: startOption },
+        );
+    } else if (wantStart && !resume) inserts.push(startOption);
+  }
+  if (label && next.label === null) removed.add(label);
+  else if (label && parseLatexListOptions(label.text)?.label !== next.label) {
+    const value = /^label\s*=\s*/u.exec(label.text)![0].length + label.from;
+    const braced = original[value] === "{" && original[label.to - 1] === "}";
+    edits.push(
+      braced
+        ? { from: value + 1, to: label.to - 1, value: next.label! }
+        : { from: value, to: label.to, value: listLabelValue(next.label!) },
+    );
+  } else if (!label && next.label !== null) inserts.push(`label=${listLabelValue(next.label)}`);
+  const kept = tokens.filter((token) => !removed.has(token));
+  if (kept.length === 0) return inserts.join(",");
+  for (const token of removed) {
+    const index = tokens.indexOf(token);
+    const following = tokens[index + 1];
+    const previous = kept.findLast((candidate) => candidate.to <= token.from);
+    edits.push(
+      following
+        ? { from: token.from, to: following.from, value: "" }
+        : { from: previous!.to, to: token.to, value: "" },
+    );
+  }
+  if (inserts.length)
+    edits.push({ from: kept[0]!.from, to: kept[0]!.from, value: `${inserts.join(",")},` });
+  // Removal ranges of neighbouring options can touch or overlap; merge them.
+  const merged: typeof edits = [];
+  for (const edit of edits.toSorted(
+    (left, right) => left.from - right.from || left.to - right.to,
+  )) {
+    const last = merged.at(-1);
+    if (last && !last.value && !edit.value && edit.from <= last.to)
+      last.to = Math.max(last.to, edit.to);
+    else merged.push({ ...edit });
+  }
+  let result = original;
+  for (const edit of merged.toReversed())
+    result = result.slice(0, edit.from) + edit.value + result.slice(edit.to);
+  return result;
+}
+
+/** A label containing option syntax needs braces to stay one option. */
+function listLabelValue(label: string): string {
+  return /[,=[\]]/u.test(label) ? `{${label}}` : label;
 }

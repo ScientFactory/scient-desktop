@@ -7736,18 +7736,27 @@ function serializeLosslessList(
     const suffix = range ? meta.raw.slice(range.bodyTo, range.to) : eol;
     values.push(prefix + children.join("") + suffix);
   }
-  const originalOptions = parseLatexListOptions(
-    optionalArgumentRange(meta.raw, `\\begin{${meta.environment}}`.length)?.source ?? "",
-  );
+  const optionRange = optionalArgumentRange(meta.raw, `\\begin{${meta.environment}}`.length);
+  const originalOptions = parseLatexListOptions(optionRange?.source ?? "");
   const unchangedOpening =
     environment === meta.environment &&
     originalOptions?.start === start &&
     originalOptions?.resume === (node.attrs?.resume === true) &&
     originalOptions?.label ===
       parseLatexListOptions(String(node.attrs?.latexListOptions ?? ""))?.label;
+  // Changed numbering replaces only the option text; the opening's gaps stay.
+  const nameEnd = `\\begin{${meta.environment}}`.length;
   const opening = unchangedOpening
     ? meta.raw.slice(0, meta.bodyFrom)
-    : `\\begin{${environment}}${options}`;
+    : environment !== meta.environment
+      ? `\\begin{${environment}}${options}`
+      : optionRange && options
+        ? meta.raw.slice(0, optionRange.from) +
+          options.slice(1, -1) +
+          meta.raw.slice(optionRange.to, meta.bodyFrom)
+        : optionRange
+          ? meta.raw.slice(0, optionRange.from - 1) + meta.raw.slice(optionRange.end, meta.bodyFrom)
+          : meta.raw.slice(0, nameEnd) + options + meta.raw.slice(nameEnd, meta.bodyFrom);
   const first = meta.items[0];
   const leading = first ? meta.raw.slice(meta.bodyFrom, first.from) : eol;
   const tail =
