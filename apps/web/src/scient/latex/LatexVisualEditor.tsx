@@ -461,6 +461,7 @@ import {
   PDF_FIT_WIDTH_PADDING,
 } from "../pdf/pdfReaderModel";
 import { useLatexPinchZoom } from "./useLatexPinchZoom";
+import { isLatexSmallPiece } from "./latexLockedPieces";
 import { Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, FileText } from "lucide-react";
 import type { LatexSourceChoice } from "./latexCommandCompletion";
 import { installLatexTextareaCompletion } from "./latexTextCompletion";
@@ -5501,8 +5502,12 @@ const LatexRichPreview = Node.create<LatexVisualWorkspace>({
   parseHTML() {
     return [{ tag: "div[data-latex-rich-preview]" }];
   },
-  renderHTML({ HTMLAttributes }) {
-    return ["div", { ...HTMLAttributes, "data-latex-rich-preview": "" }];
+  renderHTML({ node, HTMLAttributes }) {
+    const attributes = { ...HTMLAttributes, "data-latex-rich-preview": "" };
+    // A small piece copies as its source, as a source box does, where HTML is preferred.
+    return isLatexSmallPiece(node)
+      ? ["div", attributes, ["pre", String(node.attrs.raw).trim()]]
+      : ["div", attributes];
   },
   addNodeView() {
     const workspace = this.options;
@@ -8448,7 +8453,7 @@ function LatexVisualEditorReady(
           !event.ctrlKey &&
           !event.metaKey &&
           selection instanceof NodeSelection &&
-          selection.node.type.name === "latexRawBlock"
+          (selection.node.type.name === "latexRawBlock" || isLatexSmallPiece(selection.node))
         ) {
           event.preventDefault();
           if (!event.repeat)
@@ -11013,9 +11018,8 @@ function LatexVisualEditorReady(
       const expected = currentSource.current;
       if (
         !block ||
-        block.editable ||
-        current?.type.name !== "latexRawBlock" ||
-        current.attrs.raw !== original ||
+        (current?.type.name === "latexRawBlock" ? block.editable : !isLatexSmallPiece(current)) ||
+        current?.attrs.raw !== original ||
         block.source !== original ||
         (ownDraft &&
           (blockSource.baseSource !== expected ||
