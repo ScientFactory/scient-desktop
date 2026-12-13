@@ -135,8 +135,14 @@ export function LatexTextField({
       entry.base !== owner.current.value
     )
       return;
+    // Only a known range is published; without one the change carries no edit.
+    const field = commitOn === "blur" ? id : undefined;
     const change = () =>
-      publish.current(entry.text, commitOn === "blur" ? id : undefined, entry.kept);
+      entry.kept
+        ? publish.current(entry.text, field, entry.kept)
+        : field === undefined
+          ? publish.current(entry.text)
+          : publish.current(entry.text, field);
     if (commit) commit(change);
     else change();
   };
