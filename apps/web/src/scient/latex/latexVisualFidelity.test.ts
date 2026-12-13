@@ -1,6 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
+import { parseLatexListOptions } from "./latexListOptions";
 import {
   applyLatexVisualDocumentChange,
   latexInlineCommandSource,
@@ -592,5 +593,16 @@ describe("enumitem spacing options", () => {
         enumitem,
       ),
     );
+  });
+
+  it("opens a list with an option named after an object property as exact source", () => {
+    for (const option of ["constructor", "toString", "hasOwnProperty", "__proto__"]) {
+      expect(parseLatexListOptions(option)).toBeNull();
+      const source = document(
+        `\\begin{enumerate}[${option}]\n\\item Beta\n\\end{enumerate}`,
+        enumitem,
+      );
+      expect(firstBlock(source).type).toBe("latexRawBlock");
+    }
   });
 });

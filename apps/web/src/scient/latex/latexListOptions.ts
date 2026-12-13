@@ -34,8 +34,9 @@ export function parseLatexListOptions(source: string) {
       const raw = value.slice(value.indexOf("=") + 1).trim();
       label = raw.startsWith("{") && raw.endsWith("}") ? raw.slice(1, -1) : raw;
       if (!latexListLabelPresentation(label)) return null;
-    } else if (value in spacingFlags) {
-      // Later options override earlier ones, as in enumitem.
+    } else if (Object.hasOwn(spacingFlags, value)) {
+      // Later options override earlier ones, as in enumitem. Own keys only:
+      // an option named after an inherited property is an unknown option.
       for (const name of spacingFlags[value as keyof typeof spacingFlags]) layout[name] = "0pt";
     } else if (["leftmargin", "itemsep", "topsep", "parsep", "partopsep"].includes(key)) {
       const length = value.slice(value.indexOf("=") + 1).trim();
