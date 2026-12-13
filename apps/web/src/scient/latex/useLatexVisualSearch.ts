@@ -11,6 +11,7 @@ import {
 } from "../markdownEditor/prosemirror/search";
 import type { ScientFindBarController, ScientFindBarState } from "../writing/ScientFindBar";
 import { afterEditorPaint } from "./afterEditorPaint";
+import { isLatexBodyDefinition, isLatexLockedAtom } from "./latexVisualDocument";
 
 export const LATEX_PROJECTION_METADATA_REPAIR = "latexProjectionMetadataRepair";
 
@@ -143,7 +144,18 @@ export function useLatexVisualSearch(
     replaceFind: (replacement, all) => {
       if (!editor || !editable) return false;
       const search = scientMarkdownSearchState(editor.state);
-      const targets = all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1);
+      const doc = editor.state.doc;
+      // A locked atom is a hard match boundary: Replace never writes over one.
+      const targets = (
+        all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1)
+      ).filter((match) => {
+        let locked = false;
+        doc.nodesBetween(match.from, match.to, (node) => {
+          locked ||= isLatexLockedAtom(node) || isLatexBodyDefinition(node);
+          return !locked;
+        });
+        return !locked;
+      });
       if (targets.length === 0) return false;
       stopReplacing.current();
       stopReplacing.current = replaceByBlock(editor, targets, replacement, commit);
