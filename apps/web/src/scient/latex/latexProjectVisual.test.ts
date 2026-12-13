@@ -953,6 +953,24 @@ describe("include resolution as TeX reads it", () => {
       expect(assembled.source).toContain(text);
   });
 
+  it("reads a quoted bare \\input name whole and keeps a name that runs on in place", () => {
+    // The review's probe: `\input "a b" ` names a b.tex, not a.tex.
+    const root = document('\\input "a b" \n\n\\input a\\relax\n\n\\input a%\nb\n\n\\input{"a b"}');
+    const { assembled } = assemble("main.tex", {
+      "main.tex": root,
+      "a b.tex": "Real.\n",
+      "a.tex": "Start.\n",
+    });
+    expect(assembled.source).not.toContain("Start.");
+    expect(assembled.source).not.toContain('b"');
+    expect(assembled.source.split("Real.")).toHaveLength(3);
+    expect(assembled.paths).toEqual(["main.tex", "a b.tex"]);
+    // `\input a\relax` and `\input a%` followed by `b` are names TeX finishes later.
+    expect(assembled.incomplete).toBe(true);
+    expect(assembled.source).toContain("\\input a\\relax");
+    expect(assembled.source).toContain("\\input a%\nb");
+  });
+
   it("tries name.tex before the bare name, as \\input does", () => {
     const first = assembleVisualProject(
       "main.tex",

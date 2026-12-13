@@ -111,6 +111,30 @@ export function resolveLatexPath(base: string, target: string): string | null {
   return parts.join("/");
 }
 
+/**
+ * The file name TeX scans after a bare `\input`, from the raw source following the command: up
+ * to a space or a brace, spaces inside double quotes included and the quotes removed. Null when
+ * the name could run on into a control sequence or past a comment, which TeX would read as more
+ * of the name.
+ */
+function bareFileName(text: string): { readonly length: number; readonly name: string } | null {
+  let at = /^[ \t]*/u.exec(text)![0].length;
+  let quoted = false;
+  let name = "";
+  for (; at < text.length; at++) {
+    const character = text[at]!;
+    if (character === '"') quoted = !quoted;
+    else if (character === "\\" || character === "%" || character === "~") return null;
+    else if (/[{}]/u.test(character)) break;
+    else if (/\s/u.test(character)) {
+      if (!quoted) break;
+      if (/[\r\n]/u.test(character)) return null;
+      name += character;
+    } else name += character;
+  }
+  return quoted || name === "" ? null : { length: at, name };
+}
+
 /** The closing offset of a balanced brace group opening at `from`, or null. */
 function groupEnd(source: string, from: number): number | null {
   if (source[from] !== "{") return null;
@@ -330,10 +354,15 @@ export function assembleVisualProject(
       const nextSubfile = name === "subfile" || name === "subfileinclude";
       const pageBreak = /include/u.test(name);
       const star = imported ? (/^\s*\*/u.exec(rest)?.[0].length ?? 0) : 0;
+      const bare =
+        name === "input" && !/^\s*\{/u.test(rest)
+          ? bareFileName(source.slice(after, Math.min(end, after + 4096)))
+          : null;
       const args = imported
         ? /^\s*\{([^{}]*)\}\s*\{([^{}]+)\}/u.exec(rest.slice(star))
-        : (/^\s*\{([^{}]+)\}/u.exec(rest) ??
-          (name === "input" ? /^\s+([^\s{}%\\]+)/u.exec(rest) : null));
+        : bare
+          ? [source.slice(after, after + bare.length), bare.name]
+          : /^\s*\{([^{}]+)\}/u.exec(rest);
       if (!args) {
         result.incomplete = true;
         continue;
@@ -345,7 +374,13 @@ export function assembleVisualProject(
         result.incomplete = true;
         continue;
       }
-      let target = rawTarget.trim().replace(/^"|"$/gu, "");
+      // A braced name may be quoted as a whole; any other quote is not a plain path.
+      let target = rawTarget.trim();
+      if (bare === null && /^".*"$/su.test(target)) target = target.slice(1, -1);
+      if (/"/u.test(target)) {
+        result.incomplete = true;
+        continue;
+      }
       let nextImports = imports;
       if (imported || nextSubfile) {
         // `\subfile{dir/name}` is `\subimport{dir/}{name}`. `\import` starts again where TeX
