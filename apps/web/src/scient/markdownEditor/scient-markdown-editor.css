@@ -176,6 +176,11 @@
   padding-bottom: 6px;
 }
 
+/* Columns are at least the editor's 5rem wide, so the same text wraps the same way. */
+.chat-markdown.scient-document-prose .chat-markdown-table-container :is(th, td) {
+  min-width: 5rem;
+}
+
 /* Copy table floats over the table's top end corner instead of taking a row, clear of the
    scrollbar below. It shows on hover or focus, always on touch, and stays in the tab order. */
 .chat-markdown.scient-document-prose .chat-markdown-table-container > :last-child {

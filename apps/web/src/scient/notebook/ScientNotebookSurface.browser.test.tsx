@@ -250,6 +250,8 @@ const readingConstructs = {
   "nested list": "- First\n  - Nested one\n  - Nested two\n- Second",
   "ordered list": "1. First\n   1. Inner\n2. Second",
   "task list": "- [ ] Open\n- [x] Done",
+  "observation table":
+    "| Group | Observation |\n| --- | --- |\n| A | Clear improvement after the first week of training |",
 } as const;
 const readingNotebook: NotebookView = {
   revision: "1.0",
@@ -535,6 +537,9 @@ it("shows a text cell in the document's reading styles, so clicking into it move
 // nested lists with chat's spacing, so a cell holding one changed height by up to 13 px when
 // clicked into. Notebook styles now give each the editor's layout; Copy table floats.
 it("keeps each text cell's height when it is clicked into", async () => {
+  // A cell 270px wide: where the editor's 5rem column minimum rewrapped a two-column table.
+  await page.viewport(330, 896);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(414, 896) };
   useNotebookRunDrafts.setState({ drafts: {} });
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
