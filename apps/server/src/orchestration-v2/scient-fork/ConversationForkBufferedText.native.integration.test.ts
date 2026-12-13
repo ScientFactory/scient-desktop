@@ -2179,8 +2179,8 @@ it.live.each(
           const closed = yield* orchestrator.getThreadProjection(threadId);
           yield* capture("closedSource", closed);
           return { frozen, completed: closed };
-        }).pipe(Effect.provide(runtime())),
-      );
+        }),
+      ).pipe(Effect.provide(runtime()));
       const finished = yield* main.pipe(Effect.exit);
       if (finished._tag === "Success") {
         yield* Effect.scoped(
@@ -2214,8 +2214,8 @@ it.live.each(
               assert.equal((yield* store.getThread(forkId).pipe(Effect.exit))._tag, "Failure");
               yield* capture("reopenedSql", { source, child: null });
             }
-          }).pipe(Effect.provide(runtime())),
-        );
+          }),
+        ).pipe(Effect.provide(runtime()));
       }
       yield* capture("testExit", { tag: finished._tag });
       if (evidenceDirectory !== undefined && (yield* fs.exists(database))) {

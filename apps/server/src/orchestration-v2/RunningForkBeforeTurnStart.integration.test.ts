@@ -180,7 +180,11 @@ it.live("forks a running Codex turn before Codex reports the turn started", () =
           (yield* orchestrator.getThreadProjection(forkId)).messages.map((message) => message.text),
           [PROPOSED_PLAN_PROMPT],
         );
-      }).pipe(Effect.ensuring(Effect.sync(() => gate.releaseAll())), Effect.provide(layer));
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => gate.releaseAll())),
+        Effect.scoped,
+        Effect.provide(layer),
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   ),
 );

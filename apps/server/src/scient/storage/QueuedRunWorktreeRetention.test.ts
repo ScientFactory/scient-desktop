@@ -207,11 +207,19 @@ describe("storage cleanup keeps worktrees of threads with queued runs", () => {
               resolveCommit: () => Effect.succeed({ commitSha: "a".repeat(40) }),
               execute: (input) =>
                 Effect.gen(function* () {
+                  const gitPaths = [
+                    "index",
+                    "rebase-merge",
+                    "rebase-apply",
+                    "MERGE_HEAD",
+                    "MERGE_AUTOSTASH",
+                    "BISECT_LOG",
+                  ];
                   if (input.operation === "StorageCleanup.branchChanged") {
                     assert.deepEqual(
                       input.args,
                       input.args[0] === "rev-parse"
-                        ? ["rev-parse", "--git-path", "index"]
+                        ? ["rev-parse", ...gitPaths.flatMap((file) => ["--git-path", file])]
                         : ["symbolic-ref", "--quiet", "HEAD"],
                     );
                   }
@@ -227,7 +235,9 @@ describe("storage cleanup keeps worktrees of threads with queued runs", () => {
                     stdout:
                       input.operation === "StorageCleanup.branchChanged"
                         ? input.args[0] === "rev-parse"
-                          ? path.join(config.baseDir, "fixture-index")
+                          ? gitPaths
+                              .map((file) => path.join(config.baseDir, `fixture-${file}`))
+                              .join("\n")
                           : "refs/heads/feature\n"
                         : "",
                     stderr: "",
