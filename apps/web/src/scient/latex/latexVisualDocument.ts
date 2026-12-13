@@ -10923,12 +10923,18 @@ function updateTitleMetadata(
   const titleSource =
     node.attrs.title === previous.attrs?.title ? "" : argumentSource("title", node.attrs.title);
   if (authorSource === null || titleSource === null) return null;
-  if (node.attrs.title !== previous.attrs?.title)
-    changed = setPreambleCommandArgument(changed, "title", titleSource, eol, onPatches) ?? changed;
+  // A field that cannot be written refuses the edit: the view never shows what the source lacks.
+  const write = (command: string, value: string) =>
+    setPreambleCommandArgument(changed, command, value, eol, onPatches);
+  if (node.attrs.title !== previous.attrs?.title) {
+    const titled = write("title", titleSource);
+    if (titled === null) return null;
+    changed = titled;
+  }
   if (authorChanged) {
+    // A declaration in an environment's body (Elsevier's frontmatter) is patched where it stands.
     const begin = findDelimiter(changed, "\\begin{document}", 0);
-    if (begin < 0) return null;
-    const hidden = HIDDEN_AUTHOR_COMMENT.exec(changed.slice(0, begin));
+    const hidden = begin < 0 ? null : HIDDEN_AUTHOR_COMMENT.exec(changed.slice(0, begin));
     if (hidden) {
       const patch = {
         start: hidden.index,
@@ -10939,8 +10945,9 @@ function updateTitleMetadata(
       onPatches?.([patch]);
       changed = applyDocumentSourcePatches(changed, [patch]);
     }
-    changed =
-      setPreambleCommandArgument(changed, "author", authorSource, eol, onPatches) ?? changed;
+    const authored = write("author", authorSource);
+    if (authored === null) return null;
+    changed = authored;
   }
   if (
     node.attrs.dateMode !== previous.attrs?.dateMode ||
@@ -10955,7 +10962,9 @@ function updateTitleMetadata(
             ? argumentSource("date", node.attrs.date)
             : escapeText(node.attrs.date);
     if (dateValue === null) return null;
-    changed = setPreambleCommandArgument(changed, "date", dateValue, eol, onPatches) ?? changed;
+    const dated = write("date", dateValue);
+    if (dated === null) return null;
+    changed = dated;
   }
   return changed;
 }

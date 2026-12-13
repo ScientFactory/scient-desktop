@@ -194,6 +194,26 @@ Body.`;
     expect(entries(unknown).every((entry) => !entry.editable)).toBe(true);
   });
 
+  it("saves typing in a lone author inside the frontmatter environment", () => {
+    for (const after of ["", "\n\\ead{a@example.org}"])
+      bothEndings(
+        `\\begin{frontmatter}\n\\title{T}\n\\author{Ann}${after}\n\\end{frontmatter}\nBody.`,
+        (body) => {
+          const source = document(body, "elsarticle");
+          const typed = edit(source, (doc) => {
+            const block = nodes(doc).find((node) => node.attrs?.kind === "title")!;
+            const lines = block.attrs!.frontMatter as LatexFrontMatterEntry[];
+            if (lines.length)
+              block.attrs!.frontMatter = lines.map((entry) =>
+                entry.name === "author" ? { ...entry, text: "AnnX" } : entry,
+              );
+            else block.attrs!.author = "AnnX";
+          });
+          expect(typed).toBe(source.replace("{Ann}", "{AnnX}"));
+        },
+      );
+  });
+
   it("edits a line inside the frontmatter environment narrowly", () => {
     bothEndings(body, (body) => {
       const source = document(body, "elsarticle");
