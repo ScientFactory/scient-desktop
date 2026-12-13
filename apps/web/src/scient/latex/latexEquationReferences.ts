@@ -16,7 +16,14 @@ import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { latexCounterLabel } from "./latexDocumentStructure";
 import { latexNoteSource } from "./latexNoteSource";
 import { projectMathNumbering } from "./latexMathNumbering";
-import { latexWithoutComments, latexDocumentBoundary } from "./latexSourceSyntax";
+import {
+  latexDocumentBoundary,
+  latexSourceArgument,
+  latexSourceCommands,
+  latexWithoutComments,
+} from "./latexSourceSyntax";
+import { latexHeadingSource } from "./latexHeadingSource";
+import { latexFrontMatterText } from "./latexFrontMatter";
 import {
   latexRomanNumber,
   latexVisualFloatHasCaption,
@@ -219,6 +226,26 @@ function remapReferences(
     referenceLayouts.set(next, referenceLayouts.get(previous) ?? previous);
   referenceCounts.set(next, referenceCounts.get(previous) ?? previous);
   return next;
+}
+
+/** The contents entry LaTeX prints: a heading's short title when it has one. */
+function contentsHeadingTitle(node: DocumentNode): string {
+  const source = node.attrs.latexSource;
+  const heading = typeof source === "string" ? latexHeadingSource(source) : null;
+  return heading?.shortTitle
+    ? latexFrontMatterText(source.slice(heading.shortTitle.from + 1, heading.shortTitle.to - 1))
+    : referenceHeadingTitle(node);
+}
+
+/** The list-of-figures or list-of-tables entry: a short caption when there is one. */
+function contentsCaption(node: DocumentNode): string {
+  const raw = String(node.attrs.raw ?? "");
+  const caption = latexSourceCommands(raw).find((command) => command.name === "caption");
+  const short =
+    caption && /^[\t ]*\[/u.test(raw.slice(caption.to))
+      ? latexSourceArgument(raw, caption.to, "[", "]")
+      : null;
+  return short ? latexFrontMatterText(short.value) : String(node.attrs.caption ?? "");
 }
 
 function referenceHeadingTitle(node: DocumentNode): string {
@@ -627,7 +654,6 @@ function equationReferences(
         (level <= Math.min(3, numberingDepth) || (level === 6 && numberingDepth >= 0))
           ? local
           : null;
-      const title = referenceHeadingTitle(node);
       result.headings.set(position, { number, chapterName: appendix ? "Appendix" : "Chapter" });
       if (node.attrs.referenceLabel)
         addLabel(String(node.attrs.referenceLabel), {
@@ -639,7 +665,12 @@ function equationReferences(
           title: level === 6 ? (appendix ? "Appendix" : "Chapter") : "Section",
         });
       if (node.attrs.unnumbered !== true && (level <= 3 || level === 6))
-        result.contents.push({ position, level: level === 6 ? 0 : level, number, title });
+        result.contents.push({
+          position,
+          level: level === 6 ? 0 : level,
+          number,
+          title: contentsHeadingTitle(node),
+        });
     }
     if (node.type.name === "latexRawBlock" && String(node.attrs.raw ?? "").includes("\\")) {
       // Unknown source may introduce equations or change the counter.
@@ -672,7 +703,7 @@ function equationReferences(
           position,
           level: 1,
           number,
-          title: String(node.attrs.caption ?? ""),
+          title: contentsCaption(node),
           kind: table ? "table" : "figure",
         });
       const label = String(node.attrs.label ?? "");
@@ -807,7 +838,7 @@ function equationReferences(
           position,
           level: 1,
           number,
-          title: String(node.attrs.caption ?? ""),
+          title: contentsCaption(node),
           kind: "figure",
         });
       return false;
@@ -830,7 +861,7 @@ function equationReferences(
           position,
           level: 1,
           number,
-          title: String(node.attrs.caption ?? ""),
+          title: contentsCaption(node),
           kind: "table",
         });
       const label = String(node.attrs.label ?? "");

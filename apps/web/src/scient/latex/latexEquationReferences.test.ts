@@ -30,6 +30,7 @@ const schema = new Schema({
         level: { default: 1 },
         unnumbered: { default: false },
         referenceLabel: { default: null },
+        latexSource: { default: null },
       },
     },
     latexDisplayMath: {
@@ -213,5 +214,30 @@ describe("biblatex bibliographies", () => {
     const references = latexEquationReferencesKey.getState(state)!;
     expect([...references.bibliographies.values()][0]?.items).toEqual([]);
     expect(references.citations.has("k")).toBe(false);
+  });
+});
+
+describe("generated contents entries", () => {
+  it("use the short title and the short caption LaTeX prints there", () => {
+    const table =
+      "\\begin{table}\n\\caption[Short]{Long}\n\\label{t}\n\\begin{tabular}{l}a\\\\\\end{tabular}\n\\end{table}";
+    const native = source(
+      `\\tableofcontents\n\\section[Contents]{Long Title}\n\\listoftables\n${table}`,
+    );
+    const state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node(
+          "heading",
+          { level: 1, latexSource: "\\section[Contents]{Long Title}" },
+          schema.text("Long Title"),
+        ),
+        schema.node("latexRichPreview", { kind: "table", raw: table, caption: "Long", label: "t" }),
+      ]),
+      plugins: [latexEquationReferences(() => native)],
+    });
+    const references = latexEquationReferencesKey.getState(state)!;
+    expect(references.contents.map((entry) => entry.title)).toEqual(["Contents"]);
+    expect(references.floatContents.map((entry) => entry.title)).toEqual(["Short"]);
   });
 });
