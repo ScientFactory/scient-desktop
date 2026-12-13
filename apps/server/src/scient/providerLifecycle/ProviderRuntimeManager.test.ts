@@ -973,6 +973,55 @@ describe("ProviderRuntimeManager", () => {
     }),
   );
 
+  it.effect("leaves sessions alone when the lapsed hold cannot be taken again", () =>
+    Effect.gen(function* () {
+      const switched = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const closeFails = yield* Ref.make(false);
+      const actions: ProviderManagedRuntimeActions = {
+        getSummary: Effect.succeed(systemRuntime),
+        plan: () => Effect.succeed(installPlan()),
+        run: (_action, _revision, _report, awaitActivationWindow = Effect.void) =>
+          awaitActivationWindow.pipe(
+            Effect.andThen(Deferred.succeed(switched, undefined)),
+            Effect.andThen(Deferred.await(finish)),
+          ),
+      };
+      const { manager, providersRef, stopCountRef } = yield* makeHarness(
+        actions,
+        [systemProvider],
+        undefined,
+        undefined,
+        undefined,
+        {
+          sessionsIdle: Ref.get(closeFails).pipe(
+            Effect.flatMap((fails) =>
+              fails ? Effect.die("an idle session would not close") : Effect.succeed(true),
+            ),
+          ),
+        },
+      );
+      yield* manager.start({
+        instanceId: INSTANCE,
+        action: "install",
+        catalogRevision: "reviewed:1",
+      });
+      yield* Deferred.await(switched);
+      const closedForSwitch = yield* Ref.get(stopCountRef);
+
+      // The change outlives its hold, so the reload has to take the provider again.
+      yield* TestClock.adjust("3 minutes");
+      yield* Ref.set(closeFails, true);
+      yield* Deferred.succeed(finish, undefined);
+      yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.status === "failed",
+      );
+
+      assert.strictEqual(yield* Ref.get(stopCountRef), closedForSwitch);
+    }),
+  );
+
   it.effect("never interrupts running work across random interleavings", () =>
     Effect.gen(function* () {
       const env = yield* HostProcess.Environment;

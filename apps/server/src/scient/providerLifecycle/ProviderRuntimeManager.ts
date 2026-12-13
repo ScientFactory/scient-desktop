@@ -43,7 +43,10 @@ import type {
 } from "../../provider/ScientProviderInstanceSeams.ts";
 import { ProviderInstallationGate } from "../../provider/ProviderInstallationGate.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
+import {
+  ProviderSessionManagerV2,
+  type ProviderSessionManagerV2Error,
+} from "../../orchestration-v2/ProviderSessionManager.ts";
 import { ProviderActivity } from "./ProviderActivity.ts";
 import { ProviderConnectionActionError } from "./ProviderConnectionActions.ts";
 import { ProviderLifecycleCoordinator } from "./ProviderLifecycleCoordinator.ts";
@@ -622,8 +625,8 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     function* (
       provider: ProviderDriverKind,
       target: ProviderInstanceId,
-      // Runs before each instance's sessions are closed.
-      beforeInstance: Effect.Effect<void> = Effect.void,
+      // Runs before each instance's sessions are closed. A failure leaves that instance alone.
+      beforeInstance: Effect.Effect<void, ProviderSessionManagerV2Error> = Effect.void,
     ) {
       const providers = yield* affectedRuntimeInstances(provider, target);
       const refreshCauses = yield* Effect.forEach(
@@ -1052,13 +1055,10 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
                     message: `Finishing: ${displayName} restarts once its running work completes.`,
                   });
               reloadBegun = true;
+              // Without the hold a turn can start at any moment, and the reload closes every
+              // session. A failed re-entry therefore fails this instance's reload instead.
               return renewSwitchHold.pipe(
-                Effect.flatMap((held) =>
-                  held
-                    ? Effect.void
-                    : // Sessions that would not close are left to the reload.
-                      enterSwitch(onFirstWait).pipe(Effect.ignore),
-                ),
+                Effect.flatMap((held) => (held ? Effect.void : enterSwitch(onFirstWait))),
               );
             });
             const reconciliation = yield* refreshRuntimeInstances(
