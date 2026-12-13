@@ -408,6 +408,7 @@ import {
 import { positionEquationNumbers } from "./mathEquationNumbers";
 import { latexDocumentMathSetup } from "./latexDocumentMacros";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
+import { latexExamItemAttributes, latexExamListAttributes } from "./latexExamLists";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { narrowMathFieldEdit } from "./latexMathFieldEdit";
@@ -565,6 +566,29 @@ const LatexSourceAttributes = Extension.create({
               const label = (attributes.sourceMeta as { itemLabel?: unknown } | null)?.itemLabel;
               return typeof label === "string" ? { "data-latex-item-label": label } : {};
             },
+          },
+        },
+      },
+      {
+        // The exam class's questions, parts and choices: their labels and points.
+        types: ["orderedList"],
+        attributes: {
+          latexExamList: {
+            default: null,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              latexExamListAttributes(attributes.latexExamList),
+          },
+        },
+      },
+      {
+        types: ["listItem"],
+        attributes: {
+          latexExamItem: {
+            default: null,
+            // A new item made by splitting one has no points or correct answer of its own.
+            keepOnSplit: false,
+            renderHTML: (attributes: Record<string, unknown>) =>
+              latexExamItemAttributes(attributes.latexExamItem),
           },
         },
       },

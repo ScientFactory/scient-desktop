@@ -1,0 +1,415 @@
+import { latexSourceArgument, maskLatexSource } from "./latexSourceSyntax";
+
+/**
+ * The exam class's lists of questions, parts and choices, read as ordered lists. Each item's
+ * opening (`\question[10]`, `\titledquestion{Name}[5]`, `\CorrectChoice`) stays in the item's
+ * retained bytes; Visual shows the label and points the class prints by default, and shows
+ * nothing it cannot follow. Nothing here evaluates TeX.
+ */
+export type LatexExamListKind =
+  | "questions"
+  | "parts"
+  | "subparts"
+  | "subsubparts"
+  | "choices"
+  | "oneparchoices"
+  | "checkboxes"
+  | "oneparcheckboxes";
+
+interface ExamListRule {
+  /** The command a new item gets. */
+  readonly item: string;
+  /** Every command that opens an item here, with the braced arguments it takes first. */
+  readonly openers: Readonly<Record<string, number>>;
+  /** The label macro and the counter it prints. */
+  readonly label: string;
+  readonly counter: string;
+  readonly style: string;
+  readonly prefix: string;
+  readonly suffix: string;
+  /** Items take a points argument. */
+  readonly points: boolean;
+}
+
+// The class builds each list on LaTeX's `\list`, so a plain `\item` is an item there too.
+const QUESTION_OPENERS = {
+  question: 0,
+  bonusquestion: 0,
+  titledquestion: 1,
+  bonustitledquestion: 1,
+  item: 0,
+};
+const CHOICE_OPENERS = { choice: 0, CorrectChoice: 0, correctchoice: 0, item: 0 };
+const part = (name: string) => ({ [name]: 0, [`bonus${name}`]: 0, item: 0 });
+
+const RULES: Readonly<Record<LatexExamListKind, ExamListRule>> = {
+  questions: {
+    item: "question",
+    openers: QUESTION_OPENERS,
+    label: "questionlabel",
+    counter: "question",
+    style: "decimal",
+    prefix: "",
+    suffix: ".",
+    points: true,
+  },
+  parts: {
+    item: "part",
+    openers: part("part"),
+    label: "partlabel",
+    counter: "partno",
+    style: "lower-alpha",
+    prefix: "(",
+    suffix: ")",
+    points: true,
+  },
+  subparts: {
+    item: "subpart",
+    openers: part("subpart"),
+    label: "subpartlabel",
+    counter: "subpart",
+    style: "lower-roman",
+    prefix: "",
+    suffix: ".",
+    points: true,
+  },
+  subsubparts: {
+    item: "subsubpart",
+    openers: part("subsubpart"),
+    label: "subsubpartlabel",
+    counter: "subsubpart",
+    style: "lower-greek",
+    prefix: "",
+    suffix: ")",
+    points: true,
+  },
+  choices: {
+    item: "choice",
+    openers: CHOICE_OPENERS,
+    label: "choicelabel",
+    counter: "choice",
+    style: "upper-alpha",
+    prefix: "",
+    suffix: ".",
+    points: false,
+  },
+  oneparchoices: {
+    item: "choice",
+    openers: CHOICE_OPENERS,
+    label: "choicelabel",
+    counter: "choice",
+    style: "upper-alpha",
+    prefix: "",
+    suffix: ".",
+    points: false,
+  },
+  checkboxes: {
+    item: "choice",
+    openers: CHOICE_OPENERS,
+    label: "checkboxchar",
+    counter: "",
+    style: "checkbox",
+    prefix: "",
+    suffix: "",
+    points: false,
+  },
+  oneparcheckboxes: {
+    item: "choice",
+    openers: CHOICE_OPENERS,
+    label: "checkboxchar",
+    counter: "",
+    style: "checkbox",
+    prefix: "",
+    suffix: "",
+    points: false,
+  },
+};
+
+/** How a counter's `\the…` command can print it, as a CSS list style. */
+const COUNTER_STYLES: Readonly<Record<string, string>> = {
+  arabic: "decimal",
+  alph: "lower-alpha",
+  Alph: "upper-alpha",
+  roman: "lower-roman",
+  Roman: "upper-roman",
+  greeknum: "lower-greek",
+};
+
+/** Preamble commands that change how points print, which Visual then shows as written. */
+const POINT_FORMATS =
+  /\\(?:pointname|bonuspointname|pointpoints|bonuspointpoints|pointformat|bonuspointformat|bracketedpoints|boxedpoints|pointsinmargin|pointsinleftmargin|pointsinrightmargin|pointsdroppedatright|marksnotpoints|qformat|bonusqformat|marginpointname|marginbonuspointname|setpointsinmargin)(?![A-Za-z@])/u;
+
+/** Commands that make every question print another label. */
+const QUESTION_FORMATS = /\\(?:qformat|bonusqformat)(?![A-Za-z@])/u;
+
+export interface LatexExamListPresentation {
+  readonly kind: LatexExamListKind;
+  /** The CSS list style, or null when Visual cannot follow the label the document prints. */
+  readonly style: string | null;
+  readonly prefix: string;
+  readonly suffix: string;
+  /** The class prints answers: correct choices stand out. */
+  readonly answers?: true;
+}
+
+export interface LatexExamSetup {
+  readonly lists: Readonly<Record<LatexExamListKind, LatexExamListPresentation>>;
+  /** Points print the class's default way: `(10 points)`. */
+  readonly defaultPoints: boolean;
+  /** Solutions print: true or false when the class options and preamble say so. */
+  readonly answers: boolean;
+}
+
+/** A preamble definition of `\name`: its replacement text, or undefined when there is none. */
+function definition(preamble: string, name: string): string | null | undefined {
+  const pattern = new RegExp(
+    `\\\\(?:(?:renew|provide|new)command\\*?\\s*\\{?\\s*\\\\${name}\\s*\\}?|g?def\\s*\\\\${name})(?![A-Za-z@])`,
+    "gu",
+  );
+  let found: string | null | undefined;
+  for (const match of preamble.matchAll(pattern)) {
+    const body = latexSourceArgument(preamble, match.index + match[0].length);
+    found = body ? body.value.trim() : null;
+  }
+  return found;
+}
+
+/** How the document prints one kind of list's labels, from the class default and the preamble. */
+function presentation(kind: LatexExamListKind, preamble: string): LatexExamListPresentation {
+  const rule = RULES[kind];
+  const none = { kind, style: null, prefix: "", suffix: "" };
+  if (kind === "questions" && QUESTION_FORMATS.test(preamble)) return none;
+  const label = definition(preamble, rule.label);
+  if (!rule.counter) {
+    // A redefined checkbox symbol is read only when it is the class's own.
+    return label === undefined && !/\\checkboxchar(?![A-Za-z@])/u.test(preamble)
+      ? { kind, style: rule.style, prefix: "", suffix: "" }
+      : none;
+  }
+  let style = rule.style;
+  const counter = definition(preamble, `the${rule.counter}`);
+  if (counter !== undefined) {
+    const read =
+      counter === null
+        ? null
+        : new RegExp(`^\\\\([A-Za-z]+)\\s*\\{\\s*${rule.counter}\\s*\\}$`, "u").exec(counter);
+    const mapped = read ? COUNTER_STYLES[read[1]!] : undefined;
+    if (!mapped) return none;
+    style = mapped;
+  }
+  if (label === undefined) return { kind, style, prefix: rule.prefix, suffix: rule.suffix };
+  const parts =
+    label === null
+      ? null
+      : new RegExp(
+          `^([^\\\\{}$%#&^_~]*)\\\\the${rule.counter}(?![A-Za-z@])([^\\\\{}$%#&^_~]*)$`,
+          "u",
+        ).exec(label);
+  return parts ? { kind, style, prefix: parts[1]!, suffix: parts[2]! } : none;
+}
+
+/**
+ * What the exam class makes of a document's preamble, or null when the document does not use it:
+ * the class itself, or a local class that loads it. A fragment with no class line is read with the
+ * class defaults, so a list copied on its own reads as it did in its document. A class named for
+ * exams whose file Visual cannot read keeps the lists but shows no label or points it would guess.
+ */
+export function latexExamSetup(preamble: string): LatexExamSetup | null {
+  const masked = maskLatexSource(preamble, { literals: true });
+  const classLine = /\\documentclass\s*(?:\[([^\]]*)\])?\s*\{\s*([^{}]*?)\s*\}/u.exec(masked);
+  const loads = /\\LoadClass\s*(?:\[[^\]]*\])?\s*\{\s*exam\s*\}/u.test(masked);
+  const unread =
+    !!classLine &&
+    classLine[2] !== "exam" &&
+    !loads &&
+    /exam/iu.test(classLine[2]!.split("/").at(-1)!) &&
+    !/\\LoadClass(?![A-Za-z@])/u.test(masked);
+  if (classLine && classLine[2] !== "exam" && !loads && !unread) return null;
+  // A document that defines the lists itself is not the class's.
+  if (/\\(?:new|renew)environment\s*\*?\s*\{\s*questions\s*\}/u.test(masked)) return null;
+  const options = (classLine?.[1] ?? "").split(",").map((option) => option.trim());
+  let answers = options.includes("answers") && !options.includes("noanswers");
+  for (const toggle of masked.matchAll(/\\(no)?printanswers(?![A-Za-z@])/gu)) answers = !toggle[1];
+  const lists = Object.fromEntries(
+    (Object.keys(RULES) as LatexExamListKind[]).map((kind) => [
+      kind,
+      {
+        ...(unread ? { kind, style: null, prefix: "", suffix: "" } : presentation(kind, masked)),
+        ...(answers ? { answers: true as const } : {}),
+      },
+    ]),
+  ) as Record<LatexExamListKind, LatexExamListPresentation>;
+  return { lists, defaultPoints: !unread && !POINT_FORMATS.test(masked), answers };
+}
+
+/** The exam list a block opens, with the opening's length. */
+export function latexExamListOpening(
+  source: string,
+  exam: LatexExamSetup | null | undefined,
+): { kind: LatexExamListKind; length: number } | null {
+  if (!exam) return null;
+  const opening = /^\\begin\{([A-Za-z]+)\}/u.exec(source);
+  const kind = opening?.[1];
+  return kind && Object.hasOwn(RULES, kind)
+    ? { kind: kind as LatexExamListKind, length: opening[0].length }
+    : null;
+}
+
+/** What one item opening says: its points and whether it is the correct choice. */
+export interface LatexExamItem {
+  /** The points as the class prints them, or the argument as written when that is unknown. */
+  readonly points?: string;
+  readonly correct?: true;
+}
+
+/**
+ * The item opening at the start of `source` in a list of `kind`: the command, its title, its
+ * points argument and the spaces after them. Null when no item opens there; `refused` when TeX
+ * might read the opening differently from what Visual can show.
+ */
+export function latexExamItemOpening(
+  source: string,
+  kind: LatexExamListKind,
+  exam: LatexExamSetup,
+): { length: number; item: LatexExamItem | null } | "refused" | null {
+  const command = /^\\([A-Za-z]+)(?![A-Za-z@])/u.exec(source);
+  const rule = RULES[kind];
+  const name = command?.[1];
+  if (!name || !Object.hasOwn(rule.openers, name)) return null;
+  let at = command[0].length;
+  for (let index = 0; index < rule.openers[name]!; index++) {
+    const space = /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(at))![0].length;
+    if (source[at + space] !== "{") return "refused";
+    const title = latexSourceArgument(source, at + space);
+    if (!title || /\r?\n[\t ]*\r?\n|%/u.test(title.value)) return "refused";
+    at = title.end;
+  }
+  const space = /^\s*/u.exec(source.slice(at))![0];
+  let points: string | undefined;
+  if (source[at + space.length] === "[") {
+    // `\item[label]` replaces the label; Visual leaves such a list in source.
+    if (name === "item") return "refused";
+    // The class looks for points past spaces and one line end, never past a blank line.
+    if (/\n[\t ]*\r?\n/u.test(space)) return "refused";
+    const argument = latexSourceArgument(source, at + space.length, "[", "]");
+    if (!argument || /%|\r?\n[\t ]*\r?\n/u.test(argument.value)) return "refused";
+    points = rule.points ? pointsText(argument.value, name, exam) : `[${argument.value}]`;
+    at = argument.end;
+  } else if (/^\s*%[^\n]*\n\s*\[/u.test(source.slice(at))) return "refused";
+  at += /^\s*/u.exec(source.slice(at))![0].length;
+  const correct = /^(?:CorrectChoice|correctchoice)$/u.test(name);
+  const item: LatexExamItem | null =
+    points !== undefined || correct
+      ? { ...(points !== undefined ? { points } : {}), ...(correct ? { correct: true } : {}) }
+      : null;
+  return { length: at, item };
+}
+
+/** `(10 points)` as the class prints it by default; the argument as written otherwise. */
+function pointsText(value: string, command: string, exam: LatexExamSetup): string {
+  const points = value.trim();
+  if (!exam.defaultPoints || !/^\d+(?:\.\d+)?$/u.test(points)) return `[${value}]`;
+  const one = points === "1";
+  const name = command.startsWith("bonus")
+    ? one
+      ? "point (bonus)"
+      : "points (bonus)"
+    : one
+      ? "point"
+      : "points";
+  return `(${points} ${name})`;
+}
+
+/** The command a new item of an exam list gets, or null for any other list. */
+export function latexExamItemCommand(environment: string): string | null {
+  return Object.hasOwn(RULES, environment)
+    ? `\\${RULES[environment as LatexExamListKind].item}`
+    : null;
+}
+
+/**
+ * Whether an item's authored bytes can be written with a plain item command elsewhere: an exam
+ * item with points, a title, a bonus or a correct choice cannot, since that would drop them.
+ */
+export function latexExamItemMovesPlainly(source: string): boolean {
+  const command = /^\\([A-Za-z]+)(?![A-Za-z@])\s*(\[)?/u.exec(source);
+  // An ordinary list's `\item[label]` keeps its marker by its own rule.
+  if (!command || command[1] === "item") return true;
+  const plain = new Set(["question", "part", "subpart", "subsubpart", "choice"]);
+  const known = (Object.values(RULES) as ExamListRule[]).some((rule) =>
+    Object.hasOwn(rule.openers, command[1]!),
+  );
+  return !known || (plain.has(command[1]!) && !command[2]);
+}
+
+/** HTML attributes that show an exam list's labels. */
+export function latexExamListAttributes(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  const list = value as Partial<LatexExamListPresentation>;
+  if (typeof list.kind !== "string") return {};
+  return {
+    "data-latex-exam-list": list.kind,
+    ...(list.answers ? { "data-latex-exam-answers": "" } : {}),
+    ...(typeof list.style === "string"
+      ? {
+          "data-latex-exam-label": list.style,
+          style: `--scient-latex-list-prefix: ${JSON.stringify(list.prefix ?? "")}; --scient-latex-list-suffix: ${JSON.stringify(list.suffix ?? "")}`,
+        }
+      : {}),
+  };
+}
+
+/** HTML attributes that show an exam item's points and a correct choice. */
+export function latexExamItemAttributes(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object") return {};
+  const item = value as LatexExamItem;
+  return {
+    ...(item.correct ? { "data-latex-exam-correct": "" } : {}),
+    ...(typeof item.points === "string"
+      ? {
+          "data-latex-exam-points": "",
+          style: `--scient-latex-exam-points: ${JSON.stringify(item.points)}`,
+        }
+      : {}),
+  };
+}
+
+/**
+ * The argument grammars of the class's own commands, which Visual shows as exact source pieces
+ * in the text around them (`o` an optional argument, `m` a braced one).
+ */
+const EXAM_SIGNATURES: ReadonlyMap<string, string> = new Map([
+  ["fillin", "oo"],
+  ["half", ""],
+  ["droppoints", ""],
+  ["uplevel", "m"],
+  ["fullwidth", "m"],
+  ["fillwithlines", "m"],
+  ["fillwithdottedlines", "m"],
+  ["fillwithgrid", "m"],
+  ["makeemptybox", "m"],
+  ["gradetable", "oo"],
+  ["pointtable", "oo"],
+  ["bonuspointtable", "oo"],
+  ["partialpointtable", "oo"],
+  ["bonusgradetable", "oo"],
+  ["numpoints", ""],
+  ["numbonuspoints", ""],
+  ["numquestions", ""],
+  ["numparts", ""],
+  ["numsubparts", ""],
+  ["numsubsubparts", ""],
+  ["totalpoints", ""],
+  ["pointsofquestion", "m"],
+  ["bonuspointsofquestion", "m"],
+  ["addpoints", ""],
+  ["noaddpoints", ""],
+]);
+
+/** The grammar of an exam command in a document using the class. */
+export function latexExamCommandSignature(
+  name: string,
+  exam: LatexExamSetup | null | undefined,
+): string | null {
+  return exam ? (EXAM_SIGNATURES.get(name) ?? null) : null;
+}

@@ -1,0 +1,293 @@
+import type { JSONContent } from "@tiptap/core";
+import { describe, expect, it } from "vite-plus/test";
+import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
+import { latexExamItemAttributes, latexExamListAttributes } from "./latexExamLists";
+import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
+import { visualProjectContext } from "./latexProjectContext";
+
+const exam = (body: string, options = "", preamble = "", documentClass = "exam") =>
+  `\\documentclass${options ? `[${options}]` : ""}{${documentClass}}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;
+
+const raws = (node: JSONContent): string[] =>
+  node.type === "latexRawBlock" ? [String(node.attrs?.raw)] : (node.content ?? []).flatMap(raws);
+
+const pieces = (node: JSONContent): string[] =>
+  node.type === "latexInlineCommand" && node.attrs?.name === "source"
+    ? [String(node.attrs.raw)]
+    : (node.content ?? []).flatMap(pieces);
+
+const lists = (node: JSONContent): JSONContent[] =>
+  (node.attrs?.latexExamList ? [node] : []).concat((node.content ?? []).flatMap(lists));
+
+const items = (node: JSONContent): JSONContent[] =>
+  (node.type === "listItem" ? [node] : []).concat((node.content ?? []).flatMap(items));
+
+function editText(content: JSONContent, from: string, to: string): JSONContent {
+  const next = structuredClone(content);
+  let done = false;
+  const visit = (node: JSONContent) => {
+    if (done) return;
+    if (node.type === "text" && node.text?.includes(from)) {
+      node.text = node.text.replace(from, to);
+      done = true;
+      return;
+    }
+    node.content?.forEach(visit);
+  };
+  visit(next);
+  if (!done) throw new Error(`no text ${from}`);
+  return next;
+}
+
+function expectNarrow(source: string, from: string, to: string) {
+  const projection = projectLatexVisualDocument(source);
+  const changed = applyLatexVisualDocumentChange(
+    source,
+    projection,
+    editText(projection.content, from, to),
+  );
+  expect(changed?.source).toBe(source.replace(from, to));
+}
+
+function expectUnchanged(source: string) {
+  const projection = projectLatexVisualDocument(source);
+  expect(
+    applyLatexVisualDocumentChange(source, projection, structuredClone(projection.content))?.source,
+  ).toBe(source);
+  return projection;
+}
+
+/** Enter at the end of the item's first paragraph: the editor's new item drops points. */
+function enterAfter(content: JSONContent, text: string, typed: string): JSONContent {
+  const next = structuredClone(content);
+  const visit = (node: JSONContent): boolean => {
+    const children = node.content ?? [];
+    for (const [index, item] of children.entries()) {
+      if (item.type === "listItem" && JSON.stringify(item.content?.[0]).includes(text)) {
+        const { latexExamItem: _points, ...attrs } = item.attrs ?? {};
+        children.splice(index + 1, 0, {
+          type: "listItem",
+          attrs,
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: typed }] },
+            ...(item.content ?? []).slice(1),
+          ],
+        });
+        item.content = item.content!.slice(0, 1);
+        return true;
+      }
+      if (visit(item)) return true;
+    }
+    return false;
+  };
+  if (!visit(next)) throw new Error(`no item ${text}`);
+  return next;
+}
+
+const SAMPLE = `\\begin{questions}
+\\question[10] Let $f(x)=x^3-3x$.
+\\begin{parts}
+  \\part[4] Find all critical points.
+  \\part[1] Classify them.
+  \\begin{subparts}
+    \\subpart Use the second derivative test.
+    \\subpart Sketch the graph.
+  \\end{subparts}
+\\end{parts}
+\\question[5] Which series converges?
+\\begin{choices}
+  \\choice $\\sum 1/n$
+  \\CorrectChoice $\\sum 1/n^2$
+\\end{choices}
+\\end{questions}`;
+
+describe("exam questions, parts and choices", () => {
+  it("draws the lists with the class's labels, points and the correct choice", () => {
+    const projection = expectUnchanged(exam(SAMPLE));
+    expect(raws(projection.content)).toEqual([]);
+    expect(lists(projection.content).map((list) => list.attrs?.latexExamList)).toEqual([
+      { kind: "questions", style: "decimal", prefix: "", suffix: "." },
+      { kind: "parts", style: "lower-alpha", prefix: "(", suffix: ")" },
+      { kind: "subparts", style: "lower-roman", prefix: "", suffix: "." },
+      { kind: "choices", style: "upper-alpha", prefix: "", suffix: "." },
+    ]);
+    expect(items(projection.content).map((item) => item.attrs?.latexExamItem ?? null)).toEqual([
+      { points: "(10 points)" },
+      { points: "(4 points)" },
+      { points: "(1 point)" },
+      null,
+      null,
+      { points: "(5 points)" },
+      null,
+      { correct: true },
+    ]);
+    expect(latexExamListAttributes(lists(projection.content)[1]!.attrs?.latexExamList)).toEqual({
+      "data-latex-exam-list": "parts",
+      "data-latex-exam-label": "lower-alpha",
+      style: '--scient-latex-list-prefix: "("; --scient-latex-list-suffix: ")"',
+    });
+    expect(latexExamItemAttributes({ points: "(10 points)" })).toEqual({
+      "data-latex-exam-points": "",
+      style: '--scient-latex-exam-points: "(10 points)"',
+    });
+  });
+
+  it("edits text inside questions, parts and choices narrowly", () => {
+    const source = exam(SAMPLE);
+    expectNarrow(source, "Classify them", "Name them");
+    expectNarrow(source, "Which series", "What series");
+    expectNarrow(source, "Sketch the graph", "Draw the graph");
+    expectNarrow(source, "Let ", "Take ");
+  });
+
+  it("makes a new question, part or choice on Enter, without the points of the one before", () => {
+    const source = exam(SAMPLE);
+    const projection = projectLatexVisualDocument(source);
+    const after = (text: string, typed: string) =>
+      applyLatexVisualDocumentChange(
+        source,
+        projection,
+        enterAfter(projection.content, text, typed),
+      )?.source;
+    expect(after("Which series", "New one")).toBe(
+      source.replace("converges?\n", "converges?\n\\question New one\n\n"),
+    );
+    expect(after("Sketch the graph", "Label it")).toBe(
+      // The new item goes after the last one's line end, as in any list.
+      source.replace("Sketch the graph.\n  ", "Sketch the graph.\n  \\subpart Label it\n"),
+    );
+    expect(after("sum 1/n^2", "None")).toBe(source.replace("1/n^2$\n", "1/n^2$\n\\choice None\n"));
+  });
+
+  it("keeps the exam environment and its items when asked to make another kind of list", () => {
+    const source = exam(SAMPLE);
+    const projection = projectLatexVisualDocument(source);
+    const next = structuredClone(projection.content);
+    const questions = next.content!.find((node) => node.attrs?.latexExamList)!;
+    questions.type = "bulletList";
+    expect(applyLatexVisualDocumentChange(source, projection, next)).toBeNull();
+  });
+
+  it("refuses to move a part with points where its points would be lost", () => {
+    const source = exam(SAMPLE);
+    const projection = projectLatexVisualDocument(source);
+    const next = structuredClone(projection.content);
+    const questions = next.content!.find((node) => node.attrs?.latexExamList)!;
+    const first = questions.content![0]!;
+    const parts = first.content!.find((node) => node.attrs?.latexExamList)!;
+    // Shift-Tab on "Find all critical points": the part becomes a question of its own.
+    const [moved] = parts.content!.splice(0, 1);
+    questions.content!.splice(1, 0, moved!);
+    expect(applyLatexVisualDocumentChange(source, projection, next)).toBeNull();
+  });
+
+  it("gives an item that opens with a formula an empty first line that writes nothing", () => {
+    const source = exam(
+      "\\begin{questions}\n\\question\n\\begin{equation*}\n  x=1\n\\end{equation*}\nSolve it.\n\\end{questions}",
+    );
+    const projection = expectUnchanged(source);
+    const [item] = items(projection.content);
+    expect(item!.content!.map((child) => child.type)).toEqual([
+      "paragraph",
+      "latexDisplayMath",
+      "paragraph",
+    ]);
+    const next = structuredClone(projection.content);
+    items(next)[0]!.content![0]!.content = [{ type: "text", text: "Consider" }];
+    expect(applyLatexVisualDocumentChange(source, projection, next)?.source).toBe(
+      source.replace("\\question\n", "\\question\nConsider\n"),
+    );
+  });
+
+  it("locks what it cannot draw in place and keeps the rest of the list editable", () => {
+    const source = exam(
+      "\\begin{questions}\n\\titledquestion{Warm-up}[3] Add $1+1$.\n\\question[2 \\half] Why?\n\\uplevel{Read this first.}\n\\question Done.\n\\end{questions}",
+    );
+    const projection = expectUnchanged(source);
+    expect(raws(projection.content)).toEqual([]);
+    expect(pieces(projection.content)).toEqual(["\\uplevel{Read this first.}"]);
+    expect(items(projection.content).map((item) => item.attrs?.latexExamItem ?? null)).toEqual([
+      { points: "(3 points)" },
+      { points: "[2 \\half]" },
+      null,
+    ]);
+    expectNarrow(source, "Why?", "How?");
+    expectNarrow(source, "Done.", "Finished.");
+  });
+
+  it("shows points as written and no labels it cannot follow", () => {
+    const source = exam(
+      SAMPLE,
+      "",
+      "\\pointname{ marks}\n\\renewcommand{\\partlabel}{\\thepartno)}\n\\renewcommand{\\thesubpart}{\\arabic{subpart}}\n\\renewcommand{\\choicelabel}{\\textbf{\\thechoice}}\n",
+    );
+    const projection = expectUnchanged(source);
+    expect(lists(projection.content).map((list) => list.attrs?.latexExamList)).toEqual([
+      { kind: "questions", style: "decimal", prefix: "", suffix: "." },
+      { kind: "parts", style: "lower-alpha", prefix: "", suffix: ")" },
+      { kind: "subparts", style: "decimal", prefix: "", suffix: "." },
+      { kind: "choices", style: null, prefix: "", suffix: "" },
+    ]);
+    expect(items(projection.content)[0]!.attrs?.latexExamItem).toEqual({ points: "[10]" });
+  });
+
+  it("reads a class built on exam, and one it cannot read without guessing labels", () => {
+    const built = projectLatexVisualDocument(
+      exam(SAMPLE, "answers", "", "examjh"),
+      0,
+      exam("", "answers", "\\LoadClass{exam}\n", "examjh"),
+    );
+    expect(lists(built.content)[0]!.attrs?.latexExamList).toEqual({
+      kind: "questions",
+      style: "decimal",
+      prefix: "",
+      suffix: ".",
+      answers: true,
+    });
+    const unread = projectLatexVisualDocument(exam(SAMPLE, "", "", "examjh"));
+    expect(raws(unread.content)).toEqual([]);
+    expect(lists(unread.content)[0]!.attrs?.latexExamList.style).toBeNull();
+    expect(items(unread.content)[0]!.attrs?.latexExamItem).toEqual({ points: "[10]" });
+  });
+
+  it("reads the labels and point settings of a local class built on exam", () => {
+    const files = new Map<string, VisualProjectFile>(
+      Object.entries({
+        "main.tex": exam(SAMPLE, "answers", "", "examjh"),
+        "examjh.cls":
+          "\\DeclareOption*{\\PassOptionsToClass{\\CurrentOption}{exam}}\n\\ProcessOptions\\relax\n\\LoadClass{exam}\n\\renewcommand{\\partlabel}{\\thepartno)}\n\\bracketedpoints\n",
+      }).map(([path, contents]) => [path, { contents, revision: path, truncated: false }]),
+    );
+    const absent = { has: (path: string) => !files.has(path) };
+    const document = assembleVisualProject("main.tex", files, { absent });
+    const context = visualProjectContext("main.tex", document, files, { absent });
+    const projection = projectLatexVisualDocument(document.source, 0, context.setupSource);
+    expect(lists(projection.content)[1]!.attrs?.latexExamList).toEqual({
+      kind: "parts",
+      style: "lower-alpha",
+      prefix: "",
+      suffix: ")",
+      answers: true,
+    });
+    expect(items(projection.content)[0]!.attrs?.latexExamItem).toEqual({ points: "[10]" });
+  });
+
+  it("leaves the lists to a document that is not an exam", () => {
+    const source = exam(SAMPLE, "", "", "article");
+    expect(lists(projectLatexVisualDocument(source).content)).toEqual([]);
+    const own = exam(SAMPLE, "", "\\newenvironment{questions}{}{}\n");
+    expect(lists(projectLatexVisualDocument(own).content)).toEqual([]);
+  });
+
+  it("leaves a list in source when an item's points or label could read differently", () => {
+    for (const body of [
+      "\\begin{questions}\n\\question%\n[10] Text.\n\\end{questions}",
+      "\\begin{questions}\n\\item[A] Text.\n\\end{questions}",
+      "\\begin{questions}\nIntro.\n\\question Text.\n\\end{questions}",
+    ]) {
+      const source = exam(body);
+      expect(lists(projectLatexVisualDocument(source).content)).toEqual([]);
+      expectUnchanged(source);
+    }
+  });
+});

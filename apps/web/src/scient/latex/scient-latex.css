@@ -841,7 +841,7 @@
     transparent
   );
   display: flow-root;
-  counter-reset: scient-section;
+  counter-reset: scient-section scient-latex-question;
   width: var(--scient-latex-paper-width, 100%);
   margin-inline: auto;
   min-height: var(--scient-latex-document-height, var(--scient-latex-paper-height, 1056px));
@@ -1013,7 +1013,7 @@ tr[data-latex-longtable-band] {
     [data-document-class="scrreprt"]
   )
   .scient-latex-visual-document {
-  counter-reset: scient-chapter scient-section;
+  counter-reset: scient-chapter scient-section scient-latex-question;
 }
 .scient-latex-visual-paper:is([data-document-class="book"], [data-document-class="report"])
   .scient-latex-visual-document
@@ -1129,6 +1129,84 @@ tr[data-latex-longtable-band] {
 }
 .scient-latex-visual-document :is(ul, ol) > li[data-latex-item-label]::marker {
   content: attr(data-latex-item-label) " ";
+}
+/* The exam class's lists. Questions are numbered across the document, as the class does:
+   the counter starts with the document's other counters. */
+.scient-latex-visual-document ol[data-latex-exam-list="questions"] > li {
+  counter-increment: scient-latex-question;
+}
+.scient-latex-visual-document ol[data-latex-exam-list] > li::marker {
+  content: "";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="decimal"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, decimal)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-list="questions"][data-latex-exam-label]
+  > li::marker {
+  content: var(--scient-latex-list-prefix) counter(scient-latex-question, decimal)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="lower-alpha"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-alpha)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="upper-alpha"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, upper-alpha)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="lower-roman"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-roman)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="upper-roman"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, upper-roman)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="lower-greek"] > li::marker {
+  content: var(--scient-latex-list-prefix) counter(list-item, lower-greek)
+    var(--scient-latex-list-suffix) " ";
+}
+.scient-latex-visual-document ol[data-latex-exam-label="checkbox"] > li::marker {
+  content: "\25EF  ";
+}
+/* Choices printed in one paragraph run on, each label before its text. */
+.scient-latex-visual-document
+  ol:is([data-latex-exam-list="oneparchoices"], [data-latex-exam-list="oneparcheckboxes"]) {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.5em;
+  list-style-position: inside;
+  padding-inline-start: 0;
+}
+.scient-latex-visual-document
+  ol:is([data-latex-exam-list="oneparchoices"], [data-latex-exam-list="oneparcheckboxes"])
+  > li {
+  margin-top: 0;
+}
+.scient-latex-visual-document
+  ol:is([data-latex-exam-list="oneparchoices"], [data-latex-exam-list="oneparcheckboxes"])
+  > li
+  > p:first-child {
+  display: inline;
+}
+/* Points as the class prints them, at the start of the item's first line. */
+.scient-latex-visual-document li[data-latex-exam-points] > p:first-child::before {
+  content: var(--scient-latex-exam-points) " ";
+}
+/* The correct choice, kept in the source as \CorrectChoice. */
+.scient-latex-visual-document li[data-latex-exam-correct]::marker {
+  color: var(--success, #2f855a);
+}
+/* With answers printed, the class sets the correct choice in bold and ticks its checkbox. */
+.scient-latex-visual-document ol[data-latex-exam-answers] > li[data-latex-exam-correct] {
+  font-weight: bold;
+}
+.scient-latex-visual-document
+  ol[data-latex-exam-answers][data-latex-exam-label="checkbox"]
+  > li[data-latex-exam-correct]::marker {
+  content: "\221A  ";
 }
 .scient-latex-visual-document li p {
   margin: 0;

@@ -104,6 +104,15 @@ import {
 } from "./latexFrontMatter";
 import { latexEnvironmentDeclarations } from "./latexEnvironmentDeclarations";
 import {
+  latexExamCommandSignature,
+  latexExamItemCommand,
+  latexExamItemMovesPlainly,
+  latexExamItemOpening,
+  latexExamListOpening,
+  latexExamSetup,
+  type LatexExamItem,
+} from "./latexExamLists";
+import {
   isLatexSlideLayout,
   isProtectedLatexBeamerNode,
   LATEX_BEAMER_ATOM,
@@ -292,6 +301,7 @@ interface LatexVisualSetup {
   readonly environmentDefinitions: ReturnType<typeof latexEnvironmentContainerDefinitions>;
   readonly beamer: ReturnType<typeof latexBeamerSetup>;
   readonly letter: LatexLetterSetup | null;
+  readonly exam: ReturnType<typeof latexExamSetup>;
   /** Names defined in the body that Visual never expands; set only while projecting. */
   readonly opaque?: LatexOpaqueNames;
 }
@@ -358,6 +368,7 @@ function visualSetup(source: string): LatexVisualSetup {
     environmentDefinitions: latexEnvironmentContainerDefinitions(input),
     beamer: latexBeamerSetup(input),
     letter: latexLetterSetup(input),
+    exam: latexExamSetup(input),
   };
   if (key !== undefined && key.length <= 131072) {
     visualSetups.set(input, { preamble: input, characters: key.length, setup });
@@ -1576,7 +1587,10 @@ function sourcePieceArguments(name: string, setup: LatexVisualSetup): string | n
       ? "m".repeat(definition.args)
       : null;
   }
-  return opaque.has(name) ? null : latexCommandSignature(name, signaturePackages(setup));
+  return opaque.has(name)
+    ? null
+    : (latexCommandSignature(name, signaturePackages(setup)) ??
+        latexExamCommandSignature(name, setup.exam));
 }
 
 const classPackages = new WeakMap<object, ReadonlySet<string>>();
@@ -1921,6 +1935,16 @@ interface LatexListSource {
   readonly items: readonly LatexListItemSource[];
 }
 
+/** The empty first line of an exam item that opens with a formula or a box: it writes nothing. */
+const EXAM_ITEM_LEAD: LatexVisualSourceBlock = {
+  id: "exam-item-lead",
+  from: 0,
+  to: 0,
+  node: { type: "paragraph" },
+  source: "",
+  editable: true,
+};
+
 function parseList(
   source: string,
   depth: number,
@@ -1928,10 +1952,12 @@ function parseList(
   sourceRanges?: { from: number; to: number }[],
 ): JSONContent | null {
   if (depth > 32) return null;
-  const opening = /^\\begin\{(itemize|enumerate)\}/u.exec(source);
-  if (!opening) return null;
-  const environment = opening[1]!;
-  const optionRange = optionalArgumentRange(source, opening[0].length);
+  // The exam class's questions, parts and choices are ordered lists with their own items.
+  const exam = latexExamListOpening(source, setup.exam);
+  const opening = exam ? null : /^\\begin\{(itemize|enumerate)\}/u.exec(source);
+  if (!opening && !exam) return null;
+  const environment = exam?.kind ?? opening![1]!;
+  const optionRange = exam ? null : optionalArgumentRange(source, opening![0].length);
   const options = parseLatexListOptions(optionRange?.source ?? "");
   if (
     !options ||
@@ -1942,12 +1968,17 @@ function parseList(
         options.start !== 1)
   )
     return null;
-  const bodyFrom = optionRange?.end ?? opening[0].length;
+  const bodyFrom = optionRange?.end ?? exam?.length ?? opening![0].length;
   const closing = `\\end{${environment}}`;
   const close = source.lastIndexOf(closing);
   if (close < bodyFrom || source.slice(close + closing.length).trim() !== "") return null;
   const body = source.slice(bodyFrom, close);
-  const matches: { index: number; length: number; label: string | null }[] = [];
+  const matches: {
+    index: number;
+    length: number;
+    label: string | null;
+    exam?: LatexExamItem | null;
+  }[] = [];
   for (let cursor = 0; cursor < body.length; cursor++) {
     if (body[cursor] === "%") {
       // Comments stay with the item they follow; a commented \item is not an item.
@@ -1962,6 +1993,13 @@ function parseList(
       const close = matchingEnvironmentEnd(body, cursor);
       if (close === null) return null;
       cursor = close - 1;
+    } else if (exam && body[cursor] === "\\") {
+      const item = latexExamItemOpening(body.slice(cursor), exam.kind, setup.exam!);
+      if (item === "refused") return null;
+      if (item) {
+        matches.push({ index: cursor, length: item.length, label: null, exam: item.item });
+        cursor += item.length - 1;
+      } else cursor++;
     } else if (body[cursor] === "\\") {
       const item = latexItemOpeningEnd(body.slice(cursor));
       if (item !== null) {
@@ -1996,19 +2034,28 @@ function parseList(
     const item = body.slice(trimFrom, trimTo);
     sourceRanges?.push({ from: bodyFrom + trimFrom, to: bodyFrom + trimTo });
     const projected = projectLatexVisualDocument(item, depth + 1, setup);
-    if (projected.rawBlocks > 0 || projected.blocks[0]?.node.type !== "paragraph") return null;
+    // An exam item keeps what Visual cannot draw locked in place, not its whole list raw. One
+    // that opens with a formula or a box gets an empty first line, which writes nothing.
+    const lead = !!exam && projected.blocks[0]?.node.type !== "paragraph";
+    if (
+      (projected.rawBlocks > 0 && !exam) ||
+      (!lead && projected.blocks[0]?.node.type !== "paragraph")
+    )
+      return null;
     const range: LatexListItemSource = {
       from: bodyFrom + matches[index]!.index,
       to: bodyFrom + end,
       bodyFrom: bodyFrom + trimFrom,
       bodyTo: bodyFrom + trimTo,
-      blocks: projected.blocks,
+      blocks: lead ? [EXAM_ITEM_LEAD, ...projected.blocks] : projected.blocks,
     };
     itemRanges.push(range);
     const label = matches[index]!.label;
+    const examItem = matches[index]!.exam;
     items.push({
       type: "listItem",
       attrs: {
+        ...(examItem ? { latexExamItem: examItem } : {}),
         sourceMeta: {
           from: range.from,
           // The item's authored bytes (marker, body, comments, line end) travel
@@ -2017,7 +2064,7 @@ function parseList(
           ...(label === null ? {} : { itemLabel: latexItemLabelText(label), itemSource: label }),
         },
       },
-      content: projected.content.content ?? [],
+      content: [...(lead ? [EXAM_ITEM_LEAD.node] : []), ...(projected.content.content ?? [])],
     });
   }
   return {
@@ -2034,6 +2081,7 @@ function parseList(
       ...(options.start !== 1 ? { start: options.start } : {}),
       ...(optionRange ? { latexListOptions: optionRange.source } : {}),
       ...(withoutVisualComments(lead).trim() ? { latexListLead: lead } : {}),
+      ...(exam ? { latexExamList: setup.exam!.lists[exam.kind] } : {}),
     },
     content: items,
   };
@@ -9512,8 +9560,9 @@ export function serializeLatexVisualBlock(node: JSONContent): string | null {
     }
     const items = (node.content ?? []).map((item) => {
       const children = (item.content ?? []).map(serializeLatexVisualBlock);
-      if (children.some((child) => child === null)) return null;
-      return `${authoredItemPrefix(item)}${children.join("\n\n")}`;
+      const prefix = authoredItemPrefix(item, environment);
+      if (prefix === null || children.some((child) => child === null)) return null;
+      return `${prefix}${children.join("\n\n")}`;
     });
     if (items.some((item) => item === null)) return null;
     const start = Number(node.attrs?.start ?? 1);
@@ -10803,9 +10852,14 @@ export function latexAuthoredHeadingSource(node: JSONContent): string | null {
   );
 }
 
-/** `\item ` or, for an item with its own marker, `\item[marker] ` from its authored bytes. */
-function authoredItemPrefix(item: JSONContent): string {
+/**
+ * `\item ` or, for an item with its own marker, `\item[marker] ` from its authored bytes. An
+ * exam list's new item gets its own command (`\question `); a marker has no place there.
+ */
+function authoredItemPrefix(item: JSONContent, environment: string): string | null {
   const marker = item.attrs?.sourceMeta?.itemSource;
+  const exam = latexExamItemCommand(environment);
+  if (exam) return typeof marker === "string" ? null : `${exam} `;
   return typeof marker === "string" ? `\\item[${marker}] ` : "\\item ";
 }
 
@@ -10819,7 +10873,21 @@ function serializeLosslessList(
     | LatexListSource
     | undefined;
   if (!meta?.items || typeof meta.raw !== "string") return null;
-  const environment = node.type === "bulletList" ? "itemize" : "enumerate";
+  // An exam list keeps its environment; it has no numbering options to change.
+  const exam = latexExamItemCommand(meta.environment) !== null;
+  if (
+    exam &&
+    (node.type !== "orderedList" ||
+      node.attrs?.latexListOptions ||
+      node.attrs?.resume === true ||
+      Number(node.attrs?.start ?? 1) !== 1)
+  )
+    return null;
+  const environment = exam
+    ? meta.environment
+    : node.type === "bulletList"
+      ? "itemize"
+      : "enumerate";
   const start = Number(node.attrs?.start ?? 1);
   if (!Number.isSafeInteger(start) || start < 1) return null;
   const options =
@@ -10893,8 +10961,11 @@ function serializeLosslessList(
     // An item moved in from another list keeps its own marker; a copy of a
     // marked item (a split) cannot tell which part keeps it.
     if (copied && typeof item.attrs?.sourceMeta?.itemSource === "string") return null;
+    // An exam item's points, title or correct choice cannot be written as another item.
+    if (!range && !copied && typeof authored === "string" && !latexExamItemMovesPlainly(authored))
+      return null;
     // An unchanged item moved in whole keeps its authored bytes.
-    if (!range && !copied && typeof authored === "string") {
+    if (!exam && !range && !copied && typeof authored === "string") {
       const raw = `\\begin{itemize}${eol}${authored}\\end{itemize}`;
       const read = parseList(raw, 0, visualSetup(raw))?.content;
       if (
@@ -10910,11 +10981,11 @@ function serializeLosslessList(
       const owner = meta.items.find(
         (candidate) => candidate.from === item.attrs?.sourceMeta?.from,
       )!;
-      values.push(
-        (range ? meta.raw.slice(range.from, range.bodyFrom) : "\\item ") +
-          split +
-          meta.raw.slice(owner.bodyTo, owner.to),
-      );
+      const opening = range
+        ? meta.raw.slice(range.from, range.bodyFrom)
+        : authoredItemPrefix({}, meta.environment);
+      if (opening === null) return null;
+      values.push(opening + split + meta.raw.slice(owner.bodyTo, owner.to));
       continue;
     }
     const children: string[] = [];
@@ -10937,15 +11008,22 @@ function serializeLosslessList(
       if (block) usedChildren.add(before);
       bound.push(block ? before : -1);
       const display = block ? patchedDisplayMathBody(block, child) : undefined;
+      const unchanged =
+        block && latexVisualNodeSignature(block.node) === latexVisualNodeSignature(child);
+      // Text typed on an exam item's empty first line goes on a line of its own.
+      const lead =
+        block?.id === EXAM_ITEM_LEAD.id && !unchanged ? serializeLatexVisualBlock(child) : null;
       const value =
-        block && latexVisualNodeSignature(block.node) === latexVisualNodeSignature(child)
-          ? block.source
-          : display !== undefined
-            ? display
-            : block && ["bulletList", "orderedList"].includes(child.type ?? "")
-              ? serializeLosslessList(child, block.node)
-              : (joinedListParagraphSource(authoredParagraphs, child, claimedUnits) ??
-                (block ? patchedChildBlock(block, child) : serializeLatexVisualBlock(child)));
+        lead !== null
+          ? `${lead}${eol}`
+          : unchanged
+            ? block.source
+            : display !== undefined
+              ? display
+              : block && ["bulletList", "orderedList"].includes(child.type ?? "")
+                ? serializeLosslessList(child, block.node)
+                : (joinedListParagraphSource(authoredParagraphs, child, claimedUnits) ??
+                  (block ? patchedChildBlock(block, child) : serializeLatexVisualBlock(child)));
       if (value === null) return null;
       const previousBlock = range?.blocks[before - 1];
       const gap =
@@ -10956,7 +11034,10 @@ function serializeLosslessList(
             : "";
       children.push(gap + value);
     }
-    const prefix = range ? meta.raw.slice(range.from, range.bodyFrom) : authoredItemPrefix(item);
+    const prefix = range
+      ? meta.raw.slice(range.from, range.bodyFrom)
+      : authoredItemPrefix(item, meta.environment);
+    if (prefix === null) return null;
     const suffix = range ? meta.raw.slice(range.bodyTo, range.to) : eol;
     // A comment before the item's first child or after its last stays there
     // while that child does; otherwise nothing shows where it belongs.

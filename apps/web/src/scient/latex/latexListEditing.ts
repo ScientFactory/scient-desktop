@@ -6,6 +6,8 @@ import { projectLatexVisualDocument, serializeLatexVisualBlock } from "./latexVi
 export type LatexListType = "bulletList" | "orderedList" | "description";
 
 function listType(node: ProseMirrorNode): LatexListType | null {
+  // An exam list of questions, parts or choices is not converted to another kind of list.
+  if (node.attrs.latexExamList) return null;
   if (node.type.name === "bulletList" || node.type.name === "orderedList") return node.type.name;
   return node.type.name === "latexRichPreview" && node.attrs.kind === "description"
     ? "description"

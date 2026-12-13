@@ -32,6 +32,33 @@ const PACKAGE_LIMIT = 64;
 const LOADS =
   /\\(usepackage|RequirePackage|documentclass|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^{}]*)\}/gu;
 
+// How a class built on exam prints points, labels and answers; some take no argument.
+const EXAM_SETTINGS = [
+  "printanswers",
+  "noprintanswers",
+  "pointname",
+  "bonuspointname",
+  "pointpoints",
+  "bonuspointpoints",
+  "pointformat",
+  "bonuspointformat",
+  "bracketedpoints",
+  "boxedpoints",
+  "pointsinmargin",
+  "pointsinleftmargin",
+  "pointsinrightmargin",
+  "pointsdroppedatright",
+  "marksnotpoints",
+  "qformat",
+  "bonusqformat",
+  "checkboxchar",
+  "CorrectChoiceEmphasis",
+];
+
+/** The exam class's label macros, read when they print a counter between literal text. */
+const EXAM_LABEL =
+  /^\\(?:re)?newcommand\*?\s*\{?\s*\\(?:questionlabel|partlabel|subpartlabel|subsubpartlabel|choicelabel|the(?:question|partno|subpart|subsubpart|choice))\s*\}?\s*\{(?:[^\\{}#%$&_^~]*\\the[a-z]+[^\\{}#%$&_^~]*|\\(?:arabic|alph|Alph|roman|Roman)\s*\{[a-z]+\})\}$/u;
+
 // What a package can tell Visual: statements, their styles, new commands and literal names.
 const PACKAGE_DECLARATIONS = new Set([
   "newtheorem",
@@ -50,6 +77,7 @@ const PACKAGE_DECLARATIONS = new Set([
   "usepackage",
   "RequirePackage",
   "LoadClass",
+  ...EXAM_SETTINGS,
 ]);
 
 /** The end of a balanced group opening at `from`, or null. */
@@ -145,6 +173,7 @@ function readableDeclaration(name: string, command: string, statement: string): 
       ))
   )
     return false;
+  if (EXAM_LABEL.test(statement)) return true;
   if (["renewcommand", "def"].includes(name)) {
     // Only a literal name such as `\lemmaname`; a package's redefinition of anything else
     // would change what Visual shows for every document using it.
@@ -237,7 +266,9 @@ export function readablePackageDeclarations(text: string): string {
     }
     tokens.lastIndex = Math.max(tokens.lastIndex, end);
     const statement = clean.slice(token.index, end);
-    const certain = depth === 0 && conditional === 0 && groups > 0;
+    // An exam setting such as `\printanswers` takes no argument.
+    const certain =
+      depth === 0 && conditional === 0 && (groups > 0 || EXAM_SETTINGS.includes(name));
     if (
       certain &&
       PACKAGE_DECLARATIONS.has(name) &&
