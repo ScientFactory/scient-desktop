@@ -907,3 +907,72 @@ describe("repeating a longtable header", () => {
     );
   });
 });
+
+describe("a caption beside a scaled grid", () => {
+  const box = r`\resizebox{\linewidth}{!}{\begin{tabular}{ll}A&B\\\end{tabular}}`;
+  const graphicx = "\\usepackage{graphicx}";
+  it("moves the caption below the whole box", () => {
+    const source = document(`\\begin{table}\\caption{Cap}${box}\\end{table}`, graphicx);
+    expect(control(source, { kind: "caption-position", position: "below" })).toBe(
+      document(`\\begin{table}${box}\n\\caption{Cap}\n\\end{table}`, graphicx),
+    );
+  });
+
+  it("moves the caption above the whole box with its label", () => {
+    const source = document(`\\begin{table}${box}\\caption{Cap}\\label{t}\\end{table}`, graphicx);
+    expect(control(source, { kind: "caption-position", position: "above" })).toBe(
+      document(`\\begin{table}\n\\caption{Cap}\\label{t}\n${box}\\end{table}`, graphicx),
+    );
+  });
+
+  it("adds a new caption before the whole box", () => {
+    const source = document(`\\begin{table}${box}\\end{table}`, graphicx);
+    expect(
+      edit(source, (table) => {
+        table.attrs!.caption = "New";
+      }),
+    ).toBe(document(`\\begin{table}\n\\caption{New}\n${box}\\end{table}`, graphicx));
+  });
+
+  it("moves a caption around a sized group and a box environment", () => {
+    const grouped = `{\\small\\begin{tabular}{ll}A&B\\\\\\end{tabular}}`;
+    const source = document(`\\begin{table}\\caption{Cap}${grouped}\\end{table}`);
+    expect(control(source, { kind: "caption-position", position: "below" })).toBe(
+      document(`\\begin{table}${grouped}\n\\caption{Cap}\n\\end{table}`),
+    );
+    const adjust = `\\begin{adjustbox}{max width=\\linewidth}\\begin{tabular}{ll}A&B\\\\\\end{tabular}\\end{adjustbox}`;
+    const boxed = document(
+      `\\begin{table}\\caption{Cap}${adjust}\\end{table}`,
+      "\\usepackage{adjustbox}",
+    );
+    expect(control(boxed, { kind: "caption-position", position: "below" })).toBe(
+      document(`\\begin{table}${adjust}\n\\caption{Cap}\n\\end{table}`, "\\usepackage{adjustbox}"),
+    );
+  });
+});
+
+describe("two grids in one wrapper", () => {
+  it.each(["table", "center"])("keeps two tabulars in one %s out of a single grid", (wrapper) => {
+    const source = document(
+      `\\begin{${wrapper}}\\begin{tabular}{ll}A&B\\\\\\end{tabular}\\begin{tabular}{ll}C&D\\\\\\end{tabular}\\end{${wrapper}}`,
+    );
+    const projection = projectLatexVisualDocument(source);
+    for (const table of nodes(projection.content).filter((node) => node.attrs?.kind === "table"))
+      expect(String(table.attrs?.rows)).not.toContain("end{tabular}");
+    expect(
+      edit(source, (doc) => {
+        if (doc.attrs?.rows) doc.attrs.rows[0][0] = "X";
+      }) ?? source,
+    ).not.toContain("end{tabular}X");
+  });
+
+  it("keeps a nested tabular inside a real cell", () => {
+    const source = document(
+      r`\begin{tabular}{ll}\begin{tabular}{@{}c@{}}a\\b\end{tabular}&B\\C&D\\\end{tabular}`,
+    );
+    expect(open(source).table.attrs?.rows).toEqual([
+      [r`\begin{tabular}{@{}c@{}}a\\b\end{tabular}`, "B"],
+      ["C", "D"],
+    ]);
+  });
+});

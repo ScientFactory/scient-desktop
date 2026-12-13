@@ -1,6 +1,7 @@
 import {
   latexSourceArgument as arg,
   latexSourceCommands,
+  maskLatexSource,
   patchLatexSource,
   type LatexSourceRange,
 } from "./latexSourceSyntax";
@@ -354,6 +355,114 @@ export function latexTableWrapper(outside: string): { notes: LatexTableNote[] } 
   return { notes };
 }
 
+/**
+ * The `\\end{name}` that closes the environment opened at `from`, counting
+ * nested environments of the same name; comments and literal code never count.
+ */
+function environmentEnd(source: string, from: number, name: string): LatexSourceRange | null {
+  const masked = maskLatexSource(source, { literals: true });
+  const escaped = name.replace(/[*]/gu, "\\*");
+  const pattern = new RegExp(String.raw`\\(begin|end)\s*\{${escaped}\}`, "gu");
+  pattern.lastIndex = from;
+  let depth = 0;
+  for (let match = pattern.exec(masked); match; match = pattern.exec(masked)) {
+    depth += match[1] === "begin" ? 1 : -1;
+    if (depth === 0) return { from: match.index, to: match.index + match[0].length };
+  }
+  return null;
+}
+
+interface Enclosure {
+  /** Where the enclosing element starts: its owning command, `\\begin`, or the brace. */
+  from: number;
+  open: number;
+  kind: "group" | "env";
+  name: string;
+}
+
+/** The brace groups and environments that contain `at`, outermost first. */
+function enclosures(source: string, at: number): Enclosure[] | null {
+  const masked = maskLatexSource(source, { literals: true });
+  const stack: Enclosure[] = [];
+  // The start of the command whose arguments are being read, if any.
+  let owner: number | null = null;
+  for (let index = 0; index < at; index++) {
+    const ch = masked[index]!;
+    if (/\s/u.test(ch)) continue;
+    if (ch === "\\") {
+      const env = /^\\(begin|end)\s*\{([^{}]*)\}/u.exec(masked.slice(index, index + 80));
+      if (env) {
+        if (env[1] === "begin")
+          stack.push({ from: index, open: index, kind: "env", name: env[2]! });
+        else {
+          const top = stack.pop();
+          if (top?.kind !== "env" || top.name !== env[2]) return null;
+        }
+        owner = null;
+        index += env[0].length - 1;
+        continue;
+      }
+      const word = /^\\(?:[A-Za-z@]+\*?|[^])/u.exec(masked.slice(index, index + 64))![0];
+      owner = /^\\[A-Za-z@]/u.test(word) ? index : null;
+      index += word.length - 1;
+    } else if (ch === "[" && owner !== null) {
+      const option = arg(masked, index, "[", "]");
+      if (option && option.end <= at) index = option.end - 1;
+      else owner = null;
+    } else if (ch === "{") {
+      stack.push({ from: owner ?? index, open: index, kind: "group", name: "" });
+      owner = null;
+    } else if (ch === "}") {
+      const top = stack.pop();
+      if (top?.kind !== "group") return null;
+      // A following argument belongs to the same command.
+      owner = top.from !== top.open ? top.from : null;
+    } else owner = null;
+  }
+  return stack;
+}
+
+const FLOAT_ENVIRONMENTS = new Set([
+  "table",
+  "table*",
+  "sidewaystable",
+  "sidewaystable*",
+  "wraptable",
+]);
+
+/**
+ * Where a caption goes before or after the table at the caption's own level:
+ * outside any box or group that holds the grid, inside the float. Null when
+ * that level cannot be found.
+ */
+export function latexTableCaptionSlot(
+  source: string,
+  grid: { openingFrom: number; endingTo: number },
+  captionAt: number | null,
+): { before: number; after: number } | null {
+  const around = enclosures(source, grid.openingFrom);
+  if (!around) return null;
+  let level = 0;
+  if (captionAt === null) {
+    level =
+      around.findLastIndex((entry) => entry.kind === "env" && FLOAT_ENVIRONMENTS.has(entry.name)) +
+      1;
+    if (level === 0) return null;
+  } else {
+    const caption = enclosures(source, captionAt);
+    if (!caption) return null;
+    while (level < caption.length && caption[level]!.open === around[level]?.open) level++;
+    if (level !== caption.length) return null;
+  }
+  const child = around[level];
+  if (!child) return { before: grid.openingFrom, after: grid.endingTo };
+  const end =
+    child.kind === "group"
+      ? arg(source, child.open)?.end
+      : environmentEnd(source, child.open, child.name)?.to;
+  return end === undefined ? null : { before: child.from, after: end };
+}
+
 /** Grid environments: whether each takes a width before its column spec. */
 const GRID_ENVIRONMENTS = new Map([
   ["tabular", false],
@@ -388,7 +497,8 @@ export function latexTableSourceShape(source: string) {
       option();
     }
     const spec = arg(source, at);
-    const end = source.lastIndexOf(`\\end{${env.value}}`);
+    // The matching end, not the last one: a second grid beside this one is not its body.
+    const end = environmentEnd(source, command.from, env.value)?.from ?? -1;
     if (!spec || end < spec.end || latexTableHasUnclosedLiteral(source.slice(spec.end, end)))
       return null;
     const columns = latexTableColumns(spec.value);
@@ -894,7 +1004,10 @@ export function editLatexTable(
     let to = title.end;
     const labelCommand = /^\s*\\label/u.exec(source.slice(to));
     if (labelCommand) to = arg(source, to + labelCommand[0].length)?.end ?? to;
-    const at = action.position === "above" ? shape.openingFrom : shape.endingTo;
+    // Outside any box or group holding the grid: a caption cannot sit in a box.
+    const slot = latexTableCaptionSlot(source, shape, caption.from);
+    if (!slot) return fail("This caption needs a Source edit.");
+    const at = action.position === "above" ? slot.before : slot.after;
     const eol = source.includes("\r\n") ? "\r\n" : "\n";
     const next = patchLatexSource(source, [
       { from: caption.from, to, value: "" },

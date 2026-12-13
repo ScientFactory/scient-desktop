@@ -34,6 +34,7 @@ import {
   latexTableRowPrefix,
   latexTableRowTerminator,
   latexTableSplit,
+  latexTableCaptionSlot,
   latexTableHasLiteral,
   latexTableHasUnclosedLiteral,
   latexTableSourceShape,
@@ -3705,7 +3706,8 @@ function parseTablePreview(
             endingFrom: body.endingFrom,
             endingTo: body.endingTo,
             hasFloat,
-            outerInsertAt: body.openingFrom,
+            // A new caption goes outside any box around the grid, or nowhere.
+            outerInsertAt: latexTableCaptionSlot(source, body, null)?.before ?? null,
             labelRange: labelCell
               ? { from: labelCell.from, to: labelCell.to, original: labelCell.display }
               : null,
