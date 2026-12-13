@@ -40,7 +40,6 @@ export function latexExamNested(masked: string): (index: number) => boolean {
 function nestedRanges(masked: string): Array<readonly [number, number]> {
   const ranges: Array<readonly [number, number]> = [];
   const tokens = /\\([A-Za-z@]+|[^])|[{}]/gu;
-  const conditionals = new Set<string>();
   let depth = 0;
   let opened = 0;
   let token: RegExpExecArray | null;
@@ -51,13 +50,10 @@ function nestedRanges(masked: string): Array<readonly [number, number]> {
     if (token[0] === "{" || ["begin", "begingroup", "bgroup"].includes(name)) change = 1;
     else if (token[0] === "}" || ["end", "endgroup", "egroup", "fi"].includes(name)) change = -1;
     else if (name === "newif") {
-      const declared = /^\s*\\([A-Za-z@]+)/u.exec(masked.slice(after, after + 256));
-      if (declared) {
-        conditionals.add(declared[1]!);
-        tokens.lastIndex = after + declared[0].length;
-      }
-    } else if (latexOpensConditional(name, masked.slice(after, after + 64), conditionals))
-      change = 1;
+      // The name `\newif` declares is not a conditional opening where it stands.
+      const declared = /^\s*\\[A-Za-z@]+/u.exec(masked.slice(after, after + 256));
+      if (declared) tokens.lastIndex = after + declared[0].length;
+    } else if (latexOpensConditional(name)) change = 1;
     // `\begin{name}`'s own braces are read as a pair and change nothing.
     if (change > 0 && depth++ === 0) opened = token.index;
     if (change < 0 && depth > 0 && --depth === 0) ranges.push([opened, after]);
