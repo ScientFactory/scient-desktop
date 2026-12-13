@@ -1099,7 +1099,9 @@ rest projects on its own. An empty group `{}` ending a command name belongs to
 the switch. A command with an optional argument (and `\linenumbers`'s star) reads its
 next token as `\@ifnextchar` does, with `latexSpacesEnd`; an option it cannot bound leaves
 the run unknown. When typed text right after a switch would become that star or option,
-the planner writes `{}` at the switch's end so the text stays prose; any other change to
+the planner writes `{}` at the switch's end so the text stays prose, and the switch and
+paragraph are then read again together (never the single-block update), so the gap and
+comment lines between them stay out of the paragraph's range; any other change to
 where the switch ends is refused. `\vskip`/`\hskip` glue is read whole, `plus` and `minus` parts
 included, across comments and one line break and in either case; a keyword TeX would keep
 reading leaves the block as source. An edit to the block after a switch is

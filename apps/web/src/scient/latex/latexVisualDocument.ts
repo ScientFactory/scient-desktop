@@ -13843,6 +13843,9 @@ function planLatexVisualDocumentChange(
   // after \vskip 1pt. The switch must still end where it did.
   const switchBefore = previous[prefix - 1];
   const switchEnd = switchBefore && latexBlockSwitchEnd(source.slice(switchBefore.from));
+  // With the delimiter written, the switch and the paragraph are read again together, so
+  // each keeps its own bytes: the gap and comment lines stay out of the paragraph's range.
+  let delimited = false;
   if (
     switchBefore &&
     isLatexBlockSwitch(switchBefore.node) &&
@@ -13852,11 +13855,12 @@ function planLatexVisualDocumentChange(
     // \linenumbers) stays prose behind {}, which ends the command; anything else is refused.
     const at = switchEnd === null || switchEnd === undefined ? -1 : switchBefore.from + switchEnd;
     if (at < 0 || at > from) return null;
-    const delimited = `${source.slice(0, at)}{}${source.slice(at, from)}${replacement}${source.slice(to)}`;
-    if (latexBlockSwitchEnd(delimited.slice(switchBefore.from)) !== switchEnd! + 2) return null;
+    const written = `${source.slice(0, at)}{}${source.slice(at, from)}${replacement}${source.slice(to)}`;
+    if (latexBlockSwitchEnd(written.slice(switchBefore.from)) !== switchEnd! + 2) return null;
     replacement = `{}${source.slice(at, from)}${replacement}`;
     from = at;
-    changedSource = delimited;
+    changedSource = written;
+    delimited = true;
   }
   let rootEdit: LatexSourceEdit["root"];
   const previousNodes = oldChanged.map((block) => block.node);
@@ -14035,6 +14039,7 @@ function planLatexVisualDocumentChange(
   // block; keep the original source and mappings for all unaffected blocks.
   if (
     localSetup !== null &&
+    !delimited &&
     oldChanged.length === 1 &&
     newChanged.length === 1 &&
     // A block of another kind can join its neighbours: the window check below reads them.

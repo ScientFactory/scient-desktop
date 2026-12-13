@@ -421,6 +421,39 @@ describe("commands that print nothing", () => {
     }
   });
 
+  it("keeps the gap and comment lines after \\linenumbers{} through the next edits", () => {
+    // The re-check's probes: after the first save, typing 9 or a Backspace removed the space,
+    // and joined a % note line to the command; the edit is chained on the returned projection.
+    for (const [body, first, saved] of [
+      ["\\linenumbers Hello", "\\linenumbers{} [Hello", "\\linenumbers{} "],
+      [
+        "\\linenumbers\n% note\nHello",
+        "\\linenumbers{}\n% note\n[Hello",
+        "\\linenumbers{}\n% note\n",
+      ],
+    ] as const) {
+      const source = document(body);
+      const opened = projectLatexVisualDocument(source);
+      const typed = applyLatexVisualDocumentChange(
+        source,
+        opened,
+        editText(opened.content, "Hello", "[Hello"),
+      )!;
+      expect(typed.source).toBe(document(first));
+      for (const [next, written] of [
+        ["[9Hello", "[9Hello"],
+        ["Hello", "Hello"],
+      ] as const) {
+        const again = applyLatexVisualDocumentChange(
+          typed.source,
+          typed.projection,
+          editText(typed.projection.content, "[Hello", next),
+        );
+        expect(again?.source, `${body} ${next}`).toBe(document(saved + written));
+      }
+    }
+  });
+
   it("reads \\cleardoublepage as a page break", () => {
     const kinds = projectLatexVisualDocument(
       document("Text.\n\n\\cleardoublepage\n\nAfter."),
