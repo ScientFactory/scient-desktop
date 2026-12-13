@@ -366,6 +366,10 @@ describe("preamble definitions in a scope", () => {
       String.raw`\iffalse\renewcommand{\mbox}[2]{#1#2}\fi`,
       String.raw`\begingroup\renewcommand{\mbox}[2]{#1#2}\endgroup`,
       String.raw`\bgroup\renewcommand{\mbox}[2]{#1#2}\egroup`,
+      String.raw`\newenvironment{local}{}{}
+\begin{local}
+\renewcommand{\mbox}[2]{#1#2}
+\end{local}`,
     ]) {
       const source = document(String.raw`A \mbox{X}{Keep} B.`, `${preamble}\n`);
       expect(types(source), preamble).toEqual(["latexRawBlock"]);

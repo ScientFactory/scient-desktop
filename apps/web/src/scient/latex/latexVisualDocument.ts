@@ -1446,7 +1446,8 @@ const UNIT_ARGUMENT_COMMANDS = new Set(
 
 /**
  * Reads comment-masked source in order and tells, for increasing offsets, whether a
- * definition there is at the top level: outside braces, groups and conditionals.
+ * definition there is at the top level: outside braces, groups, environments and
+ * conditionals.
  */
 function latexTopLevelReader(masked: string): (offset: number) => boolean {
   let at = 0;
@@ -1465,8 +1466,9 @@ function latexTopLevelReader(masked: string): (offset: number) => boolean {
           at++;
           continue;
         }
-        if (word === "begingroup" || word === "bgroup") groups++;
-        else if (word === "endgroup" || word === "egroup") groups--;
+        // An environment is a group too: a definition inside it ends with it.
+        if (word === "begingroup" || word === "bgroup" || word === "begin") groups++;
+        else if (word === "endgroup" || word === "egroup" || word === "end") groups--;
         else if (word === "fi") conditionals--;
         // \newif\ifdraft and \def\ifx… name a conditional; they do not open one.
         else if (
