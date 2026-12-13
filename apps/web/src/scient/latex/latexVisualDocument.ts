@@ -6601,7 +6601,7 @@ function copiedDefinition(
  * The first run of definitions and counter changes on lines of its own in a block, and the
  * setup with its names opaque; `leaky` names, whose effect Visual cannot bound, end the
  * drawing at their first use. Names Visual reads (except presentation ones) and internal
- * `@` names other than a restored copy keep today's rule: null.
+ * `@` names the run does not save and restore keep today's rule: null.
  */
 function bodyDefinitionSpan(
   source: string,
@@ -6631,9 +6631,13 @@ function bodyDefinitionSpan(
     const leaky = new Set(setup.opaque?.leaky);
     // Copies of a command's meaning before this run: `\let\saved\x … \let\x\saved` restores `\x`.
     const saved = new Map<string, string>();
-    for (const [index, { name, definition, copies }] of run.statements.entries()) {
+    // Internal names changed by the run: each must be a save, or restored from one, by its end.
+    const internal = new Set<string>();
+    for (const { name, definition, copies } of run.statements) {
       if (name === null) continue;
       if (copies !== undefined && saved.get(copies) === name) {
+        internal.delete(name);
+        internal.delete(copies);
         const before = setup.opaque?.commands;
         if (before?.has(name)) commands.set(name, before.get(name)!);
         else commands.delete(name);
@@ -6650,12 +6654,7 @@ function bodyDefinitionSpan(
         (visualInterpretsCommand(name) && !presentation)
       )
         return null;
-      if (
-        name.includes("@") &&
-        !presentation &&
-        !run.statements.slice(index + 1).some((later) => later.copies === name)
-      )
-        return null;
+      if (name.includes("@") && !presentation) internal.add(name);
       const meaning =
         definition ?? (copies === undefined ? null : copiedDefinition(name, copies, commands));
       if (meaning && inertReplacement(meaning.body, setup, commands)) {
@@ -6666,6 +6665,7 @@ function bodyDefinitionSpan(
         leaky.add(name);
       }
     }
+    if (internal.size) return null;
     // A macro reads what its names mean when it is called: one that refers to a changed
     // name, its arguments or delimiters included, is read again.
     for (let changed = true; changed;) {

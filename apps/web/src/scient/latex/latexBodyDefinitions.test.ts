@@ -565,6 +565,19 @@ After.`),
     ).toEqual(["latexRichPreview", "latexRawBlock", "latexRawBlock"]);
   });
 
+  it("counts a copy of a changed internal command as no restore", () => {
+    expect(
+      kinds(
+        document(String.raw`\makeatletter
+\def\@startsection#1#2#3#4#5#6#7{}
+\let\backup\@startsection
+\makeatother
+
+\section{Secret}`),
+      ).at(-1),
+    ).toBe("latexRawBlock");
+  });
+
   it("keeps drawing past a copy of a command until the copy is used", () => {
     expect(
       kinds(
