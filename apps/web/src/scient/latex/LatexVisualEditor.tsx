@@ -479,6 +479,11 @@ const LatexSourceAttributes = Extension.create({
         },
       },
       {
+        types: ["heading"],
+        // A heading's authored source for copy and paste; a split part cannot claim it.
+        attributes: { latexSource: { default: null, rendered: false, keepOnSplit: false } },
+      },
+      {
         types: ["paragraph", "heading", "bulletList", "orderedList", "blockquote"],
         attributes: {
           referenceLabel: { default: null, rendered: false },

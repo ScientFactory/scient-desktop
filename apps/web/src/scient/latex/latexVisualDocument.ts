@@ -1376,7 +1376,7 @@ function parseHeading(source: string): JSONContent | null {
   const content = parseInline(source.slice(heading.title.from, heading.title.to));
   if (content === null) return null;
   const level = LATEX_HEADING_STYLES.find((style) => style.command === heading.command)!.level;
-  return {
+  const node: JSONContent = {
     type: "heading",
     attrs: {
       level,
@@ -1386,6 +1386,11 @@ function parseHeading(source: string): JSONContent | null {
     },
     content,
   };
+  // Bytes the heading model cannot hold (a short title, separators) travel
+  // with the heading through copy, cut and paste.
+  const authored = source.slice(0, heading.end);
+  if (serializeLatexVisualBlock(node) !== authored) node.attrs!.latexSource = authored;
+  return node;
 }
 
 interface LatexListItemSource {
@@ -7772,6 +7777,7 @@ function comparableNode(node: JSONContent): ComparableVisualNode {
           (node.type === "latexScientific" && (key === "raw" || key === "titleSource")) ||
           (node.type === "latexDisplayMath" && key === "numberingSource") ||
           key === "latexCommand" ||
+          (node.type === "heading" && key === "latexSource") ||
           (node.type === "latexRichPreview" &&
             (key === "raw" ||
               key === "cellRanges" ||
@@ -8858,6 +8864,21 @@ function joinedListParagraphSource(
     if (valid) return value + "}".repeat(wrappers.length);
   }
   return null;
+}
+
+/**
+ * A copied or pasted heading from its authored source (short title, label
+ * separator), patched to the heading as shown; null when that cannot be proved.
+ */
+export function latexAuthoredHeadingSource(node: JSONContent): string | null {
+  const source = node.attrs?.latexSource;
+  if (typeof source !== "string") return serializeLatexVisualBlock(node);
+  const authored = parseHeading(source);
+  if (!authored) return null;
+  return minimallyPatchedBlock(
+    { id: "", from: 0, to: source.length, node: authored, source, editable: true },
+    node,
+  );
 }
 
 /** `\item ` or, for an item with its own marker, `\item[marker] ` from its authored bytes. */
@@ -10254,6 +10275,8 @@ function planLatexVisualDocumentChange(
       }
       // Rewriting a paragraph would modernize its untouched legacy font groups.
       if (oldChanged.some((block) => modernizesLegacyFonts(block))) return null;
+      if (node.type === "heading" && typeof node.attrs?.latexSource === "string")
+        return latexAuthoredHeadingSource(node)?.replace(/\r?\n/gu, eol) ?? null;
       const rendered = serializeLatexVisualBlock(node);
       // A retained-source serializer already owns its unchanged whitespace.
       // Normalizing the whole result can alter mixed LF/CRLF table headers.

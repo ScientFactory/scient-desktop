@@ -8,6 +8,7 @@ import {
 } from "./latexVisualDocument";
 import { renameLatexLabel } from "./latexLabelAuthoring";
 import { latexDisplayWithoutComments } from "./latexFrontMatter";
+import { latexSelectionClipboard } from "./latexClipboard";
 
 // Document structure (headings, lists, notes, front and back matter) renders
 // in Visual, and an accepted edit changes only the bytes the person changed.
@@ -877,5 +878,51 @@ describe("locked note pieces", () => {
       const source = document(`A${piece} B`);
       expect(edit(source, append(" B", "X"))).toBe(document(`A${piece} BX`));
     }
+  });
+});
+
+describe("copying and pasting headings", () => {
+  /** What the editor inserts for pasted LaTeX: its blocks without source owners. */
+  const pasted = (text: string) =>
+    projectLatexVisualDocument(text).content.content!.map((node) => ({
+      ...node,
+      attrs: { ...node.attrs, sourceId: null },
+    }));
+
+  it("pastes a heading with its short title and label separator byte for byte", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const source = document("End.").replace(/\n/gu, eol);
+      const projection = projectLatexVisualDocument(source);
+      const doc = JSON.parse(JSON.stringify(projection.content)) as JSONContent;
+      doc.content!.push(...pasted("\\section[ABC]{Long}\n\\label{s}"));
+      expect(applyLatexVisualDocumentChange(source, projection, doc)?.source).toBe(
+        document("End.\n\n\\section[ABC]{Long}\n\\label{s}").replace(/\n/gu, eol),
+      );
+    }
+  });
+
+  it("copies a heading with its authored source", async () => {
+    const { Schema, Slice, Fragment } = await import("@tiptap/pm/model");
+    const schema = new Schema({
+      nodes: {
+        doc: { content: "block+" },
+        text: { group: "inline" },
+        heading: {
+          group: "block",
+          content: "inline*",
+          attrs: {
+            level: { default: 2 },
+            latexSource: { default: null },
+            referenceLabel: { default: null },
+            unnumbered: { default: false },
+          },
+        },
+      },
+    });
+    const [heading] = blocks(document("\\section[S]{Long}\n\\label{s}"));
+    const node = schema.nodeFromJSON({ ...heading, attrs: { ...heading!.attrs } });
+    expect(latexSelectionClipboard(new Slice(Fragment.from(node), 0, 0))).toBe(
+      "\\section[S]{Long}\n\\label{s}",
+    );
   });
 });

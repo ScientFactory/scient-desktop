@@ -2,6 +2,7 @@ import type { JSONContent } from "@tiptap/core";
 import type { Slice } from "@tiptap/pm/model";
 import {
   isSupportedLatexInlineCommand,
+  latexAuthoredHeadingSource,
   latexVisualMathSource,
   parseLatexVisualDisplayMath,
   parseLatexVisualMathSource,
@@ -45,6 +46,8 @@ export function latexSelectionClipboard(content: Slice): string {
       containsStructuredContent = true;
     if (node.type.name === "latexRichPreview" && node.attrs.kind === "table")
       containsStructuredContent = true;
+    if (node.type.name === "heading" && typeof node.attrs.latexSource === "string")
+      containsStructuredContent = true;
     node.descendants((child) => {
       if (child.type.name === "latexInlineMath" || child.type.name === "latexDisplayMath")
         containsStructuredContent = true;
@@ -79,7 +82,10 @@ export function latexSelectionClipboard(content: Slice): string {
       supported = false;
       return;
     }
-    const serialized = serializeLatexVisualBlock(node.toJSON());
+    const serialized =
+      node.type.name === "heading"
+        ? latexAuthoredHeadingSource(node.toJSON())
+        : serializeLatexVisualBlock(node.toJSON());
     if (serialized === null) supported = false;
     else blocks.push(serialized);
   });
