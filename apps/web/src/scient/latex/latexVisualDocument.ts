@@ -2304,13 +2304,10 @@ function commandArgumentRange(
   source: string,
   command: string,
 ): { source: string; from: number; to: number } | null {
-  const match = new RegExp(`\\\\${command}\\s*\\{`, "u").exec(source);
-  if (!match) return null;
-  const opening = match.index + match[0].lastIndexOf("{");
-  const close = closingBrace(source, opening);
-  return close === null
-    ? null
-    : { source: source.slice(opening + 1, close), from: opening + 1, to: close };
+  const full = commandFullRange(source, command);
+  return full
+    ? { source: full.argument.source, from: full.argument.from, to: full.argument.to }
+    : null;
 }
 
 interface TabularBody {
@@ -3194,11 +3191,19 @@ function optionalArgumentRange(source: string, cursor: number): OptionalArgument
   return value ? { source: value.value, from: value.from, to: value.to, end: value.end } : null;
 }
 
+/**
+ * The first `\command{…}`, or `\command[short]{…}`: a short caption keeps its
+ * bytes outside the argument range. Starred and longer names never match.
+ */
 function commandFullRange(
   source: string,
   command: string,
 ): { source: string; from: number; to: number; argument: OptionalArgumentRange } | null {
-  const match = new RegExp(`\\\\${command}\\s*\\{`, "u").exec(source);
+  const pattern = new RegExp(
+    `\\\\${command}(?![A-Za-z@*])(?:[\\t ]*\\[(?:[^[\\]{}%\\r\\n]|\\{[^{}%\\r\\n]*\\})*\\])?\\s*\\{`,
+    "u",
+  );
+  const match = pattern.exec(source);
   if (!match) return null;
   const opening = match.index + match[0].lastIndexOf("{");
   const close = closingBrace(source, opening);
@@ -5567,7 +5572,8 @@ function tableMetadataPatches(node: JSONContent, source: string) {
   const commandRange = (name: string, range: { from: number; to: number }) => {
     for (const command of latexSourceCommands(source)) {
       if (command.name !== name) continue;
-      const argument = latexSourceArgument(source, command.to);
+      const short = latexSourceArgument(source, command.to, "[", "]");
+      const argument = latexSourceArgument(source, short?.end ?? command.to);
       if (argument?.from === range.from && argument.to === range.to)
         return { from: command.from, to: argument.end };
     }

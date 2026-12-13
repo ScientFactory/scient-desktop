@@ -317,3 +317,41 @@ describe("notes", () => {
     expect(note(paragraph!, "footnotemark").attrs?.argument).toBe("5");
   });
 });
+
+describe("captions", () => {
+  const graphicx = "\\usepackage{graphicx}";
+  const floats = {
+    figure:
+      "\\begin{figure}[htbp]\n\\centering\n\\includegraphics[width=0.5\\linewidth]{a}\nCAPTION\n\\label{f:a}\n\\end{figure}",
+    table:
+      "\\begin{table}[htbp]\n\\centering\nCAPTION\n\\label{t:a}\n\\begin{tabular}{ll}\na & b\\\\\n\\end{tabular}\n\\end{table}",
+  };
+
+  it("edits the long caption and keeps the short caption's bytes", () => {
+    for (const [kind, template] of Object.entries(floats))
+      for (const caption of ["\\caption[Short]{Long~3--5}", "\\caption [Short {x}] {Long~3--5}"])
+        bothEndings(template.replace("CAPTION", caption), (body) => {
+          const source = document(body, graphicx);
+          const [float] = blocks(source);
+          expect(float?.attrs?.kind, `${kind} ${caption}`).toBe(kind);
+          expect(float?.attrs?.editable).toBe(true);
+          expect(float?.attrs?.caption).toBe("Long\u00a03\u20135");
+          expect(
+            edit(source, (float) => {
+              float.attrs!.caption = "Long\u00a03\u20135 more";
+            }),
+          ).toBe(document(body.replace("3--5", "3--5 more"), graphicx));
+        });
+  });
+
+  it("leaves a float with a short caption byte-identical when the next paragraph changes", () => {
+    for (const template of Object.values(floats)) {
+      const body = `${template.replace("CAPTION", "\\caption[S]{Long}")}\n\nNext.`;
+      const source = document(body, graphicx);
+      expect(blocks(source)[0]?.type).not.toBe("latexRawBlock");
+      expect(edit(source, append("Next.", "X"), 1)).toBe(
+        document(body.replace("Next.", "Next.X"), graphicx),
+      );
+    }
+  });
+});
