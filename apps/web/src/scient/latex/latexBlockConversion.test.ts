@@ -70,8 +70,10 @@ describe("LaTeX paragraph formats written around the original source", () => {
     expect(format("> Alpha  --  b.", { kind: "quote" }, { typed: "> " })).toBe(
       tex("\\begin{quote}\nAlpha  --  b.\n\\end{quote}"),
     );
-    // Visual would show a list item with a trailing comment as raw LaTeX: no list is offered.
-    expect(format("- Alpha. % tail", bullets, { typed: "- " })).toBeNull();
+    // A list item keeps its trailing comment.
+    expect(format("- Alpha. % tail", bullets, { typed: "- " })).toBe(
+      tex("\\begin{itemize}\n\\item Alpha. % tail\n\\end{itemize}"),
+    );
   });
 
   it("formats several selected paragraphs and keeps the text between them", () => {

@@ -236,9 +236,13 @@ beta.`),
       editText(projection.content, " here.", "[1] here."),
     );
     const reopened = changed && projectLatexVisualDocument(changed.source);
-    expect(reopened && pieces(reopened.blocks[0]!.node)).toEqual(
-      changed ? [String.raw`\footnotemark`] : null,
-    );
+    // The mark is a native note here; the typed bracket still must not become its argument.
+    expect(
+      reopened &&
+        reopened.blocks[0]!.node.content!.flatMap((node) =>
+          node.type === "latexInlineCommand" ? [node.attrs?.raw] : [],
+        ),
+    ).toEqual(changed ? [String.raw`\footnotemark{}`] : null);
   });
 
   it("copies a piece as its exact source", () => {
