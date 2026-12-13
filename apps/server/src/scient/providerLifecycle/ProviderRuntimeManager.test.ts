@@ -820,6 +820,68 @@ describe("ProviderRuntimeManager", () => {
     }),
   );
 
+  it.effect("refuses a new change until a cancelled waiting one has settled", () =>
+    Effect.gen(function* () {
+      const settling = yield* Ref.make(false);
+      const summaryStarted = yield* Deferred.make<void>();
+      const releaseSummary = yield* Deferred.make<void>();
+      const actions: ProviderManagedRuntimeActions = {
+        // The cancelled change reads the summary for its terminal state.
+        getSummary: Ref.get(settling).pipe(
+          Effect.flatMap((held) =>
+            held
+              ? Deferred.succeed(summaryStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseSummary)),
+                )
+              : Effect.void,
+          ),
+          Effect.as(systemRuntime),
+        ),
+        plan: () => Effect.succeed(installPlan()),
+        run: (_action, _revision, _report, awaitActivationWindow = Effect.void) =>
+          awaitActivationWindow,
+      };
+      const { manager, providersRef } = yield* makeHarness(
+        actions,
+        [systemProvider],
+        undefined,
+        undefined,
+        undefined,
+        { isBusy: () => Effect.succeed(true) },
+      );
+      const start = {
+        instanceId: INSTANCE,
+        action: "install",
+        catalogRevision: "reviewed:1",
+      } as const;
+      yield* manager.start(start);
+      const waiting = yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.waitingForIdle === true,
+      );
+      const operationId = waiting[0]!.connection!.runtime!.operation!.operationId;
+
+      // The waiting change holds no reservation, so only its settling keeps the next one out.
+      yield* Ref.set(settling, true);
+      const cancel = yield* manager
+        .cancel({ instanceId: INSTANCE, operationId })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(summaryStarted);
+      yield* Ref.set(settling, false);
+      const early = yield* manager.start(start).pipe(Effect.flip);
+      assert.strictEqual(early.reason, "runtime_busy");
+
+      yield* Deferred.succeed(releaseSummary, undefined);
+      yield* Fiber.join(cancel);
+      yield* manager.start(start);
+      const next = yield* awaitState(
+        providersRef,
+        (providers) => providers[0]?.connection?.runtime?.operation?.waitingForIdle === true,
+      );
+      assert.notStrictEqual(next[0]!.connection!.runtime!.operation!.operationId, operationId);
+    }),
+  );
+
   it.effect("goes back to waiting when a turn starts before its session is closed", () =>
     Effect.gen(function* () {
       const turnStarting = yield* Ref.make(true);

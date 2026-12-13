@@ -20,10 +20,12 @@ import {
   markManagedRuntimeCheck,
 } from "@scientfactory/provider-runtime";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -199,7 +201,7 @@ function operation(input: {
 
 const IDLE_POLL_INTERVAL = "1 second";
 // A stuck switch must not keep the provider from starting sessions for good.
-const SWITCH_HOLD_LIMIT = "2 minutes";
+const SWITCH_HOLD_LIMIT_MS = Duration.toMillis(Duration.minutes(2));
 const RESELECT_INTERVAL = "10 minutes";
 const STARTUP_SUMMARY_TIMEOUT = "2 minutes";
 
@@ -333,14 +335,48 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
       message,
     });
 
-  const takeIfCurrent = (instanceId: ProviderInstanceId, operationId: string) =>
-    Ref.modify(activeRef, (active) => {
-      const current = active.get(instanceId);
-      if (current?.operationId !== operationId) return [undefined, active] as const;
-      const next = new Map(active);
-      next.delete(instanceId);
-      return [current, next] as const;
+  // Operations taken out of `activeRef` whose terminal state is not yet written. A change that
+  // waits for idle holds no lifecycle reservation, so this is what keeps a newer change from
+  // starting, and being overwritten, before the older one has settled.
+  const settlingRef = yield* Ref.make<ReadonlyMap<string, ProviderDriverKind>>(new Map());
+  const endSettling = (operationId: string) =>
+    Ref.update(settlingRef, (settling) => {
+      const next = new Map(settling);
+      next.delete(operationId);
+      return next;
     });
+  const hasRuntimeChange = (provider: ProviderDriverKind) =>
+    // Read in this order: an operation is marked settling before it leaves `activeRef`.
+    Effect.all([Ref.get(activeRef), Ref.get(settlingRef)]).pipe(
+      Effect.map(
+        ([active, settling]) =>
+          [...active.values()].some((candidate) => candidate.provider === provider) ||
+          [...settling.values()].includes(provider),
+      ),
+    );
+
+  // One taker at a time, so the mark and the removal cannot interleave with another taker's.
+  const takeLock = yield* Semaphore.make(1);
+  const takeIfCurrent = Effect.fn("ProviderRuntimeManager.takeIfCurrent")(
+    function* (instanceId: ProviderInstanceId, operationId: string) {
+      const candidate = (yield* Ref.get(activeRef)).get(instanceId);
+      if (candidate?.operationId !== operationId) return undefined;
+      yield* Ref.update(settlingRef, (settling) =>
+        new Map(settling).set(operationId, candidate.provider),
+      );
+      const taken = yield* Ref.modify(activeRef, (active) => {
+        const current = active.get(instanceId);
+        if (current?.operationId !== operationId) return [undefined, active] as const;
+        const next = new Map(active);
+        next.delete(instanceId);
+        return [current, next] as const;
+      });
+      // Only shutdown empties `activeRef` without taking; nothing is left to settle then.
+      if (taken === undefined) yield* endSettling(operationId);
+      return taken;
+    },
+    (effect) => effect.pipe(takeLock.withPermits(1), Effect.uninterruptible),
+  );
 
   const cleanupOwnedResources = Effect.fn("ProviderRuntimeManager.cleanupOwnedResources")(
     function* (active: ActiveRuntimeOperation, mode: ActiveRuntimeCleanupMode) {
@@ -365,7 +401,11 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
       Effect.ensuring(
         lifecycleCoordinator
           .release({ operationId: active.operationId })
-          .pipe(Effect.andThen(Deferred.succeed(active.outcome, outcome)), Effect.asVoid),
+          .pipe(
+            Effect.andThen(endSettling(active.operationId)),
+            Effect.andThen(Deferred.succeed(active.outcome, outcome)),
+            Effect.asVoid,
+          ),
       ),
     );
 
@@ -707,9 +747,8 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     // A staged change gives up its reservation while it waits for the provider to be idle, so
     // the reservation alone no longer shows it.
     const reserved =
-      ![...(yield* Ref.get(activeRef)).values()].some(
-        (candidate) => candidate.provider === target.provider,
-      ) && (yield* lifecycleCoordinator.reserve(reservation));
+      !(yield* hasRuntimeChange(target.provider)) &&
+      (yield* lifecycleCoordinator.reserve(reservation));
     if (!reserved) {
       return yield* new ProviderConnectionError({
         provider: target.provider,
@@ -860,7 +899,8 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     const displayName = PROVIDER_DISPLAY_NAMES[target.provider] ?? target.provider;
     // The switch owns the provider from its idle moment until the instances are reloaded.
     const switchScope = yield* Scope.make();
-    const switchEntered = yield* Ref.make(false);
+    // When the hold on new sessions lapses; null while the switch does not hold the provider.
+    const switchHeldUntil = yield* Ref.make<number | null>(null);
     const enterSwitch = Effect.fn("ProviderRuntimeManager.enterSwitch")(function* (
       onFirstWait: Effect.Effect<void>,
       waitReservation?: SwitchReservation,
@@ -873,19 +913,32 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
         onFirstWait,
         ...(waitReservation ? { reservation: waitReservation } : {}),
       });
-      yield* Ref.set(switchEntered, true);
+      yield* Ref.set(switchHeldUntil, (yield* Clock.currentTimeMillis) + SWITCH_HOLD_LIMIT_MS);
       // Past the limit sessions start again, and the reload waits for them as if never entered.
-      yield* Effect.sleep(SWITCH_HOLD_LIMIT).pipe(
-        Effect.andThen(
-          Effect.logWarning("provider runtime switch outlived its hold on new sessions", {
-            provider: target.provider,
-          }),
-        ),
-        Effect.andThen(Ref.set(switchEntered, false)),
-        Effect.andThen(Scope.close(hold, Exit.void)),
-        Effect.forkIn(switchScope),
-      );
+      yield* Effect.gen(function* () {
+        while (true) {
+          const now = yield* Clock.currentTimeMillis;
+          const remaining = yield* Ref.modify(switchHeldUntil, (until) =>
+            until !== null && until > now ? [until - now, until] : [0, null],
+          );
+          if (remaining === 0) break;
+          yield* Effect.sleep(Duration.millis(remaining));
+        }
+        yield* Effect.logWarning("provider runtime switch outlived its hold on new sessions", {
+          provider: target.provider,
+        });
+        yield* Scope.close(hold, Exit.void);
+      }).pipe(Effect.forkIn(switchScope));
     });
+    // The reload gets the whole limit, so the hold cannot lapse between two instances and let a
+    // turn start on one the reload is about to close. False when the hold has already lapsed.
+    const renewSwitchHold = Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) =>
+        Ref.modify(switchHeldUntil, (until) =>
+          until === null ? [false, null] : [true, now + SWITCH_HOLD_LIMIT_MS],
+        ),
+      ),
+    );
     const releaseReservation = lifecycleCoordinator.release({ operationId }).pipe(Effect.asVoid);
     // Before commit the staged change is still cancellable, so the wait is
     // reported as `waitingForIdle`.
@@ -983,7 +1036,7 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
             // then claim the previous runtime survived; report finishing, not cancellable
             // waitingForIdle. An action that switched without the activation window waits for
             // turns before reload, while keeping reconciliation interruptible for layer shutdown.
-            if (!(yield* Ref.get(switchEntered))) {
+            if (!(yield* renewSwitchHold)) {
               // Sessions that would not close are left to the reload.
               yield* enterSwitch(
                 publishProgress({
