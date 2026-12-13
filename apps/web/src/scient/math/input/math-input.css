@@ -71,6 +71,8 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
+  /* A scroller in a capped column would shrink to nothing; the palette scrolls instead. */
+  flex: none;
   max-height: 230px;
   overflow: auto;
 }

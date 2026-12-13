@@ -85,7 +85,111 @@ describe("table size picker", () => {
   });
 });
 
+/**
+ * A document panel of the given size at the window's right edge, its document area scrolling,
+ * with the formatting row hidden: where the reviewer opened the keyboard's popups.
+ */
+async function mountDocumentPane(
+  resources: AsyncDisposableStack,
+  size: { readonly width: number; readonly height: number },
+  source: string,
+) {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 900);
+  resources.defer(() => page.viewport(previousViewport.width, previousViewport.height));
+  const pane = document.createElement("div");
+  pane.className = "scient-markdown-rich-pane";
+  Object.assign(pane.style, {
+    position: "fixed",
+    top: "0",
+    right: "0",
+    width: `${size.width}px`,
+    display: "flex",
+    flexDirection: "column",
+  });
+  const controlsHost = document.createElement("div");
+  const area = document.createElement("div");
+  area.className = "scient-markdown-document-shell";
+  Object.assign(area.style, { flex: "none", height: `${size.height}px` });
+  const editorHost = document.createElement("div");
+  area.append(editorHost);
+  pane.append(controlsHost, area);
+  document.body.append(pane);
+  resources.defer(() => pane.remove());
+  const controller = new ScientMarkdownEditorView({
+    source,
+    revision: "r0",
+    mode: "write",
+    ariaLabel: "Document",
+  });
+  resources.defer(() => controller.destroy());
+  const view = controller.mount(editorHost);
+  resources.use(
+    await render(
+      <ScientMarkdownControls
+        controller={controller}
+        expanded={false}
+        onExpandedChange={() => undefined}
+      />,
+      { router: false, container: controlsHost },
+    ),
+  );
+  /** Puts the caret at `at` and scrolls its line to the middle of the area. */
+  const caretAt = (at: number) =>
+    act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
+      view.focus();
+      const { top, bottom } = view.coordsAtPos(at);
+      const box = area.getBoundingClientRect();
+      area.scrollTop += (top + bottom) / 2 - (box.top + box.bottom) / 2;
+    });
+  return { area, controller, view, caretAt };
+}
+
+const popupOf = (selector: string) =>
+  document.body.querySelector(selector)?.closest<HTMLElement>("[data-slot='popover-popup']");
+
+const manyParagraphs = (text: string) =>
+  Array.from({ length: 16 }, (_, index) => `${text} ${index + 1}.`).join("\n\n");
+
 describe("keyboard popups with the formatting row hidden", () => {
+  // In a short, narrow panel the palette's column was capped and its scrolling symbol list
+  // shrank to nothing: 186 symbols, none visible. The list keeps at least a row.
+  it("keeps a row of maths symbols in a short, narrow document area", async () => {
+    for (const width of [280, 200]) {
+      await using resources = new AsyncDisposableStack();
+      const { area, controller, view, caretAt } = await mountDocumentPane(
+        resources,
+        { width, height: 580 },
+        manyParagraphs("A paragraph of plain notes"),
+      );
+      let middle = 0;
+      view.state.doc.forEach((node, offset, index) => {
+        if (index === 7) middle = offset + 1;
+      });
+      await caretAt(middle);
+      const rowShown = async () =>
+        vi.waitFor(() => {
+          const grid = document.body.querySelector<HTMLElement>(".scient-math-symbols")!;
+          const button = grid.querySelector("button")!;
+          const box = popupOf(".scient-math-palette")!.getBoundingClientRect();
+          expect(box.bottom).toBeLessThanOrEqual(area.getBoundingClientRect().bottom + 0.5);
+          // A row as tall as a line of its text, so its labels can be read and clicked.
+          expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(
+            Number.parseFloat(getComputedStyle(button).lineHeight),
+          );
+          expect(grid.getBoundingClientRect().height).toBeGreaterThanOrEqual(
+            button.getBoundingClientRect().height,
+          );
+        });
+      await act(() => controller.mathInput.execute("math.palette"));
+      await rowShown();
+      await act(() => controller.mathInput.search("alpha"));
+      await rowShown();
+      await act(() => controller.mathInput.close());
+    }
+  });
+
   // Cmd+K and the math palette open at the caret, beside its line, and inside the document
   // area, also when the panel is narrow, sits at the window's edge or reads right to left.
   it("opens the link editor and math palette at the caret, inside the document", async () => {
