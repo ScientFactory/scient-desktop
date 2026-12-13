@@ -8426,6 +8426,11 @@ function LatexVisualEditorReady(
                 view.someProp("clipboardParser"),
                 $from.depth === 1 && $from.parent.type.name === "paragraph",
               );
+        if (tables === "ambiguous") {
+          event.preventDefault();
+          setNotice(gt`This edit is unavailable in Visual. Edit this part in Source.`);
+          return true;
+        }
         if (tables) {
           event.preventDefault();
           view.dispatch(

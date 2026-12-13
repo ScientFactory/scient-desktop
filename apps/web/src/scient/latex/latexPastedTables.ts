@@ -25,9 +25,9 @@ const MARKER = "";
 
 /**
  * Pasted content holding a table, each table at its place and the text around it as text; null
- * when there is none. An HTML table, or plain text with tab-separated columns in every line,
- * becomes a table where one can go (`tablePlace`) and its rows can be written exactly;
- * otherwise a paragraph per row with its cells a tab apart.
+ * when there is none, "ambiguous" for tab-separated text with two readings. An HTML table, or
+ * else a spreadsheet's tab-separated text, becomes a table where one can go (`tablePlace`) and
+ * its rows can be written exactly; otherwise a paragraph per row with its cells a tab apart.
  */
 export function latexPastedTableSlice(
   html: string,
@@ -35,9 +35,9 @@ export function latexPastedTableSlice(
   schema: Schema,
   parser: ProseMirrorDOMParser | undefined,
   tablePlace: boolean,
-): Slice | null {
+): Slice | "ambiguous" | null {
   const tables: PastedTable[] = [];
-  let content: Fragment;
+  let content = Fragment.empty;
   if (html.trim()) {
     const page = new DOMParser().parseFromString(html, "text/html");
     for (const table of page.querySelectorAll("table")) {
@@ -47,15 +47,17 @@ export function latexPastedTableSlice(
       tables.push(pastedTable(table));
       table.replaceWith(marker);
     }
-    if (!tables.length) return null;
-    const read = new DOMParser().parseFromString(
-      latexPastedLinksHtml(page.body.innerHTML),
-      "text/html",
-    );
-    content = (parser ?? ProseMirrorDOMParser.fromSchema(schema)).parseSlice(read.body).content;
-  } else {
+    if (tables.length) {
+      const read = new DOMParser().parseFromString(
+        latexPastedLinksHtml(page.body.innerHTML),
+        "text/html",
+      );
+      content = (parser ?? ProseMirrorDOMParser.fromSchema(schema)).parseSlice(read.body).content;
+    }
+  }
+  if (!tables.length) {
     const table = tabSeparated(plain);
-    if (!table) return null;
+    if (!table || table === "ambiguous") return table;
     tables.push(table);
     content = Fragment.from(schema.nodes.paragraph!.create(null, schema.text(MARKER + 0)));
   }
@@ -183,14 +185,55 @@ function cellValue(cell: Element): { source: string; text: string } {
 
 const tidy = (value: string) => value.replace(/\s+/gu, " ").trim();
 
-/** Plain text with two or more tab-separated columns in every line; indentation is not one. */
-function tabSeparated(plain: string): PastedTable | null {
-  const lines = plain.replace(/\r?\n$/u, "").split(/\r?\n/u);
-  const rows = lines.map((line) => line.split("\t"));
-  if (!rows.every((row) => row.length >= 2) || rows.every((row) => !row[0]!.trim())) return null;
-  const columns = Math.max(...rows.map((row) => row.length));
-  const text = rows.map((row) =>
-    Array.from({ length: columns }, (_, column) => (row[column] ?? "").trim()),
-  );
+/**
+ * Plain text as a spreadsheet writes it: cells a tab apart, rows a line apart, and a cell holding
+ * a tab, a line break or a quote in quotes, its quotes doubled. A grid has the same number of
+ * cells in every row and a tab after text somewhere: tabs only before the text are indentation.
+ * Null for other text; "ambiguous" when the text is a grid only if its quotes are read as text.
+ */
+function tabSeparated(plain: string): PastedTable | "ambiguous" | null {
+  const value = plain.replace(/\r\n?/gu, "\n").replace(/\n$/u, "");
+  const grid = (rows: readonly (readonly string[])[] | null) =>
+    !!rows &&
+    rows.every((row) => row.length >= 2 && row.length === rows[0]!.length) &&
+    rows.some((row) => row.slice(0, -1).some((cell) => cell.trim()));
+  const rows = spreadsheetCells(value, true);
+  if (!grid(rows)) return grid(spreadsheetCells(value, false)) ? "ambiguous" : null;
+  // A cell's lines are a space apart, as in a pasted HTML cell.
+  const text = rows!.map((row) => row.map((cell) => tidy(cell)));
   return { cells: text.map((row) => row.map((cell) => escapeText(cell))), text, caption: "" };
+}
+
+/** The rows of tab-separated text; with `quoted`, a cell may be quoted. Null for an unclosed quote. */
+function spreadsheetCells(value: string, quoted: boolean): string[][] | null {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  for (let at = 0; ;) {
+    let cell = "";
+    if (quoted && value[at] === '"') {
+      for (at += 1; ; at += 2) {
+        const close = value.indexOf('"', at);
+        if (close < 0) return null;
+        cell += value.slice(at, close);
+        at = close;
+        if (value[close + 1] !== '"') break;
+        cell += '"';
+      }
+      at += 1;
+      if (at < value.length && !"\t\n".includes(value[at]!)) return null;
+    } else {
+      const from = at;
+      while (at < value.length && value[at] !== "\t" && value[at] !== "\n") at += 1;
+      cell = value.slice(from, at);
+    }
+    row.push(cell);
+    if (value[at] === "\t") {
+      at += 1;
+      continue;
+    }
+    rows.push(row);
+    if (at >= value.length) return rows;
+    row = [];
+    at += 1;
+  }
 }

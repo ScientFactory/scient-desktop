@@ -504,6 +504,54 @@ it("pastes a table at its place, on its logical grid, between the text around it
     rows: Array.from({ length: 21 }, (_, row) => [`${row}`, "", `${row * 3}`]),
     caption: "",
   });
+  // The review's probes: a spreadsheet's quoted cell holds its tab and line break, a blank
+  // first column keeps its place, and a pre or an image of the grid leaves it a table.
+  for (const [plain, html, image, rows] of [
+    [
+      'Site\tCount\n"New\tYork"\t42\n"Bos\nton ""MA"""\t23',
+      "",
+      false,
+      [
+        ["Site", "Count"],
+        ["New York", "42"],
+        ['Bos ton "MA"', "23"],
+      ],
+    ],
+    [
+      "a\tb\nc\td",
+      "<pre>a\tb\nc\td</pre>",
+      true,
+      [
+        ["a", "b"],
+        ["c", "d"],
+      ],
+    ],
+    [
+      "\tA\tB\n\t1\t2",
+      "",
+      false,
+      [
+        ["", "A", "B"],
+        ["", "1", "2"],
+      ],
+    ],
+  ] as const) {
+    const pasted = source;
+    paste(plain, html, image);
+    await expect.poll(() => source).not.toBe(pasted);
+    expect(blocks()[1], plain).toEqual({ rows, caption: "" });
+  }
+  // A quote that never closes leaves two readings: nothing is written.
+  const quoted = source;
+  paste('"x\ty\nz\tw', "");
+  await expect
+    .element(page.getByText("This edit is unavailable in Visual. Edit this part in Source."))
+    .toBeVisible();
+  expect(source).toBe(quoted);
+  // Tabs only before the text are indentation.
+  paste("\tone\n\ttwo", "");
+  await expect.poll(() => source).not.toBe(quoted);
+  expect(blocks()[1]).not.toHaveProperty("rows");
   // The image of a table comes with it: the table wins.
   const tabled = source;
   paste("x\ty", "<table><tr><td>x</td><td>y</td></tr></table>", true);
