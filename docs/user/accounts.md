@@ -123,9 +123,10 @@ Agents never see a hidden value: Scient types it, sends it or writes it to a pri
 
 ## Browser profiles and Main
 
-A browser profile is one set of sign-ins, like a profile in Chrome. **Import from a browser** brings
-in a browser's profiles with their sign-ins, passwords and pictures (quit that browser first); the
-refresh button brings in new ones later. Each profile's row says how many sites it is signed in to;
+A browser profile is one set of sign-ins, like a profile in Chrome. **Import from a browser…**
+copies profiles with their sign-ins and, where available, passwords and pictures. Quit the
+browser first unless you’re using Chrome or Edge on Windows. Refresh to bring in later changes.
+Each profile's row says how many sites it is signed in to;
 open it to see them, each with its agent access and status, **Imported** until Scient sees it
 working.
 
