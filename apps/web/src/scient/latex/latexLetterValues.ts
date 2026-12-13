@@ -40,8 +40,10 @@ export function latexLetterDeclarations(
       continue;
     }
     const name = match[1] as "address" | "signature" | "name" | "date";
+    // letter.dtx 1073: an empty signature prints the name instead.
     next[name] =
-      name === "date" && argument.value.trim() === "\\today"
+      (name === "date" && argument.value.trim() === "\\today") ||
+      (name === "signature" && argument.value === "")
         ? null
         : latexFrontMatterText(argument.value);
   }
