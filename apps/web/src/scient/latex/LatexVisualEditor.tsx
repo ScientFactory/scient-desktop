@@ -8105,11 +8105,15 @@ function LatexVisualEditorReady(
           event.preventDefault();
           return true;
         }
-        const source = (
+        const payload =
           event.clipboardData?.getData("text/plain") ||
-          event.clipboardData?.getData("application/x-latex")
-        )?.trim();
-        if (!source) return false;
+          event.clipboardData?.getData("application/x-latex");
+        const source = payload?.trim();
+        if (!payload || !source) return false;
+        // Spaces around the pasted text are text: joining the caret's text, they stay.
+        const edges = [/^[\t ]*/u.exec(payload)![0], /[\t ]*$/u.exec(payload)![0]].map((space) =>
+          space ? [{ type: "text", text: space }] : [],
+        );
         const editor = editorRef.current;
         if (!editor) return false;
         // Neither LaTeX nor a copy from Visual: text from elsewhere.
@@ -8135,10 +8139,22 @@ function LatexVisualEditorReady(
           return editor
             .chain()
             .focus()
-            .insertContent(inline ? (paragraph.content ?? []) : blocks)
+            .insertContent(
+              inline ? [...edges[0]!, ...(paragraph.content ?? []), ...edges[1]!] : blocks,
+            )
             .run();
         }
         event.preventDefault();
+        if (!pasted.display && edges.some((edge) => edge.length))
+          return editor
+            .chain()
+            .focus()
+            .insertContent([
+              ...edges[0]!,
+              { type: "latexInlineMath", attrs: pasted.attributes },
+              ...edges[1]!,
+            ])
+            .run();
         return insertVisualMath(editor, pasted.display, pasted.attributes.tex, pasted.attributes);
       },
       handleDrop(view, event) {

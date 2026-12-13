@@ -244,6 +244,25 @@ it("pastes LaTeX into the text at the caret and refuses LaTeX Visual would lock"
   await expect.poll(() => source).toContain("Aplain");
 });
 
+it("keeps the spaces around pasted LaTeX and a pasted formula", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  const editor = await mount(_fixture, "AB.");
+  const original = source;
+  const paste = (text: string) => {
+    editor.commands.setTextSelection(2);
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", text);
+    clipboard(editor, "paste", transfer);
+  };
+  // The review's probes: both spaces were dropped.
+  paste(" \\textbf{word} ");
+  await expect.poll(() => source).toBe(original.replace("AB.", "A \\textbf{word} B."));
+  paste(" $x$ ");
+  await expect.poll(() => source).toBe(original.replace("AB.", "A $x$  \\textbf{word} B."));
+});
+
 it("pastes text from elsewhere as typed and refuses LaTeX it would respell", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
