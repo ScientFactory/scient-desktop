@@ -8878,6 +8878,9 @@ function serializeLosslessList(
       )
     )
       continue;
+    // A split cannot place the item's comments: refuse instead of moving them
+    // after the list.
+    if (hasLatexComment(meta.raw.slice(range.bodyFrom, range.bodyTo))) return null;
     const split = splitParagraphSource(
       range.blocks[0]!,
       descendants.map(({ item }) => item.content![0]!),

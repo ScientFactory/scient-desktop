@@ -693,3 +693,37 @@ describe("heading splits and moves", () => {
     });
   });
 });
+
+describe("list item splits", () => {
+  /** Splits the item containing `text` after `at` characters, as Enter does. */
+  const split = (text: string, at: number) => (list: JSONContent) => {
+    const index = list.content!.findIndex((item) =>
+      nodes(item).some((node) => node.text?.includes(text)),
+    );
+    const item = list.content![index]!;
+    const second = structuredClone(item);
+    const run = nodes(item).find((node) => node.text?.includes(text))!;
+    const runCopy = nodes(second).find((node) => node.text?.includes(text))!;
+    const offset = run.text!.indexOf(text) + at;
+    runCopy.text = run.text!.slice(offset);
+    run.text = run.text!.slice(0, offset);
+    list.content!.splice(index + 1, 0, second);
+  };
+
+  it("refuses a split that would move the item's comment outside the list", () => {
+    for (const body of [
+      "\\begin{itemize}\n\\item Alpha\n\\item Beta % keep\n\\item Gamma\n\\end{itemize}",
+      "\\begin{enumerate}\n\\item[X] Beta\n% \\item Hidden\n\\end{enumerate}",
+    ])
+      bothEndings(body, (body) => {
+        expect(edit(document(body), split("Beta", 2)), body).toBeNull();
+      });
+  });
+
+  it("still splits an item without comments", () => {
+    const body = "\\begin{itemize}\n\\item Alpha\n\\item Beta\n\\end{itemize}";
+    expect(edit(document(body), split("Beta", 2))).toBe(
+      document("\\begin{itemize}\n\\item Alpha\n\\item Be\n\\item ta\n\\end{itemize}"),
+    );
+  });
+});
