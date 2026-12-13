@@ -427,6 +427,35 @@ it("pastes a table at its place, on its logical grid, between the text around it
   expect(blocks()[1]).toEqual({ rows: [["x", "y"]], caption: "" });
 });
 
+it("leaves the gaps a paste does not touch", async () => {
+  await using _fixture = _createFixture();
+  _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+
+  // The review's probe: the single line end after the heading became a blank line.
+  const heading = "\\section{Introduction}\\label{sec:intro}\nAlpha.";
+  const editor = await mount(_fixture, `${heading}\nIt continues.`);
+  const paste = (plain: string, html: string) => {
+    let at = 0;
+    editor.state.doc.descendants((node, position) => {
+      if (node.isText && node.text!.startsWith("Alpha.")) at = position + "Alpha.".length;
+    });
+    editor.commands.setTextSelection(at);
+    const transfer = new DataTransfer();
+    transfer.setData("text/plain", plain);
+    transfer.setData("text/html", html);
+    clipboard(editor, "paste", transfer);
+  };
+  const original = source;
+  paste("a\tb", "<table><tr><td>a</td><td>b</td></tr></table>");
+  await expect.poll(() => source).not.toBe(original);
+  expect(source).toContain(`${heading}\n\n\\begin{table}`);
+  // Two pasted paragraphs: the heading's gap stays too.
+  const tabled = source;
+  paste("X\n\nY", "<p>X</p><p>Y</p>");
+  await expect.poll(() => source).not.toBe(tabled);
+  expect(source).toContain(`${heading}X\n\nY`);
+});
+
 function _createFixture() {
   const stack = new AsyncDisposableStack();
   const cleanup = new AsyncDisposableStack();

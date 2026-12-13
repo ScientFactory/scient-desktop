@@ -13343,8 +13343,14 @@ function planLatexVisualDocumentChange(
     else if (!replacement && !after)
       to += /^[\t ]*%[^\r\n]*/u.exec(source.slice(to))?.[0].length ?? 0;
     // A split or join keeps the spacing around the paragraph; an empty part takes a blank line.
-    const keepsBefore = joined !== null || (split !== null && split[0] !== "\\par");
-    const keepsAfter = joined !== null || (split !== null && split.at(-1) !== "\\par");
+    // Otherwise an edge block that stays the same kind keeps the gap it had.
+    const same = (index: number) =>
+      split === null &&
+      joined === null &&
+      !!replacement &&
+      oldChanged.at(index)?.node.type === newChanged.at(index)?.type;
+    const keepsBefore = joined !== null || (split !== null && split[0] !== "\\par") || same(0);
+    const keepsAfter = joined !== null || (split !== null && split.at(-1) !== "\\par") || same(-1);
     if (!keepsBefore && before && /^\s*$/u.test(source.slice(before.to, from))) from = before.to;
     if (!keepsAfter && after && /^\s*$/u.test(source.slice(to, after.from))) to = after.from;
     const originalGap = before && after ? source.slice(before.to, after.from) : "";
