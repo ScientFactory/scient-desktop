@@ -10722,43 +10722,64 @@ function roundTripSignature(node: JSONContent): string {
   return signature;
 }
 
+/**
+ * The live node with the saved projection's retained source, and its list ranges unless the
+ * projection read the block alone (`ranges` false), whose offsets are its own.
+ */
+function adoptLatexNode(
+  value: JSONContent,
+  native: JSONContent | undefined,
+  ranges = true,
+): JSONContent {
+  if (value === native) return value;
+  if (!native) return value;
+  let children: JSONContent[] | undefined;
+  value.content?.forEach((child, index) => {
+    const adopted = adoptLatexNode(child, native.content?.[index], ranges);
+    if (adopted === child) return;
+    children ??= value.content!.slice();
+    children[index] = adopted;
+  });
+  const ownsListRanges =
+    ranges &&
+    ["bulletList", "orderedList", "listItem"].includes(value.type ?? "") &&
+    value.attrs?.sourceMeta !== native.attrs?.sourceMeta;
+  // A declaration's or a container's retained source is the saved bytes: the next edit is
+  // checked against them.
+  const ownsSource =
+    (value.type === "latexScientific" ||
+      (value.type === "latexRichPreview" &&
+        ["documentCommand", "title"].includes(String(value.attrs?.kind)))) &&
+    typeof native.attrs?.raw === "string" &&
+    value.attrs?.raw !== native.attrs.raw &&
+    roundTripSignature(value) === roundTripSignature(native);
+  // What a list shows is read from the source with its ranges: an exam kind, counter steps,
+  // number visibility and an item's opening, never the value from before the edit. A block read
+  // alone does not know the lists around it.
+  const presentation = ranges ? latexListPresentation(value, native) : null;
+  if (!children && !ownsListRanges && !ownsSource && !presentation) return value;
+  return {
+    ...value,
+    ...(ownsListRanges || ownsSource || presentation
+      ? {
+          attrs: {
+            ...value.attrs,
+            ...presentation,
+            ...(ownsListRanges ? { sourceMeta: native.attrs?.sourceMeta } : {}),
+            ...(ownsSource ? { raw: native.attrs?.raw } : {}),
+          },
+        }
+      : {}),
+    ...(children ? { content: children } : {}),
+  };
+}
+
 export function adoptLatexVisualContent(
   source: string,
   content: JSONContent,
   parsed = projectLatexVisualDocument(source),
 ): LatexVisualDocument {
-  const adopt = (value: JSONContent, native: JSONContent | undefined): JSONContent => {
-    if (value === native) return value;
-    if (!native) return value;
-    let children: JSONContent[] | undefined;
-    value.content?.forEach((child, index) => {
-      const adopted = adopt(child, native.content?.[index]);
-      if (adopted === child) return;
-      children ??= value.content!.slice();
-      children[index] = adopted;
-    });
-    const ownsListRanges =
-      ["bulletList", "orderedList", "listItem"].includes(value.type ?? "") &&
-      value.attrs?.sourceMeta !== native.attrs?.sourceMeta;
-    // What a list shows is read from the source with its ranges: an exam kind, counter steps,
-    // number visibility and an item's opening, never the value from before the edit.
-    const presentation = latexListPresentation(value, native);
-    if (!children && !ownsListRanges && !presentation) return value;
-    return {
-      ...value,
-      ...(ownsListRanges || presentation
-        ? {
-            attrs: {
-              ...value.attrs,
-              ...presentation,
-              ...(ownsListRanges ? { sourceMeta: native.attrs?.sourceMeta } : {}),
-            },
-          }
-        : {}),
-      ...(children ? { content: children } : {}),
-    };
-  };
-  const adopted = adopt(content, parsed.content);
+  const adopted = adoptLatexNode(content, parsed.content);
   return {
     ...parsed,
     content: adopted,
@@ -14472,6 +14493,7 @@ function planLatexVisualDocumentChange(
       roundTripSignature(parsed.blocks[0]!.node) === roundTripSignature(newChanged[0]!)
     ) {
       const delta = replacement.length - (to - from);
+      const live = adoptLatexNode(newChanged[0]!, parsed.blocks[0]!.node, false);
       const blocks = previous.map((block, index) =>
         index === prefix
           ? {
@@ -14486,7 +14508,7 @@ function planLatexVisualDocumentChange(
                   ? from + replacement.length
                   : from + parsed.blocks[0]!.to,
               ...(newChanged[0]!.type === "paragraph" ? { source: replacement } : {}),
-              node: newChanged[0]!,
+              node: live,
               sourceNode: parsed.blocks[0]!.node,
             }
           : index > prefix
@@ -14501,7 +14523,10 @@ function planLatexVisualDocumentChange(
           ...projection,
           ...(parsed.setup && !definitions ? { setup: parsed.setup } : {}),
           source: changedSource,
-          content: nextContent,
+          content:
+            live === newChanged[0]
+              ? nextContent
+              : { ...nextContent, content: blocks.map((block) => block.node) },
           blocks,
           supportedBlocks:
             projection.supportedBlocks -

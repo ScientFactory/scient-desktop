@@ -219,6 +219,29 @@ Body.`;
       );
   });
 
+  it("checks a second edit against the bytes the first one saved", () => {
+    bothEndings(
+      "\\begin{frontmatter}\n\\title{T}\n\\author{Ann}\n\\end{frontmatter}\nBody.",
+      (body) => {
+        const source = document(body, "elsarticle");
+        const author = (doc: JSONContent, text: string) => {
+          nodes(doc).find((node) => node.attrs?.kind === "title")!.attrs!.author = text;
+        };
+        const projection = projectLatexVisualDocument(source);
+        const doc = structuredClone(projection.content);
+        author(doc, "AnnX");
+        const first = applyLatexVisualDocumentChange(source, projection, doc)!;
+        expect(first.source).toBe(source.replace("{Ann}", "{AnnX}"));
+        // The editor shows the saved projection, then the next edit is made.
+        const next = structuredClone(first.projection.content);
+        author(next, "AnnXX");
+        expect(applyLatexVisualDocumentChange(first.source, first.projection, next)?.source).toBe(
+          source.replace("{Ann}", "{AnnXX}"),
+        );
+      },
+    );
+  });
+
   it("edits a line inside the frontmatter environment narrowly", () => {
     bothEndings(body, (body) => {
       const source = document(body, "elsarticle");

@@ -1302,6 +1302,25 @@ describe("writing editor source transactions", () => {
     expect(current).toBe(tex(body.replace("{Bo}", "{Bo Chen}").replace("gap}", "gap, magnon}")));
   });
 
+  it("saves a second edit in Elsevier's frontmatter against the first one's bytes", async (testContext) => {
+    await using _fixture = _createFixture(testContext);
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    documentClass = "elsarticle";
+    const body = "\\begin{frontmatter}\n\\title{T}\n\\author{Ann}\n\\end{frontmatter}\nBody.";
+    await mount(_fixture, body);
+    const field = (label: string) =>
+      _fixture.container.querySelector<HTMLTextAreaElement>(
+        `.scient-latex-title-preview textarea[aria-label='Document ${label}']`,
+      )!;
+    await setField(field("author"), "AnnX");
+    expect(current).toBe(tex(body.replace("{Ann}", "{AnnX}")));
+    await setField(field("author"), "AnnXX");
+    expect(current).toBe(tex(body.replace("{Ann}", "{AnnXX}")));
+    await setField(field("title"), "Title");
+    expect(current).toBe(tex(body.replace("{Ann}", "{AnnXX}").replace("{T}", "{Title}")));
+  });
+
   it("draws enumitem marks, label fonts and a list's own counter setting", async (testContext) => {
     await using _fixture = _createFixture(testContext);
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
