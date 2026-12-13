@@ -1,5 +1,6 @@
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
+import { latexParagraphSplice } from "./latexParagraphSplice";
 import {
   introducesLatexParagraphDirection,
   latexParagraphDirectionSupported,
@@ -11226,6 +11227,12 @@ function splitParagraphSource(
     return null;
   const units = blockInlineSourceUnits(block);
   if (!units) return null;
+  const spliced = latexParagraphSplice(
+    block.source,
+    units,
+    next.map((node) => inlineEditorUnits(node.content ?? []).map(latexVisualNodeSignature)),
+  );
+  if (spliced) return spliced;
   let at = 0;
   const results: string[] = [];
   for (const node of next) {
@@ -11293,7 +11300,12 @@ function exactlyJoinedParagraphs(
     return null;
   const reads = (node: JSONContent | null) =>
     roundTripSignature({ type: "paragraph", content: node?.content ?? [] });
-  for (const keep of [(gap: string) => gap.replace(/\r?\n[\t ]*\r?\n/u, ""), () => ""]) {
+  for (const keep of [
+    (gap: string) => gap.replace(/\r?\n[\t ]*\r?\n/u, ""),
+    // A split after a line end kept it as the first of the blank line.
+    (gap: string) => gap.replace(/(\r?\n)[\t ]*\r?\n/u, "$1"),
+    () => "",
+  ]) {
     const value = blocks
       .map(
         (block, index) =>
