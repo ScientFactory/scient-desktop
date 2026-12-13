@@ -6446,7 +6446,8 @@ function requiredObjectPackages(nodes: readonly JSONContent[]): Set<string> {
       packages.add("listings");
     if (node.type === "latexInlineCommand") {
       if (node.attrs?.name === "eqref") packages.add("amsmath");
-      if (["autoref", "href", "url"].includes(String(node.attrs?.name))) packages.add("hyperref");
+      // \url needs only url, which hyperref also provides; the command map requests it.
+      if (["autoref", "href"].includes(String(node.attrs?.name))) packages.add("hyperref");
     }
     requiredObjectPackages(node.content ?? []).forEach((name) => packages.add(name));
   }

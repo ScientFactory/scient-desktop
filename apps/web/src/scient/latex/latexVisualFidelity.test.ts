@@ -381,3 +381,56 @@ describe("text next to a control word", () => {
     expect(changed === null || !/\\fooX/u.test(changed)).toBe(true);
   });
 });
+
+describe("packages for inserted content", () => {
+  /** Inserts the last inline node of `Start <content>` after Alpha. */
+  const insertInline = (content: string, preamble = "") =>
+    edit(document("Alpha", preamble), (block) => {
+      block.content!.push(firstBlock(`Start ${content}`).content!.at(-1)!);
+    });
+  const insertBlock = (source: string) =>
+    edit(document("Alpha"), (_, doc) => {
+      const block = structuredClone(firstBlock(source));
+      block.attrs!.sourceId = null;
+      doc.content!.push(block);
+    });
+
+  it("adds no package for base LaTeX math", () => {
+    for (const math of ["$\\frac{a}{b}$", "$\\mathbf{a}$", "$\\mathrm{a}$", "$\\hat{a}$"]) {
+      const changed = insertInline(math);
+      expect(changed).toContain(math);
+      expect(changed).not.toContain("\\usepackage");
+    }
+    for (const display of ["\\[\n\\frac{a}{b}\n\\]", "\\[\n\\mathbf{a}\n\\]"]) {
+      const changed = insertBlock(display);
+      expect(changed).toContain(display);
+      expect(changed).not.toContain("\\usepackage");
+    }
+  });
+
+  it("adds no package for an unstarred equation", () => {
+    const changed = insertBlock("\\begin{equation}x=1\\end{equation}");
+    expect(changed).toContain("x=1");
+    expect(changed).not.toContain("\\usepackage");
+  });
+
+  it("still adds amsmath where amsmath is needed", () => {
+    expect(insertInline("$\\dfrac{a}{b}$")).toContain("\\usepackage{amsmath}");
+    expect(insertInline("$\\binom{a}{b}$")).toContain("\\usepackage{amsmath}");
+    expect(insertBlock("\\begin{equation*}x=1\\end{equation*}")).toContain("\\usepackage{amsmath}");
+    expect(insertBlock("\\begin{align}x&=1\\end{align}")).toContain("\\usepackage{amsmath}");
+  });
+
+  it("adds nothing for a link address when url or hyperref is loaded", () => {
+    for (const preamble of ["\\usepackage{url}", "\\usepackage{hyperref}"]) {
+      const changed = insertInline("\\url{https://example.org}", preamble);
+      expect(changed).toBe(document("Alpha\\url{https://example.org}", preamble));
+    }
+  });
+
+  it("adds only url for a link address in a document without either", () => {
+    const changed = insertInline("\\url{https://example.org}");
+    expect(changed).toContain("\\usepackage{url}");
+    expect(changed).not.toContain("hyperref");
+  });
+});
