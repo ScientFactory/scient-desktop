@@ -8715,6 +8715,13 @@ function serializeScientificPreview(node: JSONContent): string | null {
   ].join(eol);
 }
 
+const FIGURE_APPEARANCE = [
+  "figureWidth",
+  "figurePlacement",
+  "figureAlignment",
+  "figureStarred",
+] as const;
+
 /**
  * Caption, label and path edits replace only their own text. The float's other
  * lines, its alignment and any formatting around the caption text stay as written.
@@ -8739,7 +8746,9 @@ function patchFigurePreviewFields(node: JSONContent): string | null | undefined 
     "figureCaptionPosition",
     "figureStarred",
   ])
-    if (node.attrs?.[key] !== original[key]) return locked ? null : undefined;
+    if (node.attrs?.[key] !== original[key])
+      // Width, placement, alignment and star are spliced around a read-only caption.
+      return locked && !(FIGURE_APPEARANCE as readonly string[]).includes(key) ? null : undefined;
   const path = safeLatexArgument(node.attrs?.path);
   const label = safeLatexLabel(node.attrs?.label ?? "");
   const caption = node.attrs?.caption;
@@ -8808,13 +8817,6 @@ function removedCommandRanges(
   });
 }
 
-const FIGURE_APPEARANCE = [
-  "figureWidth",
-  "figurePlacement",
-  "figureAlignment",
-  "figureStarred",
-] as const;
-
 /**
  * Width, placement, alignment, star and label changes splice only their own
  * bytes; captions (with any short caption), comments and option order stay.
@@ -8829,6 +8831,7 @@ function spliceFigureAppearance(node: JSONContent): string | null | undefined {
   // Adding or removing a label; renaming one is a field patch.
   const labelChanged =
     label !== null && label !== original.label && (label === "" || original.label === "");
+  if (labelChanged && original.sourceMeta.labelInCaption) return null;
   if (!labelChanged && FIGURE_APPEARANCE.every((key) => node.attrs?.[key] === original[key]))
     return undefined;
   const patches: { from: number; to: number; value: string }[] = [];
@@ -8944,9 +8947,10 @@ function serializeFigurePreview(node: JSONContent): string | null {
   const spliced = spliceFigureAppearance(node);
   if (spliced !== undefined) return spliced;
   // Rebuilding writes captions and lines from display text: only a figure the
-  // rebuild reproduces byte for byte may be rebuilt.
+  // rebuild reproduces byte for byte may be rebuilt, never one with a read-only caption.
   const raw = node.attrs?.raw;
   const original = typeof raw === "string" ? parseFigurePreview(raw) : null;
+  if (original?.attrs?.sourceMeta?.captionLocked === true) return null;
   if (original && rebuildFigurePreview(original) !== raw) return null;
   return rebuildFigurePreview(node);
 }
@@ -12405,6 +12409,39 @@ function lockedCaptionSpans(block: LatexVisualSourceBlock): LatexLockedSpan[] {
 }
 
 /**
+ * A figure change around a read-only caption, such as starring the float, gives one
+ * minimal patch across the caption. It is split into the writes before and after the
+ * caption when the new text keeps the caption's bytes exactly once.
+ */
+function splitAroundLockedCaptions(
+  projection: LatexVisualDocument,
+  patches: readonly DocumentSourcePatch[],
+): readonly DocumentSourcePatch[] {
+  const captions = projection.blocks.flatMap(lockedCaptionSpans);
+  if (!captions.length) return patches;
+  const source = projection.source;
+  const split = patches.flatMap((patch): DocumentSourcePatch[] => {
+    const caption = captions.find(
+      (span) => span.from < span.to && patch.start <= span.from && span.to <= patch.end,
+    );
+    const at = caption ? patch.replacement.indexOf(caption.raw) : -1;
+    if (!caption || at < 0 || patch.replacement.lastIndexOf(caption.raw) !== at) return [patch];
+    return [
+      latexOwnedSourcePatch(source, patch.start, caption.from, patch.replacement.slice(0, at)),
+      latexOwnedSourcePatch(
+        source,
+        caption.to,
+        patch.end,
+        patch.replacement.slice(at + caption.raw.length),
+      ),
+    ].filter((part) => part !== null);
+  });
+  return applyDocumentSourcePatches(source, split) === applyDocumentSourcePatches(source, patches)
+    ? split
+    : patches;
+}
+
+/**
  * Whether a published edit leaves every locked span byte for byte, and still read as the
  * same call: no patch inside it, no letters joining a final control word, no new token
  * filling an empty optional slot and no backslash before it.
@@ -12576,14 +12613,15 @@ function applyChange(
         () => {
           const change = planLatexVisualDocumentChange(source, projection, nextContent, context);
           if (!change) return null;
-          return keepsLockedSpans(
-            lockedSourceSpans(projection),
-            change.edit.patches,
-            source,
-            change.source,
-          )
+          const patches =
+            change.edit.source === projection.source
+              ? splitAroundLockedCaptions(projection, change.edit.patches)
+              : change.edit.patches;
+          if (!keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source))
+            return null;
+          return patches === change.edit.patches
             ? change
-            : null;
+            : { ...change, edit: { ...change.edit, patches } };
         },
       ),
     ),

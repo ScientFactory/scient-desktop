@@ -1235,10 +1235,21 @@ describe("figure caption removal and read-only captions", () => {
           node.attrs!.path = "g";
         }),
       ).toBe(document(figure.replace("{f}", "{g}"), graphicx));
+      // The width is spliced into the image's own options, around the caption.
+      expect(
+        edit(source, (node) => {
+          node.attrs!.figureWidth = "0.5\\linewidth";
+        }),
+      ).toBe(
+        document(
+          figure.replace("\\includegraphics{f}", "\\includegraphics[width=0.5\\linewidth]{f}"),
+          graphicx,
+        ),
+      );
       for (const change of [
         { caption: "", captionRemoved: true, label: "" },
         { caption: "Other" },
-        { figureWidth: "0.5\\linewidth" },
+        { caption: "Other", figureWidth: "0.5\\linewidth" },
       ])
         expect(
           edit(source, (node) => {
@@ -1378,6 +1389,55 @@ describe("figures whose caption has maths, references or citations", () => {
         node.attrs!.label = "fig:z";
       }),
     ).toBe(source.replace("fig:a}", "fig:z}"));
+  });
+
+  it("changes a figure's width, placement, alignment and star around a read-only caption", () => {
+    // The review's probe: the locked caption made the width change fail.
+    const source = document(
+      "\\begin{figure}\\includegraphics{f}\\caption{\\mystery{x}}\\end{figure}",
+      graphicx,
+    );
+    expect(firstBlock(source).attrs?.sourceMeta?.captionLocked).toBe(true);
+    expect(
+      edit(source, (node) => {
+        node.attrs!.figureWidth = "3cm";
+      }),
+    ).toBe(source.replace("\\includegraphics{f}", "\\includegraphics[width=3cm]{f}"));
+    expect(
+      edit(source, (node) => {
+        node.attrs!.figurePlacement = "t";
+        node.attrs!.figureStarred = true;
+      }),
+    ).toBe(
+      source
+        .replace("\\begin{figure}", "\\begin{figure*}[t]")
+        .replace("\\end{figure}", "\\end{figure*}"),
+    );
+    const centred = source.replace("\\includegraphics", "\\centering\n\\includegraphics");
+    expect(
+      edit(centred, (node) => {
+        node.attrs!.figureAlignment = "left";
+        node.attrs!.figureWidth = "3cm";
+      }),
+    ).toBe(
+      centred
+        .replace("\\centering", "\\raggedright")
+        .replace("\\includegraphics{f}", "\\includegraphics[width=3cm]{f}"),
+    );
+    // The caption itself stays read-only, alone or with a width change.
+    expect(
+      edit(source, (node) => {
+        node.attrs!.figureWidth = "3cm";
+        node.attrs!.caption = "Other";
+      }),
+    ).toBeNull();
+    const labelled = source.replace("\\mystery{x}}", "\\mystery{x}\\label{a}}");
+    expect(
+      edit(labelled, (node) => {
+        node.attrs!.figureWidth = "3cm";
+        node.attrs!.label = "";
+      }),
+    ).toBeNull();
   });
 
   it("keeps a figure with unknown material beside the image as source", () => {
