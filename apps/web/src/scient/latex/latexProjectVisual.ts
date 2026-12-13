@@ -61,6 +61,11 @@ export interface VisualProjectAssemblyOptions {
 const INCLUDE_LIMIT = 4096;
 const SOURCE_LIMIT = 4_000_000;
 const DEPTH_LIMIT = 32;
+// Files one assembly may ask for in all, and at once. Includes past them stay in place.
+const READ_LIMIT = 1024;
+const BATCH_LIMIT = 64;
+// The longest path a macro may expand to.
+const PATH_LIMIT = 4096;
 const INCLUDE_PATTERN =
   /\\(?:sub)?(?:input|include|subfile|subfileinclude|import|inputfrom|includefrom)(?![A-Za-z])/u;
 const INCLUDE_COMMANDS = new Set([
@@ -184,6 +189,8 @@ export function assembleVisualProject(
   // Conditionals declared with `\newif` so far.
   const conditionals = new Set<string>();
   let occurrences = 0;
+  // Every file an include has asked for, found or not.
+  const asked = new Set<string>();
   const append = (text: string, path: string | null, sourceFrom: number, occurrence: number) => {
     if (text.length === 0) return;
     const from = result.source.length;
@@ -194,13 +201,17 @@ export function assembleVisualProject(
     let value = text;
     for (let round = 0; round < 8; round++) {
       let unknown = false;
-      const next = value.replace(/\\([A-Za-z]+) */gu, (_match, name: string) => {
-        const literal = macros.get(name);
+      // Stop a value that grows past any path before building it.
+      let length = value.length;
+      const next = value.replace(/\\([A-Za-z]+) */gu, (match, name: string) => {
+        const literal = unknown ? null : macros.get(name);
         if (literal == null) unknown = true;
-        return literal ?? "";
+        else if ((length += literal.length - match.length) > PATH_LIMIT) unknown = true;
+        return unknown ? "" : literal!;
       });
       if (unknown) return null;
-      if (next === value) return value;
+      // A macro that names itself never ends.
+      if (next === value) return /\\/u.test(value) ? null : value;
       value = next;
     }
     return /\\/u.test(value) ? null : value;
@@ -265,6 +276,8 @@ export function assembleVisualProject(
     stack: readonly string[],
     imports: readonly string[],
     subfile: boolean,
+    // Text of the including files still to come after this one.
+    reserve: number,
   ) => {
     visited.add(path);
     const file = files.get(path);
@@ -477,19 +490,28 @@ export function assembleVisualProject(
             rootDirectory,
           ]
         : directories;
+      if (asked.size >= READ_LIMIT) {
+        result.incomplete = true;
+        continue;
+      }
       const { path: targetPath, tried } = locate(bases, target, pageBreak);
+      for (const candidate of tried) asked.add(candidate);
       if (targetPath === null) {
         for (const candidate of tried) absent.add(candidate);
         continue;
       }
       const included = files.get(targetPath);
+      // Read in batches; the rest stay in place until those arrive.
+      if (!included && result.missing.length >= BATCH_LIMIT) continue;
       const circular = [...stack, path].includes(targetPath);
+      const tail = reserve + end - (after + consumed);
       if (
         circular ||
         included?.truncated ||
         stack.length + 1 >= DEPTH_LIMIT ||
         occurrences >= INCLUDE_LIMIT ||
-        (included && result.source.length + included.contents.length > SOURCE_LIMIT)
+        (included &&
+          result.source.length + (at - cursor) + included.contents.length + tail > SOURCE_LIMIT)
       ) {
         // Kept in place. A file already read stays part of the document's inputs; past a
         // limit its own includes are not known.
@@ -500,7 +522,7 @@ export function assembleVisualProject(
       append(source.slice(cursor, at), path, cursor, occurrence);
       cursor = after + consumed;
       if (pageBreak) append("\n\\clearpage\n", null, 0, occurrence);
-      expand(targetPath, [...stack, path], nextImports, nextSubfile);
+      expand(targetPath, [...stack, path], nextImports, nextSubfile, tail);
       // File EOF ends a TeX input line, including an unterminated comment.
       if (!result.source.endsWith("\n")) append("\n", null, 0, occurrence);
       if (pageBreak) append("\n\\clearpage\n", null, 0, occurrence);
@@ -562,7 +584,7 @@ export function assembleVisualProject(
     );
     return bodyEnd;
   };
-  expand(root, [], [], false);
+  expand(root, [], [], false, 0);
   result.paths = [...visited];
   result.missing = [...new Set(result.missing)];
   result.absent = [...absent].filter((path) => !files.has(path));

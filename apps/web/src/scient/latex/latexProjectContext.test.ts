@@ -98,6 +98,17 @@ describe("declarations other files make for a document", () => {
     expect(latexDocumentMathSetup(`${unknown}\\begin{document}`).macros["myop"]).toBeUndefined();
   });
 
+  it("asks for no more package files than its limit, the class included", () => {
+    const names = Array.from({ length: 1000 }, (_, index) => `pkg${index}`).join(",");
+    const files = workspace({
+      "main.tex": `\\documentclass{article}\n\\usepackage{${names}}\n\\begin{document}\nText.\n\\end{document}\n`,
+    });
+    const document = assembleVisualProject("main.tex", files);
+    const context = visualProjectContext("main.tex", document, files);
+    expect(context.missing.length).toBeLessThanOrEqual(64);
+    expect(context.missing).toContain("article.cls");
+  });
+
   it("reads a local package's declarations and routes edits only to the file that owns them", () => {
     const { files, document, context, projection } = open("main.tex", {
       "main.tex": root,

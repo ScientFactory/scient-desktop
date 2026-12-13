@@ -1150,6 +1150,54 @@ describe("include resolution as TeX reads it", () => {
     expect(assembled.incomplete).toBe(true);
   });
 
+  it("bounds the files, the text and the path expansion one assembly may reach", () => {
+    // The review's probes. 5,000 chapters not read yet: asked for in batches, never all at once,
+    // and never more than a bounded number in all.
+    const many = files({
+      "main.tex": document(
+        Array.from({ length: 5000 }, (_, index) => `\\input{p${index}}`).join("\n"),
+      ),
+    });
+    const gone = new Set<string>();
+    let cold = assembleVisualProject("main.tex", many, { absent: gone });
+    expect(cold.missing.length).toBeLessThanOrEqual(64);
+    let asked = 0;
+    while (cold.missing.length > 0) {
+      asked += cold.missing.length;
+      for (const path of cold.missing) gone.add(path);
+      cold = assembleVisualProject("main.tex", many, { absent: gone });
+    }
+    expect(asked).toBeLessThanOrEqual(1024);
+    // The rest stay in place and the document opens.
+    expect(cold.incomplete).toBe(true);
+    expect(cold.source).toContain("\\input{p4999}");
+
+    // Four large chapters and the parent's text after them: the parent's text is kept, so the
+    // last chapter stays in place.
+    const large = assemble("main.tex", {
+      "main.tex": document(`\\input{a}\\input{a}\\input{a}\\input{a}${"x".repeat(300_000)}`),
+      "a.tex": "y".repeat(990_000),
+    }).assembled;
+    expect(large.source.length).toBeLessThanOrEqual(4_000_000);
+    expect(large.source).toContain("\\input{a}");
+    expect(large.incomplete).toBe(true);
+
+    // A path macro that doubles itself is unknown before it is built.
+    const doubled = assemble("main.tex", {
+      "main.tex": `\\def\\dup{${"\\dup".repeat(10)}}\n${document("\\input{\\dup}")}`,
+      "dup.tex": "Never.",
+    }).assembled;
+    expect(doubled.incomplete).toBe(true);
+    expect(doubled.missing).toEqual([]);
+    expect(doubled.source).toContain("\\input{\\dup}");
+    // So is one that names itself.
+    const itself = assemble("main.tex", {
+      "main.tex": `\\def\\self{\\self}\n${document("\\input{\\self}")}`,
+    }).assembled;
+    expect(itself.incomplete).toBe(true);
+    expect(itself.missing).toEqual([]);
+  });
+
   it("opens a project with hundreds of includes, keeping a circular one in place", () => {
     const entries: Record<string, string> = {
       "main.tex": document(

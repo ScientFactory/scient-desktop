@@ -319,6 +319,8 @@ export function visualProjectContext(
   // Local packages and classes are read where TeX finds them: in a directory it reads from.
   const overlay = new Map(files);
   const packages = new Set<string>();
+  // Names asked for, found or not: the class and every package name count.
+  let asked = 0;
   const withPackages = (text: string): string => {
     const clean = maskLatexSource(text, { literals: true });
     let result = "";
@@ -327,7 +329,8 @@ export function visualProjectContext(
       const extension = /class/iu.test(load[1]!) ? ".cls" : ".sty";
       const found: string[] = [];
       for (const name of load[2]!.split(",").map((item) => item.trim())) {
-        if (!name || !/^[^\\#$%{}]+$/u.test(name) || packages.size >= PACKAGE_LIMIT) continue;
+        if (!name || !/^[^\\#$%{}]+$/u.test(name) || asked >= PACKAGE_LIMIT) continue;
+        asked += 1;
         const path = find(
           directories.map((base) =>
             resolveLatexPath(base, name.endsWith(extension) ? name : `${name}${extension}`),
