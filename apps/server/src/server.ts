@@ -153,6 +153,7 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 // SCIENT-FORK:START — Scient WhatsApp link.
 import * as WacliInstallLive from "./scient/whatsapp/WacliInstallLive.ts";
+import * as WhatsAppTalk from "./scient/whatsapp/WhatsAppTalk.ts";
 import * as WhatsAppServiceLive from "./scient/whatsapp/WhatsAppServiceLive.ts";
 // SCIENT-FORK:END
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
@@ -1264,24 +1265,30 @@ export const layerMakeRoutes = Layer.mergeAll(
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(
-    Layer.mergeAll(
-      TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
-      SpeechSynthesisStreams.layer.pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
-            MathSpeech.layer,
+    // SCIENT-FORK:START — one WhatsApp listener per server, sharing voice services.
+    WhatsAppTalk.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          TranscriptionJobs.layer.pipe(Layer.provide(ChatGptTranscription.layer)),
+          SpeechSynthesisStreams.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(
+                SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
+                MathSpeech.layer,
+              ),
+            ),
+          ),
+        ).pipe(
+          Layer.provideMerge(
+            SpeechService.layer.pipe(
+              Layer.provide(layerServerSettings),
+              Layer.provide(SpeechCleanupTagger.layer),
+            ),
           ),
         ),
       ),
-    ).pipe(
-      Layer.provideMerge(
-        SpeechService.layer.pipe(
-          Layer.provide(layerServerSettings),
-          Layer.provide(SpeechCleanupTagger.layer),
-        ),
-      ),
     ),
+    // SCIENT-FORK:END
   ),
   Layer.provide(
     Layer.merge(

@@ -136,6 +136,19 @@ const MessageRow = Schema.Struct({
   MediaCaption: OptionalText,
 });
 const decodeMessageRow = Schema.decodeUnknownOption(MessageRow);
+const decodeOwnerPage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    messages: Schema.NullOr(Schema.Array(MessageRow)),
+    page: Schema.Struct({ has_more: Schema.Literal(false) }),
+  }),
+);
+
+/** Only a complete owner page can rule out a changed row. Always recheck candidates by ID. */
+export function readOwnerMessageKeys(data: unknown) {
+  const page = Option.getOrUndefined(decodeOwnerPage(data));
+  if (!page) return undefined;
+  return new Set((page.messages ?? []).map((m) => m.ChatJID + "\n" + m.MsgID));
+}
 
 const nonEmpty = (value: string | null | undefined) =>
   value === null || value === undefined || value === "" ? undefined : value;
@@ -191,6 +204,230 @@ export function readContacts(data: unknown): Array<WhatsAppContact> {
       ...(phone === undefined ? {} : { phone }),
     };
   });
+}
+
+// ── Talk: what the talk transport reads (see talkTransport.ts) ─────────────
+
+/** Go's time text in epoch milliseconds; Go's zero time (`0001-01-01T00:00:00Z`) is undefined. */
+function epochMillis(value: string | null | undefined): number | undefined {
+  const time = value ? Option.getOrUndefined(DateTime.make(value)) : undefined;
+  if (time === undefined) return undefined;
+  const millis = DateTime.toEpochMillis(time);
+  return millis > 0 ? millis : undefined;
+}
+
+const ChangesPage = Schema.Struct({
+  store_id: Schema.String,
+  changes: Rows,
+  has_more: Schema.Boolean,
+  next_checkpoint: Schema.String,
+});
+const decodeChangesPage = Schema.decodeUnknownOption(ChangesPage);
+const ChangeRow = Schema.Struct({
+  operation: Schema.String,
+  chat_jid: Schema.String,
+  msg_id: Schema.String,
+  message_time: OptionalText,
+});
+const decodeChangeRow = Schema.decodeUnknownOption(ChangeRow);
+
+export interface WacliChangesPage {
+  readonly storeId: string;
+  readonly checkpoint: string;
+  readonly hasMore: boolean;
+  readonly skippedRows?: boolean;
+  readonly changes: ReadonlyArray<{
+    readonly at?: number | undefined;
+    readonly operation: string;
+    readonly chat: string;
+    readonly id: string;
+  }>;
+}
+
+/** `data` of `messages changes` (content-free): undefined when it isn't one. */
+export function readChangesPage(data: unknown): WacliChangesPage | undefined {
+  const page = Option.getOrUndefined(decodeChangesPage(data));
+  if (page === undefined || page.store_id === "" || page.next_checkpoint === "") return undefined;
+  const changes = mapRows(page.changes, (row) => {
+    const change = Option.getOrUndefined(decodeChangeRow(row));
+    if (!change || (change.operation === "upsert" && (!change.chat_jid || !change.msg_id)))
+      return undefined;
+    return {
+      operation: change.operation,
+      chat: change.chat_jid,
+      id: change.msg_id,
+      at: epochMillis(change.message_time),
+    };
+  });
+  return {
+    storeId: page.store_id,
+    checkpoint: page.next_checkpoint,
+    hasMore: page.has_more,
+    changes,
+    ...(changes.length !== (page.changes?.length ?? 0) ? { skippedRows: true } : {}),
+  };
+}
+
+const OptionalFlag = Schema.optional(Schema.NullOr(Schema.Boolean));
+const ShownMessage = Schema.Struct({
+  ChatJID: Schema.String,
+  MsgID: Schema.String,
+  SenderJID: OptionalText,
+  FromMe: OptionalFlag,
+  Timestamp: OptionalText,
+  Text: OptionalText,
+  quoted_msg_id: OptionalText,
+  quoted_sender_jid: OptionalText,
+  Buttons: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
+  IsForwarded: OptionalFlag,
+  ForwardingScore: Schema.optional(Schema.NullOr(Schema.Finite)),
+  ReactionToID: OptionalText,
+  ReactionEmoji: OptionalText,
+  MediaType: OptionalText,
+  MediaCaption: OptionalText,
+  Filename: OptionalText,
+  MimeType: OptionalText,
+  Edited: OptionalFlag,
+  Revoked: OptionalFlag,
+  DeletedForMe: OptionalFlag,
+  deleted_at: OptionalText,
+  payload_purged_at: OptionalText,
+});
+const decodeShownMessage = Schema.decodeUnknownOption(ShownMessage);
+
+/** One stored message as `messages show` prints it, with what decides whether talk may use it. */
+export interface WacliShownMessage {
+  readonly chat: string;
+  readonly id: string;
+  readonly senderJid: string;
+  readonly fromMe: boolean;
+  /** Epoch milliseconds; undefined when wacli stored no time. */
+  readonly at: number | undefined;
+  readonly text: string;
+  readonly caption: string;
+  readonly quotedId: string | undefined;
+  readonly quotedSender: string | undefined;
+  readonly mediaType: string | undefined;
+  readonly filename: string | undefined;
+  readonly mimeType: string | undefined;
+  readonly hasButtons: boolean;
+  readonly forwarded: boolean;
+  readonly reaction: boolean;
+  readonly edited: boolean;
+  /** Revoked, deleted for me, tombstoned or purged. */
+  readonly deleted: boolean;
+}
+
+export function readShownMessage(data: unknown): WacliShownMessage | undefined {
+  const row = Option.getOrUndefined(decodeShownMessage(data));
+  if (row === undefined) return undefined;
+  return {
+    chat: row.ChatJID,
+    id: row.MsgID,
+    senderJid: row.SenderJID ?? "",
+    fromMe: row.FromMe === true,
+    at: epochMillis(row.Timestamp),
+    text: row.Text ?? "",
+    caption: row.MediaCaption ?? "",
+    quotedId: nonEmpty(row.quoted_msg_id),
+    quotedSender: nonEmpty(row.quoted_sender_jid),
+    mediaType: nonEmpty(row.MediaType),
+    filename: nonEmpty(row.Filename),
+    mimeType: nonEmpty(row.MimeType),
+    hasButtons: (row.Buttons?.length ?? 0) > 0,
+    forwarded: row.IsForwarded === true || (row.ForwardingScore ?? 0) > 0,
+    reaction: nonEmpty(row.ReactionToID) !== undefined || nonEmpty(row.ReactionEmoji) !== undefined,
+    edited: row.Edited === true,
+    deleted:
+      row.Revoked === true ||
+      row.DeletedForMe === true ||
+      nonEmpty(row.deleted_at) !== undefined ||
+      nonEmpty(row.payload_purged_at) !== undefined,
+  };
+}
+
+// `groups list` prints wacli's store rows with Go's own field names.
+const GroupRow = Schema.Struct({
+  JID: Schema.String,
+  Name: OptionalText,
+  IsParent: OptionalFlag,
+  LinkedParentJID: OptionalText,
+  LeftAt: OptionalText,
+});
+const decodeGroupRow = Schema.decodeUnknownOption(GroupRow);
+
+export interface WacliGroup {
+  readonly jid: string;
+  readonly name: string;
+  /** A community, or a group inside one. */
+  readonly community: boolean;
+  readonly left: boolean;
+}
+
+export function readGroups(data: unknown): Array<WacliGroup> {
+  return mapRows(Option.getOrUndefined(decodeRows(data)), (row) => {
+    const group = Option.getOrUndefined(decodeGroupRow(row));
+    if (group === undefined || group.JID.trim() === "") return undefined;
+    return {
+      jid: group.JID,
+      name: group.Name ?? "",
+      community: group.IsParent === true || nonEmpty(group.LinkedParentJID) !== undefined,
+      left: epochMillis(group.LeftAt) !== undefined,
+    };
+  });
+}
+
+const ParticipantRow = Schema.Struct({
+  group_jid: Schema.String,
+  user_jid: Schema.String,
+  updated_at: OptionalText,
+});
+const decodeParticipantRow = Schema.decodeUnknownOption(ParticipantRow);
+
+export interface WacliGroupParticipant {
+  readonly jid: string;
+  /** When wacli last wrote the group's member list from a live answer, in epoch milliseconds. */
+  readonly updatedAt: number | undefined;
+}
+
+/** `groups participants list`: the member list wacli last saved, never a live answer. */
+export function readGroupParticipants(
+  data: unknown,
+  chat: string,
+): Array<WacliGroupParticipant> | undefined {
+  const rows = Option.getOrUndefined(decodeRows(data));
+  if (rows === undefined) return undefined;
+  const out: Array<WacliGroupParticipant> = [];
+  for (const row of rows ?? []) {
+    const participant = Option.getOrUndefined(decodeParticipantRow(row));
+    // One row it can't read makes the whole list unreadable: membership is all or nothing.
+    if (participant === undefined || participant.group_jid !== chat) return undefined;
+    out.push({ jid: participant.user_jid, updatedAt: epochMillis(participant.updated_at) });
+  }
+  return out;
+}
+
+const MediaDownload = Schema.Struct({
+  chat: Schema.String,
+  id: Schema.String,
+  path: Schema.String,
+  mime_type: OptionalText,
+});
+const decodeMediaDownload = Schema.decodeUnknownOption(MediaDownload);
+
+/** `media download`: the exact message's file, already checked against its hash by wacli. */
+export const readMediaDownload = (data: unknown) =>
+  Option.getOrUndefined(decodeMediaDownload(data));
+
+const ShownChat = Schema.Struct({ jid: Schema.String, kind: OptionalText, name: OptionalText });
+const decodeShownChat = Schema.decodeUnknownOption(ShownChat);
+
+/** `chats show`: one stored chat. Its name is empty when wacli knows only the JID. */
+export function readShownChat(data: unknown): { readonly name: string } | undefined {
+  const chat = Option.getOrUndefined(decodeShownChat(data));
+  if (chat === undefined || chat.jid === "") return undefined;
+  const name = (chat.name ?? "").trim();
+  return { name: name === chat.jid || name.includes("@") ? "" : name };
 }
 
 /** The running sync's reply to a delegated send. */

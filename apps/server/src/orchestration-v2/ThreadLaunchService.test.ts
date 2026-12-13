@@ -3543,3 +3543,141 @@ it.effect.each([{ requested: "werkstatt/baseline", blocking: "werkstatt" }])(
       }).pipe(Effect.provide(harness.layer));
     }),
 );
+
+// SCIENT-FORK:START — exercise WhatsApp with the private launch harness and real SQLite queue.
+it.effect(
+  "WhatsApp continues an existing thread exactly once and opens a new one in its project",
+  () => {
+    const harness = makeHarness({
+      providers: [
+        {
+          instanceId: modelSelection.instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "test",
+          status: "ready",
+          supportedRuntimeModes: ["full-access"],
+          auth: { status: "authenticated" },
+          checkedAt: project.createdAt,
+          models: [
+            { slug: modelSelection.model, name: "Codex", isCustom: false, capabilities: null },
+          ],
+          slashCommands: [],
+          skills: [],
+        },
+      ],
+    });
+    return Effect.gen(function* () {
+      const { makeTalkThreadsWith, destination } = yield* Effect.promise(
+        () => import("../scient/whatsapp/talkThreads.ts"),
+      );
+      const launch = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launch.launch({
+        ...launchInput({ command: "wa-launch", thread: "wa-thread" }),
+        runtimeMode: "approval-required",
+      });
+      const makeRouter = makeTalkThreadsWith(() => Effect.die("unexpected attachment")).pipe(
+        Effect.provide(
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () =>
+              Effect.succeed([
+                { ...project, hasCustomTitle: false, autoPull: false, projectIcon: null },
+              ]),
+          }),
+        ),
+      );
+      const router = yield* makeRouter;
+      const choice = {
+        projectId,
+        agentId: modelSelection.instanceId,
+        model: modelSelection.model,
+        runtimeMode: "full-access",
+      } as const;
+      const restricted = yield* makeRouter.pipe(
+        Effect.provide(
+          ServerSettings.layerTest(
+            {},
+            {
+              organization: "Example",
+              lockedSettings: [],
+              limits: { maxRuntimeMode: "approval-required" },
+            },
+          ),
+        ),
+      );
+      assert.deepStrictEqual((yield* restricted.setup).agents, []);
+      yield* Effect.flip(restricted.assistant(choice, "wa-restricted"));
+      assert.equal((yield* restricted.list([threadId]))[0]?.permissions, "Ask for approval");
+      yield* Effect.flip(router.assistant({ ...choice, agentId: "missing" }, "wa-unavailable"));
+      const assistant = yield* router.assistant(choice, "wa-assistant");
+      assert.equal(assistant.runtimeMode, "full-access");
+      assert.equal((yield* router.list([assistant.id]))[0]?.permissions, "Full access");
+      const followUp = yield* router.create(destination(assistant), "wa-follow-up", "Follow up");
+      assert.equal(followUp.runtimeMode, "full-access");
+      assert.equal(assistant.title, "WhatsApp assistant");
+      assert.equal((yield* router.assistant(choice, "wa-assistant")).id, assistant.id);
+      for (let i = 0; i < 11; i++) {
+        yield* launch.launch({
+          ...launchInput({ command: "wa-page-" + i, thread: "wa-page-" + i }),
+          title: "Report " + i,
+        });
+      }
+      const first = yield* router.search(projectId, "Report", 0);
+      const last = yield* router.search(projectId, "Report", 10);
+      assert.equal(first.more, true);
+      assert.equal(first.threads.length, 10);
+      assert.equal(last.more, false);
+      assert.equal(last.threads.length, 1);
+      assert.equal(new Set([...first.threads, ...last.threads].map((t) => t.id)).size, 11);
+      assert.deepStrictEqual(
+        (yield* router.search(projectId, "ASSIST", 0)).threads.map((t) => t.id),
+        [assistant.id],
+      );
+      assert.deepStrictEqual((yield* router.search(otherProjectId, "", 0)).threads, []);
+      assert.deepStrictEqual(
+        (yield* router.list([threadId])).map((t) => t.id),
+        [threadId],
+      );
+      const target = destination(yield* router.select(threadId));
+      assert.equal(target.permissions, "approval-required");
+      const send = () =>
+        router.send(target, "wa-one", "WhatsApp test message", undefined, () => true);
+      const run = yield* send();
+      assert.equal(yield* send(), run);
+      const projection = yield* threads.getThreadProjection(threadId);
+      assert.deepStrictEqual(
+        projection.messages.map((message) => message.text),
+        ["WhatsApp test message"],
+      );
+      assert.equal(projection.messages[0]?.runId, run);
+      const notice = yield* router.send(
+        target,
+        "message:launch-notice:wa-one:origin:test",
+        "Launched work completed",
+        undefined,
+        () => true,
+      );
+      yield* router.send(target, "wa-middle", "Other work", undefined, () => true);
+      yield* router.send(target, "wa-last", "Another reply", undefined, () => true);
+      const { makeTalkUpdates } = yield* Effect.promise(
+        () => import("../scient/whatsapp/talkUpdates.ts"),
+      );
+      const { updates } = yield* makeTalkUpdates;
+      const notices = yield* updates([threadId], -1, 48);
+      assert.deepStrictEqual(
+        notices.map((row) => row.runId),
+        [notice],
+      );
+      assert.deepStrictEqual(yield* updates([threadId], notices[0]!.at, 48), []);
+      assert.deepStrictEqual(yield* updates([threadId], 4102444800000, 48), []);
+      const created = yield* router.create(target, "wa-another", "Next question");
+      assert.equal(created.projectId, projectId);
+      assert.equal(created.title, "Next question");
+      assert.equal(created.runtimeMode, target.permissions);
+      assert.notEqual(created.id, target.threadId);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+// SCIENT-FORK:END

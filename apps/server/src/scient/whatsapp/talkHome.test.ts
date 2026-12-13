@@ -1,0 +1,108 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { inspectScientProject } from "@scientfactory/project-init";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as ServerConfig from "../../config.ts";
+import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
+import { ProjectCloneTracker } from "../../project/ProjectCloneTracker.ts";
+import { ProjectEnrichmentService } from "../../project/ProjectEnrichmentService.ts";
+import { ProjectService, ProjectInvalidError } from "../../project/ProjectService.ts";
+import { makeTalkHome } from "./talkHome.ts";
+
+const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+const layer = (base: string) =>
+  Layer.merge(RuntimeLayer.layerProjectService, ProjectStore.layer).pipe(
+    Layer.provide(Layer.mock(ProjectCloneTracker)({ discard: () => Effect.void })),
+    Layer.provide(
+      Layer.mock(ProjectEnrichmentService)({
+        invalidate: () => Effect.void,
+        getAvailable: () =>
+          Effect.succeed({
+            repositoryIdentity: null,
+            faviconPath: null,
+            repositoryIdentityResolved: true,
+          }),
+      }),
+    ),
+    Layer.provideMerge(WorkspacePaths.layer),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provideMerge(ServerConfig.layerTest(base, base)),
+    Layer.provideMerge(platform),
+  );
+it.effect(
+  "keeps the assistant and edited instructions across reconnects and isolates accounts and same-name projects",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.makeTempDirectoryScoped({ prefix: "wa-home-" });
+      yield* Effect.gen(function* () {
+        const projectService = yield* ProjectService;
+        const unrelated = yield* projectService.create({
+          projectId: ProjectId.make("mine"),
+          commandId: CommandId.make("mine"),
+          title: "WhatsApp",
+          workspaceRoot: path.join(base, "mine"),
+          createWorkspaceRootIfMissing: true,
+        });
+        const home = yield* makeTalkHome;
+        assert.isUndefined(yield* home.lookup("phone-a"));
+        const id = yield* home.ensure("phone-a");
+        assert.notEqual(id, unrelated.id);
+        const thread = ThreadId.make("assistant");
+        yield* home.remember("phone-a", id, thread);
+        const saved = yield* home.lookup("phone-a");
+        assert.equal(saved?.threadId, thread);
+        const root = saved!.workspaceRoot;
+        assert.equal(
+          (yield* Effect.promise(() => inspectScientProject(root))).state,
+          "initialized",
+        );
+        const file = path.join(root, "AGENTS.md");
+        assert.include(yield* fs.readFileString(file), "scient_thread_send");
+        assert.equal(yield* fs.readFileString(path.join(root, "CLAUDE.md")), "@AGENTS.md\n");
+        yield* fs.writeFileString(file, "Personal preferences");
+        const again = yield* makeTalkHome;
+        assert.equal(yield* again.ensure("phone-a"), id);
+        assert.equal((yield* again.lookup("phone-a"))?.threadId, thread);
+        assert.equal(yield* fs.readFileString(file), "Personal preferences");
+        assert.isUndefined(yield* again.lookup("phone-b"));
+        assert.notEqual(yield* again.ensure("phone-b"), id);
+        const config = yield* ServerConfig.ServerConfig;
+        const managed = path.join(config.baseDir, "projects");
+        const before = yield* fs.readDirectory(managed);
+        const failure = new ProjectInvalidError({ projectId: id, detail: "test failure" });
+        for (const commit of [false, true]) {
+          const failing = yield* makeTalkHome.pipe(
+            Effect.provideService(ProjectService, {
+              ...projectService,
+              create: (input) =>
+                (commit ? projectService.create(input) : Effect.void).pipe(
+                  Effect.andThen(Effect.fail(failure)),
+                ),
+            }),
+          );
+          yield* Effect.flip(failing.ensure("phone-c"));
+          const candidate = yield* again.lookup("phone-c");
+          if (commit) {
+            assert.isDefined(candidate);
+            assert.isTrue(yield* fs.exists(path.join(candidate!.workspaceRoot, "AGENTS.md")));
+          } else {
+            assert.isUndefined(candidate);
+            assert.deepStrictEqual(yield* fs.readDirectory(managed), before);
+          }
+        }
+        assert.isFalse(yield* fs.exists(path.join(unrelated.workspaceRoot, "AGENTS.md")));
+      }).pipe(Effect.provide(layer(base)));
+    }).pipe(Effect.scoped, Effect.provide(platform)),
+);
