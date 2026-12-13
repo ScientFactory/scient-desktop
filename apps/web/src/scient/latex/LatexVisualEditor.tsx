@@ -12100,10 +12100,13 @@ function LatexVisualEditorReady(
                                       value.text === linkDialog.text && linkDialog.source
                                         ? linkDialog.source
                                         : escapeText(value.text);
-                                    // A link that shows its own address is \url, which url
-                                    // or hyperref already gives; \url takes it as typed.
+                                    // A link that shows its own address in plain text is
+                                    // \url, which url or hyperref already gives; a formatted
+                                    // label stays an \href label.
                                     const address =
-                                      value.text === value.url && !/[\\{}%#\s]/u.test(value.url);
+                                      value.text === value.url &&
+                                      linkText === escapeText(value.text) &&
+                                      !/[\\{}%#\s]/u.test(value.url);
                                     editor
                                       .chain()
                                       .focus()
