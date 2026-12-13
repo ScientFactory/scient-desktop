@@ -9,7 +9,11 @@ import {
   resetNaturalMeasurement,
 } from "./latexNaturalMeasurement";
 import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
-import { latexVisualLayoutProfile, CSS_PIXELS_PER_INCH } from "./latexVisualLayout";
+import {
+  latexVisualLayoutProfile,
+  CSS_PIXELS_PER_INCH,
+  type LatexVisualLayoutProfile,
+} from "./latexVisualLayout";
 import { appendLatexProsePreview } from "./LatexProsePreview";
 import { latexRunningPageFields, latexRunningPageStyle } from "./latexPageLayouts";
 import { latexBlockFootnotes, latexEquationReferencesKey } from "./latexEquationReferences";
@@ -536,13 +540,23 @@ function mapPagedDecorations(previous: DecorationSet, tr: Transaction) {
 }
 
 /** Page sheets are outside ProseMirror; one live model owns every visible fragment. */
-export const LatexPagedPresentation = Extension.create<{ source: () => string }>({
+/** The page as shown when a narrow panel takes it to its own width: the paper and side margins. */
+export type LatexScreenPage = Pick<
+  LatexVisualLayoutProfile,
+  "paperWidthIn" | "marginLeftIn" | "marginRightIn"
+> | null;
+
+export const LatexPagedPresentation = Extension.create<{
+  source: () => string;
+  screenPage: () => LatexScreenPage;
+}>({
   name: "latexPagedPresentation",
   addOptions() {
-    return { source: () => "" };
+    return { source: () => "", screenPage: () => null };
   },
   addProseMirrorPlugins() {
     const source = this.options.source;
+    const screenPage = this.options.screenPage;
     return [
       new Plugin<Presentation>({
         key: latexPagedKey,
@@ -676,7 +690,7 @@ export const LatexPagedPresentation = Extension.create<{ source: () => string }>
             const paper = view.dom.closest<HTMLElement>(".scient-latex-visual-paper");
             if (!paper) return;
             const setup = source();
-            const profile = latexVisualLayoutProfile(setup);
+            const profile = { ...latexVisualLayoutProfile(setup), ...screenPage() };
             const context = JSON.stringify(profile);
             if (context !== cachedProfile) {
               resetNaturalMeasurement(view);

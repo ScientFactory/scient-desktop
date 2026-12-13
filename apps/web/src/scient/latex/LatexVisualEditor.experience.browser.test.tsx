@@ -18,7 +18,7 @@ import "./scient-latex.css";
 const draftKey = "browser-experience";
 let latest = "";
 
-async function mount(stack: AsyncDisposableStack, initial: string) {
+async function mount(stack: AsyncDisposableStack, initial: string, width = 1200) {
   latest = initial;
   clearVisualDraft(draftKey);
   function Harness() {
@@ -46,7 +46,7 @@ async function mount(stack: AsyncDisposableStack, initial: string) {
   }
   await page.viewport(1400, 900);
   const container = document.createElement("div");
-  Object.assign(container.style, { width: "1200px", height: "900px" });
+  Object.assign(container.style, { width: `${width}px`, height: "900px" });
   document.body.append(container);
   stack.defer(() => {
     container.remove();
@@ -200,3 +200,27 @@ it("copies a selected source box with its source as the HTML part's text too", a
   const html = new DOMParser().parseFromString(transfer.getData("text/html"), "text/html");
   expect(html.body.textContent).toBe("\\nocite{*} % all");
 });
+
+it.each([1200, 540, 300])(
+  "Fit width opens with body text of at least 12 px in a %i px panel, the page no wider than it",
+  async (width) => {
+    await using stack = new AsyncDisposableStack();
+    const words = "Words that wrap across the line of a narrow page. ".repeat(12);
+    const { editor, container } = await mount(stack, doc(`${words}\n\n${words}`), width);
+    const scroll = container.querySelector<HTMLElement>(".scient-latex-visual-scroll")!;
+    const paper = container.querySelector<HTMLElement>(".scient-latex-visual-paper")!;
+    const paragraph = editor.view.dom.querySelector("p")!;
+    await vi.waitFor(() => {
+      const scale = paper.getBoundingClientRect().width / paper.offsetWidth;
+      expect(
+        Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
+      ).toBeGreaterThanOrEqual(11.99);
+      expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
+      expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
+        paper.getBoundingClientRect().right,
+      );
+    });
+    // The text reflows inside the page; nothing was written.
+    expect(latest).toBe(doc(`${words}\n\n${words}`));
+  },
+);
