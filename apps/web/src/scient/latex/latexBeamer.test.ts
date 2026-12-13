@@ -1106,6 +1106,25 @@ describe("item specifications", () => {
     });
     expect(added).toBe(source.replace("  \\item<3-> Last\n", "  \\item<3-> Last\n\\item More\n"));
   });
+
+  // Re-check BD3: Beamer reads the specification after a custom marker too.
+  it("keeps a specification after a custom marker in the item opening", () => {
+    const marked = deck(
+      "\\begin{frame}\n\\begin{itemize}\n\\item[x]<2> First\n\\item<3> Next\n\\end{itemize}\n\\end{frame}",
+    );
+    const list = (content: JSONContent) =>
+      walk(content).find((node) => node.type === "bulletList")!;
+    expect(walk(list(project(marked).content)).some((node) => node.text?.includes("<2>"))).toBe(
+      false,
+    );
+    fidelity(marked, ["First", "Start"]);
+    expect(
+      editSlide(marked, (nodes) => {
+        const items = list({ type: "doc", content: nodes }).content!;
+        items.reverse();
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("statements the class options leave out", () => {

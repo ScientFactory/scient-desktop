@@ -112,6 +112,7 @@ import {
   latexBeamerSetup,
   latexInlineWrapper,
   latexItemOpeningEnd,
+  latexItemSpecificationEnd,
   latexInlineWrapperMark,
   latexInlineWrapperSource,
   parseLatexBeamerBlock,
@@ -1933,7 +1934,9 @@ function parseList(
           const argument = optionalArgumentRange(body, cursor + length);
           if (!argument || hasLatexComment(argument.source)) return null;
           label = argument.source;
-          length = argument.end - cursor + /^\s*/u.exec(body.slice(argument.end))![0].length;
+          length =
+            (latexItemSpecificationEnd(body, argument.end) ??
+              argument.end + /^\s*/u.exec(body.slice(argument.end))![0].length) - cursor;
         }
         matches.push({ index: cursor, length, label });
         cursor += length - 1;

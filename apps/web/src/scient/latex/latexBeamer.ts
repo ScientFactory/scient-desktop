@@ -521,8 +521,16 @@ function beamerCommand(name: string, beamer: LatexBeamerSetup | null = reading):
 export function latexItemOpeningEnd(source: string): number | null {
   const item = /^\\item(?![a-zA-Z])\s*/u.exec(source);
   if (!item) return null;
-  const spec = beamerCommand("item") ? overlaySpecification(source, skipSpaces(source, 5)) : null;
-  return spec === null ? item[0].length : spec + /^\s*/u.exec(source.slice(spec))![0].length;
+  return latexItemSpecificationEnd(source, 5) ?? item[0].length;
+}
+
+/**
+ * In a deck, the end of an item's overlay specification at `at`, after `\item` or after its
+ * marker `[…]` (Beamer reads either order), with the spaces after it; else null.
+ */
+export function latexItemSpecificationEnd(source: string, at: number): number | null {
+  const spec = beamerCommand("item") ? overlaySpecification(source, skipSpaces(source, at)) : null;
+  return spec === null ? null : spec + /^\s*/u.exec(source.slice(spec))![0].length;
 }
 
 interface Slot {
@@ -1319,7 +1327,9 @@ function itemLocks(node: JSONContent): string[] {
     seen.add(from);
     const range = meta.items!.find((candidate) => candidate.from === from);
     const opening = range ? raw.slice(range.from, range.bodyFrom) : "";
-    return overlaySpecification(opening, skipSpaces(opening, 5)) === null
+    const marker = /^\\item\s*\[/u.test(opening) ? latexSourceArgument(opening, 5, "[", "]") : null;
+    return overlaySpecification(opening, skipSpaces(opening, 5)) === null &&
+      (!marker || overlaySpecification(opening, skipSpaces(opening, marker.end)) === null)
       ? []
       : [`item:${opening}`];
   });
