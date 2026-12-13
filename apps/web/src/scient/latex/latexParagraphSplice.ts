@@ -50,16 +50,16 @@ export function latexParagraphSplice(
 }
 
 /**
- * Where blocks inserted after another go: after its closing line, comment included, so the
- * gap before the next block and its indentation stay as they were. The inserted text takes a
- * blank line before it and, unless the gap already has one, after it.
+ * Where blocks inserted after another go: after its closing line, comment included, as a blank
+ * line and the text, so the gap before the next block and its indentation stay as they were.
+ * Only a following paragraph, which would otherwise join the text, takes a blank line after it.
  */
 export function latexBlockInsertion(
   source: string,
   from: number,
   removed: number,
   before: { readonly to: number } | undefined,
-  after: { readonly from: number } | undefined,
+  after: { readonly from: number; readonly node?: { readonly type?: string } } | undefined,
   eol: string,
 ): { at: number; before: string; after: string } | null {
   if (removed || !before || (after && after.from !== from) || (!after && before.to !== from))
@@ -67,9 +67,10 @@ export function latexBlockInsertion(
   const at = before.to + (/^[\t ]*%[^\r\n]*/u.exec(source.slice(before.to))?.[0].length ?? 0);
   const gap = after ? source.slice(at, after.from) : "";
   if (!/^\s*$/u.test(gap)) return null;
+  const joins = after?.node?.type === "paragraph" && !/\r?\n[\t ]*\r?\n/u.test(gap);
   return {
     at,
     before: eol + eol,
-    after: !after || /\r?\n[\t ]*\r?\n/u.test(gap) ? "" : /^\r?\n/u.test(gap) ? eol : eol + eol,
+    after: !joins ? "" : /^\r?\n/u.test(gap) ? eol : eol + eol,
   };
 }

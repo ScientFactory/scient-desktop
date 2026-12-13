@@ -123,7 +123,7 @@ describe("leaving a list keeps the closing line and the next block as written", 
 const AROUND = [
   ["an indented next paragraph", "First.\n\n  Second.", "First.\n\nMid\n\n  Second."],
   ["four line ends", "First.\n\n\n\nSecond.", "First.\n\nMid\n\n\n\nSecond."],
-  ["a heading on the next line", "First.\n\\section{Next}", "First.\n\nMid\n\n\\section{Next}"],
+  ["a heading on the next line", "First.\n\\section{Next}", "First.\n\nMid\n\\section{Next}"],
   ["the end of the document", "First.", "First.\n\nMid"],
 ] as const;
 
@@ -324,5 +324,65 @@ describe("an edit undone by hand writes back the bytes that were there", () => {
     caretAfter(editor, "day");
     await userEvent.keyboard("s");
     await vi.waitFor(() => expect(latest).toBe(doc("A \\textbf{bri}\\textbf{ght} days.")));
+  });
+});
+
+describe("a new paragraph is written as a separator and its text at the boundary", () => {
+  it.each([
+    ["a paragraph", "First.\n\n  Second.", "First.\n\nHi\n\n  Second."],
+    ["a display", "First.\n\\[x\\]", "First.\n\nHi\n\\[x\\]"],
+    [
+      "an equation environment",
+      "First.\n\\begin{equation}\nx\n\\end{equation}",
+      "First.\n\nHi\n\\begin{equation}\nx\n\\end{equation}",
+    ],
+    ["a heading", "First.\n\\section{Next}", "First.\n\nHi\n\\section{Next}"],
+    [
+      "a list",
+      "First.\n\\begin{itemize}\n\\item One\n\\end{itemize}",
+      "First.\n\nHi\n\\begin{itemize}\n\\item One\n\\end{itemize}",
+    ],
+    [
+      "an environment box",
+      "First.\n\\begin{center}\nBox\n\\end{center}",
+      "First.\n\nHi\n\\begin{center}\nBox\n\\end{center}",
+    ],
+    [
+      "a figure",
+      "First.\n\\begin{figure}\n\\caption{Cap}\n\\end{figure}",
+      "First.\n\nHi\n\\begin{figure}\n\\caption{Cap}\n\\end{figure}",
+    ],
+    ["the end of the body", "First.", "First.\n\nHi"],
+  ])("before %s", async (_case, body, typed) => {
+    await using stack = new AsyncDisposableStack();
+    const { editor } = await mount(stack, doc(body));
+    caretAfter(editor, "First.");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("Hi");
+    await vi.waitFor(() => expect(latest).toBe(doc(typed)));
+  });
+
+  it.each([
+    ["before its space", "First."],
+    ["after its space", "First. "],
+  ])("after a line with a trailing comment, the caret %s", async (_case, at) => {
+    await using stack = new AsyncDisposableStack();
+    const { editor } = await mount(stack, doc("First. % kept\n\nSecond."));
+    caretAfter(editor, at);
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("Hi");
+    await vi.waitFor(() => expect(latest).toBe(doc("First. % kept\n\nHi\n\nSecond.")));
+  });
+
+  it("at the start of the body", async () => {
+    await using stack = new AsyncDisposableStack();
+    const { editor } = await mount(stack, doc("First.\n\n  Second."));
+    caretAfter(editor, "");
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1)));
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(editor.state.doc.firstChild?.content.size).toBe(0));
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1)));
+    await userEvent.keyboard("Hi");
+    await vi.waitFor(() => expect(latest).toBe(doc("Hi\n\nFirst.\n\n  Second.")));
   });
 });

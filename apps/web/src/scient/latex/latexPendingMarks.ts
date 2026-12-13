@@ -99,6 +99,25 @@ export function latexPendingMarksAfter(tr: Transaction): ReadonlySet<number> {
 /** Keeps the marks of the paragraphs Enter made as the document changes. */
 export const LatexPendingMarks = Extension.create({
   name: "latexPendingMarks",
+  priority: 1000,
+  addKeyboardShortcuts() {
+    return {
+      // Only spaces after the caret (the space before a line comment): Enter there is Enter at
+      // the end, so the spaces stay on their line and the new paragraph starts empty.
+      Enter: ({ editor }) => {
+        const { $from, empty } = editor.state.selection;
+        if (!empty || $from.parent.type.name !== "paragraph" || $from.parentOffset === 0)
+          return false;
+        const rest = $from.parent.slice($from.parentOffset).content;
+        let spaces = rest.size > 0;
+        rest.forEach((child) => {
+          if (!child.isText || child.marks.length || child.text!.trim()) spaces = false;
+        });
+        if (spaces) editor.commands.setTextSelection($from.end());
+        return false;
+      },
+    };
+  },
   addProseMirrorPlugins() {
     return [
       new Plugin({

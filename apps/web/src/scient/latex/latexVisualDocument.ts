@@ -14103,10 +14103,7 @@ function planLatexVisualDocumentChange(
       to = after.from;
     else if (!replacement && !after)
       to += /^[\t ]*%[^\r\n]*/u.exec(source.slice(to))?.[0].length ?? 0;
-    const inserted =
-      before?.node.type === "latexDisplayMath" || after?.node.type === "latexDisplayMath"
-        ? null
-        : latexBlockInsertion(source, from, oldChanged.length, before, after, eol);
+    const inserted = latexBlockInsertion(source, from, oldChanged.length, before, after, eol);
     if (inserted && replacement) {
       from = to = inserted.at;
       replacement = inserted.before + replacement + inserted.after;
