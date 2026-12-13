@@ -10888,9 +10888,16 @@ function planLatexVisualDocumentChange(
     .join("");
   // Own only whitespace at the edited boundaries. Otherwise inserting/deleting
   // a block leaves old separators behind and blank lines accumulate over time.
+  let deletion: { gap: string; before: boolean; after: boolean } | null = null;
   if (oldChanged.length !== newChanged.length) {
     const before = previous[prefix - 1];
     const after = previous[previous.length - suffix];
+    // A deleted block takes the comment on its closing line with it into the removed range,
+    // so the comments that survive are placed together on lines of their own.
+    if (!replacement && after && /^(?:\s|%[^\r\n]*)*$/u.test(source.slice(to, after.from)))
+      to = after.from;
+    else if (!replacement && !after)
+      to += /^[\t ]*%[^\r\n]*/u.exec(source.slice(to))?.[0].length ?? 0;
     if (before && /^\s*$/u.test(source.slice(before.to, from))) from = before.to;
     if (after && /^\s*$/u.test(source.slice(to, after.from))) to = after.from;
     const originalGap = before && after ? source.slice(before.to, after.from) : "";
@@ -10903,9 +10910,27 @@ function planLatexVisualDocumentChange(
     if (replacement) {
       if (before && from === before.to) replacement = gap + replacement;
       if (after && to === after.from) replacement += gap;
-    } else if (before && after && from === before.to && to === after.from) replacement = gap;
+    } else {
+      if (before && after && from === before.to && to === after.from) replacement = gap;
+      deletion = {
+        gap,
+        before: !!before && from === before.to,
+        after: !!after && to === after.from,
+      };
+    }
   }
-  replacement = preserveSourceComments(source.slice(from, to), replacement, eol, source.slice(to));
+  const withComments = preserveSourceComments(
+    source.slice(from, to),
+    replacement,
+    eol,
+    source.slice(to),
+  );
+  if (deletion && withComments !== replacement) {
+    replacement = withComments;
+    if (deletion.before && !/^\r?\n/u.test(replacement)) replacement = deletion.gap + replacement;
+    if (deletion.after && deletion.gap !== eol && !/\r?\n[\t ]*\r?\n$/u.test(replacement))
+      replacement += eol;
+  } else replacement = withComments;
   if (replacement && from > 0 && source[from - 1] !== "\n") {
     const precedingLine = source.slice(source.lastIndexOf("\n", from - 1) + 1, from);
     if (

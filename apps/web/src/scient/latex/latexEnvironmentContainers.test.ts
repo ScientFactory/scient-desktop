@@ -371,3 +371,22 @@ describe("protected wrappers and pieces", () => {
     }
   });
 });
+
+describe("deleting a whole container", () => {
+  const remove = (body: string) =>
+    changeBody(document(body), (nodes) =>
+      nodes.filter((node) => node.attrs?.layout?.kind !== "environment"),
+    )?.source;
+
+  it("keeps the wrapper comments on lines of their own", () => {
+    expect(
+      remove("Before.\n\n\\begin{widget}   [Hard] %open\nA.\n\nB.\n\\end{widget}%close\n\nAfter."),
+    ).toBe(document("Before.\n\n%open\n%close\n\nAfter."));
+    expect(remove("Before.\n\n\\begin{widget} %open\nA.\n\\end{widget} %close")).toBe(
+      document("Before.\n\n%open\n%close\n"),
+    );
+    expect(remove("Before.\n\n\\begin{widget}\nA.\n\\end{widget}\n\nAfter.")).toBe(
+      document("Before.\n\nAfter."),
+    );
+  });
+});
