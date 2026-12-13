@@ -167,6 +167,36 @@ function clientFixture(plugins: ReadonlyArray<Plugin>) {
   return { client, calls, state, notify };
 }
 describe("Codex provider store", () => {
+  it.effect("keeps first-party artwork on the exact Codex listing, even for generic names", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const remotePluginId = "Plugin_fc9843a6fb34819195d6c7802398a8a7";
+        const id = "data-analytics@openai-curated-remote";
+        const listing = (remotePluginId: string) =>
+          plugin(id, {
+            remotePluginId,
+            name: "data-analytics",
+            interface: { ...plugin(id).interface!, displayName: "Data", logoUrl: null },
+          });
+        const fixture = clientFixture([listing("other"), listing(remotePluginId)]);
+        fixture.state.marketplace = "openai-curated-remote";
+        const store = yield* makeCodexProviderStore(
+          () => Effect.succeed(fixture.client),
+          () => Effect.undefined,
+        );
+        const { entries } = yield* store.search({ query: "Data" });
+        expect(entries).toHaveLength(2);
+        expect(entries[0]?.iconUrl).toBeUndefined();
+        expect(entries[1]?.iconUrl).toMatch(/^data:image\/webp;base64,/);
+
+        fixture.state.marketplace = "other";
+        const other = yield* store.search({ query: "Data", refresh: true });
+        expect(other.entries).toHaveLength(2);
+        expect(other.entries[1]?.iconUrl).toBeUndefined();
+      }),
+    ),
+  );
+
   it.effect(
     "pins exact remote picks only on Discover and keeps ambiguous features out of the lead",
     () =>

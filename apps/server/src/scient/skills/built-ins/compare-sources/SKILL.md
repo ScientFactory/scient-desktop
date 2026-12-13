@@ -18,7 +18,9 @@ Finish the comparison in this turn and state any gaps. For a chat-only compariso
 
 Compare the sources the user named. Find each in the Library (`scient_sources_list`, `scient_sources_get`) by title, citation key or source ID. When a name fits several sources, ask which one they mean. When it fits none, identify it by its DOI, PMID, arXiv ID, ISBN or publisher record (search first for a title). Ask only if you still can't tell which work is meant.
 
-Writing to the Library is the user's call. When they asked you to fetch or add sources, or said to get what you need, add missing ones with `scient_sources_add` and save missing PDFs with `scient_paper_get`, passing the Library `sourceId` so the PDF attaches; check it is attached before reading it through the Library. Otherwise work from what the Library holds and from open text with a stable link, and mark which cells rest on the abstract.
+When the user asks you to fetch or add sources, or says to get what you need, use `scient_sources_add` for missing records and `scient_paper_get` with each record's `sourceId` for missing PDFs. Check that each PDF is attached before reading it through the Library. For downloads without Library changes, skip adding records, pass `addToLibrary: false` to `scient_paper_get` and read the saved files directly.
+
+Without permission to download or add sources, use existing Library records and open text with a stable link. If the user asks you to write nothing, use existing citation keys and give the comparison in chat. Mark cells based only on the abstract.
 
 ## Choose the columns
 

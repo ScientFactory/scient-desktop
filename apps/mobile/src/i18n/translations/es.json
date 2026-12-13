@@ -10192,7 +10192,6 @@
   "18d0859c32816438": "Resuelve la verificación.",
   "2e9782e6a67d7ee3": "Use your passkey",
   "b2b8cd3225369224": "Finish signing in.",
-  "47dd587fb31ff30b": "Contraseña rechazada. Vuelve a escribirla.",
   "abbd1e34082a34ea": "La página no se cargó.",
   "98822117e639193a": "Elige una cuenta.",
   "a1902d60ac686a98": ["Approve on your phone · ", ["number"]],
@@ -13482,5 +13481,54 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "21bb599b96f3ddf9": "Comprueba tu usuario y contraseña en la página de inicio de sesión.",
+  "6335d67159203505": "Llegaron varios códigos. Elige el de este inicio de sesión.",
+  "71fed2617b6c7667": "Una fuente de códigos no está disponible. Introduce el código o revisa los códigos de inicio de sesión en Cuentas.",
+  "746e8fc1f664deb8": "Se agotó el tiempo de espera de una fuente de códigos. Puedes introducir el código aquí.",
+  "7fa0f347d930bcc0": "Continuar el inicio de sesión",
+  "aeb26bf6fcbadb8b": "Reemplazar clave",
+  "c2c2024df9833aa0": "Aún no hay un código válido. Puedes introducirlo aquí.",
+  "e0d262ca956be956": "No se pudo reemplazar la clave",
+  "4ae50f4e814f3569": "Mantén juntos en la lista de hilos los hilos relacionados de una máquina, con hilos de otros proyectos y máquinas. Sus agentes pueden leer y cambiar los grupos. Actívalo en cada máquina. Mantén pulsado un hilo para añadirlo a un grupo, o el encabezado de un grupo para renombrarlo o desagruparlo.",
+  "e383e5fef833243b": "Cambiar nombre del grupo",
+  "016a8894ec3445da": "Desagrupar hilos",
+  "47cd1f3aafc890ef": [
+    ["count", "plural", { "one": [["shown"], " hilo"], "other": [["shown"], " hilos"] }]
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " hilo con pull request"],
+        "other": [["shown"], " hilos con pull request"]
+      }
+    ]
+  ],
+  "3e9a8eef15d24479": "Muestra los hilos del grupo.",
+  "5de57696f3ecc2e5": "Oculta los hilos del grupo.",
+  "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
+  "e94e473de6830d10": "Grupo",
+  "f5abe37d221769d7": "Nuevo grupo…",
+  "78b96e6088c4cb45": "Quitar del grupo",
+  "f5deed8066f7edd5": "Mover al grupo",
+  "56b266bf0bdd0a1c": "Añadir al grupo",
+  "a65290b28738cfdc": "No se pudo actualizar el grupo",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo no se pudo actualizar"],
+        "other": [["count"], " hilos no se pudieron actualizar"]
+      }
+    ]
+  ],
+  "c2cb29128044e0d2": "Nuevo grupo",
+  "1055bdbfa8f7525f": "Los hilos de un grupo aparecen juntos, también entre proyectos y máquinas.",
+  "1d712cbfb1c36bc6": "Nombre del grupo",
+  "2cec26b48868bb17": "Crear",
+  "24f4b84c739c460f": ["¿Desagrupar ", ["name"], "?"],
+  "3399ff8d8652ca56": "Los hilos se quedan en sus listas actuales."
 }

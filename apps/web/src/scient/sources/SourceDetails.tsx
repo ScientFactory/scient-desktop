@@ -557,7 +557,7 @@ function MetadataRefreshConfirmation(props: {
             <T>Refresh metadata?</T>
           </PopoverTitle>
           <PopoverDescription className="mt-1.5" size="compact">
-            <T>Edited fields may be replaced.</T>
+            <T>Your edits will be kept.</T>
           </PopoverDescription>
           {error ? (
             <p className="mt-2 text-xs text-destructive" role="alert">

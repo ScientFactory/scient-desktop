@@ -1,3 +1,5 @@
+import { isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
+import { publisherOf } from "@t3tools/shared/scientPaperLinks";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -21,10 +23,20 @@ const decodeDoi = (doi: string) => {
 
 /** A DOI anywhere in a link or text: `10.1038/s41586-020-2649-2`, minus trailing punctuation. */
 export function doiIn(text: string | undefined): string | undefined {
-  const match = text?.match(/\b(10\.\d{4,9}\/[^\s"<>]+)/u)?.[1];
+  if (!text) return undefined;
+  const url = URL.parse(text);
+  const parts =
+    url && /^https?:$/u.test(url.protocol)
+      ? [url.pathname, ...url.searchParams.values(), url.hash]
+      : [text];
+  const match = parts.join(" ").match(/\b(10\.\d{4,9}\/[^\s"<>]+)/u)?.[1];
   if (!match) return undefined;
-  const clean = match.replace(/[).,;\]]+$/u, "").toLowerCase();
-  return URL.canParse(`https://doi.org/${clean}`) ? decodeDoi(clean) : undefined;
+  // Parenthesized suffixes occur in real DOIs. Strip only unmatched citation punctuation.
+  let clean = match.replace(/[.,;\]]+$/u, "");
+  const excess = clean.split(")").length - clean.split("(").length;
+  if (excess > 0)
+    clean = clean.slice(0, clean.length - Math.min(excess, clean.match(/\)+$/u)?.[0].length ?? 0));
+  return URL.canParse(`https://doi.org/${clean}`) ? decodeDoi(clean).toLowerCase() : undefined;
 }
 
 const Biblio = Schema.Struct({
@@ -64,6 +76,11 @@ const decodeUnpaywall = Schema.decodeUnknownOption(Schema.fromJsonString(Unpaywa
 const Handle = Schema.Struct({
   values: Schema.Array(Schema.Struct({ data: Schema.Struct({ value: Schema.Unknown }) })),
 });
+const decodeMissingHandle = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ responseCode: Schema.Literal(100), handle: Schema.String }),
+  ),
+);
 const decodeHandle = Schema.decodeUnknownOption(Schema.fromJsonString(Handle));
 export type PaperVersion = "published" | "accepted" | "preprint" | "unknown";
 
@@ -87,6 +104,7 @@ export interface Paper {
   readonly articleUrl?: string;
   /** Its length in print, which tells a preview from the paper. */
   readonly pages?: number;
+  readonly pageRange?: string;
   /** Free legal copies, the published version first. */
   readonly openAccess: ReadonlyArray<{
     readonly pdfUrl?: string;
@@ -149,10 +167,11 @@ const unpaywallCopies = Effect.fn("Papers.unpaywallCopies")(function* (
 
 function paperFrom(
   work: typeof Work.Type,
-  doi: string | undefined,
+  doi: string,
   url: string | undefined,
-): Paper {
-  const resolvedDoi = doiIn(work.doi ?? undefined) ?? doi;
+): Paper | undefined {
+  const resolvedDoi = doiIn(work.doi ?? undefined);
+  if (work.doi && resolvedDoi !== doi) return undefined;
   const copies = (work.locations ?? []).flatMap((location): Paper["openAccess"] => {
     const version = versionOf(location.version);
     if (!location.is_oa) return [];
@@ -162,17 +181,21 @@ function paperFrom(
   const first = Number(work.biblio?.first_page);
   const last = Number(work.biblio?.last_page);
   const pages = last >= first && first > 0 ? last - first + 1 : undefined;
+  const numericRange = /^[1-9]\d{0,8}$/u;
+  const hasRange =
+    resolvedDoi &&
+    work.title?.trim() &&
+    last > first &&
+    numericRange.test(work.biblio?.first_page ?? "") &&
+    numericRange.test(work.biblio?.last_page ?? "");
   return {
-    ...(resolvedDoi ? { doi: resolvedDoi } : {}),
+    doi,
+    ...(hasRange ? { pageRange: `${first}-${last}` } : {}),
     ...(pages ? { pages } : {}),
     ...(work.title ? { title: work.title } : {}),
     ...(work.publication_year ? { year: work.publication_year } : {}),
     ...(work.authorships?.[0] ? { firstAuthor: work.authorships[0].author.display_name } : {}),
-    landingUrl:
-      url ??
-      (resolvedDoi
-        ? `https://doi.org/${resolvedDoi}`
-        : (work.primary_location?.landing_page_url ?? "")),
+    landingUrl: url ?? `https://doi.org/${doi}`,
     openAccess: publishedFirst(copies),
   };
 }
@@ -184,12 +207,116 @@ const arxivIn = (url: string | undefined) =>
 /** Where a DOI points. Elsevier's address needs its article page, not its redirector. */
 export const articleAddress = Effect.fn("Papers.articleAddress")(function* (doi: string) {
   const http = yield* HttpClient.HttpClient;
-  const text = yield* getText(http, `https://doi.org/api/handles/${encodeURI(doi)}?type=URL`);
-  const handle = text === undefined ? Option.none() : decodeHandle(text);
+  const address = `https://doi.org/api/handles/${doi.split("/").map(encodeURIComponent).join("/")}?type=URL`;
+  const reply = yield* http.get(address, { headers: { accept: "application/json" } }).pipe(
+    Effect.flatMap((response) =>
+      response.status === 200 || response.status === 404
+        ? Effect.map(response.text, (body) => ({ status: response.status, body }))
+        : Effect.undefined,
+    ),
+    Effect.timeout("15 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (!reply) return undefined;
+  // Only a matching HANDLE_NOT_FOUND is conclusive. A generic 404 still permits a browser lookup.
+  if (reply.status === 404) {
+    const missing = decodeMissingHandle(reply.body);
+    return Option.isSome(missing) && missing.value.handle.toLowerCase() === doi.toLowerCase()
+      ? null
+      : undefined;
+  }
+  const handle = decodeHandle(reply.body);
   const url = Option.isSome(handle) ? handle.value.values[0]?.data.value : undefined;
   if (typeof url !== "string" || !URL.canParse(url)) return undefined;
   const pii = url.match(/^https?:\/\/linkinghub\.elsevier\.com\/retrieve\/pii\/([^/?#]+)/u)?.[1];
   return pii ? `https://www.sciencedirect.com/science/article/pii/${pii}` : url;
+});
+
+const decodeLinks = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      message: Schema.Struct({
+        DOI: Schema.String,
+        link: Schema.Array(
+          Schema.Struct({
+            URL: Schema.String,
+            "content-type": Schema.optional(Schema.String),
+            "content-version": Schema.optional(Schema.String),
+          }),
+        ),
+      }),
+    }),
+  ),
+);
+
+/** A publisher-deposited version of record is a browser destination, never evidence of open access. */
+export const registeredPdf = Effect.fn("Papers.registeredPdf")(function* (
+  doi: string,
+  article: string,
+) {
+  const http = yield* HttpClient.HttpClient;
+  const contact = registryContactEmail();
+  const text = yield* getText(
+    http,
+    `https://api.crossref.org/works/${encodeURIComponent(doi)}`,
+    contact ? { mailto: Redacted.make(contact) } : {},
+  );
+  const record = text && decodeLinks(text);
+  if (
+    !record ||
+    Option.isNone(record) ||
+    record.value.message.DOI.toLowerCase() !== doi.toLowerCase()
+  )
+    return undefined;
+  const publisher = publisherOf(article);
+  for (const link of record.value.message.link) {
+    if (link["content-version"] !== "vor" || !URL.canParse(link.URL)) continue;
+    const url = new URL(link.URL);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      isPrivateNetworkHost(url.hostname)
+    )
+      continue;
+    const host = publisherOf(url.href);
+    if (host !== publisher && !(publisher === "doi.apa.org" && host === "psycnet.apa.org"))
+      continue;
+    const type = link["content-type"];
+    if (
+      type !== "application/pdf" &&
+      !((!type || type === "unspecified") && /\.pdf$/iu.test(url.pathname))
+    )
+      continue;
+    url.hash = "";
+    if (url.href !== article) return url.href;
+  }
+  return undefined;
+});
+
+/** Try Unpaywall after the listed published copies fail, without requesting the same link twice. */
+export const additionalCopies = Effect.fn("Papers.additionalCopies")(function* (
+  paper: Paper,
+  keys: ResearchKeys,
+) {
+  const contact = registryContactEmail();
+  const email = keys.unpaywallEmail ?? (contact ? Redacted.make(contact) : undefined);
+  if (!paper.doi || !email) return [];
+  const more = yield* unpaywallCopies(
+    yield* HttpClient.HttpClient,
+    paper.doi,
+    email,
+    keys.beforeSend,
+  );
+  const address = (copy: Paper["openAccess"][number]) => copy.pdfUrl ?? copy.pageUrl;
+  const tried = new Set(paper.openAccess.map(address));
+  return publishedFirst(more).filter((copy) => {
+    const url = address(copy);
+    if (!url || tried.has(url)) return false;
+    tried.add(url);
+    return true;
+  });
 });
 
 /** What OpenAlex knows about the paper a DOI or link names. */
@@ -215,21 +342,15 @@ export const lookUpPaper = Effect.fn("Papers.lookUp")(function* (
       keys.beforeSend,
     );
     const work = text === undefined ? Option.none() : decodeWork(text);
-    const paper = Option.isSome(work)
-      ? paperFrom(work.value, doi, input.url)
-      : ({
-          doi,
-          landingUrl: input.url ?? `https://doi.org/${doi}`,
-          openAccess: [{ pageUrl: input.url ?? `https://doi.org/${doi}`, version: "published" }],
-        } satisfies Paper);
-    // OpenAlex is unreachable, or knows no free copy: Unpaywall may still have one.
-    const missingCopies = Option.isNone(work) || paper.openAccess.length === 0;
-    const email = keys.unpaywallEmail ?? (contact ? Redacted.make(contact) : undefined);
-    if (!missingCopies || !email) return paper;
-    const more = yield* unpaywallCopies(http, doi, email, keys.beforeSend);
-    return more.length === 0
-      ? paper
-      : { ...paper, openAccess: publishedFirst([...more, ...paper.openAccess]) };
+    const paper =
+      (Option.isSome(work) ? paperFrom(work.value, doi, input.url) : undefined) ??
+      ({
+        doi,
+        landingUrl: input.url ?? `https://doi.org/${doi}`,
+        // A resolver link alone is no evidence of an open-access copy.
+        openAccess: [],
+      } satisfies Paper);
+    return paper;
   }
   const arxiv = arxivIn(input.url);
   if (arxiv)
@@ -241,7 +362,7 @@ export const lookUpPaper = Effect.fn("Papers.lookUp")(function* (
   return input.url
     ? ({
         landingUrl: input.url,
-        openAccess: [{ pageUrl: input.url, version: "published" }],
+        openAccess: [{ pageUrl: input.url, version: "unknown" }],
       } satisfies Paper)
     : undefined;
 });

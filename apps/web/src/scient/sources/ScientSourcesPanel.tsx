@@ -157,6 +157,7 @@ import { SnapshotRemovalDialog, useLibraryProjectActions } from "./useLibraryPro
 import { sourceNoteSaveCheck } from "./SourceNote";
 import { accountsState } from "../accounts/accountsState";
 import { UniversityCrest } from "../accounts/University";
+import { showPublisher } from "../accounts/BackgroundBrowser";
 import { PaperQueueBand } from "../accounts/PaperRequests";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readLocalStorageValue, writeLocalStorageValue } from "~/hooks/useLocalStorage";
@@ -929,7 +930,7 @@ export function ScientSourcesPanel(props: {
                 : "advisory",
           label:
             paperQueue.requests.length > 0
-              ? gt`Getting papers needs you`
+              ? gt`Paper downloads`
               : paperQueue.waiting > 0
                 ? gt`${plural({ count: paperQueue.waiting }, { one: part`Getting ${{ count: paperQueue.waiting }} paper`, other: part`Getting ${{ count: paperQueue.waiting }} papers` })}`
                 : gt`Some papers could not be reached`,
@@ -1628,13 +1629,19 @@ export function ScientSourcesPanel(props: {
             if (!panelMounted.current || panelContextRef.current !== panelContext) return;
             sources.acceptSourceRecord(result.record);
             if (result.outcome === "refreshed") void sources.reloadOverview();
+            const verificationFailed =
+              result.outcome === "refreshed" &&
+              result.changedFields.length === 0 &&
+              result.record.verification?.state !== "verified";
             toastManager.add({
               type:
-                result.outcome === "refreshed" || result.outcome === "unchanged"
+                !verificationFailed &&
+                (result.outcome === "refreshed" || result.outcome === "unchanged")
                   ? "success"
                   : "warning",
-              title:
-                result.outcome === "refreshed"
+              title: verificationFailed
+                ? gt`Metadata refresh stopped`
+                : result.outcome === "refreshed"
                   ? gt`Metadata refreshed`
                   : result.outcome === "unchanged"
                     ? gt`Metadata is already up to date`
@@ -1676,6 +1683,9 @@ export function ScientSourcesPanel(props: {
                 ? gt`PDF attached through ${{ university }}'s library link`
                 : gt`PDF attached through ${{ university }}`;
             }
+            const tab = result.value.publisherTab;
+            if (tab && panelMounted.current && document.hasFocus())
+              showPublisher(props.environmentId, tab.tabId, tab.site, true);
             // What it waits for has its action in the papers band above.
             return result.value.message;
           }}
@@ -1901,7 +1911,7 @@ export function ScientSourcesPanel(props: {
                 // Full labels first: the row wraps before they shorten, and only a panel narrower
                 // than the switch itself shortens them.
                 <ToggleGroup
-                  className="max-w-full shrink-0 *:min-w-0 *:shrink"
+                  className="max-w-full shrink-0 *:min-w-0 *:shrink *:aria-busy:cursor-progress"
                   aria-label={gt`Source scope`}
                   value={[sources.requestedScope ?? scopes.listed]}
                   onValueChange={(values) => {
@@ -1911,14 +1921,10 @@ export function ScientSourcesPanel(props: {
                 >
                   <ScientTooltip content={props.projectTitle}>
                     <Toggle value="project" aria-busy={pendingScope === "project" || undefined}>
-                      {pendingScope === "project" ? (
-                        <LoaderCircle className="animate-spin" />
-                      ) : null}
                       <span className="truncate">{m(LIBRARY_LABELS.scopes.project)}</span>
                     </Toggle>
                   </ScientTooltip>
                   <Toggle value="library" aria-busy={pendingScope === "library" || undefined}>
-                    {pendingScope === "library" ? <LoaderCircle className="animate-spin" /> : null}
                     <span className="truncate">{m(LIBRARY_LABELS.scopes.library)}</span>
                   </Toggle>
                 </ToggleGroup>
@@ -2263,25 +2269,30 @@ export function ScientSourcesPanel(props: {
       </div>
       <SourcesNameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
       <SnapshotRemovalDialog actions={libraryActions} />
-      {sources.overview.records.length === 0 ? (
-        <CenteredState
-          icon={<BookOpen />}
-          title={empty}
-          {...(scopes?.listed === "project" && scopes.library > 0
-            ? {
-                action: (
-                  <Button size="sm" variant="outline" onClick={() => selectScope("library")}>
-                    <T>Choose from Library</T>
-                  </Button>
-                ),
-              }
-            : {})}
-        />
-      ) : sourceView === "cards" ? (
-        <SourceCards {...viewProps} />
-      ) : (
-        <SourcesList {...viewProps} virtualized={scopes !== undefined} />
-      )}
+      <div
+        aria-busy={pendingScope !== null}
+        className="flex min-h-0 flex-1 flex-col transition-opacity aria-busy:opacity-60 aria-busy:delay-150"
+      >
+        {sources.overview.records.length === 0 ? (
+          <CenteredState
+            icon={<BookOpen />}
+            title={empty}
+            {...(scopes?.listed === "project" && scopes.library > 0
+              ? {
+                  action: (
+                    <Button size="sm" variant="outline" onClick={() => selectScope("library")}>
+                      <T>Choose from Library</T>
+                    </Button>
+                  ),
+                }
+              : {})}
+          />
+        ) : sourceView === "cards" ? (
+          <SourceCards {...viewProps} />
+        ) : (
+          <SourcesList {...viewProps} virtualized={scopes !== undefined} />
+        )}
+      </div>
     </div>
   );
 }

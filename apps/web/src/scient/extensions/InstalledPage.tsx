@@ -7,6 +7,7 @@ import type {
   ServerProviderMcpServer,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
+import { Link } from "@tanstack/react-router";
 import { PlusIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
@@ -178,7 +179,8 @@ function YoursTable({
   const scientServices = ACCOUNT_SERVICES.filter(
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
   );
-  const settingsServers = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers ?? {};
+  const settings = useEnvironment(environmentId)?.serverConfig?.settings;
+  const settingsServers = settings?.mcpServers ?? {};
   const canAddServer = useCanAddSettingsServer();
   // T3's full form, for adding and for what the one-line form can't keep: headers, sign-in
   // settings and environment values.
@@ -295,6 +297,15 @@ function YoursTable({
           <MutedLine>
             <T>Unavailable.</T>
           </MutedLine>
+        ) : null}
+        {canWrite && settings?.disabledAgentMcpServers.length ? (
+          <Button
+            size="sm"
+            variant="outline"
+            render={<Link to="/settings/tools" search={{ machine: environmentId }} />}
+          >
+            {gt`Found in your agents`}
+          </Button>
         ) : null}
         {connectorsNote ? <MutedLine>{connectorsNote}</MutedLine> : null}
         {/* A read that ended with gaps says which below; the rows are what the agents reported. */}

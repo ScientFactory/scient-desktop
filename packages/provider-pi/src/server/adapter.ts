@@ -31,7 +31,7 @@ import {
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts";
-import { PiSettings } from "../settings.ts";
+import type { PiSettings } from "../settings.ts";
 import {
   getModelSelectionStringOptionValue,
   modelSelectionsEqual,
@@ -136,7 +136,6 @@ import { piRequestUsage } from "./requestUsage.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
-const DEFAULT_PI_SETTINGS = Schema.decodeSync(PiSettings)({});
 const PiToolNameMapJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const encodePiToolNameMapJson = Schema.encodeEffect(PiToolNameMapJson);
 
@@ -6294,9 +6293,6 @@ export type PiAdapterV2DriverEnv =
   | ProviderHost.ProviderHost;
 
 export const PiAdapterV2Driver: ProviderAdapterDriver<PiSettings, PiAdapterV2DriverEnv> = {
-  driverKind: PI_DRIVER_KIND,
-  configSchema: PiSettings,
-  defaultConfig: (): PiSettings => DEFAULT_PI_SETTINGS,
   create: Effect.fn("PiAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<PiSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

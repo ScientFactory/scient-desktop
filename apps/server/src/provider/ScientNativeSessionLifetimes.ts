@@ -114,10 +114,11 @@ const guardSessionLifetime = (
       : {}),
     ...(subscribeEvents
       ? {
-          subscribeEvents: Effect.map(subscribeEvents, (subscription) => ({
-            ...subscription,
-            events: subscription.events.pipe(Stream.interruptWhen(retired)),
-          })),
+          subscribeEvents: (accept) =>
+            Effect.map(subscribeEvents(accept), (subscription) => ({
+              ...subscription,
+              events: subscription.events.pipe(Stream.interruptWhen(retired)),
+            })),
         }
       : {}),
     ensureThread: (input) => guard(() => runtime.ensureThread(input)),

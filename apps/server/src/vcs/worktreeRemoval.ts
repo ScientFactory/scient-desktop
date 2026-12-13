@@ -110,6 +110,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // SCIENT-FORK:START — isolated cleanup may restore the original path before deletion.
   readonly beforeDelete?: Effect.Effect<void>;
   // SCIENT-FORK:END
+  readonly allowUntracked?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -120,9 +121,6 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     .realPath(input.worktreePath)
     .pipe(Effect.orElseSucceed(() => input.worktreePath));
   const gitFile = path.join(worktreePath, ".git");
-  // Git refuses to remove a worktree with untracked files unless forced, but
-  // its check honors `status.showUntrackedFiles=no` and would delete them.
-  const statusConfig = ["-c", "status.showUntrackedFiles=normal"];
   // Git's own refusals, worded the way it prints them.
   const refuse = (message: string, cause?: unknown) =>
     new GitCommandError({
@@ -166,7 +164,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     // SCIENT-FORK:END
     return yield* input.run(
       [
-        ...statusConfig,
+        // Git's own check honors status.showUntrackedFiles=no and would delete untracked files.
+        "-c",
+        "status.showUntrackedFiles=normal",
         "worktree",
         "remove",
         ...(input.force ? ["--force"] : []),
@@ -282,10 +282,10 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       operation: input.operation,
       cwd: worktreePath,
       args: [
-        ...statusConfig,
         "status",
         "--porcelain",
-        "--untracked-files=normal",
+        // Leave untracked files for the removal worker so a refusal or rollback keeps them.
+        input.allowUntracked ? "--untracked-files=no" : "--untracked-files=normal",
         "--ignore-submodules=none",
       ],
       maxOutputBytes: STATUS_CHECK_MAX_BYTES,

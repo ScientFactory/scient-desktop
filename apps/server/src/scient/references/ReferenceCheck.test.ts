@@ -192,6 +192,24 @@ See \\citet{lee2021} and \\cite{handbook, slow, absent}.
 `;
 
 describe("checkReferences", () => {
+  it("does not replace a cited page range with a registry article number", async () => {
+    await using fixture = await project();
+    await fixture.write(
+      "test.bib",
+      "@article{smith, author = {Smith, J.}, title = {The effect of light on sleep}, journal = {Journal of Sleep Research}, year = {2021}, volume = {12}, pages = {1--12}, doi = {10.1000/smith}}",
+    );
+    const report = await checkReferences(
+      { root: fixture.root, target: { kind: "file", path: "test.bib" } },
+      {
+        resolveIdentifiers: registry({
+          "doi:10.1000/smith": { ...SMITH, pages: "e301", pageSource: "article-number" },
+        }),
+        now,
+      },
+    );
+    expect(report.checked).toBe(1);
+    expect(report.findings).toEqual([]);
+  });
   it("checks a LaTeX document and its bibliography against the registry", async () => {
     await using fixture = await project();
     await fixture.write("paper/main.tex", TEX);

@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 import {
   makeOpenCodeAdapterV2Driver,
+  OpenCodeDriver,
   openCodeChildPermissionRules,
   openCodePermissionRules,
 } from "@t3tools/provider-opencode/server";
@@ -581,7 +582,7 @@ function layerOpenCodeProviderAdapterRegistryReplay(transcript: OpenCodeSdkRepla
       environment: [],
       displayName: undefined,
       enabled: true,
-      config: { ...OpenCodeAdapterV2Driver.defaultConfig(), serverUrl: "replay://opencode" },
+      config: { ...OpenCodeDriver.defaultConfig(), serverUrl: "replay://opencode" },
     }).pipe(Effect.map((adapter) => [adapter])),
   ).pipe(
     Layer.provide(

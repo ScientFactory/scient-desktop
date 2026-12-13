@@ -25,7 +25,7 @@ const key = (site: string): AccountSummary => ({
 });
 
 /** Checks the key against a service that answers `status`, recording what was asked. */
-const checked = (site: string, status: number) =>
+const checked = (site: string, status: number, body = "{}") =>
   Effect.gen(function* () {
     const fake = fakeAccounts({ accounts: [key(site)], values: { token: "synthetic-key-value" } });
     const asked: Array<{ url: string; authorization: string | null }> = [];
@@ -35,7 +35,7 @@ const checked = (site: string, status: number) =>
           url: String(url),
           authorization: new Headers(init?.headers).get("authorization"),
         });
-        return new Response("{}", { status, headers: { "content-type": "application/json" } });
+        return new Response(body, { status, headers: { "content-type": "application/json" } });
       },
       close: async () => undefined,
     };
@@ -52,7 +52,16 @@ it.effect("says a key works only when its service accepts it", () =>
     expect(works.asked).toEqual([
       { url: "https://api.openai.com/v1/models", authorization: "Bearer synthetic-key-value" },
     ]);
-    expect((yield* checked("https://api.openai.com", 401)).result).toBe("refused");
+    expect((yield* checked("https://api.openai.com", 401).pipe(Effect.flip)).message).toContain(
+      "Authentication failed",
+    );
+    expect((yield* checked("https://api.openai.com", 403).pipe(Effect.flip)).message).toContain(
+      "permissions",
+    );
+    expect(
+      (yield* checked("https://api.openai.com", 401, '{"error":{"code":"invalid_api_key"}}'))
+        .result,
+    ).toBe("refused");
     // An answer that says nothing about the key, and a service with no check, only read.
     expect((yield* checked("https://api.openai.com", 503)).result).toBe("readable");
     const unknown = yield* checked("https://models.example.test", 200);

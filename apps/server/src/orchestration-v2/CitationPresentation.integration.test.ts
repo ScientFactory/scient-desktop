@@ -15,7 +15,6 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -24,6 +23,7 @@ import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlit
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapterV2.testkit.ts";
+import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -267,32 +267,17 @@ it.live(
               createdBy: "user",
               creationSource: "web",
             });
-            const waitFor = Effect.fnUntraced(function* (
+            const waitFor = (
               id: ThreadId,
               predicate: (p: OrchestrationV2ThreadProjection) => boolean,
-            ) {
-              const cursor = yield* orchestrator.getThreadEventSequence(id);
-              const pull = yield* Stream.toPull(
-                orchestrator.streamStoredEventsFrom({ threadId: id, afterSequence: cursor }),
-              );
-              const initial = yield* orchestrator.getThreadProjection(id);
-              const found = yield* Stream.concat(
-                Stream.succeed(initial),
-                Stream.fromPull(Effect.succeed(pull)).pipe(
-                  Stream.mapEffect(() => orchestrator.getThreadProjection(id)),
-                ),
-              ).pipe(
-                Stream.filter(predicate),
-                Stream.runHead,
+            ) =>
+              awaitThreadProjection(id, predicate).pipe(
                 Effect.timeout("15 seconds"),
                 Effect.catchTags({
                   TimeoutError: () =>
                     Effect.die(`Citation projection predicate did not settle: ${id}`),
                 }),
               );
-              assert.ok(Option.isSome(found));
-              return found.value;
-            });
             yield* orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make("citation-prompt"),

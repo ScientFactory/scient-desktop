@@ -173,6 +173,8 @@ export const AccountSecretSummary = Schema.Struct({
    * `refusedAt`. A sign-in with the value that works, or a new value, clears it.
    */
   doubtedAt: Schema.optional(IsoDateTime),
+  /** Silent form returns with this saved value. Two hold automatic submissions until proven or replaced. */
+  silentReturns: Schema.optional(Schema.Literals([1, 2])),
   /**
    * Website passwords only: the login's earlier passwords, newest first, each usable again by its
    * `version` (`AccountRevealInput`, `AccountUsePasswordInput`). Older servers send none.
@@ -370,6 +372,13 @@ export const AccountDetails = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("cli-login"),
     tool: CliLoginTool,
+    /** Descriptive fields only. The value stays in the existing encrypted field store. */
+    simpleSecret: Schema.optional(
+      Schema.Struct({
+        identifier: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+        note: Schema.optional(Schema.String.check(Schema.isMaxLength(1000))),
+      }),
+    ),
     variables: Schema.Array(CliLoginVariable).check(Schema.isMinLength(1), Schema.isMaxLength(16)),
   }),
 ]);
@@ -580,6 +589,7 @@ export type AccountKeyUse = typeof AccountKeyUse.Type;
 
 /** A use whose provider refused the key as it is now; never the key. */
 export const AccountKeyRefusal = Schema.Struct({
+  reason: Schema.optional(Schema.Literals(["invalid", "permission", "refused"])),
   accountId: AccountId,
   use: AccountKeyUse,
   at: IsoDateTime,
@@ -774,6 +784,8 @@ export const BrowserProfileRecord = Schema.Struct({
   scope: GrantScope,
   /** Projects where Ask counts as Allowed, from "Always in this project". */
   allowedProjects: Schema.optional(Schema.Array(ProjectId)),
+  /** A local profile allows simple verification clicks by default in attended sessions. */
+  verificationCheckbox: Schema.optional(Schema.Boolean),
   /** Agents' scripts may receive this profile's session for a site. */
   scriptSignIn: Schema.Boolean,
   picture: Schema.optional(ProfilePictureDataUri),
@@ -874,6 +886,9 @@ export const SentSessionCookie = Schema.Struct({
   value: Schema.RedactedFromValue(Schema.String),
 }).check(hostOnlyMatchesDomain);
 export type SentSessionCookie = typeof SentSessionCookie.Type;
+
+export const verificationCheckboxEnabled = (profile: BrowserProfileRecord) =>
+  profile.received === undefined && profile.verificationCheckbox !== false;
 
 export const defaultBrowserProfileRecord = (profileId: BrowserProfileId): BrowserProfileRecord => ({
   profileId,
@@ -1273,6 +1288,7 @@ export const AccountHandoff = Schema.Struct({
   number: Schema.optional(Schema.String.check(Schema.isPattern(/^\d{1,3}$/))),
   /** How the factor reaches the person: a hardware key for `passkey`, a text for `code`. */
   via: Schema.optional(Schema.Literals(["security-key", "text"])),
+  codeIssue: Schema.optional(Schema.Literals(["unavailable", "timeout", "empty", "multiple"])),
   /** Why an agent asked the user to sign in here. */
   reason: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
   /** Codes found for this step that weren't certain enough to insert alone: one click inserts. */
@@ -1359,6 +1375,7 @@ export const AccountHandoffUseSavedInput = Schema.Struct({
  * asked once. `needId` names the item (`sign-in:<accountId>`); a newer entry for it replaces the old.
  */
 export const AccountNeedsYou = Schema.Struct({
+  reviewKey: Schema.optional(Schema.Literal(true)),
   needId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   /** What it is about, such as the account's name. */
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
@@ -1456,6 +1473,7 @@ export const AccountPaperForSourceResult = Schema.Union([
     status: Schema.Literals(["not-found", "no-access", "needs-you", "waiting"]),
     message: Schema.String,
     landingUrl: Schema.optional(Schema.String),
+    publisherTab: Schema.optional(Schema.Struct({ tabId: PreviewTabId, site: Schema.String })),
   }),
 ]);
 
@@ -1493,7 +1511,7 @@ const PaperNeed = {
   accountId: Schema.optional(AccountId),
   openUrl: Schema.optional(Schema.String),
   profileId: Schema.optional(Schema.String),
-  /** The live consent form: its SAML POST cannot be reconstructed from a URL. */
+  /** The original publisher check or terms form can be bound to this tab. */
   tabId: Schema.optional(PreviewTabId),
 } as const;
 
@@ -1555,6 +1573,15 @@ export type PaperQueueInput = typeof PaperQueueInput.Type;
 export const PaperQueueContinueInput = Schema.Struct({
   ...PaperQueueInput.fields,
   terms: Schema.optional(Schema.Struct({ site: Schema.String, profileId: Schema.String })),
+  publisher: Schema.optional(
+    Schema.Struct({
+      kind: Schema.Literals(["check", "terms"]),
+      site: Schema.String,
+      profileId: Schema.String,
+      tabId: Schema.optional(PreviewTabId),
+    }),
+  ),
+  allowedAccount: Schema.optional(AccountId),
   /** The papers no route reached: tried again, or put away. Older servers ignore these. */
   unreached: Schema.optional(Schema.Literals(["retry", "dismiss"])),
 });
@@ -1570,6 +1597,8 @@ export const AccountSignInAsPersonInput = Schema.Struct({
   threadId: ThreadId,
   /** A row made just for this sign-in goes again if it ends with nothing kept. */
   discardIfUnfinished: Schema.optional(Schema.Literal(true)),
+  /** A new university tab need only be shown when the person has a step to finish. */
+  quietUniversity: Schema.optional(Schema.Literal(true)),
   /** Sign in on this tab of the conversation, which the server runs, instead of a new one. */
   tabId: Schema.optional(PreviewTabId),
 });
@@ -1627,6 +1656,7 @@ export type AccountPageKeepResult = typeof AccountPageKeepResult.Type;
  * site's answer (`unclear` once that answer didn't come). It is on no login until then.
  */
 export const AccountPendingSecret = Schema.Struct({
+  universityCorrection: Schema.optional(Schema.Literal(true)),
   pendingId: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   kind: Schema.Literals(["totp", "recovery", "password"]),
   /** The page's origin. */
@@ -1854,10 +1884,10 @@ export const AccountCodeSourcesResult = Schema.Struct({
 /**
  * Accounts' protocol between a client and a server, which may run different builds; the server
  * reports the one it speaks, and a client gates each feature on the version that brought it.
- * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; 4
- * and 5 are `ACCOUNTS_PROTOCOL_4` and `ACCOUNTS_PROTOCOL_5`.
+ * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
+ * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 5;
+export const ACCOUNTS_PROTOCOL = 7;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -1878,6 +1908,13 @@ export const ACCOUNTS_PROTOCOL_2 = 2;
 export const ACCOUNTS_PROTOCOL_4 = 4;
 /** 5: Insert takes a code the phone read from a text (`AccountHandoffInsertCodeInput.code`). */
 export const ACCOUNTS_PROTOCOL_5 = 5;
+/**
+ * 6: a tab distinguishes an unfinished sign-in from a refusal. Supports versioned access
+ * changes, AccountSaveInput.keyRepair and desktop-only moveVaultToKeychain.
+ */
+export const ACCOUNTS_PROTOCOL_6 = 6;
+/** 7 adds the simple secret editor. Earlier clients see a single command-line variable. */
+export const ACCOUNTS_PROTOCOL_7 = 7;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2068,6 +2105,8 @@ export const AccountsSnapshot = Schema.Struct({
   /** What this server can do that an older one can't, so a newer client offers only that. */
   /** What this server's Accounts speaks; absent on a server older than `ACCOUNTS_PROTOCOL_1`. */
   accountsProtocol: Schema.optional(Schema.Int),
+  supportsVerificationCheckbox: Schema.optional(Schema.Boolean),
+  supportsPaperHandoff: Schema.optional(Schema.Boolean),
   /** Sign-ins Scient is running, by tab; no values. Agents can't read these tabs meanwhile. */
   attempts: Schema.optional(Schema.Array(AccountSignInAttempt)),
   /**
@@ -2104,6 +2143,8 @@ export const AccountSecretInput = Schema.Union([
 export type AccountSecretInput = typeof AccountSecretInput.Type;
 
 export const AccountSaveInput = Schema.Struct({
+  /** A phone replacing a rejected key. Both the visible row and the request must still match. */
+  keyRepair: Schema.optional(Schema.Struct({ updatedAt: IsoDateTime, since: IsoDateTime })),
   /** Omit to create. */
   accountId: Schema.optional(AccountId),
   name: AccountSummary.fields.name,
@@ -2153,12 +2194,15 @@ export const AccountRestoreInput = Schema.Struct({
 
 export const AccountSetControlsInput = Schema.Struct({
   target: AccountTarget,
+  /** For a grouped login, check the exact copy shown before changing access. */
+  updatedAt: Schema.optional(IsoDateTime),
   access: Schema.optional(AccountAccess),
   permission: Schema.optional(AccountPermission),
   visibility: Schema.optional(AccountVisibility),
   scope: Schema.optional(GrantScope),
   /** Profiles only. */
   scriptSignIn: Schema.optional(Schema.Boolean),
+  verificationCheckbox: Schema.optional(Schema.Boolean),
 });
 export type AccountSetControlsInput = typeof AccountSetControlsInput.Type;
 
@@ -2622,7 +2666,9 @@ export type AccountTabCodeInput = typeof AccountTabCodeInput.Type;
  */
 export const AccountSignInSeenInput = Schema.Struct({
   accountId: AccountId,
-  outcome: Schema.Literals(["signed-in", "password-rejected", "limited"]),
+  outcome: Schema.Literals(["signed-in", "password-rejected", "limited", "failed"]),
+  /** The page explicitly refused the password, as observed by a protocol 6 tab. */
+  explicit: Schema.optional(Schema.Literal(true)),
   attempt: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 export type AccountSignInSeenInput = typeof AccountSignInSeenInput.Type;
@@ -2635,6 +2681,8 @@ export const AccountsCheckInput = Schema.Struct({
    * one looked at in the last two minutes. An older server ignores it and runs a full check.
    */
   glance: Schema.optional(Schema.Boolean),
+  /** Explicit fresh glance, continuing this login's waiting papers only on confirmation. */
+  verifyUniversity: Schema.optional(Schema.Literal(true)),
 });
 export type AccountsCheckInput = typeof AccountsCheckInput.Type;
 

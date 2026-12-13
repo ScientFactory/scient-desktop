@@ -13,9 +13,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapterV2.testkit.ts";
+import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
@@ -124,26 +123,8 @@ it.live(
             createdBy: "user",
             creationSource: "web",
           });
-          const waitFor = Effect.fnUntraced(function* (
-            predicate: (projection: OrchestrationV2ThreadProjection) => boolean,
-          ) {
-            const cursor = yield* orchestrator.getThreadEventSequence(threadId);
-            const pull = yield* Stream.toPull(
-              orchestrator.streamStoredEventsFrom({
-                threadId,
-                afterSequence: cursor,
-              }),
-            );
-            const initial = yield* orchestrator.getThreadProjection(threadId);
-            const found = yield* Stream.concat(
-              Stream.succeed(initial),
-              Stream.fromPull(Effect.succeed(pull)).pipe(
-                Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
-              ),
-            ).pipe(Stream.filter(predicate), Stream.runHead, Effect.timeout("15 seconds"));
-            assert.ok(Option.isSome(found));
-            return found.value;
-          });
+          const waitFor = (predicate: (projection: OrchestrationV2ThreadProjection) => boolean) =>
+            awaitThreadProjection(threadId, predicate).pipe(Effect.timeout("15 seconds"));
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make("partial-plan-prompt"),

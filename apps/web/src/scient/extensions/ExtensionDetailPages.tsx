@@ -1,3 +1,4 @@
+import { pluginGlyph, type ExtensionGlyph } from "./builtInPluginIcons";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { ConnectorToolsList } from "./ConnectorToolsList";
 import { PluginContents } from "./PluginContents";
@@ -96,7 +97,6 @@ import {
   entryTagline,
   isCatalogOnlyEntry,
   MCP_SERVER_STATUS_TEXT,
-  pluginGlyph,
   providerAvailable,
   TEST_OUTCOME_LABELS,
   urlHost,
@@ -175,7 +175,7 @@ export function DetailHeader({
   readonly name: string;
   readonly iconUrl?: string | undefined;
   readonly providerPlugin?: Extract<ExtensionTarget, { kind: "provider-plugin" }> | undefined;
-  readonly glyph?: LucideIcon | undefined;
+  readonly glyph?: ExtensionGlyph | undefined;
   readonly tagline?: string | undefined;
   readonly developer?: string | undefined;
   readonly actions: ReactNode;

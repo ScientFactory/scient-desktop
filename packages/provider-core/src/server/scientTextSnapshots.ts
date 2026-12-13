@@ -91,7 +91,9 @@ export interface ProviderTextSnapshotSubscription extends ProviderAdapterV2Event
 
 /** The snapshot members of a provider session runtime. */
 export interface ScientTextSnapshotRuntime {
-  readonly subscribeTextSnapshotEvents?: Effect.Effect<ProviderTextSnapshotSubscription>;
+  readonly subscribeTextSnapshotEvents?: (
+    accept?: (event: ProviderAdapterV2Event) => boolean,
+  ) => Effect.Effect<ProviderTextSnapshotSubscription>;
   /** Uses the same native sequencer; the manager is its sole reader. */
   readonly textSnapshots?: {
     readonly events: Stream.Stream<ProviderAdapterV2InternalEvent, ProviderAdapterV2Error>;

@@ -246,6 +246,8 @@ it.effect(
       expect(requests).toEqual(["first"]);
       expect(polled).toEqual([]);
     }).pipe(
+      // Stop the worker and its receipt writer before ServerConfig removes the fixture.
+      Effect.scoped,
       Effect.provide(
         Layer.merge(
           Settings.layerTest(),

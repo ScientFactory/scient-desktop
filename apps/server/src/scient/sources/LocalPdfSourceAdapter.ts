@@ -6,6 +6,7 @@ import * as NodeURL from "node:url";
 import {
   normalizePersistentIdentifier,
   SCIENT_SOURCE_FILE_NAME_TITLE,
+  scientSourceTitleIsFileName,
   sourceMetadataDiagnostics,
   type ScientSourceCandidate,
   type ScientSourceCreator,
@@ -33,6 +34,8 @@ import { publicationYear } from "./publicationYear.ts";
 import {
   applyResolvedSourceMetadata,
   resolveSourceIdentifier,
+  titlesAgree,
+  verifiableSourceIdentifier,
   type ResolveSourceIdentifier,
 } from "./SourceIdentifierResolver.ts";
 import { enrichScientSourceCandidate } from "./SourceMetadataEnricher.ts";
@@ -545,35 +548,57 @@ function candidateFromExistingRecord(record: ScientSourceRecord): ScientSourceCa
  */
 export async function refreshExistingSourceCandidate(
   input: {
+    readonly edits: ReadonlySet<string>;
     readonly record: ScientSourceRecord;
     readonly pdfMaterial: ScientSourceAttachment | null;
     readonly pdfPath: string | null;
   },
   resolve: ResolveSourceIdentifier = lookUp,
 ): Promise<ScientSourceCandidate> {
-  const read = input.pdfPath
-    ? await readPdfEvidence({
-        sourceKey: input.record.sourceId,
-        fileName: input.pdfMaterial?.fileName ?? "source.pdf",
-        pdfPath: input.pdfPath,
-      })
-    : { candidate: candidateFromExistingRecord(input.record), lookups: [] };
-  const candidate: ScientSourceCandidate = {
-    ...read.candidate,
-    identifiers: deduplicateIdentifiers([
-      ...read.candidate.identifiers,
-      ...input.record.identifiers,
-    ]),
-    tags: [...new Set([...read.candidate.tags, ...input.record.tags])],
-    externalReferences: input.record.externalReferences,
-  };
-  // What the PDF names first; then the record's own DOI, PMID and arXiv ID.
-  const recorded = ["doi", "pmid", "arxiv"].flatMap((scheme) =>
-    input.record.identifiers.filter((identifier) => identifier.scheme.toLowerCase() === scheme),
-  );
-  return enrichScientSourceCandidate(
-    await withRegistryRecord(candidate, [...read.lookups, ...recorded], resolve),
-  );
+  const { record } = input;
+  const current = candidateFromExistingRecord(record);
+  const identifier = verifiableSourceIdentifier(record.identifiers);
+  const matches = (title: string | null) =>
+    !record.title ||
+    scientSourceTitleIsFileName(record) ||
+    !title ||
+    titlesAgree(record.title, title);
+  // A DOI printed inside a PDF can name a cited work. Prefer the Library's own identifier.
+  let candidate: ScientSourceCandidate;
+  if (identifier) {
+    const answer = await resolve([identifier]);
+    if (answer?.status !== "found" || answer.catalogueOnly) return current;
+    if (!matches(answer.metadata.title)) return current;
+    candidate = applyResolvedSourceMetadata(current, answer);
+  } else if (input.pdfPath) {
+    const read = await readPdfEvidence({
+      sourceKey: record.sourceId,
+      fileName: input.pdfMaterial?.fileName ?? "source.pdf",
+      pdfPath: input.pdfPath,
+    });
+    candidate = await withRegistryRecord(
+      {
+        ...read.candidate,
+        identifiers: input.edits.has("identifiers")
+          ? record.identifiers
+          : deduplicateIdentifiers([...record.identifiers, ...read.candidate.identifiers]),
+        tags: [...new Set([...record.tags, ...read.candidate.tags])],
+        externalReferences: record.externalReferences,
+      },
+      input.edits.has("identifiers") ? [] : read.lookups,
+      resolve,
+    );
+    if (
+      !matches(candidate.title) ||
+      (record.title &&
+        !scientSourceTitleIsFileName(record) &&
+        scientSourceTitleIsFileName(candidate))
+    )
+      return current;
+  } else return current;
+  return record.abstract || input.edits.has("abstract")
+    ? candidate
+    : enrichScientSourceCandidate(candidate);
 }
 
 export async function prepareLocalPdfSource(input: {

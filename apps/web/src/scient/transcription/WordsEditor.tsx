@@ -98,6 +98,7 @@ export function WordsEditor(props: {
         <Input
           size="sm"
           className="min-w-48 flex-1"
+          dir="auto"
           value={termDraft}
           maxLength={160}
           disabled={disabled}
@@ -139,12 +140,19 @@ export function WordsEditor(props: {
                 )}
                 {variants.length > 0 ? (
                   <span className="text-muted-foreground">
-                    <span data-layout-arrow="">←</span> {variants.join(", ")}
+                    <span data-layout-arrow="">←</span>{" "}
+                    {variants.map((alias, index) => (
+                      <Fragment key={alias}>
+                        {index > 0 ? ", " : null}
+                        <bdi>{alias}</bdi>
+                      </Fragment>
+                    ))}
                   </span>
                 ) : null}
                 {aliasDraft?.key === key ? (
                   <Input
                     autoFocus
+                    dir="auto"
                     value={aliasDraft.value}
                     maxLength={160}
                     aria-label={gt`Alias for ${{ term }}`}

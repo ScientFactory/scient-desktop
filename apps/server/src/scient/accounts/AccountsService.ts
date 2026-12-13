@@ -535,6 +535,7 @@ export interface AccountsServiceShape {
     version: string,
     by: AccountChangeBy,
   ) => Effect.Effect<void, AccountsError>;
+  readonly moveVaultToKeychain: Effect.Effect<void, AccountsError>;
   readonly setAgentAccess: (enabled: boolean) => Effect.Effect<void, AccountsError>;
   /** "Renew sign-ins automatically": off, renewal only looks. */
   readonly setRenewAutomatically: (enabled: boolean) => Effect.Effect<void, AccountsError>;
@@ -741,8 +742,14 @@ export interface AccountsServiceShape {
    */
   readonly keepTyped: (
     accountId: AccountId,
-    typed: { readonly username: string; readonly password: Redacted.Redacted<string> },
-  ) => Effect.Effect<"kept" | "linked" | "dropped", AccountsError>;
+    typed: {
+      readonly username: string;
+      readonly password: Redacted.Redacted<string>;
+      readonly origin?: string;
+      readonly learnedSites?: readonly string[];
+      readonly version?: string;
+    },
+  ) => Effect.Effect<"kept" | "linked" | "dropped" | "offered", AccountsError>;
   /**
    * Keeps values Scient found itself (a 2FA key from a setup page or an authenticator's export) on
    * their logins, or on a new login where none is named, with one Undo for all of them. Returns
@@ -909,14 +916,12 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<void>;
 
   /**
-   * One use's outcome with a key: refused (a provider's 401/403) or worked. The key is marked
-   * refused only when two uses refuse its current value; its value's first success, or one after
-   * the mark, marks it working.
+   * One use's result. Only an explicit invalid-key code establishes that the value failed.
    */
   readonly reportKeyUse?: (
     accountId: AccountId,
     use: AccountKeyUse,
-    outcome: "refused" | "ok",
+    outcome: import("./keyRefusals.ts").KeyOutcome,
     /** `typedDigest` of the value the use sent: an answer about an older value is dropped. */
     sent: string,
   ) => Effect.Effect<void>;
@@ -1027,6 +1032,10 @@ export interface AccountsServiceShape {
     accountId: AccountId,
     fields: ReadonlyArray<string>,
   ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>, AccountsError>;
+  readonly matchesPinnedSession?: (
+    accountId: AccountId,
+    digests: readonly string[],
+  ) => Effect.Effect<boolean>;
   /**
    * Keeps what Scient last saw of a sign-in, through `withSignIn` as a look, dated by the server
    * clock. `username`, from the page, names a passwordless row that had none, when signed in.
@@ -1057,6 +1066,9 @@ export interface AccountsServiceShape {
        * a refusal or sign-in with it orders the login's password history.
        */
       readonly passwordVersion?: string;
+      /** The submitted password form returned silently. Never orders password history. */
+      readonly passwordReturned?: boolean;
+      readonly pinnedSession?: readonly string[];
       /** The same from the person's tab: a fill's one-time `attempt`, which counts once. */
       readonly attempt?: string;
     },

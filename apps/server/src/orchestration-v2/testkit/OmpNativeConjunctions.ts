@@ -39,6 +39,7 @@ import {
   IdAllocatorV2,
   layer as idAllocatorLayer,
 } from "@t3tools/provider-core/server/IdAllocator";
+import { awaitThreadProjection } from "./awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import { layerFromAdapters as makeLayer } from "../ProviderAdapterRegistry.ts";
 import { ProviderSessionManagerV2 } from "../ProviderSessionManager.ts";
@@ -230,24 +231,10 @@ const startCauseLogger = Logger.make(({ message, cause }) => {
   }
 });
 
-const waitForThread = Effect.fnUntraced(function* (
+const waitForThread = (
   threadId: ThreadId,
   predicate: (projection: OrchestrationV2ThreadProjection) => boolean,
-) {
-  const orchestrator = yield* OrchestratorV2;
-  const cursor = yield* orchestrator.getThreadEventSequence(threadId);
-  const pull = yield* Stream.toPull(
-    orchestrator.streamStoredEventsFrom({ threadId, afterSequence: cursor }),
-  );
-  const found = yield* Stream.concat(
-    Stream.fromEffect(orchestrator.getThreadProjection(threadId)),
-    Stream.fromPull(Effect.succeed(pull)).pipe(
-      Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
-    ),
-  ).pipe(Stream.filter(predicate), Stream.runHead, Effect.timeout("10 seconds"));
-  if (Option.isNone(found)) return yield* Effect.die("Native SQL did not converge");
-  return found.value;
-});
+) => awaitThreadProjection(threadId, predicate).pipe(Effect.timeout("10 seconds"));
 
 const waitForEffects = Effect.fnUntraced(function* (
   commandId: CommandId,

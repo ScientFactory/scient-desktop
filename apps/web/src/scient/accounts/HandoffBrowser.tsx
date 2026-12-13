@@ -99,7 +99,10 @@ function useFullyInView(element: HTMLElement | null) {
     const measure = () => {
       frame = 0;
       const rect = element.getBoundingClientRect();
-      const composer = document.querySelector('[data-chat-composer-stack="true"]');
+      // A dialog is above the conversation, including its composer.
+      const composer = element.closest('[role="dialog"]')
+        ? null
+        : document.querySelector('[data-chat-composer-stack="true"]');
       const top = scroller ? scroller.getBoundingClientRect().top : 0;
       const bottom = Math.min(
         scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight,

@@ -9,7 +9,6 @@ import {
   HouseIcon,
   ImportIcon,
   LayoutGridIcon,
-  SettingsIcon,
 } from "lucide-react";
 import { lazy, Suspense, type ReactNode } from "react";
 
@@ -40,6 +39,7 @@ import { Menu, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { toastManager } from "../../components/ui/toast";
 import { stackedThreadToast } from "../../components/ui/toastHelpers";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { SidebarSettingsIcon } from "./SidebarSettingsIcon";
 import { useSidebarUtilityActions } from "./useSidebarUtilityActions";
 import "./sidebarNavRail.css";
 import { registerRailOtherUpdatesSlot } from "./railOtherUpdatesSlot";
@@ -305,7 +305,7 @@ export function SidebarNavRail({ collapsed }: { collapsed: boolean }) {
           ref={registerRailOtherUpdatesSlot}
         />
         <RailItem
-          icon={<SettingsIcon />}
+          icon={<SidebarSettingsIcon />}
           label={gt`Settings`}
           onClick={actions.handleSettingsClick}
           active={page === "settings"}

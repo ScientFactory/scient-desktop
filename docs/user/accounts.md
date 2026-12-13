@@ -4,7 +4,21 @@
 university sign-ins, API keys, databases, command-line logins and browser profiles. Choose the
 computer whose accounts you are editing at the top.
 
+Search by name, website, username, database host, secret identifier or the feature that uses
+a key. Search also finds apps and connected GitHub accounts. Browser profiles are listed
+separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
+or **API keys** to see the matches. Clearing the search in either list shows all its entries.
+
 ## Keys and passwords
+
+For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter
+the value in **Secret value**. The optional identifier and note appear in account information,
+so keep sensitive text in the value field. Choose **Agent access** before saving. With the
+default **Allowed**, an agent can request a private file containing the value as `SCIENT_SECRET`.
+Choose **Ask me** for approval or **Off** to prevent agent use. The same store picker lets you
+link an existing value or choose where to save a copy. Each secret has its own file. If you
+load multiple files into one shell, save the first value under another name before loading
+the next one.
 
 **Add account** saves a key or password in Scient's encrypted store, a system keychain or
 1Password (connect it under Password stores first), or in several at once. Password stores also
@@ -57,10 +71,14 @@ back.
 
 A key's row names each place that uses it: Custom models, Voice, [text generators](text-generation.md),
 connectors, agent variables and the Library, and a file such as `.env` that has its own copy. A
-use whose service refused the key says so; the key shows **Key refused** once two uses refuse
-it, and the next use that works clears it. A key refused that way is listed once in **Needs you**
-with **Replace key**, whether or not you were watching the work that used it; it goes when you
-replace the key or it works again. In the key's editor each use is a link to that
+failed use can appear in **Needs you** with **Review key**. Check permissions and service
+settings for that use. Success elsewhere leaves the reminder in place. **Replace key** means
+the service specifically reported an invalid, revoked or expired key. A successful use of that
+same key clears this warning. For a one-time request the agent sees permission and settings
+problems in the response. Connectors have their
+own repair action. On your phone, **Replace key** accepts a new value privately for a key
+held only in Scient. If the key changed elsewhere, the phone leaves that newer version alone.
+Use Accounts on the computer for linked stores or copies. These reminders leave the rest of your task running. In the key's editor each use is a link to that
 connector, agent, connection or engine. A link to Accounts from those places opens that key.
 Every place that picks a key uses the same picker, which shows the keys that fit it, with their
 last four characters, projects and state, and one entry for keys saved twice with the same value.
@@ -78,7 +96,16 @@ Documents ▸ Library): the first time, the one Scient picks, after that the one
 newer key never switches your Library. Your own Library uses its chosen key even when it is Off
 for agents. The values stay in Accounts and never appear in what agents see.
 
+When you remove several copies together or change their access, Scient reports how many
+succeeded if some failed. **Retry** tries only the failed copies. **Undo** restores only the
+copies that were removed. If a copy changed, review it before trying again.
+
 ## What agents may use
+
+Open a saved login to see agent access for its browser profiles. Turning off a saved password
+leaves existing browser sessions available under each profile's own rules. **Turn off login and
+profile access** affects every site in the listed profiles. It leaves your own sessions open.
+Other profiles and separate API keys have their own controls.
 
 Everything you add starts **Allowed**. **Ask me** asks you each time, **Off** keeps agents out, and
 scope limits it to some projects; the global switch turns all agent access off. These govern agents
@@ -110,11 +137,19 @@ Agents never see a hidden value: Scient types it, sends it or writes it to a pri
 
 ## Browser profiles and Main
 
-A browser profile is one set of sign-ins, like a profile in Chrome. **Import from a browser** brings
-in a browser's profiles with their sign-ins, passwords and pictures (quit that browser first); the
-refresh button brings in new ones later. Each profile's row says how many sites it is signed in to;
+A browser profile is one set of sign-ins, like a profile in Chrome. **Import from a browser…**
+copies profiles with their sign-ins and, where available, passwords and pictures. Quit the
+browser first unless you’re using Chrome or Edge on Windows. Refresh to bring in later changes.
+Each profile's row says how many sites it is signed in to;
 open it to see them, each with its agent access and status, **Imported** until Scient sees it
 working.
+
+**Let agents click verification checkboxes** is on by default for local profiles. To turn it off
+for one profile, open its **…** menu in **Settings → Accounts & secrets → Browser profiles**.
+Scient tells an agent it may click a simple verification checkbox once in a visible tab it controls
+when both the site and the agent’s rules allow it. You still handle human-only checks, puzzles and
+repeat requests. The setting doesn’t apply to private sign-in tabs, scheduled tasks or background
+paper downloads.
 
 On Windows, Chrome and Edge keep their sign-ins from other apps, so Scient asks the browser itself
 to hand them over. The first import walks you through turning on **Allow remote debugging for this
@@ -190,8 +225,14 @@ a password that works" or when it tries again.
 
 A scheduled task an agent pins to a sign-in runs only as that sign-in, in its profile, on this
 computer. Before each run Scient checks the sign-in still works there, signing back in by itself
-when it can. A run it can't make says why in the task: signed out, not allowed, couldn't reach the
-site, or couldn't check. A signed-out run asks you once in **Needs you** and waits. Sign in from
+when it can. For Google sessions it uses Google's report for that address. On other sites it
+checks which user the site shows. If the site doesn't show a username, Scient can recognize
+an unchanged session it started with the pinned username and password. Otherwise the task
+waits for you. An existing pin may need a fresh sign-in with the saved login in that profile.
+If the site hides your username and changes its session on every visit, Scient may never
+be able to verify the pin. Choose a login the site can identify. A blocked task tells you
+whether you were signed out, access was denied, the site was unreachable or the account
+couldn't be verified. A signed-out run asks you once in **Needs you** and waits. Sign in from
 **Needs you**, on the computer or the phone, and the task runs at once, once for that sign-in. A run
 that couldn't reach the site or couldn't check waits too, with the task named once in **Needs you**;
 its **Sign in** tries the site from here. Scient looks at the site again, usually within about
@@ -221,10 +262,9 @@ hour after a failure, then a day; an hour after the site limits access from your
 login there; until you're back when it needs you. Scient's own sign-ins to other logins on the same
 site go on, but for that hour a sign-in page on the site in a tab is filled for any of them and left
 for you to submit. A refused password, or a refused code from the saved 2FA key, waits for a new
-value, so Scient never repeats it. A password that worked in the last 30 days and is refused once,
-without the page saying so, counts as an ordinary failure, since the site may have been at fault or
-Scient may have misread the page; the next refusal waits for a new value, in whichever profile's
-copy of that login it comes. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
+value. If the password form comes back without saying why, Scient shows **Sign-in failed**
+and keeps the saved password. After two such attempts, Scient waits for you to sign in with
+that password or change it. The row says **Sign-in failed**, **Needs you**, **Password rejected** or
 **Code rejected**, with a **Sign in** button; a sign-in that waited for you when Scient quit, or
 whose Needs you entry you dismissed, says **Interrupted**. **Can't reach** means Scient couldn't
 reach the site from this computer (the network, a VPN, the site down): it says nothing about the
@@ -262,6 +302,10 @@ codes** says **Enabled**, **Off** or **Needs Full Disk Access** on that computer
 when you come back it says **Enabled**, with no restart. Elsewhere it names the Mac to allow
 Scient on. It's on unless you turn it off. Texts reach
 the Mac through Text Message Forwarding on your iPhone.
+
+While you wait, the sign-in prompt tells you if a connected source timed out, was unavailable,
+or found no matching code. If several codes arrive, choose the one for this sign-in. You can
+always enter the code yourself.
 
 Scient can also take codes from a mailbox you connected in **Settings → Extensions** and from
 WhatsApp linked in Scient, on any computer. Each has its own switch in **Sign-in codes**, off until
@@ -430,16 +474,18 @@ on that computer can read them.
 
 ## Papers behind a subscription
 
-On a university network, **Get PDF** and agents reach closed papers with no setup. From anywhere
-else, connect your university: choose **Connect your university** beside the Library's title. Its
-own sign-in opens beside your work, and its crest then stands in that place, showing **Sign in**
-and naming the university when its sign-in has lapsed. If your university isn't listed, paste a
-link from your library's website; an OpenAthens link (`go.openathens.net/redirector/…`) signs in
-through OpenAthens and takes your university's name. The first article you open at a journal
-reloads once through your university. Being on campus never counts as signed in, and scripts can't
+On campus, a journal may recognise your university network. For off-campus access, choose
+**Connect your university** beside the Library's title. Search by university name or email
+domain. Once connected, the university crest takes the place of the button. **Get PDF** and
+agents you allow can then try your university's subscriptions in the same browser profile.
+If the directory is unavailable or your university isn't listed, paste the secure link from your
+library's website and choose **Continue**. An OpenAthens link (`go.openathens.net/redirector/…`) signs in
+through OpenAthens and takes your university's name. An article you open at a journal
+may reload once through your university. Being on campus never counts as signed in, and scripts can't
 take your university sign-in's session.
 
-The crest's menu lists each university once, however many ways in it has: an old library link and
+Opening the crest shows the last known status immediately. Scient checks quietly in the background.
+The menu lists each university once, however many ways in it has: an old library link and
 its directory entry are one university with two routes, and a student and a staff username are two
 memberships of it. Each line says where the university stands, from the computer that runs it, on
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
@@ -447,15 +493,28 @@ cancelled, failed or timed out), and **Couldn't check** when a quick look couldn
 university whose session has ended says **Ready** while Scient can sign you in again by itself the
 moment a paper needs it (its password is saved, **Renew sign-ins automatically** is on, nothing holds
 it and its last sign-in needed no texted code, or only a code from its saved 2FA key), with the
-session's state beside it, and **Sign in needed** only when it can't. A failed sign-in shows as
-failed until its wait is over; then the university says **Ready** again, with the failure beside it. Its row in Settings says the same. A small
-spinner shows while that look runs. **Sign in** goes through the way in that can sign you in (the
-one with a saved password, else the one signed in last), and each other way in has its own Sign in
-below it. The tab Scient opens for the sign-in closes when it ends, unless the university's own
-page still waits for you, and the side panel goes back to the Library, or whichever tab you pressed
-Sign in from. A failed sign-in says under the university what its page said, or, when the page said
-nothing Scient could read, leaves the tab open so you can see it. When Google closes the connection during the
-sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
+session's state beside it, and **Sign in needed** only when it can't.
+
+When you connect from the Library, Scient shows **Signing in…** while it checks the session. The browser
+opens if you need to enter something or approve a step. The university may use a journal
+to start the sign-in. You don't need an account with that journal.
+
+Scient tries your saved password once. If the university asks again, the page stays open for you.
+Check your username and password there, submit the form yourself and finish any verification.
+**Continue sign-in** brings you back to the same tab. If you cancelled, choose **Sign in manually**
+or **Edit saved login**. When the university confirms the sign-in for the same username on a
+known sign-in page, Scient updates its saved password. Choose **Undo** to restore the previous one.
+If the sign-in page is new or the username is missing, Scient may ask whether to update the login.
+If you tried several passwords, use **Edit saved login** to update it yourself. A password linked
+to an external store stays there. Open the saved login to review password health. Hover over
+**Signed in** in Accounts to see how recently Scient confirmed the session.
+
+If the connection is unclear, **Check again** checks library access without submitting a password.
+A confirmed sign-in lets waiting papers continue. Your university may provide access to only some
+articles. Check the result beside **Get PDF** to see whether the PDF was saved. A publisher
+asking you to sign in affects that paper. You stay connected to your university.
+
+When Google closes the connection during sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 
 **Sign out** in the menu, or on the university's row in **Settings → Accounts & secrets**, signs
 you out of the university's own sites in each browser profile it lives in, and out of OpenAthens
@@ -471,14 +530,18 @@ routes. **Add university** connects another one.
 
 **Get PDF** attaches a source's paper; **Get missing PDFs** fetches a project's whole list, and
 agents queue any number. One queue runs every paper, one at a time per publisher, and pauses a
-publisher that refuses several in a row. A sign-in or a publisher's check asks you once, then every
+publisher that refuses several in a row. If the article page has no usable link, Scient can try
+the PDF address the publisher registered with Crossref. A missing link affects only that article.
+If the university asks you to choose a login while you're signed in, Scient checks the session
+before asking you to sign in again. A sign-in or a publisher's check asks you once, then every
 paper waiting on it continues, even after a restart; so does connecting your university after an
 agent asked. What an agent's papers may use is decided each time one is tried, from that
 conversation's access in **Settings → Accounts & secrets**: a university it may not use is
 skipped, and its papers say "this conversation may not use …" until you allow it there. Many university licences forbid systematic
 downloading, so how many papers you fetch is your call. Scient saves only a PDF that is the paper,
-in the project's `papers` folder, and never fetches one twice. Papers an agent gets for your
-library also go on their source in the [Library](sources.md), which is added when missing.
+in the project's `papers` folder. By default, agents with permission to change your
+[Library](sources.md) also attach the PDF to its source, adding the source if needed.
+Ask for files only to skip the Library.
 
 A paper tries the university that last delivered from that publisher, else the one you signed in to
 most recently, and at most one other. **Get PDF** says at the button how it went: attached (naming
@@ -486,19 +549,24 @@ the university it came through), or what it waits for. Papers waiting for your u
 **Sign in** when it is already connected. Papers no route reached can be retried with **Retry**, or
 put away with the dismiss button, which every window remembers.
 
-NEJM can ask you to accept its terms before the first paper opens through your university.
-Scient pauses those papers and offers **Open** in the same browser profile. Read the terms
-yourself and accept only if you agree; Scient never accepts them for you. After you open the
-page, the queue checks again for up to ten minutes and continues when access is available.
-If you finish later, ask for the paper again to resume it.
+If a publisher asks for verification, choose **Verify** in **Library → Activity**.
+Complete the check in the page that opens. A second **Get PDF** for the same paper
+returns to that check while its tab is available. For terms, choose **Review terms**
+and accept only if you agree. Scient keeps the page for up to 30 minutes and resumes
+downloads waiting on that check in the same browser profile. A publisher can ask again.
 
 ## What Accounts doesn't protect against
 
 Hidden values stay out of agent conversations, but not away from a malicious program running as
 you. On Windows and Linux, other programs running as you can read keychain items.
 
-If no keychain was available when Accounts was first set up (common on Linux without GNOME Keyring
-or KWallet, over SSH or in WSL), Scient keeps the key that encrypts saved accounts in a file only you
-can read, and Accounts shows a notice saying so. Anyone who can read your user files can then
-decrypt your saved passwords. The key stays in that file even if a keychain becomes available
-later.
+In **Settings → Accounts & secrets → Password stores**, the **Scient** row shows where Scient keeps
+the encryption key for your saved accounts. If it’s in a local file, anyone who can read both
+that file and the saved accounts can decrypt them. To move the key, open this page in the
+desktop app on that computer and choose **Move protection to keychain**. Scient verifies the
+new copy before removing its key file. If the row still shows a local file, check that your
+keychain is unlocked and try again.
+
+If Accounts cannot open, keep the original data folder and keychain intact. Use the original
+operating system account and folder location. Unlock the keychain and reopen Scient. Restoring
+encrypted data alone cannot recover a lost key. Never paste a key or key file into chat.

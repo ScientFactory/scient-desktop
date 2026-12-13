@@ -235,7 +235,7 @@ import {
   ProviderMcpSignInStartInput,
   ProviderMcpSignInStartResult,
   McpGatewayServerInput,
-  McpGatewaySignOutInput, // SCIENT-FORK
+  McpGatewaySignOutInput,
   McpGatewayServers,
   McpServerIcons,
   McpGatewaySignInCompleteInput,
@@ -685,6 +685,7 @@ import {
   WsAccountsRemoveRpc,
   WsAccountsRestoreRpc,
   WsAccountsSaveRpc,
+  WsAccountsMoveVaultToKeychainRpc,
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,
@@ -2502,7 +2503,7 @@ const WsMcpGatewaySignInCompleteRpc = Rpc.make(WS_METHODS.mcpGatewaySignInComple
 });
 
 const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
-  payload: McpGatewaySignOutInput, // SCIENT-FORK
+  payload: McpGatewaySignOutInput,
   success: Schema.Void,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
@@ -3716,6 +3717,7 @@ export const WsAccountsRpcGroup = RpcGroup.make(
   WsAccountsRemoveRpc,
   WsAccountsRestoreRpc,
   WsAccountsSaveRpc,
+  WsAccountsMoveVaultToKeychainRpc,
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,

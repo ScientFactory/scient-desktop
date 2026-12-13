@@ -814,14 +814,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   ) => {
     if (Option.isNone(accounts)) return Effect.void;
     const service = accounts.value;
-    const was = new Map(before.map((record) => [record.connectorId, record.status]));
+    const current = new Map(after.map((record) => [record.connectorId, record]));
     return Effect.forEach(
       // A connector just added is the person's own step, not a repair.
-      after.filter(
-        (record) => was.has(record.connectorId) && was.get(record.connectorId) !== record.status,
-      ),
-      (record) => {
-        const needId = `connector:${record.connectorId}`;
+      before,
+      (previous) => {
+        const needId = `connector:${previous.connectorId}`;
+        const record = current.get(previous.connectorId);
+        if (!record)
+          return Effect.exit(service.clearNeedsYou(needId).pipe(withNeedEnded(needId, "expired")));
+        if (record.status === previous.status) return Effect.exit(Effect.void);
         return Effect.exit(
           record.status === "connected"
             ? service.clearNeedsYou(needId).pipe(withNeedEnded(needId, "answered"))

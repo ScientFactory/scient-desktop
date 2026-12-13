@@ -899,13 +899,16 @@ describe("MessagesTimeline messages", () => {
           <MessagesTimeline {...props} timelineEntries={entries} />
         </div>,
       );
-      await vi.waitFor(() =>
-        expect(screen.container.querySelector("[data-minimap-strip]")).not.toBeNull(),
-      );
+      // The marks mount before ResizeObserver measures the lane. Both gutters leave a clickable rail.
+      const rail = await vi.waitFor(() => {
+        expect(screen.container.querySelector("[data-minimap-strip]")).not.toBeNull();
+        const rect = screen.buttons(/^Jump to message/)[0]!.getBoundingClientRect();
+        expect(rect.width).toBeGreaterThan(0);
+        return rect;
+      });
       const viewport = props.listRef.current!.getScrollableNode()!.getBoundingClientRect();
       const fromStart = (rect: DOMRect) =>
         dir === "ltr" ? rect.left - viewport.left : viewport.right - rect.right;
-      const rail = screen.buttons(/^Jump to message/)[0]!.getBoundingClientRect();
       const strip = screen.container.querySelector<HTMLElement>("[data-minimap-strip]")!;
       const previous = screen.buttons(/^Previous turn$/)[0]!.getBoundingClientRect();
       return {
@@ -1048,10 +1051,7 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(screen.text()).toContain("Parent turn 29:");
       expect(end() - viewport.scrollTop).toBeLessThanOrEqual(1);
-      // SCIENT-FORK:START — scroll events fire on the next frame, after scrollTop has moved, so
-      // a landing within one frame is seen at the end before any scroll has been recorded.
       expect(shortfalls.length).toBeGreaterThan(0);
-      // SCIENT-FORK:END
     });
 
     expect(shortfalls).toEqual(shortfalls.map(() => 0));

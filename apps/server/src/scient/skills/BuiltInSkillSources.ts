@@ -279,7 +279,7 @@ Match the check to the request. For a bibliography cleanup, repair the records a
 
 \`scient_references_resolve\` applies a finding's \`fix\` as the check returned it; a stale fix means the file changed, so check again. Search the Library before anything else. Many computer-science conference papers and mathematics books have no DOI: use proceedings, publisher and zbMATH records for them, and the issuing body for editions of guidelines, manuals and software.
 
-The writing calls are \`scient_references_resolve\`, \`scient_paper_get\` (saves a PDF), \`scient_sources_add\`, \`scient_sources_import_file\` (adds a project's .bib, .ris or CSL-JSON file to the Library, skipping entries it holds), \`scient_sources_cite\` (can pin sources and update the bibliography) and \`scient_sources_bibliography\` (writes \`references.bib\` and \`references.json\`). Keep to the project folder, and leave \`.scient\` files to the tools.
+The writing calls are \`scient_references_resolve\`, \`scient_paper_get\` (saves a PDF and files it in the Library when permitted, unless you pass \`addToLibrary: false\`), \`scient_sources_add\`, \`scient_sources_import_file\` (adds a project's .bib, .ris or CSL-JSON file to the Library, skipping entries it holds), \`scient_sources_cite\` (can pin sources and update the bibliography) and \`scient_sources_bibliography\` (writes \`references.bib\` and \`references.json\`). Keep to the project folder, and leave \`.scient\` files to the tools.
 
 ## What to check
 
@@ -406,7 +406,9 @@ Finish the comparison in this turn and state any gaps. For a chat-only compariso
 
 Compare the sources the user named. Find each in the Library (\`scient_sources_list\`, \`scient_sources_get\`) by title, citation key or source ID. When a name fits several sources, ask which one they mean. When it fits none, identify it by its DOI, PMID, arXiv ID, ISBN or publisher record (search first for a title). Ask only if you still can't tell which work is meant.
 
-Writing to the Library is the user's call. When they asked you to fetch or add sources, or said to get what you need, add missing ones with \`scient_sources_add\` and save missing PDFs with \`scient_paper_get\`, passing the Library \`sourceId\` so the PDF attaches; check it is attached before reading it through the Library. Otherwise work from what the Library holds and from open text with a stable link, and mark which cells rest on the abstract.
+When the user asks you to fetch or add sources, or says to get what you need, use \`scient_sources_add\` for missing records and \`scient_paper_get\` with each record's \`sourceId\` for missing PDFs. Check that each PDF is attached before reading it through the Library. For downloads without Library changes, skip adding records, pass \`addToLibrary: false\` to \`scient_paper_get\` and read the saved files directly.
+
+Without permission to download or add sources, use existing Library records and open text with a stable link. If the user asks you to write nothing, use existing citation keys and give the comparison in chat. Mark cells based only on the abstract.
 
 ## Choose the columns
 
@@ -2640,7 +2642,7 @@ if __name__ == "__main__":
       "scient.skill.json": `{
   "apiVersion": "scient.skills/v1alpha1",
   "id": "scient.references",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "category": "Research",
   "categoryDescription": "Check, find and cite the literature.",
   "displayOrder": 80,
@@ -2701,7 +2703,7 @@ A record with \`libraryMatch\` disagrees with a Library copy. Link it (\`scient_
       "scient.skill.json": `{
   "apiVersion": "scient.skills/v1alpha1",
   "id": "scient.compare-sources",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "category": "Research",
   "categoryDescription": "Check, find and cite the literature.",
   "displayOrder": 100,

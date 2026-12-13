@@ -39,7 +39,12 @@ const CONFIRM_MS = 2 * 60 * 1000;
  */
 const remembered = new Map<
   string,
-  { readonly at: number; readonly forMs: number; readonly through?: AccountId }
+  {
+    readonly at: number;
+    readonly forMs: number;
+    readonly through?: AccountId;
+    readonly proxyHost?: string;
+  }
 >();
 
 /**
@@ -98,7 +103,9 @@ const askOpenAthens = Effect.fn("University.askOpenAthens")(
       URL.canParse(location) &&
       new URL(location).protocol === "https:"
     )
-      return { kind: "route", url: location } satisfies Answer;
+      return samePage(location, target)
+        ? ({ kind: "none" } satisfies Answer)
+        : ({ kind: "route", url: location } satisfies Answer);
     return (response.status === 200 ? { kind: "none" } : { kind: "unknown" }) satisfies Answer;
   },
   Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
@@ -180,6 +187,26 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
   if (known(routedKey, now)) return { routed: false };
   // A reroute waits for its own tab to come back with the article; no other call confirms it.
   const pendingKey = `${routedKey}|${input.tabId}`;
+  // A library proxy rewrites the host. Its session covers only proxied pages.
+  // Confirm its own return without suppressing the rewrite for the next raw link.
+  const viaProxy = accounts
+    .flatMap((row) => {
+      const proxy = universityDetails(row.details)?.proxyUrl;
+      if (!proxy || !URL.canParse(proxy)) return [];
+      const suffix = "." + new URL(proxy).hostname.replace(/^login[.]/u, "");
+      if (!page.hostname.endsWith(suffix)) return [];
+      const encoded = page.hostname.slice(0, -suffix.length);
+      // Some proxy hosts keep dots, others replace them with hyphens and
+      // escape an original hyphen by doubling it. The article path can change.
+      const escaped = encoded
+        .split("--")
+        .map((part) => part.replaceAll("-", "."))
+        .join("-");
+      return [encoded, encoded.replaceAll("-", "."), escaped]
+        .map((host) => `${input.profileId}:${host}|${input.tabId}`)
+        .filter((key) => remembered.get(key)?.proxyHost === suffix.slice(1));
+    })
+    .find((key) => known(key, now));
   const pending = remembered.get(pendingKey);
   const confirming = pending && now - pending.at < CONFIRM_MS ? pending : undefined;
   if (pending?.through !== undefined && !confirming) {
@@ -191,7 +218,7 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
     });
   }
   const untried = candidates.filter((account) => !known(noneKey(account), now));
-  if (untried.length === 0 && !confirming) return { routed: false };
+  if (untried.length === 0 && !confirming && !viaProxy) return { routed: false };
   // Each page asks for itself: one the person left stops on its own before navigating.
   return yield* Effect.gen(function* () {
     const broker = yield* PreviewAutomationBroker;
@@ -211,10 +238,16 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
     const article = Option.getOrNull(decodeArticle(read));
     // The person may have moved on while the page was read.
     if (!article || !samePage(article.url, input.url)) return { routed: false };
-    // The rerouted tab is back on the journal's article: the university let the person in.
+    if (viaProxy) {
+      remembered.delete(viaProxy);
+      return { routed: false };
+    }
+    // Returning to the journal confirms routing. Only a download verifies PDF access.
     if (confirming) {
       remembered.delete(pendingKey);
-      remembered.set(routedKey, { at: yield* Clock.currentTimeMillis, forMs: ROUTED_MEMORY_MS });
+      // Going Back to a raw link never transfers the proxy's session to it.
+      if (!confirming.proxyHost)
+        remembered.set(routedKey, { at: yield* Clock.currentTimeMillis, forMs: ROUTED_MEMORY_MS });
       return { routed: false };
     }
     // The shared route steps, the one that last worked at this publisher first.
@@ -245,7 +278,14 @@ export const openThroughUniversity = Effect.fn("University.browse")(function* (
         (row) => row.accountId === university.accountId,
       );
       if (signedOutOnPurpose(current?.signIn)) return { routed: false };
-      remembered.set(pendingKey, { at, forMs: CONFIRM_MS, through: university.accountId });
+      const proxy =
+        step.route === "library" ? new URL(step.url).hostname.replace(/^login[.]/u, "") : undefined;
+      remembered.set(pendingKey, {
+        at,
+        forMs: CONFIRM_MS,
+        through: university.accountId,
+        ...(proxy && proxy !== "go.openathens.net" ? { proxyHost: proxy } : {}),
+      });
       const moved = yield* invoke("navigate", { url: answer.url }).pipe(Effect.option);
       if (Option.isNone(moved)) remembered.delete(pendingKey);
       return { routed: Option.isSome(moved) };

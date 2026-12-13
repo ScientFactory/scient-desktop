@@ -108,3 +108,17 @@ export function describeScientConnectHost(
 /** Whether setup has finished and only reachability is left to confirm. */
 export const isScientConnectHostReady = (status: ScientConnectHostStatus): boolean =>
   !status.off && status.phase === "connected";
+
+/**
+ * What a signed-out window should know about this computer's Scient Connect. The window's own
+ * sign-in can lapse while the computer stays linked with its own credentials, so a connected
+ * computer says so rather than looking disconnected.
+ */
+export function describeScientConnectHostWhileSignedOut(
+  status: ScientConnectHostStatus,
+  resolve: MessageResolver = m,
+): string | null {
+  return isScientConnectHostReady(status)
+    ? resolve(msg("This computer is still on Scient Connect."))
+    : describeScientConnectHost(status, false, resolve);
+}

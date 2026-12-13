@@ -22,7 +22,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -39,6 +38,7 @@ import { EventSinkV2 } from "./EventSink.ts";
 import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { layer as idAllocatorLayer } from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { awaitThreadProjection } from "./testkit/awaitThreadProjection.testkit.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { layerFromAdapters as makeLayer } from "./ProviderAdapterRegistry.ts";
@@ -223,21 +223,10 @@ readline.createInterface({input:process.stdin}).on("line", async line => {
               threadId: ThreadId,
               predicate: (p: OrchestrationV2ThreadProjection) => boolean,
             ) =>
-              Effect.gen(function* () {
-                const cursor = yield* orchestrator.getThreadEventSequence(threadId);
-                const pull = yield* Stream.toPull(
-                  orchestrator.streamStoredEventsFrom({ threadId, afterSequence: cursor }),
-                );
-                const found = yield* Stream.concat(
-                  Stream.fromEffect(orchestrator.getThreadProjection(threadId)),
-                  Stream.fromPull(Effect.succeed(pull)).pipe(
-                    Stream.mapEffect(() => orchestrator.getThreadProjection(threadId)),
-                  ),
-                ).pipe(Stream.filter(predicate), Stream.runHead);
-                if (Option.isNone(found))
-                  return yield* Effect.die("Native event stream ended before receipt");
-                return found.value;
-              }).pipe(Effect.timeout("15 seconds"), TestClock.withLive);
+              awaitThreadProjection(threadId, predicate).pipe(
+                Effect.timeout("15 seconds"),
+                TestClock.withLive,
+              );
             const now = yield* DateTime.now;
             yield* (yield* EventSinkV2).commitProjectCommand({
               commandId: CommandId.make("long-droid-project-create"),

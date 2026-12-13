@@ -9,16 +9,22 @@ import {
   ThreadId,
   defaultAccountControls,
   type AccountSummary,
+  type AccountSignInAttempt,
+  PreviewTabId,
 } from "@t3tools/contracts";
 import { render } from "../../../test/render";
 import { UniversityCrest } from "./University";
 
 const state = vi.hoisted(() => ({
   accounts: [] as AccountSummary[],
+  attempts: [] as AccountSignInAttempt[],
+  handoffs: [] as unknown[],
+  start: vi.fn(async (_id: AccountId) => true),
   calls: [] as unknown[],
   cleared: [] as string[],
   /** Whether the server still has this sign-out open when the client asks. */
   open: true,
+  holdCheck: false,
 }));
 vi.mock("~/state/environments", async (original) => ({
   ...(await original<typeof import("~/state/environments")>()),
@@ -28,14 +34,21 @@ vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   useNavigate: () => () => undefined,
 }));
-vi.mock("./useSignIn", () => ({ useSignIn: () => async () => true }));
+vi.mock("./useSignIn", () => ({ useSignIn: () => state.start }));
 vi.mock("./useAccounts", () => ({
   useAccounts: () => ({
-    data: { accounts: state.accounts, attempts: [], signInEnds: [], accountsProtocol: 2 },
+    data: {
+      accounts: state.accounts,
+      attempts: state.attempts,
+      handoffs: state.handoffs,
+      signInEnds: [],
+      accountsProtocol: 2,
+    },
     canWrite: true,
   }),
   useAccountCommand: (command: { label: string }) => async (input: unknown) => {
     state.calls.push([command.label, input]);
+    if (state.holdCheck) return await new Promise(() => {});
     if (command.label === "accounts:universitySignOut")
       return {
         ok: true,
@@ -164,5 +177,93 @@ it("stops clearing once a newer sign-in ended the sign-out, so that session stay
     state.open = true;
     if (bridge) Object.defineProperty(window, "desktopBridge", bridge);
     else Reflect.deleteProperty(window, "desktopBridge");
+  }
+});
+
+it("resumes the active membership without checking or starting the other one", async () => {
+  const member = (id: string, username: string) =>
+    university(id, {
+      username,
+      institution: {
+        name: "HUJI",
+        domain: "huji.ac.il",
+        entityId: "https://idp.example.edu/entity",
+      },
+    });
+  const active = member("acc_staff_login", "staff");
+  state.accounts = [member("acc_student_login", "student"), active];
+  const threadId = ThreadId.make("synthetic-thread");
+  state.attempts = [
+    {
+      accountId: active.accountId,
+      state: "person",
+      threadId,
+      tabId: PreviewTabId.make("active"),
+      attemptId: "fixture",
+    },
+  ];
+  state.start.mockClear();
+  state.calls = [];
+  try {
+    await using _screen = await render(
+      <UniversityCrest environmentId={EnvironmentId.make("synthetic")} threadId={threadId} />,
+    );
+    await expect.element(page.getByRole("button", { name: "Signing in…" })).toBeVisible();
+    state.handoffs = [{ ...state.attempts[0], tabId: "obsolete" }];
+    const crest = (
+      <UniversityCrest environmentId={EnvironmentId.make("synthetic")} threadId={threadId} />
+    );
+    await _screen.rerender(crest);
+    await expect.element(page.getByRole("button", { name: "Signing in…" })).toBeVisible();
+    state.handoffs = [state.attempts[0]];
+    await _screen.rerender(
+      <UniversityCrest environmentId={EnvironmentId.make("synthetic")} threadId={threadId} />,
+    );
+    await page.getByRole("button", { name: "Continue sign-in" }).click();
+    await page.getByRole("menuitem", { name: "Continue sign-in" }).click();
+    expect(state.start.mock.calls.map(([id]) => id)).toEqual([active.accountId]);
+    expect(state.calls).toEqual([]);
+  } finally {
+    state.attempts = [];
+    state.handoffs = [];
+  }
+});
+
+it("keeps the cached status visible during a passive check and skips deliberate sign-outs", async () => {
+  const row = university("acc_huji_directory", {
+    institution: {
+      name: "Hebrew University",
+      domain: "huji.ac.il",
+      entityId: "https://idp.example.edu/entity",
+    },
+  });
+  state.accounts = [row];
+  state.calls = [];
+  state.holdCheck = true;
+  try {
+    const crest = (env: string) => (
+      <UniversityCrest
+        key={env}
+        environmentId={EnvironmentId.make(env)}
+        threadId={ThreadId.make("synthetic-thread")}
+      />
+    );
+    await using screen = await render(crest("passive"));
+    const open = () => page.getByRole("button", { name: "University: Hebrew University" }).click();
+    await open();
+    await expect.element(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+    expect(state.calls).toContainEqual([
+      expect.anything(),
+      { accountId: row.accountId, glance: true },
+    ]);
+    await expect.element(page.getByRole("status", { name: "Loading" })).not.toBeInTheDocument();
+    state.accounts = [{ ...row, signIn: { state: "signed-out", by: "action", at: row.updatedAt } }];
+    state.calls = [];
+    await screen.rerender(crest("deliberate"));
+    await open();
+    await expect.element(page.getByText("Signed out", { exact: true })).toBeVisible();
+    expect(state.calls).toEqual([]);
+  } finally {
+    state.holdCheck = false;
   }
 });

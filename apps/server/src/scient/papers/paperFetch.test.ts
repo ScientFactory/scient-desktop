@@ -9,6 +9,8 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
@@ -71,6 +73,12 @@ const fetchWith = (
   page: Partial<PaperPage>,
   accounts: ReadonlyArray<AccountSummary> = [],
   url = "https://journal.example.org/article/1",
+  options: Partial<
+    Pick<
+      Parameters<typeof fetchFromPage>[0],
+      "accept" | "university" | "admitSignIn" | "verifiedRetry"
+    >
+  > = {},
 ) => {
   const { broker, operations } = browser({ url, ...page });
   const board = new BrowserTabNoteBoard();
@@ -80,7 +88,8 @@ const fetchWith = (
     url,
     profileId: "main",
     caller: { kind: "paper", scope, requester: {} },
-    accept: () => Effect.succeed(true),
+    accept: () => Effect.succeed("the-paper" as const),
+    ...options,
   }).pipe(
     Effect.map((result) => ({ result, operations, notes })),
     Effect.provideService(PreviewAutomationBroker, broker),
@@ -159,7 +168,23 @@ it.effect("names a held saved sign-in, so the paper waits for the person to sign
       status: "needs-sign-in",
       reason: "sign-in",
       signInAccountId: held.accountId,
+      signInBlock: "failed",
     });
+  }),
+);
+
+it.effect("keeps the exact publisher check tab for the person", () =>
+  Effect.gen(function* () {
+    const job = yield* fetchWith({ challenge: true }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("25 seconds");
+    const { result, operations } = yield* Fiber.join(job);
+    expect(result).toMatchObject({
+      status: "blocked",
+      reason: "bot-check",
+      tabId: "tab-1",
+      profileId: "main",
+    });
+    expect(operations).not.toContain("close");
   }),
 );
 
@@ -178,5 +203,73 @@ it.effect("keeps the institutional consent form without downloading or submittin
       profileId: "main",
     });
     expect(operations).toEqual(["open", "accountWaitForLoad", "evaluate"]);
+  }),
+);
+
+it.effect("a preview cannot be saved as a complete paper", () =>
+  Effect.gen(function* () {
+    const { result } = yield* fetchWith({ pdf: true }, [], undefined, {
+      accept: () => Effect.succeed("preview" as const),
+    });
+    expect(result).toMatchObject({ status: "no-access", reason: "preview" });
+  }),
+);
+
+it.effect(
+  "a university password prompt with no saved secret is distinct from a publisher login",
+  () =>
+    Effect.gen(function* () {
+      const university = {
+        accountId: AccountId.make("acc_without_password"),
+        details: {
+          kind: "website",
+          sites: ["example.edu"],
+          proxyUrl: "https://example.edu/login?url={url}",
+        },
+        secrets: {},
+        controls: defaultAccountControls("website"),
+        name: "Example University",
+        status: "ready",
+        createdAt: "2026-11-04T02:00:00.000Z",
+        updatedAt: "2026-11-04T02:00:00.000Z",
+      } satisfies AccountSummary;
+      let attempts = 0;
+      const options = { university, admitSignIn: Effect.sync(() => ++attempts === 1) };
+      const idp = yield* fetchWith(
+        { login: true },
+        [university],
+        "https://example.edu/login",
+        options,
+      );
+      expect(idp.result).toMatchObject({
+        reason: "sign-in",
+        universityPrompt: university.accountId,
+      });
+      const journal = yield* fetchWith({ login: true }, [university], undefined, { university });
+      expect(journal.result).not.toHaveProperty("universityPrompt");
+      const held = yield* fetchWith({ login: true }, [university], undefined, options);
+      expect(held.result).toMatchObject({ reason: "sign-in" });
+      expect(attempts).toBe(2);
+      const passive = { university, admitSignIn: Effect.succeed(false), verifiedRetry: true };
+      const again = yield* fetchWith(
+        { login: true },
+        [university],
+        "https://example.edu/login",
+        passive,
+      );
+      expect(again.result).toMatchObject({ universityPrompt: university.accountId });
+      const publisher = yield* fetchWith({ login: true }, [university], undefined, passive);
+      expect(publisher.result).not.toHaveProperty("universityPrompt");
+    }),
+);
+
+it.effect("an unclear page leaves PDF availability open", () =>
+  Effect.gen(function* () {
+    const { result } = yield* fetchWith({});
+    expect(result).toMatchObject({
+      status: "no-access",
+      reason: "unclear",
+      message: expect.stringMatching(/couldn.t find/i),
+    });
   }),
 );

@@ -2473,7 +2473,7 @@ function ComposerPromptEditorTiptapInner(
                 // SCIENT-FORK: the ghost text's direction follows its parsed blocks, like a prompt.
                 dir={placeholderDirection}
                 className={cn(
-                  "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed text-placeholder",
+                  "pointer-events-none relative col-start-1 row-start-1 text-start leading-relaxed wrap-break-word text-placeholder",
                   placeholderClassName,
                 )}
               >

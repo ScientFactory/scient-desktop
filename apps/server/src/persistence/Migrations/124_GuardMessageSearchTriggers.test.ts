@@ -57,6 +57,7 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [138, "StripStoredToolOutputImageBytes"],
       [139, "RefreshLinkLabelSearchText"],
       [140, "ScheduledTaskGateScript"],
+      [141, "DropUnusedNodeAndTurnItemIndexes"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

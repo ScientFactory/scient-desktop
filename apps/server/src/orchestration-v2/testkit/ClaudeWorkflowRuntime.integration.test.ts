@@ -329,6 +329,7 @@ it.live("ingests coordinator-owned workflow members after successful root settle
           1,
         );
       }).pipe(
+        Effect.scoped,
         Effect.provide(
           ProviderReplayHarness.layerWithRegistry(
             { name: "claude-workflow-runtime", runtimePolicyOverride: { cwd } },

@@ -96,6 +96,22 @@ function pendingNotice(
   };
   // The login as the person sees it now: an answer for it holds only while it stays so.
   const login = accounts.find((account) => account.accountId === entry.accountId);
+  if (entry.universityCorrection)
+    return {
+      ...base,
+      version: pendingId,
+      body: m(msg("Update your saved university login?")),
+      action: {
+        label: m(msg("Update saved login")),
+        stay: true,
+        run: answer({ type: "save", pendingId }),
+      },
+      secondary: {
+        label: m(msg("Just this time")),
+        stay: true,
+        run: answer({ type: "discard", pendingId }),
+      },
+    };
   if (entry.kind === "password")
     return entry.conflict
       ? {

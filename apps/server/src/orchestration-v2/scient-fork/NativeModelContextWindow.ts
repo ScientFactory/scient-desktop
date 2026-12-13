@@ -240,8 +240,8 @@ export const readOwnedNativeModelCapacity = Effect.fn(
         AND json_extract(a.payload_json, '$.rootNodeId') = n.node_id
         AND (a.provider_turn_id IS NULL OR a.provider_turn_id = ${turn.id})
         AND (json_extract(a.payload_json, '$.nativeThreadId') IS NULL OR json_extract(a.payload_json, '$.nativeThreadId') = ${capacityOwner.nativeThreadId})
-        AND n.kind = 'root_turn' AND n.parent_node_id IS NULL AND n.provider_thread_id = p.provider_thread_id
-        AND (n.provider_turn_id IS NULL OR n.provider_turn_id = ${turn.id})
+        AND n.kind = 'root_turn' AND n.parent_node_id IS NULL AND json_extract(n.payload_json, '$.providerThreadId') = p.provider_thread_id
+        AND (json_extract(n.payload_json, '$.providerTurnId') IS NULL OR json_extract(n.payload_json, '$.providerTurnId') = ${turn.id})
         AND t.deleted_at IS NULL AND t.archived_at IS NULL
         AND json_extract(t.payload_json, '$.activeProviderThreadId') = p.provider_thread_id
         AND (v.provider_turn_id IS NULL OR (v.thread_id = r.thread_id AND v.provider_thread_id = p.provider_thread_id

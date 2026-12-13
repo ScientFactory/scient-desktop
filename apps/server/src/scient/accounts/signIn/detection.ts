@@ -74,7 +74,7 @@ export const SignInDetection = Schema.Struct({
   broken: Schema.optional(Schema.Boolean),
   /** Nothing shows: no text and no control. A CAPTCHA box on it is not a check to solve. */
   blank: Schema.optional(Schema.Boolean),
-  /** The form is back saying it refused the password: for the person's card only. */
+  /** The form is back saying it refused the password: only this is evidence against the password. */
   refused: Schema.optional(Schema.Boolean),
   /**
    * What the page says on screen beside a sign-in form, such as its error: kept with a failed

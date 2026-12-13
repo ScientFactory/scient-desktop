@@ -118,3 +118,31 @@ describe("metadata HTTP completion", () => {
     expect(received.get("/final")?.accept).toBe("application/json");
   });
 });
+
+it("shares Crossref capacity across DOI redirects and direct lookups, dropping expired requests", async () => {
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  await using fixture = await startHttpTransport((req, res) => {
+    req.resume();
+    if (req.url === "/doi") res.writeHead(302, { Location: "https://api.crossref.org/work" }).end();
+    else if (req.url === "/work") {
+      started.resolve();
+      void finish.promise.then(() => res.end("resolved"));
+    } else if (req.url === "/again")
+      res.writeHead(302, { Location: "https://api.crossref.org/final" }).end();
+    else res.end("direct");
+  });
+  const request = makeMetadataRequest(fixture.send);
+  const resolving = request(new URL("https://doi.org/doi"), agent);
+  await started.promise;
+  try {
+    await expect(
+      request(new URL("https://api.crossref.org/expired"), agent, { deadlineMs: 25 }),
+    ).rejects.toThrow(/timed out/);
+  } finally {
+    finish.resolve();
+    await resolving;
+  }
+  expect((await request(new URL("https://api.crossref.org/again"), agent)).body).toBe("direct");
+  expect(fixture.targets.map((url) => url.pathname)).toEqual(["/doi", "/work", "/again", "/final"]);
+});

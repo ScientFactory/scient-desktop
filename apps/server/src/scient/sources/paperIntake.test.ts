@@ -14,6 +14,7 @@ import type { ScientSourceCandidate } from "@scientfactory/scient-sources";
 import { importScientSource, listScientSourceRecords } from "@scientfactory/scient-sources/store";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
+import { refreshAndCheckSourceMetadata } from "./ScientSourcesCoordinator.ts";
 import { addPaperToLibrary } from "./paperIntake.ts";
 import {
   verifiableSourceIdentifier,
@@ -80,6 +81,83 @@ const registry =
 const doi = "10.1038/s41586-020-2649-2";
 
 describe("addPaperToLibrary", () => {
+  it("keeps a corroborated range on download and reuses one registry answer on refresh", async () => {
+    const root = await project();
+    const doi = "10.1038/s41586-020-2649-2";
+    const pdfRelativePath = await savedPaper(root, "Harris.pdf", "paper");
+    let calls = 0;
+    const resolveIdentifier: ResolveSourceIdentifier = async (identifiers) => {
+      calls++;
+      const result = await registry("found")(identifiers);
+      if (result?.status !== "found") throw new Error("Missing DOI");
+      return { ...result, metadata: { ...registryRecord, pages: "357" } };
+    };
+    await addPaperToLibrary({
+      root,
+      doi,
+      pdfRelativePath,
+      actor: "user",
+      resolveIdentifier,
+      enrich: false,
+      fallback: { title: registryRecord.title!, pageRange: "357-362" },
+    });
+    const [record] = await listScientSourceRecords(root);
+    if (!record) throw new Error("Missing paper");
+    expect(record.pages).toBe("357-362");
+    expect(record.fieldProvenance).toContainEqual(
+      expect.objectContaining({ field: "pages", origin: "openalex" }),
+    );
+    calls = 0;
+    const { refresh, registry: status } = await refreshAndCheckSourceMetadata({
+      root,
+      actor: "user",
+      sourceId: record.sourceId,
+      expectedRevision: record.revision,
+      resolveIdentifier,
+    });
+    expect(status).toBe("found");
+    expect(refresh.record.pages).toBe("357-362");
+    expect(calls).toBe(1);
+  });
+
+  it("reports a registry mismatch without silently rewriting the source to match it", async () => {
+    const root = await project();
+    const doi = "10.1038/s41586-020-2649-2";
+    const pdfRelativePath = await savedPaper(root, "Harris.pdf", "paper");
+    await addPaperToLibrary({
+      root,
+      doi,
+      pdfRelativePath,
+      actor: "user",
+      resolveIdentifier: registry("found"),
+      enrich: false,
+    });
+    const [record] = await listScientSourceRecords(root);
+    if (!record) throw new Error("Missing paper");
+    const status = await refreshAndCheckSourceMetadata({
+      root,
+      actor: "agent",
+      sourceId: record.sourceId,
+      expectedRevision: record.revision,
+      resolveIdentifier: async () => ({
+        status: "found",
+        identifier: { scheme: "doi", value: doi },
+        retrievedAt: "2026-11-10T00:00:00.000Z",
+        metadata: {
+          ...registryRecord,
+          title: "Geology of the western Andes",
+          containerTitle: "A different journal",
+        },
+      }),
+    });
+    expect(status.registry).toBe("mismatch");
+    expect(status.refresh.message).toContain("registry title differs");
+    expect(status.refresh.record).toMatchObject({
+      title: record.title,
+      containerTitle: record.containerTitle,
+    });
+  });
+
   it("adds a downloaded paper from its registry record, with how it was reached", async () => {
     const root = await project();
     const pdf = await savedPaper(root, "Harris-2020.pdf", "numpy");

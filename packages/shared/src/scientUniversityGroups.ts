@@ -220,3 +220,10 @@ export function glanceKey(account: AccountSummary) {
   const profile = details?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
   return `${membershipKeys([account]).get(account.accountId)}|${route}|${profile}`;
 }
+
+/** A new press opens the form for correction without repeating the saved submission. */
+export const manualUniversityLogin = (row: AccountSummary) =>
+  universityDetails(row.details) !== undefined &&
+  (row.signIn?.state === "password-rejected" ||
+    row.secrets.password?.refusedAt !== undefined ||
+    Boolean(row.secrets.password?.silentReturns));

@@ -74,6 +74,8 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   notification: OrchestrationV2ConversationMessage.fields.notification,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  /** Pending steers included in this prompt, in delivery order. */
+  carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });
 export type ProviderAdapterV2TurnMessage = typeof ProviderAdapterV2TurnMessage.Type;
 
@@ -883,7 +885,9 @@ export interface ProviderAdapterV2SessionRuntime extends ScientTextSnapshotRunti
   readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
-  readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
+  readonly subscribeEvents?: (
+    accept?: (event: ProviderAdapterV2Event) => boolean,
+  ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   /**
    * Native single-consumer spool lease. Retain before publishing the pump;
    * producer close only seals writes. EOF/cancel releases it automatically.
@@ -1004,6 +1008,8 @@ export interface ProviderAdapterV2SessionRuntime extends ScientTextSnapshotRunti
   readonly discardPreparedCompaction?: (
     prepared: ProviderAdapterV2PreparedCompaction,
   ) => Effect.Effect<void>;
+  /** Whether the running provider can confirm which restart prompt it recorded. */
+  readonly supportsRestartSteerReceipts?: () => boolean;
   readonly steerTurn: (
     input: ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
